@@ -12,7 +12,7 @@ use terminal_check_tables::{
     Checked, Construct, MachineTables, ProgramPoint, Refusal, RefusalReason,
 };
 use terminal_psi::TerminalMachine;
-use terminal_semantics::control_graph::{DominanceInterval, dominance_forest};
+use terminal_semantics::control_graph::{DominanceInterval, dominance_forest_csr};
 
 mod roots;
 #[cfg(test)]
@@ -210,20 +210,21 @@ impl Graph {
             )
         });
         let dominance_order = disconnected_order.as_deref().unwrap_or(&ordered);
-        let incoming_positions: Vec<Vec<usize>> = (0..count)
-            .map(|slot| {
-                predecessor_blocks[incoming_offsets[slot]..incoming_offsets[slot + 1]]
-                    .iter()
-                    .map(|block| index(block.get()))
-                    .collect()
-            })
+        let incoming_sources: Vec<usize> = predecessor_blocks
+            .iter()
+            .map(|block| index(block.get()))
             .collect();
         let ordered_positions: Vec<_> = dominance_order
             .iter()
             .map(|block| index(block.get()))
             .collect();
-        let dominance = dominance_forest(&incoming_positions, &ordered_positions, &roots)
-            .ok_or_else(|| refuse("control graph has no complete dominance forest"))?;
+        let dominance = dominance_forest_csr(
+            &incoming_offsets,
+            &incoming_sources,
+            &ordered_positions,
+            &roots,
+        )
+        .ok_or_else(|| refuse("control graph has no complete dominance forest"))?;
         let cyclic_blocks =
             crate::control_flow::csr_scc::cyclic_blocks_csr(&succ_offsets, &succ_targets, &ordered);
         Ok(Self {

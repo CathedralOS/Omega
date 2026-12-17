@@ -49,9 +49,14 @@ pub(super) struct DominanceRowIndex {
     edge_target: Vec<u32>,
     /// Block-entry (`pos == 0`) knowledge rows per block; append-only O(1).
     block_entry_rows: Vec<Vec<u32>>,
-    /// Operation-level (`pos > 0`) knowledge rows per block, sorted by `(pos, row_idx)`.
-    block_rows: Vec<Vec<(u32, u32)>>,
-    edge_target_rows: Vec<Vec<u32>>,
+    /// Flat CSR offsets for operation-level (`pos > 0`) knowledge rows per block.
+    block_row_offsets: Vec<u32>,
+    /// Operation-level (`pos > 0`) knowledge rows per block, sorted by `(pos, row_idx)` per bucket.
+    block_row_entries: Vec<(u32, u32)>,
+    /// Flat CSR offsets for edge-dominator knowledge rows per target block.
+    edge_target_row_offsets: Vec<u32>,
+    /// Edge-dominator knowledge row indices aligned with `edge_target_row_offsets`.
+    edge_target_row_entries: Vec<u32>,
     exact_edge_rows: Vec<(EdgeId, u32)>,
     cleanup_rows: Vec<u32>,
     kept: Vec<u32>,
@@ -66,8 +71,8 @@ impl DominanceRowIndex {
         let mut row_block = Vec::with_capacity(row_count);
         let mut edge_target = Vec::with_capacity(row_count);
         let mut block_entry_rows = vec![Vec::new(); block_count];
-        let mut block_rows = vec![Vec::new(); block_count];
-        let mut edge_target_rows = vec![Vec::new(); block_count];
+        let mut block_row_offsets = vec![0u32; block_count + 1];
+        let mut edge_target_row_offsets = vec![0u32; block_count + 1];
         let mut exact_edge_rows = Vec::new();
         let mut cleanup_rows = Vec::new();
         for (row_pos, (row_id, row)) in tables.knowledge.iter().enumerate() {
@@ -83,7 +88,7 @@ impl DominanceRowIndex {
                     if pos == 0 {
                         block_entry_rows[slot].push(row_idx);
                     } else {
-                        block_rows[slot].push((pos_u32, row_idx));
+                        block_row_offsets[slot + 1] += 1;
                     }
                     row_block.push(RowBlockLocation {
                         block_raw,
@@ -95,8 +100,8 @@ impl DominanceRowIndex {
                     exact_edge_rows.push((edge, row_idx));
                     row_block.push(RowBlockLocation::EMPTY);
                     if let Some(target) = graph.edge_dominator(edge)? {
-                        edge_target_rows[usize::try_from(target.get() - 1).unwrap_or(usize::MAX)]
-                            .push(row_idx);
+                        let target_slot = usize::try_from(target.get() - 1).unwrap_or(usize::MAX);
+                        edge_target_row_offsets[target_slot + 1] += 1;
                         edge_target
                             .push(u32::try_from(target.get()).expect("block identity exceeds u32"));
                     } else {
@@ -110,9 +115,51 @@ impl DominanceRowIndex {
                 }
             }
         }
-        for rows in &mut block_rows {
-            if rows.len() > 1 && !rows.is_sorted() {
-                rows.sort_unstable();
+        for slot in 0..block_count {
+            block_row_offsets[slot + 1] += block_row_offsets[slot];
+            edge_target_row_offsets[slot + 1] += edge_target_row_offsets[slot];
+        }
+        let total_block_rows = block_row_offsets[block_count] as usize;
+        let total_edge_target_rows = edge_target_row_offsets[block_count] as usize;
+        let mut block_row_entries = vec![(0u32, 0u32); total_block_rows];
+        let mut edge_target_row_entries = vec![0u32; total_edge_target_rows];
+        if total_block_rows > 0 || total_edge_target_rows > 0 {
+            let mut block_cursor = if total_block_rows > 0 {
+                block_row_offsets[..block_count].to_vec()
+            } else {
+                Vec::new()
+            };
+            let mut edge_cursor = if total_edge_target_rows > 0 {
+                edge_target_row_offsets[..block_count].to_vec()
+            } else {
+                Vec::new()
+            };
+            for row_pos in 0..row_ids.len() {
+                let row_idx = row_pos as u32;
+                let loc = row_block[row_pos];
+                if loc.block_raw != 0 && loc.position > 0 {
+                    let slot = (loc.block_raw - 1) as usize;
+                    let dst = block_cursor[slot] as usize;
+                    block_row_entries[dst] = (loc.position, row_idx);
+                    block_cursor[slot] += 1;
+                }
+                let target_raw = edge_target[row_pos];
+                if target_raw != 0 {
+                    let slot = (target_raw - 1) as usize;
+                    let dst = edge_cursor[slot] as usize;
+                    edge_target_row_entries[dst] = row_idx;
+                    edge_cursor[slot] += 1;
+                }
+            }
+            if total_block_rows > 1 {
+                for slot in 0..block_count {
+                    let start = block_row_offsets[slot] as usize;
+                    let end = block_row_offsets[slot + 1] as usize;
+                    let bucket = &mut block_row_entries[start..end];
+                    if bucket.len() > 1 && !bucket.is_sorted() {
+                        bucket.sort_unstable();
+                    }
+                }
             }
         }
         if exact_edge_rows.len() > 1 && !exact_edge_rows.is_sorted() {
@@ -124,8 +171,10 @@ impl DominanceRowIndex {
             row_block,
             edge_target,
             block_entry_rows,
-            block_rows,
-            edge_target_rows,
+            block_row_offsets,
+            block_row_entries,
+            edge_target_row_offsets,
+            edge_target_row_entries,
             exact_edge_rows,
             cleanup_rows,
             kept: Vec::new(),
@@ -158,7 +207,9 @@ impl DominanceRowIndex {
         while let Some(block) = cur {
             let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
             self.kept.extend_from_slice(&self.block_entry_rows[slot]);
-            let rows = &self.block_rows[slot];
+            let row_start = self.block_row_offsets[slot] as usize;
+            let row_end = self.block_row_offsets[slot + 1] as usize;
+            let rows = &self.block_row_entries[row_start..row_end];
             let limit = if block == used_block {
                 rows.partition_point(|&(pos, _)| (pos as usize) <= used_pos)
             } else {
@@ -167,7 +218,10 @@ impl DominanceRowIndex {
             for &(_, row_idx) in &rows[..limit] {
                 self.kept.push(row_idx);
             }
-            self.kept.extend_from_slice(&self.edge_target_rows[slot]);
+            let edge_start = self.edge_target_row_offsets[slot] as usize;
+            let edge_end = self.edge_target_row_offsets[slot + 1] as usize;
+            self.kept
+                .extend_from_slice(&self.edge_target_row_entries[edge_start..edge_end]);
             cur = graph.immediate_dominator(block)?;
         }
         if let ProgramPoint::Edge(used_edge) = at_edge {

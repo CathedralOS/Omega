@@ -261,8 +261,20 @@ struct CleanupEntry {
     obligation: ObligationId,
     cohort: CleanupCohort,
 }
+#[derive(Clone, Copy)]
+struct CleanupLoanSite {
+    edge: EdgeId,
+    block_idx: u32,
+    edge_pos: u32,
+    ordinal: u32,
+    action_idx: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<CleanupLoanSite>() == 24);
+
 struct CleanupCohorts {
-    by_loan: Vec<Vec<(usize, usize, EdgeId, u32, usize)>>,
+    loan_offsets: Vec<u32>,
+    loan_entries: Vec<CleanupLoanSite>,
     action_keys: Vec<(EdgeId, u32)>,
     action_offsets: Vec<u32>,
     action_entries: Vec<CleanupEntry>,
@@ -270,12 +282,35 @@ struct CleanupCohorts {
 
 impl CleanupCohorts {
     fn from_action_entries(
-        by_loan: Vec<Vec<(usize, usize, EdgeId, u32, usize)>>,
+        loan_count: usize,
+        raw_by_loan: Vec<(u32, CleanupLoanSite)>,
         mut raw_by_action: Vec<((EdgeId, u32), CleanupEntry)>,
     ) -> Self {
+        let (loan_offsets, loan_entries) = if raw_by_loan.is_empty() {
+            (Vec::new(), Vec::new())
+        } else {
+            let mut offsets = vec![0u32; loan_count + 1];
+            for &(loan_idx, _) in &raw_by_loan {
+                offsets[loan_idx as usize + 1] += 1;
+            }
+            for slot in 0..loan_count {
+                offsets[slot + 1] += offsets[slot];
+            }
+            let total = offsets[loan_count] as usize;
+            let mut cursor = offsets[..loan_count].to_vec();
+            let placeholder = raw_by_loan[0].1;
+            let mut entries = vec![placeholder; total];
+            for (loan_idx, site) in raw_by_loan {
+                let dst = cursor[loan_idx as usize] as usize;
+                entries[dst] = site;
+                cursor[loan_idx as usize] += 1;
+            }
+            (offsets, entries)
+        };
         if raw_by_action.is_empty() {
             return Self {
-                by_loan,
+                loan_offsets,
+                loan_entries,
                 action_keys: Vec::new(),
                 action_offsets: Vec::new(),
                 action_entries: Vec::new(),
@@ -296,11 +331,21 @@ impl CleanupCohorts {
         }
         action_offsets.push(action_entries.len() as u32);
         Self {
-            by_loan,
+            loan_offsets,
+            loan_entries,
             action_keys,
             action_offsets,
             action_entries,
         }
+    }
+
+    fn sites_for_loan(&self, loan_idx: usize) -> &[CleanupLoanSite] {
+        if self.loan_offsets.is_empty() {
+            return &[];
+        }
+        let start = self.loan_offsets[loan_idx] as usize;
+        let end = self.loan_offsets[loan_idx + 1] as usize;
+        &self.loan_entries[start..end]
     }
 
     fn entries_for_action(&self, action: (EdgeId, u32)) -> &[CleanupEntry] {
