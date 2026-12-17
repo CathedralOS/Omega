@@ -6113,8 +6113,8 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
     assert!(
         bad.nearest_ieee_float_arithmetic(
             v(2),
-            real(IeeeFloatFormat::Binary64, Op::Divide),
-            &[v(2), v(2)]
+            real(IeeeFloatFormat::Binary64, Op::FusedMultiplyAdd),
+            &[v(2), v(2), v(2)]
         )
         .is_err()
     );
@@ -6766,6 +6766,381 @@ fn ieee_float_add_and_subtract_execute_on_alpha_vm() {
             v(1),
             real(IeeeFloatFormat::Binary64, Op::Add),
             &[v(2), v(3)]
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
+    use semantic_vocabulary::IeeeFloatFormat;
+    use target_vocabulary::{
+        IeeeFloatArithmeticOperation as Op, NearestIeeeFloatArithmeticRealization,
+    };
+
+    let v = |n| ValueId::new(n).unwrap();
+    let f32_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
+    let f64_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+    let real = |format, operation| NearestIeeeFloatArithmeticRealization {
+        operation,
+        format,
+        x86_scalar_fma: None,
+    };
+
+    let f32_samples: &[(u64, u32)] = &[
+        (u64::from(0.0f32.to_bits()), 0.0f32.to_bits()),
+        (
+            (0xDEAD_BEEFu64 << 32) | u64::from((-0.0f32).to_bits()),
+            (-0.0f32).to_bits(),
+        ),
+        (u64::from(1u32), 1u32),                     // min subnormal 2^-149
+        (u64::from(0x8000_0001u32), 0x8000_0001u32), // -min subnormal
+        (u64::from(0x0040_0000u32), 0x0040_0000u32), // half min normal
+        (u64::from(0x007f_ffffu32), 0x007f_ffffu32), // max subnormal
+        (
+            u64::from(f32::MIN_POSITIVE.to_bits()),
+            f32::MIN_POSITIVE.to_bits(),
+        ),
+        (u64::from(0x1a00_0000u32), 0x1a00_0000u32), // 2^-75 (square = 2^-150 exact tie)
+        (u64::from(0x1a00_0001u32), 0x1a00_0001u32), // 2^-75 * (1+2^-23)
+        (u64::from(0.5f32.to_bits()), 0.5f32.to_bits()),
+        (u64::from(1.0f32.to_bits()), 1.0f32.to_bits()),
+        (u64::from((-1.0f32).to_bits()), (-1.0f32).to_bits()),
+        (u64::from(0x3f7f_ffffu32), 0x3f7f_ffffu32), // 1.0 - 2^-24
+        (u64::from(0x3f80_0001u32), 0x3f80_0001u32), // 1.0 + 2^-23 (odd LSB)
+        (u64::from(1.5f32.to_bits()), 1.5f32.to_bits()),
+        (u64::from(2.0f32.to_bits()), 2.0f32.to_bits()),
+        (u64::from(3.0f32.to_bits()), 3.0f32.to_bits()),
+        (u64::from(0x5f80_0000u32), 0x5f80_0000u32), // 2^64 (square overflows)
+        (u64::from(f32::MAX.to_bits()), f32::MAX.to_bits()),
+        (u64::from((-f32::MAX).to_bits()), (-f32::MAX).to_bits()),
+        (u64::from(f32::INFINITY.to_bits()), f32::INFINITY.to_bits()),
+        (
+            u64::from(f32::NEG_INFINITY.to_bits()),
+            f32::NEG_INFINITY.to_bits(),
+        ),
+        (u64::from(0x7fc0_0001u32), 0x7fc0_0001u32),
+        (
+            (0xFFFF_FFFFu64 << 32) | u64::from(0xff80_0001u32),
+            0xff80_0001u32,
+        ),
+    ];
+
+    let f64_samples: &[u64] = &[
+        0.0f64.to_bits(),
+        (-0.0f64).to_bits(),
+        1u64,                     // min subnormal 2^-1074
+        0x8000_0000_0000_0001u64, // -min subnormal
+        0x0008_0000_0000_0000u64, // half min normal
+        0x000f_ffff_ffff_ffffu64, // max subnormal
+        f64::MIN_POSITIVE.to_bits(),
+        0x1e50_0000_0000_0000u64, // 2^-538 (2^-538 * 2^-537 = 2^-1075 tie)
+        0x1e60_0000_0000_0000u64, // 2^-537
+        0x1e60_0000_0000_0001u64, // 2^-537 * (1+2^-52)
+        0.5f64.to_bits(),
+        1.0f64.to_bits(),
+        (-1.0f64).to_bits(),
+        0x3fef_ffff_ffff_ffffu64, // 1.0 - 2^-53
+        0x3ff0_0000_0000_0001u64, // 1.0 + 2^-52 (odd LSB)
+        0x3ff0_0000_03ff_ffffu64, // 26-bit split boundary all-ones low limb
+        1.5f64.to_bits(),
+        2.0f64.to_bits(),
+        3.0f64.to_bits(),
+        0x5ff0_0000_0000_0000u64, // 2^512 (square overflows)
+        f64::MAX.to_bits(),
+        (-f64::MAX).to_bits(),
+        f64::INFINITY.to_bits(),
+        f64::NEG_INFINITY.to_bits(),
+        0x7ff8_0000_0000_0001u64,
+        0xfff0_0000_0000_0001u64,
+    ];
+
+    // 1. Multiply & Divide matrices for f32 and f64.
+    for op in [Op::Multiply, Op::Divide] {
+        let mut s32 = selector();
+        s32.value_types = vec![(v(1), f32_closed), (v(2), f32_closed), (v(3), f32_closed)];
+        s32.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary32, op), &[v(1), v(2)])
+            .unwrap();
+        for &(l_raw, l_bits) in f32_samples {
+            for &(r_raw, r_bits) in f32_samples {
+                let actual = eval_selected_with_locals(
+                    &s32.code,
+                    &[(v(1), l_raw), (v(2), r_raw), (v(3), 0)],
+                    v(3),
+                    1,
+                )
+                .unwrap();
+                let l = f32::from_bits(l_bits);
+                let r = f32::from_bits(r_bits);
+                let expected = if op == Op::Multiply { l * r } else { l / r };
+                if expected.is_nan() {
+                    assert!(
+                        actual < (1u64 << 32) && f32::from_bits(actual as u32).is_nan(),
+                        "f32 {op:?} expected NaN for ({l_bits:#x}, {r_bits:#x}), got {actual:#x}"
+                    );
+                } else {
+                    assert_eq!(
+                        actual,
+                        u64::from(expected.to_bits()),
+                        "f32 {op:?} mismatch for ({l_bits:#x}, {r_bits:#x})"
+                    );
+                }
+            }
+        }
+
+        let mut s64 = selector();
+        s64.value_types = vec![(v(1), f64_closed), (v(2), f64_closed), (v(3), f64_closed)];
+        s64.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary64, op), &[v(1), v(2)])
+            .unwrap();
+        for &l_bits in f64_samples {
+            for &r_bits in f64_samples {
+                let actual = eval_selected_with_locals(
+                    &s64.code,
+                    &[(v(1), l_bits), (v(2), r_bits), (v(3), 0)],
+                    v(3),
+                    1,
+                )
+                .unwrap();
+                let l = f64::from_bits(l_bits);
+                let r = f64::from_bits(r_bits);
+                let expected = if op == Op::Multiply { l * r } else { l / r };
+                if expected.is_nan() {
+                    assert!(
+                        f64::from_bits(actual).is_nan(),
+                        "f64 {op:?} expected NaN for ({l_bits:#x}, {r_bits:#x}), got {actual:#x}"
+                    );
+                } else {
+                    assert_eq!(
+                        actual,
+                        expected.to_bits(),
+                        "f64 {op:?} mismatch for ({l_bits:#x}, {r_bits:#x})"
+                    );
+                }
+            }
+        }
+    }
+
+    // 2. SquareRoot across f32 (with dirty upper bits) and f64.
+    let sqrt_f32_extra: &[(u64, u32)] = &[
+        (u64::from(2u32), 2u32),
+        (u64::from(3u32), 3u32),
+        (u64::from(0x0080_0001u32), 0x0080_0001u32),
+        (u64::from(0.25f32.to_bits()), 0.25f32.to_bits()),
+        (u64::from(4.0f32.to_bits()), 4.0f32.to_bits()),
+        (u64::from(9.0f32.to_bits()), 9.0f32.to_bits()),
+        (u64::from(1e-30f32.to_bits()), 1e-30f32.to_bits()),
+        (u64::from(1e30f32.to_bits()), 1e30f32.to_bits()),
+    ];
+    {
+        let mut s32 = selector();
+        s32.value_types = vec![(v(1), f32_closed), (v(2), f32_closed)];
+        s32.nearest_ieee_float_arithmetic(
+            v(2),
+            real(IeeeFloatFormat::Binary32, Op::SquareRoot),
+            &[v(1)],
+        )
+        .unwrap();
+        for &(raw, bits) in f32_samples.iter().chain(sqrt_f32_extra.iter()) {
+            let actual =
+                eval_selected_with_locals(&s32.code, &[(v(1), raw), (v(2), 0)], v(2), 1).unwrap();
+            let expected = f32::from_bits(bits).sqrt();
+            if expected.is_nan() {
+                assert!(
+                    actual < (1u64 << 32) && f32::from_bits(actual as u32).is_nan(),
+                    "f32 sqrt expected NaN for {bits:#x}, got {actual:#x}"
+                );
+            } else {
+                assert_eq!(
+                    actual,
+                    u64::from(expected.to_bits()),
+                    "f32 sqrt mismatch for {bits:#x}"
+                );
+            }
+        }
+    }
+
+    let sqrt_f64_extra: &[u64] = &[
+        2u64,
+        3u64,
+        0x0010_0000_0000_0001u64,
+        0.25f64.to_bits(),
+        4.0f64.to_bits(),
+        9.0f64.to_bits(),
+        1e-200f64.to_bits(),
+        1e200f64.to_bits(),
+    ];
+    {
+        let mut s64 = selector();
+        s64.value_types = vec![(v(1), f64_closed), (v(2), f64_closed)];
+        s64.nearest_ieee_float_arithmetic(
+            v(2),
+            real(IeeeFloatFormat::Binary64, Op::SquareRoot),
+            &[v(1)],
+        )
+        .unwrap();
+        for &bits in f64_samples.iter().chain(sqrt_f64_extra.iter()) {
+            let actual =
+                eval_selected_with_locals(&s64.code, &[(v(1), bits), (v(2), 0)], v(2), 1).unwrap();
+            let expected = f64::from_bits(bits).sqrt();
+            if expected.is_nan() {
+                assert!(
+                    f64::from_bits(actual).is_nan(),
+                    "f64 sqrt expected NaN for {bits:#x}, got {actual:#x}"
+                );
+            } else {
+                assert_eq!(
+                    actual,
+                    expected.to_bits(),
+                    "f64 sqrt mismatch for {bits:#x}"
+                );
+            }
+        }
+    }
+
+    // 3. MultiplyThenAdd (separate product rounding followed by addition rounding).
+    {
+        let mut s32 = selector();
+        s32.value_types = vec![
+            (v(1), f32_closed),
+            (v(2), f32_closed),
+            (v(3), f32_closed),
+            (v(4), f32_closed),
+        ];
+        s32.nearest_ieee_float_arithmetic(
+            v(4),
+            real(IeeeFloatFormat::Binary32, Op::MultiplyThenAdd),
+            &[v(1), v(2), v(3)],
+        )
+        .unwrap();
+        let cases_f32: &[(u32, u32, u32)] = &[
+            // Double-rounding check: (1 + 2^-23) * (1 - 2^-23) rounds to 1.0, then + (-1.0) = +0.0
+            (0x3f80_0001, 0x3f7f_fffe, (-1.0f32).to_bits()),
+            // Overflow in product is not rescued by negative finite addend
+            (f32::MAX.to_bits(), 2.0f32.to_bits(), (-f32::MAX).to_bits()),
+            // Signed zero rules
+            (0.0f32.to_bits(), (-1.0f32).to_bits(), (-0.0f32).to_bits()),
+            (0.0f32.to_bits(), 1.0f32.to_bits(), (-0.0f32).to_bits()),
+            (1.5f32.to_bits(), 2.5f32.to_bits(), (-3.75f32).to_bits()),
+            (f32::INFINITY.to_bits(), 0.0f32.to_bits(), 1.0f32.to_bits()),
+        ];
+        for &(a, b, c) in cases_f32 {
+            let actual = eval_selected_with_locals(
+                &s32.code,
+                &[
+                    (v(1), (0xAAAAu64 << 32) | u64::from(a)),
+                    (v(2), (0xBBBBu64 << 32) | u64::from(b)),
+                    (v(3), (0xCCCCu64 << 32) | u64::from(c)),
+                    (v(4), 0),
+                ],
+                v(4),
+                1,
+            )
+            .unwrap();
+            let expected = (f32::from_bits(a) * f32::from_bits(b)) + f32::from_bits(c);
+            if expected.is_nan() {
+                assert!(actual < (1u64 << 32) && f32::from_bits(actual as u32).is_nan());
+            } else {
+                assert_eq!(
+                    actual,
+                    u64::from(expected.to_bits()),
+                    "f32 MultiplyThenAdd mismatch for ({a:#x}, {b:#x}, {c:#x})"
+                );
+            }
+        }
+    }
+    {
+        let mut s64 = selector();
+        s64.value_types = vec![
+            (v(1), f64_closed),
+            (v(2), f64_closed),
+            (v(3), f64_closed),
+            (v(4), f64_closed),
+        ];
+        s64.nearest_ieee_float_arithmetic(
+            v(4),
+            real(IeeeFloatFormat::Binary64, Op::MultiplyThenAdd),
+            &[v(1), v(2), v(3)],
+        )
+        .unwrap();
+        let cases_f64: &[(u64, u64, u64)] = &[
+            // Double-rounding check: (1 + 2^-52) * (1 - 2^-52) rounds to 1.0, then + (-1.0) = +0.0
+            (
+                0x3ff0_0000_0000_0001,
+                0x3fef_ffff_ffff_fffe,
+                (-1.0f64).to_bits(),
+            ),
+            (f64::MAX.to_bits(), 2.0f64.to_bits(), (-f64::MAX).to_bits()),
+            (0.0f64.to_bits(), (-1.0f64).to_bits(), (-0.0f64).to_bits()),
+            (0.0f64.to_bits(), 1.0f64.to_bits(), (-0.0f64).to_bits()),
+            (1.5f64.to_bits(), 2.5f64.to_bits(), (-3.75f64).to_bits()),
+            (f64::INFINITY.to_bits(), 0.0f64.to_bits(), 1.0f64.to_bits()),
+        ];
+        for &(a, b, c) in cases_f64 {
+            let actual = eval_selected_with_locals(
+                &s64.code,
+                &[(v(1), a), (v(2), b), (v(3), c), (v(4), 0)],
+                v(4),
+                1,
+            )
+            .unwrap();
+            let expected = (f64::from_bits(a) * f64::from_bits(b)) + f64::from_bits(c);
+            if expected.is_nan() {
+                assert!(f64::from_bits(actual).is_nan());
+            } else {
+                assert_eq!(
+                    actual,
+                    expected.to_bits(),
+                    "f64 MultiplyThenAdd mismatch for ({a:#x}, {b:#x}, {c:#x})"
+                );
+            }
+        }
+    }
+
+    // 4. Fail-closed arity & type checks.
+    let mut bad = selector();
+    bad.value_types = vec![
+        (v(1), f32_closed),
+        (v(2), f64_closed),
+        (v(3), f64_closed),
+        (v(4), f64_closed),
+    ];
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(3),
+            real(IeeeFloatFormat::Binary64, Op::Multiply),
+            &[v(2)]
+        )
+        .is_err()
+    );
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(3),
+            real(IeeeFloatFormat::Binary64, Op::Divide),
+            &[v(1), v(2)]
+        )
+        .is_err()
+    );
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(3),
+            real(IeeeFloatFormat::Binary64, Op::SquareRoot),
+            &[v(2), v(3)]
+        )
+        .is_err()
+    );
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(4),
+            real(IeeeFloatFormat::Binary64, Op::MultiplyThenAdd),
+            &[v(2), v(3)]
+        )
+        .is_err()
+    );
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(4),
+            real(IeeeFloatFormat::Binary64, Op::MultiplyThenAdd),
+            &[v(2), v(3), v(1)]
         )
         .is_err()
     );
