@@ -1979,10 +1979,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let borrows_place = is_ref
                     && local.initial_value.is_valid()
                     && matches!(self.context.syntax.expressions.expression(local.initial_value),
-                        ExpressionNode::Borrow(borrow) if borrow.access != language_core::ReferenceAccess::Shared)
-                    && !is_slice_view_local;
-                let is_stored_ref_local =
-                    is_ref && (local.is_mutable || is_recast_init || borrows_place);
+                        ExpressionNode::Borrow(borrow) if borrow.access != language_core::ReferenceAccess::Shared);
+                let is_stored_ref_local = is_ref
+                    && (local.is_mutable
+                        || (!is_slice_view_local && (is_recast_init || borrows_place)));
                 if is_stored_ref_local {
                     let stored_access = if local.type_reference.is_valid()
                         && let syntax_trees::types::TypeReferenceNode::Reference { access, .. } =

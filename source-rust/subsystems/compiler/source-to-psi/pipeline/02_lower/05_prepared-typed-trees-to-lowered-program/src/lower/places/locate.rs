@@ -450,10 +450,13 @@ impl<'a> Lowering<'a> {
                 element,
                 contract,
             } => {
-                let captured = continuing!(self.capture_place(base));
-                let ValueType::Record(backing, _, _) = captured.3 else {
+                let Some(backing_type @ ValueType::Record(backing, _, _)) = base.result else {
                     return Err(self.internal("a collection view has no collection backing"));
                 };
+                // A range produces a fresh descriptor. Locate it once, just
+                // as for a named collection, so measurement and loan select
+                // the same window even when its endpoints have effects.
+                let captured = continuing!(self.located(base));
                 let representation = match self.record_type(backing)?.shape {
                     StorageShape::FixedArray {
                         element: stored, ..
@@ -468,19 +471,17 @@ impl<'a> Lowering<'a> {
                 // source expression. The separate safety obligation checks
                 // that scaling this exact count fits the result's u64 count.
                 let source_length = if representation {
-                    let at = Located {
-                        root: captured.0,
-                        path: captured.1.clone(),
-                        place: captured.2,
-                        record: backing,
-                        fresh: false,
-                    };
-                    Some(self.collection_length_at(&at, expression.source)?.2)
+                    Some(self.collection_length_at(&captured, expression.source)?.2)
                 } else {
                     None
                 };
                 let lent_access = borrowed_access(*access);
-                let lent = self.captured_loan(base, lent_access, captured, None)?;
+                let lent = self.captured_loan(
+                    base,
+                    lent_access,
+                    (captured.root, captured.path, captured.place, backing_type),
+                    None,
+                )?;
                 let operation = self.operation_identity(expression.source);
                 let before = self.here()?;
                 let region = if let Some(source_length) = source_length {
