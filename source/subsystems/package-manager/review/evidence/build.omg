@@ -9,9 +9,23 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../compiler/foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calling-and-signatures" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "encoding/baseline_and_domain_encoding" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "encoding/encoder_and_declarations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "encoding/framing_and_permission_acceptance" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "encoding/policy_rows_encoding" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "membership-and-acceptance" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "recovery/clauses_and_external" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "recovery/terminal_and_physical_calling" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "recovery/text_recovery_and_external_validation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "recovery-framing" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "rows-and-text" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "validation/baseline-and-external-checks" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "validation/baseline_inventory_and_data_validation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "validation/provider-and-calling-checks" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "validation/public-and-signature-checks" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "validation/representation-and-terminal-checks" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "validation/shapes_and_policy_validation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "validation/signature_and_declaration_validation" }));
     _ = builder.tests.group::<|rtest|::ReviewEvidenceTests::run, |rtest|::with_review_evidence_bufs>();
     _ = builder.tests.group::<|etest|::EvidenceExtraTests::run>();
 }

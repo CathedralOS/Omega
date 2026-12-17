@@ -773,4 +773,71 @@ public machine test_wired_review_evidence_subpackages()
     // 4. rows-and-text
     assert_true(|ee|::ev_is_valid_row_kind_tag(0u8));
     assert_true(!|ee|::ev_is_valid_row_kind_tag(255u8));
+
+    // 5. encoding/baseline_and_domain_encoding
+    assert_true(|ee|::ev_enc_baseline_push_u8_ok(4u64, 7u8));
+    assert_true(!|ee|::ev_enc_baseline_push_u8_ok(0u64, 7u8));
+
+    // 6. encoding/encoder_and_declarations
+    assert_true(|ee|::ev_enc_decl_append_byte_ok(4u64, 9u8));
+    assert_true(!|ee|::ev_enc_decl_append_byte_ok(0u64, 9u8));
+
+    // 7. encoding/framing_and_permission_acceptance
+    assert_true(|ee|::ev_enc_frame_reader_finish_ok(0u64, 16u64));
+    assert_true(!|ee|::ev_enc_frame_reader_finish_ok(4u64, 16u64));
+
+    // 8. encoding/policy_rows_encoding
+    assert_true(|ee|::ev_enc_policy_row_kind_valid(0u8));
+    assert_true(!|ee|::ev_enc_policy_row_kind_valid(255u8));
+
+    // 9. recovery/clauses_and_external
+    assert_true(|ee|::ev_rec_clauses_cursor_finish_ok(0u64));
+    assert_true(!|ee|::ev_rec_clauses_cursor_finish_ok(2u64));
+
+    // 10. recovery/terminal_and_physical_calling
+    assert_true(|ee|::ev_rec_terminal_cursor_finish_ok(0u64));
+    assert_true(!|ee|::ev_rec_terminal_cursor_finish_ok(2u64));
+
+    // 11. recovery/text_recovery_and_external_validation
+    assert_true(|ee|::ev_rec_text_hex_nibble(48u8) == 0u8);
+    assert_true(|ee|::ev_rec_text_hex_nibble(97u8) == 10u8);
+    assert_true(|ee|::ev_rec_text_hex_nibble(122u8) > 15u8);
+
+    // 12. validation/baseline-and-external-checks (version 80 valid)
+    assert_true(|ee|::ev_val_baseline_headers_ok(10u64, 10u64, 80u16));
+    assert_true(!|ee|::ev_val_baseline_headers_ok(10u64, 11u64, 80u16));
+    assert_true(!|ee|::ev_val_baseline_headers_ok(10u64, 10u64, 79u16));
+
+    // 13. validation/baseline_inventory_and_data_validation
+    let cb_ordinals: [u32; 2] = [0u32, 2u32];
+    let cb_empty: [u32; 0] = [];
+    assert_true(|ee|::ev_val_inventory_omitted_callback_count(@cb_ordinals[..]) == 2u64);
+    assert_true(|ee|::ev_val_inventory_omitted_callback_count(@cb_empty[..]) == 0u64);
+
+    // 14. validation/provider-and-calling-checks
+    let norm_part: [u32; 3] = [0u32, 1u32, 1u32];
+    let bad_part: [u32; 3] = [0u32, 2u32, 1u32];
+    assert_true(|ee|::ev_val_provider_normalized_lifetime_partition(@norm_part[..], 3u64));
+    assert_true(!|ee|::ev_val_provider_normalized_lifetime_partition(@bad_part[..], 3u64));
+
+    // 15. validation/public-and-signature-checks
+    let pub_args_ok: [u32; 3] = [5u32, 8u32, 8u32];
+    let pub_args_bad: [u32; 3] = [5u32, 8u32, 9u32];
+    assert_true(|ee|::ev_val_public_matches_lifetime_partition(@pub_args_ok[..], @norm_part[..], 3u64));
+    assert_true(!|ee|::ev_val_public_matches_lifetime_partition(@pub_args_bad[..], @norm_part[..], 3u64));
+
+    // 16. validation/representation-and-terminal-checks (PROFILE_CROSS_PLATFORM_CLI=0)
+    assert_true(|ee|::ev_val_representation_target_ok(0u8, 8u16, 8u16));
+    assert_true(!|ee|::ev_val_representation_target_ok(0u8, 8u16, 3u16));
+
+    // 17. validation/shapes_and_policy_validation
+    let sub_u32: [u32; 2] = [2u32, 7u32];
+    let sup_u32: [u32; 4] = [1u32, 2u32, 5u32, 7u32];
+    let bad_sub: [u32; 2] = [2u32, 6u32];
+    assert_true(|ee|::ev_val_shapes_sorted_subset_u32(@sub_u32[..], @sup_u32[..]));
+    assert_true(!|ee|::ev_val_shapes_sorted_subset_u32(@bad_sub[..], @sup_u32[..]));
+
+    // 18. validation/signature_and_declaration_validation
+    assert_true(|ee|::ev_val_sig_matches_lifetime_partition(@pub_args_ok[..], @norm_part[..]));
+    assert_true(!|ee|::ev_val_sig_matches_lifetime_partition(@pub_args_bad[..], @norm_part[..]));
 }
