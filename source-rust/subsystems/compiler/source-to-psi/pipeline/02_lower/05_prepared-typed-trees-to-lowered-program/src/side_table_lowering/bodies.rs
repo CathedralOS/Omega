@@ -5010,7 +5010,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     return Ok(Expression {
                         call_context: None,
-                        kind: ExpressionKind::CpuSupports(feature),
+                        kind: match self.context.target.cpu_support(feature) {
+                            Some(value) => ExpressionKind::Boolean(value),
+                            None => ExpressionKind::CpuSupports(feature),
+                        },
                         result: result_type,
                         source,
                     });

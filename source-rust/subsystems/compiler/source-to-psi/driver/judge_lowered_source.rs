@@ -207,7 +207,7 @@ impl SourcePublication {
                     prepared: &prepared,
                     entry_specialization,
                 },
-                semantic_vocabulary::IntegerType::supported_address_representation(),
+                prepared_typed_trees_to_lowered_program::SideTableTarget::default(),
             ) {
                 Ok(forms) => forms,
                 Err(refusal) => {

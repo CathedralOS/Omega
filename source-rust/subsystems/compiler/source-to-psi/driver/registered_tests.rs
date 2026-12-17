@@ -911,16 +911,20 @@ pub fn compile_adapted_test_via_side_tables(
         }
     }
 
-    let address_type = source
+    let profile = source
         .product
         .targets
         .iter()
-        .find(|profile| profile.name == adapted.target_name)
-        .and_then(|profile| profile.address_model.as_ref())
-        .map_or_else(
-            semantic_vocabulary::IntegerType::supported_address_representation,
-            |model| model.carrier.as_checking(),
-        );
+        .find(|profile| profile.name == adapted.target_name);
+    let target = prepared_typed_trees_to_lowered_program::SideTableTarget {
+        address_type: profile
+            .and_then(|profile| profile.address_model.as_ref())
+            .map_or_else(
+                semantic_vocabulary::IntegerType::supported_address_representation,
+                |model| model.carrier.as_checking(),
+            ),
+        cpu_feature_policies: &[profile.and_then(|profile| profile.cpu_feature_policies)],
+    };
 
     struct PreparedAdapterProviderMethod {
         method_name: String,
@@ -1088,7 +1092,7 @@ pub fn compile_adapted_test_via_side_tables(
                 },
                 &extra_root_symbols,
                 &provider_conformance_symbols,
-                address_type,
+                target,
             )
             .map_err(|refusal| {
                 vec![Diagnostic::error(format!(
@@ -1145,7 +1149,7 @@ pub fn compile_adapted_test_via_side_tables(
         prepared_typed_trees_to_lowered_program::attach_side_table_program_entry_contracts(
             &mut elaboration,
             &entry_contract_inputs,
-            address_type,
+            target.address_type,
         )
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
     }
@@ -1269,7 +1273,7 @@ pub fn compile_adapted_test_via_side_tables(
                 prepared: &prepared_side_table,
                 entry_specialization: Some(adapter_spec_id),
             },
-            address_type,
+            target,
         )
         .map_err(|refusal| {
             vec![Diagnostic::error(format!(

@@ -40,7 +40,7 @@ mod unserved;
 pub use side_table_lowering::{
     SideTableCallSite, SideTableEntryContractInput, SideTableLoweredConformanceMember,
     SideTableLoweringInput, SideTableProviderMethodInput, SideTableProviderSelectionInput,
-    SideTableScratchStats, attach_side_table_program_entry_contracts,
+    SideTableScratchStats, SideTableTarget, attach_side_table_program_entry_contracts,
     attach_side_table_provider_selections, lower_from_side_tables,
     lower_from_side_tables_entry_only, lower_from_side_tables_with_calls,
     lower_from_side_tables_with_extra_roots,

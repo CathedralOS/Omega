@@ -164,7 +164,7 @@ fn target_addresses_and_entry_extents_share_the_carrier_but_counts_stay_u64() {
     let count = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     for bits in [32, 64] {
         let base = IntegerType::address(bits).unwrap();
-        context.address_type = base;
+        context.target.address_type = base;
         assert_eq!(context.integer_type(TypeId::ADDRESS), Some(base));
         assert_eq!(context.integer_type(TypeId::U64), Some(count));
         assert_ne!(base, count);

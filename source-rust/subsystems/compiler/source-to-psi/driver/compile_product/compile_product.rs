@@ -877,12 +877,14 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
         });
     }
 
-    let address_type = judge_product_roster::lowering_targets(&source.product)?
-        .address_model
-        .map_or_else(
+    let targets = judge_product_roster::lowering_targets(&source.product)?;
+    let target = prepared_typed_trees_to_lowered_program::SideTableTarget {
+        address_type: targets.address_model.map_or_else(
             semantic_vocabulary::IntegerType::supported_address_representation,
             |model| model.carrier.as_checking(),
-        );
+        ),
+        cpu_feature_policies: &targets.cpu_feature_policies,
+    };
     if entry_specialization.is_none() {
         let user_product_sources: Vec<source_text::SourceId> = source
             .parsed
@@ -1075,7 +1077,7 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
                 },
                 &extra_root_symbols,
                 &provider_conformance_symbols,
-                address_type,
+                target,
             )
             .map_err(|refusal| {
                 let diagnostic = Diagnostic::error(format!(
@@ -1161,7 +1163,7 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
     prepared_typed_trees_to_lowered_program::attach_side_table_program_entry_contracts(
         &mut elaboration,
         &entry_contract_inputs,
-        address_type,
+        target.address_type,
     )
     .map_err(|reason| vec![Diagnostic::error(reason)])?;
     if !prepared_provider_selections.is_empty() {
@@ -1273,7 +1275,7 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
                 prepared: &prepared_side_table,
                 entry_specialization,
             },
-            address_type,
+            target,
         )
         .map_err(|refusal| {
             vec![diagnostics::Diagnostic::error(format!(
