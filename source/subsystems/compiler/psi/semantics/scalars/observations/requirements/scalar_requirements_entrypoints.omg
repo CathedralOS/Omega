@@ -1,0 +1,31 @@
+// Canonical facade entrypoints for the psi_semantics_scalar_requirements package.
+// Wires all 3 sibling modules (arrival_storage, scalar_conditions, scalar_field_requirements).
+
+use arrival_storage.omg as arr;
+use scalar_conditions.omg as sc;
+use scalar_field_requirements.omg as sfr;
+
+public machine scalar_requirements_seen_block_roots_new(
+) -> |arr|::SeenBlockRootsTable {
+    |arr|::seen_block_roots_new()
+}
+
+public machine scalar_requirements_collect_condition_applications(
+    ranges: @[|sc|::RangeCondRow],
+    ranges_len: u64,
+    obs: @[|sc|::ConditionObsRow],
+    comps: @[|sc|::CompletionCondRow],
+    comps_len: u64,
+    out_apps: @mutable [u32]
+) -> |sc|::CollectCountResult
+    requires ranges_len <= ranges.length
+    requires comps_len <= comps.length
+{
+    |sc|::collect_condition_applications(ranges, ranges_len, obs, comps, comps_len, out_apps)
+}
+
+public machine scalar_requirements_field_requires_evidence(
+    field: |sfr|::ScalarFieldSpec
+) -> bool {
+    |sfr|::scalar_field_requires_evidence(field)
+}

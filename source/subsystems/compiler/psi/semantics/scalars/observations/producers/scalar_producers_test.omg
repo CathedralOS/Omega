@@ -1,6 +1,7 @@
 use atomic_update.omg as au;
 use float_meaning_sources.omg as fms;
 use unchanged_scalar.omg as us;
+use scalar_producers_entrypoints.omg as entry;
 
 public trait PsiSemanticsScalarProducersTests {
     machine run()
@@ -366,4 +367,20 @@ public machine scalar_producers_fail_closed_validation_test()
     };
     mutable empty_pool: [u32; 1];
     expect(!|us|::unchanged_scalar_identity(1u32, @dup_rows[..], 2u64, @empty_pool[..]).found);
+}
+
+public machine test_wired_all_scalar_producers_entrypoints()
+    satisfies PsiSemanticsScalarProducersTests::run
+    crashes? Trap
+{
+    mutable bad_val: |au|::AtomicScalarValue;
+    let ar: |au|::AtomicUpdateResult = |entry|::scalar_producers_atomic_read_modify_write(0u8, bad_val, bad_val);
+    expect(!ar.ok);
+
+    let fs: |fms|::FloatMeaningSourceRow = |entry|::scalar_producers_empty_float_source();
+    expect(fs.kind == |fms|::SRC_NONE);
+
+    let no_rows: [|us|::ScalarOriginRow; 0] = [];
+    let no_pool: [u32; 0] = [];
+    expect(!|entry|::scalar_producers_unchanged_scalar_identity(1u32, @no_rows[..], 0u64, @no_pool[..]).found);
 }

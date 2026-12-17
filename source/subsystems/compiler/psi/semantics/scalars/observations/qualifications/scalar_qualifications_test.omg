@@ -1,6 +1,7 @@
 use scalar_qualifications.omg as sq;
 use scalar_field_requirements.omg as sfr;
 use scalar_observations.omg as so;
+use scalar_qualifications_entrypoints.omg as entry;
 
 public trait PsiSemanticsScalarQualificationsTests {
     machine run()
@@ -290,4 +291,15 @@ public machine test_scalar_observations()
     let bad_access_types: [|so|::ObservationTypeRow; 1] = [|so|::ObservationTypeRow { id: 6u64, shape: |so|::SHAPE_BYTE_SEQUENCE, access: 99u8, child_type: 0u64, has_literal_cap: true, literal_cap: 8u64, scalar_kind: 0u8, scalar_bits: 0u8 }];
     assert_true(!|so|::scalar_read_endpoint(@bad_access_types[..], 1u64, 6u64, @step_ext[..], 1u64).ok);
     assert_true(!|so|::scalar_read_endpoint(@bad_access_types[..], 1u64, 6u64, @step_byte[..], 1u64).ok);
+}
+
+public machine test_wired_all_scalar_qualifications_entrypoints()
+    satisfies PsiSemanticsScalarQualificationsTests::run
+    crashes? Trap
+{
+    assert_true(|entry|::scalar_qualifications_field_requires_evidence(|sfr|::FIELD_BOUNDED_INT));
+    assert_true(|entry|::scalar_qualifications_is_reading_borrow(|so|::ACCESS_SHARED));
+    mutable tag: |sq|::ScalarTypeTag;
+    tag.bits = 64u8;
+    assert_true(|entry|::scalar_qualifications_scalar_type_eq(tag, tag));
 }

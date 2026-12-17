@@ -1,0 +1,30 @@
+// Canonical facade entrypoints for the proof_admission_integer_bounds_and_open_terms package.
+// Wires all 3 sibling modules (affine_truth_bounds, modular_normal_form, polynomial_normal_form).
+
+use affine_truth_bounds.omg as atb;
+use modular_normal_form.omg as mnf;
+use polynomial_normal_form.omg as pnf;
+
+public machine integer_bounds_evaluate_truth_bounds(
+    is_signed: bool,
+    carrier_min: i64,
+    carrier_max: i64,
+    steps: @[|atb|::AffineStep],
+    count: u64
+) -> |atb|::TruthBoundsResult {
+    |atb|::evaluate_truth_bounds(is_signed, carrier_min, carrier_max, steps, count)
+}
+
+public machine integer_bounds_normalize_coeff_mod(
+    value: i64,
+    modulus: i64
+) -> i64 {
+    |mnf|::normalize_coeff_mod(value, modulus)
+}
+
+public machine integer_bounds_poly_constant(
+    value: i64,
+    modulus: i64
+) -> |pnf|::PolyNormalForm {
+    |pnf|::poly_constant(value, modulus)
+}

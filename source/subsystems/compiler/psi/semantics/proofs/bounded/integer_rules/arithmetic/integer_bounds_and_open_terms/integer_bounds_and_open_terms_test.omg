@@ -1,6 +1,7 @@
 use affine_truth_bounds.omg as atb;
 use modular_normal_form.omg as mnf;
 use polynomial_normal_form.omg as pnf;
+use integer_bounds_and_open_terms_entrypoints.omg as entry;
 
 public trait IntegerBoundsAndOpenTermsTests {
     machine run()
@@ -208,4 +209,22 @@ public machine exact_polynomial_coefficients()
     require_true(|pnf|::poly_product(negative, lower, 0i64).status == |pnf|::POLY_ERR_LIMIT);
     let identity: |pnf|::PolyResult = |pnf|::poly_product(upper, one, 0i64);
     require_true(identity.status == |pnf|::POLY_OK && identity.form.len == 1 && identity.form.terms[0].coeff == 9223372036854775807i64);
+}
+
+public machine test_wired_all_integer_bounds_and_open_terms_entrypoints()
+    satisfies IntegerBoundsAndOpenTermsTests::run
+    crashes? Trap
+{
+    let no_steps: [|atb|::AffineStep; 0] = [];
+    let tb: |atb|::TruthBoundsResult = |entry|::integer_bounds_evaluate_truth_bounds(false, 0i64, 255i64, @no_steps[..], 1u64);
+    let oob_refused: bool = match tb.status {
+        |atb|::TruthBoundsStatus::TruthRootWithoutTotalImage -> true,
+        _ -> false
+    };
+    require_true(oob_refused);
+
+    require_true(|entry|::integer_bounds_normalize_coeff_mod(-1i64, 7i64) == 6i64);
+
+    let poly: |pnf|::PolyNormalForm = |entry|::integer_bounds_poly_constant(5i64, 0i64);
+    require_true(poly.len == 1u64 && poly.terms[0u64].coeff == 5i64);
 }

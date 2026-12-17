@@ -1,0 +1,31 @@
+// Canonical facade entrypoints for the proof_admission_float_rules_and_admission package.
+// Wires all 3 sibling modules (egraph_hashcons, ieee_order_chains, meaning_union_and_admission).
+
+use egraph_hashcons.omg as egh;
+use ieee_order_chains.omg as ioc;
+use meaning_union_and_admission.omg as mua;
+
+public machine float_rules_egraph_key_eq(
+    a: |egh|::EGraphKey,
+    b: |egh|::EGraphKey
+) -> bool {
+    |egh|::egraph_key_eq(a, b)
+}
+
+public machine float_rules_check_ieee_order_chain(
+    goal: |ioc|::IeeeOrderEdge,
+    premises: @[|ioc|::IeeeOrderEdge],
+    count: u64
+) -> |ioc|::ChainVerdict {
+    |ioc|::check_ieee_order_chain(goal, premises, count)
+}
+
+public machine float_rules_decide_admission_route(
+    class: |mua|::ObligationClass,
+    authorized: |mua|::AdmissionSite,
+    is_primitive_derivable: bool,
+    route: |mua|::EvidenceRouteKind,
+    supplied: |mua|::AdmissionSite
+) -> |mua|::RouteVerdict {
+    |mua|::decide_admission_route(class, authorized, is_primitive_derivable, route, supplied)
+}
