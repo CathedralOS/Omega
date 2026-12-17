@@ -1,0 +1,112 @@
+// Package facade wiring all sibling Stage 05 `read/bodies/float_and_reflection` modules.
+use float_meaning.omg as fm;
+use reflection.omg as rf;
+
+// float_meaning.omg
+
+public machine classify_meaning_primitive(
+    decl: |fm|::FloatPrimitiveDecl
+) -> |fm|::FloatPrimitiveResult {
+    |fm|::classify_meaning_primitive(decl)
+}
+
+public machine resolve_meaning_format(
+    consts: @[|fm|::FormatConstRow],
+    arg: |fm|::FormatArgInput
+) -> |fm|::FormatResolveResult {
+    |fm|::resolve_meaning_format(consts, arg)
+}
+
+public machine intern_meaning_value(
+    values: @mutable [|fm|::FloatMeaningValue],
+    count: u64,
+    value: |fm|::FloatMeaningValue
+) -> |fm|::InternResult
+    requires count <= values.length
+{
+    |fm|::intern_meaning_value(values, count, value)
+}
+
+public machine canonicalize_meaning_identity(
+    values: @mutable [|fm|::FloatMeaningValue],
+    count: u64,
+    left_val: |fm|::FloatMeaningValue,
+    right_val: |fm|::FloatMeaningValue
+) -> |fm|::MeaningIdentityResult
+    requires count <= values.length
+{
+    |fm|::canonicalize_meaning_identity(values, count, left_val, right_val)
+}
+
+public machine check_formed_wrapper_term(
+    values: @[|fm|::FloatMeaningValue],
+    count: u64,
+    root: u64
+) -> u64
+    requires count <= values.length
+{
+    |fm|::check_formed_wrapper_term(values, count, root)
+}
+
+public machine verify_wrapper_guarantee(
+    values: @[|fm|::FloatMeaningValue],
+    count: u64,
+    guarantee: |fm|::WrapperGuaranteeInput
+) -> u64
+    requires count <= values.length
+{
+    |fm|::verify_wrapper_guarantee(values, count, guarantee)
+}
+
+// reflection.omg
+
+public machine has_disallowed_reflection_call_feature(
+    call: |rf|::ReflectionCallFlags
+) -> bool {
+    |rf|::has_disallowed_reflection_call_feature(call)
+}
+
+public machine dispatch_declaration_query(
+    call: |rf|::ReflectionCallFlags
+) -> |rf|::QueryDispatchResult {
+    |rf|::dispatch_declaration_query(call)
+}
+
+public machine match_unique_field(
+    fields: @[|rf|::RecordFieldRow],
+    start: u64,
+    count: u64,
+    target_name: u64
+) -> |rf|::FieldSlotMatch {
+    |rf|::match_unique_field(fields, start, count, target_name)
+}
+
+public machine validate_parameter_description_roster(
+    fields: @[|rf|::RecordFieldRow],
+    case_count: u64
+) -> u64 {
+    |rf|::validate_parameter_description_roster(fields, case_count)
+}
+
+public machine validate_member_description_roster(
+    result_kind: u64,
+    fields: @[|rf|::RecordFieldRow],
+    case_count: u64
+) -> u64 {
+    |rf|::validate_member_description_roster(result_kind, fields, case_count)
+}
+
+public machine validate_schema_description(
+    input: |rf|::SchemaQueryInput,
+    fields: @[|rf|::RecordFieldRow]
+) -> |rf|::SchemaQueryResult {
+    |rf|::validate_schema_description(input, fields)
+}
+
+public machine validate_callable_description(
+    input: |rf|::CallableQueryInput,
+    cases: @[|rf|::CaseHeaderRow],
+    case_fields: @[|rf|::RecordFieldRow]
+) -> |rf|::CallableQueryResult {
+    |rf|::validate_callable_description(input, cases, case_fields)
+}

@@ -1,4 +1,5 @@
 use binary.omg as bin;
+use expression_binary_and_erased_entrypoints.omg as ep;
 use expressions.omg as expr;
 
 public trait Stage05ExpressionBinaryAndErasedTests {
@@ -221,4 +222,18 @@ public machine test_erased_term_formation_and_single_anonymous_dispatch()
     assert_true(|expr|::classify_erased_binary_landing(false, true) == |expr|::LANDING_NONE);
     assert_true(|expr|::classify_erased_binary_landing(true, true) == |expr|::LANDING_FLOAT);
     assert_true(|expr|::classify_erased_binary_landing(true, false) == |expr|::LANDING_INTEGER);
+}
+
+public machine test_wired_all_expression_binary_and_erased_entrypoints()
+    satisfies Stage05ExpressionBinaryAndErasedTests::run
+    crashes? Trap
+{
+    // binary.omg through facade
+    assert_true(|ep|::arithmetic_operand_hint(|bin|::OP_ADD, |bin|::SCALAR_ADDR, |bin|::SCALAR_NONE, false) == |bin|::SCALAR_U64);
+    assert_true(|ep|::arithmetic_operand_hint(|bin|::OP_SUB, |bin|::SCALAR_ADDR, |bin|::SCALAR_NONE, false) == |bin|::SCALAR_ADDR);
+    assert_true(|ep|::arithmetic_operand_hint(|bin|::OP_ADD, |bin|::SCALAR_NONE, |bin|::SCALAR_NONE, false) == |bin|::SCALAR_NONE);
+
+    // expressions.omg through facade
+    assert_true(|ep|::classify_erased_binary_landing(true, true) == |expr|::LANDING_FLOAT);
+    assert_true(|ep|::classify_erased_binary_landing(false, true) == |expr|::LANDING_NONE);
 }

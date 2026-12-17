@@ -1,0 +1,109 @@
+// Package facade wiring all sibling Stage 05 `read/invocations/callback_bindings_and_clause_calls` modules.
+use callback_bindings.omg as cb;
+use dispatch.omg as d;
+
+// callback_bindings.omg
+
+public machine verify_static_conformance_selection(
+    input: |cb|::ConformanceSelectionInput
+) -> |cb|::SelectionResult {
+    |cb|::verify_static_conformance_selection(input)
+}
+
+public machine verify_static_argument_selection(
+    input: |cb|::ArgumentSelectionInput
+) -> |cb|::SelectionResult {
+    |cb|::verify_static_argument_selection(input)
+}
+
+public machine collect_forwarded_machine_binders(
+    has_application: bool,
+    explicit_entries: @[|cb|::ForwardedInput],
+    explicit_count: u64,
+    same_instantiation: bool,
+    binding_kinds: @[u64],
+    binding_count: u64,
+    out: @mutable [|cb|::ForwardedPair]
+) -> |cb|::ForwardedResult {
+    |cb|::collect_forwarded_machine_binders(has_application, explicit_entries, explicit_count, same_instantiation, binding_kinds, binding_count, out)
+}
+
+public machine evaluate_callable_application_arguments(
+    has_callee_context: bool,
+    args: @[|cb|::CallbackArgEntry],
+    arg_count: u64
+) -> |cb|::ApplicationBindResult {
+    |cb|::evaluate_callable_application_arguments(has_callee_context, args, arg_count)
+}
+
+public machine evaluate_record_application_arguments(
+    has_callee_context: bool,
+    members: @[|cb|::RecordMemberEntry],
+    member_count: u64
+) -> |cb|::ApplicationBindResult {
+    |cb|::evaluate_record_application_arguments(has_callee_context, members, member_count)
+}
+
+// dispatch.omg
+
+public machine classify_dispatch_tail(
+    stmts: @[|d|::DispatchStmt],
+    count: u64
+) -> |d|::TailClassification {
+    |d|::classify_dispatch_tail(stmts, count)
+}
+
+public machine evaluate_guarded_chain(
+    arms: @[|d|::GuardedArmInput],
+    arm_count: u64,
+    closed_only: bool
+) -> |d|::GuardedChainResult {
+    |d|::evaluate_guarded_chain(arms, arm_count, closed_only)
+}
+
+public machine evaluate_sum_structural_dispatch(
+    arms: @[|d|::SumArmInput],
+    arm_count: u64,
+    case_count: u64,
+    closed_only: bool
+) -> |d|::SumDispatchResult {
+    |d|::evaluate_sum_structural_dispatch(arms, arm_count, case_count, closed_only)
+}
+
+public machine evaluate_record_structural_dispatch(
+    arms: @[|d|::RecordArmInput],
+    arm_count: u64,
+    closed_only: bool
+) -> |d|::RecordDispatchResult {
+    |d|::evaluate_record_structural_dispatch(arms, arm_count, closed_only)
+}
+
+public machine push_case_failure_intrusive(
+    case_index: u64,
+    prop_id: u64,
+    case_head: @mutable [u32],
+    case_tail: @mutable [u32],
+    case_counts: @mutable [u64],
+    node_props: @mutable [u64],
+    node_next: @mutable [u32],
+    node_count: u64
+) -> u64
+    requires case_index < case_head.length && case_index < case_tail.length && case_index < case_counts.length
+    requires node_count < node_props.length && node_count < node_next.length
+    ensures result <= node_count + 1u64
+{
+    |d|::push_case_failure_intrusive(case_index, prop_id, case_head, case_tail, case_counts, node_props, node_next, node_count)
+}
+
+public machine collect_case_failures_fifo(
+    case_index: u64,
+    case_head: @[u32],
+    node_props: @[u64],
+    node_next: @[u32],
+    node_count: u64,
+    out_props: @mutable [u64]
+) -> u64
+    requires case_index < case_head.length
+{
+    |d|::collect_case_failures_fifo(case_index, case_head, node_props, node_next, node_count, out_props)
+}

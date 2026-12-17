@@ -1,0 +1,122 @@
+// Package facade wiring all sibling Stage 05 `read/bodies/assembly_and_rejections` modules.
+use assembly.omg as asm;
+use rejections.omg as rej;
+
+// assembly.omg
+
+public machine resolve_service_authority(
+    authority: u64,
+    traits: @[|asm|::TraitServiceEntry],
+    has_machine_scope: bool,
+    machine_scope: u64,
+    has_written_ceiling: bool,
+    written_ceiling: @[u64]
+) -> |asm|::ServiceResolveResult {
+    |asm|::resolve_service_authority(authority, traits, has_machine_scope, machine_scope, has_written_ceiling, written_ceiling)
+}
+
+public machine validate_register_operation(
+    admitted_by_catalog: bool,
+    has_contract: bool,
+    actual_bits: @[u64],
+    expected_bits: @[u64],
+    resolved_has_service: bool,
+    op_requires_service: bool
+) -> u64 {
+    |asm|::validate_register_operation(admitted_by_catalog, has_contract, actual_bits, expected_bits, resolved_has_service, op_requires_service)
+}
+
+public machine classify_msr_entry_stub(
+    is_name_node: bool,
+    symbol_valid: bool,
+    symbol_class: u64,
+    has_static_app: bool,
+    has_machine_decl: bool
+) -> u64 {
+    |asm|::classify_msr_entry_stub(is_name_node, symbol_valid, symbol_class, has_static_app, has_machine_decl)
+}
+
+public machine find_first_unranked_cyclic_block_scc(
+    block_count: u64,
+    reachable: @[bool],
+    has_ranking: @[bool],
+    succ_offsets: @[u32],
+    succ_targets: @[u32]
+) -> u64
+    requires block_count <= 64u64
+    requires block_count <= reachable.length
+    requires block_count <= has_ranking.length
+    requires block_count + 1u64 <= succ_offsets.length
+    requires succ_targets.length <= 4096u64
+    ensures result <= block_count
+{
+    |asm|::find_first_unranked_cyclic_block_scc(block_count, reachable, has_ranking, succ_offsets, succ_targets)
+}
+
+public machine solve_assembly_must_init_worklist(
+    block_count: u64,
+    all_scratch_mask: u64,
+    reachable: @[bool],
+    block_gen: @[u64],
+    block_kill: @[u64],
+    succ_offsets: @[u32],
+    succ_targets: @[u32],
+    pred_offsets: @[u32],
+    pred_sources: @[u32],
+    in_init: @mutable [u64],
+    out_init: @mutable [u64],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires block_count <= 64u64
+    requires block_count <= reachable.length
+    requires block_count <= block_gen.length
+    requires block_count <= block_kill.length
+    requires block_count + 1u64 <= succ_offsets.length
+    requires block_count + 1u64 <= pred_offsets.length
+    requires block_count <= in_init.length
+    requires block_count <= out_init.length
+    requires block_count <= in_worklist.length
+    requires block_count <= worklist.length
+{
+    |asm|::solve_assembly_must_init_worklist(
+        block_count,
+        all_scratch_mask,
+        reachable,
+        block_gen,
+        block_kill,
+        succ_offsets,
+        succ_targets,
+        pred_offsets,
+        pred_sources,
+        in_init,
+        out_init,
+        in_worklist,
+        worklist
+    )
+}
+
+// rejections.omg
+
+public machine peel_open_parameter_mismatch(
+    is_rigid: bool,
+    has_alternative: bool,
+    unconstrained: bool,
+    has_rem_excluded: bool,
+    rem_pos: u64,
+    leaves: @[|rej|::OpenLeaf],
+    exp_idx: u64,
+    found_idx: u64
+) -> |rej|::OpenParamResult {
+    |rej|::peel_open_parameter_mismatch(is_rigid, has_alternative, unconstrained, has_rem_excluded, rem_pos, leaves, exp_idx, found_idx)
+}
+
+public machine classify_mistyped(
+    expected: |rej|::TypeShapeDesc,
+    found: |rej|::TypeShapeDesc,
+    has_open_param_mismatch: bool,
+    expected_regs: @[|rej|::RegionTag],
+    found_regs: @[|rej|::RegionTag]
+) -> u64 {
+    |rej|::classify_mistyped(expected, found, has_open_param_mismatch, expected_regs, found_regs)
+}

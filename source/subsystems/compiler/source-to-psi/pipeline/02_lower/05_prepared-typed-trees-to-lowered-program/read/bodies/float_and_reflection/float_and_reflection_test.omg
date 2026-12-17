@@ -1,3 +1,4 @@
+use float_and_reflection_entrypoints.omg as ep;
 use float_meaning.omg as fm;
 use reflection.omg as rf;
 
@@ -430,4 +431,85 @@ public machine test_reflection_schema_callable_and_query_dispatch()
     assert_true(cal_res.pos_decl == 1u64);
     assert_true(cal_res.pos_callable == 2u64);
     assert_true(cal_res.pos_rev == 0u64);
+}
+
+public machine test_wired_all_float_and_reflection_entrypoints()
+    satisfies Stage05FloatAndReflectionTests::run
+    crashes? Trap
+{
+    // float_meaning.omg through facade
+    let non_float: |fm|::FloatPrimitiveDecl = |fm|::FloatPrimitiveDecl {
+        family: |fm|::FAMILY_NONE,
+        served: false,
+        is_compiler_provided: false,
+        body_is_present: false,
+        target_matches_machine_or_entry: false,
+        returns_float_meaning: false,
+        has_namespace: false,
+        any_param_const_or_mutable: false,
+        projection_op: |fm|::PROJ_NONE,
+        param_count: 0u64,
+        first_param_atom: |fm|::ATOM_NONE,
+        catalog_signature_matches: false,
+        semantic_op_id: 0u64
+    };
+    let ok_proj: |fm|::FloatPrimitiveDecl = |fm|::FloatPrimitiveDecl {
+        family: |fm|::FAMILY_PROJECTION,
+        served: true,
+        is_compiler_provided: true,
+        body_is_present: false,
+        target_matches_machine_or_entry: true,
+        returns_float_meaning: true,
+        has_namespace: true,
+        any_param_const_or_mutable: false,
+        projection_op: |fm|::PROJ_MEANING64,
+        param_count: 1u64,
+        first_param_atom: |fm|::ATOM_F64,
+        catalog_signature_matches: true,
+        semantic_op_id: 0u64
+    };
+    assert_true(|ep|::classify_meaning_primitive(non_float).status == |fm|::FM_NONE);
+    assert_true(|ep|::classify_meaning_primitive(ok_proj).status == |fm|::FM_OK);
+
+    // reflection.omg through facade
+    let clean_call: |rf|::ReflectionCallFlags = |rf|::ReflectionCallFlags {
+        query_kind: |rf|::QUERY_SCHEMA,
+        has_receiver: false,
+        evidence_arg_count: 0u64,
+        has_static_requirement_dispatch: false,
+        has_build_selection: false,
+        has_quotient_operation: false,
+        has_private_layout_operation: false,
+        has_installed_interrupt_operation: false,
+        has_layout_query: false,
+        has_native_code_layout: false,
+        has_static_machine_parameter: false,
+        has_requirement_application: false,
+        has_exact_coercion_target: false,
+        acknowledges_suspend: false,
+        acknowledges_block: false,
+        direct_selection_ok: true,
+        visible_ok: true
+    };
+    let bad_call: |rf|::ReflectionCallFlags = |rf|::ReflectionCallFlags {
+        query_kind: |rf|::QUERY_SCHEMA,
+        has_receiver: true,
+        evidence_arg_count: 0u64,
+        has_static_requirement_dispatch: false,
+        has_build_selection: false,
+        has_quotient_operation: false,
+        has_private_layout_operation: false,
+        has_installed_interrupt_operation: false,
+        has_layout_query: false,
+        has_native_code_layout: false,
+        has_static_machine_parameter: false,
+        has_requirement_application: false,
+        has_exact_coercion_target: false,
+        acknowledges_suspend: false,
+        acknowledges_block: false,
+        direct_selection_ok: true,
+        visible_ok: true
+    };
+    assert_true(!|ep|::has_disallowed_reflection_call_feature(clean_call));
+    assert_true(|ep|::has_disallowed_reflection_call_feature(bad_call));
 }

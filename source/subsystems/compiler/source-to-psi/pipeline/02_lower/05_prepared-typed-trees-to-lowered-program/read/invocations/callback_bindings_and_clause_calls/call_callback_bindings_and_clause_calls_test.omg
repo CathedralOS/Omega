@@ -1,4 +1,5 @@
 use callback_bindings.omg as cb;
+use callback_bindings_and_clause_calls_entrypoints.omg as ep;
 use dispatch.omg as d;
 
 public trait Stage05CallbackBindingsAndDispatchTests {
@@ -362,6 +363,32 @@ public machine test_intrusive_fifo_case_failure_lists()
     };
     let c2: u64 = |d|::collect_case_failures_fifo(2u64, @case_head[..], @node_props[..], @node_next[..], n4, @mutable out_props[..]);
     match c2 == 1u64 && out_props[0u64] == 20u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_wired_all_callback_bindings_and_clause_calls_entrypoints()
+    satisfies Stage05CallbackBindingsAndDispatchTests::run
+    crashes? Trap
+{
+    // callback_bindings.omg through facade
+    let empty_args: [|cb|::CallbackArgEntry; 0] = [];
+    let ok_bind: |cb|::ApplicationBindResult = |ep|::evaluate_callable_application_arguments(true, @empty_args[..], 0u64);
+    let no_ctx: |cb|::ApplicationBindResult = |ep|::evaluate_callable_application_arguments(false, @empty_args[..], 1u64);
+    match ok_bind.status == |cb|::cb_ok() && no_ctx.status == |cb|::cb_foreign_identity() {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // dispatch.omg through facade
+    let empty_stmts: [|d|::DispatchStmt; 0] = [];
+    let empty_tail: |d|::TailClassification = |ep|::classify_dispatch_tail(@empty_stmts[..], 0u64);
+    match empty_tail.tail_kind == |d|::tail_none() {
         true -> {},
         false -> {
             crash Trap;

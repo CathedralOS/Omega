@@ -1,0 +1,141 @@
+// Package facade wiring all sibling Stage 05 `read/invocations/rigid_and_signatures` modules.
+use rigid.omg as r;
+use signatures.omg as s;
+
+// rigid.omg
+
+public machine normalize_static_invocation(
+    raw: |r|::RawCallSite
+) -> |r|::StaticInvocation {
+    |r|::normalize_static_invocation(raw)
+}
+
+public machine read_callable_parameter_arguments(
+    requirement_symbol: u64,
+    params: @[|r|::StaticParamDecl],
+    param_count: u64,
+    app: |r|::StaticApplication,
+    bindings: @[|r|::StaticAppBinding],
+    binding_count: u64,
+    authored_arg_count: u64,
+    authored_arg_hash: u64,
+    supplied_types: @mutable [|r|::ScopeEntry],
+    value_args: @mutable [u64]
+) -> |r|::CallableParamArgsResult {
+    |r|::read_callable_parameter_arguments(
+        requirement_symbol,
+        params,
+        param_count,
+        app,
+        bindings,
+        binding_count,
+        authored_arg_count,
+        authored_arg_hash,
+        supplied_types,
+        value_args
+    )
+}
+
+public machine evaluate_rigid_call(
+    inv: |r|::StaticInvocation,
+    ctx: |r|::RigidLookupContext,
+    params: @[|r|::StaticParamDecl],
+    param_count: u64,
+    app: |r|::StaticApplication,
+    bindings: @[|r|::StaticAppBinding],
+    binding_count: u64,
+    metas: @[|r|::SymbolMeta],
+    meta_count: u64,
+    scope: @mutable [|r|::ScopeEntry],
+    scope_count: @mutable u64
+) -> |r|::RigidCallResult {
+    |r|::evaluate_rigid_call(inv, ctx, params, param_count, app, bindings, binding_count, metas, meta_count, scope, scope_count)
+}
+
+// signatures.omg
+
+public machine check_visible_declaration(
+    input: |s|::VisibilityInput
+) -> u64 {
+    |s|::check_visible_declaration(input)
+}
+
+public machine region_eq(
+    a: |s|::Region,
+    b: |s|::Region
+) -> bool {
+    |s|::region_eq(a, b)
+}
+
+public machine substitute_region(
+    region: |s|::Region,
+    bound: @[|s|::RegionBinding],
+    bound_count: u64,
+    sub_calls: @mutable u64
+) -> |s|::Region {
+    |s|::substitute_region(region, bound, bound_count, sub_calls)
+}
+
+public machine unify_single_region(
+    free: @[u64],
+    free_count: u64,
+    fixed: @[u64],
+    fixed_count: u64,
+    declared: |s|::Region,
+    actual: |s|::Region,
+    bound: @mutable [|s|::RegionBinding],
+    bound_count: @mutable u64,
+    unify_calls: @mutable u64
+) -> u64 {
+    |s|::unify_single_region(free, free_count, fixed, fixed_count, declared, actual, bound, bound_count, unify_calls)
+}
+
+public machine call_with_signature_values(
+    formals: @[|s|::CallFormal],
+    formal_count: u64,
+    actuals: @[|s|::CallActual],
+    arg_count: u64,
+    const_count: u64,
+    free: @[u64],
+    free_count: u64,
+    initial_bound: @[|s|::RegionBinding],
+    initial_bound_count: u64,
+    record_lifetimes: @[|s|::RegionBinding],
+    record_lifetime_count: u64,
+    has_result: bool,
+    declared_result_region: |s|::Region,
+    has_expected_result: bool,
+    expected_result_region: |s|::Region
+) -> |s|::CallCheckResult {
+    |s|::call_with_signature_values(
+        formals,
+        formal_count,
+        actuals,
+        arg_count,
+        const_count,
+        free,
+        free_count,
+        initial_bound,
+        initial_bound_count,
+        record_lifetimes,
+        record_lifetime_count,
+        has_result,
+        declared_result_region,
+        has_expected_result,
+        expected_result_region
+    )
+}
+
+public machine const_array_extent_agrees(
+    caller: u64,
+    callee: u64,
+    actual: |s|::ArrayExtent,
+    expected: |s|::ArrayExtent,
+    const_formals: @[u64],
+    const_values: @[|s|::ConstValueArg],
+    const_count: u64,
+    const_scope: @[|s|::ConstScopeInput],
+    const_scope_count: u64
+) -> bool {
+    |s|::const_array_extent_agrees(caller, callee, actual, expected, const_formals, const_values, const_count, const_scope, const_scope_count)
+}

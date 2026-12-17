@@ -1,4 +1,5 @@
 use calling.omg as cl;
+use calling_and_operators_entrypoints.omg as ep;
 use source_operators.omg as sop;
 
 public trait Stage05CallingAndOperatorsTests {
@@ -258,4 +259,21 @@ public machine test_complete_operator_decision_fast_paths()
     // Invalid core integer operand selection -> ForeignIdentity; missing operator selection on spelled op -> ForeignIdentity.
     assert_true(|sop|::complete_operator_decision(true, |sop|::OP_NODE_BINARY_SPELLED, true, false, false, false, true, @bad_core[..]).status == |sop|::OP_FOREIGN);
     assert_true(|sop|::complete_operator_decision(true, |sop|::OP_NODE_BINARY_SPELLED, true, false, false, false, true, @empty_sel[..]).status == |sop|::OP_FOREIGN);
+}
+
+public machine test_wired_all_calling_and_operators_entrypoints()
+    satisfies Stage05CallingAndOperatorsTests::run
+    crashes? Trap
+{
+    // calling.omg through facade
+    assert_true(|ep|::select_calling_purpose(true, |cl|::SCOPE_BUILD) == |cl|::SCOPE_PRODUCT);
+    assert_true(|ep|::select_calling_purpose(false, |cl|::SCOPE_BUILD) == |cl|::SCOPE_BUILD);
+    let ids: [u64; 2] = [10u64, 20u64];
+    assert_true(|ep|::match_unique_calling_instance(@ids[..], 20u64).status == |cl|::CALL_OK);
+    assert_true(|ep|::match_unique_calling_instance(@ids[..], 99u64).status != |cl|::CALL_OK);
+
+    // source_operators.omg through facade
+    let empty_sel: [|sop|::AuthoredSelectionRow; 0] = [];
+    assert_true(|ep|::complete_operator_decision(true, |sop|::OP_NODE_BINARY_SPELLED, true, false, false, false, true, @empty_sel[..]).status == |sop|::OP_FOREIGN);
+    assert_true(|ep|::check_qualified_indexed_operator(true, true, true, 0u64, false, false).status == |sop|::OP_OK);
 }
