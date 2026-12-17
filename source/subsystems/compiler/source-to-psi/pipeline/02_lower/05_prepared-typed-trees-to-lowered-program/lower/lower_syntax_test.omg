@@ -1314,6 +1314,29 @@ public machine test_declared_scalar_zero_is_a_local_store()
         |lowerer|::init_lowered_program(@mutable program);
         |lowerer|::lower_machine("", "", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
         require_ok(|lowerer|::is_ok(@program) && program.inst_count == 0);
+
+        // The default is checked against the declared type. Both the zero
+        // and its store use the carrier already chosen for the local.
+        match carrier == |tside|::TYPE_I8 {
+            false -> {},
+            true -> {
+                let tagged: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, carrier, 7, 0);
+                set_sym_type(@mutable typed, local, tagged);
+                typed.type_ref_types[1] = tagged;
+                tables.type_references.nodes[1] = |references|::TypeReferenceNode::Constrained { base_type: make_handle(0), constraints: make_span(0, 1) };
+                tables.type_references.count = 2;
+                tables.statements.statements[0] = |flow|::StatementNode::LocalData {
+                    value: |flow|::TableLocalData { type_reference: make_handle(1), is_mutable: writable, .. }
+                };
+                resolved.type_syms[0] = type_symbol;
+                |lowerer|::init_lowered_program(@mutable program);
+                |lowerer|::lower_machine("", "", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
+                require_ok(|lowerer|::is_ok(@program) && program.local_count == 1 && program.locals[0].defaulted);
+                require_ok(program.locals[0].type_id == carrier && program.inst_count == 2);
+                require_ok(program.insts[0].op == constant && program.insts[0].type_id == carrier);
+                require_ok(program.insts[1].op == |lpir|::OP_STORE_LOCAL && program.insts[1].type_id == carrier);
+            }
+        };
     }
 }
 
