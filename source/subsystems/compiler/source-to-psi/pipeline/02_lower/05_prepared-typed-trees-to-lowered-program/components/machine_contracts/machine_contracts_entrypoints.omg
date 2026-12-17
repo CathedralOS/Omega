@@ -1,0 +1,49 @@
+use contracts.omg as ct;
+use machine.omg as mc;
+
+public machine resolve_crash_ceiling(
+    declarer_kind: u64,
+    is_public_or_boundary: bool,
+    declares_none: bool,
+    has_crash_clauses: bool
+) -> |ct|::CrashCeilingResult {
+    |ct|::resolve_crash_ceiling(declarer_kind, is_public_or_boundary, declares_none, has_crash_clauses)
+}
+
+public machine has_builtin_scalar_storage(
+    scalar_kind: u64,
+    width_is_parameter: bool
+) -> bool {
+    |ct|::has_builtin_scalar_storage(scalar_kind, width_is_parameter)
+}
+
+public machine check_published_premises(
+    is_published_terminates: bool,
+    declared_premises: u64,
+    read_premises: u64
+) -> u64 {
+    |ct|::check_published_premises(is_published_terminates, declared_premises, read_premises)
+}
+
+public machine prepared_formal_values_match(
+    prepared: @[|mc|::PreparedFormalRow],
+    prepared_result_declared: bool,
+    sig: @[|mc|::PreparedFormalRow],
+    sig_result_declared: bool
+) -> bool {
+    |mc|::prepared_formal_values_match(prepared, prepared_result_declared, sig, sig_result_declared)
+}
+
+public machine validate_open_binder_slices(
+    prepared_has_value: @[bool],
+    width_count: u64,
+    extent_count: u64
+) -> |mc|::OpenBinderSliceResult {
+    |mc|::validate_open_binder_slices(prepared_has_value, width_count, extent_count)
+}
+
+public machine callback_subject_kind(
+    param: |mc|::CallbackParamDesc
+) -> u64 {
+    |mc|::callback_subject_kind(param)
+}

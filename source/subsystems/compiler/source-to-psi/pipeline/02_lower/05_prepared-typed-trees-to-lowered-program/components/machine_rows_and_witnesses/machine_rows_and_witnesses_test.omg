@@ -1,5 +1,6 @@
 use rows.omg as rw;
 use witnesses.omg as wt;
+use machine_rows_and_witnesses_entrypoints.omg as entry;
 
 public trait Stage05MachineRowsAndWitnessesTests {
     machine run()
@@ -631,4 +632,17 @@ public machine test_applied_machine_table_inline_and_open_spill()
     require_ok(hit_18.found && hit_18.machine_id == 18u64);
     let miss: |rw|::AppliedMatchLookup = |rw|::find_applied_for_symbol(snap, @entries[..], @symbol_slots[..], 100u64, 999u64);
     require_ok(!miss.found);
+}
+
+public machine test_machine_rows_and_witnesses_entrypoints_wiring()
+    satisfies Stage05MachineRowsAndWitnessesTests::run
+    crashes? Trap
+{
+    mutable tbl: |rw|::RowTable = |entry|::empty_row_table();
+    let r: |rw|::ReserveResult = |entry|::reserve_row(@mutable tbl, 10u64);
+    require_ok((r.status == |rw|::STATUS_OK) && (tbl.len == 1u64));
+
+    let cmp_ok: |wt|::SignatureCompareResult = |entry|::compare_witness_signatures(true, true, true, true);
+    let cmp_bad: |wt|::SignatureCompareResult = |entry|::compare_witness_signatures(false, false, false, false);
+    require_ok((cmp_ok.status == |rw|::STATUS_OK) && (cmp_bad.status != |rw|::STATUS_OK));
 }

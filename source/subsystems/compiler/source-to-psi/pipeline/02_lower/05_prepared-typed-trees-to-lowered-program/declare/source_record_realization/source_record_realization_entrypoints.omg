@@ -1,0 +1,66 @@
+use realization.omg as rl;
+use source_records.omg as sr;
+
+public machine build_field_coordinates(
+    symbols: @[u64],
+    field_ids: @[u64],
+    out: @mutable [|rl|::FieldCoord]
+) -> |rl|::CoordBuildResult
+    ensures result.count <= out.length
+{
+    |rl|::build_field_coordinates(symbols, field_ids, out)
+}
+
+public machine lookup_field_coordinate(
+    coords: @[|rl|::FieldCoord],
+    count: u64,
+    symbol: u64
+) -> |rl|::CoordLookupResult
+    requires count <= coords.length
+{
+    |rl|::lookup_field_coordinate(coords, count, symbol)
+}
+
+public machine realize_layout_header(
+    has_schema: bool,
+    has_fields: bool,
+    has_retired: bool,
+    has_extent: bool,
+    plan_kind: u64,
+    represented_case_count: u64,
+    semantic_case_count: u64,
+    schema_case_count: u64,
+    sum_case_count: u64
+) -> u64 {
+    |rl|::realize_layout_header(
+        has_schema,
+        has_fields,
+        has_retired,
+        has_extent,
+        plan_kind,
+        represented_case_count,
+        semantic_case_count,
+        schema_case_count,
+        sum_case_count
+    )
+}
+
+public machine same_formal_type(
+    selected: |sr|::FormalTypeRef,
+    declared: |sr|::FormalTypeRef
+) -> bool {
+    |sr|::same_formal_type(selected, declared)
+}
+
+public machine expected_symbol_set_new(
+) -> |sr|::ExpectedSymbolSet {
+    |sr|::expected_symbol_set_new()
+}
+
+public machine expected_symbol_set_insert(
+    symbol_set: @mutable |sr|::ExpectedSymbolSet,
+    open_slots: @mutable [|sr|::ExpectedSymbolSlot],
+    candidate: |sr|::ExpectedSymbolHandle
+) -> u8 {
+    |sr|::expected_symbol_set_insert(symbol_set, open_slots, candidate)
+}

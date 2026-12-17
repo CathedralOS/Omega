@@ -1,0 +1,34 @@
+use correspondence.omg as cor;
+use layouts.omg as lay;
+
+public machine lookup_layout_plan(
+    plans: @[|cor|::LayoutPlanEntry],
+    identity: u64
+) -> u64 {
+    |cor|::lookup_layout_plan(plans, identity)
+}
+
+public machine lookup_structural_type(
+    rows: @[|cor|::StructuralTypeRow],
+    record_id: u64
+) -> |cor|::StructuralLookup {
+    |cor|::lookup_structural_type(rows, record_id)
+}
+
+public machine publish_record_layouts(
+    plans: @[|lay|::SortedPlanKey],
+    any_authored_layout: bool,
+    candidates: @[|lay|::LayoutCandidate],
+    schemas: @[|lay|::SortedSchemaEntry],
+    out_apps: @mutable [|lay|::LayoutApplicationOut]
+) -> |lay|::PublishLayoutsOutcome {
+    |lay|::publish_record_layouts(plans, any_authored_layout, candidates, schemas, out_apps)
+}
+
+public machine validate_target_geometry(
+    inputs: @[|lay|::TargetFactsRow],
+    members: @[|lay|::TargetFactsRow],
+    is_sum: bool
+) -> |lay|::TargetGeometryOutcome {
+    |lay|::validate_target_geometry(inputs, members, is_sum)
+}

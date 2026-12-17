@@ -1,5 +1,6 @@
 use correspondence.omg as cor;
 use layouts.omg as lay;
+use source_layouts_entrypoints.omg as entry;
 
 public data Trap {}
 
@@ -282,4 +283,20 @@ public machine test_target_geometry_receipts_and_sum_report_skip()
     ];
     let bad_geom: |lay|::TargetGeometryOutcome = |lay|::validate_target_geometry(@inputs[..], @tampered[..], false);
     assert_eq_u64(bad_geom.status, |lay|::STATUS_MALFORMED);
+}
+
+public machine test_source_layouts_entrypoints_wiring()
+    satisfies Stage05SourceLayoutsTests::run
+    crashes? Trap
+{
+    let plans: [|cor|::LayoutPlanEntry; 2] = [
+        |cor|::LayoutPlanEntry { identity: 10u64, plan_index: 1u64 },
+        |cor|::LayoutPlanEntry { identity: 20u64, plan_index: 2u64 }
+    ];
+    assert_eq_u64(|entry|::lookup_layout_plan(@plans[..], 20u64), 2u64);
+    assert_eq_u64(|entry|::lookup_layout_plan(@plans[..], 99u64), |cor|::NOT_FOUND);
+
+    let row: [|lay|::TargetFactsRow; 1] = [|lay|::TargetFactsRow { target_id: 1u64, pointer_size: 8u64, pointer_alignment: 8u64, case_tag_size: 4u64, case_tag_alignment: 4u64, little_endian: true }];
+    let geom: |lay|::TargetGeometryOutcome = |entry|::validate_target_geometry(@row[..], @row[..], false);
+    assert_eq_u64(geom.status, |lay|::STATUS_OK);
 }

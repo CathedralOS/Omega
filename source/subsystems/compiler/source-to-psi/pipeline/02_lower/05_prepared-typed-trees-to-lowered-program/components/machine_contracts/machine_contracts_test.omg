@@ -1,5 +1,6 @@
 use contracts.omg as ct;
 use machine.omg as mc;
+use machine_contracts_entrypoints.omg as entry;
 
 public trait Stage05MachineContractsTests {
     machine run()
@@ -413,4 +414,16 @@ public machine test_open_qualification_params_csr_closure()
     assert_true(closed_len == 4u64);
     assert_true(queue_out[0u64] == 0u64 && queue_out[1u64] == 1u64 && queue_out[2u64] == 2u64 && queue_out[3u64] == 3u64);
     assert_true(visited[0u64] && visited[1u64] && visited[2u64] && visited[3u64] && !visited[4u64] && !visited[5u64]);
+}
+
+public machine test_machine_contracts_entrypoints_wiring()
+    satisfies Stage05MachineContractsTests::run
+    crashes? Trap
+{
+    assert_true(|entry|::has_builtin_scalar_storage(|ct|::SCALAR_INT, false));
+    assert_true(|entry|::check_published_premises(true, 2u64, 2u64) == |ct|::MC_OK);
+
+    let row: [|mc|::PreparedFormalRow; 1] = [|mc|::PreparedFormalRow { declared: true, erased: false, borrowed: false, has_value_id: true, value_id: 1u64 }];
+    assert_true(|entry|::prepared_formal_values_match(@row[..], true, @row[..], true));
+    assert_true(!|entry|::prepared_formal_values_match(@row[..], true, @row[..], false));
 }

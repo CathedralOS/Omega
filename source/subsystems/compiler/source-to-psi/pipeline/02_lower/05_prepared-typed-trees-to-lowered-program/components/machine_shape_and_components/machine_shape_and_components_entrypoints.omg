@@ -1,0 +1,40 @@
+use components.omg as cp;
+use shape.omg as sh;
+
+public machine is_unapplied_map_body(
+    has_owner: bool,
+    owner: |cp|::ConformanceMapRow
+) -> bool {
+    |cp|::is_unapplied_map_body(has_owner, owner)
+}
+
+public machine shares_enclosing_map(
+    rigid_mode: bool,
+    caller_has_owner: bool,
+    caller_owner: |cp|::ConformanceMapRow,
+    member_has_owner: bool,
+    member_owner: |cp|::ConformanceMapRow
+) -> bool {
+    |cp|::shares_enclosing_map(rigid_mode, caller_has_owner, caller_owner, member_has_owner, member_owner)
+}
+
+public machine select_served_refusal(
+    rows: @[|sh|::DeferredRefusalRow],
+    decl_symbol: u64,
+    has_alternative: bool
+) -> |sh|::ServedResult {
+    |sh|::select_served_refusal(rows, decl_symbol, has_alternative)
+}
+
+public machine validate_machine_declaration(
+    decl: |sh|::MachineDeclRow
+) -> |sh|::DeclCheckResult {
+    |sh|::validate_machine_declaration(decl)
+}
+
+public machine validate_machine_shape(
+    params: @[|sh|::TypeParamRow],
+    input: |sh|::MachineShapeInput
+) -> u64 {
+    |sh|::validate_machine_shape(params, input)
+}

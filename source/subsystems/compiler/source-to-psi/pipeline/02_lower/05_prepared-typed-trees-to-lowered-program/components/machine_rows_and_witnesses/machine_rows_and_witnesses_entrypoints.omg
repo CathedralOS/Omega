@@ -1,0 +1,45 @@
+use rows.omg as rw;
+use witnesses.omg as wt;
+
+public machine empty_row_table(
+) -> |rw|::RowTable
+    ensures result.len == 0u64
+{
+    |rw|::empty_row_table()
+}
+
+public machine reserve_row(
+    table: @mutable |rw|::RowTable,
+    symbol: u64
+) -> |rw|::ReserveResult
+    requires table.len <= 16u64
+    ensures table.len <= 16u64
+{
+    |rw|::reserve_row(table, symbol)
+}
+
+public machine new_applied_machine_table(
+) -> |rw|::AppliedMachineTable {
+    |rw|::new_applied_machine_table()
+}
+
+public machine select_witness_header(
+    input: |wt|::WitnessSelectionInput
+) -> |wt|::WitnessSelectionResult {
+    |wt|::select_witness_header(input)
+}
+
+public machine compare_witness_signatures(
+    signatures_equal: bool,
+    same_forward_with_free: bool,
+    same_backward_with_free: bool,
+    equal_after_renaming: bool
+) -> |wt|::SignatureCompareResult {
+    |wt|::compare_witness_signatures(signatures_equal, same_forward_with_free, same_backward_with_free, equal_after_renaming)
+}
+
+public machine validate_applied_service_call(
+    input: |wt|::AppliedServiceInput
+) -> u64 {
+    |wt|::validate_applied_service_call(input)
+}

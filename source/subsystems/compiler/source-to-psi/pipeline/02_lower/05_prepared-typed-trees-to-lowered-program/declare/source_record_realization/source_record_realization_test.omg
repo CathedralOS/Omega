@@ -1,5 +1,6 @@
 use source_records.omg as sr;
 use realization.omg as rl;
+use source_record_realization_entrypoints.omg as entry;
 
 public data Trap {}
 
@@ -404,4 +405,23 @@ public machine test_expected_symbol_set_inline_and_open_promotion()
         @mutable open_slots[..],
         |sr|::ExpectedSymbolHandle { arena_index: 32u32, generation: 1u32 }
     ) == |sr|::EXPECTED_SYMBOL_DUPLICATE);
+}
+
+public machine test_source_record_realization_entrypoints_wiring()
+    satisfies Stage05SourceRecordRealizationTests::run
+    crashes? Trap
+{
+    let syms: [u64; 2] = [20u64, 10u64];
+    let fids: [u64; 2] = [2u64, 1u64];
+    mutable coords: [|rl|::FieldCoord; 2];
+    let built: |rl|::CoordBuildResult = |entry|::build_field_coordinates(@syms[..], @fids[..], @mutable coords[..]);
+    assert_true((built.status == |rl|::RL_OK) && (built.count == 2u64));
+    let hit: |rl|::CoordLookupResult = |entry|::lookup_field_coordinate(@coords[..], built.count, 10u64);
+    assert_true((hit.status == |rl|::RL_OK) && (hit.field_id == 1u64));
+
+    mutable set: |sr|::ExpectedSymbolSet = |entry|::expected_symbol_set_new();
+    mutable open_slots: [|sr|::ExpectedSymbolSlot; 4];
+    let h: |sr|::ExpectedSymbolHandle = |sr|::ExpectedSymbolHandle { arena_index: 3u32, generation: 1u32 };
+    assert_true(|entry|::expected_symbol_set_insert(@mutable set, @mutable open_slots[..], h) == |sr|::EXPECTED_SYMBOL_ADDED);
+    assert_true(|entry|::expected_symbol_set_insert(@mutable set, @mutable open_slots[..], h) == |sr|::EXPECTED_SYMBOL_DUPLICATE);
 }

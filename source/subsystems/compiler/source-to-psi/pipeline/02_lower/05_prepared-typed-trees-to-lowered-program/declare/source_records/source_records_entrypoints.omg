@@ -1,0 +1,25 @@
+use application_regions.omg as ar;
+use opaque.omg as op;
+
+public machine retained_regions(
+    nodes: @[|ar|::TypeRefNodeRow],
+    lifetime_pool: @[u64],
+    children_pool: @[u64],
+    root_ref: u64,
+    ancestors: @mutable [|ar|::AncestorEntry],
+    pending: @mutable [|ar|::PendingFrame],
+    out_regions: @mutable [|ar|::RetainedRegionOut],
+    step_budget: u64
+) -> |ar|::RetainedRegionsOutcome
+    ensures result.region_count <= out_regions.length
+{
+    |ar|::retained_regions(nodes, lifetime_pool, children_pool, root_ref, ancestors, pending, out_regions, step_budget)
+}
+
+public machine prepare_opaque_carriers(
+    selections: @[|op|::OpaqueSelectionRow],
+    record_sources: @[|op|::RecordSourceRow],
+    out_carriers: @mutable [|op|::OpaqueCarrierEntry]
+) -> |op|::PrepareOpaqueOutcome {
+    |op|::prepare_opaque_carriers(selections, record_sources, out_carriers)
+}

@@ -1,0 +1,55 @@
+use callable_signatures.omg as csig;
+use signatures.omg as msig;
+
+public machine admit_static_requirement(
+    has_type_params: bool,
+    has_conformance_bounds: bool,
+    has_closed_app: bool,
+    conformance_bounds_served: bool,
+    is_boundary: bool,
+    is_default: bool,
+    abstract_schema: bool,
+    binder_symbols: @[u64]
+) -> |csig|::StaticReqCheck {
+    |csig|::admit_static_requirement(
+        has_type_params,
+        has_conformance_bounds,
+        has_closed_app,
+        conformance_bounds_served,
+        is_boundary,
+        is_default,
+        abstract_schema,
+        binder_symbols
+    )
+}
+
+public machine retain_signature_view_insert(
+    views: @mutable [|csig|::RetainedView],
+    cur_len: u64,
+    owner: u64,
+    sig_id: u64
+) -> |csig|::RetainResult
+    requires cur_len <= views.length
+    ensures result.new_len <= views.length
+{
+    |csig|::retain_signature_view_insert(views, cur_len, owner, sig_id)
+}
+
+public machine plan_machine_scope(
+    reading_kind: u64,
+    is_rigid: bool,
+    has_rigid_params_to_add: bool,
+    has_requires_facts: bool,
+    source_alt_count: u64
+) -> |msig|::MachineScopePlan {
+    |msig|::plan_machine_scope(reading_kind, is_rigid, has_rigid_params_to_add, has_requires_facts, source_alt_count)
+}
+
+public machine validate_scope_symbols(
+    scope: @[|msig|::ScopeBinding],
+    len: u64
+) -> u64
+    requires len <= scope.length
+{
+    |msig|::validate_scope_symbols(scope, len)
+}

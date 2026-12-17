@@ -1,5 +1,6 @@
 use application_regions.omg as ar;
 use opaque.omg as op;
+use source_records_entrypoints.omg as entry;
 
 public data Trap {}
 
@@ -472,4 +473,37 @@ public machine test_publish_opaque_carriers_demand_and_layout_rebase()
         @mutable published[..]
     );
     assert_eq_u64(again.status, |op|::OPAQUE_ERR_VISIBLE_CONTENTS);
+}
+
+public machine test_source_records_entrypoints_wiring()
+    satisfies Stage05SourceRecordsTests::run
+    crashes? Trap
+{
+    mutable nodes: [|ar|::TypeRefNodeRow; 1];
+    let lifetimes: [u64; 1] = [0u64];
+    let children: [u64; 1] = [0u64];
+    mutable ancestors: [|ar|::AncestorEntry; 2];
+    mutable pending: [|ar|::PendingFrame; 2];
+    mutable out_regions: [|ar|::RetainedRegionOut; 2];
+    let reg: |ar|::RetainedRegionsOutcome = |entry|::retained_regions(
+        @nodes[0u64..0u64],
+        @lifetimes[0u64..0u64],
+        @children[0u64..0u64],
+        0u64,
+        @mutable ancestors[..],
+        @mutable pending[..],
+        @mutable out_regions[..],
+        8u64
+    );
+    assert_eq_u64(reg.status, |ar|::REG_ERR_OUT_OF_RANGE);
+
+    let sels: [|op|::OpaqueSelectionRow; 1] = [|op|::OpaqueSelectionRow { opaque_decl_symbol: 10u64, carrier_decl_symbol: 20u64, carrier_type_id: 2u64 }];
+    let srcs: [|op|::RecordSourceRow; 2] = [
+        |op|::RecordSourceRow { structural_type_id: 1u64, decl_symbol: 10u64 },
+        |op|::RecordSourceRow { structural_type_id: 2u64, decl_symbol: 20u64 }
+    ];
+    mutable out_carriers: [|op|::OpaqueCarrierEntry; 2];
+    let prep: |op|::PrepareOpaqueOutcome = |entry|::prepare_opaque_carriers(@sels[..], @srcs[..], @mutable out_carriers[..]);
+    assert_eq_u64(prep.status, |op|::OPAQUE_OK);
+    assert_eq_u64(prep.carrier_count, 1u64);
 }
