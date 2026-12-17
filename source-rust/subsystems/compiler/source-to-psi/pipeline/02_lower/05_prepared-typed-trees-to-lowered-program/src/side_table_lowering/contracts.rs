@@ -1825,7 +1825,6 @@ fn expand_domain_constraints_on_scope(
         let Some(domain_def) = context.constraint_definition(type_ref, ordinal) else {
             continue;
         };
-        let raw = domain_def.name.as_str(context.syntax);
         if context.policy_for_constraint(type_ref, ordinal).is_some() {
             continue;
         }
@@ -1841,7 +1840,7 @@ fn expand_domain_constraints_on_scope(
                 continue;
             }
         }
-        let issued = super::access::domains(context, base_scope.machine_id, raw)?;
+        let issued = super::access::declared_domains(context, base_scope.machine_id, domain_def)?;
         let facts: Vec<ProofFact> = context.syntax.items.proof_facts(domain_def.facts).to_vec();
         if facts.is_empty() {
             if !issued.is_empty() {

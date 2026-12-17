@@ -621,15 +621,14 @@ pub(super) fn declarations(
     Ok(domains)
 }
 
-pub(super) fn domains(
+// A carrier can select one of several declarations with the same qualified
+// spelling. Preserve that selection through issuance and alias expansion.
+pub(super) fn declared_domains(
     context: &SideTableContext<'_>,
     machine: MachineId,
-    name: &str,
+    definition: &DomainDefinition,
 ) -> Checked<crate::body::DomainSet> {
     let mut set = crate::body::DomainSet::EMPTY;
-    let Some(definition) = context.domain_definition_by_name(name) else {
-        return Ok(set);
-    };
     if let Some(alias) = &definition.alias {
         for constituent in &alias.constituents {
             let path = context.syntax.items.identifier_path_members(*constituent);
@@ -642,7 +641,7 @@ pub(super) fn domains(
                 .collect::<Vec<_>>()
                 .join("::");
             let target = context
-                .domain_definition_by_name(&name)
+                .domain_for_type(&name, context.type_reference_type(definition.target_type))
                 .ok_or_else(|| unsupported(machine))?;
             if target.alias.is_some() {
                 return Err(unsupported(machine));
@@ -669,10 +668,14 @@ pub(super) fn application(
     name: &str,
     carrier: Option<ValueType>,
 ) -> Checked<crate::body::DomainSet> {
-    let name = carrier
-        .and_then(|subject| carrier_domain(context, subject, name))
-        .map_or(name, |definition| definition.name.as_str(context.syntax));
-    let mut set = domains(context, machine, name)?;
+    let selected = match carrier {
+        Some(subject) => carrier_domain(context, subject, name),
+        None => context.domain_definition_by_name(name),
+    };
+    let Some(definition) = selected else {
+        return Ok(crate::body::DomainSet::EMPTY);
+    };
+    let mut set = declared_domains(context, machine, definition)?;
     if set.is_empty() {
         return Ok(set);
     }
@@ -695,10 +698,7 @@ pub(super) fn application(
         }
     }
     context.issued_domains.extend(set.members());
-    if let Some(alias) = context
-        .domain_definition_by_name(name)
-        .and_then(|domain| domain.alias.as_ref())
-    {
+    if let Some(alias) = &definition.alias {
         let Some(ValueType::Record(record, ..)) = carrier else {
             return Err(unsupported(machine));
         };
@@ -710,7 +710,7 @@ pub(super) fn application(
                 .collect::<Vec<_>>()
                 .join("::");
             let declaration = context
-                .domain_definition_by_name(&name)
+                .domain_for_type(&name, context.type_reference_type(definition.target_type))
                 .ok_or_else(|| unsupported(machine))?;
             if !needs_membership(context, declaration) {
                 let marker = context
