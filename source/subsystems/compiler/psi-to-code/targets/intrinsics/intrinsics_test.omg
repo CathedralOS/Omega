@@ -110,7 +110,7 @@ public machine test_retired_tag_and_identity_encodings(
     let slot_be: [u8; 4] = [0u8, 0u8, 0u8, 3u8];
     |dde|::dde_raw(@mutable bufs.dde, @slot_be[..]);
     |dde|::dde_byte(@mutable bufs.dde, |ti|::ACCESSOR_OP_READ);
-    let c_read_stream: [u8; 32] = |dde|::dde_finish(@mutable bufs.dde);
+    let c_read_stream: [u8; 32] = |dde|::dde_finish(@bufs.dde);
     require_true(digest_eq(c_read, c_read_stream) && !digest_eq(c_read, c_swap));
 
     let r_acc: |ti|::IdentityBytesResult = |ti|::encode_accessor_scalar_access_identity(c_read, placement, 3u32, |ti|::ACCESSOR_OP_READ, @mutable out[..]);

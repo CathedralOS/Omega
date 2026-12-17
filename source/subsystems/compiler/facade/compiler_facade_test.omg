@@ -1363,7 +1363,7 @@ machine make_graph_package_digest(
     mutable encoder: |digest_encoder|::DomainDigestEncoder;
     |digest_encoder|::dde_init(@mutable encoder, "OMEGA-FACADE-GRAPH-PKG-V1\0");
     |digest_encoder|::dde_bytes(@mutable encoder, label_bytes);
-    |build_dep_graph|::PackageKeyDigest { bytes: |digest_encoder|::dde_finish(@mutable encoder) }
+    |build_dep_graph|::PackageKeyDigest { bytes: |digest_encoder|::dde_finish(@encoder) }
 }
 
 machine read_little_endian_u16(

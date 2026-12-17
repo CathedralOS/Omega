@@ -117,7 +117,7 @@ machine bytes_eq(
     }
 }
 
-machine test_descriptor_geometry_and_carrier_layout(
+public machine test_descriptor_geometry_and_carrier_layout(
     bufs: @mutable RuntimeAbiTestBufs
 )
     satisfies RuntimeAbiTests::run
@@ -154,7 +154,7 @@ machine test_descriptor_geometry_and_carrier_layout(
     require_true(|ra|::NATIVE_FOREIGN_FRAME_ALIGNMENT == 8u32);
 }
 
-machine test_activation_owners(
+public machine test_activation_owners(
     bufs: @mutable RuntimeAbiTestBufs
 )
     satisfies RuntimeAbiTests::run
@@ -189,7 +189,7 @@ machine test_activation_owners(
     require_true(!|ao|::execution_owner_home_for_target(1u64, bad_mult).some);
 }
 
-machine test_scalar_storage_codec_exhaustive(
+public machine test_scalar_storage_codec_exhaustive(
     bufs: @mutable RuntimeAbiTestBufs
 )
     satisfies RuntimeAbiTests::run
@@ -302,7 +302,7 @@ machine test_scalar_storage_codec_exhaustive(
     }
 }
 
-machine test_static_interrupts_geometry(
+public machine test_static_interrupts_geometry(
     bufs: @mutable RuntimeAbiTestBufs
 )
     satisfies RuntimeAbiTests::run
@@ -333,7 +333,7 @@ machine test_static_interrupts_geometry(
     require_true(!|si|::interrupt_entry_plan_fatal_context(0u32, 64u32, 64u32).some);
 }
 
-machine test_network_address_classful(
+public machine test_network_address_classful(
     bufs: @mutable RuntimeAbiTestBufs
 )
     satisfies RuntimeAbiTests::run
@@ -349,7 +349,7 @@ machine test_network_address_classful(
     require_true(|na|::host_internet_address_host_number(a3) == 1027u32);
 }
 
-machine test_windows_provider_companion(
+public machine test_windows_provider_companion(
     bufs: @mutable RuntimeAbiTestBufs
 )
     satisfies RuntimeAbiTests::run
@@ -388,7 +388,7 @@ machine test_windows_provider_companion(
     require_true(!|wp|::needs_windows_internet_companion(@poisoned[..], @pool[..]));
 }
 
-machine test_descriptor_io_identities_and_syscalls(
+public machine test_descriptor_io_identities_and_syscalls(
     bufs: @mutable RuntimeAbiTestBufs
 )
     satisfies RuntimeAbiTests::run
@@ -453,7 +453,7 @@ machine test_descriptor_io_identities_and_syscalls(
     |dde|::dde_bytes(@mutable bufs.enc, @libc[..]);
     |dde|::dde_bytes(@mutable bufs.enc, @s_write[..]);
     |dde|::dde_bytes(@mutable bufs.enc, @v_x64[..]);
-    let expected_lx_w: [u8; 32] = |dde|::dde_finish(@mutable bufs.enc);
+    let expected_lx_w: [u8; 32] = |dde|::dde_finish(@bufs.enc);
     require_true(lx_w.ok && digest32_eq(lx_w.identity_digest, expected_lx_w));
 
     let mac_x64_r: |dio|::ForeignLocatorDigest = |dio|::digest_macho_dylib_symbol(@mutable bufs.enc, |ra|::PROFILE_MACOS_X64, @dylib[..], @u_read[..]);
@@ -462,21 +462,21 @@ machine test_descriptor_io_identities_and_syscalls(
     |dde|::dde_byte(@mutable bufs.enc, |ra|::FOREIGN_LOC_MACHO_DYLIB_SYMBOL);
     |dde|::dde_bytes(@mutable bufs.enc, @dylib[..]);
     |dde|::dde_bytes(@mutable bufs.enc, @u_read[..]);
-    require_true(mac_x64_r.ok && digest32_eq(mac_x64_r.identity_digest, |dde|::dde_finish(@mutable bufs.enc)));
+    require_true(mac_x64_r.ok && digest32_eq(mac_x64_r.identity_digest, |dde|::dde_finish(@bufs.enc)));
 
     |dde|::dde_init(@mutable bufs.enc, @domain[..]);
     |dde|::dde_bytes(@mutable bufs.enc, "windows_x86_64");
     |dde|::dde_byte(@mutable bufs.enc, |ra|::FOREIGN_LOC_PE_BY_NAME);
     |dde|::dde_bytes(@mutable bufs.enc, @msvcrt[..]);
     |dde|::dde_bytes(@mutable bufs.enc, @u_write[..]);
-    require_true(win_w.ok && digest32_eq(win_w.identity_digest, |dde|::dde_finish(@mutable bufs.enc)));
+    require_true(win_w.ok && digest32_eq(win_w.identity_digest, |dde|::dde_finish(@bufs.enc)));
 
     // Negative twin: invalid target profile fails closed.
     let bad_tgt: |dio|::ForeignLocatorDigest = |dio|::digest_elf_versioned(@mutable bufs.enc, 99u8, @libc[..], @s_write[..], @v_x64[..]);
     require_true(!bad_tgt.ok && !|dio|::descriptor_import(@mutable bufs.enc, bad_tgt).some);
 }
 
-machine test_borrowed_storage_canonical_bytes_and_roundtrip(
+public machine test_borrowed_storage_canonical_bytes_and_roundtrip(
     bufs: @mutable RuntimeAbiTestBufs
 )
     satisfies RuntimeAbiTests::run
@@ -660,7 +660,7 @@ machine test_borrowed_storage_canonical_bytes_and_roundtrip(
     ).error == |bs|::BS_ERR_INVALID_ALIGNMENT);
 }
 
-machine test_borrowed_storage_full_truncation_and_v2(
+public machine test_borrowed_storage_full_truncation_and_v2(
     bufs: @mutable RuntimeAbiTestBufs
 )
     satisfies RuntimeAbiTests::run
@@ -1195,7 +1195,7 @@ machine test_borrowed_storage_full_truncation_and_v2(
     }
 }
 
-machine test_scalar_reference_codec_fail_closed(
+public machine test_scalar_reference_codec_fail_closed(
     bufs: @mutable RuntimeAbiTestBufs
 )
     satisfies RuntimeAbiTests::run
