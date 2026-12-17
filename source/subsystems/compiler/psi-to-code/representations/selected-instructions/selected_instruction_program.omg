@@ -65,6 +65,7 @@ public const SEL_OP_MNEG: u8 = 45u8;
 public const SEL_OP_UBFX: u8 = 46u8;
 public const SEL_OP_SBFX: u8 = 47u8;
 public const SEL_OP_EXTEND_INTEGER_WORD: u8 = 54;
+public const SEL_OP_BIT_OP: u8 = 55u8;
 public const SEL_OP_SATURATING_INTEGER: u8 = 53u8;
 public const SEL_OP_TRAPPING_INTEGER: u8 = 48u8;
 // Alpha materializes predicates directly, with no machine flags.
@@ -73,6 +74,11 @@ public const SEL_OP_ALPHA_COMPARE_RI: u8 = 50u8;
 public const SEL_OP_ALPHA_BOOL_NOT: u8 = 51u8;
 // Select one of the two compared values using the CSEL less/greater predicate.
 public const SEL_OP_ALPHA_MIN_MAX: u8 = 52u8;
+
+// Scalar bit operation kinds (`auxiliary_kind` on `SEL_OP_BIT_OP`; `shift_amount` holds carrier width 8/16/32/64).
+public const SEL_BIT_OP_LEADING_ZEROS: u8 = 1u8;
+public const SEL_BIT_OP_TRAILING_ZEROS: u8 = 2u8;
+public const SEL_BIT_OP_SWAP_BYTES: u8 = 3u8;
 
 // Auxiliary tags on ordinary arithmetic and division.
 public const SEL_ARITH_WRAPPING: u8 = 0u8;

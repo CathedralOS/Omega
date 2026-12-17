@@ -115,6 +115,23 @@ public machine scalar_constant(
 // checked form has a machine-local representability obligation.
 public const ADMIT_OP_INTEGER_EXACT_CAST: u8 = 27;
 public const ADMIT_OP_INTEGER_WIDEN: u8 = 28;
+public const ADMIT_OP_LEADING_ZEROS: u8 = 29;
+public const ADMIT_OP_TRAILING_ZEROS: u8 = 30;
+public const ADMIT_OP_SWAP_BYTES: u8 = 31;
+
+public machine is_scalar_bit_op(
+    kind: u8
+) -> bool {
+    kind == ADMIT_OP_LEADING_ZEROS || kind == ADMIT_OP_TRAILING_ZEROS || kind == ADMIT_OP_SWAP_BYTES
+}
+
+public machine valid_scalar_bit_op(
+    kind: u8,
+    scalar_type: u8
+) -> bool {
+    let bits: u16 = integer_bits(scalar_type);
+    is_scalar_bit_op(kind) && !signed_integer(scalar_type) && (bits == 8 || bits == 16 || bits == 32 || bits == 64)
+}
 
 public data IntegerConversion [copy] {
     source_type: u8;

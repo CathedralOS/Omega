@@ -452,7 +452,7 @@ machine opcode_is_imm_def_trackable(
         || opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8
         || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16
         || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_ROR_RI || opcode == |selected_ir|::SEL_OP_UBFX
-        || opcode == |selected_ir|::SEL_OP_SBFX
+        || opcode == |selected_ir|::SEL_OP_SBFX || opcode == |selected_ir|::SEL_OP_BIT_OP
 }
 
 // A left shift followed by an equal right shift keeps exactly the low
@@ -1118,7 +1118,7 @@ machine opcode_is_cse_eligible(
         || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16
         || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_SEXT_I8
         || opcode == |selected_ir|::SEL_OP_SEXT_I16 || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MUL_RI
-        || opcode == |selected_ir|::SEL_OP_ROR_RI || opcode == |selected_ir|::SEL_OP_UBFX || opcode == |selected_ir|::SEL_OP_SBFX
+        || opcode == |selected_ir|::SEL_OP_ROR_RI || opcode == |selected_ir|::SEL_OP_UBFX || opcode == |selected_ir|::SEL_OP_SBFX || opcode == |selected_ir|::SEL_OP_BIT_OP
 }
 
 machine opcode_is_commutative_rr(
@@ -1454,6 +1454,69 @@ machine branch_cond_to_mat_bool_aux(
     }
 }
 
+machine eval_scalar_bit_op(
+    aux: u8,
+    width: u8,
+    lhs_val: u64
+) -> u64 {
+    let val: u64 = match width {
+        8u8 -> lhs_val & 255u64,
+        16u8 -> lhs_val & 65535u64,
+        32u8 -> lhs_val & 4294967295u64,
+        _ -> lhs_val
+    };
+    match aux {
+        |selected_ir|::SEL_BIT_OP_LEADING_ZEROS -> {
+            let shifted: u64 = match width {
+                8u8 -> val <<% 56u64,
+                16u8 -> val <<% 48u64,
+                32u8 -> val <<% 32u64,
+                _ -> val
+            };
+            count_clz(shifted, width as u64, 0u64)
+        },
+        |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS ->
+            match val == 0u64 {
+                true -> width as u64,
+                false -> count_ctz(val, width as u64, 0u64)
+            },
+        _ ->
+            match width {
+                8u8 -> val,
+                16u8 -> ((val & 255u64) <<% 8u64) | ((val >> 8u64) & 255u64),
+                32u8 -> ((val & 255u64) <<% 24u64) | (((val >> 8u64) & 255u64) <<% 16u64) | (((val >> 16u64) & 255u64) <<% 8u64) | ((val >> 24u64) & 255u64),
+                _ ->
+                    ((val & 255u64) <<% 56u64) | (((val >> 8u64) & 255u64) <<% 48u64) | (((val >> 16u64) & 255u64) <<% 40u64) | (((val >> 24u64) & 255u64) <<% 32u64) | (((val >> 32u64) & 255u64) <<% 24u64) | (((val >> 40u64) & 255u64) <<% 16u64) | (((val >> 48u64) & 255u64) <<% 8u64) | ((val >> 56u64) & 255u64)
+            }
+    }
+
+    machine count_clz(
+        word: u64,
+        remaining: u64,
+        acc: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition remaining == 0u64 || (word & SIGN_BIT_U64) != 0u64 {
+            true -> acc,
+            false -> count_clz(word <<% 1u64, remaining - 1u64, acc +% 1u64)
+        }
+    }
+
+    machine count_ctz(
+        word: u64,
+        remaining: u64,
+        acc: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition remaining == 0u64 || (word & 1u64) != 0u64 {
+            true -> acc,
+            false -> count_ctz(word >> 1u64, remaining - 1u64, acc +% 1u64)
+        }
+    }
+}
+
 machine try_fold_constant_or_self_cancel(
     inst: |selected_ir|::SelectedInstructionEntry,
     constants: @ConstantTrackTable
@@ -1671,6 +1734,12 @@ machine try_fold_constant_or_self_cancel_flag_free(
             ConstantFoldOutcome { kind: 1u8, value: ext, copy_src: 0u64 }
         },
         lhs_known && op == |selected_ir|::SEL_OP_NEG -> ConstantFoldOutcome { kind: 1u8, value: 0u64 -% lhs_val, copy_src: 0u64 },
+        lhs_known && op == |selected_ir|::SEL_OP_BIT_OP && (inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_LEADING_ZEROS || inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS || inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_SWAP_BYTES) && (inst.shift_amount == 8u8 || inst.shift_amount == 16u8 || inst.shift_amount == 32u8 || inst.shift_amount == 64u8) ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: eval_scalar_bit_op(inst.auxiliary_kind, inst.shift_amount, lhs_val),
+                copy_src: 0u64
+            },
         lhs_known && op == |selected_ir|::SEL_OP_MUL_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
             ConstantFoldOutcome {
                 kind: 1u8,
@@ -1817,6 +1886,23 @@ machine compute_result_clean_bits(
             match inst.immediate_value >= 1u64 && inst.immediate_value <= 64u64 {
                 true -> inst.immediate_value as u8,
                 false -> 64u8
+            },
+        |selected_ir|::SEL_OP_BIT_OP ->
+            match inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_LEADING_ZEROS || inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS {
+                true ->
+                    match inst.shift_amount {
+                        8u8 -> 4u8,
+                        16u8 -> 5u8,
+                        32u8 -> 6u8,
+                        64u8 -> 7u8,
+                        _ -> 64u8
+                    },
+                false ->
+                    match inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_SWAP_BYTES && (inst.shift_amount == 8u8 || inst.shift_amount == 16u8
+                            || inst.shift_amount == 32u8) {
+                        true -> inst.shift_amount,
+                        false -> 64u8
+                    }
             },
         |selected_ir|::SEL_OP_LOAD_MEM ->
             match inst.memory_width_bytes {
@@ -4168,8 +4254,9 @@ machine opcode_is_pure_dce_candidate(
         || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16
         || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16 || opcode == |selected_ir|::SEL_OP_SEXT_I32
         || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MUL_RI || opcode == |selected_ir|::SEL_OP_ROR_RI || opcode == |selected_ir|::SEL_OP_UBFX
-        || opcode == |selected_ir|::SEL_OP_SBFX || opcode == |selected_ir|::SEL_OP_CSEL || opcode == |selected_ir|::SEL_OP_MAT_BOOL || opcode == |selected_ir|::SEL_OP_ALPHA_COMPARE_RR
-        || opcode == |selected_ir|::SEL_OP_ALPHA_COMPARE_RI || opcode == |selected_ir|::SEL_OP_ALPHA_BOOL_NOT || opcode == |selected_ir|::SEL_OP_ALPHA_MIN_MAX
+        || opcode == |selected_ir|::SEL_OP_SBFX || opcode == |selected_ir|::SEL_OP_BIT_OP || opcode == |selected_ir|::SEL_OP_CSEL || opcode == |selected_ir|::SEL_OP_MAT_BOOL
+        || opcode == |selected_ir|::SEL_OP_ALPHA_COMPARE_RR || opcode == |selected_ir|::SEL_OP_ALPHA_COMPARE_RI || opcode == |selected_ir|::SEL_OP_ALPHA_BOOL_NOT
+        || opcode == |selected_ir|::SEL_OP_ALPHA_MIN_MAX
 }
 
 machine opcode_reads_left_operand(
