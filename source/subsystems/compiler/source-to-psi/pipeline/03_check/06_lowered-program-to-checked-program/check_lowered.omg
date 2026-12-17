@@ -3422,7 +3422,14 @@ machine param_index_bound_holds(
                         false -> 0u64
                     }
             };
-            let arr_val: u32 = walk_ctor_arr(program, block_idx, workspace, arg_val, @bound.offsets, bound.depth);
+            // A call in a successor block can still see the original record.
+            // Follow the predecessor's checked store only while the path is intact.
+            let initializer: u32 = |projection_bounds|::reaching_initializer(program, @workspace.history, arg_val);
+            let root: u32 = match initializer != 0 {
+                true -> initializer,
+                false -> arg_val
+            };
+            let arr_val: u32 = walk_ctor_arr(program, block_idx, workspace, root, @bound.offsets, bound.depth);
             let arr_slot: u64 = (arr_val as u64) -| 1u64;
             let fb: |lpir|::FieldBound = |lpir|::FieldBound {
                 lower: bound.lower,
@@ -3937,6 +3944,81 @@ machine apply_field_bounds(
                     }
                 };
                 scan_field_bounds(program, typed, block_idx, receiver_val, field_offset, active_case, carrier, next, index + 1u64)
+            }
+        }
+    }
+}
+
+// A singleton index selects one checked constructor argument. Keep the
+// union for unknown indices. Mutable loads need their own reaching store.
+machine selected_element_range(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    block: u32,
+    workspace: @MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    read: |lpir|::LoweredInst
+) -> |cverdict|::Interval {
+    let index: u64 = read.arg_b as u64;
+    let collection: u64 = read.arg_a as u64;
+    let unknown: |cverdict|::Interval = |cverdict|::Interval { .. };
+    transition {
+        index == 0 || index > verdict.ranges.length || collection == 0 || collection > program.insts.length -> unknown,
+        _ -> {
+            let position: |cverdict|::Interval = verdict.ranges[index - 1];
+            let array: |lpir|::LoweredInst = program.insts[collection - 1];
+            let origin: u64 = match array.op == |lpir|::OP_ARRAY_INIT {
+                true -> collection,
+                false -> |projection_bounds|::reaching_initializer(program, @workspace.history, read.arg_a) as u64
+            };
+            transition {
+                !position.known || position.minimum != position.maximum || position.minimum < 0 || origin == 0 || origin > program.insts.length ->
+                    array_init_element_range(program, block, workspace, verdict, read.arg_a),
+                _ -> {
+                    let constructor: |lpir|::LoweredInst = program.insts[origin - 1];
+                    let extent: |cverdict|::Interval = declared_length(typed, array.type_id);
+                    let start: u64 = constructor.arg_a as u64;
+                    let count: u64 = constructor.arg_b as u64;
+                    transition {
+                        constructor.op != |lpir|::OP_ARRAY_INIT || !extent.known || extent.minimum != (count as i128) || extent.maximum != extent.minimum ->
+                            unknown,
+                        position.minimum >= (count as i128) || start + count > program.args.length || start + count > program.arg_count -> unknown,
+                        _ -> {
+                            selected_argument(program, verdict, position.minimum, start, origin, read.type_id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine selected_argument(
+    program: @|lpir|::LoweredProgram,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    position: i128,
+    start: u64,
+    origin: u64,
+    element_type: u32
+) -> |cverdict|::Interval {
+    transition position >= 0 && position <= 18446744073709551615i128 {
+        false -> |cverdict|::Interval { .. },
+        true -> {
+            let argument: u64 = start +| (position as u64);
+            transition argument < program.args.length && argument < program.arg_count {
+                false -> |cverdict|::Interval { .. },
+                true -> {
+                    let element: u64 = program.args[argument] as u64;
+                    let slot: u64 = element -| 1u64;
+                    transition element != 0 && element < origin && slot < verdict.ranges.length && slot < program.insts.length {
+                        false -> |cverdict|::Interval { .. },
+                        true ->
+                            match program.insts[slot].type_id == element_type {
+                                true -> verdict.ranges[slot],
+                                false -> |cverdict|::Interval { .. }
+                            }
+                    }
+                }
             }
         }
     }
@@ -6078,7 +6160,7 @@ machine check_instruction(
                             record_projection(typed, inst, inst_slot, base - 1, workspace);
                             match bit_width > 0u32 && bit_width <= 64u32 {
                                 true -> {
-                                    let elem_seed: |cverdict|::Interval = array_init_element_range(program, block_idx, workspace, verdict, inst.arg_a);
+                                    let elem_seed: |cverdict|::Interval = selected_element_range(program, typed, block_idx, workspace, verdict, inst);
                                     let elem_bounds: |cverdict|::Interval = apply_param_index_bounds(
                                         program,
                                         block_idx,
