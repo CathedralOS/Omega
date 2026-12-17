@@ -4,9 +4,12 @@
 // and `plans/service_schemas.rs`.
 
 use {wire}/hashes/digest_encoder.omg as dde;
+use {build_provider_schema_method_validation}/schema_method_validation.omg as smv;
+use {build_provider_closure_recovery}/closure_recovery.omg as cr;
 use acceptance.omg as acc;
 use evaluated_bindings.omg as eb;
 use plans.omg as pl;
+use providers_entrypoints.omg as pe;
 use service_schemas.omg as ss;
 use selections.omg as sel;
 use review_index.omg as ri;
@@ -1365,4 +1368,53 @@ public machine test_provider_plan_soundness_rejections_and_function_field_finger
             _ -> {}
         }
     }
+}
+
+machine test_wired_provider_subpackage_entrypoints(
+    _bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap
+{
+    // 1. acceptance-and-validation: plan header validation (positive + fail-closed).
+    mutable hdr: |smv|::PlanHeaderCheck = |smv|::PlanHeaderCheck {
+        numeric_realization_count: 2u64,
+        row_count: 2u64,
+        has_provider_declaration: true,
+        provider_declaration_empty: false,
+        receiver_roster_valid: true,
+        selection_name_empty: false,
+        trait_name_empty: false
+    };
+    require_true(|pe|::validate_provider_plan_header(hdr) == |smv|::PLAN_HEADER_OK);
+    hdr.numeric_realization_count = 1u64;
+    require_true(|pe|::validate_provider_plan_header(hdr) == |smv|::PLAN_HEADER_INCOMPLETE_NUMERIC_ROWS);
+    hdr.numeric_realization_count = 2u64;
+    hdr.trait_name_empty = true;
+    require_true(|pe|::validate_provider_plan_header(hdr) == |smv|::PLAN_HEADER_EMPTY_BOUNDARY_SLOT);
+
+    // 2. closure-recovery: candidate recovery custody check (positive + fail-closed).
+    mutable cmp: |cr|::CandidateRecoveryComparison = |cr|::CandidateRecoveryComparison {
+        plans_preserved: true,
+        toolchain_identities_preserved: true,
+        all_recovered_identities_retained: true,
+        report_fingerprint_matches: true,
+        reach_resolutions_match: true,
+        specializations_match: true,
+        external_applications_match: true,
+        identity_table_matches: true
+    };
+    require_true(|pe|::validate_provider_recovered_candidate(cmp) == |cr|::RECOVERY_OK);
+    cmp.all_recovered_identities_retained = false;
+    require_true(|pe|::validate_provider_recovered_candidate(cmp) == |cr|::RECOVERY_IDENTITY_CUSTODY_LOST);
+    cmp.all_recovered_identities_retained = true;
+    cmp.specializations_match = false;
+    require_true(|pe|::validate_provider_recovered_candidate(cmp) == |cr|::RECOVERY_SAVED_FIELD_MISMATCH);
+
+    // 3. settled-roster: strictly ascending identity search (positive + unsorted fail-closed).
+    let sorted_ids: [u64; 3] = [10u64, 25u64, 90u64];
+    let unsorted_ids: [u64; 3] = [25u64, 10u64, 90u64];
+    require_true(|pe|::settled_roster_contains_identity(@sorted_ids[..], 3u64, 25u64));
+    require_true(!|pe|::settled_roster_contains_identity(@sorted_ids[..], 3u64, 26u64));
+    require_true(!|pe|::settled_roster_contains_identity(@unsorted_ids[..], 3u64, 25u64));
 }

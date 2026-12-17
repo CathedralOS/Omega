@@ -7,5 +7,6 @@ machine build(
     builder.product = BuildProduct::Package { name: "build_package_review" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../providers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-review" }));
     _ = builder.tests.group::<|prtest|::PackageReviewTests::run, |prtest|::with_package_review_bufs>();
 }

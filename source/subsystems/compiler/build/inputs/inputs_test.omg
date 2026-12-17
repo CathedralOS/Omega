@@ -1,9 +1,11 @@
 // Tests for build/inputs dependency closure validation and canonical input identity framing.
 
 use {wire}/hashes/digest_encoder.omg as de;
+use {build_input_trees}/portable_paths.omg as pp;
 use build_handoffs.omg as handoffs;
 use dependency_graph.omg as dg;
 use input_identity.omg as id;
+use inputs_entrypoints.omg as ie;
 use package_construction.omg as construct;
 
 public trait BuildInputsTests {
@@ -1693,4 +1695,22 @@ public machine test_fail_closed_inputs_hardening()
     require_true(!|id|::encode_metadata_index(@mutable test_enc, 1u32, @commit, @bad_meta_rows[..], @pool[..]));
     let after_fail_digest: [u8; 32] = |de|::dde_finish(@test_enc);
     require_true(bytes32_eq(@baseline_digest, @after_fail_digest));
+}
+
+machine test_wired_input_trees_entrypoints()
+    satisfies BuildInputsTests::run
+    crashes? Trap
+{
+    let good_path: [u8; 12] = "src/main.omg";
+    let empty_path: [u8; 0] = [];
+    let reserved_path: [u8; 7] = "src/CON";
+    require_true(|ie|::validate_input_relative_path(@good_path[..]) == |pp|::PATH_OK);
+    require_true(|ie|::validate_input_relative_path(@empty_path[..]) == |pp|::PATH_EMPTY);
+    require_true(|ie|::validate_input_relative_path(@reserved_path[..]) == |pp|::PATH_RESERVED_DEVICE);
+
+    let safe_target: [u8; 10] = "../lib.omg";
+    let escape_target: [u8; 13] = "../../out.omg";
+    let link_path: [u8; 9] = "src/a.omg";
+    require_true(|ie|::validate_input_symlink_target(@safe_target[..], @link_path[..]) == |pp|::PATH_OK);
+    require_true(|ie|::validate_input_symlink_target(@escape_target[..], @link_path[..]) == |pp|::PATH_SYMLINK_ESCAPES_ROOT);
 }

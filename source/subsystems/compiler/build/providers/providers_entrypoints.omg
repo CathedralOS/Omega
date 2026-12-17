@@ -1,0 +1,28 @@
+// Parent facade wiring `acceptance-and-validation`, `closure-recovery`, and
+// `settled-roster` into `compiler_build_providers`.
+
+use {build_provider_schema_method_validation}/schema_method_validation.omg as smv;
+use {build_provider_closure_recovery}/closure_recovery.omg as cr;
+use {build_providers_settled_roster}/settled_roster.omg as sr;
+
+public machine validate_provider_plan_header(
+    header: |smv|::PlanHeaderCheck
+) -> u8 {
+    |smv|::validate_plan_header(header)
+}
+
+public machine validate_provider_recovered_candidate(
+    comparison: |cr|::CandidateRecoveryComparison
+) -> u8 {
+    |cr|::validate_recovered_candidate(comparison)
+}
+
+public machine settled_roster_contains_identity(
+    table: @[u64],
+    len: u64,
+    target: u64
+) -> bool
+    requires len <= table.length
+{
+    |sr|::contains_u64(table, len, target)
+}

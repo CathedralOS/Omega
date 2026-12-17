@@ -5,7 +5,9 @@
 use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
 use {compiler_foundation}/language-core/source_semantics.omg as ss;
 use {compiler_build_providers}/acceptance.omg as acc;
+use {build_planning_package_review_provider_review}/native_bindings_and_projection.omg as nbp;
 use authority-review/authority_review.omg as ar;
+use package_review_entrypoints.omg as pre;
 use declaration-review/contracts_review.omg as cr;
 use declaration-review/declaration_and_contract_closure.omg as dcc;
 use declaration-review/declaration_review.omg as dr;
@@ -2517,4 +2519,21 @@ public machine test_shared_scope_merge_same_product_source_and_math_callables(
     require_true(|dc|::validate_mathematical_callable_header(true, 1u64, false, false, false, false, false, false, false, false, false).status == |dc|::MATH_CALLABLE_ERR_INVALID_REACH);
     require_true(|dc|::validate_mathematical_callable_header(true, 0u64, false, false, false, false, false, false, false, true, false).status == |dc|::MATH_CALLABLE_ERR_PROMISED_EFFECT_OR_BINDER);
     require_true(|dc|::validate_mathematical_callable_header(true, 0u64, false, false, false, false, false, false, false, false, true).status == |dc|::MATH_CALLABLE_ERR_PROMISED_EFFECT_OR_BINDER);
+}
+
+machine test_wired_provider_review_entrypoints(
+    _bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    let closure: [u64; 3] = [10u64, 20u64, 30u64];
+    require_true(|pre|::validate_reviewed_native_binding_producer(20u64, 20u64, @closure[..], 3u64));
+    require_true(!|pre|::validate_reviewed_native_binding_producer(20u64, 21u64, @closure[..], 3u64));
+    require_true(!|pre|::validate_reviewed_native_binding_producer(25u64, 25u64, @closure[..], 3u64));
+
+    require_true(|pre|::classify_reviewed_native_binding_row(true, true, true, 10u64, 10u64) == |nbp|::NATIVE_ROW_EMIT);
+    require_true(|pre|::classify_reviewed_native_binding_row(true, true, true, 20u64, 10u64) == |nbp|::NATIVE_ROW_SETTLED_EXTERNAL);
+    require_true(|pre|::classify_reviewed_native_binding_row(false, true, true, 10u64, 10u64) == |nbp|::NATIVE_ROW_INVALID);
+    require_true(|pre|::classify_reviewed_native_binding_row(true, false, true, 10u64, 10u64) == |nbp|::NATIVE_ROW_INVALID);
 }

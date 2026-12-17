@@ -1,0 +1,16 @@
+// Parent facade wiring `trees` (`build_input_trees`) into `build_inputs`.
+
+use {build_input_trees}/portable_paths.omg as pp;
+
+public machine validate_input_relative_path(
+    path: @[u8]
+) -> u8 {
+    |pp|::validate_canonical_relative_path(path)
+}
+
+public machine validate_input_symlink_target(
+    target: @[u8],
+    link_relative_path: @[u8]
+) -> u8 {
+    |pp|::validate_symlink_target(target, link_relative_path)
+}
