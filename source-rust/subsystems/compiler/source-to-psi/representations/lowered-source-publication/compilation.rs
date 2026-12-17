@@ -1,7 +1,10 @@
 //! The roots and selections one compilation asks stage 05 to lower.
 
+#[cfg(feature = "legacy-typed-trees")]
 use crate::provider_selections::ProviderSelections;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::TypedTrees;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::trait_definition::{Supply, TraitApplicationEnvironment};
 use semantic_vocabulary::PackageKeyIdentity;
 use symbols::SymbolHandle;
@@ -10,6 +13,7 @@ use symbols::SymbolHandle;
 /// typed trees also hold declarations of other packages and do not say which
 /// package the request checks (`wiki/spec/build/validation_subjects.md`: "The subject
 /// set is decided by the request, not by where source lives").
+#[cfg(feature = "legacy-typed-trees")]
 #[derive(Debug, Clone, Copy)]
 pub struct Compilation<'a> {
     /// Exact source declarations whose canonical metadata this product needs.
@@ -54,6 +58,7 @@ pub struct Compilation<'a> {
 }
 
 /// This is source selection context, not executable or package authority.
+#[cfg(feature = "legacy-typed-trees")]
 #[derive(Debug, Clone, Copy)]
 pub struct CallingPolicySelections<'source> {
     pub source: &'source TypedTrees,
@@ -61,6 +66,7 @@ pub struct CallingPolicySelections<'source> {
     pub entries: &'source [ProgramEntryContractSelection<'source>],
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[derive(Debug, Clone, Copy)]
 pub struct ProgramEntryContractSelection<'source> {
     pub target: &'source str,
@@ -81,6 +87,7 @@ pub struct SourceFreeCompilationRequest<'a> {
 }
 
 impl<'a> SourceFreeCompilationRequest<'a> {
+    #[cfg(feature = "legacy-typed-trees")]
     pub const fn into_compilation(self) -> Compilation<'a> {
         Compilation {
             declaration_metadata: self.declaration_metadata,

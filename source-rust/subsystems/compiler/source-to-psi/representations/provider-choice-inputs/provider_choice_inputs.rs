@@ -7,6 +7,7 @@ use semantic_vocabulary::source_selections::{
     CompositionMode, NativeBindingProducer, ProductTarget,
 };
 use symbols::SymbolHandle;
+#[cfg(feature = "legacy-typed-trees")]
 use typed_trees::source_state;
 
 /// Exact prepared application coordinate. Only the source owner can join it
@@ -103,6 +104,7 @@ pub trait NativeBindingRequirementLookup {
     ) -> bool;
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl NativeBindingRequirementLookup for source_state::TypedTrees {
     fn requirement_summary(&self, symbol: SymbolHandle) -> Option<BoundaryRequirementSummary> {
         let (owner, requirement) = self.trait_machine_signature(symbol)?;
@@ -190,6 +192,7 @@ impl NativeBuildSupply {
         self.materialization_with_identity(self.selection.requirement_identity.clone())
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn materialization_for(
         &self,
         typed: &source_state::TypedTrees,
@@ -218,6 +221,7 @@ impl NativeBindingSelection {
     /// A binding of a generic method supplies its checked applications. An
     /// explicitly applied binding still supplies only that exact application.
     /// The original Build occurrence and evaluation remain the binding's origin.
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn requirement_identity_for(
         &self,
         typed: &source_state::TypedTrees,
@@ -388,12 +392,14 @@ impl ProviderSelectionSubject {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub fn application_id(
     handle: arena::Handle<source_state::product_operand::ProductOperandApplication>,
 ) -> ProviderApplicationId {
     ProviderApplicationId::from_parts(handle.arena_index(), handle.generation())
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub fn source_application(
     id: ProviderApplicationId,
 ) -> arena::Handle<source_state::product_operand::ProductOperandApplication> {
@@ -402,6 +408,7 @@ pub fn source_application(
 
 /// Publication needs the same boundary and closed arguments that Build
 /// selected. The evaluation receipt separately authenticates the locator.
+#[cfg(feature = "legacy-typed-trees")]
 pub fn require_canonical_requirement(
     selection: &NativeBindingSelection,
     typed: &source_state::TypedTrees,
@@ -432,6 +439,7 @@ pub fn require_canonical_requirement_with(
 
 /// The boundary trait that declares `symbol` as one of its requirements. A
 /// boundary with static parameters is bound only as a complete application.
+#[cfg(feature = "legacy-typed-trees")]
 pub fn requirement_owner(
     typed: &source_state::TypedTrees,
     symbol: SymbolHandle,

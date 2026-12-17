@@ -14,4 +14,8 @@ semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 source-declarations = { path = "../symbol-resolved-trees/declarations" }
 source-text = { path = "../../../../../foundation/source-text" }
 symbols = { path = "../../../foundation/declaration-identity" }
-typed-trees = { path = "../typed-trees" }
+typed-trees = { path = "../typed-trees", optional = true }
+
+[features]
+default = ["legacy-typed-trees"]
+legacy-typed-trees = ["dep:typed-trees"]
