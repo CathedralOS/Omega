@@ -1,0 +1,29 @@
+// Unified package entrypoints for Stage 06 verdict checks, witness scheduling,
+// and examination diagnostics.
+
+use examination_and_diagnostics.omg as ed;
+use verdict.omg as vd;
+use witnesses.omg as wt;
+
+public machine verdict_reference_end_refusal_reason(
+    error_kind: u8
+) -> u8 {
+    |vd|::reference_end_refusal_reason(error_kind)
+}
+
+public machine verdict_has_examined_form(
+    forms: @[|wt|::GenericFormRow],
+    template_id: u64
+) -> bool {
+    |wt|::has_examined_form(forms, template_id, 0u64)
+}
+
+public machine verdict_empty_located_refusal(
+) -> |ed|::LocatedRefusal {
+    |ed|::empty_located_refusal()
+}
+
+public machine verdict_absent_origin(
+) -> |ed|::SourceOrigin {
+    |ed|::absent_origin()
+}

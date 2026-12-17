@@ -1,7 +1,9 @@
 // Verification suite for Stage 06 verdict precedence, restated-clause filtering,
 // unsupported collection, and witness scheduling/carried-form mapping.
 
+use examination_and_diagnostics.omg as ed;
 use verdict.omg as vd;
+use verdict_checks_entrypoints.omg as ep;
 use witnesses.omg as wt;
 
 public trait VerdictTests {
@@ -324,4 +326,19 @@ public machine test_witness_scheduling_and_carried_forms()
     assert_true(cf_count == 2u64);
     assert_true(carried_offsets[0u64] == 0u64 && carried_offsets[1u64] == 0u64 && carried_offsets[2u64] == 2u64 && carried_offsets[3u64] == 2u64);
     assert_true(carried_forms[0u64] == 100u64 && carried_forms[1u64] == 300u64);
+}
+
+public machine test_wired_verdict_checks_entrypoints()
+    satisfies VerdictTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::verdict_reference_end_refusal_reason(|vd|::REF_END_CYCLIC_ANCESTRY) == |vd|::REASON_UNSUPPORTED);
+    assert_true(|ep|::verdict_reference_end_refusal_reason(|vd|::REF_END_MISSING_DECL) != |vd|::REASON_UNSUPPORTED);
+    let forms: [|wt|::GenericFormRow; 1] = [|wt|::GenericFormRow { kind: |wt|::FORM_EXAMINED, template_id: 42u64, form_id: 1u64 }];
+    assert_true(|ep|::verdict_has_examined_form(@forms[..], 42u64));
+    assert_true(!|ep|::verdict_has_examined_form(@forms[..], 99u64));
+    let located: |ed|::LocatedRefusal = |ep|::verdict_empty_located_refusal();
+    let origin: |ed|::SourceOrigin = |ep|::verdict_absent_origin();
+    assert_true(located.refusal.site_kind == |vd|::SITE_PROGRAM);
+    assert_true(origin.kind == |ed|::ORIGIN_SPAN_ABSENT);
 }

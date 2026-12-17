@@ -1,0 +1,32 @@
+// Unified package entrypoints for Stage 06 branch warnings and slow-check
+// diagnostic reporting.
+
+use branch_warnings.omg as bw;
+use slow_check.omg as sc;
+
+public machine reports_watch_poll_interval_ms(
+    threshold_ms: u64
+) -> u64 {
+    |sc|::watch_poll_interval_ms(threshold_ms)
+}
+
+public machine reports_effective_threshold_ms(
+    env_valid: bool,
+    env_ms: u64,
+    timings_active_count: u64
+) -> |sc|::ThresholdConfig {
+    |sc|::effective_threshold_ms(env_valid, env_ms, timings_active_count)
+}
+
+public machine reports_empty_point_refutation(
+) -> |bw|::PointRefutation {
+    |bw|::empty_point_refutation()
+}
+
+public machine reports_resolve_point(
+    blocks: @[|bw|::BlockTail],
+    block_id: u64,
+    at_end: bool
+) -> |bw|::ResolvedPoint {
+    |bw|::resolve_point(blocks, block_id, at_end)
+}

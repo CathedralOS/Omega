@@ -1,0 +1,34 @@
+// Unified package entrypoints for Stage 06 mathematical equality abstraction,
+// rearrangement, and declaration search modules.
+
+use abstraction.omg as abs;
+use declarations_and_search.omg as ds;
+use rearrangement.omg as rear;
+
+public machine equality_preorder_weight(
+    tree_depth: u64
+) -> u64
+    requires tree_depth <= |abs|::MAX_TREE_DEPTH
+    ensures result >= 1u64
+{
+    |abs|::preorder_weight(tree_depth)
+}
+
+public machine equality_summands_within_budget(
+    res: |rear|::SummandCountResult,
+    limit: u64
+) -> bool {
+    |rear|::summands_within_budget(res, limit)
+}
+
+public machine equality_map_core_error(
+    core_error: u8
+) -> u8 {
+    |ds|::map_core_error_to_search_status(core_error)
+}
+
+public machine equality_classify_declaration_refusal(
+    error_code: u8
+) -> u8 {
+    |ds|::classify_declaration_refusal(error_code)
+}

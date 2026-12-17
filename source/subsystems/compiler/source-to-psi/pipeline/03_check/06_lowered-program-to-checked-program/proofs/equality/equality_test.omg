@@ -2,6 +2,8 @@
 // pre-expansion summand counting, expansion attempts, and AC canonicalization.
 
 use abstraction.omg as abs;
+use declarations_and_search.omg as ds;
+use equality_entrypoints.omg as ep;
 use rearrangement.omg as rear;
 
 public trait EqualityTests {
@@ -347,4 +349,20 @@ public machine test_abstraction_and_rearrangement_fail_closed()
     mutable tiny_ops: [u64; 2];
     let ac_trunc: |rear|::AcCanonicalResult = |rear|::canonicalize_ac_operands(@mutable nodes[..], 11u64, 3u64, true, 10u64, @mutable tiny_ops[..]);
     assert_true(!ac_trunc.ok);
+}
+
+public machine test_wired_equality_entrypoints()
+    satisfies EqualityTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::equality_preorder_weight(0u64) >= 1u64);
+    assert_true(|ep|::equality_preorder_weight(2u64) < |ep|::equality_preorder_weight(1u64));
+    let within: |rear|::SummandCountResult = |rear|::SummandCountResult { ok: true, count: 4u64 };
+    let over: |rear|::SummandCountResult = |rear|::SummandCountResult { ok: true, count: 9u64 };
+    assert_true(|ep|::equality_summands_within_budget(within, 4u64));
+    assert_true(!|ep|::equality_summands_within_budget(over, 4u64));
+    assert_true(|ep|::equality_map_core_error(|ds|::CORE_ERROR_STEP_CEILING) == |ds|::SEARCH_STATUS_BUDGET);
+    assert_true(|ep|::equality_map_core_error(|ds|::CORE_ERROR_OTHER) != |ds|::SEARCH_STATUS_BUDGET);
+    assert_true(|ep|::equality_classify_declaration_refusal(|ds|::DECL_ERR_MODULE_NO_MACHINE) == |ds|::REFUSAL_REASON_FOREIGN_IDENTITY);
+    assert_true(|ep|::equality_classify_declaration_refusal(|ds|::DECL_ERR_NONE) != |ds|::REFUSAL_REASON_FOREIGN_IDENTITY);
 }

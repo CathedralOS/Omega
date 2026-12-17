@@ -1,6 +1,7 @@
 // Verification suite for Stage 06 reports (`branch_warnings` and `slow_check`).
 
 use branch_warnings.omg as bw;
+use reports_entrypoints.omg as ep;
 use slow_check.omg as sc;
 
 public trait Stage06ReportsTests {
@@ -334,4 +335,24 @@ public machine test_slow_check_polling_and_top_five_ranking()
     assert_true(top[2u64].machine_id == 5u64 && top[2u64].elapsed_ms == 900u64);
     assert_true(top[3u64].machine_id == 9u64 && top[3u64].elapsed_ms == 700u64);
     assert_true(top[4u64].machine_id == 1u64 && top[4u64].elapsed_ms == 500u64);
+}
+
+public machine test_wired_reports_entrypoints()
+    satisfies Stage06ReportsTests::run
+    crashes? Trap
+{
+    let clamped_poll: u64 = |ep|::reports_watch_poll_interval_ms(1u64);
+    let normal_poll: u64 = |ep|::reports_watch_poll_interval_ms(10000u64);
+    assert_true(clamped_poll >= 1u64 && normal_poll >= clamped_poll);
+    let cfg_enabled: |sc|::ThresholdConfig = |ep|::reports_effective_threshold_ms(true, 500u64, 0u64);
+    let cfg_disabled: |sc|::ThresholdConfig = |ep|::reports_effective_threshold_ms(true, 0u64, 0u64);
+    assert_true(cfg_enabled.enabled && cfg_enabled.threshold_ms == 500u64);
+    assert_true(!cfg_disabled.enabled);
+    let empty_ref: |bw|::PointRefutation = |ep|::reports_empty_point_refutation();
+    assert_true(empty_ref.state == |bw|::REFUTATION_UNQUERIED);
+    let blocks: [|bw|::BlockTail; 1] = [|bw|::BlockTail { block_id: 1u64, has_last_op: true, last_op_id: 99u64 }];
+    let hit: |bw|::ResolvedPoint = |ep|::reports_resolve_point(@blocks[..], 1u64, true);
+    let miss: |bw|::ResolvedPoint = |ep|::reports_resolve_point(@blocks[..], 2u64, true);
+    assert_true(hit.found && hit.point.id == 99u64);
+    assert_true(!miss.found);
 }

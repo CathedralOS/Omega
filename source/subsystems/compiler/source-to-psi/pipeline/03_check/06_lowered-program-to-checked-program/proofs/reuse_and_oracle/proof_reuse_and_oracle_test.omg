@@ -1,3 +1,5 @@
+use reuse_and_oracle_entrypoints.omg as ep;
+use specialization_and_transport.omg as st;
 use transport_and_oracle_tables.omg as tables;
 
 public data ProofReuseOracleWorkspace [copy] {
@@ -176,4 +178,20 @@ public machine test_storage_index_oracle_relation_and_extent_filtered_fixed_inde
     require_true(fits_extent.cached && fits_extent.within_extent && fits_extent.constant_index == 4u64);
     require_true(exceeds_extent.cached && !exceeds_extent.within_extent);
     require_true(zero_extent.cached && !zero_extent.within_extent);
+}
+
+public machine test_wired_reuse_and_oracle_entrypoints(
+    workspace: @mutable ProofReuseOracleWorkspace
+)
+    satisfies ProofReuseAndOracleTests::run
+    crashes? Trap
+{
+    let h1: u64 = |ep|::reuse_hash_node_address(42u64);
+    let h2: u64 = |ep|::reuse_hash_node_address(43u64);
+    require_true(h1 == |ep|::reuse_hash_node_address(42u64) && h1 != h2);
+    let bool_ty: |st|::ScalarTypeDesc = |ep|::reuse_scalar_type_boolean();
+    let u64_ty: |st|::ScalarTypeDesc = |ep|::reuse_scalar_type_fixed_integer(|st|::INT_SIGN_UNSIGNED, 64u64);
+    require_true(bool_ty.kind == |st|::SCALAR_KIND_BOOLEAN);
+    require_true(u64_ty.kind == |st|::SCALAR_KIND_INTEGER && u64_ty.fixed_bits == 64u64);
+    require_true(workspace.transport_buckets.length == 32u64);
 }
