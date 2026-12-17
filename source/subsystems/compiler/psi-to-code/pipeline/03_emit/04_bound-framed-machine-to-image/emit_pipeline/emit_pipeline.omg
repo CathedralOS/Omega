@@ -737,6 +737,86 @@ machine emit_callee_saved_slots(
 
 // Both x86 calling conventions allocate a word per argument. Only the
 // low payload bits belong to the parameter, including for a spilled home.
+machine arm64_memory(
+    text_store: @mutable [u8],
+    is_load: bool,
+    width: u8,
+    off: u32,
+    lhs: u8,
+    val_reg: u8,
+    pos: u64
+) -> u64 {
+    let valid_mem: bool = match width {
+        8u8 -> (off & 7u32) == 0u32 && (off >> 3u32) <= 4095u32,
+        4u8 -> (off & 3u32) == 0u32 && (off >> 2u32) <= 4095u32,
+        2u8 -> (off & 1u32) == 0u32 && (off >> 1u32) <= 4095u32,
+        1u8 -> off <= 4095u32,
+        _ -> false
+    };
+    transition !valid_mem || pos > REL32_SPAN || lhs > 31 || val_reg > 30 {
+        true -> INVALID_OFFSET,
+        false -> {
+            let scaled_off: u32 = match width {
+                8u8 -> off >> 3u32,
+                4u8 -> off >> 2u32,
+                2u8 -> off >> 1u32,
+                _ -> off
+            };
+            let base_opc: u32 = match is_load {
+                true ->
+                    match width {
+                        8u8 -> ARM64_OPC_LDR_X_OFF,
+                        4u8 -> ARM64_OPC_LDR_W_OFF,
+                        2u8 -> ARM64_OPC_LDRH_OFF,
+                        _ -> ARM64_OPC_LDRB_OFF
+                    },
+                false ->
+                    match width {
+                        8u8 -> ARM64_OPC_STR_X_OFF,
+                        4u8 -> ARM64_OPC_STR_W_OFF,
+                        2u8 -> ARM64_OPC_STRH_OFF,
+                        _ -> ARM64_OPC_STRB_OFF
+                    }
+            };
+            let word: u32 = base_opc | ((scaled_off & 4095u32) << 10u32) | ((lhs as u32) << 5u32) | (val_reg as u32);
+            append_u32_le_text(word, pos, text_store)
+        }
+    }
+}
+
+machine arm64_stack_parameter(
+    text: @mutable [u8],
+    param: |bound_ir|::ParameterMove,
+    frame: |bound_ir|::BoundFunctionEntry,
+    frame_bytes: u64,
+    pos: u64,
+    workspace: @mutable EmitScratch
+) -> u64 {
+    let spilled: bool = param.destination == |bound_ir|::PHYS_REG_NONE;
+    let reg: u8 = match spilled {
+        true -> 14,
+        false -> param.destination
+    };
+    let carrier: |arithmetic|::ClosedIntegerDesc = param.carrier;
+    transition {
+        reg > 30 || frame_bytes > 4095 || carrier.carrier != |arithmetic|::CARRIER_FIXED || carrier.sign > |arithmetic|::SIGN_UNSIGNED -> INVALID_OFFSET,
+        spilled && (param.spill_slot as u64) > frame.spill_slot_count -> INVALID_OFFSET,
+        !spilled && (param.spill_slot != |bound_ir|::SPILL_SLOT_NONE || (frame.callee_saved_mask & (1u32 << (reg as u32))) == 0) -> INVALID_OFFSET,
+        _ -> {
+            let off: u32 = (frame_bytes as u32) + (param.stack_offset as u32);
+            let loaded: u64 = arm64_memory(text, true, param.stack_bytes, off, 31, reg, pos);
+            let normalized: u64 = match carrier.bits == 64 {
+                true -> loaded,
+                false -> append_aarch64_integer_input(text, reg, reg, carrier.bits, carrier.sign == |arithmetic|::SIGN_SIGNED, loaded, workspace)
+            };
+            match spilled {
+                true -> emit_spill_store(text, |bound_ir|::BOUND_ARCH_AARCH64, reg, param.spill_slot, normalized, workspace),
+                false -> normalized
+            }
+        }
+    }
+}
+
 machine load_stack_parameter(
     text: @mutable [u8],
     destination: u8,
@@ -785,6 +865,8 @@ machine emit_parameter_moves(
                     let frame: |bound_ir|::BoundFunctionEntry = program.functions[function_index];
                     match {
                         index >= frame.parameter_count -> INVALID_OFFSET,
+                        program.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && source == |bound_ir|::PHYS_REG_NONE ->
+                            arm64_stack_parameter(text_store, move_record, frame, frame_bytes, text_len, workspace),
                         program.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && index >= program.scalar_calls.register_count -> {
                             // Slots are one-based. The saved return address sits
                             // between the realized frame and incoming slot zero.
@@ -810,7 +892,7 @@ machine emit_parameter_moves(
                             INVALID_OFFSET,
                         program.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && source < 16u8 && destination < 16u8 ->
                             append_x86_copy_i64(text_store, destination, source, text_len, workspace),
-                        program.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && source < 8u8 && destination <= 30u8 -> {
+                        program.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && source <= 15u8 && source != 8 && destination <= 30u8 -> {
                             let instruction: u32 = ARM64_OPC_ORR_X | ((source as u32) << 16u32) | (31u32 << 5u32) | (destination as u32);
                             append_u32_le_text(instruction, text_len, text_store)
                         },
@@ -1468,71 +1550,88 @@ machine x86_pop_call_args_loop(
     }
 }
 
+// Stage all register arguments below the outgoing stack area before
+// overwriting any input register. Popping only this prefix leaves SP at
+// the first stack argument for the duration of BL.
 machine arm64_store_call_args_loop(
     text_store: @mutable [u8],
     arguments: @[|bound_ir|::CallArgument],
     spill_slot_count: u64,
-    scratch_slots: u16,
-    arg_index: u64,
-    arg_count: u64,
-    text_len: u64,
+    prefix: u16,
+    total: u16,
+    index: u64,
+    pos: u64,
     workspace: @mutable EmitScratch
 ) -> u64
-    requires arg_index <= arg_count && arg_count <= arguments.length && arg_count <= 8u64 && scratch_slots <= 8u16
-    terminates by arg_count - arg_index
+    requires index <= arguments.length && arguments.length <= |bound_ir|::MAX_PARAMETERS && prefix <= total && total <= 640
+    terminates by arguments.length - index
 {
-    transition arg_index >= arg_count || text_len > REL32_SPAN {
-        true -> text_len,
+    transition index >= arguments.length || pos > REL32_SPAN {
+        true -> pos,
         false -> {
-            let src_preg: u8 = arguments[arg_index].preg;
-            let src_spill: u16 = arguments[arg_index].spill_slot;
-            let next_len: u64 = match src_preg <= 30u8 {
-                true -> {
-                    let str_word: u32 = ARM64_OPC_STR_X_OFF | ((arg_index as u32) << 10u32) | (31u32 << 5u32) | (src_preg as u32);
-                    append_u32_le_text(str_word, text_len, text_store)
-                },
-                false ->
-                    match src_preg == |bound_ir|::PHYS_REG_NONE && src_spill != |bound_ir|::SPILL_SLOT_NONE && (src_spill as u64) <= spill_slot_count
-                            && src_spill <= 4086u16 {
-                        true -> {
-                            // Account for `sub sp, sp, #(scratch_slots * 8)` shifting `sp` down.
-                            let after_load: u64 = emit_spill_load(
-                                text_store,
-                                |bound_ir|::BOUND_ARCH_AARCH64,
-                                14u8,
-                                src_spill + scratch_slots,
-                                text_len,
-                                workspace
-                            );
-                            let str_word: u32 = ARM64_OPC_STR_X_OFF | ((arg_index as u32) << 10u32) | (31u32 << 5u32) | 14u32;
-                            append_u32_le_text(str_word, after_load, text_store)
-                        },
-                        false -> INVALID_OFFSET
-                    }
+            let arg: |bound_ir|::CallArgument = arguments[index];
+            let stacked: bool = arg.target.register == |bound_ir|::PHYS_REG_NONE;
+            let slot: u32 = (arg.spill_slot as u32) + ((total as u32) >> 3);
+            let offset: u32 = (prefix as u32) + (arg.target.offset as u32);
+            let reg: u8 = match arg.preg == |bound_ir|::PHYS_REG_NONE {
+                true -> 14,
+                false -> arg.preg
             };
-            arm64_store_call_args_loop(text_store, arguments, spill_slot_count, scratch_slots, arg_index + 1u64, arg_count, next_len, workspace)
+            let loaded: u64 = match {
+                arg.preg <= 30 -> pos,
+                arg.preg == |bound_ir|::PHYS_REG_NONE && arg.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (arg.spill_slot as u64) <= spill_slot_count && slot <= 4095 ->
+                    emit_spill_load(text_store, |bound_ir|::BOUND_ARCH_AARCH64, reg, slot as u16, pos, workspace),
+                _ -> INVALID_OFFSET
+            };
+            let next: u64 = match {
+                stacked && offset + (arg.target.bytes as u32) <= (total as u32) -> arm64_memory(text_store, false, arg.target.bytes, offset, 31, reg, loaded),
+                !stacked && index < ((prefix >> 3) as u64) -> arm64_memory(text_store, false, 8, (index as u32) << 3, 31, reg, loaded),
+                _ -> INVALID_OFFSET
+            };
+            arm64_store_call_args_loop(text_store, arguments, spill_slot_count, prefix, total, index + 1, next, workspace)
         }
     }
 }
 
 machine arm64_load_call_args_loop(
     text_store: @mutable [u8],
-    layout: |bound_ir|::ScalarCallLayout,
-    arg_index: u64,
-    arg_count: u64,
-    text_len: u64,
-    workspace: @mutable EmitScratch
+    arguments: @[|bound_ir|::CallArgument],
+    index: u64,
+    pos: u64
 ) -> u64
-    requires arg_index <= arg_count && arg_count <= 8u64
-    terminates by arg_count - arg_index
+    requires index <= arguments.length && arguments.length <= |bound_ir|::MAX_PARAMETERS
+    terminates by arguments.length - index
 {
-    transition arg_index >= arg_count || text_len > REL32_SPAN {
-        true -> text_len,
+    transition index >= arguments.length || pos > REL32_SPAN {
+        true -> pos,
         false -> {
-            let ldr_word: u32 = ARM64_OPC_LDR_X_OFF | ((arg_index as u32) << 10u32) | (31u32 << 5u32) | (layout.registers[arg_index] as u32);
-            let next_len: u64 = append_u32_le_text(ldr_word, text_len, text_store);
-            arm64_load_call_args_loop(text_store, layout, arg_index + 1u64, arg_count, next_len, workspace)
+            let reg: u8 = arguments[index].target.register;
+            transition {
+                reg == |bound_ir|::PHYS_REG_NONE -> pos,
+                reg > 15 || reg == 8 -> INVALID_OFFSET,
+                _ -> {
+                    let next: u64 = arm64_memory(text_store, true, 8, (index as u32) << 3, 31, reg, pos);
+                    arm64_load_call_args_loop(text_store, arguments, index + 1, next)
+                }
+            }
         }
+    }
+}
+
+machine arm64_adjust_sp(
+    text: @mutable [u8],
+    restore: bool,
+    bytes: u16,
+    pos: u64
+) -> u64 {
+    let opcode: u32 = match restore {
+        true -> ARM64_OPC_ADD_X_IMM,
+        false -> ARM64_OPC_SUB_X_IMM
+    };
+    transition {
+        bytes > 4095 || (bytes & 15) != 0 || pos > REL32_SPAN -> INVALID_OFFSET,
+        bytes == 0 -> pos,
+        _ -> append_u32_le_text(opcode | ((bytes as u32) << 10) | 1023, pos, text)
     }
 }
 
@@ -1541,6 +1640,7 @@ machine emit_call_arg_marshaling(
     target_arch: u8,
     layout: |bound_ir|::ScalarCallLayout,
     opcode: u8,
+    outgoing: u16,
     arguments: @[|bound_ir|::CallArgument],
     spill_slot_count: u64,
     text_len: u64,
@@ -1551,9 +1651,8 @@ machine emit_call_arg_marshaling(
         true -> text_len,
         false -> {
             let bank: u64 = layout.register_count;
-            let direct_x86: bool = target_arch == |bound_ir|::BOUND_ARCH_X86_64 && opcode == |selected_ir|::SEL_OP_CALL_DIRECT;
-            transition bank == 0 || bank > 8 || arg_count > |bound_ir|::MAX_PARAMETERS || (arg_count > bank && !direct_x86) || layout.shadow_bytes > 32
-                    || text_len > REL32_SPAN {
+            transition bank == 0 || bank > 8 || arg_count > |bound_ir|::MAX_PARAMETERS || (arg_count > bank && opcode != |selected_ir|::SEL_OP_CALL_DIRECT)
+                    || layout.shadow_bytes > 32 || text_len > REL32_SPAN {
                 true -> INVALID_OFFSET,
                 false ->
                     match {
@@ -1585,34 +1684,18 @@ machine emit_call_arg_marshaling(
                                 }
                             }
                         },
-                        arg_count > 8 -> INVALID_OFFSET,
+                        outgoing > 512 || (outgoing & 15) != 0 -> INVALID_OFFSET,
                         _ -> {
-                            // Allocate 32-byte (<= 4 args) or 64-byte (5..8 args) 16-byte-aligned SP scratch for cycle-free arg transfer.
-                            let scratch_slots: u16 = match arg_count <= 4u64 {
-                                true -> 4u16,
-                                false -> 8u16
+                            let prefix: u16 = match {
+                                arg_count <= 4 -> 32,
+                                arg_count <= 8 -> 64,
+                                _ -> 128
                             };
-                            let sub_word: u32 = match arg_count <= 4u64 {
-                                true -> 3506471935u32, // sub sp, sp, #32
-                                false -> 3506504703u32 // sub sp, sp, #64
-                            };
-                            let add_word: u32 = match arg_count <= 4u64 {
-                                true -> 2432730111u32, // add sp, sp, #32
-                                false -> 2432762879u32 // add sp, sp, #64
-                            };
-                            let after_sub: u64 = append_u32_le_text(sub_word, text_len, text_store);
-                            let after_store: u64 = arm64_store_call_args_loop(
-                                text_store,
-                                arguments,
-                                spill_slot_count,
-                                scratch_slots,
-                                0u64,
-                                arg_count,
-                                after_sub,
-                                workspace
-                            );
-                            let after_load: u64 = arm64_load_call_args_loop(text_store, layout, 0u64, arg_count, after_store, workspace);
-                            append_u32_le_text(add_word, after_load, text_store)
+                            let total: u16 = prefix + outgoing;
+                            let reserved: u64 = arm64_adjust_sp(text_store, false, total, text_len);
+                            let stored: u64 = arm64_store_call_args_loop(text_store, arguments, spill_slot_count, prefix, total, 0, reserved, workspace);
+                            let loaded: u64 = arm64_load_call_args_loop(text_store, arguments, 0, stored);
+                            arm64_adjust_sp(text_store, true, prefix, loaded)
                         }
                     }
             }
@@ -5294,12 +5377,13 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
+                    let restored: u64 = arm64_adjust_sp(text_store, true, inst.outgoing_bytes, after_bl);
                     let next_len: u64 = match dst <= 30u8 && dst != 0u8 {
                         true -> {
                             let mv_word: u32 = ARM64_OPC_ORR_X | (31u32 << 5u32) | (dst as u32);
-                            append_u32_le_text(mv_word, after_bl, text_store)
+                            append_u32_le_text(mv_word, restored, text_store)
                         },
-                        false -> after_bl
+                        false -> restored
                     };
                     match next_len > REL32_SPAN {
                         true -> EncodeCursor {
@@ -5336,61 +5420,20 @@ machine encode_aarch64_instruction(
                         true -> 8u8,
                         false -> inst.memory_width_bytes
                     };
-                    let off: u32 = inst.memory_offset;
-                    let valid_mem: bool = match width {
-                        8u8 -> (off & 7u32) == 0u32 && (off >> 3u32) <= 4095u32,
-                        4u8 -> (off & 3u32) == 0u32 && (off >> 2u32) <= 4095u32,
-                        2u8 -> (off & 1u32) == 0u32 && (off >> 1u32) <= 4095u32,
-                        1u8 -> off <= 4095u32,
-                        _ -> false
-                    };
-                    transition !valid_mem {
+                    let next_len: u64 = arm64_memory(text_store, is_load, width, inst.memory_offset, lhs, val_reg, cursor.text_len);
+                    match next_len > REL32_SPAN {
                         true -> EncodeCursor {
                                 status: EMIT_REFUSAL_CODE_ENCODING,
                                 site: site,
-                                text_len: 0u64,
+                                text_len: 0,
                                 encoded_count: cursor.encoded_count
                             },
-                        false -> {
-                            let scaled_off: u32 = match width {
-                                8u8 -> off >> 3u32,
-                                4u8 -> off >> 2u32,
-                                2u8 -> off >> 1u32,
-                                _ -> off
-                            };
-                            let base_opc: u32 = match is_load {
-                                true ->
-                                    match width {
-                                        8u8 -> ARM64_OPC_LDR_X_OFF,
-                                        4u8 -> ARM64_OPC_LDR_W_OFF,
-                                        2u8 -> ARM64_OPC_LDRH_OFF,
-                                        _ -> ARM64_OPC_LDRB_OFF
-                                    },
-                                false ->
-                                    match width {
-                                        8u8 -> ARM64_OPC_STR_X_OFF,
-                                        4u8 -> ARM64_OPC_STR_W_OFF,
-                                        2u8 -> ARM64_OPC_STRH_OFF,
-                                        _ -> ARM64_OPC_STRB_OFF
-                                    }
-                            };
-                            let word: u32 = base_opc | ((scaled_off & 4095u32) << 10u32) | ((lhs as u32) << 5u32) | (val_reg as u32);
-                            let next_len: u64 = append_u32_le_text(word, cursor.text_len, text_store);
-                            match next_len > REL32_SPAN {
-                                true -> EncodeCursor {
-                                        status: EMIT_REFUSAL_CODE_ENCODING,
-                                        site: site,
-                                        text_len: 0u64,
-                                        encoded_count: cursor.encoded_count
-                                    },
-                                false -> EncodeCursor {
-                                        status: EMIT_OK,
-                                        site: 0u64,
-                                        text_len: next_len,
-                                        encoded_count: cursor.encoded_count +% 1u64
-                                    }
+                        false -> EncodeCursor {
+                                status: EMIT_OK,
+                                site: 0,
+                                text_len: next_len,
+                                encoded_count: cursor.encoded_count +% 1
                             }
-                        }
                     }
                 }
             }
@@ -6951,6 +6994,7 @@ machine emit_hosted_image(
                                     prog.target_arch,
                                     prog.scalar_calls,
                                     inst.opcode,
+                                    inst.outgoing_bytes,
                                     @prog.arguments.rows[first..first + count],
                                     spill_slot_count,
                                     after_right,

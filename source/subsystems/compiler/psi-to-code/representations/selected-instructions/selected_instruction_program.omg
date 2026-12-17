@@ -155,6 +155,9 @@ public data CallArgumentSpan [copy] {
 public data CallArguments {
     count: u64;
     vregs: [u64; MAX_SELECTED_INSTRUCTIONS];
+    // Scalar widths belong to the callee signature. Copy propagation
+    // can rename the source register without changing its ABI slot.
+    parameter_bits: [u16; MAX_SELECTED_INSTRUCTIONS];
 }
 
 public machine contains_arguments(

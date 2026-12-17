@@ -1572,6 +1572,18 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
         require_ok(state_bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[8].call_arg_count == count);
         let mask: u64 = state_bufs.bridge_workspace.pipeline_workspace.bound_program.functions[1].parameter_move_mask;
         require_ok((count == 9 && (mask & 256) != 0) || (count == 64 && (mask >> 63) == 1));
+
+        let arm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+            @state_bufs.psiart_bytes[..artifact.written],
+            |target_profile_mod|::PROFILE_LINUX_ARM64,
+            @mutable state_bufs.bridge_workspace,
+            @mutable state_bufs.image_output[..]
+        );
+        require_ok(arm.admitted && arm.failed_stage == |driver|::STAGE_NONE);
+        require_ok(state_bufs.bridge_workspace.pipeline_workspace.bound_program.arguments.rows[8].target.register == 9);
+        let outgoing: u16 = state_bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[8].outgoing_bytes;
+        // The 49 words after the extended bank occupy 392 bytes, rounded to 16.
+        require_ok((count == 9 && outgoing == 0) || (count == 64 && outgoing == 400));
     }
 
     machine check_seven(
