@@ -23,7 +23,7 @@ machine assert_true(
     }
 }
 
-machine test_atomic_operations()
+public machine test_atomic_operations()
     satisfies AtomicsAndCallArgsTests::run
     crashes? Trap
 {
@@ -67,7 +67,7 @@ machine test_atomic_operations()
     assert_true(cas_miss.status == |atom|::ATOMIC_OK && !cas_miss.replaced && !cas_miss.wrote_cell && cas_miss.cell_value == 42u64 && cas_miss.result_value == 99u64);
 }
 
-machine test_call_argument_partitioning()
+public machine test_call_argument_partitioning()
     satisfies AtomicsAndCallArgsTests::run
     crashes? Trap
 {
@@ -113,7 +113,7 @@ machine test_call_argument_partitioning()
     assert_true(|args|::validate_carrier_partition(mixed_params, 3u64, mixed_out.partition));
 }
 
-machine test_component_reference_reanchoring()
+public machine test_component_reference_reanchoring()
     satisfies AtomicsAndCallArgsTests::run
     crashes? Trap
 {

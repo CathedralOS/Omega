@@ -44,7 +44,7 @@ machine base_input(
     }
 }
 
-machine test_prepare_constructor_byte_field_all_carriers()
+public machine test_prepare_constructor_byte_field_all_carriers()
     satisfies RecordStorageBytesTests::run
     crashes? Trap
 {
@@ -155,7 +155,7 @@ machine test_prepare_constructor_byte_field_all_carriers()
         && |bf|::prepare_constructor_byte_field_check(borrowed_exact) == |bf|::BYTE_FIELD_ACCEPTED && |bf|::prepare_constructor_byte_field_check(borrowed_wrong_len) == |bf|::BYTE_FIELD_MALFORMED);
 }
 
-machine test_relocate_place_and_packed_scalar_indexing()
+public machine test_relocate_place_and_packed_scalar_indexing()
     satisfies RecordStorageBytesTests::run
     crashes? Trap
 {
@@ -195,7 +195,7 @@ machine test_relocate_place_and_packed_scalar_indexing()
         && coords.ok && coords.coords[0u64] == 1u64 && coords.coords[1u64] == 2u64 && coords.coords[2u64] == 3u64);
 }
 
-machine test_resident_field_bindings_short_circuit_and_overlap()
+public machine test_resident_field_bindings_short_circuit_and_overlap()
     satisfies RecordStorageBytesTests::run
     crashes? Trap
 {
@@ -227,7 +227,7 @@ machine test_resident_field_bindings_short_circuit_and_overlap()
         && !|cs|::resident_field_has_bindings_check(0u64, bindings, sibling) && !|cs|::resident_field_has_bindings_check(0u64, bindings, foreign));
 }
 
-machine test_byte_carrier_layout_sorted_array_path_and_membership_presentation()
+public machine test_byte_carrier_layout_sorted_array_path_and_membership_presentation()
     satisfies RecordStorageBytesTests::run
     crashes? Trap
 {

@@ -19,7 +19,7 @@ machine assert_true(
     }
 }
 
-machine test_arrival_memberships_binary_search_and_cast()
+public machine test_arrival_memberships_binary_search_and_cast()
     satisfies BlockBindingsTests::run
     crashes? Trap
 {
@@ -82,7 +82,7 @@ machine test_arrival_memberships_binary_search_and_cast()
         && !after_miss.cast_applied && !bad_path.ok && !dup_err.ok);
 }
 
-machine test_frontier_range_queries_and_borrowed_source()
+public machine test_frontier_range_queries_and_borrowed_source()
     satisfies BlockBindingsTests::run
     crashes? Trap
 {
@@ -117,7 +117,7 @@ machine test_frontier_range_queries_and_borrowed_source()
     assert_true(has2 && !proj2 && proj5 && !has7 && unres_ok && !unres_bad && affine_ok);
 }
 
-machine test_block_entry_claims_and_cleanup_exit_frontier()
+public machine test_block_entry_claims_and_cleanup_exit_frontier()
     satisfies BlockBindingsTests::run
     crashes? Trap
 {

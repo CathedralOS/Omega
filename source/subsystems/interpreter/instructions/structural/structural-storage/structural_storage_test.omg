@@ -26,7 +26,7 @@ machine assert_true(
     }
 }
 
-machine test_host_atoms_invalidation_and_export()
+public machine test_host_atoms_invalidation_and_export()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
 {
@@ -84,7 +84,7 @@ machine test_host_atoms_invalidation_and_export()
     assert_true(exp_mod.status == |ss|::SS_ERR_MODIFIED_HOST_EXPORT);
 }
 
-machine test_original_owned_allocation_resolution()
+public machine test_original_owned_allocation_resolution()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
 {
@@ -151,7 +151,7 @@ machine test_original_owned_allocation_resolution()
     assert_true(|oa|::owned_allocation_at(@tie_rows[..], 2u64, 99u64, 0u64, 0u64, 0u64).status == |oa|::ALLOC_MISSING);
 }
 
-machine test_scalar_array_bindings_retirement_and_gc()
+public machine test_scalar_array_bindings_retirement_and_gc()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
 {
@@ -208,7 +208,7 @@ machine mk_rr_proj(
     |rr|::OriginProjection { kind: kind, seg: mk_rr_seg(seg_kind, val) }
 }
 
-machine test_region_selected_suffix_and_elements_window()
+public machine test_region_selected_suffix_and_elements_window()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
 {
@@ -284,7 +284,7 @@ machine test_region_selected_suffix_and_elements_window()
     assert_true(!|ss|::paths_equal(3u64, 1u64, 2u64, 3u64, 1u64, 2u64));
 }
 
-machine test_reference_vs_view_retention_rules()
+public machine test_reference_vs_view_retention_rules()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
 {
@@ -344,7 +344,7 @@ machine test_reference_vs_view_retention_rules()
     ) && |rr|::region_retains_view(region, at_leaf) && |rr|::region_may_retain_field_parent(region, parent_empty));
 }
 
-machine test_leaf_validation_atomic_policy_and_array_range()
+public machine test_leaf_validation_atomic_policy_and_array_range()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
 {
@@ -395,7 +395,7 @@ machine test_leaf_validation_atomic_policy_and_array_range()
         && r_all.end == 10u64 && r_one.start == 4u64 && r_one.end == 5u64 && r_oob.start == 0u64 && r_oob.end == 0u64);
 }
 
-machine test_aggregate_view_region_translation_and_bit_overlap()
+public machine test_aggregate_view_region_translation_and_bit_overlap()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
 {
@@ -479,7 +479,7 @@ machine mk_subtree_region(
     }
 }
 
-machine test_retained_index_subsumption_and_deduplication()
+public machine test_retained_index_subsumption_and_deduplication()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
 {
@@ -615,7 +615,7 @@ machine test_retained_index_subsumption_and_deduplication()
 }
 
 // Mirrors Rust `byte_storage_prefix_matches_only_the_same_root_and_path` (#18591).
-machine test_byte_storage_prefix_matches_only_same_root_and_path()
+public machine test_byte_storage_prefix_matches_only_same_root_and_path()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
 {

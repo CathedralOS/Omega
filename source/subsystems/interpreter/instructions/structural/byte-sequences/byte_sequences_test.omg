@@ -28,7 +28,7 @@ machine assert_true(
     }
 }
 
-machine test_storage_budget_replace_and_concat()
+public machine test_storage_budget_replace_and_concat()
     satisfies InterpreterByteSequencesTests::run
     crashes? Trap
 {
@@ -70,7 +70,7 @@ machine test_storage_budget_replace_and_concat()
     assert_true(cat[0u64] == 10u8 && cat[1u64] == 20u8 && cat[2u64] == 30u8 && cat[4u64] == 50u8);
 }
 
-machine test_view_subslice_cow_and_coordinates()
+public machine test_view_subslice_cow_and_coordinates()
     satisfies InterpreterByteSequencesTests::run
     crashes? Trap
 {
@@ -126,7 +126,7 @@ machine test_view_subslice_cow_and_coordinates()
     assert_true(|bs|::view_replace_byte(room, zero_ref, @mutable backing[..], @mutable cow_buf[..], 4u64, 0u64, 77u8).status == |st|::BS_ERR_MALFORMED);
 }
 
-machine test_byte_read_contiguous_and_cells()
+public machine test_byte_read_contiguous_and_cells()
     satisfies InterpreterByteSequencesTests::run
     crashes? Trap
 {
@@ -157,7 +157,7 @@ machine test_byte_read_contiguous_and_cells()
     assert_true(!|rd|::validate_component_loan_window(16u64, 4u64, 2u64, 11u64));
 }
 
-machine test_byte_field_capacity_store_and_access_policy()
+public machine test_byte_field_capacity_store_and_access_policy()
     satisfies InterpreterByteSequencesTests::run
     crashes? Trap
 {
@@ -200,7 +200,7 @@ machine test_byte_field_capacity_store_and_access_policy()
     ) && |fs|::byte_field_access_policy(|fs|::ACCESS_MUTABLE, true, true, true, false, false));
 }
 
-machine test_le_byte_write_and_mutable_storage_eligibility()
+public machine test_le_byte_write_and_mutable_storage_eligibility()
     satisfies InterpreterByteSequencesTests::run
     crashes? Trap
 {
@@ -233,7 +233,7 @@ machine test_le_byte_write_and_mutable_storage_eligibility()
     ) && !|wr|::mutable_storage_eligible(|wr|::STORAGE_AFFINE_RESULT, false, false, false, true, true));
 }
 
-machine test_field_index_store_equality_and_predicates()
+public machine test_field_index_store_equality_and_predicates()
     satisfies InterpreterByteSequencesTests::run
     crashes? Trap
 {

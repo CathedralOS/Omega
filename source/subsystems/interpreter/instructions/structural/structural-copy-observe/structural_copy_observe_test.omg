@@ -24,7 +24,7 @@ machine assert_true(
     }
 }
 
-machine test_byte_carrier_record_decode()
+public machine test_byte_carrier_record_decode()
     satisfies StructuralCopyObserveTests::run
     crashes? Trap
 {
@@ -133,7 +133,7 @@ machine test_byte_carrier_record_decode()
     assert_true(past_res.status == |br|::DECODE_MALFORMED);
 }
 
-machine test_leaf_copy_and_range_referents()
+public machine test_leaf_copy_and_range_referents()
     satisfies StructuralCopyObserveTests::run
     crashes? Trap
 {
@@ -193,7 +193,7 @@ machine test_leaf_copy_and_range_referents()
     assert_true(|lc|::verify_copied_referents_shared(oversized_table, 20u64, true, 1u64, true).status == |lc|::COPY_MALFORMED);
 }
 
-machine test_structural_observations_and_byte_seq_read()
+public machine test_structural_observations_and_byte_seq_read()
     satisfies StructuralCopyObserveTests::run
     crashes? Trap
 {
@@ -266,7 +266,7 @@ machine test_structural_observations_and_byte_seq_read()
     assert_true(r_oob.status == |obs|::OBS_MALFORMED);
 }
 
-machine test_byte_region_projection_and_anchor_agreement()
+public machine test_byte_region_projection_and_anchor_agreement()
     satisfies StructuralCopyObserveTests::run
     crashes? Trap
 {

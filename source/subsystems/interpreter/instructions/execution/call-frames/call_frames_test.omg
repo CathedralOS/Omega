@@ -26,7 +26,7 @@ machine assert_true(
     }
 }
 
-machine test_call_frame_transfer_and_contract()
+public machine test_call_frame_transfer_and_contract()
     satisfies InterpreterCallFramesTests::run
     crashes? Trap
 {
@@ -98,7 +98,7 @@ machine test_call_frame_transfer_and_contract()
     assert_true(|cf|::plan_transferred_call_sources([bad_access, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b], 1u64).status == |cf|::FRAME_INVALID_INPUT);
 }
 
-machine test_component_contents_rehoming()
+public machine test_component_contents_rehoming()
     satisfies InterpreterCallFramesTests::run
     crashes? Trap
 {
@@ -170,7 +170,7 @@ machine test_component_contents_rehoming()
     assert_true(crossed.status == |cc|::REHOME_REFERENT_CROSSING);
 }
 
-machine test_component_scalar_loans_and_addresses()
+public machine test_component_scalar_loans_and_addresses()
     satisfies InterpreterCallFramesTests::run
     crashes? Trap
 {
@@ -234,7 +234,7 @@ machine test_component_scalar_loans_and_addresses()
     assert_true(tail_bad.status == |csa|::ADDR_CONFLICT);
 }
 
-machine test_call_arguments_element_views_and_component_references()
+public machine test_call_arguments_element_views_and_component_references()
     satisfies InterpreterCallFramesTests::run
     crashes? Trap
 {
@@ -361,7 +361,7 @@ machine test_call_arguments_element_views_and_component_references()
     assert_true(selected.found && selected.selected_candidate_index == 1u64);
 }
 
-machine test_owned_cleanup_opened_contracts_and_byte_argument_routes()
+public machine test_owned_cleanup_opened_contracts_and_byte_argument_routes()
     satisfies InterpreterCallFramesTests::run
     crashes? Trap
 {
@@ -598,7 +598,7 @@ machine verify_scalar_addresses_loop(
     }
 }
 
-machine test_scalar_address_table_rehash_and_conflict()
+public machine test_scalar_address_table_rehash_and_conflict()
     satisfies InterpreterCallFramesTests::run
     crashes? Trap
 {

@@ -42,7 +42,7 @@ machine mk_row(
     }
 }
 
-machine test_containing_longest_prefix_and_zeroed_elements()
+public machine test_containing_longest_prefix_and_zeroed_elements()
     satisfies ScalarArrayInitLoansTests::run
     crashes? Trap
 {
@@ -70,7 +70,7 @@ machine test_containing_longest_prefix_and_zeroed_elements()
         && !|ai|::is_zeroed_element(table, p_vacant));
 }
 
-machine test_prepare_retirement_vacancy_preserves_kind()
+public machine test_prepare_retirement_vacancy_preserves_kind()
     satisfies ScalarArrayInitLoansTests::run
     crashes? Trap
 {
@@ -102,7 +102,7 @@ machine test_prepare_retirement_vacancy_preserves_kind()
     assert_true(v1.has_vacancy && v1.value_kind == |ai|::VALUE_ZEROED_ELEMENTS && v1.structural_type == 200u64 && !v2.has_vacancy && !v3.has_vacancy);
 }
 
-machine test_borrowed_array_memberships_and_loan_capture()
+public machine test_borrowed_array_memberships_and_loan_capture()
     satisfies ScalarArrayInitLoansTests::run
     crashes? Trap
 {
@@ -167,7 +167,7 @@ machine test_borrowed_array_memberships_and_loan_capture()
         && |al|::prepare_scalar_array_loan_check(mut_exact_ok) == |al|::LOAN_OK && |al|::prepare_scalar_array_loan_check(view_with_qual_bad) == |al|::LOAN_MALFORMED);
 }
 
-machine test_scalar_array_snapshots_and_leaf_coordinates()
+public machine test_scalar_array_snapshots_and_leaf_coordinates()
     satisfies ScalarArrayInitLoansTests::run
     crashes? Trap
 {
@@ -341,7 +341,7 @@ machine test_scalar_array_snapshots_and_leaf_coordinates()
     assert_true(!|snapshots|::publish_packed_output_admitted(publish_retired_conflict));
 }
 
-machine test_ieee_binary16_conversions_and_signed_zero_min_max()
+public machine test_ieee_binary16_conversions_and_signed_zero_min_max()
     satisfies ScalarArrayInitLoansTests::run
     crashes? Trap
 {
@@ -380,7 +380,7 @@ machine test_ieee_binary16_conversions_and_signed_zero_min_max()
     assert_true(|f16|::ieee_max_num_f32_bits(neg_one, one) == one);
 }
 
-machine test_fixed_array_index_bitmask_coverage()
+public machine test_fixed_array_index_bitmask_coverage()
     satisfies ScalarArrayInitLoansTests::run
     crashes? Trap
 {

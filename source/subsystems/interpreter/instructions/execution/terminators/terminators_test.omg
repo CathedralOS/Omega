@@ -25,7 +25,7 @@ machine assert_true(
     }
 }
 
-machine test_terminator_dispatch_and_bounds()
+public machine test_terminator_dispatch_and_bounds()
     satisfies InterpreterTerminatorsTests::run
     crashes? Trap
 {
@@ -54,7 +54,7 @@ machine test_terminator_dispatch_and_bounds()
     assert_true(!|td|::holds_frontier_lower_bound(missing_claim, 2u64, live, 3u64));
 }
 
-machine test_return_completion_and_opened_owner()
+public machine test_return_completion_and_opened_owner()
     satisfies InterpreterTerminatorsTests::run
     crashes? Trap
 {
@@ -175,7 +175,7 @@ machine test_return_completion_and_opened_owner()
     assert_true(opened_bad.status == |rc|::COMP_MALFORMED);
 }
 
-machine test_structural_return_range_frontier()
+public machine test_structural_return_range_frontier()
     satisfies InterpreterTerminatorsTests::run
     crashes? Trap
 {
@@ -234,7 +234,7 @@ machine test_structural_return_range_frontier()
     assert_true(|sr|::cleanup_touches_source(@acts, 9u64, 4u64));
 }
 
-machine test_borrowed_descriptor_and_carried_multiplicity()
+public machine test_borrowed_descriptor_and_carried_multiplicity()
     satisfies InterpreterTerminatorsTests::run
     crashes? Trap
 {
@@ -334,7 +334,7 @@ machine test_borrowed_descriptor_and_carried_multiplicity()
     assert_true(|sr|::resolve_carried_return_multiplicity(bad_origin_mult) == |sr|::CARRIED_RETURN_MALFORMED);
 }
 
-machine test_cleanup_delta_homes_frontier_and_commit()
+public machine test_cleanup_delta_homes_frontier_and_commit()
     satisfies InterpreterTerminatorsTests::run
     crashes? Trap
 {
@@ -401,7 +401,7 @@ machine test_cleanup_delta_homes_frontier_and_commit()
     assert_true(|cd|::frontier_contains(@base_entries[..], 3u64, @delta[..], delta_count, 30u64));
 }
 
-machine test_process_exit_grant_admission_binding()
+public machine test_process_exit_grant_admission_binding()
     satisfies InterpreterTerminatorsTests::run
     crashes? Trap
 {
@@ -461,7 +461,7 @@ machine test_process_exit_grant_admission_binding()
     assert_true(|td|::count_unmet_external_demands(@demands[..], @grants[..], 0xABCDEF1234567890u64, true, 42u64) == 2u64);
 }
 
-machine test_cohort_exit_site_collection_and_compiler_eval_guard()
+public machine test_cohort_exit_site_collection_and_compiler_eval_guard()
     satisfies InterpreterTerminatorsTests::run
     crashes? Trap
 {
