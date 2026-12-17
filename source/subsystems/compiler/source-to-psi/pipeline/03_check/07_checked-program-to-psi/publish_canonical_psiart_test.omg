@@ -7758,6 +7758,16 @@ public machine test_non_codec_fragment_ensures_omitted_while_checked_invariants_
     program.crash_route_count = 0u64;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 
+    // A result embedding cannot certify the XOR. Returning the parameter
+    // itself publishes the exact result-to-parameter equality.
+    program.result_embeddings[0] = p_raw;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.blocks[0].term_val_a = raw_v;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.machines[0].contract_ensure_count == 1 && bufs.workspace.input.contract_ensures[0].right_value_id == 1);
+    program.locals[0].is_mutable = true;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
     // Positive 3: `bool`-returning machine with checked `ScalarGuarantee::Other` (`ensures result == false`) publishes cleanly.
     mutable resolved_b: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed_b: |typed_table|::TypedSyntaxSideTable;
