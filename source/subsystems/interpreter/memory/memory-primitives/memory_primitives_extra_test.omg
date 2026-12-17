@@ -3,6 +3,7 @@ use runtime_indexes.omg as ridx;
 use overlay.omg as ovl;
 use primitive_storage.omg as ps;
 use primitive_storage_access.omg as psa;
+use primitive_storage_operations.omg as pso;
 use aggregate_projection.omg as agp;
 
 public trait InterpreterMemoryPrimitivesExtraTests {
@@ -1010,4 +1011,150 @@ public machine test_primitive_storage_homes_windows_reborrow_and_contracts()
     );
     expect_true(enc_out.status == |psa|::PSA_OK && enc_out.encoding.has_encoding && enc_out.encoding.stored_scalar_type == |ps|::SCALAR_TYPE_U16
         && enc_out.encoding.view_scalar_type == |ps|::SCALAR_TYPE_I16);
+}
+
+public machine test_primitive_storage_operations_establish_tag_bytes_and_dispatch()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap
+{
+    let est_ok: |pso|::PrimitiveEstablishInput = |pso|::PrimitiveEstablishInput {
+        has_structural_result: true,
+        local_type_matches_result: true,
+        producer_matches_operation: true,
+        place_already_occupied: false,
+        shape_is_primitive_scalar: true,
+        scalar_matches_expected: true,
+        scalar_belongs_to_type: true,
+        has_restriction: true,
+        scalar_satisfies_restriction: true
+    };
+    expect_true(|pso|::validate_primitive_establishment(est_ok) == |pso|::PSO_OK);
+    mutable est_bad: |pso|::PrimitiveEstablishInput = est_ok;
+    est_bad.scalar_satisfies_restriction = false;
+    expect_true(|pso|::validate_primitive_establishment(est_bad) == |pso|::PSO_ERR_MALFORMED);
+
+    let carrier_ok: |pso|::ScalarFieldCarrierInput = |pso|::ScalarFieldCarrierInput {
+        view_tip_kind: |pso|::VIEW_TIP_AGGREGATE_SCALAR,
+        view_backing_matches_carrier: true,
+        view_observed_logical_matches: true,
+        view_projection_split_ok: true,
+        field_found: true,
+        field_is_atomic: false,
+        field_has_scalar_type: true,
+        field_scalar_matches_stored: true,
+        namespace_suffix_len: 1u64,
+        namespace_suffix_0_is_case: true
+    };
+    expect_true(|pso|::validate_scalar_field_at_carrier(carrier_ok) == |pso|::PSO_OK);
+    mutable carrier_atomic: |pso|::ScalarFieldCarrierInput = carrier_ok;
+    carrier_atomic.field_is_atomic = true;
+    expect_true(|pso|::validate_scalar_field_at_carrier(carrier_atomic) == |pso|::PSO_ERR_MALFORMED);
+
+    let widen: |pso|::ScalarFieldReadCoercionResult = |pso|::validate_scalar_field_read_coercion(true, false, true, false);
+    expect_true(widen.status == |pso|::PSO_OK && widen.needs_reference_observation);
+    expect_true(|pso|::validate_scalar_field_read_coercion(false, true, false, true).status == |pso|::PSO_ERR_SCALAR_FIELD_MISSING);
+
+    let direct: |pso|::ReadPrimitiveArgRouteResult = |pso|::validate_read_primitive_argument_route(|pso|::ACCESS_OWNED, true, true, true, true, true);
+    expect_true(direct.status == |pso|::PSO_OK && direct.route == |pso|::READ_ROUTE_DIRECT_VIEW);
+    expect_true(|pso|::validate_read_primitive_argument_route(|pso|::ACCESS_WRITE_ONLY_BORROW, true, false, true, true, true).status == |pso|::PSO_ERR_MALFORMED);
+
+    // 0x11223344 = 287454020 over 4 bytes -> LE[0]=0x44 (68), BE[0]=0x11 (17).
+    let le0: |pso|::CaseTagByteOutcome = |pso|::extract_case_tag_byte(true, true, 4u64, 0u64, true, 287454020u64, true);
+    let be0: |pso|::CaseTagByteOutcome = |pso|::extract_case_tag_byte(true, true, 4u64, 0u64, true, 287454020u64, false);
+    expect_true(le0.status == |pso|::PSO_OK && le0.byte_value == 68u8);
+    expect_true(be0.status == |pso|::PSO_OK && be0.byte_value == 17u8);
+    expect_true(|pso|::extract_case_tag_byte(true, true, 4u64, 4u64, true, 287454020u64, true).status == |pso|::PSO_ERR_MALFORMED);
+
+    let rd_shared: |pso|::ReadStorageDispatchInput = |pso|::ReadStorageDispatchInput {
+        expected_scalar_type: |ps|::SCALAR_TYPE_U32,
+        storage_scalar_type: |ps|::SCALAR_TYPE_U32,
+        endpoint_kind: |ps|::ENDPOINT_SCALAR_FIELD,
+        projection_logical_matches: false,
+        has_encoding: false,
+        encoding_view_differs_from_source: false,
+        cell_present: true,
+        scalar_is_integer: true,
+        view_byte_in_bounds: true,
+        read_value_belongs_to_type: true,
+        read_value_matches_scalar_type: false,
+        shared_view: true
+    };
+    let rd_res: |pso|::ReadStorageDispatchOutcome = |pso|::validate_read_primitive_storage_dispatch(rd_shared);
+    expect_true(rd_res.status == |pso|::PSO_OK && rd_res.dispatch_kind == |pso|::READ_DISPATCH_SHARED_OBSERVATION);
+    expect_true(|pso|::validate_commit_primitive_store_endpoint(|ps|::ENDPOINT_VIEW_BYTE, true, true, true) == |pso|::PSO_ERR_MALFORMED);
+    expect_true(|pso|::validate_commit_primitive_store_endpoint(|ps|::ENDPOINT_SCALAR_FIELD, true, false, true) == |pso|::PSO_ERR_SCALAR_FIELD_MISSING);
+    expect_true(|pso|::validate_commit_primitive_store_endpoint(|ps|::ENDPOINT_ARRAY_ELEMENT, true, true, true) == |pso|::PSO_OK);
+}
+
+public machine test_primitive_storage_operations_utf8_write_and_reentered_retirements()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap
+{
+    let utf8_2: [u8; 3] = [195u8, 0u8, 97u8];
+    expect_true(|pso|::validate_utf8_primitive_write(@utf8_2[..], 3u64, true, true, true, 1u64, 169u8) == |pso|::PSO_OK);
+    expect_true(|pso|::validate_utf8_primitive_write(@utf8_2[..], 3u64, true, true, true, 1u64, 120u8) == |pso|::PSO_ERR_MALFORMED);
+
+    let utf8_4: [u8; 4] = [240u8, 159u8, 152u8, 128u8];
+    expect_true(|pso|::validate_utf8_primitive_write(@utf8_4[..], 4u64, true, true, true, 3u64, 129u8) == |pso|::PSO_OK);
+    expect_true(|pso|::validate_utf8_primitive_write(@utf8_4[..], 4u64, true, true, true, 1u64, 143u8) == |pso|::PSO_ERR_MALFORMED);
+
+    let utf8_3: [u8; 3] = [237u8, 159u8, 191u8];
+    expect_true(|pso|::validate_utf8_primitive_write(@utf8_3[..], 3u64, true, true, true, 1u64, 159u8) == |pso|::PSO_OK);
+    expect_true(|pso|::validate_utf8_primitive_write(@utf8_3[..], 3u64, true, true, true, 1u64, 160u8) == |pso|::PSO_ERR_MALFORMED);
+
+    let utf8_max: [u8; 4] = [244u8, 143u8, 191u8, 191u8];
+    expect_true(|pso|::validate_utf8_primitive_write(@utf8_max[..], 4u64, true, true, true, 1u64, 143u8) == |pso|::PSO_OK);
+    expect_true(|pso|::validate_utf8_primitive_write(@utf8_max[..], 4u64, true, true, true, 1u64, 144u8) == |pso|::PSO_ERR_MALFORMED);
+    expect_true(|pso|::validate_utf8_primitive_write(@utf8_2[..], 1u64, true, true, true, 0u64, 195u8) == |pso|::PSO_ERR_MALFORMED);
+
+    let entries: [|pso|::BlockPlaceEntry; 5] = [
+        |pso|::BlockPlaceEntry {
+            block_id: 1u64,
+            is_block_parameter: false,
+            place_id: 10u64,
+            block_dominates_target: true,
+            has_live_affine_discard: true,
+            has_live_claim: true
+        },
+        |pso|::BlockPlaceEntry {
+            block_id: 2u64,
+            is_block_parameter: true,
+            place_id: 19u64,
+            block_dominates_target: true,
+            has_live_affine_discard: true,
+            has_live_claim: false
+        },
+        |pso|::BlockPlaceEntry {
+            block_id: 2u64,
+            is_block_parameter: false,
+            place_id: 20u64,
+            block_dominates_target: true,
+            has_live_affine_discard: false,
+            has_live_claim: false
+        },
+        |pso|::BlockPlaceEntry {
+            block_id: 3u64,
+            is_block_parameter: true,
+            place_id: 30u64,
+            block_dominates_target: false,
+            has_live_affine_discard: false,
+            has_live_claim: false
+        },
+        |pso|::BlockPlaceEntry {
+            block_id: 3u64,
+            is_block_parameter: false,
+            place_id: 31u64,
+            block_dominates_target: false,
+            has_live_affine_discard: false,
+            has_live_claim: false
+        }
+    ];
+    mutable retired: [u64; 8] = zero_value::<[u64; 8]>();
+    let ok_ret: |pso|::ReenteredRetirementOutcome = |pso|::collect_and_check_reentered_retirements(true, 2u64, @entries[..], 5u64, @mutable retired[..]);
+    expect_true(ok_ret.status == |pso|::PSO_OK && ok_ret.retired_count == 3u64 && retired[0u64] == 20u64 && retired[1u64] == 30u64 && retired[2u64] == 31u64);
+
+    mutable bad_entries: [|pso|::BlockPlaceEntry; 5] = entries;
+    bad_entries[4u64].has_live_claim = true;
+    let bad_ret: |pso|::ReenteredRetirementOutcome = |pso|::collect_and_check_reentered_retirements(true, 2u64, @bad_entries[..], 5u64, @mutable retired[..]);
+    expect_true(bad_ret.status == |pso|::PSO_ERR_AFFINE_FRONTIER_MISMATCH && bad_ret.offending_place == 31u64);
 }
