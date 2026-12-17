@@ -11,6 +11,7 @@ use selected_instructions::LiveRangePoint;
 use crate::work_accounting::Work;
 
 const BLOCK_TABLE_INLINE_LIMIT: usize = 16;
+const EMPTY_SLOT: u32 = u32::MAX;
 
 #[inline]
 fn hash_block_id(block: SelectedBlockId) -> u64 {
@@ -20,14 +21,14 @@ fn hash_block_id(block: SelectedBlockId) -> u64 {
 #[derive(Default)]
 struct BlockDomainTable {
     entries: Vec<(SelectedBlockId, usize)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl BlockDomainTable {
     fn clear(&mut self) {
         self.entries.clear();
         if let Some(slots) = self.slots.as_deref_mut() {
-            slots.fill(None);
+            slots.fill(EMPTY_SLOT);
         }
     }
 
@@ -41,7 +42,11 @@ impl BlockDomainTable {
         let slot_mask = slots.len() - 1;
         let mut slot_position = (hash_block_id(block) as usize) & slot_mask;
         loop {
-            let entry_index = slots[slot_position]?;
+            let entry_slot = slots[slot_position];
+            if entry_slot == EMPTY_SLOT {
+                return None;
+            }
+            let entry_index = entry_slot as usize;
             if self.entries[entry_index].0 == block {
                 return Some(entry_index);
             }
@@ -74,29 +79,41 @@ impl BlockDomainTable {
 
     fn rehash(&mut self) {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let slot_mask = slot_count - 1;
         for (entry_index, &(entry_block, _)) in self.entries.iter().enumerate() {
+            let entry_slot =
+                u32::try_from(entry_index).expect("block domain table exceeded u32 index limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "block domain table exceeded u32 index limit"
+            );
             let mut slot_position = (hash_block_id(entry_block) as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = entry_slot;
         }
         self.slots = Some(slots);
     }
 
     fn place_slot(&mut self, entry_index: usize) {
+        let entry_slot =
+            u32::try_from(entry_index).expect("block domain table exceeded u32 index limit");
+        assert!(
+            entry_slot != EMPTY_SLOT,
+            "block domain table exceeded u32 index limit"
+        );
         let block_hash = hash_block_id(self.entries[entry_index].0);
         let Some(slots) = self.slots.as_deref_mut() else {
             return;
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (block_hash as usize) & slot_mask;
-        while slots[slot_position].is_some() {
+        while slots[slot_position] != EMPTY_SLOT {
             slot_position = (slot_position + 1) & slot_mask;
         }
-        slots[slot_position] = Some(entry_index);
+        slots[slot_position] = entry_slot;
     }
 }
 
