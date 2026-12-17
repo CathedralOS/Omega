@@ -467,29 +467,46 @@ public machine check_product<'stage>(
         logical_path.length == 0 -> SourceCheck::InvalidImports,
         !(blocks? |build_sources|::retain(source, @workspace.parsed, logical_path, prefix, inventory, inputs, origin) in |batch|::BatchResult::Complete) ->
             SourceCheck::InvalidImports,
-        !(|build_sources|::resolve_entry(@workspace.parsed.roots, inputs, @mutable workspace.resolved) in |resolver|::ModuleResult::Complete) ->
-            SourceCheck::InvalidImports,
-        !(|build_sources|::type_entry(@workspace.parsed.roots, inputs, @mutable workspace.resolved, @mutable workspace.typed) in |typing|::ModuleResult::Complete) ->
-            finished(source, |frontend|::ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal }, @workspace.lowered),
         _ -> {
-            match lower_batch(inputs, workspace) {
-                BatchStep::Failed { reason } -> {
-                    let problem: |frontend|::ParseThroughCheckResult = match reason {
-                        BuildInputResult::Preparation { .. } -> |frontend|::ParseThroughCheckResult::PrepareRefused { refusal: workspace.prepared.refusal },
-                        _ -> |frontend|::ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal }
-                    };
-                    finished(source, problem, @workspace.lowered)
-                },
-                BatchStep::Ready -> {
-                    transition {
-                        !|frontend|::load_application_entry(@inputs.entry_binding, @inputs.typed_pages[0], @inputs.prepared_pages[0], workspace) ->
-                            SourceCheck::InvalidImports,
-                        !|frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) ->
-                            finished(source, |frontend|::ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal }, @workspace.lowered),
-                        _ -> {
-                            unused_imports(source, logical_path, @workspace.parsed.roots, 0);
-                            warn_pages(inputs, 1);
-                            finished(source, |frontend|::ParseThroughCheckResult::Complete, @workspace.lowered)
+            let resolved: |resolver|::ModuleResult = |build_sources|::resolve_entry(@workspace.parsed.roots, inputs, @mutable workspace.resolved);
+            transition {
+                !(resolved in |resolver|::ModuleResult::Complete) ->
+                    match resolved {
+                        |resolver|::ModuleResult::Refused { source_id, refusal } ->
+                            match source_id == inputs.files[0].source_id.index {
+                                true -> finished(source, |frontend|::ParseThroughCheckResult::ResolveRefused { refusal: refusal }, @workspace.lowered),
+                                false -> SourceCheck::InvalidImports
+                            },
+                        _ -> SourceCheck::InvalidImports
+                    },
+                !(|build_sources|::type_entry(@workspace.parsed.roots, inputs, @mutable workspace.resolved, @mutable workspace.typed) in |typing|::ModuleResult::Complete) ->
+                    finished(source, |frontend|::ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal }, @workspace.lowered),
+                _ -> {
+                    match lower_batch(inputs, workspace) {
+                        BatchStep::Failed { reason } -> {
+                            let problem: |frontend|::ParseThroughCheckResult = match reason {
+                                BuildInputResult::Preparation { .. } ->
+                                    |frontend|::ParseThroughCheckResult::PrepareRefused { refusal: workspace.prepared.refusal },
+                                _ -> |frontend|::ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal }
+                            };
+                            finished(source, problem, @workspace.lowered)
+                        },
+                        BatchStep::Ready -> {
+                            transition {
+                                !|frontend|::load_application_entry(@inputs.entry_binding, @inputs.typed_pages[0], @inputs.prepared_pages[0], workspace) ->
+                                    SourceCheck::InvalidImports,
+                                !|frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) ->
+                                    finished(
+                                        source,
+                                        |frontend|::ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal },
+                                        @workspace.lowered
+                                    ),
+                                _ -> {
+                                    unused_imports(source, logical_path, @workspace.parsed.roots, 0);
+                                    warn_pages(inputs, 1);
+                                    finished(source, |frontend|::ParseThroughCheckResult::Complete, @workspace.lowered)
+                                }
+                            }
                         }
                     }
                 }
