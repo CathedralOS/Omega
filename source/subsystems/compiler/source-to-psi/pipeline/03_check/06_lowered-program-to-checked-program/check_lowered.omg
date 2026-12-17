@@ -1282,8 +1282,76 @@ machine check_ssa_use_at_terminator(
     };
 }
 
-// Calls and constructors use the same ordered argument table. The two
-// opcodes for calls store its span after the target identity.
+// A jump transfers the reference, including its storage region. The incoming
+// alternatives are mutually exclusive. Register their union in the join block
+// so a later write must be disjoint from every feasible alternative.
+machine inherit_reference_loans(
+    program: @|lpir|::LoweredProgram,
+    first: u64,
+    edge: u64,
+    end: u64,
+    machine_id: u32,
+    block_id: u32,
+    instruction_id: u32,
+    workspace: @mutable MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires edge <= end && end <= MAX_MACHINE_EDGES
+    terminates by end - edge
+{
+    transition {
+        edge == end || !|cverdict|::is_ok(verdict) -> {},
+        _ -> {
+            let predecessor: u64 = workspace.pred_sources[edge];
+            let block: u64 = first +| predecessor;
+            match predecessor < MAX_MACHINE_BLOCKS && block < program.blocks.length && workspace.block_checked[predecessor] && workspace.normal_exit[predecessor] {
+                true -> {
+                    let jump: |lpir|::LoweredBlock = program.blocks[block];
+                    let value: u64 = jump.term_val_a as u64;
+                    match jump.terminator_kind == |lpir|::TERM_JUMP && jump.term_target_true == block_id && value > 0 && value <= program.insts.length {
+                        true -> {
+                            let incoming: |lpir|::LoweredInst = program.insts[value - 1];
+                            match incoming.op == |lpir|::OP_BORROW && !already_inherited(workspace, incoming.arg_a, incoming.arg_b, workspace.loan_count) {
+                                true ->
+                                    register_and_check_borrow(program, incoming.arg_a, incoming.arg_b, machine_id, block_id, instruction_id, workspace, verdict),
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            inherit_reference_loans(program, first, edge + 1, end, machine_id, block_id, instruction_id, workspace, verdict)
+        }
+    }
+
+    machine already_inherited(
+        workspace: @MachineCheckWorkspace,
+        target: u32,
+        access: u32,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        let value: u64 = target as u64;
+        transition {
+            value == 0 || value > workspace.val_origin_local.length || remaining == 0 || remaining > MAX_ACTIVE_LOANS -> false,
+            _ -> {
+                let region: |s6_loans|::LoanRegionSpec = workspace.loan_region[remaining - 1];
+                let field: bool = workspace.val_origin_has_field[value - 1];
+                transition {
+                    region.root_place == workspace.val_origin_local[value - 1] as u64 && workspace.loan_access[remaining - 1] == reference_access(access) && ((!field && region.path_len == 0) || (field && region.path_len == 1 && region.path_start < MAX_ACTIVE_LOANS && workspace.loan_segments[region.path_start].index_or_field == workspace.val_origin_field_offset[value - 1])) ->
+                        true,
+                    _ -> already_inherited(workspace, target, access, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+// Calls and constructors use the same ordered argument table. Calls store
+// the span after the target identity.
 machine check_arg_list(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1340,7 +1408,17 @@ machine check_arg_list(
                 check_ssa_use(value, inst_id, block, machine_idx, block_idx, false, workspace, verdict);
                 let slot: u64 = (value as u64) -| 1;
                 match consumes && |cverdict|::is_ok(verdict) && slot < |lpir|::MAX_LOWERED_INSTS && slot < |cverdict|::MAX_CHECKED_VALUES {
-                    true -> transfer_value(program, typed, slot, (at + 1) as u32, inst_id, machine_idx, block_idx, states, workspace, verdict),
+                    true -> {
+                        // Passing an existing exclusive reference permits writes. A
+                        // simultaneous reborrow of its pointee must not survive.
+                        let argument: |lpir|::LoweredInst = program.insts[slot];
+                        match (argument.op == |lpir|::OP_LOAD_LOCAL || argument.op == |lpir|::OP_PARAM) && |tside|::type_kind(@typed.pool, argument.type_id) == |tside|::TY_KIND_REFERENCE
+                                && reference_allows_write(typed, argument.type_id) {
+                            true -> check_write_against_active_loans(argument.arg_a, false, 0, machine_idx, block_idx, inst_id, workspace, verdict),
+                            false -> {}
+                        };
+                        transfer_value(program, typed, slot, (at + 1) as u32, inst_id, machine_idx, block_idx, states, workspace, verdict);
+                    },
                     false -> {}
                 };
                 check(program, typed, at + 1, remaining - 1, consumes, inst_id, block, machine_idx, block_idx, states, workspace, verdict)
@@ -2446,6 +2524,274 @@ machine register_and_check_borrow(
     }
 }
 
+machine call_argument_id(
+    program: @|lpir|::LoweredProgram,
+    call: |lpir|::LoweredInst,
+    position: u64
+) -> u64 {
+    let index: u64 = (call.arg_b as u64) +| (position -| 1);
+    transition {
+        position == 0 || position > call.imm_u64 -> 0,
+        index >= program.args.length || index >= program.arg_count as u64 -> 0,
+        _ -> program.args[index] as u64
+    }
+}
+
+// A pure reference selector can expose just one input. Follow unmodified
+// arguments through direct forwarding calls and proved boolean branches.
+// Zero means that every exclusive argument remains a possible write target.
+machine selected_reference(
+    program: @|lpir|::LoweredProgram,
+    call: |lpir|::LoweredInst,
+    callee: |lpir|::LoweredMachine,
+    current: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    let block: u64 = current as u64;
+    let first: u64 = callee.block_start as u64;
+    transition {
+        remaining == 0 || block <= first || block > first + (callee.block_count as u64) || block > program.blocks.length -> 0,
+        call.imm_u64 != callee.param_count as u64 -> 0,
+        _ -> {
+            let row: |lpir|::LoweredBlock = program.blocks[block - 1];
+            let start: u64 = row.inst_start as u64;
+            let end: u64 = start + (row.inst_count as u64);
+            let value: u64 = row.term_val_a as u64;
+            transition {
+                end > program.insts.length || !pure_block(program, start, end, match row.terminator_kind == |lpir|::TERM_RETURN { true -> row.term_val_a, false -> 0 }) ->
+                    0,
+                row.terminator_kind == |lpir|::TERM_JUMP -> selected_reference(program, call, callee, row.term_target_true, remaining - 1),
+                value <= start || value > end || value == 0 || value > program.insts.length -> 0,
+                row.terminator_kind == |lpir|::TERM_BRANCH -> {
+                    let condition: u32 = boolean_value(program, call, callee, value);
+                    transition condition == 0 {
+                        true -> 0,
+                        false -> {
+                            let successor: u32 = match condition == 2 {
+                                true -> row.term_target_true,
+                                false -> row.term_target_false
+                            };
+                            selected_reference(program, call, callee, successor, remaining - 1)
+                        }
+                    }
+                },
+                row.terminator_kind != |lpir|::TERM_RETURN -> 0,
+                _ -> {
+                    let result: |lpir|::LoweredInst = program.insts[value - 1];
+                    transition result.op == |lpir|::OP_CALL {
+                        false -> formal_position(program, callee, value),
+                        true -> {
+                            let target: u64 = |lpir|::find_machine_by_spec(program, result.arg_a) as u64;
+                            transition {
+                                target == 0 || target > program.machines.length || result.imm_u64 != call.imm_u64 -> 0,
+                                !forwards_parameters(program, callee, result, result.imm_u64) -> 0,
+                                _ -> {
+                                    let next: |lpir|::LoweredMachine = program.machines[target -1];
+                                    selected_reference(program, call, next, next.entry_block, remaining - 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine pure_block(
+        program: @|lpir|::LoweredProgram,
+        start: u64,
+        end: u64,
+        result: u32
+    ) -> bool
+        terminates by end
+    {
+        transition {
+            end <= start -> true,
+            end > program.insts.length -> false,
+            _ -> {
+                let operation: u8 = program.insts[end - 1].op;
+                transition operation == |lpir|::OP_PARAM || operation == |lpir|::OP_LOAD_LOCAL || operation == |lpir|::OP_CONST_BOOL || operation == |lpir|::OP_EQ
+                        || operation == |lpir|::OP_NE || (operation == |lpir|::OP_CALL && end == result as u64) {
+                    true -> pure_block(program, start, end - 1, result),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine formal_position(
+        program: @|lpir|::LoweredProgram,
+        callee: |lpir|::LoweredMachine,
+        value: u64
+    ) -> u32 {
+        transition {
+            value == 0 || value > program.insts.length -> 0,
+            _ -> {
+                let load: |lpir|::LoweredInst = program.insts[value - 1];
+                let local: u64 = load.arg_a as u64;
+                let position: u32 = load.arg_a -| callee.param_start;
+                transition {
+                    load.op != |lpir|::OP_LOAD_LOCAL && load.op != |lpir|::OP_PARAM -> 0,
+                    position == 0 || position > callee.param_count || local == 0 || local > program.locals.length -> 0,
+                    !program.locals[local - 1].is_param -> 0,
+                    _ -> position
+                }
+            }
+        }
+    }
+
+    machine forwards_parameters(
+        program: @|lpir|::LoweredProgram,
+        callee: |lpir|::LoweredMachine,
+        nested: |lpir|::LoweredInst,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            formal_position(program, callee, call_argument_id(program, nested, remaining)) as u64 != remaining -> false,
+            _ -> forwards_parameters(program, callee, nested, remaining - 1)
+        }
+    }
+
+    // Zero denotes unknown, one false and two true.
+    machine boolean_value(
+        program: @|lpir|::LoweredProgram,
+        call: |lpir|::LoweredInst,
+        callee: |lpir|::LoweredMachine,
+        value: u64
+    ) -> u32 {
+        transition {
+            value == 0 || value > program.insts.length -> 0,
+            _ -> {
+                let comparison: |lpir|::LoweredInst = program.insts[value - 1];
+                transition {
+                    comparison.type_id != |tside|::TYPE_BOOL -> 0,
+                    comparison.op != |lpir|::OP_EQ && comparison.op != |lpir|::OP_NE -> boolean_operand(program, call, callee, value),
+                    _ -> {
+                        let left: u32 = boolean_operand(program, call, callee, comparison.arg_a as u64);
+                        let right: u32 = boolean_operand(program, call, callee, comparison.arg_b as u64);
+                        match {
+                            left == 0 || right == 0 -> 0,
+                            (left == right) == (comparison.op == |lpir|::OP_EQ) -> 2,
+                            _ -> 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine boolean_operand(
+        program: @|lpir|::LoweredProgram,
+        call: |lpir|::LoweredInst,
+        callee: |lpir|::LoweredMachine,
+        value: u64
+    ) -> u32 {
+        transition {
+            value == 0 || value > program.insts.length -> 0,
+            _ -> {
+                let definition: |lpir|::LoweredInst = program.insts[value - 1];
+                transition {
+                    definition.type_id != |tside|::TYPE_BOOL -> 0,
+                    definition.op == |lpir|::OP_CONST_BOOL ->
+                        match definition.imm_u64 == 0 {
+                            true -> 1,
+                            false -> 2
+                        },
+                    _ -> {
+                        let position: u32 = formal_position(program, callee, value);
+                        let actual: u64 = call_argument_id(program, call, position as u64);
+                        transition {
+                            actual == 0 || actual > program.insts.length -> 0,
+                            program.insts[actual - 1].op != |lpir|::OP_CONST_BOOL -> 0,
+                            program.insts[actual - 1].imm_u64 == 0 -> 1,
+                            _ -> 2
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Returning a writable reference can keep a loan alive past the call.
+// Invalidate the exposed scalar even if the result is rebound before use.
+// The loan itself is still live. Only finish_call_borrows may retire it.
+machine expose_reference_arguments(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    call: |lpir|::LoweredInst,
+    callee: |lpir|::LoweredMachine,
+    states: @mutable LocalStateTable,
+    workspace: @MachineCheckWorkspace
+) {
+    transition {
+        |tside|::type_kind(@typed.pool, call.type_id) != |tside|::TY_KIND_REFERENCE || !reference_allows_write(typed, call.type_id) -> {},
+        _ -> {
+            let selected: u32 = selected_reference(program, call, callee, callee.entry_block, |lpir|::MAX_LOWERED_BLOCKS);
+            invalidate(program, typed, call, selected, states, workspace, call.imm_u64)
+        }
+    }
+
+    machine invalidate(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        call: |lpir|::LoweredInst,
+        selected: u32,
+        states: @mutable LocalStateTable,
+        workspace: @MachineCheckWorkspace,
+        remaining: u64
+    )
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || remaining > program.args.length -> {},
+            _ -> {
+                let actual: u64 = call_argument_id(program, call, remaining);
+                match actual > 0 && actual <= program.insts.length && (selected == 0 || remaining == selected as u64) {
+                    true -> {
+                        let value: |lpir|::LoweredInst = program.insts[actual - 1];
+                        let source: u64 = match value.op == |lpir|::OP_BORROW {
+                            true -> value.arg_a as u64,
+                            false -> actual
+                        };
+                        match |tside|::type_kind(@typed.pool, value.type_id) == |tside|::TY_KIND_REFERENCE && reference_allows_write(typed, value.type_id)
+                                && source > 0 && source <= workspace.val_origin_local.length {
+                            true -> {
+                                let root: u64 = workspace.val_origin_local[source - 1] as u64;
+                                let local: u64 = root -| 1;
+                                match root > 0 && local < |lpir|::MAX_LOWERED_LOCALS {
+                                    true -> forget_scalar(states, local),
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                invalidate(program, typed, call, selected, states, workspace, remaining - 1)
+            }
+        }
+    }
+}
+
+machine forget_scalar(
+    states: @mutable LocalStateTable,
+    root: u64
+)
+    requires root < |lpir|::MAX_LOWERED_LOCALS
+{
+    states.ranges[root] = |cverdict|::Interval { .. };
+    states.kb_mask[root] = 0;
+    states.kb_value[root] = 0;
+    states.kb_width[root] = 64;
+}
+
 // Close only a suffix of fresh loans consumed by this call. Validate the
 // entire argument list before retiring any definition. An aggregate, an
 // earlier use, or an escaping result keeps the loans live.
@@ -2462,7 +2808,7 @@ machine finish_call_borrows(
     let count: u64 = workspace.loan_count;
     transition {
         count == 0 || count > MAX_ACTIVE_LOANS || call.imm_u64 == 0 -> {},
-        call.type_id != |tside|::TYPE_UNIT && call.type_id != |tside|::TYPE_BOOL && !|tside|::is_numeric_type(@typed.pool, call.type_id) -> {},
+        call.type_id != |tside|::TYPE_UNIT && !scalar_storage(program, typed, call.type_id) -> {},
         _ -> {
             let released: u64 = temporaries(program, typed, workspace, call, call_id, block_idx, first_formal, call.imm_u64, count, true);
             match released > 0 && released <= count {
@@ -2485,8 +2831,30 @@ machine finish_call_borrows(
             _ ->
                 match |lpir|::record_for(program, |tside|::type_data_a(@typed.pool, carrier)) {
                     |lpir|::SourceRecord::Fields { first, count } -> scalar_fields(program, typed, first as u64, count as u64),
+                    |lpir|::SourceRecord::Cases { first, count } -> count > 0 && scalar_cases(program, typed, first as u64, count as u64),
                     _ -> false
                 }
+        }
+    }
+
+    machine scalar_cases(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        first: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            first >= program.cases.length || first >= program.case_count -> false,
+            _ -> {
+                let variant: |lpir|::SourceCase = program.cases[first];
+                transition scalar_fields(program, typed, variant.first as u64, variant.count as u64) {
+                    true -> scalar_cases(program, typed, first + 1, remaining - 1),
+                    false -> false
+                }
+            }
         }
     }
 
@@ -2598,12 +2966,7 @@ machine finish_call_borrows(
                     root >= |lpir|::MAX_LOWERED_LOCALS || id == 0 || id > workspace.val_def_block.length || segments > workspace.loan_segment_count -> {},
                     _ -> {
                         match workspace.loan_access[last] == |s6_loans|::REF_MUTABLE {
-                            true -> {
-                                states.ranges[root] = |cverdict|::Interval { .. };
-                                states.kb_mask[root] = 0;
-                                states.kb_value[root] = 0;
-                                states.kb_width[root] = 64;
-                            },
+                            true -> forget_scalar(states, root),
                             false -> {}
                         };
                         workspace.local_loan_bits[root] = workspace.local_loan_bits[root] & ((1u64 << last) ^ 18446744073709551615u64);
@@ -4887,6 +5250,53 @@ machine exact_left_fits(
     }
 }
 
+machine closed_symbol(
+    typed: @|tside|::TypedSyntaxSideTable,
+    binding: u64
+) -> bool {
+    transition {
+        binding == 0 || binding > typed.callable_contracts.length -> false,
+        _ -> typed.callable_contracts[binding - 1].plain_closed
+    }
+}
+
+// The binding owns the effect ceiling, even if another machine invokes
+// this value. A closed signature has no crash routes.
+machine check_callable_binding(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    local: |lpir|::LoweredLocal,
+    value: |lpir|::LoweredInst,
+    machine_id: u32,
+    block_id: u32,
+    instruction_id: u32,
+    workspace: @MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let binding: u64 = local.sym_id as u64;
+    let alias: u64 = match |tside|::type_kind(@typed.pool, local.type_id) == |tside|::TY_KIND_DATA {
+        true -> |tside|::type_data_a(@typed.pool, local.type_id) as u64,
+        false -> 0
+    };
+    match closed_symbol(typed, binding) || closed_symbol(typed, alias) {
+        true -> {
+            let target: u32 = |lpir|::find_machine_by_spec(program, value.arg_a);
+            let effects: CrashContract = contract_for(workspace, target);
+            match effects.abort.may_crash || effects.trap.may_crash {
+                true -> {
+                    let cause: u32 = match effects.abort.may_crash {
+                        true -> |lpir|::CRASH_ABORT,
+                        false -> |lpir|::CRASH_TRAP
+                    };
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, machine_id, block_id, instruction_id, cause);
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
 // Naming a declaration selects code, but performs no invocation. Check the
 // selected instance against its symbol and signature without consuming a
 // call argument or propagating the target's normal return facts.
@@ -5201,16 +5611,6 @@ machine valid_stored_contract(
         }
     }
 
-    machine closed_symbol(
-        typed: @|tside|::TypedSyntaxSideTable,
-        binding: u64
-    ) -> bool {
-        transition {
-            binding == 0 || binding > typed.callable_contracts.length -> false,
-            _ -> typed.callable_contracts[binding - 1].plain_closed
-        }
-    }
-
     machine nonwaiting(
         typed: @|tside|::TypedSyntaxSideTable,
         symbol: u64
@@ -5358,6 +5758,22 @@ machine check_instruction(
             let block: u64 = block_idx as u64;
             let start: u64 = workspace.pred_offsets[block_local_slot];
             let end: u64 = workspace.pred_offsets[block_local_slot + 1];
+            match machine_slot > 0 && machine_slot <= program.machines.length && |tside|::type_kind(@typed.pool, inst.type_id) == |tside|::TY_KIND_REFERENCE
+                    && start < end && end <= MAX_MACHINE_EDGES {
+                true ->
+                    inherit_reference_loans(
+                        program,
+                        program.machines[machine_slot - 1].block_start as u64,
+                        start,
+                        end,
+                        machine_idx,
+                        block_idx,
+                        inst_id,
+                        workspace,
+                        verdict
+                    ),
+                false -> {}
+            };
             let is_bool_param: bool = |tside|::type_kind(@typed.pool, inst.type_id) == |tside|::TY_KIND_BOOL;
             let is_float_param: bool = is_float_type(inst.type_id);
             let param_carrier: |cverdict|::Interval = match {
@@ -5484,6 +5900,11 @@ machine check_instruction(
                                     match |cverdict|::is_ok(verdict) && loaded < |lpir|::MAX_LOWERED_INSTS && loaded < |cverdict|::MAX_CHECKED_VALUES {
                                         true -> {
                                             let source: |lpir|::LoweredInst = program.insts[loaded];
+                                            match source.op == |lpir|::OP_MACHINE_VALUE {
+                                                true ->
+                                                    check_callable_binding(program, typed, local, source, machine_idx, block_idx, inst_id, workspace, verdict),
+                                                false -> {}
+                                            };
                                             match source.op == |lpir|::OP_LOAD_LOCAL || source.op == |lpir|::OP_PARAM {
                                                 true -> transfer_value(program, typed, loaded, 0, inst_id, machine_idx, block_idx, states, workspace, verdict),
                                                 false -> {}
@@ -6659,7 +7080,10 @@ machine check_instruction(
                                     );
                                     let first: u64 = callee.param_start as u64;
                                     match |cverdict|::is_ok(verdict) && callee.return_type == inst.type_id {
-                                        true -> finish_call_borrows(program, typed, inst, inst_id, block_idx, first, states, workspace),
+                                        true -> {
+                                            expose_reference_arguments(program, typed, inst, callee, states, workspace);
+                                            finish_call_borrows(program, typed, inst, inst_id, block_idx, first, states, workspace);
+                                        },
                                         false -> {}
                                     };
                                     |call_progress|::record(@mutable workspace.calls, program, typed, machine_idx, callee_id, block_idx, inst_id, verdict);

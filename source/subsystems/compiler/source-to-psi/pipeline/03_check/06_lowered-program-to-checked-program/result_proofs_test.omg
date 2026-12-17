@@ -21,6 +21,84 @@ machine require_ok(
     }
 }
 
+public machine test_forwarded_binary_result_preserves_argument_order_and_policy()
+    satisfies ResultProofTests::run
+    crashes? Trap
+{
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |types|::init_typed_side_table(@mutable typed);
+    mutable program: |ir|::LoweredProgram;
+    |ir|::init_lowered_program(@mutable program);
+    let carrier: u32 = |types|::TYPE_U64;
+    let left: u32 = |ir|::append_local(@mutable program, 1, carrier, true, false);
+    let right: u32 = |ir|::append_local(@mutable program, 2, carrier, true, false);
+    let snapshot: u32 = |ir|::append_local(@mutable program, 3, carrier, false, false);
+    let caller: u32 = |ir|::append_block(@mutable program);
+    let input: u32 = |ir|::append_inst(@mutable program, caller, |ir|::OP_LOAD_LOCAL, carrier, left, 0, 0);
+    _ = |ir|::append_inst(@mutable program, caller, |ir|::OP_STORE_LOCAL, carrier, snapshot, input, 0);
+    let saved: u32 = |ir|::append_inst(@mutable program, caller, |ir|::OP_LOAD_LOCAL, carrier, snapshot, 0, 0);
+    let other: u32 = |ir|::append_inst(@mutable program, caller, |ir|::OP_LOAD_LOCAL, carrier, right, 0, 0);
+    require_ok(|ir|::append_arg(@mutable program, saved));
+    require_ok(|ir|::append_arg(@mutable program, other));
+    let forwarded: u32 = |ir|::append_inst(@mutable program, caller, |ir|::OP_CALL, carrier, 2, 0, 2);
+    |ir|::set_block_terminator(@mutable program, caller, |ir|::TERM_RETURN, forwarded, 0, 0, 0);
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 4,
+        spec_id: 1,
+        param_count: 2,
+        local_count: 3,
+        return_type: carrier,
+        entry_block: caller,
+        block_count: 1,
+        ..
+    };
+    let minuend: u32 = |ir|::append_local(@mutable program, 5, carrier, true, false);
+    let subtrahend: u32 = |ir|::append_local(@mutable program, 6, carrier, true, false);
+    let callee: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, callee);
+    let first: u32 = |ir|::append_inst(@mutable program, callee, |ir|::OP_LOAD_LOCAL, carrier, minuend, 0, 0);
+    let second: u32 = |ir|::append_inst(@mutable program, callee, |ir|::OP_LOAD_LOCAL, carrier, subtrahend, 0, 0);
+    let difference: u32 = |ir|::append_inst(@mutable program, callee, |ir|::OP_SUB, carrier, first, second, 1);
+    |ir|::set_block_terminator(@mutable program, callee, |ir|::TERM_RETURN, difference, 0, 0, 0);
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 7,
+        spec_id: 2,
+        param_start: 3,
+        param_count: 2,
+        local_start: 3,
+        local_count: 2,
+        return_type: carrier,
+        entry_block: callee,
+        block_start: 1,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 2;
+    program.result_binary[0] = |ir|::ResultBinary { left: left, right: right, op: |ir|::OP_SUB, suffix: 1 };
+    program.result_binary[1] = |ir|::ResultBinary {
+        left: minuend,
+        right: subtrahend,
+        op: |ir|::OP_SUB,
+        suffix: 1
+    };
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    program.args[0] = other;
+    program.args[1] = saved;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
+    program.args[0] = saved;
+    program.args[1] = other;
+    program.result_binary[0].suffix = 0;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
+    program.result_binary[0].suffix = 1;
+    program.residual_ensures[1] = true;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
+}
+
 public machine test_join_preserves_only_common_remainder_bits()
     satisfies ResultProofTests::run
     crashes? Trap

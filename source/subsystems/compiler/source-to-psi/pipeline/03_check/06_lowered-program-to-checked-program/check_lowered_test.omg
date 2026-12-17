@@ -1306,6 +1306,205 @@ public machine test_reference_index_write_preserves_bounds()
     require_ok(verdict.refusal.evidence in |cverdict|::RefusalEvidence::Unknown);
 }
 
+public trait ReferenceFlowTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_returned_reference_invalidates_only_the_selected_index()
+    satisfies ReferenceFlowTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let exclusive: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_MUTABLE, 0);
+    let array: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 4 });
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let items: u32 = |lpir|::append_local(@mutable program, 3, array, true, false);
+    let first: u32 = |lpir|::append_local(@mutable program, 4, |tside|::TYPE_U64, false, true);
+    let second: u32 = |lpir|::append_local(@mutable program, 5, |tside|::TYPE_U64, false, true);
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    let collection: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_PARAM, array, items, 0, 0);
+    let one: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 1);
+    _ = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_U64, first, one, 0);
+    _ = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_U64, second, one, 0);
+    let left: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, first, 0, 0);
+    let left_ref: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_BORROW, exclusive, left, |tside|::REF_ACCESS_MUTABLE, 0);
+    let right: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, second, 0, 0);
+    let right_ref: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_BORROW, exclusive, right, |tside|::REF_ACCESS_MUTABLE, 0);
+    let pick: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CONST_BOOL, |tside|::TYPE_BOOL, 0, 0, 1);
+    require_ok(|lpir|::append_arg(@mutable program, left_ref));
+    require_ok(|lpir|::append_arg(@mutable program, right_ref));
+    require_ok(|lpir|::append_arg(@mutable program, pick));
+    let returned: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CALL, exclusive, 2, 0, 3);
+    require_ok(|lpir|::append_arg(@mutable program, returned));
+    _ = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CALL, |tside|::TYPE_UNIT, 3, 3, 1);
+    let index: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, second, 0, 0);
+    let read: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_INDEX_READ, |tside|::TYPE_U8, collection, index, 0);
+    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_RETURN, read, 0, 0, 0);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1,
+        spec_id: 1,
+        param_count: 1,
+        local_count: 3,
+        entry_block: entry,
+        block_count: 1,
+        return_type: |tside|::TYPE_U8,
+        ..
+    };
+    let chosen: u32 = |lpir|::append_local(@mutable program, 6, exclusive, true, false);
+    let other: u32 = |lpir|::append_local(@mutable program, 7, exclusive, true, false);
+    let flag: u32 = |lpir|::append_local(@mutable program, 8, |tside|::TYPE_BOOL, true, false);
+    let select: u32 = |lpir|::append_block(@mutable program);
+    let condition: u32 = |lpir|::append_inst(@mutable program, select, |lpir|::OP_PARAM, |tside|::TYPE_BOOL, flag, 0, 0);
+    let yes: u32 = |lpir|::append_block(@mutable program);
+    let selected: u32 = |lpir|::append_inst(@mutable program, yes, |lpir|::OP_LOAD_LOCAL, exclusive, chosen, 0, 0);
+    let no: u32 = |lpir|::append_block(@mutable program);
+    let alternate: u32 = |lpir|::append_inst(@mutable program, no, |lpir|::OP_LOAD_LOCAL, exclusive, other, 0, 0);
+    |lpir|::set_block_terminator(@mutable program, select, |lpir|::TERM_BRANCH, condition, 0, yes, no);
+    |lpir|::set_block_terminator(@mutable program, yes, |lpir|::TERM_RETURN, selected, 0, 0, 0);
+    |lpir|::set_block_terminator(@mutable program, no, |lpir|::TERM_RETURN, alternate, 0, 0, 0);
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2,
+        spec_id: 2,
+        param_start: 3,
+        param_count: 3,
+        local_start: 3,
+        local_count: 3,
+        entry_block: select,
+        block_start: 1,
+        block_count: 3,
+        return_type: exclusive,
+        ..
+    };
+    let slot: u32 = |lpir|::append_local(@mutable program, 9, exclusive, true, false);
+    let overwrite: u32 = |lpir|::append_block(@mutable program);
+    let nine: u32 = |lpir|::append_inst(@mutable program, overwrite, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 9);
+    _ = |lpir|::append_inst(@mutable program, overwrite, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_U64, slot, nine, 0);
+    |lpir|::set_block_terminator(@mutable program, overwrite, |lpir|::TERM_RETURN, 0, 0, 0, 0);
+    program.machines[2] = |lpir|::LoweredMachine {
+        sym_id: 10,
+        spec_id: 3,
+        param_start: 6,
+        param_count: 1,
+        local_start: 6,
+        local_count: 1,
+        entry_block: overwrite,
+        block_start: 4,
+        block_count: 1,
+        return_type: |tside|::TYPE_UNIT,
+        ..
+    };
+    program.machine_count = 3;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted && pick == 9);
+    program.insts[8].imm_u64 = 0;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS && verdict.refusal.inst_index == read);
+}
+
+public machine test_closed_callable_refuses_an_aborting_target_at_assignment()
+    satisfies ReferenceFlowTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, |tside|::TYPE_UNIT);
+    typed.sym_types[1] = signature;
+    typed.sym_types[2] = signature;
+    typed.callable_contracts[2] = |tside|::CallableContract {
+        signature: 3,
+        service_reach_is_explicit: true,
+        plain_closed: true
+    };
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let binding: u32 = |lpir|::append_local(@mutable program, 3, signature, false, false);
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    let target: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_MACHINE_VALUE, signature, 2, 2, 0);
+    let store: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_STORE_LOCAL, signature, binding, target, 0);
+    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_RETURN, 0, 0, 0, 0);
+    let body: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::set_block_terminator(@mutable program, body, |lpir|::TERM_RETURN, 0, 0, 0, 0);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1,
+        spec_id: 1,
+        local_count: 1,
+        entry_block: entry,
+        block_count: 1,
+        return_type: |tside|::TYPE_UNIT,
+        ..
+    };
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2,
+        spec_id: 2,
+        param_start: 1,
+        local_start: 1,
+        block_start: 1,
+        entry_block: body,
+        block_count: 1,
+        return_type: |tside|::TYPE_UNIT,
+        ..
+    };
+    program.machine_count = 2;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted);
+    program.crash_routes[0] = |lpir|::LoweredCrashRoute {
+        machine_id: 2,
+        cause: |lpir|::CRASH_ABORT,
+        unconditional: true,
+        guaranteed: false
+    };
+    program.crash_route_count = 1;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH && verdict.refusal.inst_index == store);
+}
+
+public machine test_join_carries_exclusive_loan_to_successor()
+    satisfies ReferenceFlowTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let exclusive: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_MUTABLE, 0);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let source: u32 = |lpir|::append_local(@mutable program, 2, |tside|::TYPE_U64, true, true);
+    let other: u32 = |lpir|::append_local(@mutable program, 3, |tside|::TYPE_U64, true, true);
+    let binding: u32 = |lpir|::append_local(@mutable program, 4, exclusive, false, false);
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    let place: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_PARAM, |tside|::TYPE_U64, source, 0, 0);
+    let loan: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_BORROW, exclusive, place, |tside|::REF_ACCESS_MUTABLE, 0);
+    let join: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_JUMP, loan, 0, join, 0);
+    let selected: u32 = |lpir|::append_inst(@mutable program, join, |lpir|::OP_BLOCK_PARAM, exclusive, 0, 0, 0);
+    _ = |lpir|::append_inst(@mutable program, join, |lpir|::OP_STORE_LOCAL, exclusive, binding, selected, 0);
+    let value: u32 = |lpir|::append_inst(@mutable program, join, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 7);
+    let write: u32 = |lpir|::append_inst(@mutable program, join, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_U64, other, value, 0);
+    _ = |lpir|::append_inst(@mutable program, join, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_U64, binding, value, 0);
+    |lpir|::set_block_terminator(@mutable program, join, |lpir|::TERM_RETURN, 0, 0, 0, 0);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1,
+        spec_id: 1,
+        param_count: 2,
+        local_count: 3,
+        entry_block: entry,
+        block_count: 2,
+        return_type: |tside|::TYPE_UNIT,
+        ..
+    };
+    program.machine_count = 1;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted && write == 6);
+    program.insts[5].arg_a = source;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT && verdict.refusal.inst_index == write);
+}
+
 public machine test_exclusive_alias_holds_parent_loan_and_array_extent()
     satisfies CheckLoweredTests::run
     crashes? Trap
