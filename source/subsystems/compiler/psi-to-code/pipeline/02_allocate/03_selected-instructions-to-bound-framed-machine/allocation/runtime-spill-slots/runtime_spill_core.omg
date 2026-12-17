@@ -1,0 +1,517 @@
+// 1:1 Omega port of:
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/runtime_spill/runtime_spill.rs`
+//
+// Core runtime-spill classification and helper rules:
+// 1. `is_scalar_float_scratch_def` (20-variant scalar-float scratch eligibility)
+// 2. `class_fits_word` (64-bit register class truncation guard)
+// 3. `SpillWidth` (`is_packed`, `slot_shape`)
+// 4. `resident_whole_value`, `stored_transport_size`, `next_chunk`
+// 5. `surviving_home_exists` (128-bit fast-path mask + >= 128 unit fallback)
+// 6. `control_terminator_successors`, `next_instruction_id`, `next_register_id`
+
+public const INST_OTHER: u8 = 0u8;
+public const INST_SCALAR_FLOAT_BINARY_REG: u8 = 1u8;
+public const INST_SCALAR_FLOAT_UNARY_REG: u8 = 2u8;
+public const INST_NEAREST_IEEE_FLOAT_ARITH: u8 = 3u8;
+public const INST_MAT_SCALAR_FLOAT_IMM: u8 = 4u8;
+public const INST_COPY_FLOAT64: u8 = 5u8;
+public const INST_COPY_I64: u8 = 6u8;
+public const INST_BITS_TO_FLOAT32: u8 = 7u8;
+public const INST_BITS_TO_FLOAT64: u8 = 8u8;
+public const INST_VEC128_TO_FLOAT64: u8 = 9u8;
+public const INST_FLOAT64_TO_VEC128: u8 = 10u8;
+public const INST_PACKED_FROM_GPR64_ZEXT: u8 = 11u8;
+public const INST_LOAD_FLOAT64_FRAME: u8 = 12u8;
+public const INST_LOAD64_FRAME: u8 = 13u8;
+public const INST_LOAD32_FRAME: u8 = 14u8;
+public const INST_LOAD64: u8 = 15u8;
+public const INST_LOAD32: u8 = 16u8;
+public const INST_CALL_SCALAR: u8 = 17u8;
+public const INST_NORMALIZED_FOREIGN_CALL: u8 = 18u8;
+public const INST_PACKED_COPY128_REG: u8 = 19u8;
+
+public const SPILL_WIDTH_WORD: u8 = 0u8;
+public const SPILL_WIDTH_PACKED128: u8 = 1u8;
+public const SPILL_WIDTH_PACKED256: u8 = 2u8;
+public const SPILL_WIDTH_PACKED512: u8 = 3u8;
+
+public const TRANSPORT_UNUSED: u8 = 0u8;
+public const TRANSPORT_ADDRESS: u8 = 1u8;
+public const TRANSPORT_SCALAR_REF_CANONICAL: u8 = 2u8;
+public const TRANSPORT_SCALAR_REF_DESCRIPTOR: u8 = 3u8;
+public const TRANSPORT_WHOLE_VALUE: u8 = 4u8;
+
+public const TERM_NO_SUCCESSOR: u8 = 0u8;
+public const TERM_JUMP: u8 = 1u8;
+public const TERM_COND_BRANCH: u8 = 2u8;
+public const TERM_COND_BRANCH_ZERO: u8 = 3u8;
+public const TERM_COND_BRANCH_LESS: u8 = 4u8;
+public const TERM_COND_BRANCH_GE: u8 = 5u8;
+public const TERM_COND_BRANCH_U64_LE: u8 = 6u8;
+public const TERM_COND_BRANCH_U64_GT: u8 = 7u8;
+
+public const U32_MAX_VAL: u32 = 4294967295u32;
+
+public data SpillSlotShape [copy] {
+    valid: bool;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data StoredTransportSize [copy] {
+    has_size: bool;
+    byte_size: u32;
+}
+
+public data RegisterViewRow [copy] {
+    view_id: u32;
+    allocatable: bool;
+    bits: u16;
+    units_start: u64;
+    units_len: u64;
+    write_units_start: u64;
+    write_units_len: u64;
+}
+
+public data ControlSuccessors [copy] {
+    count: u8;
+    first_block: u32;
+    second_block: u32;
+}
+
+public data NextIdOutcome [copy] {
+    ok: bool;
+    id: u32;
+}
+
+data UnitMask128 [copy] {
+    all_fit: bool;
+    lo: u64;
+    hi: u64;
+}
+
+public machine is_scalar_float_scratch_def(
+    inst_kind: u8,
+    has_op0: bool,
+    op0_is_ieee_float: bool
+) -> bool {
+    match inst_kind >= INST_SCALAR_FLOAT_BINARY_REG && inst_kind <= INST_NORMALIZED_FOREIGN_CALL {
+        true -> true,
+        false -> inst_kind == INST_PACKED_COPY128_REG && has_op0 && op0_is_ieee_float
+    }
+}
+
+public machine spill_width_is_packed(
+    width: u8
+) -> bool {
+    width == SPILL_WIDTH_PACKED128 || width == SPILL_WIDTH_PACKED256 || width == SPILL_WIDTH_PACKED512
+}
+
+public machine spill_width_slot_shape(
+    width: u8
+) -> SpillSlotShape {
+    match {
+        width == SPILL_WIDTH_WORD -> SpillSlotShape { valid: true, byte_size: 8u32, alignment: 8u16 },
+        width == SPILL_WIDTH_PACKED128 -> SpillSlotShape { valid: true, byte_size: 16u32, alignment: 16u16 },
+        width == SPILL_WIDTH_PACKED256 -> SpillSlotShape { valid: true, byte_size: 32u32, alignment: 16u16 },
+        width == SPILL_WIDTH_PACKED512 -> SpillSlotShape { valid: true, byte_size: 64u32, alignment: 16u16 },
+        _ -> SpillSlotShape { valid: false, byte_size: 0u32, alignment: 0u16 }
+    }
+}
+
+public machine resident_whole_value(
+    def_is_local_frame_address: bool,
+    def_local_slot: u32,
+    def_byte_offset: u32,
+    transport_kind: u8,
+    transport_source_byte_offset: u32,
+    transport_destination_slot: u32
+) -> bool {
+    def_is_local_frame_address && def_byte_offset == 0u32 && transport_kind == TRANSPORT_WHOLE_VALUE && transport_source_byte_offset == 0u32 && def_local_slot == transport_destination_slot
+}
+
+public machine stored_transport_size(
+    transport_kind: u8,
+    whole_value_byte_size: u32
+) -> StoredTransportSize {
+    match {
+        transport_kind == TRANSPORT_SCALAR_REF_DESCRIPTOR -> StoredTransportSize { has_size: true, byte_size: 16u32 },
+        transport_kind == TRANSPORT_WHOLE_VALUE -> StoredTransportSize { has_size: true, byte_size: whole_value_byte_size },
+        _ -> StoredTransportSize { has_size: false, byte_size: 0u32 }
+    }
+}
+
+public machine next_chunk(
+    byte_size: u32,
+    offset: u32
+) -> u8 {
+    match offset >= byte_size {
+        true -> 0u8,
+        false -> {
+            let rem: u32 = byte_size - offset;
+            match {
+                rem >= 8u32 -> 8u8,
+                rem >= 4u32 -> 4u8,
+                rem >= 2u32 -> 2u8,
+                _ -> 1u8
+            }
+        }
+    }
+}
+
+data ViewLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine find_view_by_id(
+    views: @[RegisterViewRow],
+    idx: u64,
+    view_id: u32
+) -> ViewLookup
+    requires idx <= views.length
+    ensures !result.found || result.index < views.length
+    terminates by views.length - idx
+{
+    match idx < views.length {
+        false -> ViewLookup { found: false, index: 0u64 },
+        true ->
+            match views[idx].view_id == view_id {
+                true -> ViewLookup { found: true, index: idx },
+                false -> find_view_by_id(views, idx + 1u64, view_id)
+            }
+    }
+}
+
+machine all_class_views_fit_word(
+    class_view_ids: @[u32],
+    idx: u64,
+    views: @[RegisterViewRow]
+) -> bool
+    requires idx <= class_view_ids.length
+    terminates by class_view_ids.length - idx
+{
+    match idx < class_view_ids.length {
+        false -> true,
+        true -> {
+            let hit: ViewLookup = find_view_by_id(views, 0u64, class_view_ids[idx]);
+            match hit.found {
+                false -> false,
+                true -> {
+                    let v: RegisterViewRow = views[hit.index];
+                    match !v.allocatable || v.bits <= 64u16 {
+                        false -> false,
+                        true -> all_class_views_fit_word(class_view_ids, idx + 1u64, views)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine class_fits_word(
+    class_found: bool,
+    class_view_ids: @[u32],
+    views: @[RegisterViewRow]
+) -> bool {
+    match class_found && class_view_ids.length > 0u64 {
+        false -> false,
+        true -> all_class_views_fit_word(class_view_ids, 0u64, views)
+    }
+}
+
+machine mask128_or_unit(
+    mask: UnitMask128,
+    unit: u32
+) -> UnitMask128 {
+    match !mask.all_fit {
+        true -> mask,
+        false ->
+            match unit < 64u32 {
+                true -> {
+                    let bit: u64 = 1u64 << (unit as u64);
+                    UnitMask128 { all_fit: true, lo: mask.lo | bit, hi: mask.hi }
+                },
+                false ->
+                    match unit < 128u32 {
+                        true -> {
+                            let shift: u64 = (unit - 64u32) as u64;
+                            let bit: u64 = 1u64 << shift;
+                            UnitMask128 { all_fit: true, lo: mask.lo, hi: mask.hi | bit }
+                        },
+                        false -> UnitMask128 { all_fit: false, lo: 0u64, hi: 0u64 }
+                    }
+            }
+    }
+}
+
+machine mask128_contains(
+    mask: UnitMask128,
+    unit: u32
+) -> bool {
+    match unit < 64u32 {
+        true -> (mask.lo & (1u64 << (unit as u64))) != 0u64,
+        false ->
+            match unit < 128u32 {
+                true -> (mask.hi & (1u64 << ((unit - 64u32) as u64))) != 0u64,
+                false -> false
+            }
+    }
+}
+
+machine build_mask128_step(
+    units: @[u32],
+    idx: u64,
+    acc: UnitMask128
+) -> UnitMask128
+    requires idx <= units.length
+    terminates by units.length - idx
+{
+    match idx < units.length && acc.all_fit {
+        false -> acc,
+        true -> build_mask128_step(units, idx + 1u64, mask128_or_unit(acc, units[idx]))
+    }
+}
+
+machine slice_contains_unit(
+    units: @[u32],
+    idx: u64,
+    target: u32
+) -> bool
+    requires idx <= units.length
+    terminates by units.length - idx
+{
+    match idx < units.length {
+        false -> false,
+        true ->
+            match units[idx] == target {
+                true -> true,
+                false -> slice_contains_unit(units, idx + 1u64, target)
+            }
+    }
+}
+
+machine view_units_clear_mask(
+    pool: @[u32],
+    idx: u64,
+    end: u64,
+    mask: UnitMask128
+) -> bool
+    requires end <= pool.length
+    requires idx <= end
+    terminates by end - idx
+{
+    match idx < end {
+        false -> true,
+        true -> {
+            let u: u32 = pool[idx];
+            match u >= 128u32 || !mask128_contains(mask, u) {
+                false -> false,
+                true -> view_units_clear_mask(pool, idx + 1u64, end, mask)
+            }
+        }
+    }
+}
+
+machine view_units_clear_reserved(
+    pool: @[u32],
+    idx: u64,
+    end: u64,
+    reserved: @[u32]
+) -> bool
+    requires end <= pool.length
+    requires idx <= end
+    terminates by end - idx
+{
+    match idx < end {
+        false -> true,
+        true ->
+            match slice_contains_unit(reserved, 0u64, pool[idx]) {
+                true -> false,
+                false -> view_units_clear_reserved(pool, idx + 1u64, end, reserved)
+            }
+    }
+}
+
+machine view_units_clear_all_sets(
+    pool: @[u32],
+    idx: u64,
+    end: u64,
+    reserved: @[u32],
+    implicit_use: @[u32],
+    pinned: @[u32],
+    written: @[u32]
+) -> bool
+    requires end <= pool.length
+    requires idx <= end
+    terminates by end - idx
+{
+    match idx < end {
+        false -> true,
+        true -> {
+            let u: u32 = pool[idx];
+            let blocked: bool = slice_contains_unit(reserved, 0u64, u) || slice_contains_unit(implicit_use, 0u64, u) || slice_contains_unit(pinned, 0u64, u)
+                || slice_contains_unit(written, 0u64, u);
+            match blocked {
+                true -> false,
+                false -> view_units_clear_all_sets(pool, idx + 1u64, end, reserved, implicit_use, pinned, written)
+            }
+        }
+    }
+}
+
+machine any_surviving_home_fast(
+    class_view_ids: @[u32],
+    idx: u64,
+    views: @[RegisterViewRow],
+    view_units_pool: @[u32],
+    view_write_units_pool: @[u32],
+    reserved_mask: UnitMask128,
+    blocked_mask: UnitMask128
+) -> bool
+    requires idx <= class_view_ids.length
+    terminates by class_view_ids.length - idx
+{
+    match idx < class_view_ids.length {
+        false -> false,
+        true -> {
+            let hit: ViewLookup = find_view_by_id(views, 0u64, class_view_ids[idx]);
+            let ok: bool = match hit.found {
+                false -> false,
+                true -> {
+                    let v: RegisterViewRow = views[hit.index];
+                    match v.allocatable && v.units_start <= view_units_pool.length && v.units_len <= view_units_pool.length - v.units_start && v.write_units_start <= view_write_units_pool.length
+                            && v.write_units_len <= view_write_units_pool.length - v.write_units_start {
+                        false -> false,
+                        true ->
+                            view_units_clear_mask(view_units_pool, v.units_start, v.units_start + v.units_len, blocked_mask) && view_units_clear_mask(
+                                view_write_units_pool,
+                                v.write_units_start,
+                                v.write_units_start + v.write_units_len,
+                                reserved_mask
+                            )
+                    }
+                }
+            };
+            match ok {
+                true -> true,
+                false -> any_surviving_home_fast(class_view_ids, idx + 1u64, views, view_units_pool, view_write_units_pool, reserved_mask, blocked_mask)
+            }
+        }
+    }
+}
+
+machine any_surviving_home_fallback(
+    class_view_ids: @[u32],
+    idx: u64,
+    views: @[RegisterViewRow],
+    view_units_pool: @[u32],
+    view_write_units_pool: @[u32],
+    reserved: @[u32],
+    implicit_use: @[u32],
+    pinned: @[u32],
+    written: @[u32]
+) -> bool
+    requires idx <= class_view_ids.length
+    terminates by class_view_ids.length - idx
+{
+    match idx < class_view_ids.length {
+        false -> false,
+        true -> {
+            let hit: ViewLookup = find_view_by_id(views, 0u64, class_view_ids[idx]);
+            let ok: bool = match hit.found {
+                false -> false,
+                true -> {
+                    let v: RegisterViewRow = views[hit.index];
+                    match v.allocatable && v.units_start <= view_units_pool.length && v.units_len <= view_units_pool.length - v.units_start && v.write_units_start <= view_write_units_pool.length
+                            && v.write_units_len <= view_write_units_pool.length - v.write_units_start {
+                        false -> false,
+                        true ->
+                            view_units_clear_all_sets(view_units_pool, v.units_start, v.units_start + v.units_len, reserved, implicit_use, pinned, written)
+                                && view_units_clear_reserved(view_write_units_pool, v.write_units_start, v.write_units_start + v.write_units_len, reserved)
+                    }
+                }
+            };
+            match ok {
+                true -> true,
+                false ->
+                    any_surviving_home_fallback(
+                        class_view_ids,
+                        idx + 1u64,
+                        views,
+                        view_units_pool,
+                        view_write_units_pool,
+                        reserved,
+                        implicit_use,
+                        pinned,
+                        written
+                    )
+            }
+        }
+    }
+}
+
+public machine surviving_home_exists(
+    class_found: bool,
+    class_view_ids: @[u32],
+    views: @[RegisterViewRow],
+    view_units_pool: @[u32],
+    view_write_units_pool: @[u32],
+    reserved: @[u32],
+    implicit_use: @[u32],
+    pinned: @[u32],
+    written: @[u32]
+) -> bool {
+    match class_found {
+        false -> false,
+        true -> {
+            let empty: UnitMask128 = UnitMask128 { all_fit: true, lo: 0u64, hi: 0u64 };
+            let res_mask: UnitMask128 = build_mask128_step(reserved, 0u64, empty);
+            let b1: UnitMask128 = build_mask128_step(implicit_use, 0u64, res_mask);
+            let b2: UnitMask128 = build_mask128_step(pinned, 0u64, b1);
+            let blocked_mask: UnitMask128 = build_mask128_step(written, 0u64, b2);
+            match blocked_mask.all_fit {
+                true -> any_surviving_home_fast(class_view_ids, 0u64, views, view_units_pool, view_write_units_pool, res_mask, blocked_mask),
+                false ->
+                    any_surviving_home_fallback(class_view_ids, 0u64, views, view_units_pool, view_write_units_pool, reserved, implicit_use, pinned, written)
+            }
+        }
+    }
+}
+
+public machine control_terminator_successors(
+    term_kind: u8,
+    succ_a: u32,
+    succ_b: u32
+) -> ControlSuccessors {
+    match {
+        term_kind == TERM_NO_SUCCESSOR -> ControlSuccessors { count: 0u8, first_block: 0u32, second_block: 0u32 },
+        term_kind == TERM_JUMP -> ControlSuccessors { count: 1u8, first_block: succ_a, second_block: 0u32 },
+        term_kind == TERM_COND_BRANCH || term_kind == TERM_COND_BRANCH_ZERO || term_kind == TERM_COND_BRANCH_LESS || term_kind == TERM_COND_BRANCH_GE || term_kind == TERM_COND_BRANCH_U64_LE || term_kind == TERM_COND_BRANCH_U64_GT ->
+            ControlSuccessors { count: 2u8, first_block: succ_a, second_block: succ_b },
+        _ -> ControlSuccessors { count: 0u8, first_block: 0u32, second_block: 0u32 }
+    }
+}
+
+public machine next_instruction_id(
+    has_max: bool,
+    max_id: u32
+) -> NextIdOutcome {
+    match has_max {
+        false -> NextIdOutcome { ok: true, id: 1u32 },
+        true ->
+            match max_id == U32_MAX_VAL {
+                true -> NextIdOutcome { ok: false, id: 0u32 },
+                false -> NextIdOutcome { ok: true, id: max_id + 1u32 }
+            }
+    }
+}
+
+public machine next_register_id(
+    vreg_count: u64
+) -> NextIdOutcome {
+    match vreg_count >(U32_MAX_VAL as u64) {
+        true -> NextIdOutcome { ok: false, id: 0u32 },
+        false -> NextIdOutcome { ok: true, id: vreg_count as u32 }
+    }
+}
