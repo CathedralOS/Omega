@@ -1,6 +1,7 @@
 use structural_scalars_and_bitfields.omg as sc;
 use fragmented_and_scalar_lowering.omg as fsl;
 use packed_f32x8_lowering.omg as pf8;
+use packed_int256_lowering.omg as pi256;
 
 public trait StructuralScalarsAndBitfieldsTests {
     machine run()
@@ -724,4 +725,394 @@ public machine test_packed_f32x8_128_fallback_and_negative_twins()
         input2: mk_packed_input(3u64, 12u32, 0u32, s16)
     };
     assert_true(|pf8|::emit_f32x8(@mutable st, @mutable vregs[..], @mutable insts[..], @mutable fps[..], @mutable slots[..], @mutable ptrs[..], bad_zmm) == |pf8|::PF_ERR_INVALID);
+}
+
+machine fill_sem_keys_loop(
+    keys: @mutable [u32],
+    idx: u64
+)
+    requires idx <= keys.length
+    terminates by keys.length - idx
+{
+    transition idx == keys.length {
+        true -> {},
+        false -> {
+            transition idx >= 4294967294u64 {
+                true -> {},
+                false -> {
+                    keys[idx] = (idx as u32) + 1u32;
+                    fill_sem_keys_loop(keys, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine mk_bytes_shape(
+    byte_size: u32
+) -> |pf8|::PackedOperandShape {
+    |pf8|::PackedOperandShape {
+        elem_kind: |pf8|::ELEM_UNSIGNED_INT,
+        elem_bits: 8u16,
+        lane_count: byte_size,
+        byte_size: byte_size,
+        alignment: 16u32
+    }
+}
+
+machine mk_int256_row_base(
+    operation: u64,
+    family: |pi256|::Int256Family,
+    result_place: u64,
+    result_bytes: u32,
+    in_bytes: u32
+) -> |pi256|::Int256RowSpec {
+    let sh: |pf8|::PackedOperandShape = mk_bytes_shape(in_bytes);
+    |pi256|::Int256RowSpec {
+        operation: operation,
+        family: family,
+        bin_op: |pi256|::Int256BinOp::Other128,
+        un_op: |pi256|::Int256UnOp::Other128,
+        tern_op: |pi256|::Int256TernOp::Other128,
+        float_un_op: |pi256|::Int256FloatUnOp::OtherFloat,
+        imm_u8: 0u8,
+        result_place: result_place,
+        result_type_ok: true,
+        result_byte_size: result_bytes,
+        result_alignment: 32u32,
+        input0: mk_packed_input(1u64, 10u32, 0u32, sh),
+        input1: mk_packed_input(2u64, 11u32, 0u32, sh),
+        input2: mk_packed_input(3u64, 12u32, 0u32, sh)
+    }
+}
+
+public machine test_packed_int256_avx512_and_avx2_lowering()
+    satisfies StructuralScalarsAndBitfieldsTests::run
+    crashes? Trap
+{
+    assert_true(|pi256|::is_int256_op(
+        |pi256|::Int256Family::IntBinary,
+        |pi256|::Int256BinOp::WrappingAddI16x16,
+        |pi256|::Int256UnOp::Other128,
+        |pi256|::Int256TernOp::Other128,
+        |pi256|::Int256FloatUnOp::OtherFloat
+    ));
+    assert_true(!|pi256|::is_int256_op(
+        |pi256|::Int256Family::IntBinary,
+        |pi256|::Int256BinOp::Other128,
+        |pi256|::Int256UnOp::Other128,
+        |pi256|::Int256TernOp::Other128,
+        |pi256|::Int256FloatUnOp::OtherFloat
+    ));
+    assert_true(|pi256|::is_int256_op(
+        |pi256|::Int256Family::FloatUnary,
+        |pi256|::Int256BinOp::Other128,
+        |pi256|::Int256UnOp::Other128,
+        |pi256|::Int256TernOp::Other128,
+        |pi256|::Int256FloatUnOp::ConvertF16x8ToF32x8
+    ));
+
+    mutable sem_keys: [u32; 120];
+    fill_sem_keys_loop(@mutable sem_keys[..], 0u64);
+    mutable vregs: [|pf8|::PackedVreg; 96];
+    mutable insts: [|fsl|::EmittedInst; 96];
+    mutable fps: [|fsl|::EmittedFootprint; 48];
+    mutable slots: [|fsl|::EmittedLocalSlot; 8];
+    mutable ptrs: [|fsl|::EmittedPointer; 8];
+
+    // 1. AVX-512 VNNI UsdotAddU8I8x64ToI32x16: routes through pf8::emit_zmm_operation WITHOUT rotate_left(1),
+    //    emitting PackedCopy512Reg on operands[2] (accumulator), then UsdotAddU8I8x64ToI32x16([a, b, acc_copy, out]).
+    mutable st: |pf8|::PackedEmitState = mk_packed_state(true, true);
+    let caps_512: |pi256|::Int256TargetCaps = |pi256|::Int256TargetCaps {
+        has_avx512_vnni: true,
+        has_vnni_encoding: true,
+        vnni_encoding: 2u8
+    };
+    mutable usdot64: |pi256|::Int256RowSpec = mk_int256_row_base(100u64, |pi256|::Int256Family::IntTernary, 80u64, 64u32, 64u32);
+    usdot64.tern_op = |pi256|::Int256TernOp::UsdotAddU8I8x64ToI32x16;
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @sem_keys[..],
+        caps_512,
+        usdot64
+    ) == |pf8|::PF_OK);
+    // FrameAddress + 3x Load512 + Copy512Reg + Usdot512 + Store512 = 7 instructions.
+    assert_true(st.inst_len == 7u64 && st.fp_len == 4u64 && st.ptr_len == 1u64);
+    let va_512: u32 = insts[1u64].op1;
+    let vb_512: u32 = insts[2u64].op1;
+    let vacc_512: u32 = insts[3u64].op1;
+    assert_true(insts[4u64].kind == |pf8|::PIK_PACKED_COPY_512_REG && insts[4u64].op0 == vacc_512);
+    assert_true(insts[5u64].kind == |pi256|::I256_IK_USDOT_ADD_U8I8X64_TO_I32X16 && insts[5u64].op0 == va_512 && insts[5u64].op1 == vb_512 && insts[5u64].op2 == insts[4u64].op1);
+    assert_true(insts[6u64].kind == |pf8|::PIK_PACKED_STORE_512);
+
+    // 2. AVX2 + AVX-VNNI UsdotAddU8I8x64ToI32x16 (no AVX-512 VNNI): 2x 32B chunks of 4-op AVX-VNNI dot.
+    st = mk_packed_state(false, true);
+    let caps_vnni: |pi256|::Int256TargetCaps = |pi256|::Int256TargetCaps {
+        has_avx512_vnni: false,
+        has_vnni_encoding: true,
+        vnni_encoding: 1u8
+    };
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @sem_keys[..],
+        caps_vnni,
+        usdot64
+    ) == |pf8|::PF_OK);
+    assert_true(st.inst_len == 11u64 && insts[4u64].kind == |pi256|::I256_IK_AVX_VNNI_DOT_ADD_U8I8X32_REG && insts[4u64].op_count == 4u8 && insts[4u64].imm_u8 == 1u8);
+
+    // 3. AVX2 without VNNI UsdotAddU8I8x32ToI32x8: 6-operand form with 2 scratch vregs.
+    st = mk_packed_state(false, true);
+    let caps_plain: |pi256|::Int256TargetCaps = |pi256|::Int256TargetCaps {
+        has_avx512_vnni: false,
+        has_vnni_encoding: false,
+        vnni_encoding: 0u8
+    };
+    mutable usdot32: |pi256|::Int256RowSpec = mk_int256_row_base(101u64, |pi256|::Int256Family::IntTernary, 81u64, 32u32, 32u32);
+    usdot32.tern_op = |pi256|::Int256TernOp::UsdotAddU8I8x32ToI32x8;
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @sem_keys[..],
+        caps_plain,
+        usdot32
+    ) == |pf8|::PF_OK);
+    assert_true(st.inst_len == 6u64 && insts[4u64].kind == |pi256|::I256_IK_USDOT_ADD_U8I8X32_TO_I32X8_REG && insts[4u64].op_count == 6u8);
+
+    // 4. AVX2 ConcatPairI16x8ToI16x16 (vinserti128), BroadcastPairI16x4ToI16x16 (broadcast+blend),
+    //    LowHalfI16x16 (early-return Store128), ConvertF32x8ToF16x8 (early-return Store128), and AlignRightBytesU8x32 imm.
+    st = mk_packed_state(false, true);
+    mutable concat_row: |pi256|::Int256RowSpec = mk_int256_row_base(102u64, |pi256|::Int256Family::IntBinary, 82u64, 32u32, 16u32);
+    concat_row.bin_op = |pi256|::Int256BinOp::ConcatPairI16x8ToI16x16;
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @sem_keys[..],
+        caps_plain,
+        concat_row
+    ) == |pf8|::PF_OK);
+    assert_true(st.inst_len == 5u64 && insts[1u64].kind == |pf8|::PIK_PACKED_LOAD_128 && insts[3u64].kind == |pi256|::I256_IK_INSERT_HIGH_128_OF_256_REG
+        && insts[4u64].kind == |pf8|::PIK_PACKED_STORE_256);
+
+    st = mk_packed_state(false, true);
+    mutable bcast_row: |pi256|::Int256RowSpec = mk_int256_row_base(103u64, |pi256|::Int256Family::IntBinary, 83u64, 32u32, 8u32);
+    bcast_row.bin_op = |pi256|::Int256BinOp::BroadcastPairI16x4ToI16x16;
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @sem_keys[..],
+        caps_plain,
+        bcast_row
+    ) == |pf8|::PF_OK);
+    assert_true(st.inst_len == 5u64 && insts[1u64].kind == |pi256|::I256_IK_BROADCAST_LOAD_64_TO_256 && insts[3u64].kind == |pi256|::I256_IK_BLEND_HALVES_I256_REG);
+
+    st = mk_packed_state(false, true);
+    mutable lowhalf_row: |pi256|::Int256RowSpec = mk_int256_row_base(104u64, |pi256|::Int256Family::IntUnary, 84u64, 16u32, 32u32);
+    lowhalf_row.un_op = |pi256|::Int256UnOp::LowHalfI16x16;
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @sem_keys[..],
+        caps_plain,
+        lowhalf_row
+    ) == |pf8|::PF_OK);
+    assert_true(st.inst_len == 4u64 && insts[2u64].kind == |pi256|::I256_IK_EXTRACT_LOW_128_OF_256_REG && insts[3u64].kind == |pf8|::PIK_PACKED_STORE_128
+        && fps[1u64].byte_count == 16u32);
+
+    st = mk_packed_state(false, true);
+    mutable alignr_row: |pi256|::Int256RowSpec = mk_int256_row_base(105u64, |pi256|::Int256Family::IntBinary, 85u64, 32u32, 32u32);
+    alignr_row.bin_op = |pi256|::Int256BinOp::AlignRightBytesU8x32;
+    alignr_row.imm_u8 = 5u8;
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @sem_keys[..],
+        caps_plain,
+        alignr_row
+    ) == |pf8|::PF_OK);
+    assert_true(insts[3u64].kind == |pi256|::I256_IK_ALIGN_RIGHT_BYTES_U8X32_REG && insts[3u64].imm_u8 == 5u8);
+}
+
+public machine test_packed_int256_128_fallback_and_negative_twins()
+    satisfies StructuralScalarsAndBitfieldsTests::run
+    crashes? Trap
+{
+    mutable sem_keys: [u32; 120];
+    fill_sem_keys_loop(@mutable sem_keys[..], 0u64);
+    // Disable 256-bit load/store to force 128-bit fallback!
+    sem_keys[|pi256|::SEM_PACKED_LOAD_256] = 0u32;
+    sem_keys[|pi256|::SEM_PACKED_STORE_256] = 0u32;
+
+    mutable vregs: [|pf8|::PackedVreg; 96];
+    mutable insts: [|fsl|::EmittedInst; 96];
+    mutable fps: [|fsl|::EmittedFootprint; 48];
+    mutable slots: [|fsl|::EmittedLocalSlot; 8];
+    mutable ptrs: [|fsl|::EmittedPointer; 8];
+    let caps: |pi256|::Int256TargetCaps = |pi256|::Int256TargetCaps {
+        has_avx512_vnni: false,
+        has_vnni_encoding: false,
+        vnni_encoding: 0u8
+    };
+
+    // 1. Paired F16x8->F32x8 conversion (when SEM_PACKED_CONVERT_F16X8_TO_F32X8_REG != 0).
+    mutable st: |pf8|::PackedEmitState = mk_packed_state(false, false);
+    mutable f16_row: |pi256|::Int256RowSpec = mk_int256_row_base(200u64, |pi256|::Int256Family::FloatUnary, 90u64, 32u32, 16u32);
+    f16_row.float_un_op = |pi256|::Int256FloatUnOp::ConvertF16x8ToF32x8;
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @sem_keys[..],
+        caps,
+        f16_row
+    ) == |pf8|::PF_OK);
+    // FrameAddress + Load128 + ConvertF16x8ToF32x8([in, lo, hi]) + Store128(0) + Store128(16) = 5 instructions.
+    assert_true(st.inst_len == 5u64 && insts[2u64].kind == |pi256|::I256_IK_CONVERT_F16X8_TO_F32X8_REG && insts[2u64].op_count == 3u8);
+    assert_true(insts[3u64].imm_u32 == 0u32 && insts[4u64].imm_u32 == 16u32);
+
+    // 2. Unpaired F16x8->F32x8 fallback when paired key is absent (2x Load64Zext + ConvertF16x4 + Store128).
+    sem_keys[|pi256|::SEM_PACKED_CONVERT_F16X8_TO_F32X8_REG] = 0u32;
+    st = mk_packed_state(false, false);
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @sem_keys[..],
+        caps,
+        f16_row
+    ) == |pf8|::PF_OK);
+    assert_true(st.inst_len == 7u64 && insts[1u64].kind == |pi256|::I256_IK_LOAD_64_ZEXT && insts[2u64].kind == |pi256|::I256_IK_CONVERT_F16X4_TO_F32X4_REG
+        && insts[4u64].imm_u32 == 8u32);
+
+    // 3. Permute2x128I16x16 with imm=0x88 (both halves zeroed): synthesizes zero vector ONCE via Xor and reuses it!
+    st = mk_packed_state(false, false);
+    mutable perm_row: |pi256|::Int256RowSpec = mk_int256_row_base(201u64, |pi256|::Int256Family::IntBinary, 91u64, 32u32, 32u32);
+    perm_row.bin_op = |pi256|::Int256BinOp::Permute2x128I16x16;
+    perm_row.imm_u8 = 136u8;
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @sem_keys[..],
+        caps,
+        perm_row
+    ) == |pf8|::PF_OK);
+    // FrameAddress + Load128(0) + Xor(src, src, z) + Store128(0, z) + Store128(16, z) = 5 instructions!
+    assert_true(st.inst_len == 5u64 && insts[2u64].kind == |pi256|::I256_IK_BIT_XOR_U64X2_REG && insts[3u64].op1 == insts[2u64].op2 && insts[4u64].op1 == insts[2u64].op2);
+
+    // 4. PermuteVarI32x8 scalar 8-lane gather: FrameAddress + 8 * 6 = 49 instructions, 24 footprints!
+    st = mk_packed_state(false, false);
+    mutable pvar_row: |pi256|::Int256RowSpec = mk_int256_row_base(202u64, |pi256|::Int256Family::IntBinary, 92u64, 32u32, 32u32);
+    pvar_row.bin_op = |pi256|::Int256BinOp::PermuteVarI32x8;
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @sem_keys[..],
+        caps,
+        pvar_row
+    ) == |pf8|::PF_OK);
+    assert_true(st.inst_len == 49u64 && st.fp_len == 24u64 && insts[2u64].kind == |pi256|::I256_IK_BITWISE_AND_I64_IMM && insts[3u64].kind == |pi256|::I256_IK_SHIFT_LEFT_I64_IMM
+        && insts[4u64].kind == |pi256|::I256_IK_WRAPPING_ADD_I64);
+
+    // 5. WidenU8x8ToI32x8 128-bit fallback: FrameAddress + Load64Zext + WidenU8x8ToI16x8 + WidenLow + Store128(0) + WidenHigh + Store128(16) = 7 instructions!
+    st = mk_packed_state(false, false);
+    mutable widen_row: |pi256|::Int256RowSpec = mk_int256_row_base(203u64, |pi256|::Int256Family::IntUnary, 93u64, 32u32, 8u32);
+    widen_row.un_op = |pi256|::Int256UnOp::WidenU8x8ToI32x8;
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @sem_keys[..],
+        caps,
+        widen_row
+    ) == |pf8|::PF_OK);
+    assert_true(st.inst_len == 7u64 && insts[2u64].kind == |pi256|::I256_IK_WIDEN_U8X8_TO_I16X8_REG && insts[3u64].kind == |pi256|::I256_IK_WIDEN_LOW_I16X8_TO_I32X4_REG
+        && insts[5u64].kind == |pi256|::I256_IK_WIDEN_HIGH_I16X8_TO_I32X4_REG);
+
+    // 6. Negative twins: wrong result byte size, wrong input byte size, aliasing place, non-int256 op.
+    st = mk_packed_state(false, false);
+    mutable bad_row: |pi256|::Int256RowSpec = mk_int256_row_base(204u64, |pi256|::Int256Family::IntUnary, 94u64, 32u32, 32u32);
+    bad_row.un_op = |pi256|::Int256UnOp::LowHalfI16x16;
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @sem_keys[..],
+        caps,
+        bad_row
+    ) == |pf8|::PF_ERR_INVALID);
+    bad_row.result_byte_size = 16u32;
+    bad_row.input0.place = bad_row.result_place;
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @sem_keys[..],
+        caps,
+        bad_row
+    ) == |pf8|::PF_ERR_INVALID);
+    bad_row.input0.place = 1u64;
+    bad_row.un_op = |pi256|::Int256UnOp::Other128;
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @sem_keys[..],
+        caps,
+        bad_row
+    ) == |pf8|::PF_ERR_INVALID);
 }
