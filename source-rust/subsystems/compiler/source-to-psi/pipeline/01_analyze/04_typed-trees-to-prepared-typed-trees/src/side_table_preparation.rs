@@ -11,8 +11,10 @@
 //!   `(SpecId, local_expression_index)` and sorted `closed_calls` / `provider_bindings`.
 //! - Uses flat sorted `Vec`s with O(log K) binary search and zero `HashMap`/`BTreeMap`.
 
+use language_core::data_layout_queries::DataLayoutQueryKind;
 use numeric_literals::EvaluatedConstant;
 use numerics::arithmetic::ArithmeticDomain;
+use numerics::integer_carrier::FixedInteger;
 use prepared_source::side_table::{
     ConstEvalState, ConstValueId, NONE_SENTINEL, PrepareRefusal, PrepareRefusalKind,
     PreparedCallTarget, PreparedConstValue, PreparedSideTable, ProviderBindingEntry,
@@ -2555,7 +2557,7 @@ fn byte_aligned_record_size(
         } else {
             (field_type, 1)
         };
-        if primitive_layout_bytes(element, typed) != Some(1) {
+        if primitive_layout_query(element, typed, DataLayoutQueryKind::Size) != Some(1) {
             return None;
         }
         bytes = bytes.checked_add(count)?;
@@ -3426,22 +3428,24 @@ fn is_deferred_layout_query_const(prepared: &PreparedSideTable, value: PreparedC
     )
 }
 
-fn primitive_layout_bytes(type_id: TypeId, typed: &TypedSideTable) -> Option<u64> {
+fn integer_layout_query(width: u64, query: DataLayoutQueryKind) -> Option<u64> {
+    let geometry = layout_planning::standalone_integer_geometry(u16::try_from(width).ok()?)?;
+    Some(match query {
+        DataLayoutQueryKind::Size => geometry.byte_size,
+        DataLayoutQueryKind::Alignment => geometry.byte_alignment,
+    })
+}
+
+fn primitive_layout_query(
+    type_id: TypeId,
+    typed: &TypedSideTable,
+    query: DataLayoutQueryKind,
+) -> Option<u64> {
     let row = unwrap_carrier_type_row(type_id, typed)?;
     match row.kind {
-        TypeKind::Unit => Some(0),
+        TypeKind::Unit => Some(u64::from(query == DataLayoutQueryKind::Alignment)),
         TypeKind::Bool => Some(1),
-        TypeKind::Int => {
-            let bits = row.data_second;
-            match bits {
-                1..=8 => Some(1),
-                9..=16 => Some(2),
-                17..=32 => Some(4),
-                33..=64 => Some(8),
-                65..=128 => Some(16),
-                _ => None,
-            }
-        }
+        TypeKind::Int => integer_layout_query(row.data_second.into(), query),
         TypeKind::Float => match row.data_first {
             32 => Some(4),
             64 => Some(8),
@@ -3491,24 +3495,24 @@ fn evaluate_const_layout_query_call(
         let static_arg = call.machine_arguments.first()?;
         (call.target.as_str(syntax), static_arg)
     };
-    if !language_core::data_layout_queries::is_data_layout_query_spelling(callee_name, false, false)
-    {
-        return None;
-    }
+    let query = DataLayoutQueryKind::from_target_name(callee_name)?;
     let primitive_bytes = if static_arg.type_reference.is_valid() {
         dense_index
             .type_reference_slot(static_arg.type_reference)
             .and_then(|slot| typed.type_reference_type(slot))
-            .and_then(|type_id| primitive_layout_bytes(type_id, typed))
-    } else if let Some(ident) = static_arg.path.last() {
+            .and_then(|type_id| primitive_layout_query(type_id, typed, query))
+    } else if let [ident] = static_arg.path.as_ref()
+        && static_arg.application.is_none()
+    {
+        // A bare builtin name can reach preparation without a type-reference slot.
+        // Keep qualified and applied names for the selected layout policy.
         match ident.as_str(syntax) {
-            "Unit" => Some(0),
-            "bool" | "u8" | "i8" => Some(1),
-            "u16" | "i16" => Some(2),
-            "u32" | "i32" | "f32" | "char" => Some(4),
-            "u64" | "i64" | "f64" | "address" | "usize" | "isize" => Some(8),
-            "u128" | "i128" => Some(16),
-            _ => None,
+            "unit" | "Unit" => primitive_layout_query(TypeId::UNIT, typed, query),
+            "bool" => Some(1),
+            "f32" | "char" => Some(4),
+            "f64" | "address" | "usize" | "isize" => Some(8),
+            name => FixedInteger::from_decimal_spelling(name)
+                .and_then(|integer| integer_layout_query(integer.width(), query)),
         }
     } else {
         None
