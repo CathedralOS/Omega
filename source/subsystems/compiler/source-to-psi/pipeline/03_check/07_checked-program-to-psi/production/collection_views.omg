@@ -266,6 +266,7 @@ machine temporary(
 ) -> bool {
     let first: u64 = place.first_seg as u64;
     transition {
+        place.resident_source != 0 -> false,
         op == |ir|::OP_COLLECTION_WINDOW -> true,
         (op != |ir|::OP_CALL && op != |ir|::OP_LOAD_LOCAL) || place.seg_count != 1 || place.access != |tags|::ACCESS_MUTABLE_BORROW -> false,
         first >= input.path_seg_count || first >= input.path_segs.length -> false,
@@ -297,6 +298,31 @@ machine release_arguments(
                     release_arguments(program, start + 1, count - 1, places, input, producer +| 1)
                 }
             }
+        }
+    }
+}
+
+// Close scoped boundary results in reverse formation order, exactly once
+// per issuing instruction. Ordinary temporaries must already have ended
+// at their consumer. A missing producer is a publication failure.
+public machine finish_block(
+    places: @mutable [|projection|::Place],
+    input: @mutable |codec|::CanonicalPublishInput,
+    first: u64,
+    end: u64,
+    producer: u64,
+    pending: u64
+) -> u64
+    terminates by end
+{
+    transition {
+        pending == 0 -> producer,
+        end <= first || end > places.length -> 0,
+        places[end - 1].resident_source as u64 != end -> finish_block(places, input, first, end - 1, producer, pending),
+        !|codec|::release_reference(input, producer, places[end - 1].id) -> 0,
+        _ -> {
+            places[end - 1] = |projection|::Place { .. };
+            finish_block(places, input, first, end - 1, producer +| 1, pending - 1)
         }
     }
 }

@@ -188,6 +188,9 @@ public machine append_path(
 // Its storage is the referent's declaration, not the enclosing record's.
 public data Place [copy] {
     id: u64;
+    // One-based instruction that issued this block-local host loan.
+    // Local aliases carry the origin but never own its release.
+    resident_source: u32;
     // An immutable scalar is retained by its lowered value until read.
     // It has no addressable place to pass, write through or return.
     scalar_source: u32;

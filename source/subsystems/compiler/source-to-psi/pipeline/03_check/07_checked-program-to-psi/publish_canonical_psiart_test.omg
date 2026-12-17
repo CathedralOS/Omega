@@ -7007,6 +7007,30 @@ public machine test_publish_registered_group_and_release_its_settings(
     require_ok(bufs.workspace.input.struct_op_count == 3 && bufs.workspace.input.struct_ops[2].op_tag == |structural|::OP_RELEASE_REFERENCE);
     require_ok(bufs.workspace.input.struct_ops[2].id_a == bufs.workspace.input.struct_op_results[0].place_id && bufs.workspace.value_places[4].id == 0);
 
+    // Binding the reply does not create another loan. The reloaded
+    // place still names the single settings root released at block exit.
+    let settings_local: u32 = |lowered_ir|::append_local(@mutable program, 0, result, false, false);
+    require_ok(settings_local == 2);
+    program.machines[0].local_count = 2;
+    require_ok(|lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_STORE_LOCAL, result, settings_local, registration, 0) == 6);
+    require_ok(|lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_LOAD_LOCAL, result, settings_local, 0, 0) == 7);
+    let bound: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_build_entry(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        1,
+        selected,
+        resolved.build_plan,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(bound.result.ok && bound.result.written == size && bufs.workspace.input.struct_op_count == 3);
+    let loaded: u64 = bufs.workspace.value_places[6].id;
+    require_ok(loaded != 0 && bufs.workspace.input.struct_ops[2].op_tag == |structural|::OP_RELEASE_REFERENCE);
+    require_ok(loaded == bufs.workspace.input.struct_ops[2].id_a && loaded == bufs.workspace.input.struct_op_results[0].place_id);
+
     // The same machine and operation ordinals on another page cannot
     // authorize a registration. Missing source evidence fails closed.
     resolved.machine_name_spans[caller].source_id = 8;

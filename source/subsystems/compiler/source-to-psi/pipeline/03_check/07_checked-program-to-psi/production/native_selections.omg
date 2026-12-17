@@ -6,6 +6,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use production/storage_types.omg as storage;
 
 public data Locator [copy] {
@@ -79,7 +80,7 @@ public machine declared_storage(
     ty: u32,
     locator: Locator
 ) -> u64 {
-    let id: u64 = |storage|::owned_boundary_parameter(input, boundary, map, ty);
+    let id: u64 = |storage|::boundary_parameter(input, boundary, map, ty, |tags|::ACCESS_OWNED);
     transition {
         id == 0 || id > input.structural_types.length || locator in Locator::Invalid -> 0,
         locator in Locator::FunctionField ->

@@ -2545,6 +2545,7 @@ machine emit_place(
                 },
                 local.type_id != inst.type_id -> invalid,
                 inst.op == |lowered_ir|::OP_PARAM && !local.is_param -> invalid,
+                workspace.local_places[a - 1].resident_source != 0 && (workspace.local_places[a - 1].resident_source as u64) <= block -> invalid,
                 local.is_param && inst.op == |lowered_ir|::OP_STORE_LOCAL -> invalid,
                 !local.is_param && |joins|::exclusive_integer(typed, local.type_id) && (local.is_mutable || workspace.local_places[a - 1].seg_count == 1 || (inst.op == |lowered_ir|::OP_STORE_LOCAL && b > 0 && b <= slot && workspace.value_places[b - 1].seg_count == 1)) -> {
                     let home: |projection|::Place = workspace.local_places[a - 1];
@@ -3990,11 +3991,25 @@ machine translate_program(
         terminates by inst_count - offset
     {
         transition offset < inst_count {
-            false ->
-                match state.pending_views == 0 {
-                    true -> state,
-                    false -> block_state_error(CANONICAL_PUB_INVALID_OPERAND)
-                },
+            false -> {
+                let after: u64 = |collection_views|::finish_block(
+                    @mutable workspace.value_places[..],
+                    @mutable workspace.input,
+                    inst_base,
+                    inst_base +| inst_count,
+                    state.next_op_id,
+                    state.pending_views
+                );
+                transition after == 0 {
+                    true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+                    false -> {
+                        mutable closed: MachineBlockState = state;
+                        closed.next_op_id = after;
+                        closed.pending_views = 0;
+                        closed
+                    }
+                }
+            },
             true -> {
                 let inst_slot: u64 = inst_base + offset;
                 let original: |lowered_ir|::LoweredInst = program.insts[inst_slot];
@@ -4537,9 +4552,8 @@ machine translate_program(
                             false -> state.next_value_id
                         };
                         let output: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: value, scalar_type: carrier };
-                        // Boundary emission admits only an authenticated test registration
-                        // for an opaque mutable return. Release it without publishing a
-                        // usable value, so a later settings consumer must still fail.
+                        // A boundary-issued loan has a fresh backing root. It may
+                        // serve several consumers before this block releases it.
                         let registration: bool = result_shape.referent != 0 && opcode == |lowered_ir|::OP_BOUNDARY_CALL;
                         // A final call can transfer its reference carrier directly to the
                         // return edge. Only an intermediate consumer needs a projection.
@@ -4597,14 +4611,20 @@ machine translate_program(
                             _ -> {
                                 workspace.input.ops[call_slot].suspension_position = program.origins[inst_slot].suspension_position;
                                 workspace.value_places[inst_slot] = match {
-                                    registration -> |projection|::Place { .. },
-                                    borrowed -> |returned_borrow|::project(@mutable workspace.input, emitted.place, result_shape.referent, result_shape.access),
+                                    registration || borrowed ->
+                                        |returned_borrow|::project(@mutable workspace.input, emitted.place, result_shape.referent, result_shape.access),
                                     _ -> |projection|::Place {
                                             id: emitted.place,
                                             storage: result_shape.storage,
                                             access: |declaration|::ACCESS_OWNED,
                                             ..
                                         }
+                                };
+                                match registration {
+                                    true -> {
+                                        workspace.value_places[inst_slot].resident_source = (inst_slot +| 1) as u32;
+                                    },
+                                    false -> {}
                                 };
                                 workspace.val_remap[inst_slot] = value;
                                 workspace.val_types[inst_slot] = match emitted.place == 0 {
@@ -4633,19 +4653,15 @@ machine translate_program(
                                     state.pending_views
                                 );
                                 let released: u64 = after -| next.next_op_id;
-                                transition (borrowed && workspace.value_places[inst_slot].id == 0) || after == 0 || released > state.pending_views
-                                        || (registration && !|canonical_publish|::release_reference(@mutable workspace.input, after, emitted.place))
+                                transition ((borrowed || registration) && workspace.value_places[inst_slot].id == 0) || after == 0 || released > state.pending_views
                                         || (released != 0 && |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE) {
                                     true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                     false -> {
-                                        next.pending_views = match borrowed {
+                                        next.pending_views = match borrowed || registration {
                                             true -> state.pending_views +| 1,
                                             false -> state.pending_views -| released
                                         };
-                                        next.next_op_id = match registration {
-                                            true -> increment_u64_clamped(after),
-                                            false -> after
-                                        };
+                                        next.next_op_id = after;
                                         emit_block_ops(
                                             resolved,
                                             typed,

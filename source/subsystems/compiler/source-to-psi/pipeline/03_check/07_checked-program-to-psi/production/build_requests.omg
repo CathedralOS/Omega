@@ -288,6 +288,15 @@ public machine native_action(
     }
 }
 
+machine settings_loan(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, ty) == |types|::REF_ACCESS_MUTABLE
+        && installed_record(resolved, typed, |types|::type_data_a(@typed.pool, ty), "TestGroupSettings")
+}
+
 machine option_member(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
@@ -297,12 +306,13 @@ machine option_member(
     let option: u32 = applied_operand(resolved, typed, row, targeted);
     transition {
         !targeted && installed_record(resolved, typed, option, "BuildTarget") -> |providers|::Action::Option { ty: option, target: true, targeted: false },
-        installed_record(resolved, typed, option, "CompositionMode") -> |providers|::Action::Option { ty: option, target: false, targeted: targeted },
+        installed_record(resolved, typed, option, "CompositionMode") || (targeted && settings_loan(resolved, typed, option)) ->
+            |providers|::Action::Option { ty: option, target: false, targeted: targeted },
         _ -> |providers|::Action::Absent
     }
 }
 
-// Both operations end in a single owned generic argument. The applied
+// Both operations end in a single generic argument. The applied
 // member and the last parameter must identify the same source type.
 machine applied_operand(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -409,9 +419,7 @@ machine selection_member(
                     result == |types|::TYPE_U64 && installed_record(resolved, typed, plan, "BuildPlan") && |types|::type_data_a(@typed.pool, plan) == resolved.build_plan
                 },
                 argument != |types|::TYPE_U64 -> false,
-                protocol == |ops|::SEL_PROTO_REGISTER_TEST_GROUP ->
-                    |types|::type_kind(@typed.pool, result) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, result) == |types|::REF_ACCESS_MUTABLE
-                        && installed_record(resolved, typed, |types|::type_data_a(@typed.pool, result), "TestGroupSettings"),
+                protocol == |ops|::SEL_PROTO_REGISTER_TEST_GROUP -> settings_loan(resolved, typed, result),
                 protocol == |ops|::SEL_PROTO_SELECT || protocol == |ops|::SEL_PROTO_BIND || protocol == |ops|::SEL_PROTO_ENABLE_UNSAFE ->
                     result == |types|::TYPE_UNIT,
                 protocol == |ops|::SEL_PROTO_DESCRIBE_SERVICE -> installed_record(resolved, typed, result, "BoundaryServiceReference"),
