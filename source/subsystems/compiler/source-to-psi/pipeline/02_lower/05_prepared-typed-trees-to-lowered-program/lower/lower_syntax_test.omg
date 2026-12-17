@@ -1,3 +1,4 @@
+use service_ceilings.omg;
 use {syntax_trees_text}/types/float_spelling.omg as fspell;
 use {syntax_trees_text}/types/types.omg as references;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -1536,6 +1537,28 @@ public machine test_refuses_unchecked_parameterized_domain_entry_cast()
     |lowerer|::init_lowered_program(@mutable program);
     |lowerer|::lower_machine("f", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    // An indexed tag has no executable predicate, but the cast still
+    // carries its declaration to the checker. A missing index cannot
+    // silently turn it into an ordinary cast.
+    typed.membership_domains[1] = dom_sym;
+    match dom_sym > 0 && (dom_sym as u64) <= typed.domain_predicates.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let index: u64 = (dom_sym - 1) as u64;
+            typed.domain_predicates[index] = |tside|::DomainPredicate { subject: fn_sym, indices: make_span(0, 1), .. };
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine("f", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+            require_ok(|lowerer|::is_ok(@program) && program.inst_count >= 2);
+            require_ok(program.insts[1].op == |lpir|::OP_CAST && program.insts[1].arg_b == dom_sym);
+            typed.domain_predicates[index].indices = make_span(0, 2);
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine("f", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+            require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+        }
+    }
 }
 
 public machine test_const_generic_callback_instance_and_plain_type_refusal()
@@ -4133,5 +4156,37 @@ public machine test_requirement_field_keeps_selected_machine()
     };
     |lowerer|::init_lowered_program(@mutable program);
     |lowerer|::lower_machine("apply next", "", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, main_symbol, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
+}
+
+public machine test_invocation_parameter_is_local_to_its_machine()
+    satisfies OperationRecordTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let owner_name: u32 = |rside|::intern_name(@mutable resolved.names, "apply");
+    let parameter_name: u32 = |rside|::intern_name(@mutable resolved.names, "selected");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, owner_name, true, 0, 0, 5);
+    let parameter: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, parameter_name, false, 0, 6, 14);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, |tside|::TYPE_UNIT);
+    set_sym_type(@mutable typed, parameter, signature);
+    mutable type_page: |references|::TypeReferenceTable;
+    type_page.arguments[0] = make_handle(0);
+    type_page.argument_count = 1;
+    resolved.type_syms[0] = parameter;
+    let declaration: |machines|::Machine = |machines|::Machine { invokes: make_span(0, 1), .. };
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    |service_ceilings|::retain(@type_page, @resolved, @typed, owner, @declaration, 0, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.entries.authored[0] && program.entries.counts[0] == 0);
+    |lowerer|::init_lowered_program(@mutable program);
+    |service_ceilings|::retain(@type_page, @resolved, @typed, |rside|::ROOT_SYMBOL, @declaration, 0, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
+    set_sym_type(@mutable typed, parameter, |tside|::TYPE_U64);
+    |lowerer|::init_lowered_program(@mutable program);
+    |service_ceilings|::retain(@type_page, @resolved, @typed, owner, @declaration, 0, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
 }

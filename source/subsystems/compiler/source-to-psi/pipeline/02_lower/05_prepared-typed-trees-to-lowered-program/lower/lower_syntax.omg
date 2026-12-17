@@ -422,8 +422,51 @@ machine projection_case(
 }
 
 // Stage 03 has selected the exact field. Stage 04 owns the layout.
+machine operation_record(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32
+) -> bool {
+    let id: u64 = owner as u64;
+    id > 0 && owner <= resolved.symbol_count && id <= resolved.symbol_kind.length && resolved.symbol_kind[id - 1] == |rside|::KIND_TRAIT && !resolved.symbol_is_boundary_trait[id - 1]
+}
+
+machine record_member(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    slot: u64
+) -> bool {
+    slot < resolved.symbol_count as u64 && slot < resolved.symbol_kind.length && resolved.symbol_parent[slot] == owner && (resolved.symbol_kind[slot] == |rside|::KIND_FIELD
+        || (resolved.symbol_kind[slot] == |rside|::KIND_STATE && operation_record(resolved, owner)))
+}
+
+// Preparation assigns ordinary data offsets. Operation records also
+// contain requirements, in the same declaration order used by emit_literal.
+machine operation_position(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    remaining: u64,
+    count: u32
+) -> u32
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> count,
+        false ->
+            operation_position(
+                resolved,
+                owner,
+                remaining - 1,
+                match record_member(resolved, owner, remaining - 1) {
+                    true -> count +| 1,
+                    false -> count
+                }
+            )
+    }
+}
+
 // Missing evidence must never select the first field by accident.
 machine member_field_offset(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
     slot: u64,
@@ -434,7 +477,13 @@ machine member_field_offset(
         false -> 0
     };
     transition symbol != 0 && (symbol as u64) <= prepared.sym_field_offset.length {
-        true -> |pside|::get_sym_field_offset(prepared, symbol),
+        true -> {
+            let index: u64 = (symbol - 1) as u64;
+            transition index < resolved.symbol_parent.length && operation_record(resolved, resolved.symbol_parent[index]) {
+                true -> operation_position(resolved, resolved.symbol_parent[index], index, 0),
+                false -> |pside|::get_sym_field_offset(prepared, symbol)
+            }
+        },
         false -> {
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol);
             0
@@ -770,14 +819,18 @@ machine emit_literal(
             false -> {
                 let init: |exprs|::TableStructLiteralField = tables.expressions.fields[base + offset];
                 let name: u32 = lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, init.name);
-                let child: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, name, |rside|::KIND_FIELD);
+                let field: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, name, |rside|::KIND_FIELD);
+                let child: u32 = match field == 0 && operation_record(resolved, owner) {
+                    true -> |rside|::find_child_by_name_and_kind(resolved, owner, name, |rside|::KIND_STATE),
+                    false -> field
+                };
                 let value: u32 = get_expr_val(values, init.value);
                 let symbol: u64 = child as u64;
                 transition symbol == 0 || value == |lpir|::VALUE_NONE {
                     true -> false,
                     false -> {
                         let pos: u64 = symbol - 1;
-                        transition pos < ordered.length && ordered[pos] == |lpir|::VALUE_NONE {
+                        transition pos < ordered.length && ordered[pos] == |lpir|::VALUE_NONE && valid_binding(resolved, typed, child, init.value) {
                             false -> false,
                             true -> {
                                 _ = land_integer_destination(tables, typed, prepared, init.value, value, get_sym_type(typed, child), program);
@@ -787,6 +840,28 @@ machine emit_literal(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // A requirement-bound projection may enter a structural field, but
+    // a second requirement must have exactly the original identity.
+    machine valid_binding(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        destination: u32,
+        handle: |rel|::PageHandle
+    ) -> bool {
+        let id: u64 = destination as u64;
+        let index: u64 = handle.arena_index as u64;
+        transition {
+            id == 0 || id > resolved.symbol_kind.length || index == 0 || index > typed.member_fields.length -> false,
+            resolved.symbol_kind[id - 1] != |rside|::KIND_STATE -> true,
+            _ -> {
+                let origin: u32 = typed.member_fields[index - 1];
+                let signature: u32 = get_sym_type(typed, destination);
+                |tside|::type_kind(@typed.pool, signature) == |tside|::TY_KIND_MACHINE && typed.expr_types[index - 1] == signature && (origin == 0
+                    || origin == destination)
             }
         }
     }
@@ -874,7 +949,7 @@ machine emit_literal(
             false -> {},
             true -> {
                 let slot: u64 = (symbol - 1) as u64;
-                match slot < limit && resolved.symbol_parent[slot] == owner && resolved.symbol_kind[slot] == |rside|::KIND_FIELD {
+                match slot < limit && record_member(resolved, owner, slot) {
                     true -> emit_field(tables, resolved, typed, block, owner, variant, zero_omitted, operands, slot, program),
                     false -> {}
                 };
@@ -915,7 +990,7 @@ machine emit_literal(
         transition slot < limit && |lpir|::is_ok(program) {
             false -> {},
             true -> {
-                match resolved.symbol_parent[slot] == owner && resolved.symbol_kind[slot] == |rside|::KIND_FIELD {
+                match record_member(resolved, owner, slot) {
                     true -> emit_field(tables, resolved, typed, block, owner, variant, zero_omitted, operands, slot, program),
                     false -> {}
                 };
@@ -2100,6 +2175,53 @@ machine emit_window(
     }
 }
 
+// The requirement's type parameters belong to its trait. Only the
+// implementation selected for this caller supplies a runtime signature.
+machine selected_signature(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner_spec: u32,
+    slot: u64
+) -> u32 {
+    transition slot < resolved.expr_syms.length && slot < prepared.calls.length && prepared.calls[slot].target in |pside|::CallTarget::Missing {
+        false -> 0,
+        true -> {
+            let requirement: u64 = resolved.expr_syms[slot] as u64;
+            transition requirement > 0 && requirement <= resolved.symbol_kind.length && resolved.symbol_kind[requirement - 1] == |rside|::KIND_STATE
+                    && operation_record(resolved, resolved.symbol_parent[requirement - 1]) {
+                false -> 0,
+                true ->
+                    match |pside|::closed_call_target(prepared, owner_spec, slot) {
+                        |pside|::CallTarget::Machine { spec } -> {
+                            let index: u64 = spec as u64;
+                            transition index > 0 && index <= prepared.specs.template_sym.length && spec <= prepared.specs.count && prepared.specs.arg_count[index - 1] == 0 {
+                                false -> 0,
+                                true -> {
+                                    let member: u64 = prepared.specs.template_sym[index - 1] as u64;
+                                    transition member > 0 && member <= resolved.symbol_kind.length && resolved.symbol_kind[member - 1] == |rside|::KIND_MACHINE
+                                            && resolved.symbol_name[member - 1] == resolved.symbol_name[requirement - 1] {
+                                        false -> 0,
+                                        true -> {
+                                            let provider: u64 = resolved.symbol_parent[member - 1] as u64;
+                                            let signature: u32 = get_sym_type(typed, member as u32);
+                                            match provider > 0 && provider <= resolved.symbol_kind.length && resolved.symbol_kind[provider - 1] == |rside|::KIND_CONFORMANCE
+                                                    && |tside|::type_kind(@typed.pool, signature) == |tside|::TY_KIND_MACHINE {
+                                                true -> signature,
+                                                false -> 0
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> 0
+                    }
+            }
+        }
+    }
+}
+
 machine finish_lower_expr(
     initializer: u32,
     source: @[u8],
@@ -2121,7 +2243,14 @@ machine finish_lower_expr(
             transition slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < |pside|::MAX_PREPARED_EXPRS {
                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                 true -> {
-                    let declared: u32 = typed.expr_types[slot];
+                    let signature_binding: u32 = match tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Call {
+                        true -> selected_signature(resolved, typed, prepared, val_map.owner_spec, slot),
+                        false -> 0
+                    };
+                    let declared: u32 = match signature_binding != 0 && |tside|::type_kind(@typed.pool, typed.expr_types[slot]) == |tside|::TY_KIND_GENERIC_PARAM {
+                        true -> |tside|::type_data_c(@typed.pool, signature_binding),
+                        false -> typed.expr_types[slot]
+                    };
                     let runtime: u32 = match |tside|::type_kind(@typed.pool, declared) == |tside|::TY_KIND_POLICY_INTEGER {
                         true -> |tside|::type_data_a(@typed.pool, declared),
                         false -> declared
@@ -2439,8 +2568,11 @@ machine finish_lower_expr(
                                         true -> typed.domain_predicates[(dom_sym - 1) as u64],
                                         false -> |tside|::DomainPredicate { .. }
                                     };
-                                    let unchecked_param_domain: bool = is_domain_add && (expression.semantic_domain.arguments.count > 0 || (predicate.facts.count > 0
-                                        && predicate.indices.count > 0));
+                                    let arity: u32 = expression.semantic_domain.arguments.count;
+                                    // A tag with no entry predicate has no runtime index check.
+                                    // An indexed predicate still needs every substituted fact.
+                                    let unchecked_param_domain: bool = is_domain_add && (arity > 0 || predicate.indices.count > 0) && (predicate.facts.count != 0
+                                        || predicate.subject == 0 || !|tside|::domain_arity_matches(typed, dom_sym, arity));
                                     match unchecked_param_domain {
                                         true -> {
                                             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, dom_sym);
@@ -2451,7 +2583,9 @@ machine finish_lower_expr(
                                                 true -> dom_sym as u64,
                                                 false -> 0
                                             };
-                                            let obligation: u32 = match predicate.facts.count > 0 && |tside|::type_kind(@typed.pool, expr_ty) == |tside|::TY_KIND_INT {
+                                            // Keep the declared domain on indexed entries. An unresolved
+                                            // carrier or index proof cannot become an ordinary integer cast.
+                                            let obligation: u32 = match (predicate.facts.count > 0 || arity > 0) && |tside|::type_kind(@typed.pool, expr_ty) == |tside|::TY_KIND_INT {
                                                 true -> dom_sym,
                                                 false -> 0
                                             };
@@ -2474,7 +2608,7 @@ machine finish_lower_expr(
                                                 true -> fpol,
                                                 false -> |policies|::numeric_policy_from_type_id(resolved, typed, expr_ty)
                                             };
-                                            let field_offset: u32 = member_field_offset(typed, prepared, slot, program);
+                                            let field_offset: u32 = member_field_offset(resolved, typed, prepared, slot, program);
                                             let variant: u64 = projection_case(typed, resolved, slot);
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_FIELD_READ, expr_ty, recv_val, field_offset, variant)
                                         }
@@ -2672,6 +2806,7 @@ machine finish_lower_expr(
                                                     };
                                                     let signature: u32 = match {
                                                         opcode == |lpir|::OP_BOUNDARY_CALL -> |tside|::applied_boundary_signature(typed, id),
+                                                        signature_binding != 0 -> signature_binding,
                                                         value.callee.arena_index != 0 -> get_expr_type(typed, value.callee),
                                                         _ -> get_sym_type(typed, resolved.expr_syms[slot])
                                                     };
@@ -3153,7 +3288,7 @@ machine emit_assign_store(
                                 },
                                 false -> {
                                     let recv_val: u32 = get_expr_val(val_map, value.receiver);
-                                    let field_offset: u32 = member_field_offset(typed, prepared, target_slot, program);
+                                    let field_offset: u32 = member_field_offset(resolved, typed, prepared, target_slot, program);
                                     _ = |lpir|::append_inst(program, block_id, |lpir|::OP_FIELD_WRITE, rhs_ty, recv_val, rhs_val, field_offset as u64);
                                 }
                             };
@@ -4636,7 +4771,7 @@ machine lower_instance(
                         true -> program.block_count - block_start,
                         false -> 0u32
                     };
-                    |service_ceilings|::retain(@tables.type_references, resolved, @declaration, mslot, program);
+                    |service_ceilings|::retain(@tables.type_references, resolved, typed, machine_sym, @declaration, mslot, program);
                     let instance: u64 = (spec_id as u64) -| 1;
                     match spec_id != 0 && instance < prepared.specs.arg_count.length && instance < prepared.specs.arg_start.length && prepared.specs.arg_count[instance] == 1 {
                         true -> {

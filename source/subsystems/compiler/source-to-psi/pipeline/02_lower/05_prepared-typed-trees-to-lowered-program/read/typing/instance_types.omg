@@ -78,8 +78,20 @@ machine project(
                 kind == |tside|::TY_KIND_GENERIC_INSTANCE -> {
                     let owner: u64 = a as u64;
                     match {
-                        owner == 0 || owner > |rside|::MAX_SYMBOLS || owner >(resolved.symbol_count as u64) || resolved.symbol_kind[owner - 1] != |rside|::KIND_DATA ->
-                            |tside|::TYPE_NONE,
+                        owner == 0 || owner > |rside|::MAX_SYMBOLS || owner >(resolved.symbol_count as u64) -> |tside|::TYPE_NONE,
+                        resolved.symbol_kind[owner - 1] == |rside|::KIND_CONFORMANCE ->
+                            match resolved.type_parameters[owner - 1].count == typed.pool.data_c[slot] && bound_implementation(
+                                    resolved,
+                                    @typed.pool,
+                                    specs,
+                                    spec,
+                                    typed.pool.data_b[slot] as u64,
+                                    typed.pool.data_c[slot] as u64
+                                ) {
+                                true -> original,
+                                false -> |tside|::TYPE_NONE
+                            },
+                        resolved.symbol_kind[owner - 1] != |rside|::KIND_DATA -> |tside|::TYPE_NONE,
                         _ -> project_generic_instance(@typed.pool, bindings, slot, a, original, limit)
                     }
                 },
@@ -90,6 +102,41 @@ machine project(
             bindings.ids[slot] = image;
             bindings.limit = slot + 1;
             project(resolved, typed, specs, spec, slot + 1, limit, bindings)
+        }
+    }
+}
+
+// A provider application is static evidence, not a data layout. Keep
+// its own identity and the enclosing specialization's value bindings.
+// A value without a binding must not become an arbitrary runtime type.
+machine bound_implementation(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    pool: @|tside|::TypePool,
+    specs: @|pside|::SpecializationTable,
+    spec: u64,
+    offset: u64,
+    remaining: u64
+) -> bool
+    requires spec < |pside|::MAX_SPECS
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        offset >= pool.args.length || offset >= pool.args_count as u64 -> false,
+        _ -> {
+            let argument: u32 = pool.args[offset];
+            let binder: u32 = |tside|::type_data_a(pool, argument);
+            let position: u64 = argument_position(resolved, specs, spec, binder);
+            let bound: bool = match {
+                |tside|::type_kind(pool, argument) == |tside|::TY_KIND_CONST_INTEGER -> true,
+                |tside|::type_kind(pool, argument) == |tside|::TY_KIND_GENERIC_PARAM ->
+                    position < specs.type_args_count as u64 && position < specs.has_const_value.length && specs.has_const_value[position],
+                _ -> false
+            };
+            transition bound {
+                true -> bound_implementation(resolved, pool, specs, spec, offset + 1, remaining - 1),
+                false -> false
+            }
         }
     }
 }

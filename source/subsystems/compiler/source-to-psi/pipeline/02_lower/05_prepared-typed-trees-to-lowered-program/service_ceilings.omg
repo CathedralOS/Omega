@@ -13,6 +13,8 @@ use {syntax_trees_text}/types/types.omg as references;
 public machine retain(
     types: @|references|::TypeReferenceTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    machine_symbol: u32,
     declaration: @|machines|::Machine,
     slot: u64,
     program: @mutable |ir|::LoweredProgram
@@ -21,7 +23,7 @@ public machine retain(
 {
     match {
         !|ir|::is_ok(program) -> {},
-        !retain_row(types, resolved, declaration.service_reaches, slot, @mutable program.reach) || !retain_row(types, resolved, declaration.invokes, slot, @mutable program.entries) ->
+        !retain_row(types, resolved, typed, 0, declaration.service_reaches, slot, @mutable program.reach) || !retain_row(types, resolved, typed, machine_symbol, declaration.invokes, slot, @mutable program.entries) ->
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         _ -> {}
     };
@@ -30,6 +32,8 @@ public machine retain(
 machine retain_row(
     types: @|references|::TypeReferenceTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    invocation_owner: u32,
     span: |rel|::PageHandleSpan,
     slot: u64,
     rows: @mutable |ir|::ServiceRows
@@ -43,10 +47,15 @@ machine retain_row(
         n == 0 -> true,
         first == 0 || types.argument_count > types.arguments.length -> false,
         _ -> {
-            let count: u64 = collect(types, resolved, first - 1, n, @mutable rows.symbols[base..base + |ir|::MAX_SERVICE_REACH], 0);
-            rows.authored[slot] = true;
-            rows.counts[slot] = count;
-            count != 0
+            let count: u64 = collect(types, resolved, typed, invocation_owner, first - 1, n, @mutable rows.symbols[base..base + |ir|::MAX_SERVICE_REACH], 0);
+            transition count <= |ir|::MAX_SERVICE_REACH {
+                false -> false,
+                true -> {
+                    rows.authored[slot] = true;
+                    rows.counts[slot] = count;
+                    true
+                }
+            }
         }
     }
 }
@@ -54,6 +63,8 @@ machine retain_row(
 machine collect(
     types: @|references|::TypeReferenceTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    invocation_owner: u32,
     index: u64,
     remaining: u64,
     row: @mutable [u64],
@@ -63,24 +74,27 @@ machine collect(
 {
     transition {
         remaining == 0 -> count,
-        index >= types.arguments.length || index >= types.argument_count || count > row.length -> 0,
+        index >= types.arguments.length || index >= types.argument_count || count > row.length -> |ir|::MAX_SERVICE_REACH + 1,
         _ -> {
             let handle: u64 = types.arguments[index].arena_index as u64;
             transition {
-                handle == 0 || handle > resolved.type_syms.length -> 0,
+                handle == 0 || handle > resolved.type_syms.length -> |ir|::MAX_SERVICE_REACH + 1,
                 _ -> {
                     let owner: u64 = resolved.type_syms[handle - 1] as u64;
                     let slot: u64 = owner -| 1;
                     transition {
-                        owner == 0 || slot >= resolved.symbol_is_boundary_trait.length -> 0,
-                        // A callable parameter is not a service identity.
-                        resolved.symbol_kind[slot] != |symbols|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[slot] -> 0,
+                        owner == 0 || owner > resolved.symbol_count as u64 || slot >= resolved.symbol_is_boundary_trait.length -> |ir|::MAX_SERVICE_REACH + 1,
+                        // OP_INDIRECT_CALL retains the callable operand. Only boundary
+                        // services contribute identities to the synchronous entry row.
+                        invocation_owner != 0 && resolved.symbol_kind[slot] == |symbols|::KIND_PARAMETER && resolved.symbol_parent[slot] == invocation_owner && slot < typed.sym_types.length && |types|::type_kind(@typed.pool, typed.sym_types[slot]) == |types|::TY_KIND_MACHINE ->
+                            collect(types, resolved, typed, invocation_owner, index + 1, remaining - 1, row, count),
+                        resolved.symbol_kind[slot] != |symbols|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[slot] -> |ir|::MAX_SERVICE_REACH + 1,
                         _ -> {
                             let one: [u64; 1] = [owner];
                             let next: |reach|::UnionResult = |reach|::sorted_union_u64(row, count, @one[..], 0, 1);
                             transition next.status == |reach|::REACH_OK {
-                                true -> collect(types, resolved, index + 1, remaining - 1, row, next.count),
-                                false -> 0
+                                true -> collect(types, resolved, typed, invocation_owner, index + 1, remaining - 1, row, next.count),
+                                false -> |ir|::MAX_SERVICE_REACH + 1
                             }
                         }
                     }
@@ -122,7 +136,7 @@ public machine retain_requirements(
                         member == 0 || slot >= typed.boundary_owner.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
                         typed.boundary_owner[slot] != owner -> {},
                         row >= program.requirement_members.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, member),
-                        !retain_row(types, resolved, signatures.items[index].service_reaches, row, @mutable program.requirement_reach) ->
+                        !retain_row(types, resolved, typed, 0, signatures.items[index].service_reaches, row, @mutable program.requirement_reach) ->
                             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
                         _ -> {
                             program.requirement_members[row] = member;
