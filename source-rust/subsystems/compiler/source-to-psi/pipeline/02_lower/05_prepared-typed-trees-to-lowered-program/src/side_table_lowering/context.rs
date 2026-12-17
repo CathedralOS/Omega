@@ -387,7 +387,7 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
-    fn resolve_raw_const_arg_u64(&self, raw_arg: u32) -> Option<u64> {
+    pub(super) fn resolve_raw_const_arg_u64(&self, raw_arg: u32) -> Option<u64> {
         if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_arg) {
             return match self.prepared.const_value(const_id)? {
                 PreparedConstValue::Uint(v) => Some(v),

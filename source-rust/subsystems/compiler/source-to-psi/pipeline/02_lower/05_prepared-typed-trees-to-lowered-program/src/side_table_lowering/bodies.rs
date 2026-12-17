@@ -594,6 +594,24 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     }
 
     fn expression_value_type(&mut self, handle: ExpressionHandle) -> Checked<Option<ValueType>> {
+        // A field's storage type belongs to the instantiated receiver. Lowering its
+        // template in the enclosing machine would use the wrong const arguments.
+        if matches!(
+            self.context.syntax.expressions.expression(handle),
+            ExpressionNode::Member(_)
+        ) && let Some(field_type) = self
+            .context
+            .effective_expression_type(self.active_spec, handle)
+            && matches!(
+                self.context.typed.type_pool.kind(field_type),
+                Some(
+                    typed_trees::side_table::TypeKind::Array
+                        | typed_trees::side_table::TypeKind::GenericInstance
+                )
+            )
+        {
+            return Ok(None);
+        }
         let Some(raw_type_id) = self
             .context
             .effective_expression_type(self.active_spec, handle)
@@ -666,13 +684,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     }
 
     fn type_has_zero_representation(&self, value_type: ValueType) -> bool {
+        self.zeroable_at_depth(value_type, 0)
+    }
+
+    fn zeroable_at_depth(&self, value_type: ValueType, depth: usize) -> bool {
         match value_type {
             ValueType::Scalar(
                 ScalarType::Integer(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_),
                 _,
             ) => true,
             ValueType::Scalar(ScalarType::Callable(_), _) | ValueType::Rigid(_) => false,
-            ValueType::Record(record_id, _, _) => self.record_has_zero_representation(record_id, 0),
+            ValueType::Record(record_id, _, _) => {
+                self.record_has_zero_representation(record_id, depth)
+            }
         }
     }
 
@@ -687,7 +711,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let Some(record) = self.context.records.get(record_id) else {
             return false;
         };
-        if !record.requires.is_empty() {
+        // Zero supplies storage only. The checker must still establish every
+        // predicate, including those of the first case of a zeroed sum.
+        let zero_case = (!record.cases().is_empty()).then_some(0);
+        if record.erased.iter().any(|field| field.case == zero_case) {
             return false;
         }
         match &record.shape {
@@ -698,9 +725,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             StorageShape::FixedArray { element, .. } => {
                 self.record_has_zero_representation(*element, depth + 1)
             }
-            StorageShape::Record(fields) => fields
+            StorageShape::Record(_) | StorageShape::Sum(_) => record
+                .cases()
+                .first()
+                .map_or_else(|| record.fields(), |case| case.fields.as_slice())
                 .iter()
-                .all(|field| self.type_has_zero_representation(field.value_type)),
+                .all(|field| {
+                    field.byte_predicates.holds_for(&[])
+                        && self.zeroable_at_depth(field.value_type, depth + 1)
+                }),
             _ => false,
         }
     }
@@ -6877,6 +6910,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let expr = self.decode_encoded_const_expression(fval, *fty, source)?;
                     lowered_fields.push((field_index, expr));
                 }
+            }
+            // A partial encoding lacks the source omission marker. Let the
+            // ordinary literal path generate the missing initializers.
+            if lowered_fields.len() != record_fields.len() {
+                return None;
             }
             return Some(Expression {
                 call_context: None,

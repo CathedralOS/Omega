@@ -196,6 +196,7 @@ pub fn type_resolved_syntax(
         state_parameter_lifetimes: Vec::new(),
         state_return_lifetime: None,
         const_values: Vec::new(),
+        const_symbols: vec![false; counts.symbol_count],
         case_type_equations: Vec::new(),
         active_type_equations: Vec::new(),
         active_match_variants: Vec::new(),
@@ -384,6 +385,7 @@ struct SideTableTyper<'input> {
     state_parameter_lifetimes: Vec<(String, Option<String>)>,
     state_return_lifetime: Option<String>,
     const_values: Vec<ConstValueEntry>,
+    const_symbols: Vec<bool>,
     case_type_equations: Vec<CaseTypeEquationEntry>,
     active_type_equations: Vec<(TypeId, TypeId)>,
     active_match_variants: Vec<(u32, String)>,
@@ -1635,6 +1637,9 @@ impl<'input> SideTableTyper<'input> {
                     }
                 }
                 Item::Const(constant) => {
+                    if let Some(symbol) = symbol {
+                        self.const_symbols[symbol.zero_based_index()] = true;
+                    }
                     let init = constant.value();
                     if let Some(value) = self.eval_const_u64(init, 0) {
                         self.const_values.push(ConstValueEntry {
@@ -3123,10 +3128,10 @@ impl<'input> SideTableTyper<'input> {
                     return true;
                 }
                 let resolved_sym = self.resolved.type_symbol(self.dense_index, arg_ref);
-                if self.const_values.iter().any(|entry| {
-                    entry.name == name
-                        || (resolved_sym.is_some() && entry.symbol_id == resolved_sym)
-                }) {
+                if resolved_sym.is_some_and(|symbol| self.const_symbols[symbol.zero_based_index()])
+                    || (resolved_sym.is_none()
+                        && self.const_values.iter().any(|entry| entry.name == name))
+                {
                     if let (Some(expected), Some(sym)) = (expected_type, resolved_sym)
                         && let Some(actual) = self.typed.symbol_type(sym.raw().saturating_sub(1))
                         && actual != expected
@@ -3291,7 +3296,7 @@ impl<'input> SideTableTyper<'input> {
                                 }
                             }
                         }
-                        let gp_type = if active_gp.is_const {
+                        let gp_type = if active_gp.is_const && self.type_argument_depth == 0 {
                             active_gp.const_type.unwrap_or(TypeId::U64)
                         } else {
                             self.typed.type_pool.intern(
@@ -3301,7 +3306,7 @@ impl<'input> SideTableTyper<'input> {
                                 0,
                             )
                         };
-                        self.bind_symbol_type(symbol, gp_type);
+                        self.bind_symbol_type(symbol, active_gp.const_type.unwrap_or(gp_type));
                         Some(gp_type)
                     } else {
                         let is_data_or_alias = self.find_alias(symbol.raw()).is_some()
@@ -3340,6 +3345,11 @@ impl<'input> SideTableTyper<'input> {
                                 .find(|entry| entry.symbol_id == Some(symbol))
                         {
                             Some(self.typed.type_pool.intern_const_u64(entry.value))
+                        } else if self.type_argument_depth > 0
+                            && self.const_symbols[symbol.zero_based_index()]
+                        {
+                            // Keep the declaration identity until preparation evaluates the index.
+                            Some(self.typed.type_pool.intern_data(symbol.raw()))
                         } else if self.find_alias(symbol.raw()).is_some() {
                             self.resolve_alias_type(symbol.raw(), identifier.source_span())
                         } else if let Some(existing) = self.symbol_type(symbol) {
@@ -6603,26 +6613,33 @@ impl<'input> SideTableTyper<'input> {
 
     fn lower_explicit_call_type_arguments(
         &mut self,
+        handle: ExpressionHandle,
         call: &TableCallExpression,
         span: SourceSpan,
     ) -> Vec<u32> {
-        let mut explicit_args = Vec::new();
-        for static_arg in &call.machine_arguments {
-            if let Some(ty) = self.lower_static_machine_argument(static_arg, span) {
-                explicit_args.push(ty.raw());
-            }
-        }
-        if explicit_args.is_empty()
+        let arguments = if call.machine_arguments.is_empty()
             && call.callee.is_valid()
             && let ExpressionNode::Name {
                 application: Some(app),
                 ..
             } = self.ast.expressions.expression(call.callee)
         {
-            for static_arg in &app.arguments {
-                if let Some(ty) = self.lower_static_machine_argument(static_arg, span) {
-                    explicit_args.push(ty.raw());
+            &app.arguments[..]
+        } else {
+            &call.machine_arguments[..]
+        };
+        let mut explicit_args = Vec::with_capacity(arguments.len());
+        for (ordinal, argument) in arguments.iter().enumerate() {
+            if let Some(argument_type) = self.lower_static_machine_argument(argument, span) {
+                if !argument.type_reference.is_valid()
+                    && argument.application.is_some()
+                    && self.typed.type_pool.kind(argument_type) == Some(TypeKind::GenericInstance)
+                    && let Some(slot) = self.dense_index.expression_slot(handle)
+                {
+                    self.typed
+                        .record_applied_call_argument(slot, ordinal as u32, argument_type);
                 }
+                explicit_args.push(argument_type.raw());
             }
         }
         explicit_args
@@ -6653,9 +6670,6 @@ impl<'input> SideTableTyper<'input> {
                 .find(|param| param.param_name == text)
                 .cloned()
             {
-                if active.is_const {
-                    return Some(active.const_type.unwrap_or(TypeId::U64));
-                }
                 let param_sym = if let Some(existing) = self
                     .generic_params
                     .iter()
@@ -6695,7 +6709,10 @@ impl<'input> SideTableTyper<'input> {
                 {
                     let mut nested_args = Vec::with_capacity(app.arguments.len());
                     for sub_arg in &app.arguments {
-                        if let Some(sub_ty) = self.lower_static_machine_argument(sub_arg, span) {
+                        self.type_argument_depth += 1;
+                        let nested = self.lower_static_machine_argument(sub_arg, span);
+                        self.type_argument_depth -= 1;
+                        if let Some(sub_ty) = nested {
                             nested_args.push(sub_ty.raw());
                         }
                     }
@@ -6708,6 +6725,22 @@ impl<'input> SideTableTyper<'input> {
                     }
                 }
                 return Some(self.typed.type_pool.intern_data(data_sym));
+            }
+            if self.type_argument_depth > 0 && argument.path.len() == 1 {
+                let mut declarations = self.ast.roots.items.iter().filter_map(|&item| {
+                    let Item::Const(constant) = self.ast.items.item(item) else {
+                        return None;
+                    };
+                    (constant.name.source_span().source_id == span.source_id
+                        && constant.name.as_str(self.ast) == text)
+                        .then(|| self.resolved.item_symbol(self.dense_index, item))
+                        .flatten()
+                });
+                if let Some(symbol) = declarations.next()
+                    && declarations.next().is_none()
+                {
+                    return Some(self.typed.type_pool.intern_data(symbol.raw()));
+                }
             }
             if let Some((machine_sym, sig)) =
                 self.lookup_top_level_machine_with_symbol(text, span.source_id)
@@ -6980,7 +7013,7 @@ impl<'input> SideTableTyper<'input> {
                         &carrier_args,
                     ));
                 }
-                let explicit_args = self.lower_explicit_call_type_arguments(call, span);
+                let explicit_args = self.lower_explicit_call_type_arguments(handle, call, span);
                 if let Some(gen_owner) = method.generic_owner_symbol
                     && !explicit_args.is_empty()
                 {
@@ -7578,7 +7611,7 @@ impl<'input> SideTableTyper<'input> {
             return TypeId::new(sig_row.data_third);
         }
 
-        let explicit_args = self.lower_explicit_call_type_arguments(call, span);
+        let explicit_args = self.lower_explicit_call_type_arguments(handle, call, span);
         let generic_owner = trait_method_generic_owner.or_else(|| target_symbol.map(SymbolId::raw));
         if let Some(owner) = generic_owner {
             let static_args: &[StaticMachineArgument] = if !call.machine_arguments.is_empty() {

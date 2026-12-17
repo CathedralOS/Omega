@@ -5415,48 +5415,104 @@ fn resolve_array_extent_u64(
     }
 }
 
+/// Resolve the argument at its declared position. A prepared constant and
+/// the type of its carrier occupy different namespaces.
+fn specialized_type_argument(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    raw: u32,
+) -> Option<u32> {
+    let row = context.typed.type_pool.row(TypeId::new(raw)?)?;
+    match row.kind {
+        TypeKind::GenericParam => scope.spec_type_args.get(row.data_second as usize).copied(),
+        TypeKind::Data => Some(
+            context
+                .prepared
+                .symbol_const_id(row.data_first)
+                .map(prepared_source::side_table::encode_spec_const_value)
+                .unwrap_or(raw),
+        ),
+        _ => Some(raw),
+    }
+}
+
 fn type_ids_equivalent(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
     left: TypeId,
     right: TypeId,
-) -> bool {
+    depth: usize,
+) -> Option<bool> {
+    if depth >= 32 {
+        return None;
+    }
+    let pool = &context.typed.type_pool;
+    let left_row = pool.row(left)?;
+    let right_row = pool.row(right)?;
     if left == right {
-        return true;
+        return Some(true);
     }
-    let (Some(lrow), Some(rrow)) = (
-        context.typed.type_pool.row(left),
-        context.typed.type_pool.row(right),
-    ) else {
-        return false;
+    if left_row.kind != right_row.kind {
+        return Some(false);
+    }
+    let compare_inner = |left, right| {
+        type_ids_equivalent(
+            context,
+            scope,
+            TypeId::new(left)?,
+            TypeId::new(right)?,
+            depth + 1,
+        )
     };
-    if lrow.kind != rrow.kind {
-        return false;
-    }
-    match lrow.kind {
-        TypeKind::Reference => {
-            lrow.data_second == rrow.data_second
-                && TypeId::new(lrow.data_first)
-                    .zip(TypeId::new(rrow.data_first))
-                    .is_some_and(|(a, b)| type_ids_equivalent(context, scope, a, b))
-        }
-        TypeKind::Array => {
-            let elem_eq = TypeId::new(lrow.data_first)
-                .zip(TypeId::new(rrow.data_first))
-                .is_some_and(|(a, b)| type_ids_equivalent(context, scope, a, b));
-            if !elem_eq {
-                return false;
+    match left_row.kind {
+        TypeKind::Reference => Some(
+            left_row.data_second == right_row.data_second
+                && compare_inner(left_row.data_first, right_row.data_first)?,
+        ),
+        TypeKind::Array => Some(
+            compare_inner(left_row.data_first, right_row.data_first)?
+                && resolve_array_extent_u64(context, scope, left)?
+                    == resolve_array_extent_u64(context, scope, right)?,
+        ),
+        TypeKind::GenericInstance => {
+            if left_row.data_first != right_row.data_first
+                || left_row.data_third != right_row.data_third
+            {
+                return Some(false);
             }
-            let left_len = resolve_array_extent_u64(context, scope, left);
-            let right_len = resolve_array_extent_u64(context, scope, right);
-            left_len.is_some() && left_len == right_len
+            let left_arguments = pool.arguments_slice(left_row.data_second, left_row.data_third);
+            let right_arguments = pool.arguments_slice(right_row.data_second, right_row.data_third);
+            if left_arguments.len() != left_row.data_third as usize
+                || right_arguments.len() != left_arguments.len()
+            {
+                return None;
+            }
+            for (&left_argument, &right_argument) in left_arguments.iter().zip(right_arguments) {
+                let left = specialized_type_argument(context, scope, left_argument)?;
+                let right = specialized_type_argument(context, scope, right_argument)?;
+                let equal = match (
+                    prepared_source::side_table::decode_spec_const_value(left),
+                    prepared_source::side_table::decode_spec_const_value(right),
+                ) {
+                    (Some(left_value), Some(right_value)) => {
+                        context.prepared.const_value(left_value)?;
+                        context.prepared.const_value(right_value)?;
+                        context.prepared.const_values_equal(left_value, right_value)
+                    }
+                    (None, None) => compare_inner(left, right)?,
+                    _ => {
+                        context.resolve_raw_const_arg_u64(left)?
+                            == context.resolve_raw_const_arg_u64(right)?
+                    }
+                };
+                if !equal {
+                    return Some(false);
+                }
+            }
+            Some(true)
         }
-        TypeKind::Data | TypeKind::Machine => lrow.data_first == rrow.data_first,
-        _ => {
-            lrow.data_first == rrow.data_first
-                && lrow.data_second == rrow.data_second
-                && lrow.data_third == rrow.data_third
-        }
+        TypeKind::Data | TypeKind::Machine => Some(left_row.data_first == right_row.data_first),
+        _ => Some(left_row == right_row),
     }
 }
 
@@ -5489,7 +5545,7 @@ fn try_lower_type_equality_proposition(
     if !left_is_type && !right_is_type {
         return None;
     }
-    let equal = type_ids_equivalent(context, scope, left_ty, right_ty);
+    let equal = type_ids_equivalent(context, scope, left_ty, right_ty, 0)?;
     let holds = match operator {
         BinaryOperator::Equal => equal,
         BinaryOperator::NotEqual => !equal,
@@ -5562,7 +5618,7 @@ fn try_compare_fixed_array_type_expr(
                 _ => None,
             }
         })?;
-    if !type_ids_equivalent(context, scope, lhs_elem, rhs_elem) {
+    if !type_ids_equivalent(context, scope, lhs_elem, rhs_elem, 0)? {
         return Some(false);
     }
     let lhs_len = resolve_array_extent_u64(context, scope, lhs_ty)?;

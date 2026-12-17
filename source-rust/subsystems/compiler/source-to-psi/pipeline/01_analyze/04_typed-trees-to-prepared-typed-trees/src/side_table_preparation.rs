@@ -202,6 +202,7 @@ pub fn prepare_syntax_side_table_with_options(
         let mut const_call_type_args = Vec::with_capacity(explicit_static_args.len());
         collect_static_call_args(
             explicit_static_args,
+            dense_index.expression_slot(const_record.initializer),
             syntax,
             dense_index,
             resolved,
@@ -3903,6 +3904,7 @@ fn close_specializations(
                 call_type_args.clear();
                 collect_static_call_args(
                     explicit_static_args,
+                    Some(global_slot),
                     syntax,
                     dense_index,
                     resolved,
@@ -3948,6 +3950,7 @@ fn close_specializations(
                     let mut applied = Vec::new();
                     collect_static_call_args(
                         &application.arguments,
+                        None,
                         syntax,
                         dense_index,
                         resolved,
@@ -4269,6 +4272,9 @@ fn close_specializations(
                                             .filter(|&ty| ty != NONE_SENTINEL)
                                     })
                                     .unwrap_or(1);
+                                let inferred = named_const_index(typed, prepared, inferred)
+                                    .map(encode_spec_const_value)
+                                    .unwrap_or(inferred);
                                 call_type_args.push(inferred);
                             }
                             let mut effective_args = Vec::with_capacity(
@@ -4520,7 +4526,13 @@ fn evaluate_static_const_arg(
             false,
             owner_symbol_id,
             spec_const_env,
-        );
+        )
+        .or_else(|| {
+            let slot = dense_index.type_reference_slot(static_arg.type_reference)?;
+            let argument = typed.type_reference_type(slot)?;
+            let value = typed.type_pool.const_u64_value(argument)?;
+            Some(prepared.push_const_value(PreparedConstValue::Uint(value)))
+        });
     }
     if let Some(const_literal) = &static_arg.const_literal {
         if let Some(unsigned_val) = const_literal.value_u64() {
@@ -4700,6 +4712,7 @@ fn validate_applied_conformance_const_arguments(
 #[allow(clippy::too_many_arguments)]
 fn collect_static_call_args(
     arguments: &[StaticMachineArgument],
+    call_slot: Option<u32>,
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
@@ -4712,7 +4725,13 @@ fn collect_static_call_args(
     owner_symbol_id: u32,
     out: &mut Vec<u32>,
 ) {
-    for static_arg in arguments {
+    for (ordinal, static_arg) in arguments.iter().enumerate() {
+        if let Some(application) =
+            call_slot.and_then(|slot| typed.applied_call_argument(slot, ordinal as u32))
+        {
+            out.push(application.raw());
+            continue;
+        }
         if static_arg.type_reference.is_valid()
             && let TypeReferenceNode::Named(ident) = syntax
                 .type_references
@@ -5045,6 +5064,20 @@ fn infer_generic_argument_from_call(
         target_param_name,
         inferred_call_args,
     )
+}
+
+// A named index in a generic instance refers to the constant declaration,
+// not to the declaration's carrier type. Only evaluated symbols have a value.
+fn named_const_index(
+    typed: &TypedSideTable,
+    prepared: &PreparedSideTable,
+    argument: u32,
+) -> Option<ConstValueId> {
+    let row = typed.type_pool.row(TypeId::new(argument)?)?;
+    if row.kind != TypeKind::Data {
+        return None;
+    }
+    prepared.symbol_const_id(row.data_first)
 }
 
 fn infer_generic_argument_from_requires_equations(
