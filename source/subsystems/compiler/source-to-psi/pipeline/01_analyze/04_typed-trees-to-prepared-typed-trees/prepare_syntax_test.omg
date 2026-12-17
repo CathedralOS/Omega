@@ -3094,6 +3094,203 @@ public machine test_mixed_arguments_close_under_the_caller_only()
     };
 }
 
+public machine test_nested_machines_inherit_enclosing_generic_specializations()
+    satisfies SpecializationTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let outer_name: u32 = |rside|::intern_name(@mutable resolved.names, "outer");
+    let step_name: u32 = |rside|::intern_name(@mutable resolved.names, "step");
+    let finish_name: u32 = |rside|::intern_name(@mutable resolved.names, "finish");
+    let receive_name: u32 = |rside|::intern_name(@mutable resolved.names, "receive");
+    let outsider_name: u32 = |rside|::intern_name(@mutable resolved.names, "outsider");
+    let formal_name: u32 = |rside|::intern_name(@mutable resolved.names, "Element");
+    let concrete_name: u32 = |rside|::intern_name(@mutable resolved.names, "u64");
+    let bool_name: u32 = |rside|::intern_name(@mutable resolved.names, "bool");
+
+    let outer: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, outer_name, true, 0u32, 0u64, 5u64);
+    let step: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, outer, step_name, false, 0u32, 6u64, 10u64);
+    let finish: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, outer, finish_name, false, 1u32, 11u64, 17u64);
+    let receive: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, receive_name, true, 1u32, 18u64, 25u64);
+    let outsider: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, outsider_name, true, 2u32, 26u64, 34u64);
+    let formal: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, outer, formal_name, false, 0u32, 35u64, 42u64);
+    let concrete: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_BUILTIN_TYPE, |rside|::ROOT_SYMBOL, concrete_name, true, 3u32, 43u64, 46u64);
+    let concrete_bool: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_BUILTIN_TYPE,
+        |rside|::ROOT_SYMBOL,
+        bool_name,
+        true,
+        4u32,
+        47u64,
+        51u64
+    );
+    require_ok(outer > 0u32 && (outer as u64) <= resolved.type_parameters.length);
+    require_ok(receive > 0u32 && (receive as u64) <= resolved.type_parameters.length);
+    resolved.type_parameters[(outer - 1u32) as u64] = make_span(0, 1);
+    resolved.type_parameters[(receive - 1u32) as u64] = make_span(1, 1);
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    require_ok(concrete > 0u32 && (concrete as u64) <= typed.sym_types.length);
+    require_ok(concrete_bool > 0u32 && (concrete_bool as u64) <= typed.sym_types.length);
+    typed.sym_types[(concrete - 1u32) as u64] = |tside|::TYPE_U64;
+    typed.sym_types[(concrete_bool - 1u32) as u64] = |tside|::TYPE_BOOL;
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.generics.types[0u64] = |decl|::TypeParameter { kind: |decl|::TypeParameterKind::Type, .. };
+    tables.generics.types[1u64] = |decl|::TypeParameter { kind: |decl|::TypeParameterKind::Type, .. };
+    tables.generics.type_count = 2;
+
+    // Expression nodes:
+    // 0: callee `step`, 1: call `step()` (in outer)
+    // 2: callee `step`, 3: call `step()` (recursive in step)
+    // 4: callee `finish`, 5: call `finish()` (sibling in step)
+    // 6: callee `receive`, 7: call `receive::<Element>()` (in finish)
+    tables.expressions.static_arguments[0u64] = |exprs|::StaticMachineArgument::Name { path: make_span(0, 1), .. };
+    tables.expressions.static_count = 1;
+    resolved.static_syms[0u64] = formal;
+    tables.expressions.nodes[0u64] = make_name_node();
+    tables.expressions.nodes[1u64] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { callee: make_handle(0), target_is_static: true, .. }
+    };
+    tables.expressions.nodes[2u64] = make_name_node();
+    tables.expressions.nodes[3u64] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { callee: make_handle(2), target_is_static: true, .. }
+    };
+    tables.expressions.nodes[4u64] = make_name_node();
+    tables.expressions.nodes[5u64] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { callee: make_handle(4), target_is_static: true, .. }
+    };
+    tables.expressions.nodes[6u64] = make_name_node();
+    tables.expressions.nodes[7u64] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(6),
+            target_is_static: true,
+            machine_arguments: make_span(0, 1),
+            ..
+        }
+    };
+    tables.expressions.count = 8;
+    resolved.expr_syms[0u64] = step;
+    resolved.expr_syms[2u64] = step;
+    resolved.expr_syms[4u64] = finish;
+    resolved.expr_syms[6u64] = receive;
+
+    tables.statements.statements[0u64] = |flow|::StatementNode::Expression { expression: make_handle(1) };
+    tables.statements.statements[1u64] = |flow|::StatementNode::Expression { expression: make_handle(3) };
+    tables.statements.statements[2u64] = |flow|::StatementNode::Expression { expression: make_handle(5) };
+    tables.statements.statements[3u64] = |flow|::StatementNode::Expression { expression: make_handle(7) };
+    tables.statements.handles[0u64] = make_handle(0);
+    tables.statements.handles[1u64] = make_handle(1);
+    tables.statements.handles[2u64] = make_handle(2);
+    tables.statements.handles[3u64] = make_handle(3);
+    tables.statements.count = 4;
+    tables.statements.handle_count = 4;
+
+    tables.nested_machines.items[0u64] = |machines|::Machine { statements: make_span(1, 2), .. };
+    tables.nested_machines.items[1u64] = |machines|::Machine { statements: make_span(3, 1), .. };
+    tables.nested_machines.used = 2;
+
+    let clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+    let outer_decl: |machines|::Machine = |machines|::Machine {
+        generics: |decl|::GenericParameters { type_parameters: make_span(0, 1), .. },
+        nested_machines: make_span(0, 2),
+        statements: make_span(0, 1),
+        ..
+    };
+    let receive_decl: |machines|::Machine = |machines|::Machine {
+        generics: |decl|::GenericParameters { type_parameters: make_span(1, 1), .. },
+        ..
+    };
+    let outsider_decl: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, receive_decl, receive, 1u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, outer_decl, outer, 0u32, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    // Nested machines inside generic `outer` must never receive monomorphic empty-arg specs.
+    require_ok(|pside|::find_monomorphic_spec(@prepared.specs, step) == |pside|::SPEC_NONE);
+    require_ok(|pside|::find_monomorphic_spec(@prepared.specs, finish) == |pside|::SPEC_NONE);
+    require_ok(|pside|::get_sym_enclosing_generic_param_count(@prepared, step) == 1u32);
+    require_ok(|pside|::get_sym_enclosing_generic_param_count(@prepared, finish) == 1u32);
+
+    let actuals_u64: [u32; 1] = [concrete];
+    let actuals_bool: [u32; 1] = [concrete_bool];
+    let outer_spec: u32 = |pside|::register_parameterized_spec(@mutable prepared, outer, 0u32, false, 11u64, @actuals_u64[..]);
+    let outer_bool_spec: u32 = |pside|::register_parameterized_spec(@mutable prepared, outer, 0u32, false, 13u64, @actuals_bool[..]);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, outer_decl, outer, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && prepared.open_count == 4u32);
+    |prep|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && prepared.closed_count == 8u32);
+
+    // 1. outer<u64> -> step<u64> (nested specialization)
+    let step_spec: u32 = match |pside|::closed_call_target(@prepared, outer_spec, 1u64) {
+        |pside|::CallTarget::Machine { spec } -> spec,
+        _ -> 0u32
+    };
+    require_ok(step_spec > 0u32 && (step_spec as u64) <= |pside|::MAX_SPECS);
+    let step_slot: u64 = (step_spec - 1u32) as u64;
+    require_ok(prepared.specs.template_sym[step_slot] == step && prepared.specs.is_nested[step_slot] && prepared.specs.arg_count[step_slot] == 1u32);
+
+    // 2. step<u64> -> step<u64> (recursive self call)
+    let recursive_spec: u32 = match |pside|::closed_call_target(@prepared, step_spec, 3u64) {
+        |pside|::CallTarget::Machine { spec } -> spec,
+        _ -> 0u32
+    };
+    require_ok(recursive_spec == step_spec);
+
+    // 3. step<u64> -> finish<u64> (sibling nested call)
+    let finish_spec: u32 = match |pside|::closed_call_target(@prepared, step_spec, 5u64) {
+        |pside|::CallTarget::Machine { spec } -> spec,
+        _ -> 0u32
+    };
+    require_ok(finish_spec > 0u32 && (finish_spec as u64) <= |pside|::MAX_SPECS);
+    let finish_slot: u64 = (finish_spec - 1u32) as u64;
+    require_ok(prepared.specs.template_sym[finish_slot] == finish && prepared.specs.is_nested[finish_slot] && prepared.specs.arg_count[finish_slot] == 1u32);
+
+    // 4. finish<u64> -> receive<u64> (enclosing generic param forwarded from nested body)
+    let receive_spec: u32 = match |pside|::closed_call_target(@prepared, finish_spec, 7u64) {
+        |pside|::CallTarget::Machine { spec } -> spec,
+        _ -> 0u32
+    };
+    require_ok(receive_spec > 0u32 && (receive_spec as u64) <= |pside|::MAX_SPECS);
+    let receive_slot: u64 = (receive_spec - 1u32) as u64;
+    let receive_base: u64 = prepared.specs.arg_start[receive_slot] as u64;
+    require_ok(prepared.specs.template_sym[receive_slot] == receive && prepared.specs.arg_count[receive_slot] == 1u32);
+    require_ok(receive_base < |pside|::MAX_SPEC_ARGS && prepared.specs.type_args[receive_base] == concrete);
+
+    // 5. outer<bool> closes distinct nested specializations and forwards `bool` to `receive`.
+    let step_bool_spec: u32 = match |pside|::closed_call_target(@prepared, outer_bool_spec, 1u64) {
+        |pside|::CallTarget::Machine { spec } -> spec,
+        _ -> 0u32
+    };
+    require_ok(step_bool_spec > 0u32 && step_bool_spec != step_spec);
+    let finish_bool_spec: u32 = match |pside|::closed_call_target(@prepared, step_bool_spec, 5u64) {
+        |pside|::CallTarget::Machine { spec } -> spec,
+        _ -> 0u32
+    };
+    require_ok(finish_bool_spec > 0u32 && finish_bool_spec != finish_spec);
+    let receive_bool_spec: u32 = match |pside|::closed_call_target(@prepared, finish_bool_spec, 7u64) {
+        |pside|::CallTarget::Machine { spec } -> spec,
+        _ -> 0u32
+    };
+    require_ok(receive_bool_spec > 0u32 && receive_bool_spec != receive_spec && (receive_bool_spec as u64) <= |pside|::MAX_SPECS);
+    let receive_bool_base: u64 = prepared.specs.arg_start[(receive_bool_spec - 1u32) as u64] as u64;
+    require_ok(receive_bool_base < |pside|::MAX_SPEC_ARGS && prepared.specs.type_args[receive_bool_base] == concrete_bool);
+
+    // Negative twin: an unrelated non-generic caller calling `step` without `outer`'s
+    // enclosing generic arguments must fail closed with static arity mismatch.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, outer_decl, outer, 0u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, outsider_decl, outsider, 2u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, outsider_decl, outsider, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH);
+}
+
 public machine test_applied_template_static_arguments_and_open_deferral_twins()
     satisfies PrepareSyntaxTests::run
     crashes? Trap

@@ -234,6 +234,7 @@ public data PreparedSyntaxSideTable {
     const_eval_state: [u8; MAX_PREPARED_SYMS];
     sym_param_count: [u32; MAX_PREPARED_SYMS];
     sym_generic_param_count: [u32; MAX_PREPARED_SYMS];
+    sym_enclosing_generic_param_count: [u32; MAX_PREPARED_SYMS];
     sym_lifetime_param_count: [u32; MAX_PREPARED_SYMS];
     sym_flags: [u8; MAX_PREPARED_SYMS];
     spec_hashes: [u64; MAX_SPECS];
@@ -354,6 +355,7 @@ public machine init_prepared_side_table(
     prepared.const_eval_state = zero_value::<[u8; MAX_PREPARED_SYMS]>();
     prepared.sym_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
     prepared.sym_generic_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+    prepared.sym_enclosing_generic_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
     prepared.sym_lifetime_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
     prepared.sym_flags = zero_value::<[u8; MAX_PREPARED_SYMS]>();
     prepared.spec_hashes = zero_value::<[u64; MAX_SPECS]>();
@@ -1163,6 +1165,41 @@ public machine set_sym_generic_param_count(
             transition slot < MAX_PREPARED_SYMS {
                 true -> {
                     prepared.sym_generic_param_count[slot] = generic_param_count;
+                },
+                false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, sym_id)
+            }
+        }
+    }
+}
+
+public machine get_sym_enclosing_generic_param_count(
+    prepared: @PreparedSyntaxSideTable,
+    sym_id: u32
+) -> u32 {
+    transition sym_id == 0u32 {
+        true -> 0u32,
+        false -> {
+            let slot: u64 = (sym_id - 1u32) as u64;
+            transition slot < MAX_PREPARED_SYMS {
+                true -> prepared.sym_enclosing_generic_param_count[slot],
+                false -> 0u32
+            }
+        }
+    }
+}
+
+public machine set_sym_enclosing_generic_param_count(
+    prepared: @mutable PreparedSyntaxSideTable,
+    sym_id: u32,
+    enclosing_generic_param_count: u32
+) {
+    transition sym_id == 0u32 {
+        true -> {},
+        false -> {
+            let slot: u64 = (sym_id - 1u32) as u64;
+            transition slot < MAX_PREPARED_SYMS {
+                true -> {
+                    prepared.sym_enclosing_generic_param_count[slot] = enclosing_generic_param_count;
                 },
                 false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, sym_id)
             }
