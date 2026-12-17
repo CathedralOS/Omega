@@ -4,10 +4,12 @@ use selected_instructions::{
     FrameStorageSlotId::Local, LocalStorageSlotId, SelectedLocalStorageSlot,
 };
 
+const NO_INDEX: u32 = u32::MAX;
+
 #[derive(Clone, Copy)]
 struct Access {
-    block: usize,
-    point: usize,
+    block: u32,
+    point: u32,
     start: u32,
     end: u32,
     write: bool,
@@ -18,7 +20,7 @@ struct Lifetime {
     accesses: Vec<Access>,
     // Inclusive instruction ranges in block order. A store occupies its
     // instruction even if nobody reads the value.
-    occupied: Vec<(usize, usize)>,
+    occupied: Vec<(u32, u32)>,
     pinned: bool,
 }
 
@@ -28,9 +30,9 @@ struct LifetimeSolveScratch {
     first_write: Vec<Option<bool>>,
     live_in: Vec<bool>,
     live_out: Vec<bool>,
-    pending: Vec<usize>,
-    block_end: Vec<Option<usize>>,
-    merged: Vec<(usize, usize)>,
+    pending: Vec<u32>,
+    block_end: Vec<u32>,
+    merged: Vec<(u32, u32)>,
 }
 
 impl LifetimeSolveScratch {
@@ -41,7 +43,7 @@ impl LifetimeSolveScratch {
             live_in: vec![false; block_count],
             live_out: vec![false; block_count],
             pending: Vec::new(),
-            block_end: vec![None; block_count],
+            block_end: vec![NO_INDEX; block_count],
             merged: Vec::new(),
         }
     }
@@ -54,13 +56,13 @@ impl LifetimeSolveScratch {
         self.live_out.resize(block_count, false);
         self.live_out.fill(false);
         self.pending.clear();
-        self.block_end.resize(block_count, None);
+        self.block_end.resize(block_count, NO_INDEX);
     }
 }
 
 struct PredecessorCsr {
-    offsets: Vec<usize>,
-    blocks: Vec<usize>,
+    offsets: Vec<u32>,
+    blocks: Vec<u32>,
 }
 
 impl PredecessorCsr {
@@ -68,8 +70,8 @@ impl PredecessorCsr {
         self.offsets.len().saturating_sub(1)
     }
 
-    fn predecessors_of(&self, block_index: usize) -> &[usize] {
-        &self.blocks[self.offsets[block_index]..self.offsets[block_index + 1]]
+    fn predecessors_of(&self, block_index: usize) -> &[u32] {
+        &self.blocks[self.offsets[block_index] as usize..self.offsets[block_index + 1] as usize]
     }
 }
 
@@ -90,7 +92,7 @@ impl Lifetime {
     fn solve(
         &mut self,
         predecessors: &PredecessorCsr,
-        offsets: &[usize],
+        offsets: &[u32],
         entry: usize,
         scratch: &mut LifetimeSolveScratch,
     ) {
@@ -155,21 +157,21 @@ impl Lifetime {
                 .iter()
                 .filter(|access| access.start <= byte && byte < access.end)
             {
-                if scratch.first_write[access.block].is_none() {
-                    scratch.first_write[access.block] = Some(access.write);
+                let block = access.block as usize;
+                if scratch.first_write[block].is_none() {
+                    scratch.first_write[block] = Some(access.write);
                     if !access.write {
-                        scratch.live_in[access.block] = true;
+                        scratch.live_in[block] = true;
                         scratch.pending.push(access.block);
                     }
                 }
             }
             while let Some(block_index) = scratch.pending.pop() {
-                for &predecessor_index in predecessors.predecessors_of(block_index) {
-                    scratch.live_out[predecessor_index] = true;
-                    if !scratch.live_in[predecessor_index]
-                        && scratch.first_write[predecessor_index].is_none()
-                    {
-                        scratch.live_in[predecessor_index] = true;
+                for &predecessor_index in predecessors.predecessors_of(block_index as usize) {
+                    let pred = predecessor_index as usize;
+                    scratch.live_out[pred] = true;
+                    if !scratch.live_in[pred] && scratch.first_write[pred].is_none() {
+                        scratch.live_in[pred] = true;
                         scratch.pending.push(predecessor_index);
                     }
                 }
@@ -180,8 +182,11 @@ impl Lifetime {
                 return;
             }
             for block_index in 0..block_count {
-                scratch.block_end[block_index] =
-                    scratch.live_out[block_index].then(|| offsets[block_index + 1] - 1);
+                scratch.block_end[block_index] = if scratch.live_out[block_index] {
+                    offsets[block_index + 1] - 1
+                } else {
+                    NO_INDEX
+                };
             }
             for access in self
                 .accesses
@@ -189,18 +194,24 @@ impl Lifetime {
                 .rev()
                 .filter(|access| access.start <= byte && byte < access.end)
             {
-                let point = offsets[access.block] + access.point;
+                let block = access.block as usize;
+                let point = offsets[block] + access.point;
                 if access.write {
+                    let end_point = std::mem::replace(&mut scratch.block_end[block], NO_INDEX);
                     self.occupied.push((
                         point,
-                        scratch.block_end[access.block].take().unwrap_or(point),
+                        if end_point != NO_INDEX {
+                            end_point
+                        } else {
+                            point
+                        },
                     ));
-                } else {
-                    scratch.block_end[access.block].get_or_insert(point);
+                } else if scratch.block_end[block] == NO_INDEX {
+                    scratch.block_end[block] = point;
                 }
             }
             for (block_index, end_point) in scratch.block_end.iter().copied().enumerate() {
-                if let Some(end_point) = end_point {
+                if end_point != NO_INDEX {
                     self.occupied.push((offsets[block_index], end_point));
                 }
             }
@@ -238,7 +249,7 @@ pub fn local_storage_overlays(
     selected: Option<&selected_instructions::SelectedFunction>,
 ) -> Vec<Option<usize>> {
     let slots = &function.local_storage_slots;
-    if slots.len() < 2 {
+    if slots.len() < 2 || slots.len() >= NO_INDEX as usize {
         return Vec::new();
     }
     let Some(selected) = selected else {
@@ -276,14 +287,15 @@ pub fn local_storage_overlays(
     if order.len() < 2 {
         return Vec::new();
     }
-    if selected.blocks.len() != function.blocks.len() {
+    if selected.blocks.len() != function.blocks.len() || function.blocks.len() >= NO_INDEX as usize
+    {
         return Vec::new();
     }
     let block_count = function.blocks.len();
-    let mut pred_counts = vec![0usize; block_count];
-    let mut raw_edges: Vec<(usize, usize)> = Vec::new();
+    let mut pred_counts = vec![0u32; block_count];
+    let mut raw_edges: Vec<(u32, u32)> = Vec::new();
     let mut offsets = Vec::with_capacity(block_count + 1);
-    offsets.push(0);
+    offsets.push(0u32);
     for (block_index, (block, physical)) in selected.blocks.iter().zip(&function.blocks).enumerate()
     {
         if block.id != physical.block
@@ -292,29 +304,45 @@ pub fn local_storage_overlays(
         {
             return Vec::new();
         }
-        offsets.push(offsets[block_index] + physical.instructions.len());
+        let Some(inst_count) = u32::try_from(physical.instructions.len()).ok() else {
+            return Vec::new();
+        };
+        let Some(next_offset) = offsets[block_index].checked_add(inst_count) else {
+            return Vec::new();
+        };
+        if next_offset == NO_INDEX {
+            return Vec::new();
+        }
+        offsets.push(next_offset);
         for edge in selected_instructions::terminator_successors(&block.terminator) {
             let target_slot = edge.block.0 as usize;
             if target_slot >= block_count {
                 return Vec::new();
             }
-            pred_counts[target_slot] += 1;
-            raw_edges.push((block_index, target_slot));
+            let Some(next_count) = pred_counts[target_slot].checked_add(1) else {
+                return Vec::new();
+            };
+            pred_counts[target_slot] = next_count;
+            raw_edges.push((block_index as u32, target_slot as u32));
         }
     }
     let mut pred_offsets = Vec::with_capacity(block_count + 1);
-    let mut total_preds = 0usize;
+    let mut total_preds = 0u32;
     pred_offsets.push(0);
     for &count in &pred_counts {
-        total_preds += count;
+        let Some(next_total) = total_preds.checked_add(count) else {
+            return Vec::new();
+        };
+        total_preds = next_total;
         pred_offsets.push(total_preds);
     }
-    let mut pred_blocks = vec![0usize; total_preds];
+    let mut pred_blocks = vec![0u32; total_preds as usize];
     pred_counts.copy_from_slice(&pred_offsets[..block_count]);
     for (source_block, target_block) in raw_edges {
-        let cursor = pred_counts[target_block];
-        pred_blocks[cursor] = source_block;
-        pred_counts[target_block] = cursor + 1;
+        let target = target_block as usize;
+        let cursor = pred_counts[target];
+        pred_blocks[cursor as usize] = source_block;
+        pred_counts[target] = cursor + 1;
     }
     let predecessors = PredecessorCsr {
         offsets: pred_offsets,
@@ -363,15 +391,15 @@ pub fn local_storage_overlays(
                                     address_uses::confined_reads(function, selected, block, point)
                             {
                                 let local_slot_index = order[order_entry_index].1;
-                                let last_read_point = reads.last().copied().unwrap_or(point);
+                                let last_read_point = reads.last().copied().unwrap_or(point) as u32;
                                 spans[local_slot_index].occupied.push((
-                                    offsets[block] + point,
+                                    offsets[block] + point as u32,
                                     offsets[block] + last_read_point,
                                 ));
                                 for read in reads {
                                     spans[local_slot_index].accesses.push(Access {
-                                        block,
-                                        point: read,
+                                        block: block as u32,
+                                        point: read as u32,
                                         start: 0,
                                         end: slots[local_slot_index].byte_size,
                                         write: false,
@@ -393,8 +421,8 @@ pub fn local_storage_overlays(
                 && end <= slots[local_slot_index].byte_size
             {
                 spans[local_slot_index].accesses.push(Access {
-                    block,
-                    point,
+                    block: block as u32,
+                    point: point as u32,
                     start: offset,
                     end,
                     write,
@@ -414,18 +442,18 @@ pub fn local_storage_overlays(
 /// Equal-geometry homes are interchangeable. In start order a new home
 /// is necessary exactly when every existing home is still live. Thus the
 /// number of homes equals peak occupancy, even for adversarial slot IDs.
-fn color_intervals(mut candidates: Vec<usize>, spans: &[Lifetime]) -> Vec<Option<usize>> {
+fn color_intervals(mut candidates: Vec<u32>, spans: &[Lifetime]) -> Vec<Option<usize>> {
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
 
-    let start_key = |&index: &usize| (spans[index].occupied[0].0, index);
+    let start_key = |&index: &u32| (spans[index as usize].occupied[0].0, index);
     if !candidates.is_sorted_by_key(start_key) {
         candidates.sort_unstable_by_key(start_key);
     }
-    let mut homes = BinaryHeap::<Reverse<(usize, usize)>>::new();
+    let mut homes = BinaryHeap::<Reverse<(u32, u32)>>::new();
     let mut backing = Vec::new();
     for index in candidates {
-        let (start, end) = spans[index].occupied[0];
+        let (start, end) = spans[index as usize].occupied[0];
         // Both endpoints are occupied, including the instruction of a dead store.
         if let Some(mut earliest) = homes.peek_mut() {
             let Reverse((last_use, home)) = *earliest;
@@ -433,7 +461,7 @@ fn color_intervals(mut candidates: Vec<usize>, spans: &[Lifetime]) -> Vec<Option
                 if backing.is_empty() {
                     backing.resize(spans.len(), None);
                 }
-                backing[index] = Some(home);
+                backing[index as usize] = Some(home as usize);
                 *earliest = Reverse((end, home));
                 continue;
             }
@@ -444,8 +472,9 @@ fn color_intervals(mut candidates: Vec<usize>, spans: &[Lifetime]) -> Vec<Option
 }
 
 fn color(slots: &[SelectedLocalStorageSlot], spans: &[Lifetime]) -> Vec<Option<usize>> {
-    let mut candidates: Vec<_> = (0..slots.len())
+    let mut candidates: Vec<u32> = (0..slots.len())
         .filter(|&slot_index| !spans[slot_index].pinned && !spans[slot_index].occupied.is_empty())
+        .map(|slot_index| slot_index as u32)
         .collect();
     if candidates.len() < 2 {
         return Vec::new();
@@ -457,14 +486,15 @@ fn color(slots: &[SelectedLocalStorageSlot], spans: &[Lifetime]) -> Vec<Option<u
         .all(|slot| slot.byte_size == slots[0].byte_size && slot.alignment == slots[0].alignment)
         && candidates
             .iter()
-            .all(|&index| spans[index].occupied.len() == 1)
+            .all(|&index| spans[index as usize].occupied.len() == 1)
     {
         return color_intervals(candidates, spans);
     }
-    let candidate_key = |&slot_index: &usize| {
+    let candidate_key = |&slot_index: &u32| {
+        let slot = &slots[slot_index as usize];
         (
-            std::cmp::Reverse(slots[slot_index].byte_size),
-            std::cmp::Reverse(slots[slot_index].alignment),
+            std::cmp::Reverse(slot.byte_size),
+            std::cmp::Reverse(slot.alignment),
             slot_index,
         )
     };
@@ -472,27 +502,28 @@ fn color(slots: &[SelectedLocalStorageSlot], spans: &[Lifetime]) -> Vec<Option<u
         candidates.sort_unstable_by_key(candidate_key);
     }
     let mut backing: Vec<Option<usize>> = Vec::new();
-    let mut group_homes: Vec<usize> = Vec::with_capacity(candidates.len());
-    let mut group_tails: Vec<usize> = Vec::with_capacity(candidates.len());
-    let mut group_next_slot: Vec<usize> = vec![usize::MAX; slots.len()];
+    let mut group_homes: Vec<u32> = Vec::with_capacity(candidates.len());
+    let mut group_tails: Vec<u32> = Vec::with_capacity(candidates.len());
+    let mut group_next_slot: Vec<u32> = vec![NO_INDEX; slots.len()];
     for candidate_slot_index in candidates {
-        let span = &spans[candidate_slot_index];
+        let candidate = candidate_slot_index as usize;
+        let span = &spans[candidate];
         let matched_group = group_homes
             .iter()
             .enumerate()
             .find_map(|(group_index, &home_slot)| {
-                let home = &slots[home_slot];
-                if home.byte_size < slots[candidate_slot_index].byte_size
-                    || home.alignment < slots[candidate_slot_index].alignment
+                let home = &slots[home_slot as usize];
+                if home.byte_size < slots[candidate].byte_size
+                    || home.alignment < slots[candidate].alignment
                 {
                     return None;
                 }
                 let mut member_slot = home_slot;
-                while member_slot != usize::MAX {
-                    if !span.disjoint(&spans[member_slot]) {
+                while member_slot != NO_INDEX {
+                    if !span.disjoint(&spans[member_slot as usize]) {
                         return None;
                     }
-                    member_slot = group_next_slot[member_slot];
+                    member_slot = group_next_slot[member_slot as usize];
                 }
                 Some((group_index, home_slot))
             });
@@ -500,8 +531,8 @@ fn color(slots: &[SelectedLocalStorageSlot], spans: &[Lifetime]) -> Vec<Option<u
             if backing.is_empty() {
                 backing.resize(slots.len(), None);
             }
-            backing[candidate_slot_index] = Some(home_slot);
-            let prev_tail = group_tails[group_index];
+            backing[candidate] = Some(home_slot as usize);
+            let prev_tail = group_tails[group_index] as usize;
             group_next_slot[prev_tail] = candidate_slot_index;
             group_tails[group_index] = candidate_slot_index;
         } else {
@@ -516,7 +547,7 @@ fn color(slots: &[SelectedLocalStorageSlot], spans: &[Lifetime]) -> Vec<Option<u
 mod tests {
     use super::{Access, Lifetime, LifetimeSolveScratch, PredecessorCsr};
 
-    fn span(accesses: &[(usize, usize, u32, u32, bool)], predecessors: &[Vec<usize>]) -> Lifetime {
+    fn span(accesses: &[(u32, u32, u32, u32, bool)], predecessors: &[Vec<u32>]) -> Lifetime {
         let mut life = Lifetime::default();
         for &(block, point, start, end, write) in accesses {
             life.accesses.push(Access {
@@ -529,16 +560,16 @@ mod tests {
         }
         let mut pred_offsets = Vec::with_capacity(predecessors.len() + 1);
         let mut pred_blocks = Vec::new();
-        pred_offsets.push(0);
+        pred_offsets.push(0u32);
         for row in predecessors {
             pred_blocks.extend_from_slice(row);
-            pred_offsets.push(pred_blocks.len());
+            pred_offsets.push(pred_blocks.len() as u32);
         }
         let csr = PredecessorCsr {
             offsets: pred_offsets,
             blocks: pred_blocks,
         };
-        let offsets: Vec<_> = (0..=predecessors.len()).map(|b| b * 8).collect();
+        let offsets: Vec<_> = (0..=predecessors.len()).map(|b| (b * 8) as u32).collect();
         let mut solve_scratch = LifetimeSolveScratch::for_blocks(predecessors.len());
         life.solve(&csr, &offsets, 0, &mut solve_scratch);
         life
@@ -604,8 +635,8 @@ mod tests {
         // All 10,000 ordered choices of four closed intervals over four
         // instructions. In particular [1,1], [1,2], [3,3], [2,3] requires
         // only two homes, while first fit in slot order allocated three.
-        let intervals: Vec<_> = (0..4)
-            .flat_map(|start| (start..4).map(move |end| (start, end)))
+        let intervals: Vec<_> = (0..4u32)
+            .flat_map(|start| (start..4u32).map(move |end| (start, end)))
             .collect();
         for mut choice in 0..intervals.len().pow(4) {
             let spans: Vec<_> = slots
@@ -619,7 +650,7 @@ mod tests {
                     }
                 })
                 .collect();
-            let peak = (0..4)
+            let peak = (0..4u32)
                 .map(|point| {
                     spans
                         .iter()
