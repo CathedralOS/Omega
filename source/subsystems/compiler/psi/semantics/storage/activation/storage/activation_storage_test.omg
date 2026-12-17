@@ -1,5 +1,6 @@
 use activation_storage.omg as act;
 use flow.omg as fl;
+use activation_storage_entrypoints.omg as entrypoints;
 
 public trait PsiSemanticsActivationStorageTests {
     machine run()
@@ -357,4 +358,35 @@ public machine activation_flow_cycle_claim_lifetime_test()
     ];
     assert_true(|fl|::classify_cycle_claim_lifetime(@established[..], @unsorted_live[..], 0u64, @cfg[..], 10u64, 2u64, @unsorted_cycle[..]) == |fl|::CYCLE_CLAIM_LIFETIME_ITERATION);
     assert_true(|fl|::classify_cycle_claim_lifetime(@established[..], @unsorted_live[..], 0u64, @cfg[..], 20u64, 2u64, @unsorted_cycle[..]) == |fl|::CYCLE_CLAIM_LIFETIME_ACTIVATION);
+}
+
+public machine test_wired_all_activation_storage_entrypoints()
+    satisfies PsiSemanticsActivationStorageTests::run
+    crashes? Trap
+{
+    let empty_types: [|act|::ActivationTypeDecl; 0] = [];
+    let non_estab: |act|::EstablishClaimOp = |act|::EstablishClaimOp {
+        is_establish_claim: false,
+        bound: 0u64,
+        backing_type: 0u64,
+        established_case: 0u64,
+        rejected_case: 0u64,
+        has_structural_result: false,
+        result_type: 0u64,
+        result_multiplicity: |act|::MULT_UNRESTRICTED,
+        qual_count: 0u64,
+        proj_qual_count: 0u64,
+        estab_qual_count: 0u64,
+        claim_binding_count: 0u64,
+        binding_path_len: 0u64,
+        binding_case_id: 0u64,
+        binding_field_identity: 0u64
+    };
+    let res: |act|::ActivationClaimShapeResult = |entrypoints|::activation_storage_claim_shape(@empty_types[..], non_estab);
+    assert_true(res.error == |act|::ACT_ERR_NOT_ESTABLISH);
+
+    let p0: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 1u64, depth: 0u8, seg0: 0u64, seg1: 0u64 };
+    let p1: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 1u64, depth: 1u8, seg0: 2u64, seg1: 0u64 };
+    assert_true(|entrypoints|::activation_storage_places_equal(p0, p0));
+    assert_true(|entrypoints|::activation_storage_place_under(p1, p0));
 }

@@ -1,0 +1,33 @@
+// Canonical package entrypoint facade for synchronization/facts-and-async-workers.
+// Wires async_worker_mutations and sorted_branch_facts through one package boundary.
+
+use async_worker_mutations.omg as async_mutations;
+use sorted_branch_facts.omg as branch_facts;
+
+public machine sync_facts_callee_reach_state(
+    call_state: u64,
+    callee_terminates: bool,
+    callee_in_call_cycle: bool
+) -> u64 {
+    |async_mutations|::callee_reach_state(call_state, callee_terminates, callee_in_call_cycle)
+}
+
+public machine sync_facts_merge_reach_state(
+    a: u64,
+    b: u64
+) -> u64 {
+    |async_mutations|::merge_reach_state(a, b)
+}
+
+public machine sync_facts_empty_page(
+) -> |branch_facts|::SortedPage
+    ensures result.len <= 16u64
+{
+    |branch_facts|::empty_page()
+}
+
+public machine sync_facts_page_of_key(
+    key: u64
+) -> u64 {
+    |branch_facts|::page_of_key(key)
+}

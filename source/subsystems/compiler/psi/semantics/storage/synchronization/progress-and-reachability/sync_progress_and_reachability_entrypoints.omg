@@ -1,0 +1,32 @@
+// Canonical package entrypoint facade for synchronization/progress-and-reachability.
+// Wires progress_comparison_and_conditions and spin_reachability_and_boundaries through one package boundary.
+
+use progress_comparison_and_conditions.omg as progress_cmp;
+use spin_reachability_and_boundaries.omg as spin_reach;
+
+public machine sync_progress_reverse_order(
+    order: u64
+) -> u64 {
+    |progress_cmp|::reverse_order(order)
+}
+
+public machine sync_progress_compare_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    |progress_cmp|::compare_u64(a, b)
+}
+
+public machine sync_progress_may_any_machine_spin(
+    machines: @[|spin_reach|::MachineNode],
+    edges: @[|spin_reach|::CallEdge]
+) -> bool {
+    |spin_reach|::may_any_machine_spin(machines, edges)
+}
+
+public machine sync_progress_structural_type_may_contain_atomic(
+    types: @[|spin_reach|::TypeNode],
+    root_id: u64
+) -> bool {
+    |spin_reach|::structural_type_may_contain_atomic(types, root_id)
+}
