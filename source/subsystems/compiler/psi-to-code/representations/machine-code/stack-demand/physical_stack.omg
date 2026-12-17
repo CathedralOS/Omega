@@ -4,6 +4,7 @@
 public const LOCAL_FINITE: u8 = 0u8;
 public const LOCAL_CONFLICTING: u8 = 1u8;
 public const LOCAL_UNACCOUNTED: u8 = 2u8;
+public const LOCAL_HOSTED_INSTRUCTION: u8 = 3u8;
 
 public const FOREIGN_FIXED_ACTIVATION: u8 = 0u8;
 public const FOREIGN_NONE: u8 = 1u8;
@@ -50,6 +51,7 @@ public data PrivateDemandEntry [copy] {
     ceiling_bytes: u64;
     has_hosted_bindings: bool;
     has_compiler_imports: bool;
+    has_hosted_instruction: bool;
     compiler_import_target: u32;
 }
 
@@ -59,6 +61,14 @@ public machine local_finite(
     reaches none
 {
     LocalStackExtent { kind: LOCAL_FINITE, bytes: bytes }
+}
+
+public machine local_hosted_instruction(
+    known_bytes: u64
+) -> LocalStackExtent
+    reaches none
+{
+    LocalStackExtent { kind: LOCAL_HOSTED_INSTRUCTION, bytes: known_bytes }
 }
 
 public machine local_conflicting(

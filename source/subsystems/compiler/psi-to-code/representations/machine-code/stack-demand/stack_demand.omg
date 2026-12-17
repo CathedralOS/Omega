@@ -6,6 +6,7 @@
 public const LOCAL_FINITE: u8 = 0u8;
 public const LOCAL_CONFLICTING: u8 = 1u8;
 public const LOCAL_UNACCOUNTED: u8 = 2u8;
+public const LOCAL_HOSTED_INSTRUCTION: u8 = 3u8;
 
 public const FOREIGN_FIXED_ACTIVATION: u8 = 0u8;
 public const FOREIGN_ADMITTED: u8 = 1u8;
@@ -61,6 +62,7 @@ public data PrivateDemandRow [copy] {
     ceiling_bytes: u64;
     requires_hosted: bool;
     has_compiler_import: bool;
+    has_hosted_instruction: bool;
 }
 
 public data DfsFrame [copy] {
@@ -78,6 +80,7 @@ public data StackDemandSummary [copy] {
     peak_path_len: u64;
     has_hosted: bool;
     has_compiler_import: bool;
+    has_hosted_instruction: bool;
 }
 
 machine binary_search_machine_span(
@@ -209,6 +212,7 @@ data CallbackAccum [copy] {
     max_bytes: u64;
     has_hosted: bool;
     has_compiler_import: bool;
+    has_hosted_instruction: bool;
 }
 
 machine eval_callbacks_loop(
@@ -218,27 +222,32 @@ machine eval_callbacks_loop(
     cb_end: u64,
     acc_bytes: u64,
     has_hosted: bool,
-    has_compiler_import: bool
+    has_compiler_import: bool,
+    has_hosted_instruction: bool
 ) -> CallbackAccum
     requires cb_idx <= cb_end && cb_end <= callback_ids.length
     terminates by cb_end - cb_idx
 {
     match cb_idx < cb_end {
-        false -> CallbackAccum {
+        false ->
+            CallbackAccum {
                 verdict: ERR_OK,
                 max_bytes: acc_bytes,
                 has_hosted: has_hosted,
-                has_compiler_import: has_compiler_import
+                has_compiler_import: has_compiler_import,
+                has_hosted_instruction: has_hosted_instruction
             },
         true -> {
             let cb_id: u32 = callback_ids[cb_idx];
             let pos: u64 = lookup_private_demand(privates, cb_id);
             match pos < privates.length {
-                false -> CallbackAccum {
+                false ->
+                    CallbackAccum {
                         verdict: ERR_INVALID_PRIVATE,
                         max_bytes: 0u64,
                         has_hosted: has_hosted,
-                        has_compiler_import: has_compiler_import
+                        has_compiler_import: has_compiler_import,
+                        has_hosted_instruction: has_hosted_instruction
                     },
                 true -> {
                     let row: PrivateDemandRow = privates[pos];
@@ -253,7 +262,8 @@ machine eval_callbacks_loop(
                         cb_end,
                         next_max,
                         has_hosted || row.requires_hosted,
-                        has_compiler_import || row.has_compiler_import
+                        has_compiler_import || row.has_compiler_import,
+                        has_hosted_instruction || row.has_hosted_instruction
                     )
                 }
             }
@@ -267,6 +277,7 @@ data ForeignAccum [copy] {
     peak_callee: u64;
     has_hosted: bool;
     has_compiler_import: bool;
+    has_hosted_instruction: bool;
 }
 
 machine eval_foreign_calls_loop(
@@ -278,18 +289,21 @@ machine eval_foreign_calls_loop(
     peak: u64,
     peak_callee: u64,
     has_hosted: bool,
-    has_compiler_import: bool
+    has_compiler_import: bool,
+    has_hosted_instruction: bool
 ) -> ForeignAccum
     requires idx <= end && end <= foreign_calls.length
     terminates by end - idx
 {
     match idx < end {
-        false -> ForeignAccum {
+        false ->
+            ForeignAccum {
                 verdict: ERR_OK,
                 peak: peak,
                 peak_callee: peak_callee,
                 has_hosted: has_hosted,
-                has_compiler_import: has_compiler_import
+                has_compiler_import: has_compiler_import,
+                has_hosted_instruction: has_hosted_instruction
             },
         true -> {
             let fc: ForeignCallRow = foreign_calls[idx];
@@ -304,7 +318,8 @@ machine eval_foreign_calls_loop(
                                 peak: 0u64,
                                 peak_callee: NO_CALLEE,
                                 has_hosted: has_hosted,
-                                has_compiler_import: has_compiler_import
+                                has_compiler_import: has_compiler_import,
+                                has_hosted_instruction: has_hosted_instruction
                             },
                         false -> {
                             match bad_receipt {
@@ -314,7 +329,8 @@ machine eval_foreign_calls_loop(
                                         peak: 0u64,
                                         peak_callee: NO_CALLEE,
                                         has_hosted: has_hosted,
-                                        has_compiler_import: has_compiler_import
+                                        has_compiler_import: has_compiler_import,
+                                        has_hosted_instruction: has_hosted_instruction
                                     },
                                 false ->
                                     match fc.caller_live_bytes <= MAX_STACK_CEILING {
@@ -324,7 +340,8 @@ machine eval_foreign_calls_loop(
                                                 peak: 0u64,
                                                 peak_callee: NO_CALLEE,
                                                 has_hosted: has_hosted,
-                                                has_compiler_import: has_compiler_import
+                                                has_compiler_import: has_compiler_import,
+                                                has_hosted_instruction: has_hosted_instruction
                                             },
                                         true -> {
                                             let next_hosted: bool = has_hosted || fc.extent_kind == FOREIGN_HOSTED;
@@ -346,7 +363,8 @@ machine eval_foreign_calls_loop(
                                                 next_peak,
                                                 next_callee,
                                                 next_hosted,
-                                                next_ci
+                                                next_ci,
+                                                has_hosted_instruction
                                             )
                                         }
                                     }
@@ -362,7 +380,8 @@ machine eval_foreign_calls_loop(
                                 peak: 0u64,
                                 peak_callee: NO_CALLEE,
                                 has_hosted: has_hosted,
-                                has_compiler_import: has_compiler_import
+                                has_compiler_import: has_compiler_import,
+                                has_hosted_instruction: has_hosted_instruction
                             },
                         true -> {
                             match fc.extent_kind == FOREIGN_FIXED_ACTIVATION && !fc.has_bytes {
@@ -372,7 +391,8 @@ machine eval_foreign_calls_loop(
                                         peak: 0u64,
                                         peak_callee: NO_CALLEE,
                                         has_hosted: has_hosted,
-                                        has_compiler_import: has_compiler_import
+                                        has_compiler_import: has_compiler_import,
+                                        has_hosted_instruction: has_hosted_instruction
                                     },
                                 false -> {
                                     let cb_res: CallbackAccum = match fc.callback_start <= fc.callback_end && fc.callback_end <= callback_ids.length {
@@ -383,7 +403,8 @@ machine eval_foreign_calls_loop(
                                                         verdict: ERR_OK,
                                                         max_bytes: 0u64,
                                                         has_hosted: has_hosted,
-                                                        has_compiler_import: has_compiler_import
+                                                        has_compiler_import: has_compiler_import,
+                                                        has_hosted_instruction: has_hosted_instruction
                                                     },
                                                 false ->
                                                     eval_callbacks_loop(
@@ -393,7 +414,8 @@ machine eval_foreign_calls_loop(
                                                         fc.callback_end,
                                                         0u64,
                                                         has_hosted,
-                                                        has_compiler_import
+                                                        has_compiler_import,
+                                                        has_hosted_instruction
                                                     )
                                             },
                                         false ->
@@ -401,7 +423,8 @@ machine eval_foreign_calls_loop(
                                                 verdict: ERR_INVALID_PRIVATE,
                                                 max_bytes: 0u64,
                                                 has_hosted: has_hosted,
-                                                has_compiler_import: has_compiler_import
+                                                has_compiler_import: has_compiler_import,
+                                                has_hosted_instruction: has_hosted_instruction
                                             }
                                     };
                                     match cb_res.verdict != ERR_OK {
@@ -411,7 +434,8 @@ machine eval_foreign_calls_loop(
                                                 peak: 0u64,
                                                 peak_callee: NO_CALLEE,
                                                 has_hosted: cb_res.has_hosted,
-                                                has_compiler_import: cb_res.has_compiler_import
+                                                has_compiler_import: cb_res.has_compiler_import,
+                                                has_hosted_instruction: cb_res.has_hosted_instruction
                                             },
                                         false -> {
                                             match fc.caller_live_bytes <= MAX_STACK_CEILING && fc.foreign_bytes <= MAX_STACK_CEILING && cb_res.max_bytes <= MAX_STACK_CEILING {
@@ -421,7 +445,8 @@ machine eval_foreign_calls_loop(
                                                         peak: 0u64,
                                                         peak_callee: NO_CALLEE,
                                                         has_hosted: cb_res.has_hosted,
-                                                        has_compiler_import: cb_res.has_compiler_import
+                                                        has_compiler_import: cb_res.has_compiler_import,
+                                                        has_hosted_instruction: cb_res.has_hosted_instruction
                                                     },
                                                 true -> {
                                                     let composed: u64 = fc.caller_live_bytes + fc.foreign_bytes + cb_res.max_bytes;
@@ -432,7 +457,8 @@ machine eval_foreign_calls_loop(
                                                                 peak: 0u64,
                                                                 peak_callee: NO_CALLEE,
                                                                 has_hosted: cb_res.has_hosted,
-                                                                has_compiler_import: cb_res.has_compiler_import
+                                                                has_compiler_import: cb_res.has_compiler_import,
+                                                                has_hosted_instruction: cb_res.has_hosted_instruction
                                                             },
                                                         false -> {
                                                             let next_peak: u64 = match composed > peak {
@@ -452,7 +478,8 @@ machine eval_foreign_calls_loop(
                                                                 next_peak,
                                                                 next_callee,
                                                                 cb_res.has_hosted,
-                                                                cb_res.has_compiler_import
+                                                                cb_res.has_compiler_import,
+                                                                cb_res.has_hosted_instruction
                                                             )
                                                         }
                                                     }
@@ -474,6 +501,7 @@ data DfsOutcome [copy] {
     visited_count: u64;
     has_hosted: bool;
     has_compiler_import: bool;
+    has_hosted_instruction: bool;
 }
 
 machine dfs_stack_loop(
@@ -490,25 +518,30 @@ machine dfs_stack_loop(
     visited: u64,
     has_hosted: bool,
     has_compiler_import: bool,
+    has_hosted_instruction: bool,
     budget: u64
 ) -> DfsOutcome
     requires funcs.length == states.length && funcs.length == peaks.length && funcs.length == peak_callees.length && sp <= stack.length
     terminates by budget
 {
     match sp == 0u64 {
-        true -> DfsOutcome {
+        true ->
+            DfsOutcome {
                 verdict: ERR_OK,
                 visited_count: visited,
                 has_hosted: has_hosted,
-                has_compiler_import: has_compiler_import
+                has_compiler_import: has_compiler_import,
+                has_hosted_instruction: has_hosted_instruction
             },
         false -> {
             match budget == 0u64 {
-                true -> DfsOutcome {
+                true ->
+                    DfsOutcome {
                         verdict: ERR_CYCLE,
                         visited_count: visited,
                         has_hosted: has_hosted,
-                        has_compiler_import: has_compiler_import
+                        has_compiler_import: has_compiler_import,
+                        has_hosted_instruction: has_hosted_instruction
                     },
                 false -> {
                     let top_idx: u64 = sp - 1u64;
@@ -519,7 +552,8 @@ machine dfs_stack_loop(
                                 verdict: ERR_UNKNOWN_TARGET,
                                 visited_count: visited,
                                 has_hosted: has_hosted,
-                                has_compiler_import: has_compiler_import
+                                has_compiler_import: has_compiler_import,
+                                has_hosted_instruction: has_hosted_instruction
                             },
                         true -> {
                             let f: StackFunctionRow = funcs[frame.func_idx];
@@ -529,7 +563,8 @@ machine dfs_stack_loop(
                                         verdict: ERR_CONFLICTING,
                                         visited_count: visited,
                                         has_hosted: has_hosted,
-                                        has_compiler_import: has_compiler_import
+                                        has_compiler_import: has_compiler_import,
+                                        has_hosted_instruction: has_hosted_instruction
                                     },
                                 true ->
                                     match frame.next_call < f.call_end {
@@ -542,7 +577,8 @@ machine dfs_stack_loop(
                                                         verdict: ERR_UNKNOWN_TARGET,
                                                         visited_count: visited,
                                                         has_hosted: has_hosted,
-                                                        has_compiler_import: has_compiler_import
+                                                        has_compiler_import: has_compiler_import,
+                                                        has_hosted_instruction: has_hosted_instruction
                                                     },
                                                 true -> {
                                                     let st: u8 = states[callee];
@@ -552,7 +588,8 @@ machine dfs_stack_loop(
                                                                 verdict: ERR_CYCLE,
                                                                 visited_count: visited,
                                                                 has_hosted: has_hosted,
-                                                                has_compiler_import: has_compiler_import
+                                                                has_compiler_import: has_compiler_import,
+                                                                has_hosted_instruction: has_hosted_instruction
                                                             },
                                                         false -> {
                                                             match st == VISIT_DONE {
@@ -564,7 +601,8 @@ machine dfs_stack_loop(
                                                                                 verdict: ERR_OVERFLOW,
                                                                                 visited_count: visited,
                                                                                 has_hosted: has_hosted,
-                                                                                has_compiler_import: has_compiler_import
+                                                                                has_compiler_import: has_compiler_import,
+                                                                                has_hosted_instruction: has_hosted_instruction
                                                                             },
                                                                         true -> {
                                                                             let composed: u64 = call.caller_live_bytes + callee_peak;
@@ -574,7 +612,8 @@ machine dfs_stack_loop(
                                                                                         verdict: ERR_OVERFLOW,
                                                                                         visited_count: visited,
                                                                                         has_hosted: has_hosted,
-                                                                                        has_compiler_import: has_compiler_import
+                                                                                        has_compiler_import: has_compiler_import,
+                                                                                        has_hosted_instruction: has_hosted_instruction
                                                                                     },
                                                                                 false -> {
                                                                                     let next_peak: u64 = match composed > frame.peak {
@@ -605,6 +644,7 @@ machine dfs_stack_loop(
                                                                                         visited,
                                                                                         has_hosted,
                                                                                         has_compiler_import,
+                                                                                        has_hosted_instruction,
                                                                                         budget - 1u64
                                                                                     )
                                                                                 }
@@ -615,7 +655,8 @@ machine dfs_stack_loop(
                                                                 false -> {
                                                                     // VISIT_UNVISITED -> push callee frame
                                                                     let cf: StackFunctionRow = funcs[callee];
-                                                                    match cf.local_kind == LOCAL_FINITE {
+                                                                    let cf_is_hosted: bool = cf.local_kind == LOCAL_HOSTED_INSTRUCTION;
+                                                                    match cf.local_kind == LOCAL_FINITE || cf_is_hosted {
                                                                         false ->
                                                                             match cf.local_kind == LOCAL_UNACCOUNTED {
                                                                                 true ->
@@ -623,14 +664,16 @@ machine dfs_stack_loop(
                                                                                         verdict: ERR_UNACCOUNTED,
                                                                                         visited_count: visited,
                                                                                         has_hosted: has_hosted,
-                                                                                        has_compiler_import: has_compiler_import
+                                                                                        has_compiler_import: has_compiler_import,
+                                                                                        has_hosted_instruction: has_hosted_instruction
                                                                                     },
                                                                                 false ->
                                                                                     DfsOutcome {
                                                                                         verdict: ERR_CONFLICTING,
                                                                                         visited_count: visited,
                                                                                         has_hosted: has_hosted,
-                                                                                        has_compiler_import: has_compiler_import
+                                                                                        has_compiler_import: has_compiler_import,
+                                                                                        has_hosted_instruction: has_hosted_instruction
                                                                                     }
                                                                             },
                                                                         true ->
@@ -640,7 +683,8 @@ machine dfs_stack_loop(
                                                                                         verdict: ERR_OVERFLOW,
                                                                                         visited_count: visited,
                                                                                         has_hosted: has_hosted,
-                                                                                        has_compiler_import: has_compiler_import
+                                                                                        has_compiler_import: has_compiler_import,
+                                                                                        has_hosted_instruction: has_hosted_instruction
                                                                                     },
                                                                                 true ->
                                                                                     match sp < stack.length && visited < 1000000000u64 {
@@ -649,7 +693,8 @@ machine dfs_stack_loop(
                                                                                                 verdict: ERR_OVERFLOW,
                                                                                                 visited_count: visited,
                                                                                                 has_hosted: has_hosted,
-                                                                                                has_compiler_import: has_compiler_import
+                                                                                                has_compiler_import: has_compiler_import,
+                                                                                                has_hosted_instruction: has_hosted_instruction
                                                                                             },
                                                                                         true -> {
                                                                                             states[callee] = VISIT_ACTIVE;
@@ -673,6 +718,7 @@ machine dfs_stack_loop(
                                                                                                 visited + 1u64,
                                                                                                 has_hosted,
                                                                                                 has_compiler_import,
+                                                                                                has_hosted_instruction || cf_is_hosted,
                                                                                                 budget - 1u64
                                                                                             )
                                                                                         }
@@ -694,7 +740,8 @@ machine dfs_stack_loop(
                                                         verdict: ERR_CONFLICTING,
                                                         visited_count: visited,
                                                         has_hosted: has_hosted,
-                                                        has_compiler_import: has_compiler_import
+                                                        has_compiler_import: has_compiler_import,
+                                                        has_hosted_instruction: has_hosted_instruction
                                                     },
                                                 true ->
                                                     match f.foreign_start == f.foreign_end {
@@ -716,6 +763,7 @@ machine dfs_stack_loop(
                                                                 visited,
                                                                 has_hosted,
                                                                 has_compiler_import,
+                                                                has_hosted_instruction,
                                                                 budget - 1u64
                                                             )
                                                         },
@@ -729,7 +777,8 @@ machine dfs_stack_loop(
                                                                 frame.peak,
                                                                 frame.peak_callee,
                                                                 has_hosted,
-                                                                has_compiler_import
+                                                                has_compiler_import,
+                                                                has_hosted_instruction
                                                             );
                                                             match f_res.verdict != ERR_OK {
                                                                 true ->
@@ -737,7 +786,8 @@ machine dfs_stack_loop(
                                                                         verdict: f_res.verdict,
                                                                         visited_count: visited,
                                                                         has_hosted: f_res.has_hosted,
-                                                                        has_compiler_import: f_res.has_compiler_import
+                                                                        has_compiler_import: f_res.has_compiler_import,
+                                                                        has_hosted_instruction: f_res.has_hosted_instruction
                                                                     },
                                                                 false -> {
                                                                     states[frame.func_idx] = VISIT_DONE;
@@ -757,6 +807,7 @@ machine dfs_stack_loop(
                                                                         visited,
                                                                         f_res.has_hosted,
                                                                         f_res.has_compiler_import,
+                                                                        f_res.has_hosted_instruction,
                                                                         budget - 1u64
                                                                     )
                                                                 }
@@ -846,7 +897,8 @@ public machine derive_physical_stack_demand(
                 visited_count: 0u64,
                 peak_path_len: 0u64,
                 has_hosted: false,
-                has_compiler_import: false
+                has_compiler_import: false,
+                has_hosted_instruction: false
             },
         false -> {
             match has_duplicate_or_unsorted_machines_loop(funcs, 0u64) {
@@ -858,7 +910,8 @@ public machine derive_physical_stack_demand(
                         visited_count: 0u64,
                         peak_path_len: 0u64,
                         has_hosted: false,
-                        has_compiler_import: false
+                        has_compiler_import: false,
+                        has_hosted_instruction: false
                     },
                 false ->
                     match has_duplicate_or_unsorted_privates_loop(privates, 0u64) {
@@ -870,7 +923,8 @@ public machine derive_physical_stack_demand(
                                 visited_count: 0u64,
                                 peak_path_len: 0u64,
                                 has_hosted: false,
-                                has_compiler_import: false
+                                has_compiler_import: false,
+                                has_hosted_instruction: false
                             },
                         false -> {
                             let root: u64 = lookup_machine_index(funcs, requested_entry);
@@ -883,11 +937,13 @@ public machine derive_physical_stack_demand(
                                         visited_count: 0u64,
                                         peak_path_len: 0u64,
                                         has_hosted: false,
-                                        has_compiler_import: false
+                                        has_compiler_import: false,
+                                        has_hosted_instruction: false
                                     },
                                 true -> {
                                     let rf: StackFunctionRow = funcs[root];
-                                    match rf.local_kind == LOCAL_FINITE {
+                                    let rf_is_hosted: bool = rf.local_kind == LOCAL_HOSTED_INSTRUCTION;
+                                    match rf.local_kind == LOCAL_FINITE || rf_is_hosted {
                                         false ->
                                             match rf.local_kind == LOCAL_UNACCOUNTED {
                                                 true ->
@@ -898,7 +954,8 @@ public machine derive_physical_stack_demand(
                                                         visited_count: 1u64,
                                                         peak_path_len: 0u64,
                                                         has_hosted: false,
-                                                        has_compiler_import: false
+                                                        has_compiler_import: false,
+                                                        has_hosted_instruction: false
                                                     },
                                                 false ->
                                                     StackDemandSummary {
@@ -908,7 +965,8 @@ public machine derive_physical_stack_demand(
                                                         visited_count: 1u64,
                                                         peak_path_len: 0u64,
                                                         has_hosted: false,
-                                                        has_compiler_import: false
+                                                        has_compiler_import: false,
+                                                        has_hosted_instruction: false
                                                     }
                                             },
                                         true ->
@@ -921,7 +979,8 @@ public machine derive_physical_stack_demand(
                                                         visited_count: 1u64,
                                                         peak_path_len: 0u64,
                                                         has_hosted: false,
-                                                        has_compiler_import: false
+                                                        has_compiler_import: false,
+                                                        has_hosted_instruction: false
                                                     },
                                                 true ->
                                                     match stack.length == 0u64 {
@@ -933,7 +992,8 @@ public machine derive_physical_stack_demand(
                                                                 visited_count: 0u64,
                                                                 peak_path_len: 0u64,
                                                                 has_hosted: false,
-                                                                has_compiler_import: false
+                                                                has_compiler_import: false,
+                                                                has_hosted_instruction: false
                                                             },
                                                         false -> {
                                                             clear_dfs_scratch_loop(states, peaks, peak_callees, 0u64);
@@ -958,6 +1018,7 @@ public machine derive_physical_stack_demand(
                                                                 1u64,
                                                                 false,
                                                                 false,
+                                                                rf_is_hosted,
                                                                 budget
                                                             );
                                                             match out.verdict != ERR_OK {
@@ -969,7 +1030,8 @@ public machine derive_physical_stack_demand(
                                                                         visited_count: out.visited_count,
                                                                         peak_path_len: 0u64,
                                                                         has_hosted: out.has_hosted,
-                                                                        has_compiler_import: out.has_compiler_import
+                                                                        has_compiler_import: out.has_compiler_import,
+                                                                        has_hosted_instruction: out.has_hosted_instruction
                                                                     },
                                                                 false -> {
                                                                     let out_len: u64 = out_peak_path.length;
@@ -992,7 +1054,8 @@ public machine derive_physical_stack_demand(
                                                                         visited_count: out.visited_count,
                                                                         peak_path_len: path_len,
                                                                         has_hosted: out.has_hosted,
-                                                                        has_compiler_import: out.has_compiler_import
+                                                                        has_compiler_import: out.has_compiler_import,
+                                                                        has_hosted_instruction: out.has_hosted_instruction
                                                                     }
                                                                 }
                                                             }
@@ -1012,5 +1075,11 @@ public machine derive_physical_stack_demand(
 public machine demand_requires_host_stack(
     summary: StackDemandSummary
 ) -> bool {
-    summary.has_hosted || summary.has_compiler_import
+    summary.has_hosted_instruction || summary.has_hosted || summary.has_compiler_import
+}
+
+public machine demand_has_same_stack_supply(
+    summary: StackDemandSummary
+) -> bool {
+    !summary.has_compiler_import && !summary.has_hosted_instruction
 }

@@ -46,6 +46,7 @@ public data StackDemandResult [copy] {
     stack_alignment: u32;
     has_hosted_bindings: bool;
     has_compiler_imports: bool;
+    has_hosted_instruction: bool;
     contributing_count: u64;
     peak_path_len: u64;
 }
@@ -58,6 +59,7 @@ data ForeignSummary [copy] {
     peak_callee: u64;
     has_hosted_bindings: bool;
     has_compiler_imports: bool;
+    has_hosted_instruction: bool;
     target_mismatch: bool;
 }
 
@@ -66,6 +68,7 @@ data CallbackSummary [copy] {
     peak_bytes: u64;
     has_hosted_bindings: bool;
     has_compiler_imports: bool;
+    has_hosted_instruction: bool;
     target_mismatch: bool;
 }
 
@@ -82,6 +85,7 @@ data DfsOutcome [copy] {
     ceiling_bytes: u64;
     has_hosted_bindings: bool;
     has_compiler_imports: bool;
+    has_hosted_instruction: bool;
     target_mismatch: bool;
 }
 
@@ -90,7 +94,7 @@ public machine stack_demand_requires_host_stack(
 ) -> bool
     reaches none
 {
-    d.has_hosted_bindings || d.has_compiler_imports
+    d.has_hosted_instruction || d.has_hosted_bindings || d.has_compiler_imports
 }
 
 public machine stack_demand_has_finite_ceiling(
@@ -106,7 +110,7 @@ public machine stack_demand_has_same_stack_supply(
 ) -> bool
     reaches none
 {
-    !d.has_compiler_imports
+    !d.has_compiler_imports && !d.has_hosted_instruction
 }
 
 public data EntryCostResult [copy] {
@@ -141,6 +145,7 @@ public machine stack_demand_with_entry_cost(
                     stack_alignment: next_align,
                     has_hosted_bindings: d.has_hosted_bindings,
                     has_compiler_imports: d.has_compiler_imports,
+                    has_hosted_instruction: d.has_hosted_instruction,
                     contributing_count: d.contributing_count,
                     peak_path_len: d.peak_path_len
                 }
@@ -170,6 +175,7 @@ machine make_error(
         stack_alignment: 16u32,
         has_hosted_bindings: false,
         has_compiler_imports: false,
+        has_hosted_instruction: false,
         contributing_count: 0u64,
         peak_path_len: 0u64
     }
@@ -240,11 +246,13 @@ public machine derive_cohort_physical_stack_demand(
                         true -> {
                             init_nodes(nodes, n, 0u64);
                             let root_fn: |ps|::PhysicalStackFunction = functions[root];
-                            transition root_fn.local.kind == |ps|::LOCAL_FINITE {
+                            let root_is_hosted: bool = root_fn.local.kind == |ps|::LOCAL_HOSTED_INSTRUCTION;
+                            transition root_fn.local.kind == |ps|::LOCAL_FINITE || root_is_hosted {
                                 true ->
                                     run_composition(
                                         root,
                                         root_fn.local.bytes,
+                                        root_is_hosted,
                                         entry,
                                         program_target,
                                         functions,
@@ -358,6 +366,7 @@ machine find_function_index(
 machine run_composition(
     root: u64,
     root_local_bytes: u64,
+    root_has_hosted_inst: bool,
     entry: u64,
     program_target: u32,
     functions: @[|ps|::PhysicalStackFunction],
@@ -391,6 +400,7 @@ machine run_composition(
                 total_edges,
                 false,
                 false,
+                root_has_hosted_inst,
                 false,
                 program_target,
                 functions,
@@ -420,6 +430,7 @@ machine run_composition(
                                 stack_alignment: 16u32,
                                 has_hosted_bindings: outcome.has_hosted_bindings,
                                 has_compiler_imports: outcome.has_compiler_imports,
+                                has_hosted_instruction: outcome.has_hosted_instruction,
                                 contributing_count: contrib_count,
                                 peak_path_len: path_len
                             }
@@ -520,6 +531,7 @@ machine dfs_step(
     rem_edges: u64,
     has_hosted: bool,
     has_imports: bool,
+    has_hosted_inst: bool,
     target_mismatch: bool,
     program_target: u32,
     functions: @[|ps|::PhysicalStackFunction],
@@ -549,6 +561,7 @@ machine dfs_step(
                 ceiling_bytes: 0u64,
                 has_hosted_bindings: has_hosted,
                 has_compiler_imports: has_imports,
+                has_hosted_instruction: has_hosted_inst,
                 target_mismatch: target_mismatch
             },
         _ -> {
@@ -564,6 +577,7 @@ machine dfs_step(
                         ceiling_bytes: 0u64,
                         has_hosted_bindings: has_hosted,
                         has_compiler_imports: has_imports,
+                        has_hosted_instruction: has_hosted_inst,
                         target_mismatch: target_mismatch
                     },
                 true -> {
@@ -581,6 +595,7 @@ machine dfs_step(
                                         ceiling_bytes: 0u64,
                                         has_hosted_bindings: has_hosted,
                                         has_compiler_imports: has_imports,
+                                        has_hosted_instruction: has_hosted_inst,
                                         target_mismatch: target_mismatch
                                     },
                                 true -> {
@@ -596,6 +611,7 @@ machine dfs_step(
                                                 ceiling_bytes: 0u64,
                                                 has_hosted_bindings: has_hosted,
                                                 has_compiler_imports: has_imports,
+                                                has_hosted_instruction: has_hosted_inst,
                                                 target_mismatch: target_mismatch
                                             },
                                         true -> {
@@ -610,6 +626,7 @@ machine dfs_step(
                                                         ceiling_bytes: 0u64,
                                                         has_hosted_bindings: has_hosted,
                                                         has_compiler_imports: has_imports,
+                                                        has_hosted_instruction: has_hosted_inst,
                                                         target_mismatch: target_mismatch
                                                     },
                                                 callee_node.state == VISIT_DONE -> {
@@ -624,6 +641,7 @@ machine dfs_step(
                                                                 ceiling_bytes: 0u64,
                                                                 has_hosted_bindings: has_hosted,
                                                                 has_compiler_imports: has_imports,
+                                                                has_hosted_instruction: has_hosted_inst,
                                                                 target_mismatch: target_mismatch
                                                             },
                                                         true -> {
@@ -652,6 +670,7 @@ machine dfs_step(
                                                                         ceiling_bytes: 0u64,
                                                                         has_hosted_bindings: has_hosted,
                                                                         has_compiler_imports: has_imports,
+                                                                        has_hosted_instruction: has_hosted_inst,
                                                                         target_mismatch: target_mismatch
                                                                     },
                                                                 true ->
@@ -661,6 +680,7 @@ machine dfs_step(
                                                                         rem_edges - 1u64,
                                                                         has_hosted,
                                                                         has_imports,
+                                                                        has_hosted_inst,
                                                                         target_mismatch,
                                                                         program_target,
                                                                         functions,
@@ -678,6 +698,7 @@ machine dfs_step(
                                                 _ -> {
                                                     // Push unvisited callee onto DFS stack.
                                                     let callee_fn: |ps|::PhysicalStackFunction = functions[callee];
+                                                    let callee_is_hosted: bool = callee_fn.local.kind == |ps|::LOCAL_HOSTED_INSTRUCTION;
                                                     transition {
                                                         callee_fn.local.kind == |ps|::LOCAL_UNACCOUNTED ->
                                                             DfsOutcome {
@@ -688,9 +709,10 @@ machine dfs_step(
                                                                 ceiling_bytes: 0u64,
                                                                 has_hosted_bindings: has_hosted,
                                                                 has_compiler_imports: has_imports,
+                                                                has_hosted_instruction: has_hosted_inst,
                                                                 target_mismatch: target_mismatch
                                                             },
-                                                        callee_fn.local.kind != |ps|::LOCAL_FINITE ->
+                                                        callee_fn.local.kind != |ps|::LOCAL_FINITE && !callee_is_hosted ->
                                                             DfsOutcome {
                                                                 status: ERR_CONFLICTING_EVIDENCE,
                                                                 error_machine: callee_fn.machine_id,
@@ -699,6 +721,7 @@ machine dfs_step(
                                                                 ceiling_bytes: 0u64,
                                                                 has_hosted_bindings: has_hosted,
                                                                 has_compiler_imports: has_imports,
+                                                                has_hosted_instruction: has_hosted_inst,
                                                                 target_mismatch: target_mismatch
                                                             },
                                                         _ -> {
@@ -712,6 +735,7 @@ machine dfs_step(
                                                                         ceiling_bytes: 0u64,
                                                                         has_hosted_bindings: has_hosted,
                                                                         has_compiler_imports: has_imports,
+                                                                        has_hosted_instruction: has_hosted_inst,
                                                                         target_mismatch: target_mismatch
                                                                     },
                                                                 true -> {
@@ -728,6 +752,7 @@ machine dfs_step(
                                                                         rem_edges,
                                                                         has_hosted,
                                                                         has_imports,
+                                                                        has_hosted_inst || callee_is_hosted,
                                                                         target_mismatch,
                                                                         program_target,
                                                                         functions,
@@ -758,6 +783,7 @@ machine dfs_step(
                                 frame.peak_callee,
                                 has_hosted,
                                 has_imports,
+                                has_hosted_inst,
                                 target_mismatch,
                                 program_target,
                                 foreign_calls,
@@ -775,6 +801,7 @@ machine dfs_step(
                                         ceiling_bytes: 0u64,
                                         has_hosted_bindings: fsum.has_hosted_bindings,
                                         has_compiler_imports: fsum.has_compiler_imports,
+                                        has_hosted_instruction: fsum.has_hosted_instruction,
                                         target_mismatch: fsum.target_mismatch
                                     },
                                 _ -> {
@@ -793,6 +820,7 @@ machine dfs_step(
                                                 ceiling_bytes: fsum.peak,
                                                 has_hosted_bindings: fsum.has_hosted_bindings,
                                                 has_compiler_imports: fsum.has_compiler_imports,
+                                                has_hosted_instruction: fsum.has_hosted_instruction,
                                                 target_mismatch: fsum.target_mismatch
                                             },
                                         _ ->
@@ -802,6 +830,7 @@ machine dfs_step(
                                                 rem_edges,
                                                 fsum.has_hosted_bindings,
                                                 fsum.has_compiler_imports,
+                                                fsum.has_hosted_instruction,
                                                 fsum.target_mismatch,
                                                 program_target,
                                                 functions,
@@ -830,6 +859,7 @@ machine eval_foreign_calls(
     peak_callee: u64,
     has_hosted: bool,
     has_imports: bool,
+    has_hosted_inst: bool,
     target_mismatch: bool,
     program_target: u32,
     foreign_calls: @[|ps|::PhysicalForeignStackCall],
@@ -851,6 +881,7 @@ machine eval_foreign_calls(
                 peak_callee: peak_callee,
                 has_hosted_bindings: has_hosted,
                 has_compiler_imports: has_imports,
+                has_hosted_instruction: has_hosted_inst,
                 target_mismatch: target_mismatch
             },
         true -> {
@@ -864,6 +895,7 @@ machine eval_foreign_calls(
                         peak_callee: peak_callee,
                         has_hosted_bindings: has_hosted,
                         has_compiler_imports: has_imports,
+                        has_hosted_instruction: has_hosted_inst,
                         target_mismatch: target_mismatch
                     },
                 true -> {
@@ -881,6 +913,7 @@ machine eval_foreign_calls(
                                         peak_callee: peak_callee,
                                         has_hosted_bindings: has_hosted,
                                         has_compiler_imports: has_imports,
+                                        has_hosted_instruction: has_hosted_inst,
                                         target_mismatch: target_mismatch
                                     },
                                 _ -> {
@@ -902,6 +935,7 @@ machine eval_foreign_calls(
                                         next_callee,
                                         next_hosted,
                                         next_imports,
+                                        has_hosted_inst,
                                         next_mismatch,
                                         program_target,
                                         foreign_calls,
@@ -921,6 +955,7 @@ machine eval_foreign_calls(
                                 peak_callee: peak_callee,
                                 has_hosted_bindings: has_hosted,
                                 has_compiler_imports: has_imports,
+                                has_hosted_instruction: has_hosted_inst,
                                 target_mismatch: target_mismatch
                             },
                         _ -> {
@@ -934,6 +969,7 @@ machine eval_foreign_calls(
                                         peak_callee: peak_callee,
                                         has_hosted_bindings: has_hosted,
                                         has_compiler_imports: has_imports,
+                                        has_hosted_instruction: has_hosted_inst,
                                         target_mismatch: target_mismatch
                                     },
                                 _ -> {
@@ -948,6 +984,7 @@ machine eval_foreign_calls(
                                         0u64,
                                         false,
                                         false,
+                                        false,
                                         false
                                     );
                                     transition cb.status != ERR_OK {
@@ -960,6 +997,7 @@ machine eval_foreign_calls(
                                                 peak_callee: peak_callee,
                                                 has_hosted_bindings: has_hosted,
                                                 has_compiler_imports: has_imports,
+                                                has_hosted_instruction: has_hosted_inst,
                                                 target_mismatch: target_mismatch
                                             },
                                         _ -> {
@@ -973,6 +1011,7 @@ machine eval_foreign_calls(
                                                         peak_callee: peak_callee,
                                                         has_hosted_bindings: has_hosted,
                                                         has_compiler_imports: has_imports,
+                                                        has_hosted_instruction: has_hosted_inst,
                                                         target_mismatch: target_mismatch
                                                     },
                                                 true -> {
@@ -987,6 +1026,7 @@ machine eval_foreign_calls(
                                                                 peak_callee: peak_callee,
                                                                 has_hosted_bindings: has_hosted,
                                                                 has_compiler_imports: has_imports,
+                                                                has_hosted_instruction: has_hosted_inst,
                                                                 target_mismatch: target_mismatch
                                                             },
                                                         true -> {
@@ -1002,6 +1042,7 @@ machine eval_foreign_calls(
                                                             let next_hosted: bool = has_hosted || (call.extent_kind == |ps|::FOREIGN_ADMITTED
                                                                 && call.admitted_has_hosted_frames) || cb.has_hosted_bindings;
                                                             let next_imports: bool = has_imports || cb.has_compiler_imports;
+                                                            let next_hosted_inst: bool = has_hosted_inst || cb.has_hosted_instruction;
                                                             let next_mismatch: bool = target_mismatch || cb.target_mismatch;
                                                             eval_foreign_calls(
                                                                 func,
@@ -1010,6 +1051,7 @@ machine eval_foreign_calls(
                                                                 next_callee,
                                                                 next_hosted,
                                                                 next_imports,
+                                                                next_hosted_inst,
                                                                 next_mismatch,
                                                                 program_target,
                                                                 foreign_calls,
@@ -1043,6 +1085,7 @@ machine eval_callbacks(
     cb_peak: u64,
     has_hosted: bool,
     has_imports: bool,
+    has_hosted_inst: bool,
     target_mismatch: bool
 ) -> CallbackSummary
     requires idx <= limit
@@ -1056,6 +1099,7 @@ machine eval_callbacks(
                 peak_bytes: cb_peak,
                 has_hosted_bindings: has_hosted,
                 has_compiler_imports: has_imports,
+                has_hosted_instruction: has_hosted_inst,
                 target_mismatch: target_mismatch
             },
         true -> {
@@ -1066,6 +1110,7 @@ machine eval_callbacks(
                         peak_bytes: 0u64,
                         has_hosted_bindings: has_hosted,
                         has_compiler_imports: has_imports,
+                        has_hosted_instruction: has_hosted_inst,
                         target_mismatch: target_mismatch
                     },
                 true -> {
@@ -1078,6 +1123,7 @@ machine eval_callbacks(
                                 peak_bytes: 0u64,
                                 has_hosted_bindings: has_hosted,
                                 has_compiler_imports: has_imports,
+                                has_hosted_instruction: has_hosted_inst,
                                 target_mismatch: target_mismatch
                             },
                         true -> {
@@ -1088,6 +1134,7 @@ machine eval_callbacks(
                             };
                             let next_hosted: bool = has_hosted || entry.has_hosted_bindings;
                             let next_imports: bool = has_imports || entry.has_compiler_imports;
+                            let next_hosted_inst: bool = has_hosted_inst || entry.has_hosted_instruction;
                             let next_mismatch: bool = target_mismatch || (entry.has_compiler_imports && entry.compiler_import_target != program_target);
                             eval_callbacks(
                                 call,
@@ -1099,6 +1146,7 @@ machine eval_callbacks(
                                 next_peak,
                                 next_hosted,
                                 next_imports,
+                                next_hosted_inst,
                                 next_mismatch
                             )
                         }

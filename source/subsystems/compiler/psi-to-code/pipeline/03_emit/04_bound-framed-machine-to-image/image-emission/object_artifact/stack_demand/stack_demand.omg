@@ -6,6 +6,7 @@ public const MAX_U64: u64 = 0xffffffffffffffffu64;
 public const EXTENT_FINITE: u64 = 0u64;
 public const EXTENT_CONFLICTING: u64 = 1u64;
 public const EXTENT_UNACCOUNTED: u64 = 2u64;
+public const EXTENT_HOSTED_INSTRUCTION: u64 = 3u64;
 
 public data LocalStackExtent [copy] {
     kind: u64;
@@ -115,6 +116,24 @@ public machine derive_local_stack_extent(
                             }
                     }
             }
+    }
+}
+
+// Mirrors `object_artifact/stack_demand.rs`: on AArch64, a finite local extent
+// containing a `CpuFeatureProbe` instruction preserves its known save-area
+// frame bytes while marking the extent as `EXTENT_HOSTED_INSTRUCTION` so
+// reachable probes require a host loader stack.
+public machine promote_hosted_instruction_extent(
+    extent: LocalStackExtent,
+    is_aarch64: bool,
+    has_cpu_feature_probe: bool
+) -> LocalStackExtent {
+    match extent.kind == EXTENT_FINITE && is_aarch64 && has_cpu_feature_probe {
+        true -> LocalStackExtent {
+                kind: EXTENT_HOSTED_INSTRUCTION,
+                peak_bytes: extent.peak_bytes
+            },
+        false -> extent
     }
 }
 
