@@ -1373,9 +1373,6 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
     require_condition(encoded_journal.status == |pub_journal|::JOURNAL_OK && encoded_journal.bytes_written > 0u64 && encoded_journal.bytes_written <= 512u64);
     let journal_length: u64 = encoded_journal.bytes_written;
     match journal_length <= journal_buf.length {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let recovered_journal: |publication_lifecycle|::PublicationJournalVerificationSummary = |pm_driver|::verify_publication_journal_bytes(
                 @journal_buf[0u64..journal_length],
@@ -1386,6 +1383,9 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
             require_condition(recovered_journal.command_kind == |pub_journal|::COMMAND_UPDATE && recovered_journal.has_before_lock);
             require_condition(recovered_journal.before_build_length == 9u64 && recovered_journal.after_build_length == 9u64 && recovered_journal.after_lock_length == 8u64);
             require_condition(|pm_driver|::is_pending_publication_journal_valid(@journal_buf[0u64..journal_length], 4096u64, 4096u64));
+        },
+        false -> {
+            crash Trap;
         }
     };
 
