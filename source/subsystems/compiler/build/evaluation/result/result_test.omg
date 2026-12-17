@@ -379,3 +379,170 @@ public machine test_bundled_record_streaming_expectations()
         false -> fail()
     };
 }
+
+// Mirrors `configuration.rs::tests::executed_build_entry_rejoins_from_entries_and_fails_closed` (`#19982`)
+// plus toolchain-default, Product-scope, non-machine symbol, and missing-callable-ID negative twins.
+public machine test_source_free_executed_build_entry_rejoin()
+    satisfies BuildEvaluationResultTests::run
+    crashes? Trap
+{
+    let anon_source: |cfg|::SourceCaptureDescriptor = |cfg|::SourceCaptureDescriptor {
+        source_id: 1u64,
+        path_hash: 100u64,
+        package_root_hash: 200u64,
+        origin: |cfg|::SOURCE_ORIGIN_USER,
+        resolution_stratum: 0u8,
+        dependency_scope: |cfg|::DEP_SCOPE_BUILD,
+        has_package_identity: false,
+        package_identity_hash: 0u64,
+        source_text_hash: 999u64,
+        is_default_build_path: false
+    };
+    let owned_source: |cfg|::SourceCaptureDescriptor = |cfg|::SourceCaptureDescriptor {
+        source_id: 2u64,
+        path_hash: 100u64,
+        package_root_hash: 200u64,
+        origin: |cfg|::SOURCE_ORIGIN_USER,
+        resolution_stratum: 0u8,
+        dependency_scope: |cfg|::DEP_SCOPE_BUILD,
+        has_package_identity: true,
+        package_identity_hash: 777u64,
+        source_text_hash: 999u64,
+        is_default_build_path: false
+    };
+    let other_owned_source: |cfg|::SourceCaptureDescriptor = |cfg|::SourceCaptureDescriptor {
+        source_id: 3u64,
+        path_hash: 100u64,
+        package_root_hash: 200u64,
+        origin: |cfg|::SOURCE_ORIGIN_USER,
+        resolution_stratum: 0u8,
+        dependency_scope: |cfg|::DEP_SCOPE_BUILD,
+        has_package_identity: true,
+        package_identity_hash: 888u64,
+        source_text_hash: 999u64,
+        is_default_build_path: false
+    };
+
+    let anon_entry: |cfg|::ExecutedEntryDescriptor = |cfg|::ExecutedEntryDescriptor {
+        is_machine_symbol: true,
+        span_start: 0u64,
+        span_end: 18u64,
+        source: anon_source
+    };
+    let owned_candidate: [|cfg|::ExecutedEntryCandidate; 1] = [|cfg|::ExecutedEntryCandidate { candidate_id: 42u64, span_start: 0u64, span_end: 18u64, source: owned_source, source_is_selected: true, has_callable_identity: true, callable_identity_hash: 5050u64 }];
+
+    // 1. Positive: anonymous User entry continues into owned Build source and resolves callable ID.
+    let ok_rejoin: |cfg|::EntryRejoinResult = |cfg|::rejoin_executed_build_entry(anon_entry, @owned_candidate[..]);
+    match ok_rejoin.status == |cfg|::REJOIN_OK && ok_rejoin.matched_id == 42u64 {
+        true -> {},
+        false -> fail()
+    };
+    let ok_sel: |cfg|::SelectedMachineIdentityResult = |cfg|::selected_machine_identity_from_entries(true, anon_entry, @owned_candidate[..]);
+    match ok_sel.status == |cfg|::REJOIN_OK && ok_sel.matched_id == 42u64 && ok_sel.callable_identity_hash == 5050u64 {
+        true -> {},
+        false -> fail()
+    };
+    let none_sel: |cfg|::SelectedMachineIdentityResult = |cfg|::selected_machine_identity_from_entries(false, anon_entry, @owned_candidate[..]);
+    match none_sel.status == |cfg|::REJOIN_NONE {
+        true -> {},
+        false -> fail()
+    };
+
+    // 2. Negative twin: unselected source fails closed.
+    let unselected_candidate: [|cfg|::ExecutedEntryCandidate; 1] = [|cfg|::ExecutedEntryCandidate { candidate_id: 42u64, span_start: 0u64, span_end: 18u64, source: owned_source, source_is_selected: false, has_callable_identity: true, callable_identity_hash: 5050u64 }];
+    match |cfg|::rejoin_executed_build_entry(anon_entry, @unselected_candidate[..]).status == |cfg|::REJOIN_ERR_ABSENT_OR_CHANGED {
+        true -> {},
+        false -> fail()
+    };
+
+    // 3. Negative twin: two distinct matching candidate IDs fail closed as ambiguous.
+    let ambiguous_candidates: [|cfg|::ExecutedEntryCandidate; 2] = [
+        |cfg|::ExecutedEntryCandidate {
+            candidate_id: 1u64,
+            span_start: 0u64,
+            span_end: 18u64,
+            source: owned_source,
+            source_is_selected: true,
+            has_callable_identity: true,
+            callable_identity_hash: 10u64
+        },
+        |cfg|::ExecutedEntryCandidate {
+            candidate_id: 2u64,
+            span_start: 0u64,
+            span_end: 18u64,
+            source: owned_source,
+            source_is_selected: true,
+            has_callable_identity: true,
+            callable_identity_hash: 20u64
+        }
+    ];
+    match |cfg|::rejoin_executed_build_entry(anon_entry, @ambiguous_candidates[..]).status == |cfg|::REJOIN_ERR_AMBIGUOUS {
+        true -> {},
+        false -> fail()
+    };
+
+    // 4. Negative twin: existing owner cannot be replaced by a different owner.
+    let owned_entry: |cfg|::ExecutedEntryDescriptor = |cfg|::ExecutedEntryDescriptor {
+        is_machine_symbol: true,
+        span_start: 0u64,
+        span_end: 18u64,
+        source: owned_source
+    };
+    let wrong_owner_candidate: [|cfg|::ExecutedEntryCandidate; 1] = [|cfg|::ExecutedEntryCandidate { candidate_id: 7u64, span_start: 0u64, span_end: 18u64, source: other_owned_source, source_is_selected: true, has_callable_identity: true, callable_identity_hash: 70u64 }];
+    match |cfg|::rejoin_executed_build_entry(owned_entry, @wrong_owner_candidate[..]).status == |cfg|::REJOIN_ERR_ABSENT_OR_CHANGED {
+        true -> {},
+        false -> fail()
+    };
+
+    // 5. Positive toolchain default build path passes; non-default toolchain path fails closed.
+    let tc_default_src: |cfg|::SourceCaptureDescriptor = |cfg|::SourceCaptureDescriptor {
+        source_id: 10u64,
+        path_hash: 300u64,
+        package_root_hash: 300u64,
+        origin: |cfg|::SOURCE_ORIGIN_TOOLCHAIN,
+        resolution_stratum: 0u8,
+        dependency_scope: |cfg|::DEP_SCOPE_BUILD,
+        has_package_identity: false,
+        package_identity_hash: 0u64,
+        source_text_hash: 555u64,
+        is_default_build_path: true
+    };
+    let tc_default_entry: |cfg|::ExecutedEntryDescriptor = |cfg|::ExecutedEntryDescriptor {
+        is_machine_symbol: true,
+        span_start: 0u64,
+        span_end: 12u64,
+        source: tc_default_src
+    };
+    let tc_default_cand: [|cfg|::ExecutedEntryCandidate; 1] = [|cfg|::ExecutedEntryCandidate { candidate_id: 99u64, span_start: 0u64, span_end: 12u64, source: tc_default_src, source_is_selected: true, has_callable_identity: true, callable_identity_hash: 9900u64 }];
+    match |cfg|::rejoin_executed_build_entry(tc_default_entry, @tc_default_cand[..]).status == |cfg|::REJOIN_OK {
+        true -> {},
+        false -> fail()
+    };
+
+    mutable tc_non_default_src: |cfg|::SourceCaptureDescriptor = tc_default_src;
+    tc_non_default_src.is_default_build_path = false;
+    let tc_non_default_entry: |cfg|::ExecutedEntryDescriptor = |cfg|::ExecutedEntryDescriptor {
+        is_machine_symbol: true,
+        span_start: 0u64,
+        span_end: 12u64,
+        source: tc_non_default_src
+    };
+    let tc_non_default_cand: [|cfg|::ExecutedEntryCandidate; 1] = [|cfg|::ExecutedEntryCandidate { candidate_id: 99u64, span_start: 0u64, span_end: 12u64, source: tc_non_default_src, source_is_selected: true, has_callable_identity: true, callable_identity_hash: 9900u64 }];
+    match |cfg|::rejoin_executed_build_entry(tc_non_default_entry, @tc_non_default_cand[..]).status == |cfg|::REJOIN_ERR_OUTSIDE_ADMITTED_BUILD_SOURCES {
+        true -> {},
+        false -> fail()
+    };
+
+    // 6. Negative twins: missing callable identity and non-machine symbol fail closed.
+    let no_callable_cand: [|cfg|::ExecutedEntryCandidate; 1] = [|cfg|::ExecutedEntryCandidate { candidate_id: 42u64, span_start: 0u64, span_end: 18u64, source: owned_source, source_is_selected: true, has_callable_identity: false, callable_identity_hash: 0u64 }];
+    match |cfg|::selected_machine_identity_from_entries(true, anon_entry, @no_callable_cand[..]).status == |cfg|::REJOIN_ERR_MISSING_CALLABLE_ID {
+        true -> {},
+        false -> fail()
+    };
+    mutable non_machine_entry: |cfg|::ExecutedEntryDescriptor = anon_entry;
+    non_machine_entry.is_machine_symbol = false;
+    match |cfg|::rejoin_executed_build_entry(non_machine_entry, @owned_candidate[..]).status == |cfg|::REJOIN_ERR_ABSENT_OR_CHANGED {
+        true -> {},
+        false -> fail()
+    };
+}
