@@ -1,12 +1,13 @@
 // Canonical entrypoint facade for `selected_instructions_program`, wiring all
-// 5 direct modules (`program_contracts`, `provenance`, `selected_functions`,
-// `sparse_bitset`, and `structural_case`).
+// 6 direct modules (`program_contracts`, `provenance`, `selected_functions`,
+// `sparse_bitset`, `structural_case`, and `value_ranges`).
 
 use program_contracts.omg as sp_pc;
 use provenance.omg as sp_prov;
 use selected_functions.omg as sp_sf;
 use sparse_bitset.omg as sp_sb;
 use structural_case.omg as sp_sc;
+use value_ranges.omg as sp_vr;
 
 public machine prog_is_valid_scalar_storage_codec_word(
     word: u64
@@ -38,4 +39,10 @@ public machine prog_dispatch_source_local(
     place_id: u64
 ) -> |sp_sc|::SelectedCaseDispatchSource {
     |sp_sc|::dispatch_source_local(local_slot, has_place, place_id)
+}
+
+public machine prog_value_ranges_verify_invariants(
+    ranges: @|sp_vr|::SelectedValueRanges
+) -> u8 {
+    |sp_vr|::verify_invariants(ranges)
 }

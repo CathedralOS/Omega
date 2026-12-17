@@ -2,6 +2,7 @@
 
 use admit_foreign_call.omg as afc;
 use return_transport.omg as rt;
+use foreign_calls_entrypoints.omg as fcep;
 
 public data ForeignCallTestBufs {
     fixup: |afc|::Fixup;
@@ -1049,4 +1050,45 @@ public machine test_return_transport_save_position_private_transport_and_reloads
     };
     require_true(|rt|::restates_spill(orig_sp, orig_so0));
     require_true(!|rt|::restates_spill(orig_sp, orig_so8));
+}
+
+public machine test_wired_foreign_calls_entrypoints(
+    bufs: @mutable ForeignCallTestBufs
+)
+    satisfies ForeignCallsTests::run
+    crashes? Trap
+{
+    let _touch: u16 = bufs.fixup.kind;
+    let d1: [u8; 32] = fill32(7u8);
+    let d2: [u8; 32] = fill32(7u8);
+    let d3: [u8; 32] = fill32(8u8);
+    require_true(|fcep|::fc_digest32_eq(@d1, @d2));
+    require_true(!|fcep|::fc_digest32_eq(@d1, @d3));
+
+    let v: |rt|::VirtualRegisterOrigin = |rt|::VirtualRegisterOrigin {
+        kind: |rt|::ORIGIN_ENTRY_PARAMETER,
+        instruction: 0u32,
+        source_value: 5u32,
+        place: 0u32,
+        byte_offset: 0u32,
+        operand: 0u32
+    };
+    let r_ok: |rt|::VirtualRegisterOrigin = |rt|::VirtualRegisterOrigin {
+        kind: |rt|::ORIGIN_INSTRUCTION_RESULT,
+        instruction: 1u32,
+        source_value: 5u32,
+        place: 0u32,
+        byte_offset: 0u32,
+        operand: 0u32
+    };
+    let r_bad: |rt|::VirtualRegisterOrigin = |rt|::VirtualRegisterOrigin {
+        kind: |rt|::ORIGIN_INSTRUCTION_RESULT,
+        instruction: 1u32,
+        source_value: 6u32,
+        place: 0u32,
+        byte_offset: 0u32,
+        operand: 0u32
+    };
+    require_true(|fcep|::fc_restates_spill(v, r_ok));
+    require_true(!|fcep|::fc_restates_spill(v, r_bad));
 }

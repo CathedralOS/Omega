@@ -1,0 +1,19 @@
+// Canonical entrypoint facade for `selected_instruction_effects`, wiring both
+// direct modules (`encoded_effects` and `catalog_validation`).
+
+use encoded_effects.omg as eff_enc;
+use catalog_validation.omg as eff_cv;
+
+public machine eff_encode_stack_effect(
+    out: @mutable |eff_enc|::EncodedEffectBytes,
+    stack: |eff_enc|::EncodedStackEffect
+) {
+    |eff_enc|::encode_stack_effect(out, stack);
+}
+
+public machine eff_validate_size_knowledge(
+    semantic: u16,
+    size: |eff_cv|::MachineSizeKnowledge
+) -> u8 {
+    |eff_cv|::validate_size_knowledge(semantic, size)
+}

@@ -1,4 +1,5 @@
 use compaction_and_catalog.omg as cc;
+use selected_instruction_program.omg as sip;
 use shifted_alu.omg as shifted;
 use selected_entrypoints.omg as se;
 
@@ -333,4 +334,14 @@ public machine test_wired_selected_instructions_subpackages(
     // 8. published (`backend_selected_body`)
     require_ok(|se|::si_published_body_instruction_count(77u64, 14u64) == 14u64);
     require_ok(|se|::si_published_body_instruction_count(77u64, 0u64) == 0u64);
+
+    // 9. root modules (`compaction_and_catalog`, `selected_instruction_program`, `shifted_alu`)
+    let empty_keys: [u32; 1] = [1u32];
+    let empty_decls: [|cc|::CatalogDeclPair; 1] = [|cc|::CatalogDeclPair { semantic_tag: 1u32, constraint_key: 1u32 }];
+    require_ok(|se|::si_validate_effect_catalog_roster(1u32, 1u32, true, true, @empty_keys[..], @empty_decls[..], @empty_decls[..]) == |cc|::CAT_OK);
+    require_ok(|se|::si_validate_effect_catalog_roster(1u32, 2u32, true, true, @empty_keys[..], @empty_decls[..], @empty_decls[..]) == |cc|::CAT_ARCH_MISMATCH);
+    require_ok(|se|::si_is_extension_opcode(|sip|::SEL_OP_ZEXT_U8));
+    require_ok(!|se|::si_is_extension_opcode(255u8));
+    require_ok(|se|::si_arithmetic_shr_u64(16u64, 2u64) == 4u64);
+    require_ok(|se|::si_arithmetic_shr_u64(18446744073709551615u64, 4u64) == 18446744073709551615u64);
 }

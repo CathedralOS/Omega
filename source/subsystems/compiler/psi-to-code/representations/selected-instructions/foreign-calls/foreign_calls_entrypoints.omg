@@ -1,0 +1,19 @@
+// Canonical entrypoint facade for `normalized_foreign_call_plan`, wiring both
+// direct modules (`admit_foreign_call` and `return_transport`).
+
+use admit_foreign_call.omg as fc_admit;
+use return_transport.omg as fc_rt;
+
+public machine fc_digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool {
+    |fc_admit|::digest32_eq(a, b)
+}
+
+public machine fc_restates_spill(
+    victim: |fc_rt|::VirtualRegisterOrigin,
+    reload: |fc_rt|::VirtualRegisterOrigin
+) -> bool {
+    |fc_rt|::restates_spill(victim, reload)
+}
