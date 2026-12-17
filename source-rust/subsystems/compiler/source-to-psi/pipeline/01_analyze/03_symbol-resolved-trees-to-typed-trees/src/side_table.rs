@@ -8612,9 +8612,9 @@ impl<'input> SideTableTyper<'input> {
             self.lookup_local(Some(symbol), local_name)
                 .map(|entry| entry.type_id)
                 .or_else(|| {
-                    // Unqualified sibling state transition targets (e.g. `open(pcm, frames)` inside
-                    // a machine body) shadow top-level or imported machines of the same name.
-                    (!call.target_is_static && !qualified)
+                    // Plain names also use static call syntax. A nested machine
+                    // is visible here only when no owner qualifies the call.
+                    (!qualified)
                         .then(|| {
                             self.active_machine_states
                                 .iter()

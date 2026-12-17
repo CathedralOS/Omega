@@ -109,11 +109,14 @@ machine build(builder: @mutable BuildPlan) {
 }
 machine select_provider(source: @[u8]) {}
 "#;
-    let main = r#"boundary trait Supply {
-    machine probe() -> u64 reaches none;
-}
+    let main = r#"data Reply { value: u64; }
+boundary trait Supply { machine probe() -> u64 reaches none; }
 Local satisfies Supply {
-    machine probe() -> u64 reaches none { 7u64 }
+    machine probe() -> u64 reaches none {
+        let result: Reply = Reply { value: opened() };
+        result.value
+        machine opened() -> u64 { 7u64 }
+    }
 }
 machine main() {}
 "#;
