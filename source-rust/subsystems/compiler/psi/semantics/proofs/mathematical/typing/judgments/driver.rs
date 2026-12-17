@@ -479,18 +479,26 @@ fn drive_loop<'a>(
                     value.require_checked();
                     value = JudgmentValue::Inferred(arena.insert_apply(function, argument));
                 }
-                Some(Pending::IdentityEndpoint {
-                    elimination,
-                    recorded,
-                }) => {
+                Some(Pending::IdentityEndpoint { elim, recorded }) => {
                     value.require_checked();
-                    let query =
-                        comparison::Query::ordinary(recorded, elimination.endpoint, elimination.ty);
-                    pending.push(Pending::Compared(Compared::Endpoint {
-                        elimination,
-                        recorded,
-                    }));
-                    current = Operation::Convert(query);
+                    let elimination = spines.eliminations[elim as usize];
+                    if recorded == elimination.endpoint {
+                        let use_idx = spines.push_motive_use(MotiveUse::Identity(elim));
+                        pending.push(Pending::MotiveType {
+                            motive: elimination.motive,
+                            scrutinee_type: elimination.ty,
+                            use_idx,
+                        });
+                        current = Operation::Infer(elimination.motive);
+                    } else {
+                        let query = comparison::Query::ordinary(
+                            recorded,
+                            elimination.endpoint,
+                            elimination.ty,
+                        );
+                        pending.push(Pending::Compared(Compared::Endpoint { elim, recorded }));
+                        current = Operation::Convert(query);
+                    }
                     break;
                 }
                 Some(Pending::IdentityBase {

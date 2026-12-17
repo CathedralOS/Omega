@@ -336,15 +336,16 @@ pub(super) fn step_operation<'a>(
                 one_branch,
                 scrutinee,
             } => {
-                let two = arena.insert(Term::Two);
+                let two = arena.insert_two();
+                let use_idx = spines.push_motive_use(MotiveUse::Two {
+                    zero_branch,
+                    one_branch,
+                    scrutinee,
+                });
                 pending.push(Pending::MotiveType {
                     motive,
                     scrutinee_type: two,
-                    use_kind: Box::new(MotiveUse::Two {
-                        zero_branch,
-                        one_branch,
-                        scrutinee,
-                    }),
+                    use_idx,
                 });
                 return Ok(StepOutcome::Next(Operation::Infer(motive)));
             }
