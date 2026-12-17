@@ -12,11 +12,12 @@ pub(crate) mod retirement;
 type OriginKey = (MachineId, ClaimId, ContentProjectionIdentity);
 
 const TRAVERSAL_TABLE_INLINE_LIMIT: usize = 16;
+const EMPTY_SLOT: u32 = u32::MAX;
 
 /// Flat inline-16-to-open-addressed table for ancestry & retirement traversals.
 pub(super) struct TraversalTable<K, V> {
     entries: Vec<(K, V)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl<K, V> Default for TraversalTable<K, V> {
@@ -29,6 +30,13 @@ impl<K, V> Default for TraversalTable<K, V> {
 }
 
 impl<K: Copy + Eq + std::hash::Hash, V> TraversalTable<K, V> {
+    fn encode_slot_index(entry_index: usize) -> u32 {
+        u32::try_from(entry_index)
+            .ok()
+            .filter(|&slot| slot != EMPTY_SLOT)
+            .expect("traversal table exceeds u32")
+    }
+
     fn key_hash(target_key: &K) -> u64 {
         std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, target_key)
     }
@@ -43,7 +51,11 @@ impl<K: Copy + Eq + std::hash::Hash, V> TraversalTable<K, V> {
         let slot_mask = slots.len() - 1;
         let mut slot_position = (Self::key_hash(target_key) as usize) & slot_mask;
         loop {
-            let entry_index = slots[slot_position]?;
+            let raw_index = slots[slot_position];
+            if raw_index == EMPTY_SLOT {
+                return None;
+            }
+            let entry_index = raw_index as usize;
             if self.entries[entry_index].0 == *target_key {
                 return Some(entry_index);
             }
@@ -52,14 +64,15 @@ impl<K: Copy + Eq + std::hash::Hash, V> TraversalTable<K, V> {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let slot_mask = slot_count - 1;
         for (entry_index, (existing_key, _)) in self.entries.iter().enumerate() {
+            let slot_value = Self::encode_slot_index(entry_index);
             let mut slot_position = (Self::key_hash(existing_key) as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = slot_value;
         }
         self.slots = Some(slots);
     }
@@ -85,12 +98,13 @@ impl<K: Copy + Eq + std::hash::Hash, V> TraversalTable<K, V> {
                 let next_slot_count = (slots.len() * 2).max(32);
                 self.rebuild_slots(next_slot_count);
             } else {
+                let slot_value = Self::encode_slot_index(entry_index);
                 let slot_mask = slots.len() - 1;
                 let mut slot_position = (Self::key_hash(&target_key) as usize) & slot_mask;
-                while slots[slot_position].is_some() {
+                while slots[slot_position] != EMPTY_SLOT {
                     slot_position = (slot_position + 1) & slot_mask;
                 }
-                slots[slot_position] = Some(entry_index);
+                slots[slot_position] = slot_value;
             }
         } else if self.entries.len() > TRAVERSAL_TABLE_INLINE_LIMIT {
             self.rebuild_slots(64);

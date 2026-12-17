@@ -11,6 +11,14 @@ use crate::references::reference_origins::descriptor_regions::descriptor_input_o
 type Input = (usize, Vec<terminal_psi::ReferenceOriginProjection>);
 
 const RETURNED_REFERENCES_INLINE_LIMIT: usize = 16;
+const EMPTY_SLOT: u32 = u32::MAX;
+
+fn encode_slot_index(entry_index: usize) -> u32 {
+    u32::try_from(entry_index)
+        .ok()
+        .filter(|&slot| slot != EMPTY_SLOT)
+        .expect("returned references table exceeds u32")
+}
 
 fn hash_field_segments(field: &[StructuralPathSegment]) -> u64 {
     use std::hash::BuildHasher as _;
@@ -29,7 +37,7 @@ fn hash_input_key(
 struct InputReferentTable {
     entries: Vec<(Input, StructuralTypeId)>,
     hashes: Vec<u64>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl InputReferentTable {
@@ -58,7 +66,11 @@ impl InputReferentTable {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            let entry_index = slots[slot_position]?;
+            let raw_index = slots[slot_position];
+            if raw_index == EMPTY_SLOT {
+                return None;
+            }
+            let entry_index = raw_index as usize;
             if self.hashes[entry_index] == hash {
                 let ((entry_param, entry_steps), ty) = &self.entries[entry_index];
                 if *entry_param == parameter && entry_steps.as_slice() == origin_steps {
@@ -99,34 +111,33 @@ impl InputReferentTable {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) => {
-                    if self.hashes[entry_index] == hash && self.entries[entry_index].0 == input {
-                        self.entries[entry_index].1 = ty;
-                        return;
-                    }
-                    slot_position = (slot_position + 1) & mask;
-                }
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push((input, ty));
-                    self.hashes.push(hash);
-                    slots[slot_position] = Some(entry_index);
-                    return;
-                }
+            let raw_index = slots[slot_position];
+            if raw_index == EMPTY_SLOT {
+                let entry_index = self.entries.len();
+                self.entries.push((input, ty));
+                self.hashes.push(hash);
+                slots[slot_position] = encode_slot_index(entry_index);
+                return;
             }
+            let entry_index = raw_index as usize;
+            if self.hashes[entry_index] == hash && self.entries[entry_index].0 == input {
+                self.entries[entry_index].1 = ty;
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
         for (entry_index, &entry_hash) in self.hashes.iter().enumerate() {
+            let slot_value = encode_slot_index(entry_index);
             let mut slot_position = (entry_hash as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = slot_value;
         }
         self.slots = Some(slots);
     }
@@ -137,7 +148,7 @@ impl InputReferentTable {
 #[derive(Clone, Default)]
 pub(crate) struct ReturnedReferences {
     entries: Vec<(u64, Vec<StructuralPathSegment>, InputReferentTable)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl ReturnedReferences {
@@ -164,7 +175,11 @@ impl ReturnedReferences {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            let entry_index = slots[slot_position]?;
+            let raw_index = slots[slot_position];
+            if raw_index == EMPTY_SLOT {
+                return None;
+            }
+            let entry_index = raw_index as usize;
             let (entry_hash, entry_field, table) = &self.entries[entry_index];
             if *entry_hash == hash && entry_field.as_slice() == field {
                 return Some(table);
@@ -205,36 +220,35 @@ impl ReturnedReferences {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) => {
-                    let (entry_hash, entry_field, table) = &mut self.entries[entry_index];
-                    if *entry_hash == hash && *entry_field == field {
-                        table.insert(input, ty);
-                        return;
-                    }
-                    slot_position = (slot_position + 1) & mask;
-                }
-                None => {
-                    let entry_index = self.entries.len();
-                    let mut table = InputReferentTable::default();
-                    table.insert(input, ty);
-                    self.entries.push((hash, field, table));
-                    slots[slot_position] = Some(entry_index);
-                    return;
-                }
+            let raw_index = slots[slot_position];
+            if raw_index == EMPTY_SLOT {
+                let entry_index = self.entries.len();
+                let mut table = InputReferentTable::default();
+                table.insert(input, ty);
+                self.entries.push((hash, field, table));
+                slots[slot_position] = encode_slot_index(entry_index);
+                return;
             }
+            let entry_index = raw_index as usize;
+            let (entry_hash, entry_field, table) = &mut self.entries[entry_index];
+            if *entry_hash == hash && *entry_field == field {
+                table.insert(input, ty);
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
         for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
+            let slot_value = encode_slot_index(entry_index);
             let mut slot_position = (*entry_hash as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = slot_value;
         }
         self.slots = Some(slots);
     }
@@ -341,7 +355,7 @@ struct Lender {
 struct LenderInterner {
     entries: Vec<Lender>,
     hashes: Vec<u64>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl LenderInterner {
@@ -350,17 +364,18 @@ impl LenderInterner {
         arena::BuildIndexHasher.hash_one(lender)
     }
 
-    fn place_slot(slots: &mut [Option<usize>], hash: u64, entry_index: usize) {
+    fn place_slot(slots: &mut [u32], hash: u64, entry_index: usize) {
+        let slot_value = encode_slot_index(entry_index);
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
-        while slots[slot_position].is_some() {
+        while slots[slot_position] != EMPTY_SLOT {
             slot_position = (slot_position + 1) & mask;
         }
-        slots[slot_position] = Some(entry_index);
+        slots[slot_position] = slot_value;
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
         for (entry_index, &hash) in self.hashes.iter().enumerate() {
             Self::place_slot(&mut slots, hash, entry_index);
         }
@@ -395,15 +410,15 @@ impl LenderInterner {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            match slots[slot_position] {
-                None => break,
-                Some(entry_index) => {
-                    if self.hashes[entry_index] == hash && self.entries[entry_index] == lender {
-                        return entry_index;
-                    }
-                    slot_position = (slot_position + 1) & mask;
-                }
+            let raw_index = slots[slot_position];
+            if raw_index == EMPTY_SLOT {
+                break;
             }
+            let entry_index = raw_index as usize;
+            if self.hashes[entry_index] == hash && self.entries[entry_index] == lender {
+                return entry_index;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
         let entry_index = self.entries.len();
         self.entries.push(lender);
@@ -412,7 +427,7 @@ impl LenderInterner {
             let new_capacity = slots.len().saturating_mul(2);
             self.rebuild_slots(new_capacity);
         } else if let Some(slots) = &mut self.slots {
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = encode_slot_index(entry_index);
         }
         entry_index
     }
@@ -422,7 +437,7 @@ impl LenderInterner {
 struct SeenReachingStates {
     entries: Vec<(DescriptorPosition, DescriptorLocation)>,
     hashes: Vec<u64>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl SeenReachingStates {
@@ -431,17 +446,18 @@ impl SeenReachingStates {
         arena::BuildIndexHasher.hash_one((position, location))
     }
 
-    fn place_slot(slots: &mut [Option<usize>], hash: u64, entry_index: usize) {
+    fn place_slot(slots: &mut [u32], hash: u64, entry_index: usize) {
+        let slot_value = encode_slot_index(entry_index);
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
-        while slots[slot_position].is_some() {
+        while slots[slot_position] != EMPTY_SLOT {
             slot_position = (slot_position + 1) & mask;
         }
-        slots[slot_position] = Some(entry_index);
+        slots[slot_position] = slot_value;
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
         for (entry_index, &hash) in self.hashes.iter().enumerate() {
             Self::place_slot(&mut slots, hash, entry_index);
         }
@@ -468,18 +484,18 @@ impl SeenReachingStates {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            match slots[slot_position] {
-                None => break,
-                Some(entry_index) => {
-                    if self.hashes[entry_index] == hash
-                        && self.entries[entry_index].0 == position
-                        && self.entries[entry_index].1 == *location
-                    {
-                        return false;
-                    }
-                    slot_position = (slot_position + 1) & mask;
-                }
+            let raw_index = slots[slot_position];
+            if raw_index == EMPTY_SLOT {
+                break;
             }
+            let entry_index = raw_index as usize;
+            if self.hashes[entry_index] == hash
+                && self.entries[entry_index].0 == position
+                && self.entries[entry_index].1 == *location
+            {
+                return false;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
         let entry_index = self.entries.len();
         self.entries.push((position, location.clone()));
@@ -488,7 +504,7 @@ impl SeenReachingStates {
             let new_capacity = slots.len().saturating_mul(2);
             self.rebuild_slots(new_capacity);
         } else if let Some(slots) = &mut self.slots {
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = encode_slot_index(entry_index);
         }
         true
     }

@@ -16,6 +16,7 @@ use access_vocabulary::AccessOperation;
 use std::hash::{BuildHasher, Hash};
 
 const FLAT_MAP_INLINE_LIMIT: usize = 16;
+const EMPTY_SLOT: u32 = u32::MAX;
 
 /// Hash-prefiltered inline-16-to-open-addressed flat table for permission
 /// answers, callers, and visited subjects. Comparing the 64-bit hash before
@@ -23,7 +24,7 @@ const FLAT_MAP_INLINE_LIMIT: usize = 16;
 /// O(1) lookup and insertion once a table grows past the inline threshold.
 struct FlatMap<K, V> {
     rows: Vec<(u64, K, V)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl<K, V> Default for FlatMap<K, V> {
@@ -36,6 +37,13 @@ impl<K, V> Default for FlatMap<K, V> {
 }
 
 impl<K: Eq + Hash, V> FlatMap<K, V> {
+    fn encode_slot_index(row_index: usize) -> u32 {
+        u32::try_from(row_index)
+            .ok()
+            .filter(|&slot| slot != EMPTY_SLOT)
+            .expect("permission flat map exceeds u32")
+    }
+
     #[inline]
     fn key_hash(key: &K) -> u64 {
         arena::BuildIndexHasher.hash_one(key)
@@ -47,8 +55,11 @@ impl<K: Eq + Hash, V> FlatMap<K, V> {
             let mask = slots.len() - 1;
             let mut slot_index = (key_hash as usize) & mask;
             loop {
-                let row_index = slots[slot_index]?;
-                let (existing_hash, existing_key, existing_value) = &self.rows[row_index];
+                let raw_index = slots[slot_index];
+                if raw_index == EMPTY_SLOT {
+                    return None;
+                }
+                let (existing_hash, existing_key, existing_value) = &self.rows[raw_index as usize];
                 if *existing_hash == key_hash && existing_key == key {
                     return Some(existing_value);
                 }
@@ -63,14 +74,15 @@ impl<K: Eq + Hash, V> FlatMap<K, V> {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let mask = slot_count - 1;
         for (row_index, (entry_hash, _, _)) in self.rows.iter().enumerate() {
+            let slot_value = Self::encode_slot_index(row_index);
             let mut slot_index = (*entry_hash as usize) & mask;
-            while slots[slot_index].is_some() {
+            while slots[slot_index] != EMPTY_SLOT {
                 slot_index = (slot_index + 1) & mask;
             }
-            slots[slot_index] = Some(row_index);
+            slots[slot_index] = slot_value;
         }
         self.slots = Some(slots);
     }
@@ -81,28 +93,25 @@ impl<K: Eq + Hash, V> FlatMap<K, V> {
             let mask = slots.len() - 1;
             let mut slot_index = (key_hash as usize) & mask;
             loop {
-                match slots[slot_index] {
-                    None => {
-                        let row_index = self.rows.len();
-                        self.rows.push((key_hash, key, value));
-                        if self.rows.len() * 10 >= slots.len() * 7 {
-                            let next_slot_count = slots.len() * 2;
-                            self.rebuild_slots(next_slot_count);
-                        } else {
-                            slots[slot_index] = Some(row_index);
-                        }
-                        return;
+                let raw_index = slots[slot_index];
+                if raw_index == EMPTY_SLOT {
+                    let row_index = self.rows.len();
+                    self.rows.push((key_hash, key, value));
+                    if self.rows.len() * 10 >= slots.len() * 7 {
+                        let next_slot_count = slots.len() * 2;
+                        self.rebuild_slots(next_slot_count);
+                    } else {
+                        slots[slot_index] = Self::encode_slot_index(row_index);
                     }
-                    Some(row_index) => {
-                        let (existing_hash, existing_key, existing_value) =
-                            &mut self.rows[row_index];
-                        if *existing_hash == key_hash && *existing_key == key {
-                            *existing_value = value;
-                            return;
-                        }
-                        slot_index = (slot_index + 1) & mask;
-                    }
+                    return;
                 }
+                let (existing_hash, existing_key, existing_value) =
+                    &mut self.rows[raw_index as usize];
+                if *existing_hash == key_hash && *existing_key == key {
+                    *existing_value = value;
+                    return;
+                }
+                slot_index = (slot_index + 1) & mask;
             }
         }
 
@@ -124,7 +133,7 @@ impl<K: Eq + Hash, V> FlatMap<K, V> {
     fn clear(&mut self) {
         self.rows.clear();
         if let Some(slots) = &mut self.slots {
-            slots.fill(None);
+            slots.fill(EMPTY_SLOT);
         }
     }
 }
