@@ -14,6 +14,7 @@ use checks/published_object_and_isa_verifier.omg as published_verifier;
 use checks/provider_and_installation_verifier.omg as admission_verifier;
 use checks/stage_and_policy_verifier.omg as policy_verifier;
 use {published_object_verification}/verify_published_objects.omg as published_objects;
+use {published_object_verification}/published_objects_entrypoints.omg as published_objects_entry;
 use {published_object_verification}/backing_geometry.omg;
 use {published_object_verification}/fact_transport.omg;
 use {psi_to_native_isa_conformance}/system_call.omg;
@@ -29,6 +30,7 @@ use {provider_correspondence}/boundary.omg as prov_boundary;
 use {provider_correspondence}/callbacks.omg as prov_callbacks;
 use {provider_correspondence}/external_providers.omg as prov_external;
 use {provider_correspondence}/bodies.omg as prov_bodies;
+use {provider_correspondence}/provider_correspondence_entrypoints.omg as prov_corr_entry;
 use {native_binding_admission}/bindings.omg as native_bindings;
 use {backend_target_providers}/target_providers.omg;
 use {backend_target_providers}/synchronous_invocations.omg as sync_invocations;
@@ -541,4 +543,45 @@ public machine combine_native_trust_boundary_verdicts(
             }
         }
     }
+}
+
+public machine verify_published_objects_keyed_homes_roster(
+    sorted_home_machines: @[u32],
+    expected_function_count: u64
+) -> u8 {
+    |published_objects_entry|::po_validate_keyed_homes_roster(sorted_home_machines, expected_function_count)
+}
+
+public machine verify_published_objects_exact_commutative(
+    operator_kind: u8
+) -> bool {
+    |published_objects_entry|::po_exact_arithmetic_is_commutative(operator_kind)
+}
+
+public machine verify_published_objects_originals_gate(
+    has_original_encoding: bool,
+    original_identity: u64,
+    machine_identity: u64,
+    encoding_ptr_eq: bool
+) -> u8 {
+    |published_objects_entry|::po_check_object_originals(has_original_encoding, original_identity, machine_identity, encoding_ptr_eq)
+}
+
+public machine verify_provider_correspondence_direct_source(
+    execution_kind: u8
+) -> u8 {
+    |prov_corr_entry|::pc_direct_binding_source_from_execution(execution_kind)
+}
+
+public machine verify_provider_correspondence_nominees(
+    nominees: @[u64],
+    matches: @[bool]
+) -> u8 {
+    |prov_corr_entry|::pc_check_nominees(nominees, matches)
+}
+
+public machine verify_provider_correspondence_numeric_execution(
+    exec_id: u32
+) -> bool {
+    |prov_corr_entry|::pc_execution_is_numeric(exec_id)
 }

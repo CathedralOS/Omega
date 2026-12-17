@@ -1,0 +1,69 @@
+// Package facade wiring all 8 `published_object_verification` modules
+// (`allocation`, `backing_geometry`, `fact_transport`,
+// `fact_transport_entry_and_widening`, `obj_verify`, `replay_archive`,
+// `source_sites`, `verify_published_objects`) behind a single package entrypoint.
+
+use allocation.omg as al;
+use backing_geometry.omg as bg;
+use fact_transport.omg as ft;
+use fact_transport_entry_and_widening.omg as ftew;
+use obj_verify.omg as ov;
+use replay_archive.omg as ra;
+use source_sites.omg as ss;
+use verify_published_objects.omg as vpo;
+
+public machine po_validate_keyed_homes_roster(
+    sorted_home_machines: @[u32],
+    expected_function_count: u64
+) -> u8 {
+    |al|::validate_keyed_homes_roster(sorted_home_machines, expected_function_count)
+}
+
+public machine po_source_operation_position(
+    rows: @[|bg|::SourceOpRow],
+    operation: u64
+) -> |bg|::SourceOpPositionResult {
+    |bg|::source_operation_position(rows, operation)
+}
+
+public machine po_exact_arithmetic_is_commutative(
+    operator_kind: u8
+) -> bool {
+    |ft|::exact_arithmetic_is_commutative(operator_kind)
+}
+
+public machine po_find_fixed_view_shape(
+    params: @[|ftew|::StructuralParamContract],
+    place: u64
+) -> |ftew|::OptFixedShape {
+    |ftew|::find_fixed_view_shape(params, place)
+}
+
+public machine po_verify_elf64_image(
+    image: @[u8],
+    image_len: u64
+) -> |ov|::ObjVerifyResult {
+    |ov|::verify_elf64_image(image, image_len)
+}
+
+public machine po_validate_sorted_private_bodies(
+    entries: @[|ra|::PrivateBodyEntry]
+) -> u8 {
+    |ra|::validate_sorted_private_bodies(entries)
+}
+
+public machine po_cmp_source_site_key(
+    left: |ss|::SourceSiteKey,
+    right: |ss|::SourceSiteKey
+) -> i8 {
+    |ss|::cmp_source_site_key(left, right)
+}
+
+public machine po_check_object_originals(
+    has_original_encoding: bool,
+    original_identity: u64,
+    machine_identity: u64,
+    encoding_ptr_eq: bool
+) -> u8 {
+    |vpo|::check_object_originals(has_original_encoding, original_identity, machine_identity, encoding_ptr_eq)
+}
