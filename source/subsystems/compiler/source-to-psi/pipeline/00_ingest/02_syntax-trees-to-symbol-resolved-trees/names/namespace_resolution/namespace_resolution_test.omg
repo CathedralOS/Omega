@@ -1,6 +1,7 @@
 use declaration_and_trait_scopes.omg;
 use path_and_constructor_lookup.omg;
 use binder_roles_and_lexical_lookup.omg as brl;
+use namespace_resolution_entrypoints.omg as entry;
 
 public trait Stage02NamespaceResolutionTests {
     machine run()
@@ -498,4 +499,22 @@ public machine test_in_place_scope_extension_and_realization_validation()
 
     let bad_ord: |brl|::RealizationCheckResult = |brl|::validate_owned_conformance_realization(true, true, false, 50u32, 50u32, true);
     assert_equal_u32(bad_ord.status as u32, |brl|::REALIZATION_ERR_BAD_ORDINAL as u32);
+}
+
+public machine test_wired_all_namespace_resolution_entrypoints()
+    satisfies Stage02NamespaceResolutionTests::run
+    crashes? Trap
+{
+    let ok: |brl|::RealizationCheckResult = |entry|::namespace_resolution_validate_owned_conformance_realization(true, true, true, 50u32, 50u32, true);
+    assert_equal_u32(ok.status as u32, |brl|::REALIZATION_OK as u32);
+
+    let no_cands: [|declaration_and_trait_scopes|::AttachedMachineCandidate; 0] = [];
+    assert_equal_u32(
+        |entry|::namespace_resolution_select_first_visible_attached_call_target(@no_cands[..], 1u32, 2u64),
+        |declaration_and_trait_scopes|::SCOPE_ABSENT
+    );
+
+    mutable dom: |path_and_constructor_lookup|::DomainMembershipResult;
+    let ms: |path_and_constructor_lookup|::MembershipSelectionResult = |entry|::namespace_resolution_combine_membership_selection(dom, 2u32, 1u32, 10u32, 20u32);
+    assert_equal_u32(ms.outcome, |path_and_constructor_lookup|::MEMBERSHIP_OUTCOME_AMBIGUOUS);
 }

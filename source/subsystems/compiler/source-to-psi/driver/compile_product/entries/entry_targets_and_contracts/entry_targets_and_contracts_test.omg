@@ -4,6 +4,7 @@ use {wire}/record_views.omg as views;
 use entry_contracts.omg as contracts;
 use entry_shapes.omg as shapes;
 use source_targets.omg as targets;
+use entry_targets_and_contracts_entrypoints.omg as entry;
 
 public trait CompilerDriverEntryTargetsAndContractsTests {
     machine run()
@@ -448,4 +449,22 @@ public machine test_bound_entry_shape_projection_and_parameter_bounds()
         @mutable bad_out
     );
     require_true(bad_status == |shapes|::SHAPE_PARAMETER_OUT_OF_RANGE);
+}
+
+public machine test_wired_all_entry_targets_and_contracts_entrypoints()
+    satisfies CompilerDriverEntryTargetsAndContractsTests::run
+    crashes? Trap
+{
+    let no_bindings: [|contracts|::RootSlotBindingInput; 0] = [];
+    let no_targets: [|targets|::SourceTargetProfile; 0] = [];
+    mutable profile: |targets|::SourceTargetProfile;
+    let sel: |contracts|::EntrySlotSelectionResult = |entry|::entry_targets_select_entry_slot(@no_bindings[..], profile, @no_targets[..]);
+    require_true(sel.status == |contracts|::ENTRY_SLOT_NONE);
+
+    mutable bind_in: |shapes|::BoundEntryShapeInput;
+    let no_reqs: [|shapes|::ArrivalRequirementDescriptor; 0] = [];
+    mutable out: |shapes|::ProjectedEntryShape;
+    require_true(|entry|::entry_targets_project_bound_entry_shape(bind_in, @no_targets[..], @no_reqs[..], @mutable out) == |shapes|::SHAPE_SLOT_UNQUALIFIED);
+
+    require_true(|entry|::entry_targets_schema_uses_target_arrival(|targets|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION));
 }

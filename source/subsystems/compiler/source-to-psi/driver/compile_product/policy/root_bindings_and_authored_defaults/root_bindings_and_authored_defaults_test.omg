@@ -1,5 +1,7 @@
 use authored_defaults.omg as defaults;
 use root_bindings.omg as bindings;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use root_bindings_and_authored_defaults_entrypoints.omg as entry;
 
 public trait CompilerDriverRootBindingsAndAuthoredDefaultsTests {
     machine run()
@@ -217,4 +219,22 @@ public machine test_authored_bindings_use_their_own_visibility()
     require_true(|bindings|::collect_root_bindings(@requests[..], @rows[..], @mutable admitted) == |bindings|::ROOT_BIND_SOURCE_UNSELECTED);
     requests[1].mode = 255u8;
     require_true(|bindings|::collect_root_bindings(@requests[..], @rows[..], @mutable admitted) == |bindings|::ROOT_BIND_INVALID_MODE);
+}
+
+public machine test_wired_all_root_bindings_and_authored_defaults_entrypoints()
+    satisfies CompilerDriverRootBindingsAndAuthoredDefaultsTests::run
+    crashes? Trap
+{
+    mutable stmt: |defaults|::AuthoredDefaultStatement;
+    require_true(|entry|::root_bindings_validate_authored_default_statement(stmt) == |defaults|::DEFAULT_NOT_SELECT_PROVIDER_CALL);
+
+    mutable product: |symbols|::ResolvedSyntaxSideTable;
+    mutable rows: [|bindings|::MachineBindingCandidate; 2];
+    |entry|::root_bindings_imported_member_candidates(@product, 0u64, 0u64, 1u32, @mutable rows[..], 0u64);
+    require_true(!rows[0u64].in_scope);
+
+    mutable req: |bindings|::RootBindingRequest;
+    req.mode = 255u8;
+    let res: |bindings|::SingleRootBindingResolution = |entry|::root_bindings_resolve_authored_root_binding(req, @rows[..]);
+    require_true(res.status == |bindings|::ROOT_BIND_INVALID_MODE);
 }

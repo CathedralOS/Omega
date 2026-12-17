@@ -1,0 +1,31 @@
+// Canonical facade entrypoints for the stage02_type_equations package.
+// Wires all 3 sibling modules (application_planning, solver_and_classification, type_structure_matching).
+
+use application_planning.omg as ap;
+use solver_and_classification.omg as sc;
+use type_structure_matching.omg as tsm;
+
+public machine type_equations_classify_application_name_need(
+    mode: u32,
+    app_kind: u32
+) -> |ap|::NameMaterializationPlan {
+    |ap|::classify_application_name_need(mode, app_kind)
+}
+
+public machine type_equations_classify_equality_fact(
+    op: u32,
+    left_side: u32,
+    left_binder_or_type: u32,
+    right_side: u32,
+    right_binder_or_type: u32
+) -> |sc|::ClassifiedFact {
+    |sc|::classify_equality_fact(op, left_side, left_binder_or_type, right_side, right_binder_or_type)
+}
+
+public machine type_equations_distinct_constructors(
+    actual: u32,
+    pattern: u32,
+    types: @[|tsm|::TypeNode]
+) -> bool {
+    |tsm|::distinct_constructors(actual, pattern, types)
+}

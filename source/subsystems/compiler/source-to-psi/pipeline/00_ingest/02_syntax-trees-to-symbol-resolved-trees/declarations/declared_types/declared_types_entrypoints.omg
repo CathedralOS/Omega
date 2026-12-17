@@ -1,0 +1,32 @@
+// Canonical facade entrypoints for the stage02_declared_types package.
+// Wires all 3 sibling modules (bound_stack_and_trait_rewrite, declared_types, static_operands_fast_paths).
+
+use bound_stack_and_trait_rewrite.omg as bound_names;
+use declared_types.omg as dt;
+use static_operands_fast_paths.omg as static_operands;
+
+public machine declared_types_bound_stack_contains(
+    stack: @[u32],
+    active_count: u64,
+    name_id: u32
+) -> bool
+    requires active_count <= stack.length
+{
+    |bound_names|::bound_stack_contains(stack, active_count, name_id)
+}
+
+public machine declared_types_contains_u64(
+    values: @[u64],
+    target: u64
+) -> bool {
+    |dt|::contains_u64(values, target)
+}
+
+public machine declared_types_predicate_alias_needs_expansion(
+    has_aliases: bool,
+    path_len: u64,
+    is_bound: bool,
+    is_alias_source: bool
+) -> bool {
+    |static_operands|::predicate_alias_needs_expansion(has_aliases, path_len, is_bound, is_alias_source)
+}

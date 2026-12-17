@@ -1,6 +1,7 @@
 use type_structure_matching.omg as tsm;
 use solver_and_classification.omg as sc;
 use application_planning.omg as ap;
+use type_equations_entrypoints.omg as entry;
 
 public trait TypeEquationsTests {
     machine run()
@@ -1490,4 +1491,30 @@ public machine test_application_parameter_compaction_and_const_carriers()
     assert_eq_u32(|ap|::check_constructor_const_binder_carriers(@compacted[0u64..3u64], @args_mismatch[..], 1u64), |ap|::CARRIER_MISMATCH);
     // Zero-const fast path skips all slots cleanly.
     assert_eq_u32(|ap|::check_constructor_const_binder_carriers(@compacted[0u64..3u64], @args_mismatch[..], 0u64), |ap|::CARRIER_OK);
+}
+
+public machine test_wired_all_type_equations_entrypoints()
+    satisfies TypeEquationsTests::run
+    crashes? Trap
+{
+    let plan: |ap|::NameMaterializationPlan = |entry|::type_equations_classify_application_name_need(|ap|::APP_MODE_CONSTRUCT, |ap|::APP_KIND_NOMINAL_GENERIC);
+    assert_eq_u32(
+        match plan.clone_base_name {
+            true -> 1u32,
+            false -> 0u32
+        },
+        1u32
+    );
+
+    let fact: |sc|::ClassifiedFact = |entry|::type_equations_classify_equality_fact(999u32, 0u32, 0u32, 0u32, 0u32);
+    assert_eq_u32(fact.kind, 0u32);
+
+    let no_types: [|tsm|::TypeNode; 0] = [];
+    assert_eq_u32(
+        match |entry|::type_equations_distinct_constructors(0u32, 0u32, @no_types[..]) {
+            true -> 1u32,
+            false -> 0u32
+        },
+        0u32
+    );
 }
