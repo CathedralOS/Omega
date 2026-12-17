@@ -2,6 +2,7 @@
 //! additive side-tables into `crate::body::Body` (zero AST cloning).
 
 mod domain_indices;
+mod observations;
 mod packages;
 mod recasts;
 
@@ -5004,6 +5005,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Call(call) => {
+                if let Some(operation) =
+                    self.context
+                        .core_observation(self.machine_id, handle, &call)?
+                {
+                    return self.lower_core_observation(operation, &call, source);
+                }
                 if let Some(feature) =
                     self.context
                         .cpu_feature_query(self.machine_id, handle, &call)?

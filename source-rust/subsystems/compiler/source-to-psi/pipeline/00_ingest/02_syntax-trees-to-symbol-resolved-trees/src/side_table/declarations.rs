@@ -550,6 +550,7 @@ pub(crate) fn index_all_declarations(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
     symbols: &mut SideTableSymbolIndex,
+    sources: Option<&SourceMap>,
 ) {
     let mut deferred_nested_data: Vec<(SymbolId, ItemHandle)> = Vec::new();
     let mut deferred_attached_machines: Vec<(SymbolId, ItemHandle)> = Vec::new();
@@ -577,6 +578,18 @@ pub(crate) fn index_all_declarations(
             _ => {}
         }
         index_item(ast, sink, symbols, module_scope, item_handle, false);
+        if let Item::Machine(machine) = item
+            && machine.bodyless
+            && machine.is_public
+            && !machine.boundary
+            && let Some(files) = sources
+            && files.source_is_selected(source_id)
+            && let Some(file) = files.bundled_core_file(source_id)
+            && let Some(operation) = core_observation(file, machine.name.as_str(ast))
+            && let Some(symbol) = sink.item_symbol(item_handle)
+        {
+            sink.side_table.core_observations.push((symbol, operation));
+        }
     }
 
     // Index nested data declarations (e.g. `Command::Operation`, `Command::Operation::Account`)
@@ -668,6 +681,34 @@ pub(crate) fn index_all_declarations(
             definition.type_parameters,
         );
     }
+}
+
+fn core_observation(
+    file: BundledFile,
+    name: &str,
+) -> Option<symbol_resolved_trees::side_table::CoreObservation> {
+    use language_core::sealed_intrinsics::{
+        CompilerPrimitive, ScalarBitPrimitive, SealedIntrinsic, SealedIntrinsicCatalog,
+    };
+    use symbol_resolved_trees::side_table::CoreObservation;
+
+    let SealedIntrinsic::CompilerPrimitive(primitive) =
+        SealedIntrinsicCatalog::classify_bundled(file, name)?
+    else {
+        return None;
+    };
+    Some(match primitive {
+        CompilerPrimitive::ByteObservation(predicate) => CoreObservation::Bytes(predicate),
+        CompilerPrimitive::ScalarBit(operation) => match operation {
+            ScalarBitPrimitive::TrailingZerosU32 => CoreObservation::TrailingZeros(32),
+            ScalarBitPrimitive::TrailingZerosU64 => CoreObservation::TrailingZeros(64),
+            ScalarBitPrimitive::LeadingZerosU32 => CoreObservation::LeadingZeros(32),
+            ScalarBitPrimitive::LeadingZerosU64 => CoreObservation::LeadingZeros(64),
+            ScalarBitPrimitive::SwapBytesU32 => CoreObservation::SwapBytes(32),
+            ScalarBitPrimitive::SwapBytesU64 => CoreObservation::SwapBytes(64),
+        },
+        _ => return None,
+    })
 }
 
 fn index_item(

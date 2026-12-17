@@ -1,0 +1,46 @@
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/numeric/integer.omg;
+
+public data Fixture {
+    value: u64;
+}
+
+public trait Checks {
+    machine run(
+        fixture: @mutable Fixture
+    )
+        crashes? Trap;
+}
+
+public data Check = machine(fixture: @mutable Fixture) crashes? Trap;
+
+public machine with_fixture<const Test: Check>()
+    crashes? Trap
+{
+    mutable fixture: Fixture = Fixture { value: 8u64 };
+    Test(@mutable fixture);
+    match fixture.value == 3u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine check_observations(
+    fixture: @mutable Fixture
+)
+    satisfies Checks::run
+    crashes? Trap
+{
+    let invalid: [u8; 2] = [0u8, 255u8];
+    match |bytes|::non_empty("ok") && |bytes|::ascii_only("ok") && !|bytes|::no_nul(@invalid[..]) && !|bytes|::valid_utf8(@invalid[..]) && |integer|::leading_zeros_u32(0u32) == 32u32
+            && |integer|::swap_bytes_u32(1u32) == 16777216u32 {
+        true -> {
+            fixture.value = |integer|::trailing_zeros_u64(fixture.value);
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}

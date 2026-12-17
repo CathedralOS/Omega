@@ -488,65 +488,6 @@ fn pure_boolean_literal_body(
     }
 }
 
-fn maybe_synthesize_byte_observation_primitive_contract(
-    context: &SideTableContext<'_>,
-    machine_id: MachineId,
-    spec_type_args: &[u32],
-    machine_decl: &Machine,
-    state: Option<&State>,
-    signature: &mut Signature,
-) -> Checked<()> {
-    let Some(state_node) = state else {
-        return Ok(());
-    };
-    if !machine_decl.is_public
-        || machine_decl.boundary
-        || !machine_decl.type_parameters.is_empty()
-        || !state_node.statements.is_empty()
-    {
-        return Ok(());
-    }
-    let predicate = match machine_decl.name.as_str(context.syntax) {
-        "valid_utf8" => ByteSequencePredicate::ValidUtf8,
-        "no_nul" => ByteSequencePredicate::NoNul,
-        "ascii_only" => ByteSequencePredicate::AsciiOnly,
-        "non_empty" => ByteSequencePredicate::NonEmpty,
-        _ => return Ok(()),
-    };
-    if !matches!(
-        signature.result,
-        Some(ValueType::Scalar(ScalarType::Boolean, _))
-    ) {
-        return Ok(());
-    }
-    let [ValueType::Record(record_id, _, _)] = signature.parameters.as_slice() else {
-        return Ok(());
-    };
-    if !matches!(
-        context.records.get(*record_id).map(|row| &row.shape),
-        Some(StorageShape::ByteSequence(_))
-    ) {
-        return Ok(());
-    }
-    signature.termination = crate::body::Termination::Promised;
-    let ensures_scope =
-        ClauseScope::from_signature(context, machine_id, spec_type_args, state, signature, true);
-    let Some((result_id, result_scalar)) = ensures_scope.result_value else {
-        return Ok(());
-    };
-    let Some(Some(root_place)) = ensures_scope.formal_places.first().copied() else {
-        return Ok(());
-    };
-    let eq = crate::canonical::equal(
-        ScalarTerm::value(result_id, result_scalar),
-        ScalarTerm::byte_sequence_predicate(predicate, root_place, Vec::new()),
-        machine_id,
-    )?;
-    signature.ensures =
-        crate::canonical::clauses(vec![eq], crate::canonical::Repeated::Merge, machine_id)?;
-    Ok(())
-}
-
 /// Lowers `requires`, `ensures`, and `crashes` clauses on `machine_decl` and `state` into `signature`.
 fn indexed_signature(context: &SideTableContext<'_>, signature: &Signature) -> bool {
     signature.parameters.iter().chain(signature.result.iter()).any(|value|matches!(value,ValueType::Record(record,..) if context.records.get(*record).is_some_and(|row|row.erased.iter().any(|field|field.value_index))))
@@ -720,14 +661,6 @@ pub(crate) fn lower_machine_contracts(
         && !has_satisfies
         && !indexed_signature(context, signature)
     {
-        maybe_synthesize_byte_observation_primitive_contract(
-            context,
-            machine_id,
-            spec_type_args,
-            machine_decl,
-            state,
-            signature,
-        )?;
         maybe_synthesize_pure_boolean_literal_ensures(
             context,
             machine_id,
@@ -3376,7 +3309,10 @@ fn lower_proposition(
             if let Some(prop) = try_lower_identity_call(context, scope, &call)? {
                 return Ok(prop);
             }
-            if let Some(prop) = try_lower_byte_predicate_call(context, scope, &call)? {
+            if let Some(symbol_resolved_trees::side_table::CoreObservation::Bytes(predicate)) =
+                context.core_observation(scope.machine_id, expr_handle, &call)?
+                && let Some(prop) = try_lower_byte_predicate_call(context, scope, &call, predicate)?
+            {
                 return Ok(prop);
             }
             if let Some(prop) = try_lower_callback_contract_call(context, scope, &call)? {
@@ -7507,14 +7443,8 @@ fn try_lower_byte_predicate_call(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
     call: &syntax_trees::expression::TableCallExpression,
+    predicate: ByteSequencePredicate,
 ) -> Checked<Option<Proposition>> {
-    let predicate = match call_leaf_name(context, call) {
-        "valid_utf8" => ByteSequencePredicate::ValidUtf8,
-        "no_nul" => ByteSequencePredicate::NoNul,
-        "ascii_only" => ByteSequencePredicate::AsciiOnly,
-        "non_empty" => ByteSequencePredicate::NonEmpty,
-        _ => return Ok(None),
-    };
     let args = context
         .syntax
         .expressions
@@ -10556,140 +10486,5 @@ mod contract_tests {
             "unexpected rejection detail: {}",
             err.detail
         );
-    }
-
-    #[test]
-    fn byte_observation_primitive_synthesizes_predicate_ensures_and_termination() {
-        use crate::body::{StorageShape, Termination, ValueType};
-        use semantic_vocabulary::ScalarType;
-        use syntax_trees::types::TypeReferenceNode;
-        use terminal_psi::StructuralMultiplicity;
-
-        let run_case = |has_body: bool, is_byte_sequence: bool| {
-            let mut syntax = SyntaxTrees::new(SourceId(1));
-            let bool_ty = syntax
-                .type_references
-                .insert(TypeReferenceNode::Named(ident("bool", 1)));
-            let u8_ty = syntax
-                .type_references
-                .insert(TypeReferenceNode::Named(ident("u8", 2)));
-            let param = syntax
-                .items
-                .insert_state_parameter_node(StateParameterNode {
-                    name: ident("bytes", 3),
-                    type_reference: u8_ty,
-                    ..Default::default()
-                });
-            let params = push_params(&mut syntax, &[param]);
-            let stmts = if has_body {
-                let lit = syntax.expressions.insert(ExpressionNode::Boolean(false));
-                let stmt = syntax.statements.insert(StatementNode::Expression(lit));
-                push_statements(&mut syntax, &[stmt])
-            } else {
-                HandleSpan::empty()
-            };
-            let state = syntax.items.insert_state(&State {
-                name: ident("no_nul", 4),
-                parameters: params,
-                return_type: bool_ty,
-                statements: stmts,
-                ..Default::default()
-            });
-            let states = push_states(&mut syntax, &[state]);
-            let machine = Machine {
-                name: ident("no_nul", 4),
-                is_public: true,
-                states,
-                ..Default::default()
-            };
-            syntax.push_root_item(Item::Machine(machine.clone()));
-
-            let (dense_index, resolved, typed, prepared) = build_tables(&syntax);
-            let mut context =
-                super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
-            let record_shape = if is_byte_sequence {
-                StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
-                    access: Some(terminal_psi::StructuralAccess::SharedBorrow),
-                })
-            } else {
-                StorageShape::Opaque
-            };
-            let record_id = context.records.push(crate::body::RecordType {
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                cleanup: None,
-                identity: "bytes".to_owned(),
-                shape: record_shape,
-                requires: Vec::new(),
-                authored_layout: None,
-                has_erased_lifetimes: false,
-                erased: Vec::new(),
-            });
-            let mut signature = crate::body::Signature {
-                operational: crate::body::OperationalCeilings::default(),
-                parameters: vec![ValueType::Record(
-                    record_id,
-                    crate::body::Qualification::NONE,
-                    crate::body::Regions::NONE,
-                )],
-                erased: Vec::new(),
-                borrowed: Vec::new(),
-                result: Some(ValueType::plain(ScalarType::Boolean)),
-                membership_requires: Vec::new(),
-                membership_ensures: Vec::new(),
-                termination_premises: Vec::new(),
-                content_ensures: Vec::new(),
-                requires: Vec::new(),
-                ensures: Vec::new(),
-                crashes: crate::body::CrashCeiling::DeclaredNone,
-                reaches: crate::body::Ceiling::Inferred,
-                invokes: crate::body::Ceiling::Inferred,
-                termination: Termination::Silent,
-                ranking: None,
-            };
-            let state_ref = syntax.items.state(state);
-            super::maybe_synthesize_byte_observation_primitive_contract(
-                &context,
-                MachineId::new(1).unwrap(),
-                &[],
-                &machine,
-                Some(state_ref),
-                &mut signature,
-            )
-            .expect("byte observation primitive synthesis should succeed");
-            signature
-        };
-
-        // Positive: body-less `public machine no_nul(bytes: @[u8]) -> bool` gets Promised termination + predicate ensures.
-        let pos = run_case(false, true);
-        assert_eq!(pos.termination, Termination::Promised);
-        assert!(
-            pos.ensures.iter().any(|clause| matches!(
-                clause,
-                Proposition::Equal(
-                    _,
-                    ScalarTerm::ByteSequencePredicate {
-                        predicate: ByteSequencePredicate::NoNul,
-                        ..
-                    }
-                ) | Proposition::Equal(
-                    ScalarTerm::ByteSequencePredicate {
-                        predicate: ByteSequencePredicate::NoNul,
-                        ..
-                    },
-                    _
-                )
-            )),
-            "body-less byte_observation primitive must synthesize `result == no_nul(bytes)` ensures"
-        );
-
-        // Negative twin 1: body-bearing machine named `no_nul` must NOT synthesize primitive ensures/termination.
-        let neg_body = run_case(true, true);
-        assert_eq!(neg_body.termination, Termination::Silent);
-        assert!(neg_body.ensures.is_empty());
-
-        // Negative twin 2: non-ByteSequence parameter must NOT synthesize primitive ensures/termination.
-        let neg_shape = run_case(false, false);
-        assert_eq!(neg_shape.termination, Termination::Silent);
-        assert!(neg_shape.ensures.is_empty());
     }
 }

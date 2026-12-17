@@ -162,7 +162,7 @@ fn resolve(
             sources.as_deref(),
             &top_level_bindings,
         );
-        declarations::index_all_declarations(ast, &mut sink, &mut symbol_index);
+        declarations::index_all_declarations(ast, &mut sink, &mut symbol_index, sources.as_deref());
         if index_only {
             return program;
         }

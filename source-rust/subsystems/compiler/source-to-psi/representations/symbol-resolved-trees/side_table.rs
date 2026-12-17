@@ -313,6 +313,16 @@ struct StaticDescriptor {
     implemented_trait: Option<SymbolId>,
 }
 
+/// Unary operations supplied by authenticated core declarations. The bit
+/// width belongs to the declaration, even for an unsuffixed literal operand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+pub enum CoreObservation {
+    Bytes(semantic_vocabulary::ByteSequencePredicate),
+    TrailingZeros(u16),
+    LeadingZeros(u16),
+    SwapBytes(u16),
+}
+
 /// Additive Stage 02 symbol side-table over a frozen [`SyntaxTrees`].
 ///
 /// Dense per-node symbol bindings (`expr_syms`, `type_syms`, `item_syms`, `local_syms`)
@@ -342,6 +352,8 @@ pub struct ResolvedSideTable {
     pub external_binding_sources: Vec<SourceId>,
     /// Boundary members in the installed Build prelude, in declaration order.
     pub build_prelude_members: Vec<(StateSignatureHandle, SymbolId)>,
+    /// At most one row per selected core observation, in declaration order.
+    pub core_observations: Vec<(SymbolId, CoreObservation)>,
     pub resolve_refusals: Vec<ResolveRefusal>,
     #[record(skip)]
     call_route_index: SparseKeyIndex,
@@ -376,6 +388,7 @@ impl PartialEq for ResolvedSideTable {
             && self.prelude_sources == other.prelude_sources
             && self.external_binding_sources == other.external_binding_sources
             && self.build_prelude_members == other.build_prelude_members
+            && self.core_observations == other.core_observations
             && self.resolve_refusals == other.resolve_refusals
     }
 }
@@ -403,6 +416,7 @@ impl ResolvedSideTable {
             prelude_sources: Vec::new(),
             external_binding_sources: Vec::new(),
             build_prelude_members: Vec::new(),
+            core_observations: Vec::new(),
             resolve_refusals: Vec::new(),
             call_route_index: SparseKeyIndex::default(),
             constraint_domain_index: SparseKeyIndex::default(),
@@ -411,6 +425,12 @@ impl ResolvedSideTable {
             file_alias_index: SparseKeyIndex::default(),
             machine_overload_index: SparseKeyIndex::default(),
         }
+    }
+
+    pub fn core_observation(&self, symbol: SymbolId) -> Option<CoreObservation> {
+        self.core_observations
+            .iter()
+            .find_map(|&(declaration, operation)| (declaration == symbol).then_some(operation))
     }
 
     /// Pre-sizes all dense sentinel tables directly from a frozen [`DenseSyntaxIndex`].
