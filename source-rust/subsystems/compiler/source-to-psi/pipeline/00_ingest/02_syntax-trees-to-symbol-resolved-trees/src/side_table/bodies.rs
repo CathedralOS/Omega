@@ -12,7 +12,9 @@ use super::symbols::{
 use crate::source_symbols::is_builtin_type_spelling;
 use language_core::build_operations::BuildOperation;
 use source_text::{SourceId, SourceSpan};
-use symbol_resolved_trees::side_table::{CallRoute, CallRouteKind, ResolveRefusalKind, SymbolId};
+use symbol_resolved_trees::side_table::{
+    CallRoute, CallRouteKind, ResolveRefusalKind, StaticDescriptor, SymbolId,
+};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
     ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern, StaticMachineArgument,
@@ -857,6 +859,20 @@ fn resolve_machine_body(
         source_id,
         &machine.conformance_bounds,
     );
+    // The callback contract and the supplied machine can name different declarations
+    // with the same spelling. Resolve each supplied index in the machine's scope.
+    for clause in ast.items.satisfies_clauses(machine.satisfies) {
+        for &argument in ast.type_references.type_reference_handles(clause.arguments) {
+            resolve_generic_argument_type_reference(
+                ast,
+                sink,
+                symbols,
+                machine_scope,
+                source_id,
+                argument,
+            );
+        }
+    }
 
     for &reach in ast
         .type_references
@@ -2054,16 +2070,20 @@ fn resolve_static_machine_argument(
                 if let [name] = argument.path.as_ref()
                     && name.as_str(ast).starts_with('|')
                     && let Some(declaration) = symbols.record(symbol)
-                    && matches!(
-                        declaration.kind,
-                        SideTableSymbolKind::Data | SideTableSymbolKind::Conformance
-                    )
                 {
-                    if sink.side_table.bind_static_descriptor(
-                        name.source_span(),
-                        symbol,
-                        declaration.alias_target_symbol,
-                    ) {
+                    let descriptor = match declaration.kind {
+                        SideTableSymbolKind::Data => StaticDescriptor::Data(symbol),
+                        SideTableSymbolKind::Machine => StaticDescriptor::Machine(symbol),
+                        SideTableSymbolKind::Conformance => StaticDescriptor::Conformance {
+                            symbol,
+                            implemented_trait: declaration.alias_target_symbol,
+                        },
+                        _ => return Some(symbol),
+                    };
+                    if sink
+                        .side_table
+                        .bind_static_descriptor(name.source_span(), descriptor)
+                    {
                         return Some(symbol);
                     }
                     SideTableSymbolIndex::record_refusal(

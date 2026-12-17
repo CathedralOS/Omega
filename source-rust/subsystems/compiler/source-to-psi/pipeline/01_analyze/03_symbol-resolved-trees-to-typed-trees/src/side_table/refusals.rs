@@ -1,0 +1,192 @@
+//! Describe type errors while the declaring names and destination are still available.
+use super::{
+    FixedArrayExtent, REFERENCE_ACCESS_SHARED, SideTableTyper, TypeId, TypeKind, TypeRefusalKind,
+};
+
+#[derive(Clone, Copy)]
+pub(super) enum Destination {
+    Value,
+    Field,
+    Assignment,
+    Result,
+    Argument,
+    Pattern,
+    Arm,
+}
+
+impl Destination {
+    fn description(self) -> &'static str {
+        match self {
+            Self::Value => "the destination",
+            Self::Field => "the field it initializes",
+            Self::Assignment => "the place it is assigned to",
+            Self::Result => "the machine's result",
+            Self::Argument => "the parameter",
+            Self::Pattern => "the subject",
+            Self::Arm => "the match's common result type",
+        }
+    }
+}
+
+impl SideTableTyper<'_> {
+    fn type_description(&self, carrier: TypeId, depth: u8) -> Option<String> {
+        if depth > 8 {
+            return None;
+        }
+        let pool = &self.typed.type_pool;
+        let row = pool.row(carrier)?;
+        let inner = || self.type_description(TypeId::new(row.data_first)?, depth + 1);
+        Some(match row.kind {
+            TypeKind::Int if row.data_second == 0 => if row.data_first == 0 {
+                "address"
+            } else {
+                "isize"
+            }
+            .into(),
+            TypeKind::Int => format!(
+                "{}{}",
+                if row.data_first == 0 { "u" } else { "i" },
+                row.data_second
+            ),
+            TypeKind::Float => format!("f{}", row.data_first),
+            TypeKind::Bool => "bool".into(),
+            TypeKind::Unit => "()".into(),
+            TypeKind::Str => "str".into(),
+            TypeKind::UntypedInt => "anonymous integer".into(),
+            TypeKind::UntypedFloat => "anonymous float".into(),
+            TypeKind::Reference => format!(
+                "@{}{}",
+                if row.data_second == REFERENCE_ACCESS_SHARED {
+                    ""
+                } else {
+                    "mutable "
+                },
+                inner()?
+            ),
+            TypeKind::Slice => format!("[{}]", inner()?),
+            TypeKind::Array => match pool.array_extent(carrier) {
+                FixedArrayExtent::Literal(length) => format!("[{}; {length}]", inner()?),
+                _ => return None,
+            },
+            TypeKind::Data | TypeKind::GenericInstance => {
+                let (_, name) = self
+                    .data_names
+                    .iter()
+                    .find(|(symbol, _)| *symbol == row.data_first)?;
+                if row.kind == TypeKind::Data {
+                    name.clone()
+                } else {
+                    let arguments = pool
+                        .arguments_slice(row.data_second, row.data_third)
+                        .iter()
+                        .map(|&argument| self.type_description(TypeId::new(argument)?, depth + 1))
+                        .collect::<Option<Vec<_>>>()?;
+                    format!("{name}<{}>", arguments.join(", "))
+                }
+            }
+            TypeKind::ConstInteger => pool.const_u64_value(carrier)?.to_string(),
+            TypeKind::GenericParam => self
+                .generic_params
+                .iter()
+                .find(|parameter| {
+                    parameter
+                        .param_symbol
+                        .is_some_and(|symbol| symbol.raw() == row.data_first)
+                })?
+                .param_name
+                .clone(),
+            _ => return None,
+        })
+    }
+
+    pub(super) fn refusal_message(
+        &self,
+        kind: TypeRefusalKind,
+        expected: Option<TypeId>,
+        found: Option<TypeId>,
+        destination: Destination,
+    ) -> String {
+        if kind == TypeRefusalKind::NotCallable
+            && let Some(name) = found.and_then(|carrier| self.type_description(carrier, 0))
+        {
+            return format!("a value of type `{name}` is not callable (NotCallable)");
+        }
+        if kind == TypeRefusalKind::TypeMismatch
+            && let (Some(expected), Some(found)) = (expected, found)
+        {
+            let pool = &self.typed.type_pool;
+            let expected_carrier = pool.peel_references(expected);
+            let found_carrier = pool.peel_references(found);
+            let place = destination.description();
+            if let (Some(parameter), Some(argument)) = (pool.row(expected), pool.row(found))
+                && parameter.kind == TypeKind::Reference
+                && argument.kind == TypeKind::Reference
+            {
+                if TypeId::new(argument.data_first) == Some(expected) {
+                    return "this borrow adds a reference layer beyond the destination type (TypeMismatch)".into();
+                }
+                if pool.kind(expected_carrier) == Some(TypeKind::Slice)
+                    && pool.kind(found_carrier) == Some(TypeKind::Array)
+                {
+                    let range = if parameter.data_second == REFERENCE_ACCESS_SHARED {
+                        "@array[..]"
+                    } else {
+                        "@mutable array[..]"
+                    };
+                    return format!(
+                        "a fixed array reference needs an explicit range such as `{range}` to form a slice (TypeMismatch)"
+                    );
+                }
+                if parameter.data_first == argument.data_first
+                    && parameter.data_second != REFERENCE_ACCESS_SHARED
+                    && argument.data_second == REFERENCE_ACCESS_SHARED
+                {
+                    return if matches!(destination, Destination::Argument) {
+                        "the caller lends only immutable access to this argument and its parameter writes through it (TypeMismatch)".into()
+                    } else {
+                        "this expression lends only immutable access where a mutable reference is required (TypeMismatch)".into()
+                    };
+                }
+            }
+            if let (FixedArrayExtent::Literal(required), FixedArrayExtent::Literal(actual)) = (
+                pool.array_extent(expected_carrier),
+                pool.array_extent(found_carrier),
+            ) && required != actual
+            {
+                return format!(
+                    "{place} expects an array with {required} elements but the supplied array has {actual} (TypeMismatch)"
+                );
+            }
+            if let (Some(required), Some(actual)) = (
+                self.type_description(expected, 0),
+                self.type_description(found, 0),
+            ) {
+                let scalar = |carrier| {
+                    matches!(
+                        pool.kind(carrier),
+                        Some(TypeKind::Int | TypeKind::Float | TypeKind::Bool)
+                    )
+                };
+                if scalar(expected) && scalar(found) {
+                    if matches!(destination, Destination::Pattern) {
+                        return format!(
+                            "built-in equality cannot compare {required} with {actual} (TypeMismatch)"
+                        );
+                    }
+                    return format!(
+                        "this value has scalar carrier `{actual}` but {place} requires `{required}` (TypeMismatch)"
+                    );
+                }
+                if pool.kind(expected) == Some(TypeKind::Data)
+                    && pool.kind(found) == Some(TypeKind::Data)
+                {
+                    return format!(
+                        "{place} expects the `{required}` data type but got `{actual}` (TypeMismatch)"
+                    );
+                }
+                return format!("{place} expects `{required}` but got `{actual}` (TypeMismatch)");
+            }
+        }
+        format!("side-table typing refused ({kind:?})")
+    }
+}

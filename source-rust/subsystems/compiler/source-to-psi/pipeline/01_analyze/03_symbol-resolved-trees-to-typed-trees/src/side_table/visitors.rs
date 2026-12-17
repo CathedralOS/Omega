@@ -48,14 +48,21 @@ impl SideTableTyper<'_> {
             let Some(callback) = argument.path.last() else {
                 return;
             };
+            let imported = self
+                .resolved
+                .static_machine_argument(callback.source_span());
             let mut candidates = syntax.roots.items.iter().filter_map(|&item| {
                 let Item::Machine(machine) = syntax.items.item(item) else {
                     return None;
                 };
-                if machine.name.as_str(syntax) != callback.as_str(syntax) {
+                let symbol = self.resolved.item_symbol(self.dense_index, item)?;
+                if let Some(selected) = imported {
+                    if selected != symbol {
+                        return None;
+                    }
+                } else if machine.name.as_str(syntax) != callback.as_str(syntax) {
                     return None;
                 }
-                let symbol = self.resolved.item_symbol(self.dense_index, item)?;
                 Some((machine, symbol.raw()))
             });
             let mut local = candidates.clone().filter(|(machine, _)| {
@@ -238,14 +245,15 @@ impl TypedSyntaxProgram {
     pub fn typing_diagnostics(&self) -> Vec<diagnostics::Diagnostic> {
         self.refusals()
             .iter()
-            .map(|refusal| {
-                let detail = self.typing_refusal_message(refusal);
+            .enumerate()
+            .map(|(index, refusal)| {
+                let detail = self.typing_refusal_message(index, refusal);
                 diagnostics::Diagnostic::error(detail).with_source_span(refusal.span)
             })
             .collect()
     }
 
-    fn typing_refusal_message(&self, refusal: &TypeRefusal) -> String {
+    fn typing_refusal_message(&self, index: usize, refusal: &TypeRefusal) -> String {
         let name = || {
             let visitor = self
                 .ast
@@ -293,7 +301,7 @@ impl TypedSyntaxProgram {
                     name()
                 )
             }
-            _ => format!("side-table typing refused ({:?})", refusal.kind),
+            _ => self.refusal_messages[index].clone(),
         }
     }
 }
