@@ -1,3 +1,4 @@
+use codecs/layout/record_write_frames.omg as frames;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use codecs/layout/place_set.omg as sets;
 use codecs/layout/record_inputs.omg as inputs;
@@ -409,6 +410,7 @@ public data ScalarBodyResult [copy] {
     has_runtime_arrival: bool;
     // None is the conservative ceiling. Only Some([]) proves an empty frame.
     has_empty_write_frame: bool;
+    frame: |frames|::Frame;
     cyclic: bool;
     termination_guaranteed: bool;
     declared_must_crash: bool;
@@ -1363,7 +1365,7 @@ machine record_arguments(
         !count.ok -> false,
         count.value == 0 -> op.kind == UNIT_CALL || returns_record(op.kind),
         count.value > 64 -> false,
-        !read_record_arguments(bytes, pos, records, @mutable op.record_arguments, locals, count.value as u64, |sets|::PlaceSet { .. }) -> false,
+        !read_record_arguments(bytes, pos, records, @mutable op.record_arguments, locals, count.value as u64, |inputs|::Uses { .. }) -> false,
         _ -> {
             locals.ordered = locals.ordered || !entry;
             op.kind = match op.kind == UNIT_CALL {
@@ -1382,7 +1384,7 @@ machine read_record_arguments(
     span: @mutable |inputs|::Span,
     locals: @mutable |local_records|::Locals,
     remaining: u64,
-    borrowed: |sets|::PlaceSet
+    prior: |inputs|::Uses
 ) -> bool
     terminates by remaining
 {
@@ -1393,12 +1395,18 @@ machine read_record_arguments(
             mutable source: |operands|::StructuralArgument;
             let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
             pos.offset = reader.offset;
-            let shared: bool = source.access == |tags|::ACCESS_SHARED_BORROW;
+            mutable uses: |inputs|::Uses = prior;
             transition {
                 status != |err|::CODEC_OK || source.path.len != 0 || source.place == 0 || source.place > locals.slots.length -> false,
-                !shared && |sets|::contains (borrowed, source.place) -> false,
+                !|inputs|::record_use(@mutable uses, source.place, source.access) -> false,
                 !|local_records|::pass_record(locals, source.place, source.access) -> false,
                 _ -> {
+                    match !locals.closed && source.access == |tags|::ACCESS_MUTABLE_BORROW {
+                        true -> {
+                            locals.addressed = |sets|::set(locals.addressed, source.place, true);
+                        },
+                        false -> {}
+                    };
                     let home: |local_records|::Place = locals.slots[source.place - 1];
                     let value: |inputs|::Input = |inputs|::Input {
                         place: source.place,
@@ -1407,12 +1415,8 @@ machine read_record_arguments(
                         access: source.access,
                         ..
                     };
-                    let next: |sets|::PlaceSet = match shared {
-                        true -> |sets|::set(borrowed, source.place, true),
-                        false -> borrowed
-                    };
                     transition |inputs|::append(records, span, value) {
-                        true -> read_record_arguments(bytes, pos, records, span, locals, remaining - 1, next),
+                        true -> read_record_arguments(bytes, pos, records, span, locals, remaining - 1, uses),
                         false -> false
                     }
                 }
@@ -1647,7 +1651,7 @@ machine read_operands(
             op.constant = index;
             transition {
                 !place.ok || status != |err|::CODEC_OK || !field.ok || index >= locals.scalars.length -> false,
-                op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && (!entry || (path.len != 0 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX) || |local_records|::is_shared(locals, place_id)) ->
+                op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && ((!entry && !|sets|::contains (locals.addressed, place_id)) || (path.len != 0 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX) || |local_records|::is_shared(locals, place_id)) ->
                     false,
                 !entry && (path.len == 0 || path.segments[0].tag != |paths|::SEG_FIXED_INDEX) && !|local_records|::readable_record(locals, place_id) -> false,
                 op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE -> {
@@ -1658,7 +1662,7 @@ machine read_operands(
                 _ -> {
                     let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
                     op.right = value.value;
-                    value.ok && value.value != 0
+                    value.ok && value.value != 0 && |local_records|::mark_write(locals, place_id, index)
                 }
             }
         },
@@ -1963,7 +1967,7 @@ machine edge_arguments(
     span: @mutable |inputs|::Span
 ) -> bool {
     let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
-    n.ok && n.value <= 64 && read_record_arguments(bytes, pos, records, span, locals, n.value as u64, |sets|::PlaceSet { .. }) && span.loans == 0
+    n.ok && n.value <= 64 && read_record_arguments(bytes, pos, records, span, locals, n.value as u64, |inputs|::Uses { .. }) && span.loans == 0
 }
 
 machine read_arguments(
@@ -2489,11 +2493,12 @@ machine read_crash_routes_mask(
 machine published_writes(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
+    locals: @|local_records|::Locals,
     body: @mutable ScalarBodyResult
 ) -> bool {
-    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
-    body.has_empty_write_frame = tag.ok && tag.value == 1 && count_is(bytes, pos, 0);
-    tag.ok && (tag.value == 0 || body.has_empty_write_frame)
+    let ok: bool = |frames|::read(bytes, pos, locals, @mutable body.frame);
+    body.has_empty_write_frame = ok && body.frame.precise && body.frame.fields == 0;
+    ok
 }
 
 machine termination_promise(
@@ -2699,6 +2704,7 @@ machine contract_tail(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     params: @[ScalarValue],
+    locals: @|local_records|::Locals,
     body: @mutable ScalarBodyResult
 ) -> bool {
     // No result lifetimes, entry claims, service reach or synchronous entries.
@@ -2718,7 +2724,7 @@ machine contract_tail(
                 // Two published flags, absent closed reach application.
                 !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) -> false,
                 // Empty service ceiling and synchronous entries, then optional writes.
-                !empty_lists(bytes, pos, 2) || !published_writes(bytes, pos, body) -> false,
+                !empty_lists(bytes, pos, 2) || !published_writes(bytes, pos, locals, body) -> false,
                 !termination_promise(bytes, pos, body) -> false,
                 // Content claims (empty), then published crash_routes, then the erased and membership lists, requirements and guarantees.
                 !empty_lists(bytes, pos, 1) -> false,
@@ -2775,7 +2781,7 @@ machine read_record_formals(
             transition {
                 !place.ok || place.value == 0 || !position.ok || position.value != (span.count as u32) || !storage.ok || storage.value == 0 -> false,
                 !multiplicity.ok || (multiplicity.value != |tags|::MULTIPLICITY_UNRESTRICTED && multiplicity.value != |tags|::MULTIPLICITY_AFFINE) -> false,
-                !access.ok || (access.value != |tags|::ACCESS_OWNED && access.value != |tags|::ACCESS_SHARED_BORROW) -> false,
+                !access.ok || (access.value != |tags|::ACCESS_OWNED && !|inputs|::borrowed(access.value)) -> false,
                 !empty_lists(bytes, pos, 3) -> false,
                 _ -> {
                     let value: |inputs|::Input = |inputs|::Input {
@@ -2822,7 +2828,7 @@ machine record_declarations(
 }
 
 // The structural parameter names the storage. A callable can name that
-// storage directly or, for a shared input, its declared reference.
+// storage directly or, for a borrowed input, its declared reference.
 // Scalar values and owned records introduce no lifetimes.
 public machine record_signature_matches(
     bytes: @[u8],
@@ -2834,12 +2840,21 @@ public machine record_signature_matches(
     let index: u64 = declared as u64;
     transition {
         storage == 0 || storage >= identities.length || index == 0 || index >= identities.length -> false,
-        index == storage -> parameter.access == |tags|::ACCESS_OWNED || parameter.access == |tags|::ACCESS_SHARED_BORROW,
-        parameter.access != |tags|::ACCESS_SHARED_BORROW -> false,
+        index == storage -> parameter.access == |tags|::ACCESS_OWNED || |inputs|::borrowed(parameter.access),
+        !|inputs|::borrowed(parameter.access) -> false,
         _ -> {
             let record: |names|::IdentitySlot = identities[storage];
             let reference: |names|::IdentitySlot = identities[index];
-            let prefix: [u8; 4] = "ref(";
+            let exclusive: bool = parameter.access == |tags|::ACCESS_MUTABLE_BORROW;
+            let prefix: u64 = match exclusive {
+                true -> 8,
+                false -> 4
+            };
+            let head: |views|::FieldSpan = |views|::FieldSpan { offset: reference.start, length: prefix };
+            let valid: bool = match exclusive {
+                true -> |views|::view_bytes_equal(bytes, head, "ref-mut("),
+                false -> |views|::view_bytes_equal(bytes, head, "ref(")
+            };
             let region: [u8; 30] = ",region(owner(schema),ordinal(";
             let close: [u8; 3] = ")))";
             let digits: u64 = 1 + ((parameter.region >= 10) as u64);
@@ -2852,11 +2867,7 @@ public machine record_signature_matches(
             let size: u64 = record.end -| record.start;
             let width: u64 = reference.end -| reference.start;
             // A nonempty referent must fit exactly between both delimiters.
-            size != 0 && width -| prefix.length -| suffix == size && |views|::view_bytes_equal(
-                bytes,
-                |views|::FieldSpan { offset: reference.start, length: prefix.length },
-                @prefix[..]
-            ) && equal_fields(bytes, record.start, reference.start +| prefix.length, size) && |views|::view_bytes_equal(
+            valid && size != 0 && width -| prefix -| suffix == size && equal_fields(bytes, record.start, reference.start +| prefix, size) && |views|::view_bytes_equal(
                 bytes,
                 |views|::FieldSpan { offset: reference.end -| suffix, length: region.length },
                 @region[..]
@@ -2975,15 +2986,15 @@ machine signature(
                                 storage.value,
                                 decl.declaration.result_type,
                                 multiplicity.value
-                            ) && empty_lists(bytes, pos, 3) && contract_tail(bytes, pos, values, body)
+                            ) && empty_lists(bytes, pos, 3) && contract_tail(bytes, pos, values, locals, body)
                         },
                         kind.value == |contract|::MACHINE_RESULT_UNIT -> {
                             body.result = ScalarValue { id: 0, scalar_type: unit_result_type() };
-                            contract_tail(bytes, pos, values, body)
+                            contract_tail(bytes, pos, values, locals, body)
                         },
                         kind.value == |contract|::MACHINE_RESULT_SCALAR -> {
                             body.result = value_decl(bytes, pos);
-                            body.result.id != 0 && contract_tail(bytes, pos, values, body)
+                            body.result.id != 0 && contract_tail(bytes, pos, values, locals, body)
                         },
                         _ -> false
                     }
@@ -4167,7 +4178,7 @@ public machine supports_native_output(
 ) -> bool {
     let frame: bool = match body.has_trapping_integer {
         true -> !body.has_empty_write_frame && (body.crash_mask & CRASH_MASK_TRAP) != 0,
-        false -> body.has_empty_write_frame
+        false -> body.has_empty_write_frame || body.frame.writable
     };
     body.ok && frame && (!body.has_safety_obligations || checked_integers)
 }
@@ -4625,6 +4636,8 @@ public machine call_at(
         recursive && !forwards_result(table.rows[block], ops[op_index], op_index) -> false,
         ops[op_index].constant != (callee.crash_mask as u64) -> false,
         !|inputs|::matches(@table.records, ops[op_index].record_arguments, callee.layout.parameters.span) -> false,
+        !|frames|::covers_call(@table.records, ops[op_index].record_arguments, caller.layout.parameters.span, caller.frame, callee.frame, @caller.layout.first[..]) ->
+            false,
         !matching_record_results(@caller.layout, ops[op_index].record_result, @callee.layout, callee.record_result) -> false,
         !direct_call(ops[op_index].kind) || (ops[op_index].kind == UNIT_CALL) != (callee.result.id == 0 && callee.record_result.storage == 0) || !same_type(ops[op_index].result.scalar_type, callee.result.scalar_type) ->
             false,

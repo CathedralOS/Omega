@@ -1,11 +1,12 @@
+use dense_values.omg as dense;
 use {backend_calling_conventions}/vocabulary.omg as abi;
 use {psi_artifact_wire}/codecs/layout/place_set.omg as sets;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 // Nonescaping records use declaration-ordered scalar leaves. Owned record
 // members copy their source homes at the constructor, before later stores.
 // Wire admission proves the declaration, place owner, and stored scalar type.
-// All writes precede control flow splits, so even a later read has
-// either the original zero or one exact reaching store. No address escapes.
+// Once a writable reference reaches a callee the frame slot becomes
+// authoritative. Reads must observe the current contents of that slot.
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {aggregate_array_and_zeroed_inputs}/aggregate_array_and_zeroed_inputs.omg as zeroed;
@@ -17,6 +18,7 @@ public data LocalField [copy] {
     place: u64;
     position: u64;
     slot: u32;
+    address: u64;
     byte_offset: u32;
     byte_size: u32;
     written: bool;
@@ -38,6 +40,7 @@ data FieldBytes [copy] {
 }
 
 data RecordHome [copy] {
+    address: u64;
     count: u64;
     slot: u32;
     written: [bool; 64];
@@ -46,6 +49,7 @@ data RecordHome [copy] {
 }
 
 public data LocalFields {
+    incoming: [|body|::ScalarType; 64];
     next_register: u64;
     layout: |body|::FieldLayout;
     known_zero_ext: [u8; |ir|::MAX_ABSTRACT_VREGS];
@@ -76,6 +80,7 @@ machine field_at(
                         place: place,
                         position: position,
                         slot: locals.homes[place - 1].slot,
+                        address: locals.homes[place - 1].address,
                         byte_offset: locals.fields[index].byte_offset,
                         byte_size: locals.fields[index].byte_size,
                         written: locals.homes[place - 1].written[position]
@@ -287,7 +292,7 @@ machine copy_record(
             let field: LocalField = field_at(locals, source, read);
             let to: LocalField = field_at(locals, destination, write);
             transition {
-                field.place == 0 || to.place == 0 || (field.slot == to.slot && read == write) -> false,
+                field.place == 0 || field.address != 0 || to.place == 0 || (field.slot == to.slot && read == write) -> false,
                 !|body|::same_type(|body|::local_field_type(@locals.layout, source, read), |body|::local_field_type(@locals.layout, destination, write)) ->
                     false,
                 _ -> {
@@ -570,8 +575,13 @@ public machine bind_parameters(
     blocks: @[|inputs|::BlockInputs]
 ) -> bool {
     let span: |inputs|::Span = locals.layout.parameters.span;
-    let count: u64 = span.fields as u64;
-    count <= |ir|::MAX_ABSTRACT_CALL_ARGS && bind(locals, records, span.first as u64, span.count as u64, 1, 1 +| count) && walk(locals, records, blocks, 0)
+    let count: u64 = |dense|::arity(records, span);
+    count <= |ir|::MAX_ABSTRACT_CALL_ARGS && bind(locals, records, span.first as u64, span.count as u64, 1, 1 +| count, true) && walk(
+        locals,
+        records,
+        blocks,
+        0
+    )
 
     machine walk(
         locals: @mutable LocalFields,
@@ -591,7 +601,7 @@ public machine bind_parameters(
                 let start: u64 = locals.next_register;
                 let end: u64 = start +| (span.fields as u64);
                 transition {
-                    end > |ir|::MAX_ABSTRACT_VREGS || !bind(locals, records, span.first as u64, span.count as u64, start, end) -> false,
+                    end > |ir|::MAX_ABSTRACT_VREGS || !bind(locals, records, span.first as u64, span.count as u64, start, end, false) -> false,
                     _ -> {
                         locals.next_register = end;
                         walk(locals, records, blocks, index + 1)
@@ -607,7 +617,8 @@ public machine bind_parameters(
         slot: u64,
         remaining: u64,
         base: u64,
-        end: u64
+        end: u64,
+        incoming: bool
     ) -> bool
         terminates by remaining
     {
@@ -616,23 +627,67 @@ public machine bind_parameters(
             slot >= records.count || slot >= records.rows.length -> false,
             _ -> {
                 let row: |inputs|::Input = records.rows[slot];
+                let width: u64 = |dense|::width(row);
                 transition {
-                    row.count == 0 || base > end || row.count > end - base -> false,
-                    !bind_record(locals, row.place, base, row.count) -> false,
-                    _ -> bind(locals, records, slot + 1, remaining - 1, base + row.count, end)
+                    row.count == 0 || base > end || width > end - base -> false,
+                    !bind_input(locals, row, base, incoming) -> false,
+                    _ -> bind(locals, records, slot + 1, remaining - 1, base + width, end, incoming)
                 }
             }
         }
     }
 }
 
-// Forward only exact reaching definitions. A zeroed field with no
-// definition would need a new constant before the call.
+machine bind_input(
+    locals: @mutable LocalFields,
+    row: |inputs|::Input,
+    base: u64,
+    incoming: bool
+) -> bool {
+    transition {
+        !incoming -> !|dense|::by_address(row) && bind_record(locals, row.place, base, row.count),
+        base == 0 || base > locals.incoming.length -> false,
+        |dense|::by_address(row) -> {
+            transition row.place > 0 && row.place <= locals.homes.length && establish(locals, row.place, row.count) {
+                false -> false,
+                true -> {
+                    locals.homes[row.place - 1].address = base;
+                    locals.incoming[base - 1] = |body|::unsigned_type(64);
+                    true
+                }
+            }
+        },
+        _ -> bind_record(locals, row.place, base, row.count) && incoming_types(locals, row.place, base - 1, 0, row.count)
+    }
+
+    machine incoming_types(
+        locals: @mutable LocalFields,
+        place: u64,
+        start: u64,
+        index: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            start >= locals.incoming.length -> false,
+            _ -> {
+                locals.incoming[start] = |body|::local_field_type(@locals.layout, place, index);
+                incoming_types(locals, place, start + 1, index +| 1, remaining - 1)
+            }
+        }
+    }
+}
+
+// A writable argument is one pointer. Once a local is exposed to a call,
+// later calls forward the same pointer, including a reborrow by the callee.
 public machine call_arguments(
     locals: @mutable LocalFields,
     records: @|inputs|::Table,
     slot: u64,
     remaining: u64,
+    in_entry_chain: bool,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64,
     values: @mutable [u64]
@@ -644,11 +699,155 @@ public machine call_arguments(
         slot >= records.count || slot >= records.rows.length -> false,
         _ -> {
             let row: |inputs|::Input = records.rows[slot];
-            let count: u64 = row.count;
+            let count: u64 = |dense|::width(row);
             transition {
                 count == 0 || count > values.length -> false,
-                !forward_fields(locals, row.place, operations, cursor, @mutable values[..count]) -> false,
-                _ -> call_arguments(locals, records, slot + 1, remaining - 1, operations, cursor, @mutable values[count..])
+                |dense|::by_address(row) && !reference(locals, row, in_entry_chain, operations, cursor, values) -> false,
+                !|dense|::by_address(row) && !forward_fields(locals, row.place, operations, cursor, @mutable values[..count]) -> false,
+                _ -> call_arguments(locals, records, slot + 1, remaining - 1, in_entry_chain, operations, cursor, @mutable values[count..])
+            }
+        }
+    }
+}
+
+machine reference(
+    locals: @mutable LocalFields,
+    row: |inputs|::Input,
+    in_entry_chain: bool,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64,
+    values: @mutable [u64]
+) -> bool {
+    let at: u64 = $cursor;
+    let pointer: u64 = locals.next_register;
+    transition {
+        values.length == 0 || row.place == 0 || row.place > locals.homes.length || row.count == 0 -> false,
+        locals.homes[row.place - 1].count != row.count -> false,
+        locals.homes[row.place - 1].address != 0 -> {
+            values[0] = locals.homes[row.place - 1].address;
+            true
+        },
+        // A new address must dominate all subsequent field accesses.
+        !in_entry_chain || at >= operations.length || pointer == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS -> false,
+        _ -> {
+            let last: LocalField = field_at(locals, row.place, row.count - 1);
+            let bytes: u32 = last.byte_offset +| last.byte_size;
+            transition {
+                last.place == 0 || bytes == 0 || bytes > 512 -> false,
+                _ -> {
+                    operations[at] = |ir|::AdmittedOpInput {
+                        operation_kind: |ir|::ADMIT_OP_FRAME_ADDRESS,
+                        result_value_id: pointer,
+                        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+                        local_storage_bytes: bytes as u16,
+                        ..
+                    };
+                    $cursor = at + 1;
+                    locals.next_register = pointer + 1;
+                    transition populate(locals, row.place, pointer, operations, cursor, 0, row.count) {
+                        false -> false,
+                        true -> {
+                            locals.homes[row.place - 1].address = pointer;
+                            values[0] = pointer;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine populate(
+        locals: @mutable LocalFields,
+        place: u64,
+        address: u64,
+        operations: @mutable [|ir|::AdmittedOpInput],
+        cursor: @mutable u64,
+        index: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                mutable field: LocalField = field_at(locals, place, index);
+                let source: u64 = operand(locals, field, operations, cursor);
+                field.address = address;
+                let store: FieldStep = access_field(operations, $cursor, field, source, 0, |ir|::SCALAR_TYPE_UNIT);
+                transition store.ok {
+                    false -> false,
+                    true -> {
+                        $cursor = store.next_dest;
+                        populate(locals, place, address, operations, cursor, index +| 1, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Storage lowering numbers shared and mutable referents 1 and 2.
+// Keep their tags separate from the wire's structural argument tags.
+machine access_field(
+    operations: @mutable [|ir|::AdmittedOpInput],
+    at: u64,
+    field: LocalField,
+    source: u64,
+    destination: u64,
+    ty: u8
+) -> FieldStep {
+    let bytes: u32 = field.byte_size;
+    let store: bool = source != 0;
+    transition {
+        at >= operations.length || field.address == 0 || store == (destination != 0) || (bytes != 1 && bytes != 2 && bytes != 4 && bytes != 8) ->
+            FieldStep { next_dest: at, .. },
+        _ -> {
+            operations[at] = |ir|::AdmittedOpInput {
+                operation_kind: match store {
+                    true -> |ir|::ADMIT_OP_STORE_FIELD,
+                    false -> |ir|::ADMIT_OP_LOAD_FIELD
+                },
+                result_value_id: destination,
+                result_scalar_type: ty,
+                left_value_id: field.address,
+                right_value_id: source,
+                storage_required_access: match store {
+                    true -> 2,
+                    false -> 1
+                },
+                storage_actual_access: 2,
+                storage_has_unique_decl: true,
+                storage_byte_offset: field.byte_offset,
+                storage_access_bytes: bytes as u8,
+                ..
+            };
+            FieldStep { ok: true, next_dest: at + 1 }
+        }
+    }
+}
+
+machine read_address(
+    locals: @mutable LocalFields,
+    field: LocalField,
+    result: u64,
+    ty: u8,
+    dest: u64,
+    operations: @mutable [|ir|::AdmittedOpInput]
+) -> FieldStep {
+    let scalar: |body|::ScalarType = |body|::local_field_type(@locals.layout, field.place, field.position);
+    let scratch: u64 = locals.next_register;
+    transition {
+        scalar.width == 64 || |body|::is_boolean(scalar) -> access_field(operations, dest, field, 0, result, ty),
+        scratch == 0 || scratch >= |ir|::MAX_ABSTRACT_VREGS -> FieldStep { next_dest: dest, .. },
+        _ -> {
+            let step: FieldStep = access_field(operations, dest, field, 0, scratch, |ir|::SCALAR_TYPE_U64);
+            transition step.ok {
+                false -> step,
+                true -> {
+                    locals.next_register = scratch + 1;
+                    emit_read(result, ty, step.next_dest, true, scratch, scalar, operations)
+                }
             }
         }
     }
@@ -710,18 +909,21 @@ machine operand(
     let id: u64 = locals.next_register;
     transition {
         field.place == 0 || field.written != hit.found -> 0,
-        hit.found -> hit.value_register as u64,
+        field.address == 0 && hit.found -> hit.value_register as u64,
         id == 0 || id >= |ir|::MAX_ABSTRACT_VREGS -> 0,
         _ -> {
             let scalar: |body|::ScalarType = |body|::local_field_type(@locals.layout, field.place, field.position);
             let ty: u8 = field_type(scalar);
             let dest: u64 = $cursor;
-            let step: FieldStep = emit_read(id, ty, dest, false, 0, scalar, operations);
+            locals.next_register = id + 1;
+            let step: FieldStep = match field.address == 0 {
+                true -> emit_read(id, ty, dest, false, 0, scalar, operations),
+                false -> read_address(locals, field, id, ty, dest, operations)
+            };
             transition step.ok {
                 false -> 0,
                 true -> {
                     $cursor = step.next_dest;
-                    locals.next_register = id + 1;
                     id
                 }
             }
@@ -826,7 +1028,7 @@ public machine lower(
     locals: @mutable LocalFields,
     op: |body|::ScalarOperation,
     result_type: u8,
-    in_acyclic_entry: bool,
+    in_entry_chain: bool,
     dest: u64,
     out_input: @mutable |ir|::AdmittedNativeInputProgram
 ) -> FieldStep {
@@ -840,7 +1042,7 @@ public machine lower(
                 next_dest: dest
             }
         },
-        !in_acyclic_entry && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED ->
+        !in_entry_chain && op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED ->
             rejected,
         op.left == 0 || (op.argument_count != 0 && !|body|::local_constructor(op.kind)) || op.callee != 0 -> rejected,
         op.left > locals.arrays.length -> rejected,
@@ -913,12 +1115,18 @@ public machine lower(
             let field: LocalField = field_at(locals, op.left, op.constant);
             transition {
                 field.place == 0 -> rejected,
-                op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE -> FieldStep {
-                        ok: unit && store_field(locals, field, op.right),
+                field.address != 0 && unit && op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE ->
+                    access_field(@mutable out_input.operations[..], dest, field, op.right, 0, |ir|::SCALAR_TYPE_UNIT),
+                op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE ->
+                    FieldStep {
+                        ok: in_entry_chain && unit && store_field(locals, field, op.right),
                         next_dest: dest
                     },
                 op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.right == 0u64 && op.result.id > 0u64 && op.result.id < |ir|::MAX_ABSTRACT_VREGS && |body|::same_type(op.result.scalar_type, |body|::local_field_type(@locals.layout, op.left, op.constant)) ->
-                    load_field(locals, field, op.result.id, result_type, dest, out_input),
+                    match field.address != 0 {
+                        true -> read_address(locals, field, op.result.id, result_type, dest, @mutable out_input.operations[..]),
+                        false -> load_field(locals, field, op.result.id, result_type, dest, out_input)
+                    },
                 _ -> rejected
             }
         }

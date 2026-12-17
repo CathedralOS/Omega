@@ -1,0 +1,188 @@
+// A precise write frame is a set of parameter leaves. Native records have
+// at most 64 leaves in total. A missing frame permits writes to any field
+// of a writable parameter. An explicitly empty frame permits none.
+use {wire}/cursor.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
+use codecs/layout/native_record_places.omg as homes;
+use codecs/layout/record_inputs.omg as inputs;
+use codecs/layout/place_set.omg as sets;
+
+public data Frame [copy] {
+    writable: bool;
+    precise: bool;
+    fields: u64;
+}
+
+machine range_mask(
+    start: u64,
+    count: u64
+) -> u64 {
+    transition {
+        count == 0 || start >= 64 || count > 64 -| start -> 0,
+        count == 64 -> 18446744073709551615u64,
+        _ -> ((1u64 <<% count) -| 1) <<% start
+    }
+}
+
+public machine read(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @|homes|::Locals,
+    frame: @mutable Frame
+) -> bool {
+    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+    frame.writable = !|sets|::empty(locals.mutable_parameters);
+    frame.precise = tag.value == 1;
+    frame.fields = 0;
+    transition {
+        !tag.ok || tag.value > 1 -> false,
+        tag.value == 0 -> true,
+        _ -> {
+            let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+            count.ok && count.value <= 64 && read_paths(bytes, pos, locals, frame, count.value as u64) && (frame.fields & locals.written_parameters) == locals.written_parameters
+        }
+    }
+}
+
+machine read_paths(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @|homes|::Locals,
+    frame: @mutable Frame,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            let formal: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+            let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+            let place: u64 = (formal.value as u64) + 1;
+            transition {
+                !formal.ok || !count.ok || place > locals.slots.length || !|sets|::contains (locals.mutable_parameters, place) -> false,
+                _ -> {
+                    let home: |homes|::Place = locals.slots[place - 1];
+                    mutable path: |homes|::FieldPath;
+                    let fields: u64 = match count.value == 0 {
+                        true -> range_mask(home.first, home.count),
+                        false -> read_field(bytes, pos, locals, place, @mutable path, count.value as u64)
+                    };
+                    transition fields == 0 || (fields & frame.fields) != 0 {
+                        true -> false,
+                        false -> {
+                            frame.fields = frame.fields | fields;
+                            read_paths(bytes, pos, locals, frame, remaining - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_field(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @|homes|::Locals,
+    place: u64,
+    path: @mutable |homes|::FieldPath,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    let field: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    let depth: u64 = path.len;
+    transition {
+        !field.ok || remaining == 0 || place == 0 || place > locals.slots.length -> 0,
+        remaining == 1 -> {
+            let index: u64 = |homes|::field_position(locals, place, path, field.value, false);
+            range_mask(locals.slots[place - 1].first +| index, 1)
+        },
+        depth >= path.segments.length -> 0,
+        _ -> {
+            path.segments[depth] = |paths|::CanonicalStructuralSegment { tag: |paths|::SEG_FIELD, value: field.value };
+            path.len = depth + 1;
+            read_field(bytes, pos, locals, place, path, remaining - 1)
+        }
+    }
+}
+
+// Map the callee's writable leaves back to the caller's formal places.
+// Writes to owned arguments and local records stay inside the caller.
+public machine covers_call(
+    table: @|inputs|::Table,
+    actual: |inputs|::Span,
+    parameters: |inputs|::Span,
+    caller: Frame,
+    callee: Frame,
+    starts: @[u8]
+) -> bool {
+    !caller.precise || !caller.writable || !callee.writable || walk(table, actual.first as u64, parameters, caller, callee, starts, 0, actual.count as u64)
+
+    machine walk(
+        table: @|inputs|::Table,
+        index: u64,
+        parameters: |inputs|::Span,
+        caller: Frame,
+        callee: Frame,
+        starts: @[u8],
+        first: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            index >= table.count || index >= table.rows.length -> false,
+            _ -> {
+                let row: |inputs|::Input = table.rows[index];
+                transition {
+                    row.count == 0 || first >= 64 || row.count > 64 -| first -> false,
+                    !covers_argument(table, parameters, row, caller, callee, first, starts) -> false,
+                    _ -> walk(table, index + 1, parameters, caller, callee, starts, first +| row.count, remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine covers_argument(
+        table: @|inputs|::Table,
+        parameters: |inputs|::Span,
+        row: |inputs|::Input,
+        caller: Frame,
+        callee: Frame,
+        first: u64,
+        starts: @[u8]
+    ) -> bool {
+        let place: u64 = row.place;
+        let slot: u64 = (parameters.first as u64) +| (place -| 1);
+        transition {
+            row.access != |tags|::ACCESS_MUTABLE_BORROW || place >(parameters.count as u64) -> true,
+            place == 0 || place > starts.length || slot >= table.count || slot >= table.rows.length -> false,
+            table.rows[slot].access != |tags|::ACCESS_MUTABLE_BORROW -> true,
+            _ -> covered(caller, callee, first, starts[place - 1] as u64, row.count)
+        }
+    }
+
+    machine covered(
+        caller: Frame,
+        callee: Frame,
+        first: u64,
+        start: u64,
+        count: u64
+    ) -> bool {
+        let mask: u64 = range_mask(0, count);
+        transition {
+            mask == 0 || first >= 64 || start >= 64 || count > 64 -| start -> false,
+            _ -> {
+                let written: u64 = match callee.precise {
+                    true -> (callee.fields >>% first) & mask,
+                    false -> mask
+                };
+                (written & (caller.fields >>% start)) == written
+            }
+        }
+    }
+}

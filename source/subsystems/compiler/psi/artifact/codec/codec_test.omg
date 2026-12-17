@@ -2014,6 +2014,23 @@ public machine test_published_scalar_call_arguments(
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable artifact[..]).ok);
 }
 
+public machine test_mutable_record_parameter_leaves_the_cleanup_with_the_owner(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    with_helper(bufs);
+    bufs.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec { id: 1, multiplicity: |decl_tags|::MULTIPLICITY_AFFINE, .. };
+    bufs.input.structural_type_count = 1;
+    require_ok(|canon|::push_parameter_place(@mutable bufs.input, 0, 1, |decl_tags|::ACCESS_MUTABLE_BORROW, false) == 1);
+    require_ok(bufs.input.structural_params[0].multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED);
+    require_ok(bufs.input.structural_params[0].access == |decl_tags|::ACCESS_MUTABLE_BORROW);
+    require_ok(|canon|::push_parameter_place(@mutable bufs.input, 0, 1, |decl_tags|::ACCESS_OWNED, false) == 2);
+    require_ok(bufs.input.structural_params[1].multiplicity == |decl_tags|::MULTIPLICITY_AFFINE);
+    require_ok(bufs.input.structural_types[0].multiplicity == |decl_tags|::MULTIPLICITY_AFFINE);
+}
+
 public machine test_published_mixed_call_arguments(
     bufs: @mutable PublishTestBufs
 )

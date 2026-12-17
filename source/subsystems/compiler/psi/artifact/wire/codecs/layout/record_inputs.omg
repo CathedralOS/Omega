@@ -2,6 +2,7 @@
 // whole records. Scalar arguments already have their own value list.
 // The ranges live as long as the decoded module's block table.
 use {psi_declaration_encoding}/tags.omg;
+use codecs/layout/place_set.omg as sets;
 
 public data Input [copy] {
     place: u64;
@@ -54,7 +55,46 @@ public data Table {
     count: u64;
 }
 
-// Only shared inputs introduce regions. A formal's field count is
+public machine borrowed(
+    access: u8
+) -> bool {
+    access == |tags|::ACCESS_SHARED_BORROW || access == |tags|::ACCESS_MUTABLE_BORROW
+}
+
+// Whole record arguments have no projection that could prove disjointness.
+// A mutable loan excludes every other use of its root in the call.
+public data Uses [copy] {
+    seen: |sets|::PlaceSet;
+    shared: |sets|::PlaceSet;
+    exclusive: |sets|::PlaceSet;
+}
+
+public machine record_use(
+    uses: @mutable Uses,
+    place: u64,
+    access: u8
+) -> bool {
+    transition {
+        place == 0 || place > |sets|::CAPACITY || |sets|::contains (uses.exclusive, place) -> false,
+        access == |tags|::ACCESS_MUTABLE_BORROW && |sets|::contains (uses.seen, place) -> false,
+        access == |tags|::ACCESS_OWNED && |sets|::contains (uses.shared, place) -> false,
+        _ -> {
+            uses.seen = |sets|::set(uses.seen, place, true);
+            match {
+                access == |tags|::ACCESS_MUTABLE_BORROW -> {
+                    uses.exclusive = |sets|::set(uses.exclusive, place, true);
+                },
+                access == |tags|::ACCESS_SHARED_BORROW -> {
+                    uses.shared = |sets|::set(uses.shared, place, true);
+                },
+                _ -> {}
+            };
+            true
+        }
+    }
+}
+
+// Both reference modes introduce regions. A formal's field count is
 // filled in by its parameter place declaration, before linking calls.
 public machine append(
     table: @mutable Table,
@@ -76,7 +116,7 @@ public machine append(
                 false -> {}
             };
             table.rows[slot] = value;
-            match value.access == |tags|::ACCESS_SHARED_BORROW {
+            match borrowed(value.access) {
                 true -> {
                     table.rows[slot].region = loans as u8;
                     span.loans = loans + 1;

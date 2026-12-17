@@ -222,6 +222,103 @@ public machine test_record_jump_and_destination_agree_on_scalar_arity(
     require_ok(!admit_published(bufs, true));
 }
 
+public machine test_mutable_reference_passes_one_address_and_invalidates_incoming_fields(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    mutable locals: |places|::LocalFields;
+    locals.layout.fields[0] = |scalar_body|::unsigned_type(32);
+    locals.layout.fields[1] = |scalar_body|::unsigned_type(64);
+    locals.next_register = 4;
+    require_ok(|places|::bind_record(@mutable locals, 1, 1, 2));
+    mutable actual: |inputs|::Span;
+    bufs.publish_input.blocks.records.count = 0;
+    require_ok(|inputs|::append(
+        @mutable bufs.publish_input.blocks.records,
+        @mutable actual,
+        |inputs|::Input {
+            place: 1,
+            count: 2,
+            storage: 1,
+            access: |selectors|::ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    ));
+    mutable values: [u64; 1];
+    mutable at: u64 = 0;
+    require_ok(|places|::call_arguments(
+        @mutable locals,
+        @bufs.publish_input.blocks.records,
+        0,
+        1,
+        true,
+        @mutable bufs.bridge_workspace.input_program.operations[..],
+        @mutable at,
+        @mutable values[..]
+    ));
+    require_ok(at == 3 && values[0] == 4);
+    let pointer: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[0];
+    require_ok(pointer.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && pointer.local_storage_bytes == 16);
+    let store: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
+    require_ok(store.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && store.storage_byte_offset == 8 && store.left_value_id == 4 && store.right_value_id == 2);
+    values[0] = 0;
+    require_ok(|places|::call_arguments(
+        @mutable locals,
+        @bufs.publish_input.blocks.records,
+        0,
+        1,
+        false,
+        @mutable bufs.bridge_workspace.input_program.operations[..],
+        @mutable at,
+        @mutable values[..]
+    ));
+    require_ok(at == 3 && values[0] == 4);
+    let read: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        left: 1,
+        constant: 1,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        result: |scalar_body|::ScalarValue { id: 3, scalar_type: |scalar_body|::unsigned_type(64) },
+        ..
+    };
+    let step: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @values[..0],
+        @mutable locals,
+        read,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        false,
+        at,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(step.ok && step.next_dest == 4);
+    let load: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[3];
+    require_ok(load.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && load.storage_byte_offset == 8 && load.left_value_id == 4 && load.result_value_id == 3);
+    let update: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        left: 1,
+        right: 2,
+        constant: 1,
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        result: |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() },
+        ..
+    };
+    let write: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @values[..0],
+        @mutable locals,
+        update,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        step.next_dest,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(write.ok && write.next_dest == 5);
+    let updated: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[4];
+    require_ok(updated.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && updated.left_value_id == 4 && updated.storage_byte_offset == 8
+        && updated.right_value_id == 2);
+}
+
 public machine test_record_edges_assign_the_same_parameter_registers_from_different_sources(
     bufs: @mutable RecordFieldTestBufs
 )

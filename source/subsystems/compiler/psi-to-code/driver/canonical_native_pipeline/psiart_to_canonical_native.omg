@@ -261,15 +261,17 @@ machine pack_call_arguments(
     locals: @mutable |record_fields|::LocalFields,
     records: @|inputs|::Table,
     span: |inputs|::Span,
+    in_entry_chain: bool,
     scalars: @[u64],
     operations: @mutable [|abstract_ir|::AdmittedOpInput],
     cursor: @mutable u64,
     values: @mutable [u64]
 ) -> bool {
-    let fields: u64 = span.fields as u64;
+    let fields: u64 = |dense_values|::arity(records, span);
     transition {
         fields > values.length -> false,
-        !|record_fields|::call_arguments(locals, records, span.first as u64, span.count as u64, operations, cursor, @mutable values[..fields]) -> false,
+        !|record_fields|::call_arguments(locals, records, span.first as u64, span.count as u64, in_entry_chain, operations, cursor, @mutable values[..fields]) ->
+            false,
         _ -> {
             let tail: @mutable [u64] = @mutable values[fields..];
             transition scalars.length == tail.length {
@@ -290,7 +292,7 @@ machine lower_one_scalar_op(
     op: |scalar_body|::ScalarOperation,
     dest_cursor: u64,
     locals: @mutable |record_fields|::LocalFields,
-    in_acyclic_entry: bool,
+    in_entry_chain: bool,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> ScalarOpEmitOutcome
     requires dest_cursor <= OP_CAPACITY
@@ -305,7 +307,7 @@ machine lower_one_scalar_op(
                 locals,
                 op,
                 mapped_result_type,
-                in_acyclic_entry,
+                in_entry_chain,
                 dest_cursor,
                 out_input
             );
@@ -433,7 +435,7 @@ machine lower_one_scalar_op(
             lower_compare_scalar_op(types, op, dest_cursor, out_input),
         op_kind == |scalar_body|::SCALAR_CALL || op_kind == |scalar_body|::UNIT_CALL -> {
             let arg_start: u64 = op.argument_start;
-            let arg_count: u64 = (op.record_arguments.fields as u64) +| op.argument_count;
+            let arg_count: u64 = |dense_values|::arity(records, op.record_arguments) +| op.argument_count;
             let start: u64 = out_input.arguments.count;
             transition {
                 arg_start > arguments.length || op.argument_count > arguments.length - arg_start -> failed_scalar_op(dest_cursor),
@@ -448,6 +450,7 @@ machine lower_one_scalar_op(
                         locals,
                         records,
                         op.record_arguments,
+                        in_entry_chain,
                         @arguments[arg_start..arg_start + op.argument_count],
                         @mutable out_input.operations[..],
                         @mutable call_at,
@@ -526,7 +529,7 @@ machine translate_scalar_ops(
     offset: u64,
     count: u64,
     locals: @mutable |record_fields|::LocalFields,
-    in_acyclic_entry: bool,
+    in_entry_chain: bool,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> ScalarOpEmitOutcome
     requires offset <= count && count <= ops.length && op_start <= ops.length && count <= ops.length - op_start && dest_cursor <= OP_CAPACITY
@@ -536,7 +539,7 @@ machine translate_scalar_ops(
         false -> ScalarOpEmitOutcome { ok: true, next_dest: dest_cursor },
         true -> {
             let op: |scalar_body|::ScalarOperation = ops[op_start + offset];
-            let step: ScalarOpEmitOutcome = lower_one_scalar_op(types, records, arguments, op, dest_cursor, locals, in_acyclic_entry, out_input);
+            let step: ScalarOpEmitOutcome = lower_one_scalar_op(types, records, arguments, op, dest_cursor, locals, in_entry_chain, out_input);
             transition step.ok && step.next_dest >= dest_cursor && step.next_dest <= OP_CAPACITY && (op.obligation == 0 || bind_checked_integer(
                     machine_id,
                     op,
@@ -556,7 +559,7 @@ machine translate_scalar_ops(
                         offset + 1u64,
                         count,
                         locals,
-                        in_acyclic_entry,
+                        in_entry_chain,
                         out_input
                     )
             }
@@ -738,6 +741,23 @@ machine lower_block_exit(
     }
 }
 
+// Establishing an affine local can split the straight-line entry
+// sequence into several blocks. Until the first branch, a loan in
+// any of these blocks dominates every subsequent use of the place.
+machine next_entry_block(
+    expected: u64,
+    block: |scalar_body|::ScalarBlock
+) -> u64 {
+    transition expected != 0 && block.id == expected {
+        false -> 0,
+        true ->
+            match block.exit {
+                |scalar_body|::ScalarExit::Jump { successor } -> successor.target,
+                _ -> 0
+            }
+    }
+}
+
 machine translate_blocks(
     types: @|value_types|::ValueTypeTable,
     blocks_table: @|scalar_body|::ScalarBlocks,
@@ -849,7 +869,7 @@ machine translate_blocks(
                                         block_offset + 1u64,
                                         block_count,
                                         post_op_cursor,
-                                        record_entry,
+                                        next_entry_block(record_entry, blk),
                                         locals,
                                         out_input
                                     )
@@ -941,7 +961,7 @@ machine translate_machines(
                 false -> 0
             };
             let argument_end: u64 = machine_summary.body.argument_end;
-            let fields: u64 = machine_summary.body.layout.parameters.span.fields as u64;
+            let fields: u64 = |dense_values|::arity(@summary.blocks.records, machine_summary.body.layout.parameters.span);
             // The checked fields occupy scalar positions. Only the call plan
             // decides which positions need stack slots on a register target.
             let arity: u64 = param_count +| fields;
@@ -991,10 +1011,10 @@ machine translate_machines(
                             @mutable locals,
                             @summary.blocks.records,
                             @summary.blocks.transfers[first_block..first_block + block_count]
-                        ) || fields > locals.layout.fields.length || !|value_types|::index(
+                        ) || fields > locals.incoming.length || !|value_types|::index(
                             @mutable types,
                             @locals.layout.fields[..],
-                            fields,
+                            @locals.incoming[..fields],
                             @params[machine_param_base..machine_param_base + param_count],
                             @summary.blocks.rows[first_block..first_block + block_count],
                             @summary.blocks.params[..],
