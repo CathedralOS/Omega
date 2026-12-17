@@ -577,10 +577,11 @@ public machine toolchain_owned_identity_digest(
 {
     match !canonical_component_valid(namespace) || comp_lens.length == 0u64 {
         true -> DigestResult { ok: false, digest: zero_digest() },
-        _ ->
-            match validate_and_sum_comps(path_pool, comp_starts, comp_lens, 0u64, 0u64) {
+        _ -> {
+            let comps_bytes: u64 = validate_and_sum_comps(path_pool, comp_starts, comp_lens, 0u64, 0u64);
+            match comps_bytes {
                 0u64 -> DigestResult { ok: false, digest: zero_digest() },
-                comps_bytes -> {
+                _ -> {
                     let content_digest: [u8; 32] = source_content_digest(enc, source);
                     let fixed_overhead: u64 = 67u64; // 1+1+1+8+8+8+8+32
                     match namespace.length <= 1048576u64 && comps_bytes <= 1048576u64 {
@@ -602,6 +603,7 @@ public machine toolchain_owned_identity_digest(
                     }
                 }
             }
+        }
     }
 
     // Returns 0 on invalid component, otherwise exact sum of (8 + comp_len) bytes.
