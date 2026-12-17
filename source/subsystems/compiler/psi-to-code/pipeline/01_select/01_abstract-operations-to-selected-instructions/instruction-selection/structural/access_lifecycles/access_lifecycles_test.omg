@@ -1,6 +1,7 @@
 use access_lifecycles.omg as al;
 use image_transfer.omg as it;
 use resource_profile.omg as rp;
+use lifecycle_emit_lowering.omg as lce;
 
 public trait AccessLifecyclesTests {
     machine run()
@@ -822,4 +823,250 @@ public machine test_lifecycle_init_relocate_move_out_and_view_decisions()
     assert_true(p1.ok && p1.consumed == 2u64 && p1.remaining == 3u64);
     let p_bad: |it|::OperandPartitionResult = |it|::partition_operand_indices(6u64, 5u64);
     assert_true(!p_bad.ok);
+}
+
+machine mk_lc_state(
+) -> |lce|::LifecycleEmitState {
+    |lce|::LifecycleEmitState {
+        keys: |lce|::LifecycleKeys {
+            materialize_i64: 10u32,
+            compare_i64: 11u32,
+            materialize_boolean: 12u32,
+            word_binary: 13u32,
+            address_offset: 14u32,
+            zero_bytes: 15u32,
+            copy_bytes: 16u32,
+            write_word: 17u32
+        },
+        next_vreg: 500u32,
+        inst_len: 0u64,
+        fp_len: 0u64,
+        ptr_len: 0u64
+    }
+}
+
+machine mk_lc_base_layout(
+    op: u8,
+    owner_kind: u8
+) -> |al|::ResultLayoutSpec {
+    let u64_f0: |al|::PackedField = |al|::PackedField { byte_size: 8u32, alignment: 8u16, byte_offset: 8u32 };
+    let u64_f1: |al|::PackedField = |al|::PackedField { byte_size: 8u32, alignment: 8u16, byte_offset: 16u32 };
+    |al|::ResultLayoutSpec {
+        operation: op,
+        owner_kind: owner_kind,
+        outcome_is_two_case_sum: true,
+        ready_field_count: 1u64,
+        rejected_field_count: 2u64,
+        ready_owner_type: 100u64,
+        plan_owner_carrier: 100u64,
+        plan_storage_carrier: 200u64,
+        plan_schema: 300u64,
+        reloc_ready_is_two_field_record: op == |al|::OP_RELOCATE,
+        reloc_run_type: 100u64,
+        reloc_vacated_type: 200u64,
+        reloc_run_region_offset: 0u32,
+        reloc_run_shape_bytes: 24u32,
+        reloc_run_shape_align: 8u16,
+        reloc_vacated_region_offset: 24u32,
+        reloc_vacated_shape_bytes: 16u32,
+        reloc_vacated_shape_align: 8u16,
+        view_ready_is_reading_borrow_ref: op == |al|::OP_VIEW,
+        outcome_shape_bytes: 72u32,
+        outcome_shape_align: 8u16,
+        outcome_tag_offset: 0u32,
+        ready_owner_field: |al|::PackedField {
+            byte_size: match op == |al|::OP_VIEW {
+                true -> 8u32,
+                false -> 24u32
+            },
+            alignment: 8u16,
+            byte_offset: 8u32
+        },
+        rejected_returned_offset: 8u32,
+        rejected_reason_offset: 48u32,
+        returned_is_record: true,
+        returned_field_count: match op == |al|::OP_VIEW {
+            true -> 0u64,
+            false -> 2u64
+        },
+        returned_first_type: match op == |al|::OP_RELOCATE {
+            true -> 100u64,
+            false -> 200u64
+        },
+        returned_second_type: match op == |al|::OP_RELOCATE {
+            true -> 200u64,
+            false -> 300u64
+        },
+        returned_first_region_offset: 0u32,
+        returned_first_shape_bytes: 24u32,
+        returned_first_shape_align: 8u16,
+        returned_second_region_offset: 24u32,
+        returned_second_shape_bytes: 16u32,
+        returned_second_shape_align: 8u16,
+        reason_case_count: 3u64,
+        reason_tag_offset: 0u32,
+        incompatible_field_count: 0u64,
+        range_field_count: 2u64,
+        range_left: u64_f0,
+        range_right: u64_f1,
+        alignment_field_count: 2u64,
+        alignment_left: u64_f0,
+        alignment_right: u64_f1,
+        run_carrier_is_record: true,
+        run_backing_found: true,
+        run_count_found: true,
+        run_backing_region_offset: 0u32,
+        run_backing_shape_bytes: 16u32,
+        run_backing_shape_align: 8u16,
+        run_count_region_offset: 16u32
+    }
+}
+
+public machine test_lifecycle_emit_initialize_and_view_lowering()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+{
+    mutable insts: [|lce|::LifecycleInst; 128];
+    mutable fps: [|lce|::LifecycleFootprint; 16];
+    mutable ptrs: [|lce|::LifecyclePtrEntry; 8];
+
+    // 1. Initialize (Run owner): exact length check + ZeroBytes staging + Encode + CopyBytes + ready_count=1 + tag write.
+    mutable st: |lce|::LifecycleEmitState = mk_lc_state();
+    mutable ispec: |lce|::InitializeLifecycleSpec = |lce|::InitializeLifecycleSpec {
+        has_structural: true,
+        has_profile_type: true,
+        profile_has_home: true,
+        has_fixed_image_len: true,
+        image_length: 32u64,
+        total_indices: 3u64,
+        storage_indices: 1u64,
+        value_indices: 1u64,
+        profile_indices: 1u64,
+        storage_place: 10u64,
+        value_place: 11u64,
+        profile_place: 12u64,
+        result_place: 20u64,
+        layout_spec: mk_lc_base_layout(|al|::OP_INITIALIZE, |al|::OWNER_RUN)
+    };
+    let s_init_run: u8 = |lce|::emit_initialize_lifecycle(@mutable st, @mutable insts[..], @mutable fps[..], @mutable ptrs[..], ispec);
+    assert_true(s_init_run == |lce|::LC_OK && st.ptr_len == 1u64 && ptrs[0u64].place == 20u64);
+    // 3 footprints: WriteScratch (staging zero), ReadScratch (commit), WriteBacking (commit).
+    assert_true(st.fp_len == 3u64 && fps[0u64].byte_count == 32u32 && fps[1u64].byte_count == 32u32 && fps[2u64].byte_count == 32u32);
+    let run_inst_count: u64 = st.inst_len;
+
+    // Initialize (Extent owner, 0-byte image): skips ZeroBytes staging, skips Run exact-length check, skips ready_count=1 -> strictly fewer insts and only 2 footprints!
+    st = mk_lc_state();
+    ispec.layout_spec = mk_lc_base_layout(|al|::OP_INITIALIZE, |al|::OWNER_EXTENT);
+    ispec.image_length = 0u64;
+    let s_init_ext: u8 = |lce|::emit_initialize_lifecycle(@mutable st, @mutable insts[..], @mutable fps[..], @mutable ptrs[..], ispec);
+    assert_true(s_init_ext == |lce|::LC_OK && st.fp_len == 2u64 && st.inst_len < run_inst_count);
+
+    // Negative twin: leftover operand selectors refused.
+    ispec.total_indices = 4u64;
+    assert_true(|lce|::emit_initialize_lifecycle(@mutable st, @mutable insts[..], @mutable fps[..], @mutable ptrs[..], ispec) == |lce|::LC_ERR_CUSTODY);
+
+    // 2. View lifecycle: borrowed placement writing 8B base ref inside WhenNonzero(ready) + tag + ptr.
+    st = mk_lc_state();
+    mutable vspec: |lce|::ViewLifecycleSpec = |lce|::ViewLifecycleSpec {
+        has_structural: true,
+        has_profile_type: true,
+        storage_has_home: true,
+        profile_has_home: true,
+        has_fixed_view_size: true,
+        required_size: 16u64,
+        total_indices: 2u64,
+        storage_indices: 1u64,
+        profile_indices: 1u64,
+        storage_place: 10u64,
+        profile_place: 12u64,
+        result_place: 21u64,
+        layout_spec: mk_lc_base_layout(|al|::OP_VIEW, |al|::OWNER_EXTENT)
+    };
+    let s_view: u8 = |lce|::emit_view_lifecycle(@mutable st, @mutable insts[..], @mutable ptrs[..], vspec);
+    assert_true(s_view == |lce|::LC_OK && st.ptr_len == 1u64 && ptrs[0u64].place == 21u64 && st.inst_len > 30u64);
+
+    // Negative twin: ready_owner != 8B refused.
+    vspec.layout_spec.ready_owner_field.byte_size = 16u32;
+    assert_true(|lce|::emit_view_lifecycle(@mutable st, @mutable insts[..], @mutable ptrs[..], vspec) == |lce|::LC_ERR_CUSTODY);
+}
+
+public machine test_lifecycle_emit_relocation_and_move_out_lowering()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+{
+    mutable insts: [|lce|::LifecycleInst; 128];
+    mutable fps: [|lce|::LifecycleFootprint; 16];
+    mutable ptrs: [|lce|::LifecyclePtrEntry; 8];
+
+    // 1. Relocation lifecycle: 2 AssessRunCompatibility + disjointness + ReadBackingSpan/WriteBackingSpan + CopyBytes + ready_backing/vacated/count.
+    mutable st: |lce|::LifecycleEmitState = mk_lc_state();
+    mutable rspec: |lce|::RelocationLifecycleSpec = |lce|::RelocationLifecycleSpec {
+        has_structural: true,
+        has_profile_type: true,
+        run_is_record_with_fields: true,
+        source_profile_has_home: true,
+        dst_profile_has_home: true,
+        owner_storage_path_valid: true,
+        run_backing_region_offset: 0u32,
+        total_indices: 4u64,
+        run_indices: 1u64,
+        dst_indices: 1u64,
+        src_profile_indices: 1u64,
+        dst_profile_indices: 1u64,
+        run_place: 10u64,
+        dst_place: 11u64,
+        src_profile_place: 12u64,
+        dst_profile_place: 13u64,
+        result_place: 22u64,
+        layout_spec: mk_lc_base_layout(|al|::OP_RELOCATE, |al|::OWNER_RUN)
+    };
+    let s_rel: u8 = |lce|::emit_relocation_lifecycle(@mutable st, @mutable insts[..], @mutable fps[..], @mutable ptrs[..], rspec);
+    assert_true(s_rel == |lce|::LC_OK && st.fp_len == 2u64 && st.ptr_len == 1u64 && ptrs[0u64].place == 22u64);
+    match fps[0u64].role {
+        |lce|::LifecycleFootprintRole::ReadBackingSpan -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match fps[1u64].role {
+        |lce|::LifecycleFootprintRole::WriteBackingSpan -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Negative twin: relocation requires Run owner (Extent owner refused).
+    rspec.layout_spec.owner_kind = |al|::OWNER_EXTENT;
+    assert_true(|lce|::emit_relocation_lifecycle(@mutable st, @mutable insts[..], @mutable fps[..], @mutable ptrs[..], rspec) == |lce|::LC_ERR_CUSTODY);
+
+    // 2. MoveOut lifecycle: single Moved sum + RequireNonzero(ready) + TransferImageDecode + tag 0 + ptr.
+    st = mk_lc_state();
+    mutable mspec: |lce|::MoveOutLifecycleSpec = |lce|::MoveOutLifecycleSpec {
+        has_structural: true,
+        has_profile_type: true,
+        owner_storage_path_valid: true,
+        profile_has_home: true,
+        result_is_single_moved_sum: true,
+        moved_field_count: 2u64,
+        owner_type_matches: true,
+        schema_type_matches: true,
+        total_indices: 2u64,
+        storage_indices: 1u64,
+        profile_indices: 1u64,
+        storage_place: 10u64,
+        profile_place: 12u64,
+        result_place: 23u64,
+        result_shape_bytes: 40u32,
+        result_tag_offset: 0u32,
+        owner_field_offset: 8u32,
+        owner_field_bytes: 16u32,
+        value_field_offset: 24u32,
+        layout_size_bytes: 16u64
+    };
+    let s_mo: u8 = |lce|::emit_move_out_lifecycle(@mutable st, @mutable insts[..], @mutable ptrs[..], mspec);
+    assert_true(s_mo == |lce|::LC_OK && st.ptr_len == 1u64 && ptrs[0u64].place == 23u64 && st.inst_len > 30u64);
+
+    // Negative twin: mismatched schema type refused.
+    mspec.schema_type_matches = false;
+    assert_true(|lce|::emit_move_out_lifecycle(@mutable st, @mutable insts[..], @mutable ptrs[..], mspec) == |lce|::LC_ERR_CUSTODY);
 }
