@@ -567,3 +567,264 @@ public machine insert_visited_type_ref(
         }
     }
 }
+
+// =========================================================================
+// Canonical proof callable header ordering (`#20106`, `side_table_lowering.rs`)
+// Emit each machine header at declaration-assignment time before boundary
+// declarations so wire `ProofCallableHeader` order follows strictly ascending
+// `ProofDeclarationId`s, while retaining `(machine_id, decl_id)` and
+// `(boundary_id, decl_id)` tables for subsequent call-edge linking.
+// =========================================================================
+
+public const HEADER_KIND_MACHINE: u8 = 0u8;
+public const HEADER_KIND_BOUNDARY: u8 = 1u8;
+
+public const HEADER_ORDER_OK: u8 = 0u8;
+public const HEADER_ORDER_ERR_NON_CANONICAL: u8 = 1u8;
+public const HEADER_ORDER_ERR_CAPACITY: u8 = 2u8;
+public const HEADER_ORDER_ERR_ZERO_DECLARATION: u8 = 3u8;
+
+const MAX_DECL_ID_U32: u32 = 4294967295u32;
+
+public data ProofCallableHeaderSpec [copy] {
+    declaration_id: u32;
+    callable_id: u64;
+    kind: u8;
+    product_eligible: bool;
+    local_terminates: bool;
+    entry_requires: bool;
+    may_suspend: bool;
+    may_block: bool;
+}
+
+public data MachineHeaderInput [copy] {
+    has_declaration: bool;
+    machine_id: u64;
+    callable_id: u64;
+    local_terminates: bool;
+    entry_requires: bool;
+    may_suspend: bool;
+    may_block: bool;
+}
+
+public data BoundaryHeaderInput [copy] {
+    has_declaration: bool;
+    boundary_id: u64;
+    callable_id: u64;
+    executable: bool;
+    may_suspend: bool;
+    may_block: bool;
+}
+
+public data EmitHeadersOutcome [copy] {
+    status: u8;
+    header_count: u64;
+    machine_decl_count: u64;
+    boundary_decl_count: u64;
+    next_declaration_id: u32;
+}
+
+// Consumer-side strict canonical declaration-ID check (`#20106`).
+public machine verify_proof_callable_headers_canonical_order(
+    headers: @[ProofCallableHeaderSpec],
+    count: u64
+) -> u8 {
+    let lim: u64 = match count <= headers.length {
+        true -> count,
+        false -> headers.length
+    };
+    scan(headers, 0u64, lim, 0u32)
+
+    machine scan(
+        headers: @[ProofCallableHeaderSpec],
+        index: u64,
+        lim: u64,
+        prev_decl_id: u32
+    ) -> u8
+        requires index <= lim && lim <= headers.length
+        terminates by lim - index
+    {
+        transition index == lim {
+            true -> HEADER_ORDER_OK,
+            false -> {
+                let cur_id: u32 = headers[index].declaration_id;
+                transition cur_id == 0u32 {
+                    true -> HEADER_ORDER_ERR_ZERO_DECLARATION,
+                    false -> {
+                        transition index > 0u64 && cur_id <= prev_decl_id {
+                            true -> HEADER_ORDER_ERR_NON_CANONICAL,
+                            false -> scan(headers, index + 1u64, lim, cur_id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `populate_side_table_proof_scope` (`#20106`): emit each machine's
+// `ProofCallableHeaderSpec` as its declaration ID is assigned, then emit each
+// boundary header as its declaration ID is assigned so both tables and headers
+// are strictly ordered by `declaration_id`.
+public machine emit_proof_callable_headers_in_declaration_order(
+    machines: @[MachineHeaderInput],
+    boundaries: @[BoundaryHeaderInput],
+    start_decl_id: u32,
+    headers_out: @mutable [ProofCallableHeaderSpec],
+    machine_decls_out: @mutable [MachineDeclEntry],
+    boundary_decls_out: @mutable [BoundaryDeclEntry]
+) -> EmitHeadersOutcome {
+    transition start_decl_id == 0u32 {
+        true ->
+            EmitHeadersOutcome {
+                status: HEADER_ORDER_ERR_ZERO_DECLARATION,
+                header_count: 0u64,
+                machine_decl_count: 0u64,
+                boundary_decl_count: 0u64,
+                next_declaration_id: 0u32
+            },
+        false -> emit_machines(machines, boundaries, 0u64, start_decl_id, 0u64, 0u64, headers_out, machine_decls_out, boundary_decls_out)
+    }
+
+    machine emit_machines(
+        machines: @[MachineHeaderInput],
+        boundaries: @[BoundaryHeaderInput],
+        index: u64,
+        next_id: u32,
+        header_count: u64,
+        machine_count: u64,
+        headers_out: @mutable [ProofCallableHeaderSpec],
+        machine_decls_out: @mutable [MachineDeclEntry],
+        boundary_decls_out: @mutable [BoundaryDeclEntry]
+    ) -> EmitHeadersOutcome
+        requires index <= machines.length && header_count <= headers_out.length && machine_count <= machine_decls_out.length
+        terminates by machines.length - index
+    {
+        transition index == machines.length {
+            true -> emit_boundaries(boundaries, 0u64, next_id, header_count, machine_count, 0u64, headers_out, boundary_decls_out),
+            false -> {
+                let row: MachineHeaderInput = machines[index];
+                transition !row.has_declaration {
+                    true ->
+                        emit_machines(
+                            machines,
+                            boundaries,
+                            index + 1u64,
+                            next_id,
+                            header_count,
+                            machine_count,
+                            headers_out,
+                            machine_decls_out,
+                            boundary_decls_out
+                        ),
+                    false -> {
+                        transition header_count >= headers_out.length || machine_count >= machine_decls_out.length || next_id == MAX_DECL_ID_U32 {
+                            true ->
+                                EmitHeadersOutcome {
+                                    status: HEADER_ORDER_ERR_CAPACITY,
+                                    header_count: header_count,
+                                    machine_decl_count: machine_count,
+                                    boundary_decl_count: 0u64,
+                                    next_declaration_id: next_id
+                                },
+                            false -> {
+                                headers_out[header_count] = ProofCallableHeaderSpec {
+                                    declaration_id: next_id,
+                                    callable_id: row.callable_id,
+                                    kind: HEADER_KIND_MACHINE,
+                                    product_eligible: true,
+                                    local_terminates: row.local_terminates,
+                                    entry_requires: row.entry_requires,
+                                    may_suspend: row.may_suspend,
+                                    may_block: row.may_block
+                                };
+                                machine_decls_out[machine_count] = MachineDeclEntry { machine_id: row.machine_id, proof_decl_id: next_id };
+                                emit_machines(
+                                    machines,
+                                    boundaries,
+                                    index + 1u64,
+                                    next_id + 1u32,
+                                    header_count + 1u64,
+                                    machine_count + 1u64,
+                                    headers_out,
+                                    machine_decls_out,
+                                    boundary_decls_out
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_boundaries(
+        boundaries: @[BoundaryHeaderInput],
+        index: u64,
+        next_id: u32,
+        header_count: u64,
+        machine_count: u64,
+        boundary_count: u64,
+        headers_out: @mutable [ProofCallableHeaderSpec],
+        boundary_decls_out: @mutable [BoundaryDeclEntry]
+    ) -> EmitHeadersOutcome
+        requires index <= boundaries.length && header_count <= headers_out.length && boundary_count <= boundary_decls_out.length
+        terminates by boundaries.length - index
+    {
+        transition index == boundaries.length {
+            true ->
+                EmitHeadersOutcome {
+                    status: HEADER_ORDER_OK,
+                    header_count: header_count,
+                    machine_decl_count: machine_count,
+                    boundary_decl_count: boundary_count,
+                    next_declaration_id: next_id
+                },
+            false -> {
+                let row: BoundaryHeaderInput = boundaries[index];
+                transition !row.has_declaration {
+                    true -> emit_boundaries(boundaries, index + 1u64, next_id, header_count, machine_count, boundary_count, headers_out, boundary_decls_out),
+                    false -> {
+                        transition header_count >= headers_out.length || boundary_count >= boundary_decls_out.length || next_id == MAX_DECL_ID_U32 {
+                            true ->
+                                EmitHeadersOutcome {
+                                    status: HEADER_ORDER_ERR_CAPACITY,
+                                    header_count: header_count,
+                                    machine_decl_count: machine_count,
+                                    boundary_decl_count: boundary_count,
+                                    next_declaration_id: next_id
+                                },
+                            false -> {
+                                headers_out[header_count] = ProofCallableHeaderSpec {
+                                    declaration_id: next_id,
+                                    callable_id: row.callable_id,
+                                    kind: HEADER_KIND_BOUNDARY,
+                                    product_eligible: row.executable,
+                                    local_terminates: false,
+                                    entry_requires: false,
+                                    may_suspend: row.may_suspend,
+                                    may_block: row.may_block
+                                };
+                                boundary_decls_out[boundary_count] = BoundaryDeclEntry {
+                                    boundary_id: row.boundary_id,
+                                    proof_decl_id: next_id,
+                                    executable: row.executable
+                                };
+                                emit_boundaries(
+                                    boundaries,
+                                    index + 1u64,
+                                    next_id + 1u32,
+                                    header_count + 1u64,
+                                    machine_count,
+                                    boundary_count + 1u64,
+                                    headers_out,
+                                    boundary_decls_out
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

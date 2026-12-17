@@ -1811,3 +1811,114 @@ public machine test_wired_publication_subpackages()
     fail_if(|pub_ep|::publication_selection_target_kind(false, true, true, false, 7u64, 0u64) != 2u8);
     fail_if(|pub_ep|::publication_selection_target_kind(true, false, false, false, 7u64, 0u64) != 2u8);
 }
+
+public machine test_proof_callable_headers_issued_in_declaration_order()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    // Mixed machine + boundary declarations (including an undeclared machine skipped).
+    let machines: [|psc|::MachineHeaderInput; 3] = [
+        |psc|::MachineHeaderInput {
+            has_declaration: true,
+            machine_id: 1u64,
+            callable_id: 101u64,
+            local_terminates: true,
+            entry_requires: true,
+            may_suspend: false,
+            may_block: false
+        },
+        |psc|::MachineHeaderInput {
+            has_declaration: false,
+            machine_id: 2u64,
+            callable_id: 0u64,
+            local_terminates: false,
+            entry_requires: false,
+            may_suspend: false,
+            may_block: false
+        },
+        |psc|::MachineHeaderInput {
+            has_declaration: true,
+            machine_id: 3u64,
+            callable_id: 103u64,
+            local_terminates: false,
+            entry_requires: false,
+            may_suspend: true,
+            may_block: false
+        }
+    ];
+    let boundaries: [|psc|::BoundaryHeaderInput; 2] = [
+        |psc|::BoundaryHeaderInput {
+            has_declaration: true,
+            boundary_id: 1u64,
+            callable_id: 201u64,
+            executable: true,
+            may_suspend: false,
+            may_block: true
+        },
+        |psc|::BoundaryHeaderInput {
+            has_declaration: true,
+            boundary_id: 2u64,
+            callable_id: 202u64,
+            executable: false,
+            may_suspend: false,
+            may_block: false
+        }
+    ];
+    mutable headers: [|psc|::ProofCallableHeaderSpec; 4];
+    mutable mdecls: [|psc|::MachineDeclEntry; 2];
+    mutable bdecls: [|psc|::BoundaryDeclEntry; 2];
+
+    let out: |psc|::EmitHeadersOutcome = |psc|::emit_proof_callable_headers_in_declaration_order(
+        @machines[..],
+        @boundaries[..],
+        1u32,
+        @mutable headers[..],
+        @mutable mdecls[..],
+        @mutable bdecls[..]
+    );
+    fail_if(out.status != |psc|::HEADER_ORDER_OK);
+    fail_if(out.header_count != 4u64 || out.machine_decl_count != 2u64 || out.boundary_decl_count != 2u64 || out.next_declaration_id != 5u32);
+    // Machines emitted first (decl IDs 1, 2), then boundaries (decl IDs 3, 4) -> strictly ascending.
+    fail_if(|psc|::verify_proof_callable_headers_canonical_order(@headers[..], out.header_count) != |psc|::HEADER_ORDER_OK);
+    fail_if(headers[0u64].declaration_id != 1u32 || headers[0u64].kind != |psc|::HEADER_KIND_MACHINE || !headers[0u64].entry_requires);
+    fail_if(headers[1u64].declaration_id != 2u32 || headers[1u64].kind != |psc|::HEADER_KIND_MACHINE || !headers[1u64].may_suspend);
+    fail_if(headers[2u64].declaration_id != 3u32 || headers[2u64].kind != |psc|::HEADER_KIND_BOUNDARY || !headers[2u64].may_block);
+    fail_if(headers[3u64].declaration_id != 4u32 || headers[3u64].kind != |psc|::HEADER_KIND_BOUNDARY || headers[3u64].product_eligible);
+
+    // Declaration tables support pass-2 call linking.
+    let m3: |psc|::MachineDeclLookup = |psc|::declaration_for_machine(@mdecls[..], out.machine_decl_count, 3u64);
+    fail_if(!m3.found || m3.proof_decl_id != 2u32);
+    let b1: |psc|::BoundaryDeclLookup = |psc|::declaration_for_boundary(@bdecls[..], out.boundary_decl_count, 1u64);
+    fail_if(!b1.found || b1.proof_decl_id != 3u32 || !b1.executable);
+
+    // Negative twin 1: reversed order (boundary before machine) fails with HEADER_ORDER_ERR_NON_CANONICAL.
+    mutable reversed: [|psc|::ProofCallableHeaderSpec; 2] = [headers[2u64], headers[0u64]];
+    fail_if(|psc|::verify_proof_callable_headers_canonical_order(@reversed[..], 2u64) != |psc|::HEADER_ORDER_ERR_NON_CANONICAL);
+
+    // Negative twin 2: duplicate declaration ID fails with HEADER_ORDER_ERR_NON_CANONICAL.
+    reversed[0u64] = headers[0u64];
+    reversed[1u64] = headers[0u64];
+    fail_if(|psc|::verify_proof_callable_headers_canonical_order(@reversed[..], 2u64) != |psc|::HEADER_ORDER_ERR_NON_CANONICAL);
+
+    // Negative twin 3: zero start_decl_id and short header buffer fail closed.
+    let zero_out: |psc|::EmitHeadersOutcome = |psc|::emit_proof_callable_headers_in_declaration_order(
+        @machines[..],
+        @boundaries[..],
+        0u32,
+        @mutable headers[..],
+        @mutable mdecls[..],
+        @mutable bdecls[..]
+    );
+    fail_if(zero_out.status != |psc|::HEADER_ORDER_ERR_ZERO_DECLARATION);
+
+    mutable short_headers: [|psc|::ProofCallableHeaderSpec; 3];
+    let short_out: |psc|::EmitHeadersOutcome = |psc|::emit_proof_callable_headers_in_declaration_order(
+        @machines[..],
+        @boundaries[..],
+        1u32,
+        @mutable short_headers[..],
+        @mutable mdecls[..],
+        @mutable bdecls[..]
+    );
+    fail_if(short_out.status != |psc|::HEADER_ORDER_ERR_CAPACITY);
+}
