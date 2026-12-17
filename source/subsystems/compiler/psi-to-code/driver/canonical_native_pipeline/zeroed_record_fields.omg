@@ -481,7 +481,7 @@ machine initialize_record(
 
 // Incoming parameters and call results both define consecutive registers
 // in declaration order. Use the same field homes and reaching definitions.
-public machine bind_call_result(
+public machine bind_record(
     locals: @mutable LocalFields,
     place: u64,
     reg: u64,
@@ -561,34 +561,65 @@ public machine return_fields(
     }
 }
 
-// Register order is the packed declaration order on both sides of
-// the call. The callee has independent slots, so writes cannot escape.
+// Machine parameters start at register one. Each block parameter
+// needs fresh registers beyond the compacted scalar definitions, shared
+// by every incoming edge regardless of block traversal order.
 public machine bind_parameters(
     locals: @mutable LocalFields,
-    records: @|inputs|::Table
+    records: @|inputs|::Table,
+    blocks: @[|inputs|::BlockInputs]
 ) -> bool {
     let span: |inputs|::Span = locals.layout.parameters.span;
-    walk(locals, records, span.first as u64, span.count as u64, 0)
+    let count: u64 = span.fields as u64;
+    count <= |ir|::MAX_ABSTRACT_CALL_ARGS && bind(locals, records, span.first as u64, span.count as u64, 1, 1 +| count) && walk(locals, records, blocks, 0)
 
     machine walk(
         locals: @mutable LocalFields,
         records: @|inputs|::Table,
+        blocks: @[|inputs|::BlockInputs],
+        index: u64
+    ) -> bool
+        requires index <=
+        blocks.length
+        terminates by
+        blocks.length - index
+    {
+        transition index == blocks.length {
+            true -> true,
+            false -> {
+                let span: |inputs|::Span = blocks[index].parameters;
+                let start: u64 = locals.next_register;
+                let end: u64 = start +| (span.fields as u64);
+                transition {
+                    end > |ir|::MAX_ABSTRACT_VREGS || !bind(locals, records, span.first as u64, span.count as u64, start, end) -> false,
+                    _ -> {
+                        locals.next_register = end;
+                        walk(locals, records, blocks, index + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine bind(
+        locals: @mutable LocalFields,
+        records: @|inputs|::Table,
         slot: u64,
         remaining: u64,
-        base: u64
+        base: u64,
+        end: u64
     ) -> bool
         terminates by remaining
     {
         transition {
-            remaining == 0 -> base == (locals.layout.parameters.span.fields as u64),
+            remaining == 0 -> base == end,
             slot >= records.count || slot >= records.rows.length -> false,
             _ -> {
                 let row: |inputs|::Input = records.rows[slot];
-                let end: u64 = base +| row.count;
                 transition {
-                    end > |ir|::MAX_ABSTRACT_CALL_ARGS || !establish(locals, row.place, row.count) -> false,
-                    !bind_fields(locals, row.place, base +| 1, row.count, 0) -> false,
-                    _ -> walk(locals, records, slot + 1, remaining - 1, end)
+                    row.count == 0 || base > end || row.count > end - base -> false,
+                    !bind_record(locals, row.place, base, row.count) -> false,
+                    _ -> bind(locals, records, slot + 1, remaining - 1, base + row.count, end)
                 }
             }
         }
@@ -656,36 +687,113 @@ machine forward_fields(
             }
         }
     }
+}
+machine field_type(
+    scalar: |body|::ScalarType
+) -> u8 {
+    match |body|::is_boolean(scalar) {
+        true -> |ir|::SCALAR_TYPE_BOOL,
+        false -> |ir|::integer_type(scalar.width, scalar.signed)
+    }
+}
 
-    // An unwritten leaf is an implicit zero until an ABI operand needs
-    // a register. Emit it at this use. A sibling block may reach the same
-    // home without passing through this definition.
-    machine operand(
+// An unwritten leaf is an implicit zero until an operand needs
+// a register. Emit it at this use. A sibling block may reach the same
+// home without passing through this definition.
+machine operand(
+    locals: @mutable LocalFields,
+    field: LocalField,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64
+) -> u64 {
+    let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, field);
+    let id: u64 = locals.next_register;
+    transition {
+        field.place == 0 || field.written != hit.found -> 0,
+        hit.found -> hit.value_register as u64,
+        id == 0 || id >= |ir|::MAX_ABSTRACT_VREGS -> 0,
+        _ -> {
+            let scalar: |body|::ScalarType = |body|::local_field_type(@locals.layout, field.place, field.position);
+            let ty: u8 = field_type(scalar);
+            let dest: u64 = $cursor;
+            let step: FieldStep = emit_read(id, ty, dest, false, 0, scalar, operations);
+            transition step.ok {
+                false -> 0,
+                true -> {
+                    $cursor = step.next_dest;
+                    locals.next_register = id + 1;
+                    id
+                }
+            }
+        }
+    }
+}
+
+// A record edge is a parallel assignment of its scalar leaves.
+// Only the source may need an implicit zero. The destination must be
+// a register already bound by its block's parameter declaration.
+public machine edge_bindings(
+    locals: @mutable LocalFields,
+    records: @|inputs|::Table,
+    actual: |inputs|::Span,
+    formal: |inputs|::Span,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64,
+    bindings: @mutable |ir|::ScalarBindings
+) -> bool {
+    |inputs|::matches(records, actual, formal) && walk(
+        locals,
+        records,
+        actual.first as u64,
+        formal.first as u64,
+        actual.count as u64,
+        0,
+        actual.fields as u64,
+        operations,
+        cursor,
+        bindings
+    )
+
+    machine walk(
         locals: @mutable LocalFields,
-        field: LocalField,
+        records: @|inputs|::Table,
+        source: u64,
+        target: u64,
+        places: u64,
+        field: u64,
+        remaining: u64,
         operations: @mutable [|ir|::AdmittedOpInput],
-        cursor: @mutable u64
-    ) -> u64 {
-        let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, field);
-        let id: u64 = locals.next_register;
+        cursor: @mutable u64,
+        bindings: @mutable |ir|::ScalarBindings
+    ) -> bool
+        terminates by remaining
+    {
+        let index: u64 = bindings.count;
         transition {
-            field.place == 0 || field.written != hit.found -> 0,
-            hit.found -> hit.value_register as u64,
-            id == 0 || id >= |ir|::MAX_ABSTRACT_VREGS -> 0,
+            remaining == 0 -> places == 0,
+            places == 0 || source >= records.rows.length || target >= records.rows.length || index >= bindings.rows.length -> false,
             _ -> {
-                let scalar: |body|::ScalarType = |body|::local_field_type(@locals.layout, field.place, field.position);
-                let ty: u8 = match |body|::is_boolean(scalar) {
-                    true -> |ir|::SCALAR_TYPE_BOOL,
-                    false -> |ir|::integer_type(scalar.width, scalar.signed)
-                };
-                let dest: u64 = $cursor;
-                let step: FieldStep = emit_read(id, ty, dest, false, 0, scalar, operations);
-                transition step.ok {
-                    false -> 0,
-                    true -> {
-                        $cursor = step.next_dest;
-                        locals.next_register = id + 1;
-                        id
+                let from: |inputs|::Input = records.rows[source];
+                let to: |inputs|::Input = records.rows[target];
+                let param: LocalField = field_at(locals, to.place, field);
+                let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, param);
+                let arg: LocalField = field_at(locals, from.place, field);
+                let reg: u64 = operand(locals, arg, operations, cursor);
+                transition {
+                    reg == 0 || field >= to.count || !param.written || !hit.found || hit.value_register == 0 -> false,
+                    _ -> {
+                        bindings.rows[index] = |ir|::ScalarBinding {
+                            parameter: hit.value_register as u64,
+                            argument: reg,
+                            scalar_type: field_type(|body|::local_field_type(@locals.layout, to.place, field))
+                        };
+                        bindings.count = index + 1;
+                        let next: u64 = ((field + 1 == to.count) as u64);
+                        let position: u64 = match next == 0 {
+                            true -> field + 1,
+                            false -> 0
+                        };
+                        walk(locals, records, source + next, target + next, places -| next, position, remaining - 1, operations, cursor, bindings)
                     }
                 }
             }

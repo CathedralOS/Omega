@@ -35,6 +35,14 @@ public data Span [copy] {
     loans: u16;
 }
 
+// Each block declares one list of places. Its outgoing edges carry
+// separate lists, even when both successors name the same block.
+public data BlockInputs [copy] {
+    parameters: Span;
+    taken: Span;
+    other: Span;
+}
+
 public data Formals [copy] {
     span: Span;
     start: u64;
