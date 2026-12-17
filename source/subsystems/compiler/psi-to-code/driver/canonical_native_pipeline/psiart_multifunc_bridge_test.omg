@@ -567,6 +567,47 @@ public machine test_record_call_transfers_only_the_owned_cleanup(
     require_ok(!compile_helper(bufs));
 }
 
+// Two shared views of one record remain separate formal places. A
+// projection from the second must select the second pair of ABI slots.
+public machine test_two_shared_record_inputs_bind_independent_field_ranges(
+    bufs: @mutable PsiartMultifuncTestBufs
+)
+    satisfies PsiartMultifuncBridgeTests::run
+    crashes? Trap
+{
+    direct_call_input(bufs);
+    owned_record(@mutable bufs.publish_input, 2);
+    bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_SHARED_BORROW;
+    bufs.publish_input.struct_args[1] = bufs.publish_input.struct_args[0];
+    bufs.publish_input.struct_arg_count = 2;
+    bufs.publish_input.struct_ops[1].count_a = 2;
+    bufs.publish_input.structural_params[0].access = |selectors|::ACCESS_SHARED_BORROW;
+    require_ok(|canonical_publish|::push_parameter_place(@mutable bufs.publish_input, 0, 1, |selectors|::ACCESS_SHARED_BORROW, false) == 3);
+    bufs.publish_input.machine_param_order[1] = 1;
+    bufs.publish_input.machine_param_order_count = 2;
+    bufs.publish_input.machines[1].param_order_count = 2;
+    bufs.publish_input.machines[1].structural_place_count = 2;
+    bufs.publish_input.machines[1].structural_param_count = 2;
+    bufs.publish_input.struct_ops[2].id_a = 3;
+    require_ok(compile_helper(bufs));
+    require_ok(bufs.bridge_workspace.input_program.operations[2].arguments.count == 4);
+    require_ok(bufs.bridge_workspace.input_program.arguments.values[0] == 1 && bufs.bridge_workspace.input_program.arguments.values[1] == 2);
+    require_ok(bufs.bridge_workspace.input_program.arguments.values[2] == 1 && bufs.bridge_workspace.input_program.arguments.values[3] == 2);
+    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_count == 4);
+    require_ok(bufs.bridge_workspace.input_program.operations[3].left_value_id == 3);
+    require_ok(bufs.bridge_workspace.input_program.operations[3].result_value_id == 5);
+
+    bufs.publish_input.structural_params[1].access = |selectors|::ACCESS_OWNED;
+    require_ok(!compile_helper(bufs));
+    bufs.publish_input.structural_params[1].access = |selectors|::ACCESS_SHARED_BORROW;
+    bufs.publish_input.struct_ops[1].count_a = 1;
+    require_ok(!compile_helper(bufs));
+    bufs.publish_input.struct_ops[1].count_a = 2;
+    bufs.publish_input.structural_places[2] = bufs.publish_input.structural_places[1];
+    bufs.publish_input.structural_places[2].place_id = 3;
+    require_ok(!compile_helper(bufs));
+}
+
 public machine test_structural_call_binds_scalar_arguments_in_wire_order(
     bufs: @mutable PsiartMultifuncTestBufs
 )

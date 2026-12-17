@@ -1,6 +1,7 @@
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 // Only nonescaping records with direct scalar fields and read-only scalar arrays reach this path.
 // Wire admission proves the declaration, place owner, and stored scalar type.
-// All writes stay in the acyclic entry block, so even a later read has
+// All writes precede control flow splits, so even a later read has
 // either the original zero or one exact reaching store. No address escapes.
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
@@ -459,20 +460,41 @@ machine initialize_record(
 
 // Register order is the packed declaration order on both sides of
 // the call. The callee has independent slots, so writes cannot escape.
-public machine bind_parameter(
-    locals: @mutable LocalFields
+public machine bind_parameters(
+    locals: @mutable LocalFields,
+    records: @|inputs|::Table
 ) -> bool {
-    let place: u64 = locals.layout.parameter.place;
-    let count: u64 = locals.layout.parameter.count;
-    transition {
-        place == 0 -> count == 0,
-        count == 0 || count > |ir|::MAX_ABSTRACT_CALL_ARGS || !establish(locals, place, count) -> false,
-        _ -> bind(locals, place, count, 0)
+    let span: |inputs|::Span = locals.layout.parameters.span;
+    walk(locals, records, span.first as u64, span.count as u64, 0)
+
+    machine walk(
+        locals: @mutable LocalFields,
+        records: @|inputs|::Table,
+        slot: u64,
+        remaining: u64,
+        base: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> base == (locals.layout.parameters.span.fields as u64),
+            slot >= records.count || slot >= records.rows.length -> false,
+            _ -> {
+                let row: |inputs|::Input = records.rows[slot];
+                let end: u64 = base +| row.count;
+                transition {
+                    end > |ir|::MAX_ABSTRACT_CALL_ARGS || !establish(locals, row.place, row.count) -> false,
+                    !bind(locals, row.place, base, row.count, 0) -> false,
+                    _ -> walk(locals, records, slot + 1, remaining - 1, end)
+                }
+            }
+        }
     }
 
     machine bind(
         locals: @mutable LocalFields,
         place: u64,
+        base: u64,
         count: u64,
         field: u64
     ) -> bool
@@ -483,8 +505,8 @@ public machine bind_parameter(
             true -> true,
             false -> {
                 let target: LocalField = field_at(locals, place, field);
-                transition store_field(locals, target, field + 1) {
-                    true -> bind(locals, place, count, field + 1),
+                transition store_field(locals, target, base +| field +| 1) {
+                    true -> bind(locals, place, base, count, field + 1),
                     false -> false
                 }
             }
@@ -495,6 +517,30 @@ public machine bind_parameter(
 // Forward only exact reaching definitions. A zeroed field with no
 // definition would need a new constant before the call.
 public machine call_arguments(
+    locals: @LocalFields,
+    records: @|inputs|::Table,
+    slot: u64,
+    remaining: u64,
+    values: @mutable [u64]
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> values.length == 0,
+        slot >= records.count || slot >= records.rows.length -> false,
+        _ -> {
+            let row: |inputs|::Input = records.rows[slot];
+            let count: u64 = row.count;
+            transition {
+                count == 0 || count > values.length -> false,
+                !forward_fields(locals, row.place, @mutable values[..count], 0) -> false,
+                _ -> call_arguments(locals, records, slot + 1, remaining - 1, @mutable values[count..])
+            }
+        }
+    }
+}
+
+machine forward_fields(
     locals: @LocalFields,
     place: u64,
     values: @mutable [u64],
@@ -513,7 +559,7 @@ public machine call_arguments(
                     let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, field);
                     values[index] = hit.value_register as u64;
                     transition hit.found && hit.value_register != 0 {
-                        true -> call_arguments(locals, place, values, index + 1),
+                        true -> forward_fields(locals, place, values, index + 1),
                         false -> false
                     }
                 }
@@ -560,7 +606,7 @@ public machine lower(
                 next_dest: dest
             }
         },
-        !in_acyclic_entry && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED ->
+        !in_acyclic_entry && op.kind != |structural|::OP_ESTABLISH_RECORD && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED ->
             rejected,
         op.left == 0 || (op.argument_count != 0 && !|body|::local_constructor(op.kind)) || op.callee != 0 -> rejected,
         op.left > locals.arrays.length -> rejected,

@@ -7,6 +7,7 @@ use codecs/machines/scalar_machine_body.omg as body;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/cursor.omg;
 use {psi_declaration_encoding}/tags.omg;
+use codecs/layout/record_inputs.omg as inputs;
 use codecs/layout/native_record_places.omg as homes;
 use codecs/structural/structural_operation_encode.omg as structural;
 
@@ -378,8 +379,8 @@ public machine test_block_arrivals_agree_on_the_live_affine_root()
         ..
     };
     locals.ordered = true;
-    locals.root_count = 1;
-    locals.roots[0] = 1;
+    locals.roots = 1;
+    locals.plain = 1;
     require_true(|homes|::record_arrival(@mutable locals, 800, 1));
     require_true(|homes|::record_arrival(@mutable locals, 900, 0));
     require_true(!|homes|::record_arrival(@mutable locals, 900, 1));
@@ -393,6 +394,51 @@ public machine test_block_arrivals_agree_on_the_live_affine_root()
     require_true(!|homes|::record_arrival(@mutable locals, 700, 2));
 }
 
+public machine test_cleanup_tracks_each_owner_and_checks_establishment_order()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 64;
+    locals.slots[63] = |homes|::Place {
+        live: true,
+        count: 1,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        order: 1,
+        ..
+    };
+    locals.slots[0] = locals.slots[63];
+    locals.slots[0].order = 2;
+    let high: u64 = |homes|::bit(64);
+    require_true(high != 0 && |homes|::bit(65) == 0);
+    locals.roots = high | 1u64;
+    locals.plain = locals.roots;
+    locals.ordered = true;
+    // DiscardRoot(1), DiscardRoot(64). The lower ID was established last.
+    mutable actions: [u8; 18];
+    actions[0] = 1;
+    actions[1] = 1;
+    actions[9] = 1;
+    actions[10] = 64;
+    mutable pos: |cursor|::Cursor;
+    let left: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 1, false);
+    require_true(left.ok && left.roots == high && pos.offset == 9);
+    require_true(|homes|::record_arrival(@mutable locals, 30, left.roots));
+    pos.offset = 0;
+    let right: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 2, false);
+    require_true(right.ok && right.roots == 0 && pos.offset == 18);
+    require_true(!|homes|::record_arrival(@mutable locals, 30, right.roots));
+    actions[1] = 64;
+    pos.offset = 0;
+    require_true(!|homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 2, false).ok);
+    actions[10] = 1;
+    pos.offset = 0;
+    require_true(!|homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 2, false).ok);
+    require_true(|homes|::pass_record(@mutable locals, 64, |tags|::ACCESS_OWNED));
+    require_true(!|homes|::readable_record(@locals, 64) && |homes|::readable_record(@locals, 1));
+    require_true(!|homes|::pass_record(@mutable locals, 64, |tags|::ACCESS_OWNED));
+}
+
 public machine test_shared_record_signature_retains_the_declared_referent_and_region()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
@@ -401,13 +447,23 @@ public machine test_shared_record_signature_retains_the_declared_referent_and_re
     ids[1] = |names|::IdentitySlot { start: 0, end: 3 };
     ids[2] = |names|::IdentitySlot { start: 3, end: 44 };
     let bytes: [u8; 44] = "Rowref(Row,region(owner(schema),ordinal(0)))";
-    mutable parameter: |homes|::RecordParameter = |homes|::RecordParameter { identity: 1, access: |tags|::ACCESS_SHARED_BORROW, .. };
+    mutable parameter: |inputs|::Input = |inputs|::Input { identity: 1, access: |tags|::ACCESS_SHARED_BORROW, .. };
     require_true(|body|::record_signature_matches(@bytes[..], @ids[..], 2, parameter));
     require_true(|body|::record_signature_matches(@bytes[..], @ids[..], 1, parameter));
     require_true(!|body|::record_signature_matches("Rowref(Raw,region(owner(schema),ordinal(0)))", @ids[..], 2, parameter));
     require_true(!|body|::record_signature_matches("Rowref(Row,region(owner(schema),ordinal(1)))", @ids[..], 2, parameter));
     require_true(!|body|::record_signature_matches(@bytes[..43], @ids[..], 2, parameter));
     require_true(!|body|::record_signature_matches(@bytes[..], @ids[..2], 2, parameter));
+    parameter.region = 1;
+    require_true(|body|::record_signature_matches("Rowref(Row,region(owner(schema),ordinal(1)))", @ids[..], 2, parameter));
+    require_true(!|body|::record_signature_matches(@bytes[..], @ids[..], 2, parameter));
+    parameter.region = 12;
+    ids[2].end = 45;
+    require_true(|body|::record_signature_matches("Rowref(Row,region(owner(schema),ordinal(12)))", @ids[..], 2, parameter));
+    parameter.region = 1;
+    require_true(!|body|::record_signature_matches("Rowref(Row,region(owner(schema),ordinal(01)))", @ids[..], 2, parameter));
+    parameter.region = 0;
+    ids[2].end = 44;
     parameter.access = |tags|::ACCESS_MUTABLE_BORROW;
     require_true(!|body|::record_signature_matches(@bytes[..], @ids[..], 2, parameter));
     parameter.access = |tags|::ACCESS_OWNED;

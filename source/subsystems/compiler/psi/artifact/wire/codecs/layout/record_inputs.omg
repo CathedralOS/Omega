@@ -1,0 +1,94 @@
+// Machine signatures and call sites each name an ordered range of
+// whole records. Scalar arguments already have their own value list.
+// The ranges live as long as the decoded module's block table.
+use {psi_declaration_encoding}/tags.omg;
+
+public data Input [copy] {
+    place: u64;
+    storage: u64;
+    count: u64;
+    identity: u32;
+    access: u8;
+    multiplicity: u8;
+    region: u8;
+}
+
+public data Span [copy] {
+    first: u16;
+    count: u16;
+    fields: u16;
+    loans: u16;
+}
+
+public data Formals [copy] {
+    span: Span;
+    start: u64;
+    end: u64;
+}
+
+public data Table {
+    rows: [Input; 1024];
+    count: u64;
+}
+
+// Only shared inputs introduce regions. A formal's field count is
+// filled in by its parameter place declaration, before linking calls.
+public machine append(
+    table: @mutable Table,
+    span: @mutable Span,
+    value: Input
+) -> bool {
+    let slot: u64 = table.count;
+    let loans: u16 = span.loans;
+    let count: u16 = span.count;
+    let fields: u64 = (span.fields as u64) +| value.count;
+    transition {
+        slot >= table.rows.length || fields > 64 || count >= 64 || loans > count -> false,
+        span.count != 0 && (span.first as u64) + (span.count as u64) != slot -> false,
+        _ -> {
+            match span.count == 0 {
+                true -> {
+                    span.first = slot as u16;
+                },
+                false -> {}
+            };
+            table.rows[slot] = value;
+            match value.access == |tags|::ACCESS_SHARED_BORROW {
+                true -> {
+                    table.rows[slot].region = loans as u8;
+                    span.loans = loans + 1;
+                },
+                false -> {}
+            };
+            span.count = count + 1;
+            span.fields = fields as u16;
+            table.count = slot + 1;
+            true
+        }
+    }
+}
+
+public machine matches(
+    table: @Table,
+    actual: Span,
+    expected: Span
+) -> bool {
+    actual.count == expected.count && actual.fields == expected.fields && check(table, actual.first as u64, expected.first as u64, actual.count as u64)
+
+    machine check(
+        table: @Table,
+        a: u64,
+        b: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            a >= table.count || b >= table.count || a >= table.rows.length || b >= table.rows.length -> false,
+            table.rows[a].storage != table.rows[b].storage || table.rows[a].access != table.rows[b].access || table.rows[a].count != table.rows[b].count ->
+                false,
+            _ -> check(table, a + 1, b + 1, remaining - 1)
+        }
+    }
+}

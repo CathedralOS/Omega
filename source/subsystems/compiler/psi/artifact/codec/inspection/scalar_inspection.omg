@@ -448,7 +448,7 @@ machine checked_body(
         decl.structural_parameters
     );
     let result: u64 = decl.result_type as u64;
-    let arity: u64 = body.parameter_count +| ((body.layout.parameter.place != 0) as u64);
+    let arity: u64 = body.parameter_count +| (body.layout.parameters.span.count as u64);
     body.ok = body.ok && valid_termination(@body, decl) && arity == decl.parameter_count && body.parameter_count <= parameters.length && body.operation_count <= operations.length
         && |scope|::signature_matches(bytes, identities, result, body.result.scalar_type) && matching_parameters(
         bytes,
@@ -550,7 +550,7 @@ machine linked_heads(
                             let callee: MachineSummary = summary.machines[index];
                             let first: u64 = callee.first_parameter;
                             transition {
-                                callee.body.layout.parameter.place != 0 || callee.body.requirements.count != 0 -> false,
+                                callee.body.layout.parameters.span.count != 0 || callee.body.requirements.count != 0 -> false,
                                 first > params.length || (caller.body.crash_mask & callee.body.crash_mask) != callee.body.crash_mask -> false,
                                 !|scalar|::same_type(caller.body.result.scalar_type, callee.body.result.scalar_type) -> false,
                                 !|scalar|::signature_matches(@summary.blocks, summary.blocks.rows[slot], @params[first..], callee.body.parameter_count, 0) ->

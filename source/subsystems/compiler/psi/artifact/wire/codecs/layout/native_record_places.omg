@@ -1,3 +1,4 @@
+use codecs/layout/record_inputs.omg as inputs;
 // Parameters and local operation-result places in a native scalar body. Keep field
 // identities separate from their positions in the packed record.
 use codecs/sections/structure/layout_catalog.omg as layout;
@@ -234,6 +235,7 @@ public data Place [copy] {
     multiplicity: u8;
     first_case: u64;
     case_count: u64;
+    order: u64;
     producer: u64;
     storage: u64;
     first: u64;
@@ -249,19 +251,6 @@ public data Place [copy] {
     live: bool;
 }
 
-// The call boundary carries a single plain record. Keep the
-// storage id for call linking and its identity for the checked declaration.
-public data RecordParameter [copy] {
-    multiplicity: u8;
-    access: u8;
-    place: u64;
-    storage: u64;
-    identity: u32;
-    count: u64;
-    start: u64;
-    end: u64;
-}
-
 // A zero root means the incoming path owes no discard. Block IDs
 // belong to the artifact and need not be dense.
 data BlockRoot [copy] {
@@ -272,13 +261,15 @@ data BlockRoot [copy] {
 public data Locals {
     arrivals: [BlockRoot; 512];
     arrival_count: u64;
-    // Zero for an owned parameter or a body with no structural input.
-    shared_parameter: u64;
+    shared_parameters: u64;
+    parameter_fields: u64;
     retire: u64;
     first_place: u64;
     slots: [Place; 64];
-    roots: [u64; 64];
-    root_count: u64;
+    // One bit per wire place. Copies, moves and cleanups can affect
+    // one root without disturbing the rest of the live record set.
+    roots: u64;
+    plain: u64;
     cases: [CaseFields; 64];
     case_count: u64;
     ids: [u64; 64];
@@ -298,12 +289,21 @@ public data Locals {
     total: u64;
 }
 
+public machine bit(
+    place: u64
+) -> u64 {
+    transition place > 0 && place <= 64 {
+        true -> 1u64 << (place - 1),
+        false -> 0
+    }
+}
+
 public machine declarations(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     records: @[|catalog|::StructuralRow],
     locals: @mutable Locals,
-    parameter: @mutable RecordParameter
+    parameters: @mutable [|inputs|::Input]
 ) -> bool {
     let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     // Rust numbers places from one in each machine. The Omega
@@ -311,7 +311,7 @@ public machine declarations(
     // For a parameterless caller the first operation owns the first
     // place. Peek its ID, then let read_places validate every row.
     let first: u64 = match {
-        parameter.place != 0 -> parameter.place - 1,
+        parameters.length != 0 && parameters[0].place != 0 -> parameters[0].place - 1,
         !n.ok || n.value == 0 -> 0,
         _ -> {
             mutable head: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
@@ -322,10 +322,8 @@ public machine declarations(
             }
         }
     };
-    locals.shared_parameter = match parameter.access == |tags|::ACCESS_SHARED_BORROW {
-        true -> parameter.place,
-        false -> 0
-    };
+    locals.shared_parameters = 0;
+    locals.parameter_fields = 0;
     locals.first_place = first;
     locals.arrival_count = 0;
     locals.count = first +| (n.value as u64);
@@ -338,47 +336,86 @@ public machine declarations(
     locals.ordered = false;
     locals.selected_case = 0;
     locals.closed = false;
-    locals.root_count = 0;
+    locals.roots = 0;
+    locals.plain = 0;
     transition {
         !n.ok || locals.count > locals.slots.length -> false,
-        parameter.place == 0 -> read_places(bytes, pos, records, locals, first, n.value as u64),
-        n.value == 0 || first >= locals.slots.length -> false,
+        parameters.length > n.value as u64 -> false,
+        _ -> read_parameters(bytes, pos, records, locals, parameters, first, n.value as u64, 0)
+    }
+}
+
+machine read_parameters(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    records: @[|catalog|::StructuralRow],
+    locals: @mutable Locals,
+    parameters: @mutable [|inputs|::Input],
+    first: u64,
+    count: u64,
+    index: u64
+) -> bool
+    requires index <= parameters.length
+    terminates by parameters.length - index
+{
+    let slot: u64 = first +| index;
+    transition {
+        index >= parameters.length -> {
+            locals.parameter_fields = locals.total;
+            read_places(bytes, pos, records, locals, slot, count -| index)
+        },
+        slot >= locals.slots.length -> false,
         _ -> {
+            let parameter: |inputs|::Input = parameters[index];
+            let start: u64 = locals.total;
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let decoded: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(@mutable reader, bytes);
             let row: u64 = record_index(records, parameter.storage, true, 0);
             pos.offset = reader.offset;
             transition {
-                id.status != |codec|::CODEC_OK || id.value != parameter.place || decoded.status != |codec|::CODEC_OK -> false,
-                decoded.value.tag != |places|::PLACE_PARAMETER || decoded.value.ordinal_or_pos != 0 || row >= records.length -> false,
+                id.status != |codec|::CODEC_OK || id.value != parameter.place || id.value != slot +| 1 || decoded.status != |codec|::CODEC_OK -> false,
+                decoded.value.tag != |places|::PLACE_PARAMETER || (decoded.value.ordinal_or_pos as u64) != index || row >= records.length -> false,
                 // A shared view carries no cleanup even for an affine referent.
                 parameter.access == |tags|::ACCESS_SHARED_BORROW && parameter.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> false,
                 parameter.access == |tags|::ACCESS_OWNED && parameter.multiplicity != records[row].header.multiplicity -> false,
                 !read_record(bytes, records, @records[row], locals, false) -> false,
                 _ -> {
-                    parameter.identity = records[row].header.identity;
-                    parameter.count = locals.total;
-                    locals.slots[first] = Place {
+                    let width: u64 = locals.total -| start;
+                    parameters[index].identity = records[row].header.identity;
+                    parameters[index].count = width;
+                    locals.slots[slot] = Place {
                         storage: parameter.storage,
+                        order: index + 1,
                         multiplicity: records[row].header.multiplicity,
-                        count: locals.total,
+                        first: start,
+                        count: width,
                         live: true,
                         ..
                     };
-                    match parameter.multiplicity == |tags|::MULTIPLICITY_AFFINE {
-                        true -> {
-                            locals.roots[0] = parameter.place;
-                            locals.root_count = 1;
+                    match {
+                        parameter.access == |tags|::ACCESS_SHARED_BORROW -> {
+                            locals.shared_parameters = locals.shared_parameters | bit(parameter.place);
                         },
-                        false -> {}
+                        parameter.multiplicity == |tags|::MULTIPLICITY_AFFINE -> {
+                            locals.roots = locals.roots | bit(parameter.place);
+                            locals.plain = locals.roots;
+                        },
+                        _ -> {}
                     };
-                    locals.established = 1;
-                    read_places(bytes, pos, records, locals, first + 1, (n.value as u64) - 1)
+                    locals.established = index + 1;
+                    read_parameters(bytes, pos, records, locals, parameters, first, count, index + 1)
                 }
             }
         }
     }
+}
+
+public machine is_shared(
+    locals: @Locals,
+    place: u64
+) -> bool {
+    (locals.shared_parameters & bit(place)) != 0
 }
 
 // Reuse only the declaration span. Producers and lifetimes belong to
@@ -820,19 +857,23 @@ public machine establish(
             invalid,
         _ -> {
             let row: Place = locals.slots[id - 1];
-            let top: u64 = locals.root_count;
             transition {
-                row.multiplicity == |tags|::MULTIPLICITY_AFFINE && top >= locals.roots.length -> invalid,
                 result.prefix.multiplicity != row.multiplicity || row.live || operation != row.producer || row.storage != result.prefix.structural_type ->
                     invalid,
                 _ -> {
-                    match row.multiplicity == |tags|::MULTIPLICITY_AFFINE && top < locals.roots.length {
+                    match row.multiplicity == |tags|::MULTIPLICITY_AFFINE {
                         true -> {
-                            locals.roots[top] = id;
-                            locals.root_count = top + 1;
+                            locals.roots = locals.roots | bit(id);
+                            match row.count != 0 && row.extent == 0 && row.case_count == 0 {
+                                true -> {
+                                    locals.plain = locals.plain | bit(id);
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
                     };
+                    locals.slots[id - 1].order = locals.established + 1;
                     locals.slots[id - 1].live = true;
                     locals.established = locals.established + 1;
                     locals.slots[id - 1]
@@ -881,7 +922,7 @@ public machine read_record_elements(
         element == home.extent -> true,
         slot >= sources.length || |operands|::decode_structural_argument(reader, bytes, @mutable source) != |codec|::CODEC_OK -> false,
         source.access != |tags|::ACCESS_OWNED || source.path.len != 0 || !stable_record(locals, source.place) -> false,
-        source.place == 0 || source.place == locals.shared_parameter || source.place > locals.slots.length || locals.slots[source.place - 1].storage != home.record_element ->
+        source.place == 0 || is_shared(locals, source.place) || source.place > locals.slots.length || locals.slots[source.place - 1].storage != home.record_element ->
             false,
         _ -> {
             sources[slot] = source.place as u8;
@@ -924,7 +965,7 @@ public machine array_index(
     }
 }
 
-// Only entry operations can establish a record or update its fields.
+// Straight-line operations establish records before control flow splits.
 // The graph check rejects cycles whenever the machine has local places.
 // An unrestricted entry record therefore has the same fields on every
 // incoming path. Affine homes may already have been consumed.
@@ -941,7 +982,7 @@ public machine stable_record(
     }
 }
 
-// After a split the record is read-only. Carry the exact owner on
+// After a split the record is read-only. Carry all live owners on
 // each edge, including edges that discharged it. Incoming paths must
 // agree before a block can observe the place or owe its cleanup.
 public machine record_arrival(
@@ -951,7 +992,7 @@ public machine record_arrival(
 ) -> bool {
     transition {
         locals.count == 0 -> root == 0,
-        root != 0 && (root > locals.slots.length || locals.root_count != 1 || locals.roots[0] != root) -> false,
+        (root & locals.roots & locals.plain) != root -> false,
         _ -> {
             let slot: u64 = arrival_slot(locals, block, 0);
             transition {
@@ -989,15 +1030,13 @@ public machine enter_branch(
         !locals.closed || locals.count == 0 -> true,
         _ -> {
             let slot: u64 = arrival_slot(locals, block, 0);
-            locals.root_count = 0;
+            locals.roots = 0;
             transition {
                 // A later predecessor may only confirm the state used here.
                 slot >= locals.arrival_count -> record_arrival(locals, block, 0),
                 slot >= locals.arrivals.length -> false,
                 _ -> {
-                    let root: u64 = locals.arrivals[slot].root;
-                    locals.roots[0] = root;
-                    locals.root_count = (root != 0) as u64;
+                    locals.roots = locals.arrivals[slot].root;
                     true
                 }
             }
@@ -1011,14 +1050,14 @@ public machine readable_record(
     locals: @Locals,
     place: u64
 ) -> bool {
-    stable_record(locals, place) || (place != 0 && place == locals.shared_parameter) || (locals.ordered && locals.root_count == 1 && locals.roots[0] == place)
+    stable_record(locals, place) || is_shared(locals, place) || (locals.ordered && (locals.roots & bit(place)) != 0)
 }
 
 machine owns_root(
     locals: @Locals,
     place: u64
 ) -> bool {
-    !locals.closed && locals.root_count == 1 && locals.roots[0] == place
+    !locals.closed && (locals.roots & bit(place)) != 0
 }
 
 // Unrestricted temporaries can have a RetireHome on the next jump.
@@ -1032,16 +1071,16 @@ public machine pass_record(
     let shared: bool = access == |tags|::ACCESS_SHARED_BORROW;
     transition {
         place == 0 || place > locals.count || place > locals.slots.length -> false,
-        !shared && (access != |tags|::ACCESS_OWNED || place == locals.shared_parameter) -> false,
+        !shared && (access != |tags|::ACCESS_OWNED || is_shared(locals, place)) -> false,
         _ -> {
             let home: Place = locals.slots[place - 1];
             transition {
                 !home.live || home.case_count != 0 || home.count == 0 || home.extent != 0 -> false,
-                place == locals.shared_parameter -> shared,
+                is_shared(locals, place) -> shared,
                 home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED -> {
                     match !shared {
                         true -> {
-                            locals.retire = place;
+                            locals.retire = locals.retire | bit(place);
                         },
                         false -> {}
                     };
@@ -1051,7 +1090,7 @@ public machine pass_record(
                 shared -> true,
                 _ -> {
                     locals.slots[place - 1].live = false;
-                    locals.root_count = 0;
+                    locals.roots = locals.roots ^ bit(place);
                     true
                 }
             }
@@ -1135,69 +1174,79 @@ machine find_field(
     }
 }
 
-// A whole affine value without claims or cleanup code still needs its
-// exact DiscardRoot on return, in reverse establishment order.
-public machine return_cleanup(
-    bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
-    locals: @Locals,
-    remaining: u64
-) -> bool
-    terminates by remaining
-{
-    transition {
-        remaining == 0 -> true,
-        remaining > locals.roots.length -> false,
-        !discard_root(bytes, pos, locals.roots[remaining - 1]) -> false,
-        _ -> return_cleanup(bytes, pos, locals, remaining - 1)
-    }
+public data RemainingRoots [copy] {
+    ok: bool;
+    roots: u64;
 }
 
-public machine discard_root(
+// Cleanups name whole places in reverse establishment order. Each
+// action must consume a different live owner or a just-passed temporary.
+// Check each branch against the original incoming set independently.
+public machine cleanup(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
-    dest: u64
-) -> bool {
-    whole_cleanup(bytes, pos, dest, |operands|::TAG_CLEANUP_DISCARD_ROOT)
-}
+    locals: @mutable Locals,
+    count: u64,
+    allow_retire: bool
+) -> RemainingRoots {
+    let roots: u64 = locals.roots;
+    walk(bytes, pos, locals, count, allow_retire, 65, roots)
 
-// A temporary passed by value can retire on the jump immediately
-// following the call. It is no longer available to subsequent blocks.
-public machine retire_argument(
-    bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
-    locals: @mutable Locals
-) -> bool {
-    let dest: u64 = locals.retire;
-    transition {
-        dest == 0 || dest > locals.slots.length || !stable_record(locals, dest) -> false,
-        !whole_cleanup(bytes, pos, dest, |operands|::TAG_CLEANUP_RETIRE_HOME) -> false,
-        _ -> {
-            locals.slots[dest - 1].live = false;
-            true
+    machine walk(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        locals: @mutable Locals,
+        remaining: u64,
+        allow_retire: bool,
+        before: u64,
+        roots: u64
+    ) -> RemainingRoots
+        terminates by remaining
+    {
+        let invalid: RemainingRoots = RemainingRoots { .. };
+        transition {
+            remaining == 0 -> RemainingRoots { ok: true, roots: roots },
+            remaining > locals.slots.length -> invalid,
+            _ -> {
+                mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+                mutable action: |operands|::AffineCleanupAction;
+                mutable transfers: [|operands|::ClaimTransfer; 0];
+                mutable obligations: [u64; 0];
+                let status: u8 = |operands|::decode_affine_cleanup_action(
+                    @mutable reader,
+                    bytes,
+                    @mutable action,
+                    @mutable transfers[..],
+                    @mutable obligations[..]
+                );
+                pos.offset = reader.offset;
+                let dest: u64 = action.subject.place;
+                let mask: u64 = bit(dest);
+                transition {
+                    status != |codec|::CODEC_OK || dest == 0 || dest > locals.slots.length -> invalid,
+                    locals.slots[dest - 1].order == 0 || locals.slots[dest - 1].order >= before -> invalid,
+                    _ -> {
+                        let order: u64 = locals.slots[dest - 1].order;
+                        transition {
+                            action.tag == |operands|::TAG_CLEANUP_DISCARD_ROOT && (roots & mask) != 0 ->
+                                walk(bytes, pos, locals, remaining - 1, allow_retire, order, roots ^ mask),
+                            action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && allow_retire && (locals.retire & mask) != 0 && stable_record(locals, dest) -> {
+                                locals.slots[dest - 1].live = false;
+                                walk(bytes, pos, locals, remaining - 1, allow_retire, order, roots)
+                            },
+                            _ -> invalid
+                        }
+                    }
+                }
+            }
         }
     }
-}
-
-machine whole_cleanup(
-    bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
-    dest: u64,
-    tag: u8
-) -> bool {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
-    mutable action: |operands|::AffineCleanupAction;
-    mutable transfers: [|operands|::ClaimTransfer; 0];
-    mutable obligations: [u64; 0];
-    let status: u8 = |operands|::decode_affine_cleanup_action(@mutable reader, bytes, @mutable action, @mutable transfers[..], @mutable obligations[..]);
-    pos.offset = reader.offset;
-    status == |codec|::CODEC_OK && action.tag == tag && action.subject.place == dest && dest != 0
 }
 
 // A Rust local binding can move a constructed value into a vacant home.
 // Consume a whole owned value once. Both declarations must have the
 // same claim-free, no-code-cleanup type and the next jump must either
-// discard the destination or carry it as the only live root.
+// discard the destination or carry it alongside other live roots.
 public machine move_local(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -1212,7 +1261,6 @@ public machine move_local(
         store.disposition != |storage|::DISPOSITION_VACANT || store.streaming || store.destination != dest || store.field != 0 || store.path.len != 0 -> 0,
         !transfer(locals, dest, @store.value) -> 0,
         _ -> {
-            locals.root_count = 0;
             locals.vacant = 0;
             locals.discard = dest;
             pos.offset = reader.offset;
@@ -1232,7 +1280,7 @@ public machine transfer(
     let source: u64 = argument.place;
     transition {
         argument.access != |tags|::ACCESS_OWNED || argument.path.len != 0 -> false,
-        locals.closed || locals.root_count != 2 || locals.roots[0] != source || locals.roots[1] != destination -> false,
+        !owns_root(locals, source) || !owns_root(locals, destination) -> false,
         source == 0 || source > locals.slots.length || source == destination || destination == 0 || destination > locals.slots.length -> false,
         _ -> {
             let value: Place = locals.slots[source - 1];
@@ -1241,8 +1289,7 @@ public machine transfer(
                 !value.live || !target.live || value.storage != target.storage || target.multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
                 _ -> {
                     locals.slots[source - 1].live = false;
-                    locals.roots[0] = destination;
-                    locals.root_count = 1;
+                    locals.roots = locals.roots ^ bit(source);
                     true
                 }
             }
