@@ -1,7 +1,16 @@
 use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
+use {encoding_admission_control_encoding}/control_encoding.omg as ce;
+use {encoding_admission_exit_requirements}/exit_requirements.omg as er;
+use {encoding_admission_fragment_origins}/fragment_origins.omg as fo;
+use {encoding_admission_frame_protocol}/frame_protocol.omg as fp;
+use {encoding_admission_jump_threading}/jump_threading.omg as jt;
+use {encoding_admission_layout_relaxation}/layout_relaxation.omg as lr;
+use {encoding_admission_layout_validation}/layout_validation.omg as lv;
+use {encoding_admission_row_validation}/row_validation.omg as rv;
 use layout_geometry.omg as lg;
 use frame_address.omg as fa;
+use validate_encoding.omg as ve;
 
 public data EaTestBufs {
     tramps: |lg|::TrampolineTable;
@@ -352,4 +361,384 @@ public machine test_frame_address_padding_reuse(
     let empty_saves: [|fa|::CalleeSaveSlot; 1] = [|fa|::CalleeSaveSlot { frame_offset_bytes: 0u64, size_bytes: 0u64 }];
     require_ok(|fa|::validate_frame_layout(spec, @ok_locals[..], @empty_loans[0u64..0u64], @empty_saves[0u64..0u64]) == |fa|::FRAME_OK);
     require_ok(|fa|::validate_frame_layout(spec, @bad_locals[..], @empty_loans[0u64..0u64], @empty_saves[0u64..0u64]) == |fa|::FRAME_ERR_LOCAL_ALIGNMENT);
+}
+
+public machine test_wired_current_encoding_and_resolved_layout_admission(
+    bufs: @mutable EaTestBufs
+)
+    satisfies EncodingAdmissionTests::run
+    crashes? Trap
+{
+    require_ok(bufs.tramps.count <= |lg|::MAX_BLOCKS);
+
+    // 1. End-to-end current selected-form encoding admission across 6 sub-packages + frame_address + layout_geometry.
+    let integrity_ok: |rv|::EncodedIntegrityRoots = |rv|::EncodedIntegrityRoots {
+        checked_encoding_matches: true,
+        encoding_machine: 10u64,
+        context_plan: 10u64,
+        encoding_frame_matches: true,
+        frame_post_alloc: 10u64,
+        frame_env: 20u64,
+        context_env: 20u64,
+        frame_phys: 30u64,
+        context_phys: 30u64,
+        frame_target: 40u64,
+        context_target: 40u64
+    };
+    let frame_spec: |fa|::FrameLayoutSpec = |fa|::FrameLayoutSpec {
+        frame_size_bytes: 16u64,
+        red_zone_resident_bytes: 0u64,
+        outgoing_byte_size: 0u64,
+        outgoing_shadow_bytes: 0u32,
+        abi_stack_alignment_bytes: 16u16,
+        low_preservation: false,
+        saved_link_end: 0u64
+    };
+    let frame_locals: [|fa|::LocalSlotSpec; 1] = [|fa|::LocalSlotSpec { id: 1u32, frame_offset_bytes: 0u64, size_bytes: 8u32, alignment_bytes: 8u16 }];
+    let empty_loans: [u32; 1] = [0u32];
+    let empty_saves: [|fa|::CalleeSaveSlot; 1] = [|fa|::CalleeSaveSlot { frame_offset_bytes: 0u64, size_bytes: 0u64 }];
+
+    let proto_roots: |fp|::ProtocolRoots = |fp|::ProtocolRoots {
+        frame_plan_matches: true,
+        candidate_env: 20u64,
+        expected_env: 20u64,
+        candidate_phys: 30u64,
+        expected_phys: 30u64,
+        candidate_target_arch: |fp|::ARCH_X86_64,
+        candidate_target_obj: |fp|::OBJ_ELF,
+        expected_target_arch: |fp|::ARCH_X86_64,
+        expected_target_obj: |fp|::OBJ_ELF,
+        frame_target_arch: |fp|::ARCH_X86_64,
+        frame_target_obj: |fp|::OBJ_ELF,
+        frame_env: 20u64,
+        frame_phys: 30u64,
+        policy: |fp|::POLICY_CANONICAL_FIXED_FRAME_V1
+    };
+    let proto_bytes: [u8; 4] = [0x55u8, 0x48u8, 0x5du8, 0xc3u8];
+    let proto_steps: [u64; 2] = [1u64, 2u64];
+    let proto_rows: [|fp|::FunctionProtocolRow; 1] = [|fp|::FunctionProtocolRow { machine: 10u64, frame_machine: 10u64, has_committed_extent: true, return_address_custody: |fp|::CUSTODY_CALLER_ACTIVATION_STACK, prologue: |fp|::ByteSpan { offset: 0u64, length: 2u64 }, epilogue: |fp|::ByteSpan { offset: 2u64, length: 2u64 }, prologue_steps: |fp|::StepSpan { offset: 0u64, length: 1u64 }, epilogue_steps: |fp|::StepSpan { offset: 1u64, length: 1u64 }, expected_prologue_start: 0u64, expected_prologue_len: 2u64, expected_epilogue_start: 2u64, expected_epilogue_len: 2u64, expected_psteps_start: 0u64, expected_psteps_len: 1u64, expected_esteps_start: 1u64, expected_esteps_len: 1u64 }];
+
+    let alt_fp: |ce|::AlternativeFootprint = |ce|::AlternativeFootprint {
+        register_reads_hash: 11u64,
+        register_writes_hash: 0u64,
+        implicit_defs_hash: 22u64,
+        implicit_clobbers_hash: 0u64,
+        encoded_effects_hash: 33u64
+    };
+    let ctrl_row: |ce|::EncodedAlternativeRow = |ce|::EncodedAlternativeRow {
+        alternative_family: 6u64,
+        alternative_variant: 1u64,
+        bytes_hash: 0x7204u64,
+        byte_len: 2u64,
+        field: |ce|::FIELD_RELATIVE8,
+        field_offset: 1u64,
+        reference_offset: 2u64,
+        footprint: alt_fp
+    };
+    let ctrl_decoded: |ce|::DecodedAlternativeSummary = |ce|::DecodedAlternativeSummary {
+        decode_ok: true,
+        bytes_hash: 0x7204u64,
+        byte_len: 2u64,
+        footprint: alt_fp
+    };
+
+    let exit_eff: |er|::EncodedEffectsSummary = |er|::EncodedEffectsSummary {
+        control: |er|::CTRL_FALL_THROUGH,
+        trap: |er|::TRAP_NEVER,
+        stack_kind: |er|::STACK_UNCHANGED,
+        stack_pointer_view: 0u64,
+        stack_temp_bytes: 0u64,
+        memory_kind: |er|::MEM_NONE,
+        memory_stack_pointer_view: 0u64,
+        memory_temp_bytes: 0u64,
+        external_read_count: 0u64,
+        external_write_count: 0u64,
+        external_reads_sequential: true,
+        external_writes_match_expected: true
+    };
+
+    let origin_calls: [|fo|::CallSiteRow; 1] = [|fo|::CallSiteRow { instruction: 10u64, target: 100u64, owner_kind: |fo|::OWNER_OPERATION, owner_id: 1u64 }];
+    let origin_foreign: [|fo|::ForeignCallRow; 1] = [|fo|::ForeignCallRow { instruction: 0u64, boundary: 0u64, invocation_site: 0u64, has_import_locator: false, has_fixed_activation: false }];
+    let empty_succ: |fo|::SuccessorInfo = |fo|::SuccessorInfo {
+        role: |fo|::ROLE_SEMANTIC,
+        psi_edge: 0u64,
+        block: 0u64,
+        source_target: 0u64,
+        bindings_hash: 0u64,
+        work_len: 0u64,
+        work_hash: 0u64
+    };
+    let origin_term: |fo|::BlockTerminatorInfo = |fo|::BlockTerminatorInfo {
+        kind: |fo|::TERM_RETURN,
+        instruction: 99u64,
+        psi_edge_or_op: 1u64,
+        taken: empty_succ,
+        fallthrough: empty_succ
+    };
+
+    let cur_ok: |ve|::CurrentEncodingAdmissionResult = |ve|::admit_current_encoded_machine(
+        integrity_ok,
+        frame_spec,
+        @frame_locals[..],
+        @empty_loans[0u64..0u64],
+        @empty_saves[0u64..0u64],
+        proto_roots,
+        1u64,
+        @proto_rows[..],
+        @proto_bytes[..],
+        @proto_bytes[..],
+        @proto_steps[..],
+        @proto_steps[..],
+        |ce|::ARCH_X86_64,
+        |ce|::KIND_COND_U64_LT,
+        |ce|::FORM_SHORTENED,
+        6u64,
+        0u64,
+        0u64,
+        33u64,
+        ctrl_row,
+        ctrl_decoded,
+        |er|::ARCH_X86_64,
+        |er|::KIND_ORDINARY,
+        4u64,
+        exit_eff,
+        @origin_calls[..],
+        @origin_foreign[0u64..0u64],
+        origin_term,
+        10u64,
+        |fo|::INST_INTERNAL_CALL,
+        100u64,
+        0u64,
+        0u64,
+        true,
+        2u32,
+        false,
+        0u32
+    );
+    require_ok(cur_ok.status == |ve|::ENC_ADMIT_OK && cur_ok.provenance_kind == |fo|::PROV_INTERNAL_CALL);
+
+    // Negative twin A: mismatched integrity roots fail closed at ENC_ERR_INTEGRITY.
+    mutable bad_integrity: |rv|::EncodedIntegrityRoots = integrity_ok;
+    bad_integrity.checked_encoding_matches = false;
+    let cur_bad_int: |ve|::CurrentEncodingAdmissionResult = |ve|::admit_current_encoded_machine(
+        bad_integrity,
+        frame_spec,
+        @frame_locals[..],
+        @empty_loans[0u64..0u64],
+        @empty_saves[0u64..0u64],
+        proto_roots,
+        1u64,
+        @proto_rows[..],
+        @proto_bytes[..],
+        @proto_bytes[..],
+        @proto_steps[..],
+        @proto_steps[..],
+        |ce|::ARCH_X86_64,
+        |ce|::KIND_COND_U64_LT,
+        |ce|::FORM_SHORTENED,
+        6u64,
+        0u64,
+        0u64,
+        33u64,
+        ctrl_row,
+        ctrl_decoded,
+        |er|::ARCH_X86_64,
+        |er|::KIND_ORDINARY,
+        4u64,
+        exit_eff,
+        @origin_calls[..],
+        @origin_foreign[0u64..0u64],
+        origin_term,
+        10u64,
+        |fo|::INST_INTERNAL_CALL,
+        100u64,
+        0u64,
+        0u64,
+        true,
+        2u32,
+        false,
+        0u32
+    );
+    require_ok(cur_bad_int.status == |ve|::ENC_ERR_INTEGRITY);
+
+    // Negative twin B: declared exact byte size mismatch (3 != 2) fails closed at ENC_ERR_DECLARED_SIZE.
+    let cur_bad_size: |ve|::CurrentEncodingAdmissionResult = |ve|::admit_current_encoded_machine(
+        integrity_ok,
+        frame_spec,
+        @frame_locals[..],
+        @empty_loans[0u64..0u64],
+        @empty_saves[0u64..0u64],
+        proto_roots,
+        1u64,
+        @proto_rows[..],
+        @proto_bytes[..],
+        @proto_bytes[..],
+        @proto_steps[..],
+        @proto_steps[..],
+        |ce|::ARCH_X86_64,
+        |ce|::KIND_COND_U64_LT,
+        |ce|::FORM_SHORTENED,
+        6u64,
+        0u64,
+        0u64,
+        33u64,
+        ctrl_row,
+        ctrl_decoded,
+        |er|::ARCH_X86_64,
+        |er|::KIND_ORDINARY,
+        4u64,
+        exit_eff,
+        @origin_calls[..],
+        @origin_foreign[0u64..0u64],
+        origin_term,
+        10u64,
+        |fo|::INST_INTERNAL_CALL,
+        100u64,
+        0u64,
+        0u64,
+        true,
+        3u32,
+        false,
+        0u32
+    );
+    require_ok(cur_bad_size.status == |ve|::ENC_ERR_DECLARED_SIZE);
+
+    // 2. End-to-end resolved layout optimization admission across layout_validation, jump_threading, and layout_relaxation.
+    let graph_nodes: [|lv|::BlockGraphNode; 2] = [
+        |lv|::BlockGraphNode {
+            block_id: 1u64,
+            term_kind: |lv|::TERM_JUMP,
+            taken_block_id: 2u64,
+            fallthrough_block_id: 0u64
+        },
+        |lv|::BlockGraphNode {
+            block_id: 2u64,
+            term_kind: |lv|::TERM_RETURN,
+            taken_block_id: 0u64,
+            fallthrough_block_id: 0u64
+        }
+    ];
+    mutable following: [u64; 2];
+    mutable preceding: [u64; 2];
+    mutable in_degree: [u64; 2];
+    mutable jump_target: [u64; 2];
+    mutable chain_head: [u64; 2];
+    mutable chain_tail: [u64; 2];
+    mutable visited: [u8; 2];
+    mutable out_order: [u64; 2];
+
+    let opt_ok: |lr|::OptimizationPlanCheck = |lr|::OptimizationPlanCheck {
+        selections_match: true,
+        baseline_roots_match: true,
+        has_threading: false,
+        has_relaxation: false,
+        has_elision: false,
+        has_threaded_for_replay: false,
+        relaxation_is_retained: false,
+        final_equals_previous: true
+    };
+    let tramp_blocks: [|jt|::BlockTrampolineRow; 2] = [
+        |jt|::BlockTrampolineRow {
+            block_id: 1u32,
+            offset: 0u64,
+            is_trampoline: false,
+            trampoline_target_block: 0u32
+        },
+        |jt|::BlockTrampolineRow {
+            block_id: 2u32,
+            offset: 4u64,
+            is_trampoline: false,
+            trampoline_target_block: 0u32
+        }
+    ];
+    mutable tramp_exits: [|jt|::TrampolineExit; 2] = [|jt|::empty_exit(), |jt|::empty_exit()];
+    let jt_rows: [|jt|::BranchRow; 1] = [|jt|::BranchRow { instruction_id: 1u32, alternative_key: 0u32, offset: 0u64, byte_len: 4u64, reference_offset: 4u64, branch_kind: |jt|::BRANCH_NONE, source_block: 1u32, target_block: 0u32, target_offset: 0u64, fallthrough_block: 0u32, fallthrough_offset: 0u64, byte_displacement: 0i64, decoded_target_offset: 0u64, reaches_rel8: true }];
+    let hdr: |lr|::LayoutHeader = |lr|::LayoutHeader {
+        selected: 1u64,
+        machine: 2u64,
+        pre_layout: 3u64,
+        policy: 4u64,
+        architecture: |lr|::ARCH_X86_64,
+        function_machine: 10u64,
+        function_byte_count: 4u64
+    };
+    let blk_layout: [|lr|::BlockLayout; 1] = [|lr|::BlockLayout { block: 1u64, offset: 0u64, byte_count: 4u64, inst_start: 0u64, inst_len: 1u64 }];
+    let none_br: |lr|::BranchEvidence = |lr|::BranchEvidence {
+        kind: |lr|::BRANCH_NONE,
+        predicate: 0u64,
+        source_block: 0u64,
+        target_edge: 0u64,
+        target_block: 0u64,
+        target_offset: 0u64,
+        fallthrough_edge: 0u64,
+        fallthrough_block: 0u64,
+        fallthrough_offset: 0u64,
+        byte_displacement: 0i64,
+        decoded_effects: 0u64,
+        decoded_register_reads: 0u64
+    };
+    let form_rows: [|lr|::FormRow; 1] = [|lr|::FormRow { instruction: 1u64, offset: 0u64, byte_len: 4u64, bytes_hash: 123u64, alternative_id: 0u64, alternative_family: 0u64, internal_fixup: 0u64, foreign_fixup: 0u64, image_fixup: 0u64, branch: none_br }];
+    let off_entries: [|lr|::BlockOffsetEntry; 1] = [|lr|::BlockOffsetEntry { block: 1u64, offset: 0u64 }];
+    let empty_forms: [|lr|::FormAlternative; 1] = [|lr|::FormAlternative { instruction: 0u64, alternative_id: 0u64, family: 0u64, byte_len: 0u64, is_shortened: false, encoded_effects: 0u64, register_reads: 0u64, read_target_ok: false, read_target_offset: 0u64 }];
+
+    let lay_ok: |ve|::ResolvedLayoutAdmissionResult = |ve|::admit_resolved_layout_optimization(
+        @graph_nodes[..],
+        1u64,
+        |lv|::POLICY_MULTI_BLOCK_V1,
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable in_degree[..],
+        @mutable jump_target[..],
+        @mutable chain_head[..],
+        @mutable chain_tail[..],
+        @mutable visited[..],
+        @mutable out_order[..],
+        opt_ok,
+        @tramp_blocks[..],
+        @tramp_exits[..],
+        @jt_rows[..],
+        @jt_rows[..],
+        hdr,
+        hdr,
+        @blk_layout[..],
+        @blk_layout[..],
+        @form_rows[..],
+        @form_rows[..],
+        @off_entries[..],
+        @empty_forms[0u64..0u64],
+        false
+    );
+    require_ok(lay_ok.status == |ve|::ENC_ADMIT_OK && lay_ok.ordered_block_count == 2u64);
+
+    // Negative twin C: mismatched optimization selection fails closed at ENC_ERR_OPT_ENVELOPE.
+    mutable opt_bad: |lr|::OptimizationPlanCheck = opt_ok;
+    opt_bad.selections_match = false;
+    let lay_bad_env: |ve|::ResolvedLayoutAdmissionResult = |ve|::admit_resolved_layout_optimization(
+        @graph_nodes[..],
+        1u64,
+        |lv|::POLICY_MULTI_BLOCK_V1,
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable in_degree[..],
+        @mutable jump_target[..],
+        @mutable chain_head[..],
+        @mutable chain_tail[..],
+        @mutable visited[..],
+        @mutable out_order[..],
+        opt_bad,
+        @tramp_blocks[..],
+        @tramp_exits[..],
+        @jt_rows[..],
+        @jt_rows[..],
+        hdr,
+        hdr,
+        @blk_layout[..],
+        @blk_layout[..],
+        @form_rows[..],
+        @form_rows[..],
+        @off_entries[..],
+        @empty_forms[0u64..0u64],
+        false
+    );
+    require_ok(lay_bad_env.status == |ve|::ENC_ERR_OPT_ENVELOPE);
 }

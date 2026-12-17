@@ -1,0 +1,309 @@
+// Canonical machine-code encoding & resolved-layout admission orchestrator
+// composing all 8 `encoding-admission` sub-packages (`control_encoding`,
+// `exit_requirements`, `fragment_origins`, `frame_protocol`, `jump_threading`,
+// `layout_relaxation`, `layout_validation`, `row_validation`) alongside
+// `frame_address` and `layout_geometry`.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission/src/{validate_encoding.rs,layout/layout.rs}`.
+
+use {encoding_admission_control_encoding}/control_encoding.omg as ce;
+use {encoding_admission_exit_requirements}/exit_requirements.omg as er;
+use {encoding_admission_fragment_origins}/fragment_origins.omg as fo;
+use {encoding_admission_frame_protocol}/frame_protocol.omg as fp;
+use {encoding_admission_jump_threading}/jump_threading.omg as jt;
+use {encoding_admission_layout_relaxation}/layout_relaxation.omg as lr;
+use {encoding_admission_layout_validation}/layout_validation.omg as lv;
+use {encoding_admission_row_validation}/row_validation.omg as rv;
+use frame_address.omg as fa;
+use layout_geometry.omg as lg;
+
+public const ENC_ADMIT_OK: u64 = 0u64;
+public const ENC_ERR_INTEGRITY: u64 = 1u64;
+public const ENC_ERR_FRAME_LAYOUT: u64 = 2u64;
+public const ENC_ERR_FRAME_PROTOCOL: u64 = 3u64;
+public const ENC_ERR_CONTROL_ROW: u64 = 4u64;
+public const ENC_ERR_EXIT_EFFECTS: u64 = 5u64;
+public const ENC_ERR_FRAGMENT_ORIGIN: u64 = 6u64;
+public const ENC_ERR_DECLARED_SIZE: u64 = 7u64;
+public const ENC_ERR_BLOCK_ORDER: u64 = 8u64;
+public const ENC_ERR_OPT_ENVELOPE: u64 = 9u64;
+public const ENC_ERR_JUMP_THREADING: u64 = 10u64;
+public const ENC_ERR_LAYOUT_TRANSITION: u64 = 11u64;
+
+public data CurrentEncodingAdmissionResult [copy] {
+    status: u64;
+    detail_code: u64;
+    provenance_kind: u64;
+}
+
+public data ResolvedLayoutAdmissionResult [copy] {
+    status: u64;
+    detail_code: u64;
+    ordered_block_count: u64;
+    threading_commits: u64;
+}
+
+// Admit a current selected-form machine encoding by composing:
+// 1. `row_validation::validate_encoded_integrity` (roots & handle/context/frame match)
+// 2. `frame_address::validate_frame_layout` (slot alignment, bounds, and non-overlap)
+// 3. `frame_protocol::validate_target_frame_protocol_encoding` (prologue/epilogue/continuation bytes & steps)
+// 4. `control_encoding::validate_alternative_row` (deferred control alternative row admission)
+// 5. `exit_requirements::validate_non_return_effects` (stack/memory/control exit discipline)
+// 6. `fragment_origins::resolve_control_provenance` (source-to-fragment correspondence)
+// 7. `layout_geometry::declared_size_matches` (declared vs emitted byte length)
+public machine admit_current_encoded_machine(
+    integrity_roots: |rv|::EncodedIntegrityRoots,
+    frame_spec: |fa|::FrameLayoutSpec,
+    frame_locals: @[|fa|::LocalSlotSpec],
+    frame_loans: @[u32],
+    frame_saves: @[|fa|::CalleeSaveSlot],
+    protocol_roots: |fp|::ProtocolRoots,
+    frame_function_count: u64,
+    protocol_rows: @[|fp|::FunctionProtocolRow],
+    byte_arena: @[u8],
+    expected_bytes: @[u8],
+    step_arena: @[u64],
+    expected_steps: @[u64],
+    ctrl_arch: u64,
+    ctrl_kind: u64,
+    ctrl_form: u64,
+    ctrl_family: u64,
+    ctrl_base_variant: u64,
+    ctrl_operand_count: u64,
+    ctrl_effects_hash: u64,
+    ctrl_row: |ce|::EncodedAlternativeRow,
+    ctrl_decoded: |ce|::DecodedAlternativeSummary,
+    exit_arch: u64,
+    exit_kind: u64,
+    exit_rsp_view: u64,
+    exit_effects: |er|::EncodedEffectsSummary,
+    origin_calls: @[|fo|::CallSiteRow],
+    origin_foreign_calls: @[|fo|::ForeignCallRow],
+    origin_term: |fo|::BlockTerminatorInfo,
+    origin_inst_id: u64,
+    origin_inst_kind: u64,
+    origin_call_target: u64,
+    origin_foreign_boundary: u64,
+    origin_foreign_ordinal: u64,
+    has_exact_size: bool,
+    exact_or_min_size: u32,
+    has_max_size: bool,
+    max_size: u32
+) -> CurrentEncodingAdmissionResult {
+    let int_rc: u64 = |rv|::validate_encoded_integrity(integrity_roots);
+    match int_rc != |rv|::STATUS_OK {
+        true -> CurrentEncodingAdmissionResult {
+                status: ENC_ERR_INTEGRITY,
+                detail_code: int_rc,
+                provenance_kind: 0u64
+            },
+        false -> {
+            let fl_rc: u8 = |fa|::validate_frame_layout(frame_spec, frame_locals, frame_loans, frame_saves);
+            match fl_rc != |fa|::FRAME_OK {
+                true -> CurrentEncodingAdmissionResult {
+                        status: ENC_ERR_FRAME_LAYOUT,
+                        detail_code: fl_rc as u64,
+                        provenance_kind: 0u64
+                    },
+                false -> {
+                    let fp_rc: u64 = |fp|::validate_target_frame_protocol_encoding(
+                        protocol_roots,
+                        frame_function_count,
+                        protocol_rows,
+                        byte_arena,
+                        expected_bytes,
+                        step_arena,
+                        expected_steps
+                    );
+                    match fp_rc != |fp|::STATUS_OK {
+                        true -> CurrentEncodingAdmissionResult {
+                                status: ENC_ERR_FRAME_PROTOCOL,
+                                detail_code: fp_rc,
+                                provenance_kind: 0u64
+                            },
+                        false -> {
+                            let ce_rc: u64 = |ce|::validate_alternative_row(
+                                ctrl_arch,
+                                ctrl_kind,
+                                ctrl_form,
+                                ctrl_family,
+                                ctrl_base_variant,
+                                ctrl_operand_count,
+                                ctrl_effects_hash,
+                                ctrl_row,
+                                ctrl_decoded
+                            );
+                            match ce_rc != |ce|::STATUS_OK {
+                                true -> CurrentEncodingAdmissionResult {
+                                        status: ENC_ERR_CONTROL_ROW,
+                                        detail_code: ce_rc,
+                                        provenance_kind: 0u64
+                                    },
+                                false -> {
+                                    let er_rc: u64 = |er|::validate_non_return_effects(exit_arch, exit_kind, exit_rsp_view, exit_effects);
+                                    match er_rc != |er|::STATUS_OK {
+                                        true -> CurrentEncodingAdmissionResult {
+                                                status: ENC_ERR_EXIT_EFFECTS,
+                                                detail_code: er_rc,
+                                                provenance_kind: 0u64
+                                            },
+                                        false -> {
+                                            let sorted: bool = |fo|::calls_are_sorted(origin_calls);
+                                            let prov: |fo|::ControlProvenanceResult = |fo|::resolve_control_provenance(
+                                                origin_calls,
+                                                sorted,
+                                                origin_foreign_calls,
+                                                origin_term,
+                                                origin_inst_id,
+                                                origin_inst_kind,
+                                                origin_call_target,
+                                                origin_foreign_boundary,
+                                                origin_foreign_ordinal
+                                            );
+                                            match prov.status != |fo|::STATUS_OK {
+                                                true ->
+                                                    CurrentEncodingAdmissionResult {
+                                                        status: ENC_ERR_FRAGMENT_ORIGIN,
+                                                        detail_code: prov.status,
+                                                        provenance_kind: 0u64
+                                                    },
+                                                false ->
+                                                    match !|lg|::declared_size_matches(
+                                                            has_exact_size,
+                                                            exact_or_min_size,
+                                                            has_max_size,
+                                                            max_size,
+                                                            ctrl_row.byte_len
+                                                        ) {
+                                                        true ->
+                                                            CurrentEncodingAdmissionResult {
+                                                                status: ENC_ERR_DECLARED_SIZE,
+                                                                detail_code: ctrl_row.byte_len,
+                                                                provenance_kind: prov.provenance_kind
+                                                            },
+                                                        false ->
+                                                            CurrentEncodingAdmissionResult {
+                                                                status: ENC_ADMIT_OK,
+                                                                detail_code: 0u64,
+                                                                provenance_kind: prov.provenance_kind
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Admit a resolved function-relative layout and its optimization transitions by composing:
+// 1. `layout_validation::derive_block_order` (canonical block order derivation)
+// 2. `layout_relaxation::validate_optimization_envelope` (selection/replay/budget envelope)
+// 3. `jump_threading::validate_jump_threading` (trampoline redirect verification)
+// 4. `layout_relaxation::validate_function_transition` (x86 branch relaxation / fallthrough elision)
+public machine admit_resolved_layout_optimization(
+    nodes: @[|lv|::BlockGraphNode],
+    entry_block_id: u64,
+    order_policy: u64,
+    following: @mutable [u64],
+    preceding: @mutable [u64],
+    in_degree: @mutable [u64],
+    jump_target: @mutable [u64],
+    chain_head: @mutable [u64],
+    chain_tail: @mutable [u64],
+    visited: @mutable [u8],
+    out_order: @mutable [u64],
+    opt_plan: |lr|::OptimizationPlanCheck,
+    tramp_blocks: @[|jt|::BlockTrampolineRow],
+    tramp_exits: @[|jt|::TrampolineExit],
+    jt_before_rows: @[|jt|::BranchRow],
+    jt_after_rows: @[|jt|::BranchRow],
+    before_hdr: |lr|::LayoutHeader,
+    after_hdr: |lr|::LayoutHeader,
+    before_blocks: @[|lr|::BlockLayout],
+    after_blocks: @[|lr|::BlockLayout],
+    before_rows: @[|lr|::FormRow],
+    after_rows: @[|lr|::FormRow],
+    offsets: @[|lr|::BlockOffsetEntry],
+    control_forms: @[|lr|::FormAlternative],
+    elide_fallthrough: bool
+) -> ResolvedLayoutAdmissionResult {
+    let ord: |lv|::OrderResult = |lv|::derive_block_order(
+        nodes,
+        entry_block_id,
+        order_policy,
+        following,
+        preceding,
+        in_degree,
+        jump_target,
+        chain_head,
+        chain_tail,
+        visited,
+        out_order
+    );
+    match ord.status != |lv|::STATUS_OK {
+        true -> ResolvedLayoutAdmissionResult {
+                status: ENC_ERR_BLOCK_ORDER,
+                detail_code: ord.status,
+                ordered_block_count: 0u64,
+                threading_commits: 0u64
+            },
+        false -> {
+            let env_rc: u64 = |lr|::validate_optimization_envelope(opt_plan);
+            match env_rc != |lr|::STATUS_OK {
+                true ->
+                    ResolvedLayoutAdmissionResult {
+                        status: ENC_ERR_OPT_ENVELOPE,
+                        detail_code: env_rc,
+                        ordered_block_count: ord.count,
+                        threading_commits: 0u64
+                    },
+                false -> {
+                    let jt_res: |jt|::ValidateThreadingResult = |jt|::validate_jump_threading(tramp_blocks, tramp_exits, jt_before_rows, jt_after_rows);
+                    match jt_res.code != |jt|::OK {
+                        true ->
+                            ResolvedLayoutAdmissionResult {
+                                status: ENC_ERR_JUMP_THREADING,
+                                detail_code: jt_res.code as u64,
+                                ordered_block_count: ord.count,
+                                threading_commits: 0u64
+                            },
+                        false -> {
+                            let tr_rc: u64 = |lr|::validate_function_transition(
+                                before_hdr,
+                                after_hdr,
+                                before_blocks,
+                                after_blocks,
+                                before_rows,
+                                after_rows,
+                                offsets,
+                                control_forms,
+                                elide_fallthrough
+                            );
+                            match tr_rc != |lr|::STATUS_OK {
+                                true ->
+                                    ResolvedLayoutAdmissionResult {
+                                        status: ENC_ERR_LAYOUT_TRANSITION,
+                                        detail_code: tr_rc,
+                                        ordered_block_count: ord.count,
+                                        threading_commits: jt_res.usage.commits
+                                    },
+                                false ->
+                                    ResolvedLayoutAdmissionResult {
+                                        status: ENC_ADMIT_OK,
+                                        detail_code: 0u64,
+                                        ordered_block_count: ord.count,
+                                        threading_commits: jt_res.usage.commits
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
