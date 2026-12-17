@@ -1,0 +1,76 @@
+// Canonical package entrypoints wiring all five sibling modules of
+// `source/foundation/bounded-process`.
+
+use bounded_process.omg as bp;
+use container_and_windows_job.omg as cwj;
+use host_spawn.omg as hspawn;
+use linux_spawn_wire.omg as lsw;
+use linux_trampoline.omg as lt;
+
+public machine validate_process_limits(
+    limits: |bp|::BoundedProcessLimits
+) -> u8
+    reaches none
+{
+    |bp|::validate_process_limits(limits)
+}
+
+public machine validate_retained_descriptor(
+    raw_descriptor: i32,
+    has_private_root: bool
+) -> u8
+    reaches none
+{
+    |bp|::validate_retained_descriptor(raw_descriptor, has_private_root)
+}
+
+public machine classify_unix_kill_group_result(
+    succeeded: bool,
+    raw_errno: i32,
+    already_retried: bool
+) -> u8 {
+    |cwj|::classify_unix_kill_group_result(succeeded, raw_errno, already_retried)
+}
+
+public machine parse_private_descriptor_name(
+    name_bytes: @[u8]
+) -> |cwj|::DescriptorParseResult {
+    |cwj|::parse_private_descriptor_name(name_bytes)
+}
+
+public machine host_elapsed_nanoseconds(
+    start_snapshot: |hspawn|::HostClockSnapshot,
+    end_snapshot: |hspawn|::HostClockSnapshot
+) -> u64
+    reaches none
+{
+    |hspawn|::host_elapsed_nanoseconds(start_snapshot, end_snapshot)
+}
+
+public machine build_launch_flags(
+    create_private_files: bool,
+    has_current_dir: bool,
+    has_private_root: bool
+) -> u32 {
+    |lsw|::build_launch_flags(create_private_files, has_current_dir, has_private_root)
+}
+
+public machine plan_scm_rights_batches(
+    retained_descriptor_count: u64,
+    has_private_root: bool,
+    has_root_sender: bool
+) -> |lsw|::ScmBatchPlan {
+    |lsw|::plan_scm_rights_batches(retained_descriptor_count, has_private_root, has_root_sender)
+}
+
+public machine validate_seccomp_word_byte_count(
+    byte_count: u64
+) -> bool {
+    |lt|::validate_seccomp_word_byte_count(byte_count)
+}
+
+public machine plan_private_root_hardening(
+    purpose: u8
+) -> |lt|::PrivateRootHardeningPlan {
+    |lt|::plan_private_root_hardening(purpose)
+}
