@@ -1,0 +1,127 @@
+// Parent facade wiring all 3 `package-manager/review/compare` child subpackages
+// (`assembly`, `paths`, `review-fingerprints-and-rendering`) into
+// `package_manager_review_compare`.
+
+use {pm_review_compare_assembly}/package_change_assembly.omg as rc_asm;
+use {pm_review_compare_paths}/bfs_paths_and_role_change.omg as rc_paths;
+use {package_manager_review_fingerprints_and_rendering}/review_rendering.omg as rc_rend;
+
+public data SharedUnionSummary [copy] {
+    shared_count: u64;
+    union_count: u64;
+}
+
+public data RootDiffSummary [copy] {
+    root_changed: bool;
+    source_subject_changed: bool;
+    deep_graph_checks: u64;
+}
+
+public data RenderPushSummary [copy] {
+    len: u64;
+    first_byte: u8;
+    overflow: bool;
+}
+
+machine snap_row(
+    key_id: u64
+) -> |rc_asm|::PackageSnapshotRow {
+    |rc_asm|::PackageSnapshotRow {
+        key_id: key_id,
+        resolution_id: key_id,
+        path_hash: 0u64,
+        nav_hash: 0u64,
+        dep_proj_hash: 0u64,
+        occ_context_hash: 0u64,
+        audit_present: false,
+        row_audit_changed: false
+    }
+}
+
+public machine rc_count_shared_pair(
+    old_a: u64,
+    old_b: u64,
+    new_a: u64,
+    new_b: u64
+) -> SharedUnionSummary {
+    let z: |rc_asm|::PackageSnapshotRow = snap_row(0u64);
+    let old_pkgs: [|rc_asm|::PackageSnapshotRow; 16] = [
+        snap_row(old_a),
+        snap_row(old_b),
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z
+    ];
+    let new_pkgs: [|rc_asm|::PackageSnapshotRow; 16] = [
+        snap_row(new_a),
+        snap_row(new_b),
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z
+    ];
+    let out: |rc_asm|::UnionCountOutcome = |rc_asm|::count_shared_sorted_packages(@old_pkgs, 2u64, @new_pkgs, 2u64);
+    SharedUnionSummary { shared_count: out.shared_count, union_count: out.union_count }
+}
+
+public machine rc_evaluate_root_and_source_diff(
+    has_accepted: bool,
+    old_root_key: u64,
+    new_root_key: u64,
+    old_root_role: u64,
+    new_root_role: u64,
+    old_fp: u64,
+    new_fp: u64,
+    same_graph_deep: bool
+) -> RootDiffSummary {
+    let out: |rc_paths|::RootAndSourceDiff = |rc_paths|::evaluate_root_and_source_diff(
+        has_accepted,
+        old_root_key,
+        new_root_key,
+        old_root_role,
+        new_root_role,
+        old_fp,
+        new_fp,
+        same_graph_deep
+    );
+    RootDiffSummary {
+        root_changed: out.root_changed,
+        source_subject_changed: out.source_subject_changed,
+        deep_graph_checks: out.deep_graph_checks
+    }
+}
+
+public machine rc_render_push_byte(
+    start_len: u64,
+    byte_val: u8
+) -> RenderPushSummary {
+    mutable buf: |rc_rend|::RenderBuf = |rc_rend|::buf_new();
+    buf.len = start_len;
+    |rc_rend|::push_byte(@mutable buf, byte_val);
+    RenderPushSummary {
+        len: buf.len,
+        first_byte: buf.bytes[0u64],
+        overflow: buf.overflow
+    }
+}

@@ -6,6 +6,7 @@ use replacements.omg as rep;
 use paths.omg as pth;
 use projection.omg as prj;
 use assembly.omg as asm;
+use compare_entrypoints.omg as ce;
 
 public data ReviewCompareBufs {
     enc: |dde|::DomainDigestEncoder;
@@ -583,4 +584,32 @@ public machine test_package_union_root_role_breaks_and_change_summary(
     );
     assert_true(set_sum.root_changed && set_sum.broken_root_role_contract == |asm|::BROKEN_CONTRACT_DEPENDENCY_COMPATIBILITY);
     assert_true(set_sum.requires_decision && set_sum.audit_recommended);
+}
+
+public machine test_wired_review_compare_subpackages(
+    bufs: @mutable ReviewCompareBufs
+)
+    satisfies ReviewCompareTests::run
+    crashes? Trap
+{
+    bufs.rev_order[0u64] = 0u64;
+
+    // 1. assembly (`pm_review_compare_assembly`)
+    let ok_u: |ce|::SharedUnionSummary = |ce|::rc_count_shared_pair(1u64, 3u64, 2u64, 3u64);
+    assert_true(ok_u.shared_count == 1u64 && ok_u.union_count == 3u64);
+    // Unsorted keys fail closed with zero counts.
+    let bad_u: |ce|::SharedUnionSummary = |ce|::rc_count_shared_pair(3u64, 1u64, 2u64, 3u64);
+    assert_true(bad_u.shared_count == 0u64 && bad_u.union_count == 0u64);
+
+    // 2. paths (`pm_review_compare_paths`)
+    let same_fp: |ce|::RootDiffSummary = |ce|::rc_evaluate_root_and_source_diff(true, 1u64, 1u64, 0u64, 0u64, 99u64, 99u64, false);
+    assert_true(!same_fp.root_changed && !same_fp.source_subject_changed && same_fp.deep_graph_checks == 0u64);
+    let diff_fp: |ce|::RootDiffSummary = |ce|::rc_evaluate_root_and_source_diff(true, 1u64, 2u64, 0u64, 0u64, 99u64, 100u64, false);
+    assert_true(diff_fp.root_changed && diff_fp.source_subject_changed && diff_fp.deep_graph_checks == 1u64);
+
+    // 3. review-fingerprints-and-rendering (`package_manager_review_fingerprints_and_rendering`)
+    let r_ok: |ce|::RenderPushSummary = |ce|::rc_render_push_byte(0u64, 65u8);
+    assert_true(r_ok.len == 1u64 && r_ok.first_byte == 65u8 && !r_ok.overflow);
+    let r_ov: |ce|::RenderPushSummary = |ce|::rc_render_push_byte(160u64, 65u8);
+    assert_true(r_ov.len == 160u64 && r_ov.overflow);
 }

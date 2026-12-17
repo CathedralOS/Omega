@@ -6,5 +6,8 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "package_manager_review_compare" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "assembly" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "paths" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "review-fingerprints-and-rendering" }));
     _ = builder.tests.group::<|ctest|::ReviewCompareTests::run, |ctest|::with_review_compare_bufs>();
 }
