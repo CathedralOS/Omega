@@ -3,6 +3,7 @@ use c_integer_word.omg as cword;
 use c_string_length_and_parsing.omg as cstr;
 use integer_division.omg as idiv;
 use scalar_codec_and_native_word.omg as scnw;
+use scalar_record.omg as srec;
 
 public trait InterpreterHostNumericsTests {
     machine run()
@@ -1228,4 +1229,245 @@ public machine test_integer_parsing_strtol_locator_admission_and_effect_dispatch
     mutable bad_base: |cstr|::IntegerParsingEffectInput = eff;
     bad_base.base_value = 3000000000i64;
     require_true(|cstr|::handle_integer_parsing_effect(adm.admitted, bad_base, @cap[..], 5u64, true, 0i64, 0u64).status == |cstr|::STRTOL_ERR_INVALID_EFFECT_OPERANDS);
+}
+
+public machine test_scalar_record_c_word_class_storage_and_full_admission()
+    satisfies InterpreterHostNumericsTests::run
+    crashes? Trap
+{
+    let signed64: |srec|::WordScalarSpec = |srec|::WordScalarSpec {
+        kind: |srec|::SCALAR_KIND_INTEGER,
+        has_known_width: true,
+        bit_width: 64u16,
+        is_signed: true,
+        is_address: false
+    };
+    let unsigned64: |srec|::WordScalarSpec = |srec|::WordScalarSpec {
+        kind: |srec|::SCALAR_KIND_INTEGER,
+        has_known_width: true,
+        bit_width: 64u16,
+        is_signed: false,
+        is_address: false
+    };
+    let addr64: |srec|::WordScalarSpec = |srec|::WordScalarSpec {
+        kind: |srec|::SCALAR_KIND_INTEGER,
+        has_known_width: true,
+        bit_width: 64u16,
+        is_signed: false,
+        is_address: true
+    };
+    let param_int: |srec|::WordScalarSpec = |srec|::WordScalarSpec {
+        kind: |srec|::SCALAR_KIND_INTEGER,
+        has_known_width: false,
+        bit_width: 0u16,
+        is_signed: true,
+        is_address: false
+    };
+    let f64_spec: |srec|::WordScalarSpec = |srec|::WordScalarSpec {
+        kind: |srec|::SCALAR_KIND_F64,
+        has_known_width: true,
+        bit_width: 64u16,
+        is_signed: true,
+        is_address: false
+    };
+
+    // Mirrors `scalar_record.rs` unit tests.
+    require_true(|srec|::c_word_class(signed64) == |srec|::WORD_CLASS_INTEGER);
+    require_true(|srec|::c_word_class(unsigned64) == |srec|::WORD_CLASS_INTEGER);
+    require_true(|srec|::c_word_class(f64_spec) == |srec|::WORD_CLASS_FLOAT);
+    require_true(|srec|::c_word_class(addr64) == |srec|::WORD_CLASS_INVALID);
+    require_true(|srec|::c_word_class(param_int) == |srec|::WORD_CLASS_INVALID);
+
+    let no_store: |srec|::AuthoredScalarFieldStorage = |srec|::AuthoredScalarFieldStorage {
+        kind: |srec|::FIELD_STORAGE_NONE,
+        byte_offset: 0u64,
+        has_stored_scalar: false,
+        stored_scalar: signed64
+    };
+    let signed_store_8: |srec|::AuthoredScalarFieldStorage = |srec|::AuthoredScalarFieldStorage {
+        kind: |srec|::FIELD_STORAGE_SCALAR,
+        byte_offset: 8u64,
+        has_stored_scalar: true,
+        stored_scalar: signed64
+    };
+    let unsigned_store_8: |srec|::AuthoredScalarFieldStorage = |srec|::AuthoredScalarFieldStorage {
+        kind: |srec|::FIELD_STORAGE_SCALAR,
+        byte_offset: 8u64,
+        has_stored_scalar: true,
+        stored_scalar: unsigned64
+    };
+    let direct_8: |srec|::AuthoredScalarFieldStorage = |srec|::AuthoredScalarFieldStorage {
+        kind: |srec|::FIELD_STORAGE_DIRECT,
+        byte_offset: 8u64,
+        has_stored_scalar: false,
+        stored_scalar: signed64
+    };
+    let repeated_8: |srec|::AuthoredScalarFieldStorage = |srec|::AuthoredScalarFieldStorage {
+        kind: |srec|::FIELD_STORAGE_REPEATED,
+        byte_offset: 8u64,
+        has_stored_scalar: false,
+        stored_scalar: signed64
+    };
+    require_true(|srec|::has_authored_c_scalar_storage(no_store, 0u64, signed64));
+    require_true(|srec|::has_authored_c_scalar_storage(signed_store_8, 8u64, signed64));
+    require_true(|srec|::has_authored_c_scalar_storage(direct_8, 8u64, signed64));
+    require_true(!|srec|::has_authored_c_scalar_storage(unsigned_store_8, 8u64, signed64));
+    require_true(!|srec|::has_authored_c_scalar_storage(signed_store_8, 0u64, signed64));
+    require_true(!|srec|::has_authored_c_scalar_storage(repeated_8, 8u64, signed64));
+    require_true(!|srec|::has_authored_c_scalar_storage(unsigned_store_8, 8u64, f64_spec));
+
+    // Full `admit_c_word_record` for a 2-field (i64, f64) record returned from (i64, f64).
+    let expected_params: [|srec|::WordScalarSpec; 2] = [signed64, f64_spec];
+    let expected_fields: [|srec|::WordScalarSpec; 2] = [signed64, f64_spec];
+    let f64_store_8: |srec|::AuthoredScalarFieldStorage = |srec|::AuthoredScalarFieldStorage {
+        kind: |srec|::FIELD_STORAGE_SCALAR,
+        byte_offset: 8u64,
+        has_stored_scalar: true,
+        stored_scalar: f64_spec
+    };
+    let rec_fields: [|srec|::RecordFieldDecl; 2] = [
+        |srec|::RecordFieldDecl {
+            field_id: 101u64,
+            is_erased: false,
+            is_scalar_or_ieee_float: true,
+            field_scalar: signed64,
+            storage: no_store
+        },
+        |srec|::RecordFieldDecl {
+            field_id: 202u64,
+            is_erased: false,
+            is_scalar_or_ieee_float: true,
+            field_scalar: f64_spec,
+            storage: f64_store_8
+        }
+    ];
+    let app_roots: [u16; 2] = [0u16, 1u16];
+    let native_params: [|srec|::NativeParamEntry; 2] = [
+        |srec|::NativeParamEntry {
+            native_ordinal: 0u32,
+            origin_is_semantic_formal: true,
+            formal_ordinal: 0u32,
+            shape_is_semantic: true,
+            semantic_shape_root: 0u16
+        },
+        |srec|::NativeParamEntry {
+            native_ordinal: 1u32,
+            origin_is_semantic_formal: true,
+            formal_ordinal: 1u32,
+            shape_is_semantic: true,
+            semantic_shape_root: 1u16
+        }
+    ];
+    let shapes: [|srec|::ValueGraphShape; 3] = [
+        |srec|::ValueGraphShape {
+            value_class: |srec|::BOUNDARY_VALUE_INTEGER,
+            byte_size: 8u16,
+            alignment: 8u16,
+            first_field: 0u16,
+            field_count: 0u16
+        },
+        |srec|::ValueGraphShape {
+            value_class: |srec|::BOUNDARY_VALUE_FLOAT,
+            byte_size: 8u16,
+            alignment: 8u16,
+            first_field: 0u16,
+            field_count: 0u16
+        },
+        |srec|::ValueGraphShape {
+            value_class: |srec|::BOUNDARY_VALUE_RECORD,
+            byte_size: 16u16,
+            alignment: 8u16,
+            first_field: 0u16,
+            field_count: 2u16
+        }
+    ];
+    let gfields: [|srec|::ValueGraphField; 2] = [
+        |srec|::ValueGraphField { byte_offset: 0u16, shape_index: 0u16 },
+        |srec|::ValueGraphField { byte_offset: 8u16, shape_index: 1u16 }
+    ];
+    let good_in: |srec|::ScalarRecordAdmissionInput = |srec|::ScalarRecordAdmissionInput {
+        result_is_structural: true,
+        result_structural_type_id: 77u64,
+        result_multiplicity: |srec|::MULTIPLICITY_AFFINE,
+        result_qualification_count: 0u64,
+        result_projected_qualification_count: 0u64,
+        decl_structural_parameter_count: 0u64,
+        parameter_order_all_scalar_matching_count: true,
+        result_type_found: true,
+        result_shape_is_record: true,
+        result_has_quotient_carrier: false,
+        record_storage_kind: |srec|::RECORD_STORAGE_ORDINARY,
+        has_application: true,
+        application_plan_matches_binding: true,
+        application_commitment_nonzero: true,
+        binding_has_locator: true,
+        application_target_matches_locator: true,
+        application_opaque_count: 0u64,
+        native_parameters_present: true,
+        application_has_result: true,
+        application_result_root: 2u16,
+        abi_classification_succeeded: true,
+        exact_foreign_call_admitted: true
+    };
+    mutable out_ids: [u64; 4] = zero_value::<[u64; 4]>();
+    let ok: |srec|::ScalarRecordAdmissionOutcome = |srec|::admit_c_word_record(
+        good_in,
+        @expected_params[..],
+        @expected_params[..],
+        @rec_fields[..],
+        @expected_fields[..],
+        @app_roots[..],
+        @native_params[..],
+        @shapes[..],
+        @gfields[..],
+        @mutable out_ids[..]
+    );
+    require_true(ok.status == |srec|::SCALAR_REC_STATUS_OK && ok.structural_type_id == 77u64 && ok.field_count == 2u64 && out_ids[0u64] == 101u64
+        && out_ids[1u64] == 202u64);
+
+    // Reject unresolved TargetLayout, AccessView, missing locator, and swapped native parameters.
+    mutable bad_tl: |srec|::ScalarRecordAdmissionInput = good_in;
+    bad_tl.record_storage_kind = |srec|::RECORD_STORAGE_TARGET_LAYOUT;
+    require_true(|srec|::admit_c_word_record(
+        bad_tl,
+        @expected_params[..],
+        @expected_params[..],
+        @rec_fields[..],
+        @expected_fields[..],
+        @app_roots[..],
+        @native_params[..],
+        @shapes[..],
+        @gfields[..],
+        @mutable out_ids[..]
+    ).status == |srec|::SCALAR_REC_ERR_UNRESOLVED_TARGET_LAYOUT);
+    mutable bad_loc: |srec|::ScalarRecordAdmissionInput = good_in;
+    bad_loc.binding_has_locator = false;
+    require_true(|srec|::admit_c_word_record(
+        bad_loc,
+        @expected_params[..],
+        @expected_params[..],
+        @rec_fields[..],
+        @expected_fields[..],
+        @app_roots[..],
+        @native_params[..],
+        @shapes[..],
+        @gfields[..],
+        @mutable out_ids[..]
+    ).status == |srec|::SCALAR_REC_ERR_APPLICATION_MISMATCH);
+    let swapped_gfields: [|srec|::ValueGraphField; 2] = [
+        |srec|::ValueGraphField { byte_offset: 0u16, shape_index: 1u16 },
+        |srec|::ValueGraphField { byte_offset: 8u16, shape_index: 0u16 }
+    ];
+    require_true(|srec|::admit_c_word_record(
+        good_in,
+        @expected_params[..],
+        @expected_params[..],
+        @rec_fields[..],
+        @expected_fields[..],
+        @app_roots[..],
+        @native_params[..],
+        @shapes[..],
+        @swapped_gfields[..],
+        @mutable out_ids[..]
+    ).status == |srec|::SCALAR_REC_ERR_NATIVE_FIELD_GEOMETRY);
 }
