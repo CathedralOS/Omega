@@ -258,16 +258,18 @@ machine lower_compare_scalar_op(
 // Compaction reserves the record registers first. The remaining
 // positions correspond exactly to the wire list of scalar arguments.
 machine pack_call_arguments(
-    locals: @|record_fields|::LocalFields,
+    locals: @mutable |record_fields|::LocalFields,
     records: @|inputs|::Table,
     span: |inputs|::Span,
     scalars: @[u64],
+    operations: @mutable [|abstract_ir|::AdmittedOpInput],
+    cursor: @mutable u64,
     values: @mutable [u64]
 ) -> bool {
     let fields: u64 = span.fields as u64;
     transition {
         fields > values.length -> false,
-        !|record_fields|::call_arguments(locals, records, span.first as u64, span.count as u64, @mutable values[..fields]) -> false,
+        !|record_fields|::call_arguments(locals, records, span.first as u64, span.count as u64, operations, cursor, @mutable values[..fields]) -> false,
         _ -> {
             let tail: @mutable [u64] = @mutable values[fields..];
             transition scalars.length == tail.length {
@@ -441,13 +443,17 @@ machine lower_one_scalar_op(
                     failed_scalar_op(dest_cursor),
                 _ -> {
                     let end: u64 = start + arg_count;
-                    transition pack_call_arguments(
-                            locals,
-                            records,
-                            op.record_arguments,
-                            @arguments[arg_start..arg_start + op.argument_count],
-                            @mutable out_input.arguments.values[start..end]
-                        ) {
+                    mutable call_at: u64 = dest_cursor;
+                    let packed: bool = pack_call_arguments(
+                        locals,
+                        records,
+                        op.record_arguments,
+                        @arguments[arg_start..arg_start + op.argument_count],
+                        @mutable out_input.operations[..],
+                        @mutable call_at,
+                        @mutable out_input.arguments.values[start..end]
+                    );
+                    transition packed && call_at < OP_CAPACITY {
                         false -> failed_scalar_op(dest_cursor),
                         true -> {
                             out_input.arguments.count = end;
@@ -459,7 +465,7 @@ machine lower_one_scalar_op(
                                 true -> mapped_result_type,
                                 false -> |abstract_ir|::SCALAR_TYPE_UNIT
                             };
-                            out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
+                            out_input.operations[call_at] = |abstract_ir|::AdmittedOpInput {
                                 operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
                                 result_value_id: res_id,
                                 result_field_count: op.record_result.count,
@@ -469,7 +475,7 @@ machine lower_one_scalar_op(
                                 arguments: |abstract_ir|::CallArgumentSpan { start: start, count: arg_count },
                                 ..
                             };
-                            ScalarOpEmitOutcome { ok: true, next_dest: dest_cursor + 1u64 }
+                            ScalarOpEmitOutcome { ok: true, next_dest: call_at + 1u64 }
                         }
                     }
                 }
@@ -664,9 +670,11 @@ machine lower_block_exit(
     count: u64,
     arguments: @[u64],
     exit: |scalar_body|::ScalarExit,
-    locals: @|record_fields|::LocalFields,
+    locals: @mutable |record_fields|::LocalFields,
     bindings: @mutable |abstract_ir|::ScalarBindings,
-    operands: @mutable |abstract_ir|::CallArguments
+    operands: @mutable |abstract_ir|::CallArguments,
+    operations: @mutable [|abstract_ir|::AdmittedOpInput],
+    cursor: @mutable u64
 ) -> |abstract_ir|::AdmittedBlockInput
     requires first <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - first
 {
@@ -674,7 +682,7 @@ machine lower_block_exit(
     let refused: |abstract_ir|::AdmittedBlockInput = |abstract_ir|::AdmittedBlockInput { .. };
     match exit {
         |scalar_body|::ScalarExit::Return { value,.. } -> value_return(value, |abstract_calls|::RESULT_SCALAR),
-        |scalar_body|::ScalarExit::ReturnStructural { source,.. } -> |record_fields|::return_fields(locals, source, operands),
+        |scalar_body|::ScalarExit::ReturnStructural { source,.. } -> |record_fields|::return_fields(locals, source, operands, operations, cursor),
         |scalar_body|::ScalarExit::ReturnUnit { .. } -> |abstract_ir|::AdmittedBlockInput { terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT, .. },
         |scalar_body|::ScalarExit::Crash { .. } -> |abstract_ir|::AdmittedBlockInput { terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH, .. },
         |scalar_body|::ScalarExit::Jump { successor } ->
@@ -786,8 +794,7 @@ machine translate_blocks(
                                 total_ops: op_cursor
                             },
                         false -> {
-                            let post_op_cursor: u64 = ops_out.next_dest;
-                            let emitted_body_ops: u64 = post_op_cursor - op_cursor;
+                            mutable post_op_cursor: u64 = ops_out.next_dest;
                             mutable block: |abstract_ir|::AdmittedBlockInput = lower_block_exit(
                                 blocks_table,
                                 first_block,
@@ -796,9 +803,11 @@ machine translate_blocks(
                                 blk.exit,
                                 locals,
                                 @mutable out_input.bindings,
-                                @mutable out_input.arguments
+                                @mutable out_input.arguments,
+                                @mutable out_input.operations[..],
+                                @mutable post_op_cursor
                             );
-                            transition block.terminator_kind == 0 {
+                            transition block.terminator_kind == 0 || post_op_cursor < op_cursor || post_op_cursor > OP_CAPACITY {
                                 true ->
                                     BlockTranslationStatus {
                                         ok: false,
@@ -811,7 +820,7 @@ machine translate_blocks(
                                     block.block_id = blk.id;
                                     block.scalar_param_count = blk.param_count;
                                     block.operations_start = op_cursor;
-                                    block.operations_len = emitted_body_ops;
+                                    block.operations_len = post_op_cursor - op_cursor;
                                     out_input.blocks[dest_block_cursor] = block;
                                     translate_blocks(
                                         types,
@@ -949,7 +958,7 @@ machine translate_machines(
                         total_ops: op_cursor
                     },
                 false -> {
-                    let compacted: bool = |dense_values|::compact(
+                    let next_register: u64 = |dense_values|::compact(
                         @mutable summary.blocks,
                         first_block,
                         block_count,
@@ -961,7 +970,8 @@ machine translate_machines(
                     mutable types: |value_types|::ValueTypeTable;
                     mutable locals: |record_fields|::LocalFields;
                     locals.layout = machine_summary.body.layout;
-                    transition !compacted || !|record_fields|::bind_parameters(@mutable locals, @summary.blocks.records) || fields > locals.layout.fields.length
+                    locals.next_register = next_register;
+                    transition next_register == 0 || !|record_fields|::bind_parameters(@mutable locals, @summary.blocks.records) || fields > locals.layout.fields.length
                             || !|value_types|::index(
                             @mutable types,
                             @locals.layout.fields[..],

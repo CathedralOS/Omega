@@ -428,6 +428,8 @@ machine exits(
 
 // Consume only the decoder-owned scratch rows. On failure the caller must
 // discard the batch. No partially translated program can enter admission.
+// Return the first free register for values introduced during admission.
+// Zero indicates a malformed or overflowing register map.
 public machine compact(
     blocks: @mutable |body|::ScalarBlocks,
     first: u64,
@@ -436,21 +438,21 @@ public machine compact(
     params: @mutable [|body|::ScalarValue],
     ops: @mutable [|body|::ScalarOperation],
     args: @mutable [u64]
-) -> bool {
+) -> u64 {
     // Incoming record fields have registers but no wire ValueIds.
     mutable map: Registers = Registers { count: records.fields as u64, .. };
     transition {
-        map.count > |ir|::MAX_ABSTRACT_CALL_ARGS -> false,
-        !record_parameters(@mutable map, @blocks.records, records.first as u64, records.count as u64, 0) -> false,
-        first > blocks.rows.length || count > blocks.rows.length - first || !parameters(@mutable map, params, 0) -> false,
+        map.count > |ir|::MAX_ABSTRACT_CALL_ARGS -> 0,
+        !record_parameters(@mutable map, @blocks.records, records.first as u64, records.count as u64, 0) -> 0,
+        first > blocks.rows.length || count > blocks.rows.length - first || !parameters(@mutable map, params, 0) -> 0,
         _ -> {
             mark_writes(@mutable map, @ops[..], 0);
             transition {
-                !block_parameters(@mutable map, blocks, first, count) -> false,
-                !results(@mutable map, @mutable blocks.rows[first..first + count], ops, 0, 0) -> false,
-                !operands(@map, ops, 0) || !arguments(@map, args, 0) || !exits(@map, blocks, first, count) -> false,
-                map.count >= |ir|::MAX_ABSTRACT_VREGS -> false,
-                _ -> true
+                !block_parameters(@mutable map, blocks, first, count) -> 0,
+                !results(@mutable map, @mutable blocks.rows[first..first + count], ops, 0, 0) -> 0,
+                !operands(@map, ops, 0) || !arguments(@map, args, 0) || !exits(@map, blocks, first, count) -> 0,
+                map.count >= |ir|::MAX_ABSTRACT_VREGS -> 0,
+                _ -> map.count + 1
             }
         }
     }

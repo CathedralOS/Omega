@@ -408,6 +408,32 @@ machine compile_for_profile(
 
 // The helper receives a pair in two registers. Its wire ValueId 1
 // must not collide with the incoming first field.
+public machine test_zeroed_record_call_defines_typed_operands_after_dense_values(
+    bufs: @mutable PsiartMultifuncTestBufs
+)
+    satisfies PsiartMultifuncBridgeTests::run
+    crashes? Trap
+{
+    direct_call_input(bufs);
+    owned_record(@mutable bufs.publish_input, 2);
+    bufs.publish_input.record_field_init_count = 0;
+    bufs.publish_input.struct_ops[0] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        ..
+    };
+    require_ok(compile_helper(bufs));
+    let first: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
+    let second: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[3];
+    let call: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[4];
+    require_ok(bufs.bridge_workspace.input_program.blocks[0].operations_len == 5);
+    require_ok(first.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && first.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64 && first.immediate_magnitude == 0);
+    require_ok(second.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && second.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U8 && second.immediate_magnitude == 0);
+    require_ok(call.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && call.arguments.count == 2);
+    require_ok(call.result_value_id == 3 && first.result_value_id == 4 && second.result_value_id == 5);
+    require_ok(bufs.bridge_workspace.input_program.arguments.values[0] == first.result_value_id && bufs.bridge_workspace.input_program.arguments.values[1] == second.result_value_id);
+}
+
 public machine test_owned_record_call_preserves_field_order_and_parameter_identity(
     bufs: @mutable PsiartMultifuncTestBufs
 )
@@ -4651,7 +4677,7 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
         exit: |scalar_body|::ScalarExit::Return { edge: 2, value: 1027 },
         ..
     };
-    let compacted: bool = |dense|::compact(
+    let compacted: u64 = |dense|::compact(
         @mutable bufs.publish_input.blocks,
         0,
         2,
@@ -4660,7 +4686,7 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
         @mutable bufs.publish_input.ops[..1027],
         @mutable args[..]
     );
-    require_ok(compacted && args[0] == 1 && args[1] == 1 && args[2] == 3 && args[3] == 4);
+    require_ok(compacted == 5 && args[0] == 1 && args[1] == 1 && args[2] == 3 && args[3] == 4);
     require_ok(bufs.publish_input.blocks.rows[0].op_count == 3 && bufs.publish_input.blocks.rows[1].op_count == 1);
     require_ok(bufs.publish_input.ops[2].id == 1026 && bufs.publish_input.ops[2].result.id == 3 && bufs.publish_input.ops[1025].result.id == 0);
     require_ok(bufs.publish_input.ops[1026].id == 1027 && bufs.publish_input.ops[1026].result.id == 4);
@@ -4675,7 +4701,7 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
     bufs.publish_input.blocks.rows[0].op_count = 2;
     bufs.publish_input.ops[1] = bufs.publish_input.ops[0];
     bufs.publish_input.ops[1].id = 2;
-    let duplicate: bool = |dense|::compact(
+    let duplicate: u64 = |dense|::compact(
         @mutable bufs.publish_input.blocks,
         0,
         1,
@@ -4684,7 +4710,7 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
         @mutable bufs.publish_input.ops[..2],
         @mutable args[..0]
     );
-    require_ok(!duplicate);
+    require_ok(duplicate == 0);
 
     machine seed(
         ops: @mutable [|scalar_body|::ScalarOperation],
@@ -4716,7 +4742,7 @@ public machine test_dense_value_capacity_and_invalid_references(
     seed(@mutable params[..], 0);
     let last: u64 = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
     args[0] = 3146 + (last - 1) * 256;
-    let fit: bool = |dense|::compact(
+    let fit: u64 = |dense|::compact(
         @mutable bufs.publish_input.blocks,
         0,
         0,
@@ -4725,9 +4751,9 @@ public machine test_dense_value_capacity_and_invalid_references(
         @mutable ops[..0],
         @mutable args[..]
     );
-    require_ok(fit && params[last - 1].id == last && args[0] == last);
+    require_ok(fit == last + 1 && params[last - 1].id == last && args[0] == last);
     seed(@mutable params[..], 0);
-    let full: bool = |dense|::compact(
+    let full: u64 = |dense|::compact(
         @mutable bufs.publish_input.blocks,
         0,
         0,
@@ -4736,10 +4762,10 @@ public machine test_dense_value_capacity_and_invalid_references(
         @mutable ops[..0],
         @mutable args[..0]
     );
-    require_ok(!full);
+    require_ok(full == 0);
     params[0].id = 3146;
     params[1].id = 3146;
-    let duplicate: bool = |dense|::compact(
+    let duplicate: u64 = |dense|::compact(
         @mutable bufs.publish_input.blocks,
         0,
         0,
@@ -4748,10 +4774,10 @@ public machine test_dense_value_capacity_and_invalid_references(
         @mutable ops[..0],
         @mutable args[..0]
     );
-    require_ok(!duplicate);
+    require_ok(duplicate == 0);
     params[0].id = 3146;
     args[0] = 3402;
-    let missing: bool = |dense|::compact(
+    let missing: u64 = |dense|::compact(
         @mutable bufs.publish_input.blocks,
         0,
         0,
@@ -4760,7 +4786,7 @@ public machine test_dense_value_capacity_and_invalid_references(
         @mutable ops[..0],
         @mutable args[..]
     );
-    require_ok(!missing);
+    require_ok(missing == 0);
 
     machine seed(
         rows: @mutable [|scalar_body|::ScalarValue],
@@ -4833,7 +4859,7 @@ public machine test_shared_field_aliases_keep_their_abi_positions_and_required_l
         exit: |scalar_body|::ScalarExit::Return { edge: 1, value: 33 },
         ..
     };
-    require_ok(|dense|::compact(@mutable bufs.publish_input.blocks, 0, 1, span, @mutable params[..0], @mutable ops[..], @mutable args[..]));
+    require_ok(|dense|::compact(@mutable bufs.publish_input.blocks, 0, 1, span, @mutable params[..0], @mutable ops[..], @mutable args[..]) != 0);
     require_ok(bufs.publish_input.blocks.rows[0].op_count == 4);
     require_ok(args[0] == 64 && args[1] == 2 && args[2] == 65 && args[3] == 66 && args[4] == 67);
     require_ok(ops[0].result.scalar_type.width == 8 && ops[1].left == 1 && ops[2].obligation == 1);
