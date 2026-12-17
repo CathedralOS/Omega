@@ -92,59 +92,138 @@ impl Problem {
     }
 }
 
+struct U32Csr {
+    offsets: Vec<u32>,
+    data: Vec<u32>,
+}
+
+impl U32Csr {
+    fn from_directed(row_count: usize, pairs: &[(u32, u32)]) -> Self {
+        let mut counts = vec![0u32; row_count];
+        for &(row, _) in pairs {
+            counts[row as usize] += 1;
+        }
+        let mut offsets = Vec::with_capacity(row_count + 1);
+        let mut total = 0u32;
+        for &deg in &counts {
+            offsets.push(total);
+            total += deg;
+        }
+        offsets.push(total);
+        let mut cursor = offsets[..row_count].to_vec();
+        let mut data = vec![0u32; total as usize];
+        for &(row, value) in pairs {
+            let r = row as usize;
+            data[cursor[r] as usize] = value;
+            cursor[r] += 1;
+        }
+        Self { offsets, data }
+    }
+
+    fn from_undirected_dedup(vertex_count: usize, edges: &[(usize, usize)]) -> Self {
+        let mut counts = vec![0u32; vertex_count];
+        for &(left, right) in edges {
+            if left != right {
+                counts[left] += 1;
+                counts[right] += 1;
+            }
+        }
+        let mut offsets = Vec::with_capacity(vertex_count + 1);
+        let mut total = 0u32;
+        for &deg in &counts {
+            offsets.push(total);
+            total += deg;
+        }
+        offsets.push(total);
+        let mut cursor = offsets[..vertex_count].to_vec();
+        let mut data = vec![0u32; total as usize];
+        for &(left, right) in edges {
+            if left != right {
+                data[cursor[left] as usize] = right as u32;
+                cursor[left] += 1;
+                data[cursor[right] as usize] = left as u32;
+                cursor[right] += 1;
+            }
+        }
+        let mut write = 0usize;
+        let mut new_offsets = Vec::with_capacity(vertex_count + 1);
+        for vertex in 0..vertex_count {
+            let start = offsets[vertex] as usize;
+            let end = offsets[vertex + 1] as usize;
+            data[start..end].sort_unstable();
+            new_offsets.push(write as u32);
+            let mut prev = u32::MAX;
+            for idx in start..end {
+                let nb = data[idx];
+                if nb != prev {
+                    data[write] = nb;
+                    write += 1;
+                    prev = nb;
+                }
+            }
+        }
+        new_offsets.push(write as u32);
+        data.truncate(write);
+        Self {
+            offsets: new_offsets,
+            data,
+        }
+    }
+
+    fn row(&self, index: usize) -> &[u32] {
+        let start = self.offsets[index] as usize;
+        let end = self.offsets[index + 1] as usize;
+        &self.data[start..end]
+    }
+}
+
 // Maximum cardinality search. In selection order a vertex's earlier neighbors
 // form a clique if they are all adjacent to their latest member (excluding
 // itself) and the inherited clique property holds. A failed check witnesses
 // nonchordality. The largest live prefix frontier always bounds width above.
 fn width(problem: &Problem) -> (bool, usize, usize) {
     let count = problem.domains.len();
-    let mut adjacent = vec![Vec::new(); count];
-    for &(left, right) in &problem.interference {
-        if left != right {
-            adjacent[left].push(right);
-            adjacent[right].push(left);
-        }
-    }
-    for neighbors in &mut adjacent {
-        neighbors.sort_unstable();
-        neighbors.dedup();
-    }
-    let mut queue = BinaryHeap::from_iter((0..count).map(|domain| (0usize, domain)));
-    let mut rank = vec![usize::MAX; count];
-    let mut selected_neighbors = vec![0usize; count];
+    let adjacent = U32Csr::from_undirected_dedup(count, &problem.interference);
+    let mut queue = BinaryHeap::from_iter((0..count).map(|domain| (0u32, domain as u32)));
+    let mut rank = vec![u32::MAX; count];
+    let mut selected_neighbors = vec![0u32; count];
     let mut chordal = true;
     let mut lower = 0usize;
     let mut frontier = 0usize;
     let mut upper = 0usize;
-    let mut next_rank = 0;
-    while let Some((weight, domain)) = queue.pop() {
-        if rank[domain] != usize::MAX {
+    let mut next_rank = 0u32;
+    while let Some((weight, domain_u32)) = queue.pop() {
+        let domain = domain_u32 as usize;
+        if rank[domain] != u32::MAX {
             continue;
         }
+        let row = adjacent.row(domain);
         if chordal {
-            let mut earlier = adjacent[domain]
+            let mut earlier = row
                 .iter()
                 .copied()
-                .filter(|&other| rank[other] != usize::MAX);
-            if let Some(parent) = earlier.clone().max_by_key(|&other| rank[other]) {
+                .filter(|&other| rank[other as usize] != u32::MAX);
+            if let Some(parent) = earlier.clone().max_by_key(|&other| rank[other as usize]) {
+                let parent_row = adjacent.row(parent as usize);
                 chordal = earlier
-                    .all(|other| other == parent || adjacent[parent].binary_search(&other).is_ok());
+                    .all(|other| other == parent || parent_row.binary_search(&other).is_ok());
             }
             if chordal {
-                lower = lower.max(weight);
+                lower = lower.max(weight as usize);
             }
         }
         rank[domain] = next_rank;
         next_rank += 1;
-        for &other in &adjacent[domain] {
+        for &other_u32 in row {
+            let other = other_u32 as usize;
             selected_neighbors[other] += 1;
-            if rank[other] == usize::MAX {
-                queue.push((selected_neighbors[other], other));
-            } else if selected_neighbors[other] == adjacent[other].len() {
+            if rank[other] == u32::MAX {
+                queue.push((selected_neighbors[other], other_u32));
+            } else if selected_neighbors[other] as usize == adjacent.row(other).len() {
                 frontier -= 1;
             }
         }
-        frontier += usize::from(weight < adjacent[domain].len());
+        frontier += usize::from((weight as usize) < row.len());
         upper = upper.max(frontier);
     }
     if chordal {
@@ -155,18 +234,16 @@ fn width(problem: &Problem) -> (bool, usize, usize) {
 }
 
 // Each edge is charged exactly when the second endpoint acquires a view.
-#[derive(Default)]
-struct Row {
-    disjoint: Vec<usize>,
-    overwrites: Vec<usize>,
-    overwritten_by: Vec<usize>,
-    copies: Vec<usize>,
-}
-
 struct Search<'a> {
     problem: &'a Problem,
-    rows: Vec<Row>,
-    homes: Vec<usize>,
+    disjoint: U32Csr,
+    overwrites: U32Csr,
+    overwritten_by: U32Csr,
+    copies: U32Csr,
+    order_domains: Vec<u32>,
+    cand_offsets: Vec<u32>,
+    cand_views: Vec<u32>,
+    homes: Vec<u32>,
     saved: Vec<u16>,
     best: Option<Cost>,
     trials: usize,
@@ -175,16 +252,19 @@ struct Search<'a> {
 impl Search<'_> {
     // False means the budget cut off a subtree. A partial incumbent must
     // never be published as a minimum.
-    fn visit(&mut self, order: &[(usize, Vec<usize>)], broken: usize) -> bool {
+    fn visit(&mut self, depth: usize, broken: usize) -> bool {
         let cost = (self.saved.len(), broken);
         if self.best.is_some_and(|best| best <= cost) {
             return true;
         }
-        let Some(((domain, candidates), tail)) = order.split_first() else {
+        if depth == self.order_domains.len() {
             self.best = Some(cost);
             return true;
-        };
-        for &candidate in candidates {
+        }
+        let domain = self.order_domains[depth] as usize;
+        let cand_start = self.cand_offsets[depth] as usize;
+        let cand_end = self.cand_offsets[depth + 1] as usize;
+        for cand_pos in cand_start..cand_end {
             if self.best.is_some_and(|best| best <= cost) {
                 break;
             }
@@ -192,29 +272,34 @@ impl Search<'_> {
                 return false;
             }
             self.trials += 1;
-            self.homes[*domain] = candidate;
+            let candidate_u32 = self.cand_views[cand_pos];
+            let candidate = candidate_u32 as usize;
+            self.homes[domain] = candidate_u32;
             let view = &self.problem.views[candidate];
-            let other = |peer: usize| &self.problem.views[self.homes[peer]];
-            let row = &self.rows[*domain];
-            if row
+            let other = |peer: u32| &self.problem.views[self.homes[peer as usize] as usize];
+            if self
                 .disjoint
+                .row(domain)
                 .iter()
                 .any(|&peer| interferes(view, other(peer)))
-                || row
+                || self
                     .overwrites
+                    .row(domain)
                     .iter()
                     .any(|&peer| overlap(&view.write, &other(peer).read))
-                || row
+                || self
                     .overwritten_by
+                    .row(domain)
                     .iter()
                     .any(|&peer| overlap(&other(peer).write, &view.read))
             {
                 continue;
             }
-            let extra = row
+            let extra = self
                 .copies
+                .row(domain)
                 .iter()
-                .filter(|&&peer| self.homes[peer] != candidate)
+                .filter(|&&peer| self.homes[peer as usize] != candidate_u32)
                 .count();
             let previous = self.saved.len();
             for &unit in &view.saved {
@@ -222,7 +307,7 @@ impl Search<'_> {
                     self.saved.push(unit);
                 }
             }
-            if !self.visit(tail, broken + extra) {
+            if !self.visit(depth + 1, broken + extra) {
                 return false;
             }
             self.saved.truncate(previous);
@@ -244,67 +329,83 @@ fn solve(problem: &Problem) -> (&'static str, Option<Cost>, usize) {
     if count > MAX_DOMAINS {
         return ("unsupported", None, 0);
     }
-    let mut order = problem
-        .domains
-        .iter()
-        .cloned()
-        .enumerate()
-        .collect::<Vec<_>>();
-    order.sort_by_key(|(_, candidates)| candidates.len());
-    let mut search = Search {
-        problem,
-        rows: (0..count).map(|_| Row::default()).collect(),
-        homes: vec![usize::MAX; count],
-        saved: Vec::new(),
-        best: None,
-        trials: 0,
-    };
-    let mut rank = vec![0; count];
-    for (position, (domain, candidates)) in order.iter_mut().enumerate() {
-        rank[*domain] = position;
-        candidates.sort_by_key(|&index| problem.views[index].saved.len());
+    let mut order_domains: Vec<u32> = (0..count as u32).collect();
+    order_domains.sort_by_key(|&domain| problem.domains[domain as usize].len());
+    let total_cands: usize = problem.domains.iter().map(Vec::len).sum();
+    let mut cand_offsets = Vec::with_capacity(count + 1);
+    let mut cand_views = Vec::with_capacity(total_cands);
+    let mut rank = vec![0u32; count];
+    let mut saved: Vec<u16> = Vec::new();
+    for (position, &domain_u32) in order_domains.iter().enumerate() {
+        let domain = domain_u32 as usize;
+        rank[domain] = position as u32;
+        let start = cand_views.len();
+        cand_offsets.push(start as u32);
+        cand_views.extend(problem.domains[domain].iter().map(|&idx| idx as u32));
+        let end = cand_views.len();
+        cand_views[start..end].sort_by_key(|&index| problem.views[index as usize].saved.len());
         // Every completion must pay for the units common to all candidates.
-        for &unit in &problem.views[candidates[0]].saved {
-            if !search.saved.contains(&unit)
-                && candidates
+        let first_view = cand_views[start] as usize;
+        for &unit in &problem.views[first_view].saved {
+            if !saved.contains(&unit)
+                && cand_views[start..end]
                     .iter()
-                    .all(|&index| problem.views[index].saved.contains(&unit))
+                    .all(|&index| problem.views[index as usize].saved.contains(&unit))
             {
-                search.saved.push(unit);
+                saved.push(unit);
             }
         }
     }
+    cand_offsets.push(cand_views.len() as u32);
     let ordered = |left: usize, right: usize| {
         if rank[left] <= rank[right] {
-            (left, right)
+            (left as u32, right as u32)
         } else {
-            (right, left)
+            (right as u32, left as u32)
         }
     };
+    let mut disjoint_pairs = Vec::with_capacity(problem.interference.len());
     for &(left, right) in &problem.interference {
         let (earlier, later) = ordered(left, right);
-        search.rows[later].disjoint.push(earlier);
+        disjoint_pairs.push((later, earlier));
     }
+    let mut overwrites_pairs = Vec::new();
+    let mut overwritten_by_pairs = Vec::new();
     for &(definition, used) in &problem.early {
         if rank[definition] >= rank[used] {
-            search.rows[definition].overwrites.push(used);
+            overwrites_pairs.push((definition as u32, used as u32));
         } else {
-            search.rows[used].overwritten_by.push(definition);
+            overwritten_by_pairs.push((used as u32, definition as u32));
         }
     }
     let mut unavoidable = 0;
+    let mut copies_pairs = Vec::new();
     for &(from, to) in &problem.copies {
         let (earlier, later) = ordered(from, to);
-        if problem.domains[earlier]
+        if problem.domains[earlier as usize]
             .iter()
-            .all(|view| !problem.domains[later].contains(view))
+            .all(|view| !problem.domains[later as usize].contains(view))
         {
             unavoidable += 1;
         } else if earlier != later {
-            search.rows[later].copies.push(earlier);
+            copies_pairs.push((later, earlier));
         }
     }
-    if !search.visit(&order, unavoidable) {
+    let mut search = Search {
+        problem,
+        disjoint: U32Csr::from_directed(count, &disjoint_pairs),
+        overwrites: U32Csr::from_directed(count, &overwrites_pairs),
+        overwritten_by: U32Csr::from_directed(count, &overwritten_by_pairs),
+        copies: U32Csr::from_directed(count, &copies_pairs),
+        order_domains,
+        cand_offsets,
+        cand_views,
+        homes: vec![u32::MAX; count],
+        saved,
+        best: None,
+        trials: 0,
+    };
+    if !search.visit(0, unavoidable) {
         ("budget", None, search.trials)
     } else if search.best.is_some() {
         ("optimal", search.best, search.trials)
@@ -527,5 +628,49 @@ mod tests {
         problem.interference.clear();
         let proof = certificate::certify(&problem, &valid);
         assert_eq!(proof.cost, Some((0, 0)));
+    }
+
+    #[test]
+    fn mcs_width_and_csr_solver_64_domains() {
+        let views: Vec<View> = (0..3)
+            .map(|unit| View {
+                read: vec![unit],
+                write: vec![unit],
+                saved: Vec::new(),
+            })
+            .collect();
+        // 64-domain 2-tree (chordal, treewidth 2): edges (i, i+1) and (i, i+2).
+        let mut interference = Vec::new();
+        for i in 0..63 {
+            interference.push((i, i + 1));
+            if i + 2 < 64 {
+                interference.push((i, i + 2));
+            }
+        }
+        let chordal = Problem {
+            views,
+            domains: vec![vec![0, 1, 2]; 64],
+            interference,
+            early: Vec::new(),
+            copies: vec![(0, 3), (3, 6)],
+        };
+        assert_eq!(width(&chordal), (true, 2, 2));
+        assert_eq!(solve(&chordal).1, Some((0, 0)));
+
+        // Non-chordal 64-domain graph: 4-cycle (0-1-2-3-0) + 60-vertex chain (3-4-...-63).
+        let mut nonchordal_edges = vec![(0, 1), (1, 2), (2, 3), (3, 0), (1, 0)];
+        for i in 3..63 {
+            nonchordal_edges.push((i, i + 1));
+        }
+        let mut nonchordal = Problem {
+            views: chordal.views,
+            domains: vec![vec![0, 1, 2]; 64],
+            interference: nonchordal_edges,
+            early: Vec::new(),
+            copies: Vec::new(),
+        };
+        assert_eq!(width(&nonchordal), (false, 2, 2));
+        nonchordal.interference.push((1, 3));
+        assert_eq!(width(&nonchordal), (true, 2, 2));
     }
 }

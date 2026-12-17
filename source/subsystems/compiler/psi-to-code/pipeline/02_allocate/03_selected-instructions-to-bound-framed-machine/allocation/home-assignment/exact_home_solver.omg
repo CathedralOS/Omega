@@ -2461,3 +2461,592 @@ public machine saved_bound_bipartite_csr(
         }
     }
 }
+
+// =========================================================================
+// Unbounded flat-u32 CSR Maximum Cardinality Search (MCS) chordality and
+// treewidth bounds (lifts MAX_SOLVER_DOMAINS=32, mirrors `solver.rs::width`).
+// =========================================================================
+
+public const SOLVER_NONE_U32: u32 = 4294967295u32;
+public const SOLVER_MAX_U32_DOMAINS: u64 = 4294967294u64;
+
+public data SolverEdgeU32 [copy] {
+    left_domain: u32;
+    right_domain: u32;
+}
+
+public data WidthCsrResult [copy] {
+    lower_width: u64;
+    upper_width: u64;
+    valid: u32;
+    chordal: u32;
+}
+
+data McsPickU32 [copy] {
+    found: u32;
+    domain: u32;
+    weight: u32;
+}
+
+data EarlierParentU32 [copy] {
+    found: u32;
+    parent: u32;
+    max_rank: u32;
+}
+
+machine mcs_init_u32_loop(
+    buf: @mutable [u32],
+    limit: u64,
+    value: u32,
+    idx: u64
+)
+    requires limit <= buf.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> {},
+        true -> {
+            buf[idx] = value;
+            mcs_init_u32_loop(buf, limit, value, idx + 1u64)
+        }
+    }
+}
+
+machine mcs_csr_count_degrees_loop(
+    domain_count: u64,
+    edges: @[SolverEdgeU32],
+    edge_count: u64,
+    degrees: @mutable [u32],
+    edge_idx: u64
+) -> bool
+    requires edge_count <= edges.length && domain_count <= degrees.length && edge_idx <= edge_count
+    terminates by edge_count - edge_idx
+{
+    transition edge_idx < edge_count {
+        false -> true,
+        true -> {
+            let e: SolverEdgeU32 = edges[edge_idx];
+            let l: u64 = e.left_domain as u64;
+            let r: u64 = e.right_domain as u64;
+            match l >= domain_count || r >= domain_count {
+                true -> false,
+                false ->
+                    match l == r {
+                        true -> mcs_csr_count_degrees_loop(domain_count, edges, edge_count, degrees, edge_idx + 1u64),
+                        false ->
+                            match degrees[l] < SOLVER_NONE_U32 {
+                                false -> false,
+                                true -> {
+                                    degrees[l] = degrees[l] + 1u32;
+                                    match degrees[r] < SOLVER_NONE_U32 {
+                                        false -> false,
+                                        true -> {
+                                            degrees[r] = degrees[r] + 1u32;
+                                            mcs_csr_count_degrees_loop(domain_count, edges, edge_count, degrees, edge_idx + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine mcs_csr_prefix_offsets_loop(
+    domain_count: u64,
+    degrees: @mutable [u32],
+    offsets: @mutable [u32],
+    running: u64,
+    vertex: u64
+) -> bool
+    requires domain_count <= SOLVER_MAX_U32_DOMAINS && domain_count <= degrees.length && domain_count < offsets.length
+    requires vertex <= domain_count
+    terminates by domain_count - vertex
+{
+    transition vertex < domain_count {
+        false ->
+            match running <= SOLVER_MAX_U32_DOMAINS {
+                false -> false,
+                true -> {
+                    offsets[domain_count] = running as u32;
+                    true
+                }
+            },
+        true -> {
+            let deg: u64 = degrees[vertex] as u64;
+            match running <= SOLVER_MAX_U32_DOMAINS && deg <= SOLVER_MAX_U32_DOMAINS - running {
+                false -> false,
+                true -> {
+                    offsets[vertex] = running as u32;
+                    degrees[vertex] = running as u32;
+                    mcs_csr_prefix_offsets_loop(domain_count, degrees, offsets, running + deg, vertex + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine mcs_csr_fill_neighbors_loop(
+    domain_count: u64,
+    edges: @[SolverEdgeU32],
+    edge_count: u64,
+    cursor: @mutable [u32],
+    neighbors: @mutable [u32],
+    edge_idx: u64
+) -> bool
+    requires edge_count <= edges.length && domain_count <= cursor.length && edge_idx <= edge_count
+    terminates by edge_count - edge_idx
+{
+    transition edge_idx < edge_count {
+        false -> true,
+        true -> {
+            let e: SolverEdgeU32 = edges[edge_idx];
+            let l: u64 = e.left_domain as u64;
+            let r: u64 = e.right_domain as u64;
+            match l >= domain_count || r >= domain_count {
+                true -> false,
+                false ->
+                    match l == r {
+                        true -> mcs_csr_fill_neighbors_loop(domain_count, edges, edge_count, cursor, neighbors, edge_idx + 1u64),
+                        false -> {
+                            let pl: u64 = cursor[l] as u64;
+                            match pl < neighbors.length && cursor[l] < SOLVER_NONE_U32 {
+                                false -> false,
+                                true -> {
+                                    neighbors[pl] = e.right_domain;
+                                    cursor[l] = cursor[l] + 1u32;
+                                    let pr: u64 = cursor[r] as u64;
+                                    match pr < neighbors.length && cursor[r] < SOLVER_NONE_U32 {
+                                        false -> false,
+                                        true -> {
+                                            neighbors[pr] = e.left_domain;
+                                            cursor[r] = cursor[r] + 1u32;
+                                            mcs_csr_fill_neighbors_loop(domain_count, edges, edge_count, cursor, neighbors, edge_idx + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine mcs_csr_row_contains_loop(
+    neighbors: @[u32],
+    pos: u64,
+    end: u64,
+    target: u32
+) -> bool
+    requires pos <= end && end <= neighbors.length
+    terminates by end - pos
+{
+    transition pos < end {
+        false -> false,
+        true ->
+            match neighbors[pos] == target {
+                true -> true,
+                false -> mcs_csr_row_contains_loop(neighbors, pos + 1u64, end, target)
+            }
+    }
+}
+
+machine mcs_csr_dedup_row_loop(
+    neighbors: @mutable [u32],
+    new_start: u64,
+    write_pos: u64,
+    read_pos: u64,
+    row_end: u64
+) -> u64
+    requires new_start <= write_pos && write_pos <= read_pos && read_pos <= row_end && row_end <= neighbors.length
+    ensures result >= new_start && result <= row_end
+    terminates by row_end - read_pos
+{
+    transition read_pos < row_end {
+        false -> write_pos,
+        true -> {
+            let nb: u32 = neighbors[read_pos];
+            match mcs_csr_row_contains_loop(@neighbors[..], new_start, write_pos, nb) {
+                true -> mcs_csr_dedup_row_loop(neighbors, new_start, write_pos, read_pos + 1u64, row_end),
+                false -> {
+                    neighbors[write_pos] = nb;
+                    mcs_csr_dedup_row_loop(neighbors, new_start, write_pos + 1u64, read_pos + 1u64, row_end)
+                }
+            }
+        }
+    }
+}
+
+machine mcs_csr_dedup_all_rows_loop(
+    domain_count: u64,
+    offsets: @mutable [u32],
+    neighbors: @mutable [u32],
+    write_pos: u64,
+    vertex: u64
+) -> bool
+    requires domain_count <= SOLVER_MAX_U32_DOMAINS && domain_count < offsets.length && vertex <= domain_count
+    requires write_pos <= neighbors.length
+    terminates by domain_count - vertex
+{
+    transition vertex < domain_count {
+        false ->
+            match write_pos <= SOLVER_MAX_U32_DOMAINS {
+                false -> false,
+                true -> {
+                    offsets[domain_count] = write_pos as u32;
+                    true
+                }
+            },
+        true -> {
+            let row_start: u64 = offsets[vertex] as u64;
+            let row_end: u64 = offsets[vertex + 1u64] as u64;
+            match write_pos <= row_start && row_start <= row_end && row_end <= neighbors.length && write_pos <= SOLVER_MAX_U32_DOMAINS {
+                false -> false,
+                true -> {
+                    let next_write: u64 = mcs_csr_dedup_row_loop(neighbors, write_pos, write_pos, row_start, row_end);
+                    offsets[vertex] = write_pos as u32;
+                    mcs_csr_dedup_all_rows_loop(domain_count, offsets, neighbors, next_write, vertex + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine mcs_pick_next_domain_loop(
+    domain_count: u64,
+    rank: @[u32],
+    selected_neighbors: @[u32],
+    vertex: u64,
+    best: McsPickU32
+) -> McsPickU32
+    requires domain_count <= SOLVER_MAX_U32_DOMAINS && domain_count <= rank.length && domain_count <= selected_neighbors.length
+    requires vertex <= domain_count
+    terminates by domain_count - vertex
+{
+    transition vertex < domain_count {
+        false -> best,
+        true -> {
+            let next_best: McsPickU32 = match rank[vertex] == SOLVER_NONE_U32 {
+                false -> best,
+                true -> {
+                    let w: u32 = selected_neighbors[vertex];
+                    // Break ties by highest domain index to match BinaryHeap<(u32, u32)>.
+                    match best.found == 0u32 || w >= best.weight {
+                        true -> McsPickU32 { found: 1u32, domain: vertex as u32, weight: w },
+                        false -> best
+                    }
+                }
+            };
+            mcs_pick_next_domain_loop(domain_count, rank, selected_neighbors, vertex + 1u64, next_best)
+        }
+    }
+}
+
+machine mcs_find_latest_earlier_loop(
+    domain_count: u64,
+    neighbors: @[u32],
+    pos: u64,
+    end: u64,
+    rank: @[u32],
+    best: EarlierParentU32
+) -> EarlierParentU32
+    requires domain_count <= rank.length && pos <= end && end <= neighbors.length
+    terminates by end - pos
+{
+    transition pos < end {
+        false -> best,
+        true -> {
+            let other_u32: u32 = neighbors[pos];
+            let other: u64 = other_u32 as u64;
+            let next_best: EarlierParentU32 = match other < domain_count && rank[other] != SOLVER_NONE_U32 {
+                false -> best,
+                true -> {
+                    let r: u32 = rank[other];
+                    match best.found == 0u32 || r > best.max_rank {
+                        true -> EarlierParentU32 { found: 1u32, parent: other_u32, max_rank: r },
+                        false -> best
+                    }
+                }
+            };
+            mcs_find_latest_earlier_loop(domain_count, neighbors, pos + 1u64, end, rank, next_best)
+        }
+    }
+}
+
+machine mcs_check_earlier_clique_loop(
+    domain_count: u64,
+    neighbors: @[u32],
+    pos: u64,
+    end: u64,
+    parent_u32: u32,
+    parent_start: u64,
+    parent_end: u64,
+    rank: @[u32]
+) -> bool
+    requires domain_count <= rank.length && pos <= end && end <= neighbors.length
+    requires parent_start <= parent_end && parent_end <= neighbors.length
+    terminates by end - pos
+{
+    transition pos < end {
+        false -> true,
+        true -> {
+            let other_u32: u32 = neighbors[pos];
+            let other: u64 = other_u32 as u64;
+            let ok: bool = match other < domain_count && rank[other] != SOLVER_NONE_U32 && other_u32 != parent_u32 {
+                false -> true,
+                true -> mcs_csr_row_contains_loop(neighbors, parent_start, parent_end, other_u32)
+            };
+            match !ok {
+                true -> false,
+                false -> mcs_check_earlier_clique_loop(domain_count, neighbors, pos + 1u64, end, parent_u32, parent_start, parent_end, rank)
+            }
+        }
+    }
+}
+
+machine mcs_update_neighbors_loop(
+    domain_count: u64,
+    offsets: @[u32],
+    neighbors: @[u32],
+    pos: u64,
+    end: u64,
+    rank: @[u32],
+    selected_neighbors: @mutable [u32],
+    frontier: @mutable u64
+)
+    requires domain_count <= SOLVER_MAX_U32_DOMAINS && domain_count < offsets.length && domain_count <= rank.length && domain_count <= selected_neighbors.length
+    requires pos <= end && end <= neighbors.length
+    terminates by end - pos
+{
+    transition pos < end {
+        false -> {},
+        true -> {
+            let other: u64 = neighbors[pos] as u64;
+            match other < domain_count && selected_neighbors[other] < SOLVER_NONE_U32 {
+                true -> {
+                    let next_sel: u32 = selected_neighbors[other] + 1u32;
+                    selected_neighbors[other] = next_sel;
+                    let other_next: u64 = other + 1u64;
+                    match other_next < offsets.length {
+                        true -> {
+                            let ostart: u64 = offsets[other] as u64;
+                            let oend: u64 = offsets[other_next] as u64;
+                            match rank[other] != SOLVER_NONE_U32 && ostart <= oend && (next_sel as u64) == oend - ostart && $frontier > 0u64 {
+                                true -> {
+                                    $frontier = $frontier - 1u64;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            mcs_update_neighbors_loop(domain_count, offsets, neighbors, pos + 1u64, end, rank, selected_neighbors, frontier)
+        }
+    }
+}
+
+machine mcs_csr_main_loop(
+    domain_count: u64,
+    offsets: @[u32],
+    neighbors: @[u32],
+    rank: @mutable [u32],
+    selected_neighbors: @mutable [u32],
+    chordal: @mutable bool,
+    lower: @mutable u64,
+    frontier: @mutable u64,
+    upper: @mutable u64,
+    step: u64
+) -> bool
+    requires domain_count <= SOLVER_MAX_U32_DOMAINS && domain_count < offsets.length
+    requires domain_count <= rank.length && domain_count <= selected_neighbors.length && step <= domain_count
+    terminates by domain_count - step
+{
+    transition step < domain_count {
+        false -> true,
+        true -> {
+            let pick: McsPickU32 = mcs_pick_next_domain_loop(
+                domain_count,
+                @rank[..],
+                @selected_neighbors[..],
+                0u64,
+                McsPickU32 { found: 0u32, domain: 0u32, weight: 0u32 }
+            );
+            let domain: u64 = pick.domain as u64;
+            match pick.found == 0u32 || domain >= domain_count {
+                true -> false,
+                false -> {
+                    let row_start: u64 = offsets[domain] as u64;
+                    let row_end: u64 = offsets[domain + 1u64] as u64;
+                    match row_start <= row_end && row_end <= neighbors.length {
+                        false -> false,
+                        true -> {
+                            let weight_u64: u64 = pick.weight as u64;
+                            match $chordal {
+                                true -> {
+                                    let ep: EarlierParentU32 = mcs_find_latest_earlier_loop(
+                                        domain_count,
+                                        neighbors,
+                                        row_start,
+                                        row_end,
+                                        @rank[..],
+                                        EarlierParentU32 { found: 0u32, parent: 0u32, max_rank: 0u32 }
+                                    );
+                                    match ep.found != 0u32 {
+                                        true -> {
+                                            let p: u64 = ep.parent as u64;
+                                            match p < domain_count {
+                                                true -> {
+                                                    let pstart: u64 = offsets[p] as u64;
+                                                    let pend: u64 = offsets[p + 1u64] as u64;
+                                                    match pstart <= pend && pend <= neighbors.length {
+                                                        true -> {
+                                                            $chordal = mcs_check_earlier_clique_loop(
+                                                                domain_count,
+                                                                neighbors,
+                                                                row_start,
+                                                                row_end,
+                                                                ep.parent,
+                                                                pstart,
+                                                                pend,
+                                                                @rank[..]
+                                                            );
+                                                        },
+                                                        false -> {
+                                                            $chordal = false;
+                                                        }
+                                                    };
+                                                },
+                                                false -> {
+                                                    $chordal = false;
+                                                }
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                    match $chordal && weight_u64 > $lower {
+                                        true -> {
+                                            $lower = weight_u64;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            rank[domain] = step as u32;
+                            mcs_update_neighbors_loop(domain_count, offsets, neighbors, row_start, row_end, @rank[..], selected_neighbors, frontier);
+                            let deg: u64 = row_end - row_start;
+                            match weight_u64 < deg && $frontier < 18446744073709551615u64 {
+                                true -> {
+                                    $frontier = $frontier + 1u64;
+                                },
+                                false -> {}
+                            };
+                            match $frontier > $upper {
+                                true -> {
+                                    $upper = $frontier;
+                                },
+                                false -> {}
+                            };
+                            mcs_csr_main_loop(domain_count, offsets, neighbors, rank, selected_neighbors, chordal, lower, frontier, upper, step + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded flat-u32 CSR MCS chordality and treewidth bounds (`solver.rs::width` 1:1).
+public machine compute_width_mcs_csr_u32(
+    domain_count: u64,
+    edges: @[SolverEdgeU32],
+    edge_count: u64,
+    adj_offsets: @mutable [u32],
+    adj_cursor: @mutable [u32],
+    adj_neighbors: @mutable [u32],
+    rank: @mutable [u32],
+    selected_neighbors: @mutable [u32]
+) -> WidthCsrResult {
+    let invalid: WidthCsrResult = WidthCsrResult {
+        lower_width: 0u64,
+        upper_width: 0u64,
+        valid: 0u32,
+        chordal: 0u32
+    };
+    let dims_ok: bool = domain_count <= SOLVER_MAX_U32_DOMAINS && edge_count <= edges.length && domain_count < adj_offsets.length && domain_count <= adj_cursor.length
+        && domain_count <= rank.length && domain_count <= selected_neighbors.length;
+    match dims_ok {
+        false -> invalid,
+        true -> {
+            mcs_init_u32_loop(adj_cursor, domain_count, 0u32, 0u64);
+            match !mcs_csr_count_degrees_loop(domain_count, edges, edge_count, adj_cursor, 0u64) {
+                true -> invalid,
+                false ->
+                    match !mcs_csr_prefix_offsets_loop(domain_count, adj_cursor, adj_offsets, 0u64, 0u64) {
+                        true -> invalid,
+                        false ->
+                            match (adj_offsets[domain_count] as u64) > adj_neighbors.length {
+                                true -> invalid,
+                                false ->
+                                    match !mcs_csr_fill_neighbors_loop(domain_count, edges, edge_count, adj_cursor, adj_neighbors, 0u64) {
+                                        true -> invalid,
+                                        false ->
+                                            match !mcs_csr_dedup_all_rows_loop(domain_count, adj_offsets, adj_neighbors, 0u64, 0u64) {
+                                                true -> invalid,
+                                                false -> {
+                                                    mcs_init_u32_loop(rank, domain_count, SOLVER_NONE_U32, 0u64);
+                                                    mcs_init_u32_loop(selected_neighbors, domain_count, 0u32, 0u64);
+                                                    mutable chordal: bool = true;
+                                                    mutable lower: u64 = 0u64;
+                                                    mutable frontier: u64 = 0u64;
+                                                    mutable upper: u64 = 0u64;
+                                                    let ran: bool = mcs_csr_main_loop(
+                                                        domain_count,
+                                                        @adj_offsets[..],
+                                                        @adj_neighbors[..],
+                                                        rank,
+                                                        selected_neighbors,
+                                                        @mutable chordal,
+                                                        @mutable lower,
+                                                        @mutable frontier,
+                                                        @mutable upper,
+                                                        0u64
+                                                    );
+                                                    match !ran {
+                                                        true -> invalid,
+                                                        false ->
+                                                            match chordal {
+                                                                true -> WidthCsrResult {
+                                                                        lower_width: lower,
+                                                                        upper_width: lower,
+                                                                        valid: 1u32,
+                                                                        chordal: 1u32
+                                                                    },
+                                                                false -> {
+                                                                    let nonchordal_lower: u64 = match lower < 2u64 {
+                                                                        true -> 2u64,
+                                                                        false -> lower
+                                                                    };
+                                                                    WidthCsrResult {
+                                                                        lower_width: nonchordal_lower,
+                                                                        upper_width: upper,
+                                                                        valid: 1u32,
+                                                                        chordal: 0u32
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
