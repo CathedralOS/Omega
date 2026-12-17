@@ -853,3 +853,59 @@ public machine test_integer_sites_retain_distinct_input_types()
     |evidence|::bind_operands(@values[..], @mutable sites, @mutable goals[..], 1);
     require_true(sites.ambiguous && !sites.exhausted);
 }
+
+public machine test_finish_site_matches_unowned_seal_and_publication_error()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable data: [u8; 232];
+    companion(@mutable data [..]);
+    mutable slots: [|prefix|::IdentitySlot; 4];
+    let receipt: |evidence|::Receipt = limited(@data [..], @mutable slots[..], 100);
+    let seal_count: u64 = match receipt {
+        |evidence|::Receipt::Intact { seal_count } -> seal_count,
+        _ -> 0
+    };
+    require_true(seal_count == 2);
+
+    // 1. Both seals observed -> CODEC_OK.
+    mutable ok_sites: |evidence|::SiteMatches;
+    ok_sites.owner = 1;
+    ok_sites.work.limit = 100;
+    |evidence|::observe(@slots[..], @mutable ok_sites, 2);
+    |evidence|::observe(@slots[..], @mutable ok_sites, 4);
+    let ok_out: |evidence|::SealAttachmentOutcome = |evidence|::finish_site_matches(@slots[..], @ok_sites, seal_count);
+    require_true(ok_out.status == |codec|::CODEC_OK && ok_out.unowned_machine == 0 && ok_out.unowned_obligation == 0 && !ok_out.ambiguous);
+
+    // 2. Obligation 4 unobserved -> UnownedSeal (machine 1, obligation 4) with publication refusal status.
+    mutable missing_sites: |evidence|::SiteMatches;
+    missing_sites.owner = 1;
+    missing_sites.work.limit = 100;
+    |evidence|::observe(@slots[..], @mutable missing_sites, 2);
+    let miss_out: |evidence|::SealAttachmentOutcome = |evidence|::finish_site_matches(@slots[..], @missing_sites, seal_count);
+    require_true(miss_out.status == |codec|::CODEC_ERR_INVALID_OPERATION_EVIDENCE);
+    require_true(|codec|::codec_error_is_publication_refusal(miss_out.status));
+    require_true(!|codec|::codec_error_is_resource_refusal(miss_out.status));
+    require_true(miss_out.unowned_machine == 1 && miss_out.unowned_obligation == 4 && !miss_out.ambiguous);
+
+    // 3. Duplicate observation of obligation 2 -> ambiguous invalid operation evidence.
+    mutable dup_sites: |evidence|::SiteMatches;
+    dup_sites.owner = 1;
+    dup_sites.work.limit = 100;
+    |evidence|::observe(@slots[..], @mutable dup_sites, 2);
+    |evidence|::observe(@slots[..], @mutable dup_sites, 2);
+    let dup_out: |evidence|::SealAttachmentOutcome = |evidence|::finish_site_matches(@slots[..], @dup_sites, seal_count);
+    require_true(dup_out.status == |codec|::CODEC_ERR_INVALID_OPERATION_EVIDENCE && dup_out.ambiguous);
+
+    // 4. Exhausted work budget stays a resource refusal, distinct from publication refusal.
+    mutable exh_sites: |evidence|::SiteMatches;
+    exh_sites.exhausted = true;
+    let exh_out: |evidence|::SealAttachmentOutcome = |evidence|::finish_site_matches(@slots[..], @exh_sites, seal_count);
+    require_true(exh_out.status == |codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED);
+    require_true(|codec|::codec_error_is_resource_refusal(exh_out.status));
+    require_true(!|codec|::codec_error_is_publication_refusal(exh_out.status));
+
+    // 5. Mismatched expected_seals count fails closed with CODEC_ERR_INVALID_OPERATION_EVIDENCE.
+    let bad_cnt: |evidence|::SealAttachmentOutcome = |evidence|::finish_site_matches(@slots[..], @ok_sites, 3);
+    require_true(bad_cnt.status == |codec|::CODEC_ERR_INVALID_OPERATION_EVIDENCE && !bad_cnt.ambiguous);
+}
