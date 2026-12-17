@@ -1,8 +1,9 @@
-use inlining_policy.omg as ip;
 use baseline_simd_and_provenance.omg as bsp;
-use cfg_cleanup.omg as cfg;
 use call_inlining_eligibility.omg as elig;
+use call_inlining_entrypoints.omg as cie;
+use cfg_cleanup.omg as cfg;
 use copied_calls_audit.omg as cca;
+use inlining_policy.omg as ip;
 
 public trait CallInliningTests {
     machine run()
@@ -1564,4 +1565,40 @@ public machine test_copied_calls_parameters_and_private_stack_audit()
     require_true(|cca|::audit_incoming_stack_access(acc_write, @outgoing[..], @stores[..]).status == |cca|::AUDIT_ERR_INCOMING_STACK);
     require_true(|cca|::audit_private_stack_accounting(5u64, 2u64, 3u64) == |cca|::AUDIT_OK);
     require_true(|cca|::audit_private_stack_accounting(6u64, 2u64, 3u64) == |cca|::AUDIT_ERR_STACK_ACCOUNTING);
+}
+
+public machine test_wired_all_call_inlining_entrypoints()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // 1. baseline_simd_and_provenance
+    let empty_idx: |bsp|::MachineIndex;
+    require_true(|cie|::ci_lookup_machine_function(@empty_idx, 7u64) == 0u64);
+
+    // 2. call_inlining_eligibility
+    require_true(|cie|::ci_evaluate_byte_literal_growth_budget(0u64, 8u64, 1u64, 1u64, false));
+    require_true(!|cie|::ci_evaluate_byte_literal_growth_budget(0u64, 2000u64, 1u64, 4u64, false));
+
+    // 3. cfg_cleanup
+    let nexts: [u64; 3] = [1u64, 2u64, 0u64];
+    let has_ft: [bool; 3] = [true, true, false];
+    require_true(|cie|::ci_can_thread_fallthrough_edge(0u64, 2u64, 0u64, 0u64, @nexts[..], @has_ft[..], 2u64));
+    require_true(!|cie|::ci_can_thread_fallthrough_edge(0u64, 0u64, 0u64, 0u64, @nexts[..], @has_ft[..], 2u64));
+
+    // 4. copied_calls_audit
+    require_true(|cie|::ci_audit_private_stack_accounting(5u64, 2u64, 3u64) == |cca|::AUDIT_OK);
+    require_true(|cie|::ci_audit_private_stack_accounting(6u64, 2u64, 3u64) == |cca|::AUDIT_ERR_STACK_ACCOUNTING);
+
+    // 5. inlining_policy
+    let bud_ok: |ip|::BudgetDecision = |cie|::ci_evaluate_inline_budget(100u64, 32u64, 2u64, 0u64, 64u64, 32u64);
+    require_true(bud_ok.admitted && bud_ok.is_small_leaf);
+    let bud_bad: |ip|::BudgetDecision = |cie|::ci_evaluate_inline_budget(100u64, 2000u64, 2u64, 0u64, 64u64, 32u64);
+    require_true(!bud_bad.admitted);
+
+    let swap_pairs: [|ip|::EdgeCopyPair; 2] = [
+        |ip|::EdgeCopyPair { src_reg: 1u32, dst_reg: 2u32 },
+        |ip|::EdgeCopyPair { src_reg: 2u32, dst_reg: 1u32 }
+    ];
+    let haz: |ip|::CopyHazardSummary = |cie|::ci_analyze_parallel_copy_hazards(@swap_pairs[..], 2u64);
+    require_true(haz.temp_count == 2u64 && haz.total_copies == 4u64);
 }

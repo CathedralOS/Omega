@@ -1,6 +1,7 @@
 use structural_validation.omg as sv;
 use progress_measure.omg as pm;
 use pre_allocation_driver.omg as pad;
+use structural_and_progress_entrypoints.omg as spe;
 
 public data TestBufs {
     inst_refs: [|sv|::InstRefInfo; 3];
@@ -1264,4 +1265,69 @@ public machine test_pre_allocation_custody_and_call_producers(
 
     bufs.stamps[0u64] = 0u64;
     require_true(bufs.stamps[0u64] == 0u64);
+}
+
+public machine test_wired_all_structural_and_progress_entrypoints(
+    bufs: @mutable TestBufs
+)
+    satisfies StructuralAndProgressTests::run
+    crashes? Trap
+{
+    // 1. structural_validation via sp_calls_and_entry_unchanged
+    let calls: [u32; 2] = [10u32, 20u32];
+    let reordered: [u32; 2] = [20u32, 10u32];
+    mutable used: [bool; 2] = [false, false];
+    require_true(|spe|::sp_calls_and_entry_unchanged(1u32, 1u32, @calls[..], @reordered[..], @mutable used[..]));
+    require_true(!|spe|::sp_calls_and_entry_unchanged(1u32, 2u32, @calls[..], @reordered[..], @mutable used[..]));
+
+    // 2. progress_measure via sp_function_progress_contribution
+    let pm_blocks: [|pm|::PmBlock; 1] = [|pm|::PmBlock { insts_start: 0u32, insts_len: 1u32, term_is_branch_reader: false, term_implicit_uses_len: 0u32 }];
+    let pm_insts: [|pm|::PmInstruction; 1] = [|pm|::PmInstruction { operands_start: 0u32, operands_len: 1u32, is_narrow_load: true, is_extension_candidate: false, is_call_consumer: false, is_fold_consumer: false, is_boolean_reader: false, is_compare_publisher: false, implicit_uses_len: 0u32 }];
+    let pm_ops: [|pm|::PmOperand; 1] = [|pm|::PmOperand { vreg: 0u32, access: |pm|::ACCESS_DEF }];
+    bufs.stamps[0u64] = 0u64;
+    bufs.ranks[0u64] = 0u64;
+    let contrib: |pm|::ContributionResult = |spe|::sp_function_progress_contribution(
+        2u64,
+        @pm_blocks[..],
+        @pm_insts[..],
+        @pm_ops[..],
+        1u64,
+        @mutable bufs.stamps[..],
+        @mutable bufs.ranks[..]
+    );
+    require_true(contrib.ok && contrib.total > 0u64);
+
+    // 3. pre_allocation_driver via sp_policy_contains, sp_rule_catalog_row, sp_admit_applied_step
+    require_true(|spe|::sp_policy_contains(|pad|::PAD_POLICY_ALL, |pad|::PAD_POLICY_SAME_BLOCK_COPY_I64));
+    require_true(!|spe|::sp_policy_contains(0u16, |pad|::PAD_POLICY_SAME_BLOCK_COPY_I64));
+    let row0: |pad|::RuleCatalogRow = |spe|::sp_rule_catalog_row(|pad|::PAD_FAMILY_COPY_REMOVAL);
+    require_true(row0.policy_bit == |pad|::PAD_POLICY_SAME_BLOCK_COPY_I64 && row0.surface == |pad|::PAD_SURFACE_BODY);
+    let row_branch: |pad|::RuleCatalogRow = |spe|::sp_rule_catalog_row(|pad|::PAD_FAMILY_CONSTANT_BRANCH);
+    require_true(row_branch.policy_bit == |pad|::PAD_POLICY_CONSTANT_BRANCH && row_branch.surface == |pad|::PAD_SURFACE_TERMINATOR);
+
+    let usage: |pad|::WorkUsage = |pad|::WorkUsage {
+        rule_evaluations: 2u64,
+        candidates: 1u64,
+        validation_steps: 1u64,
+        commits: 0u64,
+        iterations: 0u64
+    };
+    let delta: |pad|::WorkUsage = |pad|::WorkUsage {
+        rule_evaluations: 1u64,
+        candidates: 1u64,
+        validation_steps: 1u64,
+        commits: 1u64,
+        iterations: 1u64
+    };
+    let budget: |pad|::WorkBudget = |pad|::WorkBudget {
+        max_rule_evaluations: 10u64,
+        max_candidates: 10u64,
+        max_validation_steps: 10u64,
+        max_commits: 10u64,
+        max_iterations: 10u64
+    };
+    let step_ok: |pad|::StepAdmitResult = |spe|::sp_admit_applied_step(0u64, 5u64, 0u64, 10u64, 9u64, usage, delta, budget);
+    require_true(step_ok.err == |pad|::PAD_ERR_NONE);
+    let step_no_progress: |pad|::StepAdmitResult = |spe|::sp_admit_applied_step(0u64, 5u64, 0u64, 10u64, 10u64, usage, delta, budget);
+    require_true(step_no_progress.err == |pad|::PAD_ERR_MEASURE_MISMATCH);
 }
