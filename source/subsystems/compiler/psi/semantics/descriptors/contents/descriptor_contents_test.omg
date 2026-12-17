@@ -1,5 +1,6 @@
 use contents.omg as ct;
 use incoming_memberships.omg as im;
+use descriptor_contents_entrypoints.omg as ep;
 
 public trait PsiSemanticsDescriptorContentsTests {
     machine run()
@@ -254,4 +255,52 @@ public machine sparse_fixed_array_and_sorted_intersection_test()
 
     let empty_kept: u64 = |im|::intersect_sorted_u64(@mutable left[..], kept, @right[..], 0u64);
     assert_true(empty_kept == 0u64);
+}
+
+public machine test_wired_all_descriptor_contents_entrypoints()
+    satisfies PsiSemanticsDescriptorContentsTests::run
+    crashes? Trap
+{
+    // contents: step_may_match_segment, is_exact_location, is_symbolic_location, can_identify_packet_storage
+    let step_exact: |ct|::ContentsStep = |ct|::ContentsStep {
+        kind: |ct|::STEP_ADDRESS,
+        seg_kind: |ct|::SEG_FIELD,
+        id_or_element: 7u64,
+        selector_id: 0u64,
+        is_inline: true,
+        container_is_nonzero_fixed_array: false
+    };
+    let step_sym: |ct|::ContentsStep = |ct|::ContentsStep {
+        kind: |ct|::STEP_ELEMENT_SELECT,
+        seg_kind: |ct|::SEG_FIXED_INDEX,
+        id_or_element: 0u64,
+        selector_id: 1u64,
+        is_inline: false,
+        container_is_nonzero_fixed_array: true
+    };
+    let seg_match: |ct|::PathSegment = |ct|::PathSegment { seg_kind: |ct|::SEG_FIELD, id: 7u64 };
+    let seg_miss: |ct|::PathSegment = |ct|::PathSegment { seg_kind: |ct|::SEG_FIELD, id: 8u64 };
+    assert_true(|ep|::step_may_match_segment(step_exact, seg_match));
+    assert_true(!|ep|::step_may_match_segment(step_exact, seg_miss));
+
+    let exact_steps: [|ct|::ContentsStep; 1] = [step_exact];
+    let sym_steps: [|ct|::ContentsStep; 1] = [step_sym];
+    assert_true(|ep|::is_exact_location(@exact_steps[..]));
+    assert_true(!|ep|::is_symbolic_location(@exact_steps[..]));
+    assert_true(!|ep|::is_exact_location(@sym_steps[..]));
+    assert_true(|ep|::is_symbolic_location(@sym_steps[..]));
+    assert_true(|ep|::can_identify_packet_storage(@exact_steps[..]));
+
+    // incoming_memberships: intersect_sorted_u64 and select_element_memberships
+    mutable left: [u64; 3] = [2u64, 5u64, 9u64];
+    let right: [u64; 2] = [5u64, 11u64];
+    let n: u64 = |ep|::intersect_sorted_u64(@mutable left[..], 3u64, @right[..], 2u64);
+    assert_true(n == 1u64 && left[0u64] == 5u64);
+
+    let proj: [|im|::ProjectedQualRow; 1] = [|im|::ProjectedQualRow { kind: |im|::QUAL_ALL_ELEMENTS, index: 0u64, domain_id: 42u64 }];
+    mutable out: [u64; 4];
+    let sel_ok: |im|::IncomingSelectResult = |ep|::select_element_memberships(|im|::INC_SHAPE_FIXED_ARRAY, 3u64, 3u64, 8u64, @proj[..], @mutable out[..]);
+    assert_true(sel_ok.valid && sel_ok.qual_count == 1u64 && out[0u64] == 42u64);
+    let sel_bad: |im|::IncomingSelectResult = |ep|::select_element_memberships(|im|::INC_SHAPE_OTHER, 3u64, 3u64, 8u64, @proj[..], @mutable out[..]);
+    assert_true(!sel_bad.valid);
 }
