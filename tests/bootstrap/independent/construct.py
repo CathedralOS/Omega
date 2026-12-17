@@ -2191,7 +2191,7 @@ CLI_DEPENDENCIES = {
     'package_manager_review_fingerprints_and_rendering': (),
     'package_manager_review_audit': (),
     'package_manager_review_candidate': (
-        'pm_candidate_errors_and_timings', 'pm_candidate_review_and_roster',
+        'wire', 'pm_candidate_errors_and_timings', 'pm_candidate_review_and_roster',
     ),
     'review_evidence_baseline_and_external_checks': (),
     'review_evidence_baseline_and_domain_encoding': (),
