@@ -284,7 +284,7 @@ fn packed_f16x8_widening_declares_two_vector_results_and_one_scratch_register() 
         assert_eq!(declaration.constraint, key);
         assert_eq!(declaration.alternatives.len(), 1);
         let alternative = &declaration.alternatives[0];
-        assert_eq!(alternative.size, MachineSizeKnowledge::ExactBytes(28));
+        assert_eq!(alternative.size, MachineSizeKnowledge::ExactBytes(36));
         assert_eq!(alternative.encoded, expected);
     }
 }

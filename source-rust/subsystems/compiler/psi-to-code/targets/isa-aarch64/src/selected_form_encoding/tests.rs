@@ -4619,12 +4619,14 @@ fn packed_f16x8_widening_preserves_the_source_and_restores_fpcr_once() {
         let encoded = encode_aarch64_selected_form(physical, kind, alternative, &operands).unwrap();
         let expected = le(&[
             0xd53b_4409, // Save the caller's FPCR in x9.
-            0xb400_0049, // Skip only the reset when FPCR is zero.
+            0xb400_00c9, // Zero FPCR jumps directly to the final pair.
             0xd51b_441f,
             first,
             second,
-            0xb400_0049, // Skip only the restore in the same case.
             0xd51b_4409,
+            0x1400_0003, // The restored path skips the final pair.
+            first,
+            second,
         ]);
         assert_eq!(encoded.bytes(), expected);
         let footprint = encoded.footprint();
