@@ -1,5 +1,6 @@
 use helpers.omg as hlp;
 use applied_operations.omg as ao;
+use terms_helpers_and_applied_entrypoints.omg as entry;
 
 public trait Stage05ClauseTermsHelpersAndAppliedTests {
     machine run()
@@ -231,4 +232,22 @@ public machine test_callback_result_relation_planning()
     mut_in.has_exclusive_borrow = true;
     let mut_err: |ao|::CallbackRelationResult = |ao|::plan_callback_result_relation(@mut_in);
     assert_true(mut_err.status == |ao|::ao_err_mutable_or_erased());
+}
+
+public machine test_terms_helpers_and_applied_entrypoints_wiring()
+    satisfies Stage05ClauseTermsHelpersAndAppliedTests::run
+    crashes? Trap
+{
+    let idx_ok: |hlp|::IndexTypeSpec = |hlp|::IndexTypeSpec {
+        is_scalar: true,
+        is_integer: true,
+        is_fixed_carrier: true,
+        has_qualification: false
+    };
+    assert_true(|entry|::check_plain_fixed_integer_index(@idx_ok) == |hlp|::hlp_ok());
+
+    mutable cb: |ao|::CallbackRelationInput;
+    cb.has_exclusive_borrow = true;
+    let res: |ao|::CallbackRelationResult = |entry|::plan_callback_result_relation(@cb);
+    assert_true(res.status != |ao|::ao_ok());
 }

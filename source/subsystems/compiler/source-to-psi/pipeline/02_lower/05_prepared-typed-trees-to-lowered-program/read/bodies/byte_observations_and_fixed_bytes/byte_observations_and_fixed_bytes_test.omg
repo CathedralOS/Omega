@@ -1,5 +1,6 @@
 use byte_observations.omg as obs;
 use fixed_bytes.omg as fb;
+use byte_observations_and_fixed_bytes_entrypoints.omg as entry;
 
 public trait Stage05ByteObservationsAndFixedBytesTests {
     machine run()
@@ -644,4 +645,18 @@ public machine test_fixed_byte_utf8_3_and_4_byte_sequences_match_oracle()
     verify_seq_4(@nodes[..], b4.node_count, @children[..], b4.root, 194u64, 128u64, 223u64, 191u64, true);
     verify_seq_4(@nodes[..], b4.node_count, @children[..], b4.root, 65u64, 224u64, 160u64, 128u64, true);
     verify_seq_4(@nodes[..], b4.node_count, @children[..], b4.root, 128u64, 65u64, 65u64, 65u64, false);
+}
+
+public machine test_byte_observations_and_fixed_bytes_entrypoints_wiring()
+    satisfies Stage05ByteObservationsAndFixedBytesTests::run
+    crashes? Trap
+{
+    mutable decls: [|obs|::ByteObservationDecl; 1];
+    let hit: |obs|::DeclLookup = |entry|::lookup_byte_observation_declaration(@decls[0u64..0u64], 1u64);
+    assert_true(!hit.found);
+
+    let ascii: [u64; 2] = [65u64, 66u64];
+    assert_true(|entry|::oracle_holds_for(|obs|::PREDICATE_ASCII_ONLY, @ascii[..], 2u64));
+    assert_true(|entry|::oracle_holds_for(|obs|::PREDICATE_NON_EMPTY, @ascii[..], 2u64));
+    assert_true(!|entry|::oracle_holds_for(|obs|::PREDICATE_NON_EMPTY, @ascii[..], 0u64));
 }

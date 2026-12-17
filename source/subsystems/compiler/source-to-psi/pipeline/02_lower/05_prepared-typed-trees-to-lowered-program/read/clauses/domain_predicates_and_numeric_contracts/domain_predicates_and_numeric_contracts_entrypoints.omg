@@ -1,0 +1,32 @@
+use domain_predicate_forms.omg as dpf;
+use numeric_contracts.omg as nc;
+
+public machine flatten_and_conjuncts(
+    nodes: @[|dpf|::ExprNodeRow],
+    root_idx: u64,
+    out_conjuncts: @mutable [u64]
+) -> |dpf|::FlattenResult
+    ensures result.count <= out_conjuncts.length
+{
+    |dpf|::flatten_and_conjuncts(nodes, root_idx, out_conjuncts)
+}
+
+public machine register_domain_predicate_inputs(
+    domain_symbol: u64,
+    subject_symbol: u64,
+    subject_parent: u64,
+    subject_scalar_tag: u64,
+    binders: @[|dpf|::DomainBinderRow],
+    out_params: @mutable [|dpf|::PredicateParamOut]
+) -> |dpf|::RegisterInputsResult
+    ensures result.count <= out_params.length
+{
+    |dpf|::register_domain_predicate_inputs(domain_symbol, subject_symbol, subject_parent, subject_scalar_tag, binders, out_params)
+}
+
+public machine validate_numeric_contract_sources(
+    input: |nc|::NumericSourceInput,
+    contracts: @[|nc|::NumericContractRow]
+) -> |nc|::NumericValidationResult {
+    |nc|::validate_numeric_contract_sources(input, contracts)
+}

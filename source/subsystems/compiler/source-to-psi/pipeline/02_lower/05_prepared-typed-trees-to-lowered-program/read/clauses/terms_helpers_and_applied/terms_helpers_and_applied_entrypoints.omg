@@ -1,0 +1,28 @@
+use applied_operations.omg as ao;
+use helpers.omg as hlp;
+
+public machine check_requirement_vouches(
+    env: @|ao|::RequirementEnvelopeSpec
+) -> bool {
+    |ao|::check_requirement_vouches(env)
+}
+
+public machine plan_callback_result_relation(
+    input: @|ao|::CallbackRelationInput
+) -> |ao|::CallbackRelationResult {
+    |ao|::plan_callback_result_relation(input)
+}
+
+public machine check_plain_fixed_integer_index(
+    spec: @|hlp|::IndexTypeSpec
+) -> u64 {
+    |hlp|::check_plain_fixed_integer_index(spec)
+}
+
+public machine retain_formation_terms(
+    nodes: @[|hlp|::FormationNode],
+    node_count: u64,
+    root: u64
+) -> |hlp|::FormationResult {
+    |hlp|::retain_formation_terms(nodes, node_count, root)
+}

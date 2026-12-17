@@ -1,0 +1,33 @@
+use mathematics.omg as math;
+use predicates.omg as preds;
+
+public machine elide_leading_levels(
+    binder_kinds: @[u64],
+    arg_count: u64
+) -> |math|::ElisionResult {
+    |math|::elide_leading_levels(binder_kinds, arg_count)
+}
+
+public machine record_depends_on_type_field(
+    entries: @[|math|::MathFieldEntry],
+    record_id: u64
+) -> bool {
+    |math|::record_depends_on_type_field(entries, record_id)
+}
+
+public machine formal_subject_matches(
+    slots: @[|preds|::FormalSlot],
+    is_scalar_value: bool,
+    target_id: u64
+) -> bool
+    requires slots.length <= 1024u64
+{
+    |preds|::formal_subject_matches(slots, is_scalar_value, target_id)
+}
+
+public machine plan_of_value_reads(
+    ancestor_count: u64,
+    own_count: u64
+) -> |preds|::OfValuePlan {
+    |preds|::plan_of_value_reads(ancestor_count, own_count)
+}

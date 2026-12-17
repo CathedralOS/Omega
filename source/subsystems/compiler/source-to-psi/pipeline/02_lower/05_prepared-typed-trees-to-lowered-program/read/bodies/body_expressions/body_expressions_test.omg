@@ -1,5 +1,6 @@
 use binary.omg as bin;
 use read.omg as rd;
+use body_expressions_entrypoints.omg as entry;
 
 public trait Stage05BodyExpressionsTests {
     machine run()
@@ -391,4 +392,17 @@ public machine test_full_case_table_inline_and_open_spill()
     assert_true(hit25.found && hit25.span_start == 999u64);
     assert_true(hit35.found && hit35.span_start == 350u64);
     assert_true(!hit_miss.found);
+}
+
+public machine test_body_expressions_entrypoints_wiring()
+    satisfies Stage05BodyExpressionsTests::run
+    crashes? Trap
+{
+    let u: |bin|::ScalarDesc = |entry|::scalar_u64();
+    assert_true(|entry|::same_carrier(u, u));
+
+    let res: u64 = |entry|::read_unary_dispatch(|rd|::unary_op_bitwise_not(), u, false);
+    assert_true(res == |rd|::unary_ok());
+    let tbl: |rd|::FullCaseTable = |entry|::new_full_case_table();
+    assert_true(tbl.entry_count == 0u64);
 }

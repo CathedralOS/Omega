@@ -1,5 +1,6 @@
 use bytes_and_comparisons.omg as bc;
 use identity_type.omg as it;
+use bytes_comparisons_and_identity_type_entrypoints.omg as entry;
 
 public trait Stage05BytesComparisonsAndIdentityTypeTests {
     machine run()
@@ -344,4 +345,18 @@ public machine test_identity_template_substitution_gate()
     require_ok(|it|::identity_template_should_substitute(false, true, 50u64, @bindings[..]));
     require_ok(!|it|::identity_template_should_substitute(false, true, 51u64, @bindings[..]));
     require_ok(!|it|::identity_template_should_substitute(false, false, 50u64, @bindings[..]));
+}
+
+public machine test_bytes_comparisons_and_identity_type_entrypoints_wiring()
+    satisfies Stage05BytesComparisonsAndIdentityTypeTests::run
+    crashes? Trap
+{
+    let nodes: [|bc|::ClauseExprRow; 1] = [|bc|::ClauseExprRow { kind: |bc|::EXPR_EMBED_OR_INT_MATH, left_or_operand: 0u64, right_idx: 0u64, arm_start: 0u64, arm_len: 0u64 }];
+    let arms: [u64; 1] = [0u64];
+    let cls: |bc|::ClassifyResult = |entry|::classify_mathematical_expr(@nodes[..], @arms[0u64..0u64], 0u64);
+    require_ok(cls.matched && !cls.overflow);
+
+    let bindings: [|it|::BindingRow; 1] = [|it|::BindingRow { parameter: 50u64, is_type_binding: true }];
+    require_ok(|entry|::identity_template_should_substitute(false, true, 50u64, @bindings[..]));
+    require_ok(!|entry|::identity_template_should_substitute(false, false, 50u64, @bindings[..]));
 }

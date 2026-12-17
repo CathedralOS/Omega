@@ -1,0 +1,35 @@
+use byte_observations.omg as obs;
+use fixed_bytes.omg as fb;
+
+public machine lookup_byte_observation_declaration(
+    decls: @[|obs|::ByteObservationDecl],
+    target_symbol: u64
+) -> |obs|::DeclLookup {
+    |obs|::lookup_byte_observation_declaration(decls, target_symbol)
+}
+
+public machine has_conflicting_clause_call_operation(
+    call: |obs|::ByteObservationClauseCall
+) -> bool {
+    |obs|::has_conflicting_clause_call_operation(call)
+}
+
+public machine oracle_holds_for(
+    predicate: u64,
+    bytes: @[u64],
+    byte_len: u64
+) -> bool
+    requires byte_len <= bytes.length
+{
+    |fb|::oracle_holds_for(predicate, bytes, byte_len)
+}
+
+public machine fixed_byte_predicate_clause(
+    desc: |fb|::FixedArrayDescriptor,
+    predicate: u64,
+    nodes: @mutable [|fb|::PropNode],
+    children: @mutable [u64],
+    scratch: @mutable [u64]
+) -> |fb|::PropBuild {
+    |fb|::fixed_byte_predicate_clause(desc, predicate, nodes, children, scratch)
+}
