@@ -325,3 +325,606 @@ public machine is_live_after_instruction(
             }
     }
 }
+
+// =========================================================================
+// Unbounded flat-CSR UnitLivenessTable (1:1 mirror of Rust optimization.rs)
+// =========================================================================
+
+machine suffix_effects_range_loop(
+    insts: @[InstUnitDesc],
+    units_mask: u64,
+    start: u64,
+    pos: u64,
+    running: u8,
+    suffix_out: @mutable [u8]
+) -> u8
+    requires start <= pos && pos <= insts.length && pos <= suffix_out.length
+    terminates by pos - start
+{
+    transition pos > start {
+        false -> running,
+        true -> {
+            let idx: u64 = pos - 1u64;
+            suffix_out[idx] = running;
+            let inst: InstUnitDesc = insts[idx];
+            let next_running: u8 = match inst_reads_any(inst, units_mask) {
+                true -> EFFECT_READS,
+                _ ->
+                    match inst_rewrites_every(inst, units_mask) {
+                        true -> EFFECT_KILLS,
+                        _ -> running
+                    }
+            };
+            suffix_effects_range_loop(insts, units_mask, start, idx, next_running, suffix_out)
+        }
+    }
+}
+
+machine compute_fn_suffix_blocks_loop(
+    block_inst_offsets: @[u32],
+    insts: @[InstUnitDesc],
+    units_mask: u64,
+    block_count: u64,
+    block_idx: u64,
+    block_effects_out: @mutable [u8],
+    suffix_effects_out: @mutable [u8]
+) -> bool
+    requires block_count < block_inst_offsets.length
+        && block_idx <= block_count
+        && block_count <= block_effects_out.length
+        && insts.length <= suffix_effects_out.length
+    terminates by block_count - block_idx
+{
+    transition block_idx < block_count {
+        false -> true,
+        true -> {
+            let start: u64 = block_inst_offsets[block_idx] as u64;
+            let end: u64 = block_inst_offsets[block_idx + 1u64] as u64;
+            transition start <= end && end <= insts.length {
+                false -> false,
+                true -> {
+                    let eff: u8 = suffix_effects_range_loop(insts, units_mask, start, end, EFFECT_TRANSPARENT, suffix_effects_out);
+                    block_effects_out[block_idx] = eff;
+                    compute_fn_suffix_blocks_loop(block_inst_offsets, insts, units_mask, block_count, block_idx + 1u64, block_effects_out, suffix_effects_out)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `UnitLivenessTable::compute` first pass: computes per-block summary effects
+// and flat CSR per-instruction suffix effects across an arbitrary number of blocks.
+public machine compute_function_suffix_effects_csr(
+    block_inst_offsets: @[u32],
+    insts: @[InstUnitDesc],
+    units_mask: u64,
+    block_effects_out: @mutable [u8],
+    suffix_effects_out: @mutable [u8]
+) -> bool {
+    transition block_inst_offsets.length > 0u64 {
+        false -> false,
+        true -> {
+            let block_count: u64 = block_inst_offsets.length - 1u64;
+            transition block_count <= block_effects_out.length && insts.length <= suffix_effects_out.length {
+                false -> false,
+                true -> compute_fn_suffix_blocks_loop(block_inst_offsets, insts, units_mask, block_count, 0u64, block_effects_out, suffix_effects_out)
+            }
+        }
+    }
+}
+
+data SeedCsrOutcome [copy] {
+    wl_len: u64;
+    has_transparent: bool;
+}
+
+machine seed_csr_worklist_loop(
+    block_effects: @[u8],
+    idx: u64,
+    live_in: @mutable [bool],
+    worklist: @mutable [u32],
+    wl_len: u64,
+    has_transparent: bool
+) -> SeedCsrOutcome
+    requires idx <= block_effects.length
+        && block_effects.length <= live_in.length
+        && block_effects.length <= worklist.length
+        && block_effects.length <= 4294967294u64
+        && wl_len <= idx
+    ensures result.wl_len <= block_effects.length
+    terminates by block_effects.length - idx
+{
+    transition idx < block_effects.length {
+        false -> SeedCsrOutcome { wl_len: wl_len, has_transparent: has_transparent },
+        true -> {
+            let eff: u8 = block_effects[idx];
+            match eff == EFFECT_READS {
+                true -> {
+                    live_in[idx] = true;
+                    worklist[wl_len] = idx as u32;
+                    seed_csr_worklist_loop(block_effects, idx + 1u64, live_in, worklist, wl_len + 1u64, has_transparent)
+                },
+                false -> {
+                    live_in[idx] = false;
+                    let next_has_trans: bool = has_transparent || eff == EFFECT_TRANSPARENT;
+                    seed_csr_worklist_loop(block_effects, idx + 1u64, live_in, worklist, wl_len, next_has_trans)
+                }
+            }
+        }
+    }
+}
+
+machine validate_succ_targets_range_loop(
+    block_count: u64,
+    succ_targets: @[u32],
+    idx: u64,
+    end: u64
+) -> bool
+    requires idx <= end && end <= succ_targets.length
+    terminates by end - idx
+{
+    transition idx < end {
+        false -> true,
+        true ->
+            match (succ_targets[idx] as u64) < block_count {
+                false -> false,
+                true -> validate_succ_targets_range_loop(block_count, succ_targets, idx + 1u64, end)
+            }
+    }
+}
+
+machine validate_succ_csr_loop(
+    block_count: u64,
+    succ_offsets: @[u32],
+    succ_targets: @[u32],
+    block_idx: u64
+) -> bool
+    requires block_count < succ_offsets.length && block_idx <= block_count
+    terminates by block_count - block_idx
+{
+    transition block_idx < block_count {
+        false -> true,
+        true -> {
+            let start: u64 = succ_offsets[block_idx] as u64;
+            let end: u64 = succ_offsets[block_idx + 1u64] as u64;
+            transition start <= end && end <= succ_targets.length {
+                false -> false,
+                true ->
+                    match validate_succ_targets_range_loop(block_count, succ_targets, start, end) {
+                        false -> false,
+                        true -> validate_succ_csr_loop(block_count, succ_offsets, succ_targets, block_idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine zero_u32_prefix_loop(
+    buf: @mutable [u32],
+    len: u64,
+    idx: u64
+)
+    requires len <= buf.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> {},
+        true -> {
+            buf[idx] = 0u32;
+            zero_u32_prefix_loop(buf, len, idx + 1u64)
+        }
+    }
+}
+
+machine count_transparent_succ_range_loop(
+    succ_targets: @[u32],
+    idx: u64,
+    end: u64,
+    pred_counts: @mutable [u32]
+) -> bool
+    requires idx <= end && end <= succ_targets.length
+    terminates by end - idx
+{
+    transition idx < end {
+        false -> true,
+        true -> {
+            let succ: u64 = succ_targets[idx] as u64;
+            transition succ < pred_counts.length {
+                false -> false,
+                true -> {
+                    let cur: u32 = pred_counts[succ];
+                    transition cur < 4294967295u32 {
+                        false -> false,
+                        true -> {
+                            pred_counts[succ] = cur + 1u32;
+                            count_transparent_succ_range_loop(succ_targets, idx + 1u64, end, pred_counts)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_transparent_preds_loop(
+    block_effects: @[u8],
+    succ_offsets: @[u32],
+    succ_targets: @[u32],
+    block_idx: u64,
+    pred_counts: @mutable [u32]
+) -> bool
+    requires block_effects.length < succ_offsets.length && block_idx <= block_effects.length && block_effects.length <= pred_counts.length
+    terminates by block_effects.length - block_idx
+{
+    transition block_idx < block_effects.length {
+        false -> true,
+        true ->
+            match block_effects[block_idx] == EFFECT_TRANSPARENT {
+                false -> count_transparent_preds_loop(block_effects, succ_offsets, succ_targets, block_idx + 1u64, pred_counts),
+                true -> {
+                    let start: u64 = succ_offsets[block_idx] as u64;
+                    let end: u64 = succ_offsets[block_idx + 1u64] as u64;
+                    transition start <= end && end <= succ_targets.length {
+                        false -> false,
+                        true ->
+                            match count_transparent_succ_range_loop(succ_targets, start, end, pred_counts) {
+                                false -> false,
+                                true -> count_transparent_preds_loop(block_effects, succ_offsets, succ_targets, block_idx + 1u64, pred_counts)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+data PrefixSumOutcome [copy] {
+    ok: bool;
+    total: u64;
+}
+
+machine build_pred_offsets_loop(
+    block_count: u64,
+    idx: u64,
+    running: u64,
+    pred_counts: @mutable [u32],
+    pred_offsets: @mutable [u32]
+) -> PrefixSumOutcome
+    requires block_count <= pred_counts.length && block_count < pred_offsets.length && idx <= block_count && running <= 4294967295u64
+    ensures result.total <= 4294967295u64
+    terminates by block_count - idx
+{
+    transition idx < block_count {
+        false -> {
+            pred_offsets[block_count] = running as u32;
+            PrefixSumOutcome { ok: true, total: running }
+        },
+        true -> {
+            let cnt: u64 = pred_counts[idx] as u64;
+            pred_offsets[idx] = running as u32;
+            pred_counts[idx] = running as u32;
+            transition cnt <= 4294967295u64 - running {
+                false -> PrefixSumOutcome { ok: false, total: 0u64 },
+                true -> build_pred_offsets_loop(block_count, idx + 1u64, running + cnt, pred_counts, pred_offsets)
+            }
+        }
+    }
+}
+
+machine fill_transparent_succ_range_loop(
+    pred_block: u32,
+    succ_targets: @[u32],
+    idx: u64,
+    end: u64,
+    pred_cursors: @mutable [u32],
+    pred_blocks: @mutable [u32]
+) -> bool
+    requires idx <= end && end <= succ_targets.length
+    terminates by end - idx
+{
+    transition idx < end {
+        false -> true,
+        true -> {
+            let succ: u64 = succ_targets[idx] as u64;
+            transition succ < pred_cursors.length {
+                false -> false,
+                true -> {
+                    let slot: u64 = pred_cursors[succ] as u64;
+                    transition slot < pred_blocks.length && slot < 4294967295u64 {
+                        false -> false,
+                        true -> {
+                            pred_blocks[slot] = pred_block;
+                            pred_cursors[succ] = (slot + 1u64) as u32;
+                            fill_transparent_succ_range_loop(pred_block, succ_targets, idx + 1u64, end, pred_cursors, pred_blocks)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fill_transparent_preds_loop(
+    block_effects: @[u8],
+    succ_offsets: @[u32],
+    succ_targets: @[u32],
+    block_idx: u64,
+    pred_cursors: @mutable [u32],
+    pred_blocks: @mutable [u32]
+) -> bool
+    requires block_effects.length < succ_offsets.length
+        && block_effects.length <= 4294967294u64
+        && block_idx <= block_effects.length
+        && block_effects.length <= pred_cursors.length
+    terminates by block_effects.length - block_idx
+{
+    transition block_idx < block_effects.length {
+        false -> true,
+        true ->
+            match block_effects[block_idx] == EFFECT_TRANSPARENT {
+                false -> fill_transparent_preds_loop(block_effects, succ_offsets, succ_targets, block_idx + 1u64, pred_cursors, pred_blocks),
+                true -> {
+                    let start: u64 = succ_offsets[block_idx] as u64;
+                    let end: u64 = succ_offsets[block_idx + 1u64] as u64;
+                    transition start <= end && end <= succ_targets.length {
+                        false -> false,
+                        true ->
+                            match fill_transparent_succ_range_loop(block_idx as u32, succ_targets, start, end, pred_cursors, pred_blocks) {
+                                false -> false,
+                                true -> fill_transparent_preds_loop(block_effects, succ_offsets, succ_targets, block_idx + 1u64, pred_cursors, pred_blocks)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine propagate_pred_csr_range_loop(
+    pred_blocks: @[u32],
+    idx: u64,
+    end: u64,
+    block_count: u64,
+    live_in: @mutable [bool],
+    worklist: @mutable [u32],
+    wl_tail: u64
+) -> u64
+    requires idx <= end && end <= pred_blocks.length && block_count <= live_in.length && wl_tail <= worklist.length
+    ensures result >= wl_tail && result <= worklist.length
+    terminates by end - idx
+{
+    transition idx < end {
+        false -> wl_tail,
+        true -> {
+            let pred_u32: u32 = pred_blocks[idx];
+            let pred: u64 = pred_u32 as u64;
+            match pred < block_count {
+                false -> propagate_pred_csr_range_loop(pred_blocks, idx + 1u64, end, block_count, live_in, worklist, wl_tail),
+                true ->
+                    match !live_in[pred] && wl_tail < worklist.length {
+                        true -> {
+                            live_in[pred] = true;
+                            worklist[wl_tail] = pred_u32;
+                            propagate_pred_csr_range_loop(pred_blocks, idx + 1u64, end, block_count, live_in, worklist, wl_tail + 1u64)
+                        },
+                        false -> propagate_pred_csr_range_loop(pred_blocks, idx + 1u64, end, block_count, live_in, worklist, wl_tail)
+                    }
+            }
+        }
+    }
+}
+
+machine csr_worklist_loop(
+    block_count: u64,
+    pred_offsets: @[u32],
+    pred_blocks: @[u32],
+    live_in: @mutable [bool],
+    worklist: @mutable [u32],
+    q_head: u64,
+    q_tail: u64
+)
+    requires block_count < pred_offsets.length && block_count <= live_in.length && q_head <= q_tail && q_tail <= worklist.length
+    terminates by worklist.length - q_head
+{
+    transition q_head < q_tail {
+        false -> {},
+        true -> {
+            let node: u64 = worklist[q_head] as u64;
+            let next_tail: u64 = match node < block_count {
+                false -> q_tail,
+                true -> {
+                    let start: u64 = pred_offsets[node] as u64;
+                    let end: u64 = pred_offsets[node + 1u64] as u64;
+                    match start <= end && end <= pred_blocks.length {
+                        false -> q_tail,
+                        true -> propagate_pred_csr_range_loop(pred_blocks, start, end, block_count, live_in, worklist, q_tail)
+                    }
+                }
+            };
+            csr_worklist_loop(block_count, pred_offsets, pred_blocks, live_in, worklist, q_head + 1u64, next_tail)
+        }
+    }
+}
+
+machine fail_closed_live_in(
+    live_in_out: @mutable [bool],
+    block_count: u64
+) -> bool {
+    let fill_len: u64 = match block_count <= live_in_out.length {
+        true -> block_count,
+        false -> live_in_out.length
+    };
+    fill_all_live_loop(live_in_out, fill_len, 0u64);
+    false
+}
+
+// Mirrors `UnitLivenessTable::compute` reverse-CFG propagation over arbitrary block counts:
+// - Seeds `live_in` from `EFFECT_READS` blocks and fast-exits when no transparent block
+//   or no reading block exists.
+// - Otherwise builds a 2-pass flat CSR of transparent predecessors only (reusing
+//   `pred_counts_scratch` as the write cursor) and propagates in O(B + E).
+// - Fails closed (sets `live_in_out` all `true` and returns `false`) if inputs or scratch
+//   buffers are malformed or undersized.
+public machine compute_unit_liveness_csr(
+    block_effects: @[u8],
+    succ_offsets: @[u32],
+    succ_targets: @[u32],
+    live_in_out: @mutable [bool],
+    pred_offsets_scratch: @mutable [u32],
+    pred_counts_scratch: @mutable [u32],
+    pred_blocks_scratch: @mutable [u32],
+    worklist_scratch: @mutable [u32]
+) -> bool {
+    let block_count: u64 = block_effects.length;
+    transition block_count <= live_in_out.length && block_count <= worklist_scratch.length && block_count <= 4294967294u64 && succ_offsets.length == block_count + 1u64 {
+        false -> fail_closed_live_in(live_in_out, block_count),
+        true -> {
+            transition block_effects_valid_loop(block_effects, 0u64) && validate_succ_csr_loop(block_count, succ_offsets, succ_targets, 0u64) {
+                false -> fail_closed_live_in(live_in_out, block_count),
+                true -> {
+                    let seeded: SeedCsrOutcome = seed_csr_worklist_loop(block_effects, 0u64, live_in_out, worklist_scratch, 0u64, false);
+                    transition seeded.has_transparent && seeded.wl_len > 0u64 {
+                        false -> true,
+                        true -> {
+                            transition pred_offsets_scratch.length > block_count && pred_counts_scratch.length >= block_count {
+                                false -> fail_closed_live_in(live_in_out, block_count),
+                                true -> {
+                                    zero_u32_prefix_loop(pred_counts_scratch, block_count, 0u64);
+                                    transition count_transparent_preds_loop(block_effects, succ_offsets, succ_targets, 0u64, pred_counts_scratch) {
+                                        false -> fail_closed_live_in(live_in_out, block_count),
+                                        true -> {
+                                            let prefix: PrefixSumOutcome = build_pred_offsets_loop(
+                                                block_count,
+                                                0u64,
+                                                0u64,
+                                                pred_counts_scratch,
+                                                pred_offsets_scratch
+                                            );
+                                            transition prefix.ok && prefix.total <= pred_blocks_scratch.length {
+                                                false -> fail_closed_live_in(live_in_out, block_count),
+                                                true -> {
+                                                    transition prefix.total == 0u64 {
+                                                        true -> true,
+                                                        false -> {
+                                                            transition fill_transparent_preds_loop(
+                                                                    block_effects,
+                                                                    succ_offsets,
+                                                                    succ_targets,
+                                                                    0u64,
+                                                                    pred_counts_scratch,
+                                                                    pred_blocks_scratch
+                                                                ) {
+                                                                false -> fail_closed_live_in(live_in_out, block_count),
+                                                                true -> {
+                                                                    csr_worklist_loop(
+                                                                        block_count,
+                                                                        @pred_offsets_scratch[..],
+                                                                        @pred_blocks_scratch[..],
+                                                                        live_in_out,
+                                                                        worklist_scratch,
+                                                                        0u64,
+                                                                        seeded.wl_len
+                                                                    );
+                                                                    true
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine any_succ_csr_live_loop(
+    succ_targets: @[u32],
+    idx: u64,
+    end: u64,
+    live_in: @[bool]
+) -> bool
+    requires idx <= end && end <= succ_targets.length
+    terminates by end - idx
+{
+    transition idx < end {
+        false -> false,
+        true -> {
+            let succ: u64 = succ_targets[idx] as u64;
+            let succ_live: bool = match succ < live_in.length {
+                true -> live_in[succ],
+                false -> true
+            };
+            match succ_live {
+                true -> true,
+                false -> any_succ_csr_live_loop(succ_targets, idx + 1u64, end, live_in)
+            }
+        }
+    }
+}
+
+// Mirrors `UnitLivenessTable::live_after`: O(1) CSR suffix-effect lookup plus
+// O(out-degree) successor `live_in` check; fails closed (`true`) on malformed/OOB inputs.
+public machine is_live_after_instruction_csr(
+    block_index: u64,
+    inst_index: u64,
+    block_inst_offsets: @[u32],
+    suffix_effects: @[u8],
+    succ_offsets: @[u32],
+    succ_targets: @[u32],
+    live_in: @[bool]
+) -> bool {
+    transition block_inst_offsets.length > 0u64 && block_index < block_inst_offsets.length - 1u64 {
+        false -> true,
+        true -> {
+            let inst_start: u64 = block_inst_offsets[block_index] as u64;
+            let inst_end: u64 = block_inst_offsets[block_index + 1u64] as u64;
+            transition inst_start <= inst_end && inst_end <= suffix_effects.length {
+                false -> true,
+                true -> {
+                    let rem: u64 = inst_end - inst_start;
+                    transition inst_index < rem && inst_start <= 4294967295u64 && inst_index <= 4294967295u64 {
+                        false -> true,
+                        true -> {
+                            let flat_idx: u64 = inst_start + inst_index;
+                            transition flat_idx < suffix_effects.length {
+                                false -> true,
+                                true -> {
+                                    let eff: u8 = suffix_effects[flat_idx];
+                                    match eff == EFFECT_READS {
+                                        true -> true,
+                                        false ->
+                                            match eff == EFFECT_KILLS {
+                                                true -> false,
+                                                false ->
+                                                    match eff == EFFECT_TRANSPARENT {
+                                                        false -> true,
+                                                        true -> {
+                                                            transition succ_offsets.length > 0u64 && block_index < succ_offsets.length - 1u64 {
+                                                                false -> true,
+                                                                true -> {
+                                                                    let s_start: u64 = succ_offsets[block_index] as u64;
+                                                                    let s_end: u64 = succ_offsets[block_index + 1u64] as u64;
+                                                                    transition s_start <= s_end && s_end <= succ_targets.length {
+                                                                        false -> true,
+                                                                        true -> any_succ_csr_live_loop(succ_targets, s_start, s_end, live_in)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

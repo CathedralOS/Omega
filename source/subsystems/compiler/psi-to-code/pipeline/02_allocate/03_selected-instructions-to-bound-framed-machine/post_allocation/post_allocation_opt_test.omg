@@ -1204,3 +1204,406 @@ public machine test_store64_frame_preserves_live_condition_flags()
     );
     require_ok(run_kill.status == |opt|::OPT_STATUS_OK && run_kill.executions[0u64].action_count == 1u64 && plan_kill.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 1u32);
 }
+
+machine verify_live_range_loop(
+    live_in: @[bool],
+    idx: u64,
+    end: u64,
+    expected: bool
+) -> bool
+    requires idx <= end && end <= live_in.length
+    terminates by end - idx
+{
+    transition idx < end {
+        false -> true,
+        true ->
+            match live_in[idx] == expected {
+                false -> false,
+                true -> verify_live_range_loop(live_in, idx + 1u64, end, expected)
+            }
+    }
+}
+
+public machine test_unbounded_csr_unit_liveness_and_fail_closed()
+    satisfies PostAllocationOptTests::run
+    crashes? Trap
+{
+    // 1. 20-block CFG (> old 16-block ceiling):
+    //    Blocks 0..17: 18 transparent blocks chained 0 -> 1 -> ... -> 18.
+    //    Block 18: reads FLAGS (1 instruction), no successors.
+    //    Block 19: [nop, kills FLAGS] -> succ 18 (live_in[19] = false, live_after(19, 0) = false, live_after(19, 1) = true).
+    let flags_bit: u64 = 1u64;
+    let nop_desc: |ul|::InstUnitDesc = |ul|::InstUnitDesc {
+        unit_uses_mask: 0u64,
+        unit_defs_mask: 0u64,
+        unit_clobbers_mask: 0u64,
+        may_preserve_clobbers: false
+    };
+    let read_desc: |ul|::InstUnitDesc = |ul|::InstUnitDesc {
+        unit_uses_mask: flags_bit,
+        unit_defs_mask: 0u64,
+        unit_clobbers_mask: 0u64,
+        may_preserve_clobbers: false
+    };
+    let kill_desc: |ul|::InstUnitDesc = |ul|::InstUnitDesc {
+        unit_uses_mask: 0u64,
+        unit_defs_mask: flags_bit,
+        unit_clobbers_mask: 0u64,
+        may_preserve_clobbers: false
+    };
+    let block_inst_offsets: [u32; 21] = [
+        0u32,
+        1u32,
+        2u32,
+        3u32,
+        4u32,
+        5u32,
+        6u32,
+        7u32,
+        8u32,
+        9u32,
+        10u32,
+        11u32,
+        12u32,
+        13u32,
+        14u32,
+        15u32,
+        16u32,
+        17u32,
+        18u32,
+        19u32,
+        21u32
+    ];
+    let insts: [|ul|::InstUnitDesc; 21] = [
+        nop_desc,
+        nop_desc,
+        nop_desc,
+        nop_desc,
+        nop_desc,
+        nop_desc,
+        nop_desc,
+        nop_desc,
+        nop_desc,
+        nop_desc,
+        nop_desc,
+        nop_desc,
+        nop_desc,
+        nop_desc,
+        nop_desc,
+        nop_desc,
+        nop_desc,
+        nop_desc,
+        read_desc,
+        nop_desc,
+        kill_desc
+    ];
+    mutable block_effects: [u8; 20] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    mutable suffix_effects: [u8; 21] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    require_ok(|ul|::compute_function_suffix_effects_csr(
+        @block_inst_offsets[..],
+        @insts[..],
+        flags_bit,
+        @mutable block_effects[..],
+        @mutable suffix_effects[..]
+    ));
+    require_ok(block_effects[0u64] == |ul|::EFFECT_TRANSPARENT);
+    require_ok(block_effects[18u64] == |ul|::EFFECT_READS);
+    require_ok(block_effects[19u64] == |ul|::EFFECT_KILLS);
+    require_ok(suffix_effects[19u64] == |ul|::EFFECT_KILLS && suffix_effects[20u64] == |ul|::EFFECT_TRANSPARENT);
+
+    let succ_offsets: [u32; 21] = [
+        0u32,
+        1u32,
+        2u32,
+        3u32,
+        4u32,
+        5u32,
+        6u32,
+        7u32,
+        8u32,
+        9u32,
+        10u32,
+        11u32,
+        12u32,
+        13u32,
+        14u32,
+        15u32,
+        16u32,
+        17u32,
+        18u32,
+        18u32,
+        19u32
+    ];
+    let succ_targets: [u32; 19] = [
+        1u32,
+        2u32,
+        3u32,
+        4u32,
+        5u32,
+        6u32,
+        7u32,
+        8u32,
+        9u32,
+        10u32,
+        11u32,
+        12u32,
+        13u32,
+        14u32,
+        15u32,
+        16u32,
+        17u32,
+        18u32,
+        18u32
+    ];
+    mutable live_in: [bool; 20] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    mutable pred_offsets: [u32; 21] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    mutable pred_counts: [u32; 20] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    mutable pred_blocks: [u32; 19] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    mutable worklist: [u32; 20] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    require_ok(|ul|::compute_unit_liveness_csr(
+        @block_effects[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @mutable live_in[..],
+        @mutable pred_offsets[..],
+        @mutable pred_counts[..],
+        @mutable pred_blocks[..],
+        @mutable worklist[..]
+    ));
+    require_ok(verify_live_range_loop(@live_in[..], 0u64, 19u64, true));
+    require_ok(!live_in[19u64]);
+
+    // CSR live_after queries:
+    require_ok(|ul|::is_live_after_instruction_csr(0u64, 0u64, @block_inst_offsets[..], @suffix_effects[..], @succ_offsets[..], @succ_targets[..], @live_in[..]));
+    require_ok(!|ul|::is_live_after_instruction_csr(
+        18u64,
+        0u64,
+        @block_inst_offsets[..],
+        @suffix_effects[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @live_in[..]
+    ));
+    require_ok(!|ul|::is_live_after_instruction_csr(
+        19u64,
+        0u64,
+        @block_inst_offsets[..],
+        @suffix_effects[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @live_in[..]
+    ));
+    require_ok(|ul|::is_live_after_instruction_csr(
+        19u64,
+        1u64,
+        @block_inst_offsets[..],
+        @suffix_effects[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @live_in[..]
+    ));
+
+    // 2. Fail-closed negative twin: truncated succ_offsets in is_live_after_instruction_csr returns true.
+    let empty_succ_offsets: [u32; 1] = [0u32];
+    require_ok(|ul|::is_live_after_instruction_csr(
+        19u64,
+        1u64,
+        @block_inst_offsets[..],
+        @suffix_effects[..],
+        @empty_succ_offsets[..],
+        @succ_targets[..],
+        @live_in[..]
+    ));
+    // Out-of-range inst_index fails closed (true).
+    require_ok(|ul|::is_live_after_instruction_csr(
+        19u64,
+        5u64,
+        @block_inst_offsets[..],
+        @suffix_effects[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @live_in[..]
+    ));
+
+    // 3. Fail-closed negative twin: undersized pred_blocks_scratch sets all live_in to true and returns false.
+    mutable tiny_pred_blocks: [u32; 2] = [0u32, 0u32];
+    require_ok(!|ul|::compute_unit_liveness_csr(
+        @block_effects[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @mutable live_in[..],
+        @mutable pred_offsets[..],
+        @mutable pred_counts[..],
+        @mutable tiny_pred_blocks[..],
+        @mutable worklist[..]
+    ));
+    require_ok(verify_live_range_loop(@live_in[..], 0u64, 20u64, true));
+
+    // 4. Fast-exit path: when no block is transparent, succeeds without touching pred_blocks_scratch.
+    let no_trans_effects: [u8; 2] = [|ul|::EFFECT_KILLS, |ul|::EFFECT_READS];
+    let two_succ_offsets: [u32; 3] = [0u32, 1u32, 1u32];
+    let two_succ_targets: [u32; 1] = [1u32];
+    mutable two_live: [bool; 2] = [true, false];
+    mutable empty_u32_a: [u32; 1] = [0u32];
+    mutable empty_u32_b: [u32; 1] = [0u32];
+    mutable two_wl: [u32; 2] = [0u32, 0u32];
+    require_ok(|ul|::compute_unit_liveness_csr(
+        @no_trans_effects[..],
+        @two_succ_offsets[..],
+        @two_succ_targets[..],
+        @mutable two_live[..],
+        @mutable empty_u32_a[..],
+        @mutable empty_u32_b[..],
+        @mutable tiny_pred_blocks[..],
+        @mutable two_wl[..]
+    ));
+    require_ok(!two_live[0u64] && two_live[1u64]);
+}
