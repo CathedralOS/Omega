@@ -1,49 +1,9 @@
 //! Carry a closed Product operand across package captures. Reopening checks the
 //! declaration spans against the receiving sources and requires the same identity.
 
-use crate::declaration_selection::{ProductDeclarationOperand, ProductOperandRole};
-#[cfg(feature = "legacy-typed-trees")]
-use crate::source_state::{TypedTrees, product_operand::ProductOperandApplication};
-use arena::Handle;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use retained_product_selections::RetainedProductApplication;
 use std::sync::Arc;
-use symbols::SymbolHandle;
-
-#[cfg(feature = "legacy-typed-trees")]
-/// Save the prepared arguments and the identity the compiler gave this application.
-pub(in super::super) fn capture(
-    typed: &TypedTrees,
-    application_handle: Handle<ProductOperandApplication>,
-    identity: String,
-) -> Result<RetainedProductApplication, String> {
-    if !typed
-        .product_operand_applications
-        .is_valid(application_handle)
-    {
-        return Err("an applied provider choice lost its prepared application".to_owned());
-    }
-    let application = typed.product_operand_applications.get(application_handle);
-    let owner = typed
-        .expression_table
-        .static_machine_application(application.supplying_application)
-        .lexical_owner;
-    let mut graph = crate::source_state::product_operand::capture_closed_operand(
-        typed,
-        &application.argument,
-        owner,
-    )?;
-    let ambient = typed
-        .symbols
-        .source_map()
-        .ok_or("an applied provider choice has no source map for its anchors")?;
-    let sources = canonicalize_application_sources(&mut graph, &ambient)?;
-    Ok(RetainedProductApplication {
-        graph,
-        sources,
-        identity,
-    })
-}
 
 fn source_file_matches_ignoring_id(
     left: &source_admission::SourceFile,
@@ -169,84 +129,6 @@ pub fn rejoin_retained_application_graph_from_side_tables(
         .with_refusal_kind(DriverRefusalKind::RetainedDeclarationMissing));
     }
     Ok(graph)
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-/// Use the receiving program's declaration locations to rebuild the application
-/// and check its identity.
-pub(in super::super) fn prepare(
-    retained: &RetainedProductApplication,
-    program: &mut TypedTrees,
-    role: ProductOperandRole,
-    declaration: SymbolHandle,
-    authored_path: &str,
-    scope: source_provenance::DependencyScope,
-) -> Result<Handle<ProductOperandApplication>, Diagnostic> {
-    let files = program.symbols.source_map().ok_or_else(|| {
-        Diagnostic::error("retained application lost its receiving source inventory")
-            .with_refusal_kind(DriverRefusalKind::RetainedDeclarationMissing)
-    })?;
-    let own = |span: source_text::SourceSpan| -> Option<source_text::SourceSpan> {
-        let file = retained.sources.get(span.source_id)?;
-        let here = receiving_file(&files, file, scope)?;
-        Some(source_text::SourceSpan::new(here.source_id, span.span))
-    };
-    let mut graph = retained.graph.clone();
-    let mut foreign = false;
-    let mut anchor = |declaration: &mut Option<source_text::SourceSpan>| {
-        if let Some(span) = *declaration {
-            match own(span) {
-                Some(here) => *declaration = Some(here),
-                None => foreign = true,
-            }
-        }
-    };
-    graph
-        .names
-        .for_each_mut(|_, name| anchor(&mut name.declaration));
-    graph
-        .operands
-        .for_each_mut(|_, operand| anchor(&mut operand.declaration));
-    if foreign {
-        return Err(Diagnostic::error(format!(
-            "internal compiler error: saved provider choice `{}` applies to a declaration in an unloaded source",
-            authored_path
-        ))
-        .with_refusal_kind(DriverRefusalKind::RetainedDeclarationMissing));
-    }
-    let operand = ProductDeclarationOperand {
-        path: authored_path.to_owned(),
-        source_span: program
-            .symbols
-            .symbol_provenance_source_span(declaration)
-            .unwrap_or_default(),
-        application: Some(Arc::new(graph)),
-    };
-    let application =
-        typed_trees::product_operand::formation::prepare_retained_product_application(
-            program,
-            &operand,
-            role,
-            declaration,
-        )
-        .map_err(|mut diagnostics| diagnostics.remove(0))?;
-    let here = program
-        .product_operand_application_identity(application)
-        .map_err(|reason| {
-            Diagnostic::error(reason)
-                .with_refusal_kind(DriverRefusalKind::RetainedApplicationMismatch)
-        })?;
-    if here.as_deref() != Some(retained.identity.as_str()) {
-        return Err(Diagnostic::error(format!(
-            "internal compiler error: saved provider choice `{}` resolves to `{}` here, expected `{}`",
-            authored_path,
-            here.as_deref().unwrap_or("no application"),
-            retained.identity,
-        ))
-        .with_refusal_kind(DriverRefusalKind::RetainedApplicationMismatch));
-    }
-    program.retain_dependency_product_application(application);
-    Ok(application)
 }
 
 /// Side-table counterpart of [`capture`]: canonicalizes a closed

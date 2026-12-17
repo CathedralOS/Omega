@@ -101,7 +101,7 @@ impl BoundaryNamespace {
         services: &crate::publication::reach::ServiceMap,
         qualifications: &mut crate::qualifications::Qualifications,
         module: &mut TerminalModule,
-        declarations: Option<&crate::read::Program<'_>>,
+        _declarations: Option<()>,
     ) -> Checked<()> {
         let foreign = |detail: &str| crate::publication::identity(context, detail);
         let refusal = |detail: &str| Refusal {
@@ -203,7 +203,7 @@ impl BoundaryNamespace {
                 continue;
             }
             let declaration = crate::declare::provider_declaration(
-                declarations.map(|source| source.typed),
+                None,
                 &qualifications.domain_sources,
                 &source.declaration,
                 &source.signature,
@@ -227,110 +227,7 @@ impl BoundaryNamespace {
             let requires =
                 StructuralDomainRequirement::declared_roots(&header.structural_parameters)
                     .collect();
-            let execution = if let Some(reader) = declarations {
-                match reader.typed.sealed_callable(source.source) {
-                Some(language_core::sealed_intrinsics::SealedIntrinsic::EmptyRunRelease) => {
-                    CheckedBoundaryExecution::EmptyRunRelease
-                }
-                Some(language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
-                    language_core::sealed_intrinsics::CompilerPrimitive::RunPartition(operation),
-                )) => CheckedBoundaryExecution::RunPartition(operation),
-                Some(language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
-                    language_core::sealed_intrinsics::CompilerPrimitive::RunSlice(operation),
-                )) => CheckedBoundaryExecution::RunSlice(operation),
-                Some(language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
-                    language_core::sealed_intrinsics::CompilerPrimitive::ByteRun(operation),
-                )) => CheckedBoundaryExecution::ByteRun(operation),
-                Some(language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
-                    language_core::sealed_intrinsics::CompilerPrimitive::ZeroedRun,
-                )) => {
-                    let element = self
-                        .zeroed_run_element(id)
-                        .ok_or_else(|| foreign("zeroed run lost its element structural type"))?;
-                    CheckedBoundaryExecution::ZeroedRun { element }
-                }
-                Some(language_core::sealed_intrinsics::SealedIntrinsic::OwnedActivation(
-                    operation,
-                )) => CheckedBoundaryExecution::OwnedActivation(operation),
-                Some(language_core::sealed_intrinsics::SealedIntrinsic::StaticInterrupt(
-                    operation,
-                )) => match operation {
-                    language_core::static_interrupts::StaticInterruptOperation::Install => {
-                        CheckedBoundaryExecution::StaticInterruptInstall
-                    }
-                    language_core::static_interrupts::StaticInterruptOperation::Context => {
-                        CheckedBoundaryExecution::StaticInterruptContext
-                    }
-                    language_core::static_interrupts::StaticInterruptOperation::BeginCompletion => {
-                        CheckedBoundaryExecution::StaticInterruptBeginCompletion
-                    }
-                    language_core::static_interrupts::StaticInterruptOperation::FinishCompletion => {
-                        CheckedBoundaryExecution::StaticInterruptFinishCompletion
-                    }
-                    language_core::static_interrupts::StaticInterruptOperation::ArrivalFrame => {
-                        CheckedBoundaryExecution::StaticInterruptArrivalFrame
-                    }
-                },
-                Some(language_core::sealed_intrinsics::SealedIntrinsic::LayoutTargetFacts) => {
-                    CheckedBoundaryExecution::LayoutTargetFacts
-                }
-                Some(
-                    language_core::sealed_intrinsics::SealedIntrinsic::FloatOperationRequirement,
-                ) => CheckedBoundaryExecution::NumericPrimitive,
-                Some(language_core::sealed_intrinsics::SealedIntrinsic::HostedPrimitive(
-                    operation,
-                )) => {
-                    let machine = reader
-                        .typed
-                        .machine_by_symbol(source.source)
-                        .ok_or_else(|| foreign("hosted primitive lost its declaration"))?;
-                    let requirement = reader
-                        .typed
-                        .machine_trait_conformances(machine)
-                        .iter()
-                        .find_map(|edge| {
-                            crate::source_state::machine::resolve_satisfied_declaration(
-                                reader.typed,
-                                machine,
-                                edge,
-                            )
-                        })
-                        .ok_or_else(|| foreign("hosted primitive lost its requirement"))?
-                        .symbol();
-                    let requirement = self
-                        .rows
-                        .iter()
-                        .find_map(|(id, row)| (row.source == requirement).then_some(id))
-                        .ok_or_else(|| foreign("hosted primitive requirement was not published"))?;
-                    CheckedBoundaryExecution::HostedPrimitive {
-                        operation,
-                        requirement,
-                    }
-                }
-                Some(language_core::sealed_intrinsics::SealedIntrinsic::PlacementLifecycle {
-                    operation,
-                    content:
-                        language_core::sealed_intrinsics::PlacementContent::Resident
-                        | language_core::sealed_intrinsics::PlacementContent::Run,
-                }) if reader.typed.access_borrow_factory(source.source).is_none() => {
-                    match operation {
-                        language_core::sealed_intrinsics::PlacementOperation::Initialize => {
-                            CheckedBoundaryExecution::AccessInitialize
-                        }
-                        language_core::sealed_intrinsics::PlacementOperation::MoveOut => {
-                            CheckedBoundaryExecution::AccessMoveOut
-                        }
-                        language_core::sealed_intrinsics::PlacementOperation::Relocate => {
-                            CheckedBoundaryExecution::AccessRelocate
-                        }
-                        language_core::sealed_intrinsics::PlacementOperation::View => {
-                            CheckedBoundaryExecution::AccessView
-                        }
-                    }
-                }
-                _ => CheckedBoundaryExecution::Provider,
-                }
-            } else if !source.source.is_valid() {
+            let execution = if !source.source.is_valid() {
                 CheckedBoundaryExecution::Provider
             } else {
                 return Err(foreign("boundary lost its source owner"));
@@ -372,106 +269,10 @@ impl BoundaryNamespace {
                         }],
                         results: vec![Vec::new()],
                     }])
-                } else if let Some(reader) = declarations {
-                    Some(
-                        reader
-                            .declared_result_lifetimes(
-                                context,
-                                &source.signature,
-                                &module.types.structural_types,
-                            )
-                            .map_err(refusal)?
-                            .ok_or_else(|| {
-                                refusal(
-                                    "boundary result has an unresolved declared lifetime frontier",
-                                )
-                            })?,
-                    )
                 } else {
                     Some(Vec::new())
                 };
-            let checked = if let Some(reader) = declarations {
-                if execution.compiler_owned() {
-                    let mut reach = Vec::new();
-                    for service in &envelope.service_reach {
-                        reach.push(
-                            services
-                                .identity(*service)
-                                .ok_or_else(|| foreign("boundary reach has no exact identity"))?,
-                        );
-                    }
-                    let mut entries = Vec::new();
-                    for entry in &envelope.invocations {
-                        if let terminal_psi::TerminalCallableInvocation::Service(service) = entry {
-                            entries.push(services.identity(*service).ok_or_else(|| {
-                                foreign("boundary invocation has no exact identity")
-                            })?);
-                        }
-                    }
-                    crate::declare::boundary(
-                        reader.typed,
-                        &reader.shared,
-                        source.source,
-                        &source.declaration,
-                        execution,
-                        &source.signature,
-                        crate::declare::Published::new(
-                            &mut reach,
-                            &mut entries,
-                            [envelope.suspends, envelope.blocks],
-                        ),
-                        &module.types.structural_types,
-                        &mut qualifications.identities,
-                    )
-                    .map_err(|error| refusal(&error.message))?
-                    .1
-                } else {
-                    let required = if reader
-                        .typed
-                        .trait_machine_signature(source.source)
-                        .is_some()
-                    {
-                        source.source
-                    } else {
-                        let mut declarations =
-                            reader.external_providers.rows.iter().filter(|row| {
-                                row.source == source.source && row.boundary == Some(id)
-                            });
-                        let (Some(declared), None) = (declarations.next(), declarations.next())
-                        else {
-                            return Err(foreign(
-                                "native boundary has no unique retained requirement association",
-                            ));
-                        };
-                        self.row(declared.requirement)
-                            .ok_or_else(|| foreign("native boundary lost its required source row"))?
-                            .source
-                    };
-                    let owner = reader
-                        .typed
-                        .trait_definition_by_symbol(source.owner)
-                        .filter(|trait_| trait_.is_boundary)
-                        .or_else(|| {
-                            reader
-                                .typed
-                                .trait_machine_signature(required)
-                                .map(|(owner, _)| owner)
-                        })
-                        .ok_or_else(|| foreign("boundary lost its exact service declaration"))?;
-                    let service_declaration = reader
-                        .shared
-                        .service_declaration_commitment(reader.typed, owner)
-                        .map_err(|diagnostic| refusal(&diagnostic.message))?;
-                    CheckedBoundaryCallable {
-                        service_declaration,
-                        source: declaration,
-                        execution,
-                        method_arguments: source
-                            .declaration
-                            .method_arguments(&mut qualifications.identities),
-                    }
-                }
-            } else {
+            let checked = {
                 let mut service_declaration = [0u8; 32];
                 service_declaration[0..8].copy_from_slice(&id.get().to_le_bytes());
                 service_declaration[8] = 1;
@@ -479,9 +280,7 @@ impl BoundaryNamespace {
                     service_declaration,
                     source: declaration,
                     execution,
-                    method_arguments: source
-                        .declaration
-                        .method_arguments(&mut qualifications.identities),
+                    method_arguments: Vec::new(),
                 }
             };
             let reference_outputs = if execution
@@ -489,15 +288,6 @@ impl BoundaryNamespace {
                     language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable,
                 ) {
                 Vec::new()
-            } else if let Some(reader) = declarations {
-                reader
-                    .declared_reference_outputs(
-                        context,
-                        &source.signature,
-                        &module.types.structural_types,
-                        &header.structural_parameters,
-                    )
-                    .map_err(refusal)?
             } else {
                 side_table_declared_reference_outputs(
                     &module.types.structural_types,
@@ -505,14 +295,7 @@ impl BoundaryNamespace {
                 )
                 .map_err(refusal)?
             };
-            let installation_bound = declarations.is_some_and(|reader| {
-                reader
-                    .typed
-                    .trait_machine_signature(source.source)
-                    .is_some_and(|(owner, signature)| {
-                        owner.is_boundary && signature.service_reach_is_installation_bound
-                    })
-            });
+            let installation_bound = false;
             let content_guarantees =
                 terminal_psi::BoundaryContentGuarantee::from_contract(&header.proof)
                     .map_err(refusal)?;
@@ -528,9 +311,7 @@ impl BoundaryNamespace {
                 owner: checked.source.machine.clone(),
                 declaration: Some(checked),
                 numeric_intrinsic: if execution == CheckedBoundaryExecution::NumericPrimitive {
-                    declarations.and_then(|reader| {
-                        reader.typed.numeric_intrinsic_execution(source.source)
-                    })
+                    None
                 } else {
                     None
                 },

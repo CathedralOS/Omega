@@ -5,10 +5,10 @@ use crate::build_execution::host::bindings::{BuildProductDescription, BuildProdu
 use crate::build_execution::{BuildDependencySelection, CompileFailure, TerminalBuildActivation};
 use package_compilation::build_declarations::{BuildRequest, DependencyPurpose};
 use package_compilation::source_imports::ProductQueryInputs;
-#[cfg(feature = "legacy-typed-trees")]
-use source_compiler::ProductDeclarations;
 use source_compiler::publication::TerminalBuildQueryOperation;
+#[allow(unused_imports)]
 use source_compiler::representations::source_inputs::SourceMap;
+#[allow(unused_imports)]
 use std::sync::Arc;
 
 impl PlanningSource {
@@ -107,131 +107,16 @@ impl PlanningSource {
                 }
             }
         }
-        #[cfg(feature = "legacy-typed-trees")]
-        let description =
-            describe(self.product_declarations(&inputs)?, &authors, query).map_err(refusal)?;
-        #[cfg(not(feature = "legacy-typed-trees"))]
         let description: BuildProductDescription = {
             let _ = (&inputs, &authors, query);
             return Err(refusal(
                 "legacy Product query description requires legacy-typed-trees".into(),
             ));
         };
+        #[allow(unreachable_code)]
         for (issuer, alias) in inputs.queried_file_aliases() {
             self.file_imports.use_queried_file(issuer, alias);
         }
         Ok((description, selections))
-    }
-
-    /// Queries selecting different source occurrences can admit the same
-    /// declarations. Keep their prepared applied types in that one frontier.
-    #[cfg(feature = "legacy-typed-trees")]
-    fn product_declarations(
-        &mut self,
-        inputs: &ProductQueryInputs,
-    ) -> Result<&mut ProductDeclarations, CompileFailure> {
-        if let Some((_, frontier)) = self
-            .query_inputs
-            .iter()
-            .find(|(previous, _)| previous == inputs)
-        {
-            return Ok(&mut self.query_frontiers[*frontier].declarations);
-        }
-        let assembled = self.deferred.assemble_query(
-            inputs,
-            &mut self.timings,
-            &mut *self.preparation.catalogue()?,
-        )?;
-        let base_inputs = inputs.without_declarations();
-        let frontier = assembled.frontier();
-        let index = if let Some(index) = self.query_frontiers.iter().position(|prepared| {
-            prepared.base_inputs == base_inputs && prepared.frontier == frontier
-        }) {
-            index
-        } else {
-            let declarations = assembled.prepare_with_timings(
-                &self.preparation,
-                self.profile.target_name(),
-                self.original.as_ref().map(|inputs| {
-                    Arc::new(inputs.declaration_scope(
-                        package_compilation::build_declarations::DependencyPurpose::Product,
-                    ))
-                }),
-                &mut self.timings,
-            )?;
-            self.query_frontiers
-                .push(super::PreparedProductDeclarations {
-                    base_inputs,
-                    frontier,
-                    declarations,
-                });
-            self.query_frontiers.len() - 1
-        };
-        self.query_inputs.push((inputs.clone(), index));
-        Ok(&mut self.query_frontiers[index].declarations)
-    }
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-fn describe(
-    source: &mut ProductDeclarations,
-    author: &SourceMap,
-    query: &BuildProductQuery,
-) -> Result<BuildProductDescription, String> {
-    let (occurrence, selecting) =
-        source.rejoin_product_query_origin(author, query.occurrence, query.selecting_machine)?;
-    let graph = query
-        .selection
-        .as_deref()
-        .and_then(|request| request.operands.first())
-        .and_then(|operand| operand.application.as_deref());
-    match query.operation {
-        TerminalBuildQueryOperation::Parameter => source
-            .describe_parameter(
-                occurrence,
-                selecting.ok_or("parameter query lost its author")?,
-                &query.path,
-            )
-            .map(BuildProductDescription::Parameter),
-        TerminalBuildQueryOperation::Field => source
-            .describe_field(
-                author,
-                graph,
-                query.static_environment.as_deref(),
-                occurrence,
-                selecting.ok_or("field query lost its author")?,
-                &query.path,
-            )
-            .map(BuildProductDescription::Field),
-        TerminalBuildQueryOperation::Case => source
-            .describe_case(
-                author,
-                graph,
-                query.static_environment.as_deref(),
-                occurrence,
-                selecting.ok_or("case query lost its author")?,
-                &query.path,
-            )
-            .map(BuildProductDescription::Case),
-        TerminalBuildQueryOperation::Schema => source
-            .describe_schema(occurrence, &query.path)
-            .map(BuildProductDescription::Schema),
-        TerminalBuildQueryOperation::Provider => source
-            .describe_provider(occurrence, &query.path)
-            .map(BuildProductDescription::Provider),
-        TerminalBuildQueryOperation::Entry => source
-            .describe_entry(
-                occurrence,
-                &query.path,
-                query
-                    .slot
-                    .as_deref()
-                    .ok_or("Product entry query has no slot")?,
-                &target::ProgramEntrySlots,
-            )
-            .map(BuildProductDescription::Entry),
-        TerminalBuildQueryOperation::SchemaPath | TerminalBuildQueryOperation::ProviderPath => {
-            Err("description inspection belongs to its issuing Build activation".into())
-        }
     }
 }

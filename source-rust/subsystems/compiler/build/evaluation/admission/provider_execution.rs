@@ -186,27 +186,6 @@ impl BuildProviderScope {
             .or_else(|| self.supplied_scope.clone())
     }
 
-    #[cfg(feature = "legacy-typed-trees")]
-    pub(crate) fn admit(
-        &self,
-        program: &source_compiler::publication::ProducedTerminalProgram,
-        prepared: &source_compiler::publication::AcceptedTerminalSource,
-        diagnostic_output_bytes: Option<u64>,
-        filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
-        network: &BuildNetworkInvocation,
-        root_path: &std::path::Path,
-    ) -> Result<BuildProviderInstallation, Vec<Diagnostic>> {
-        let unsafe_services = prepared.unsafe_services()?;
-        self.admit_with_unsafe_services(
-            program,
-            Some(&unsafe_services),
-            diagnostic_output_bytes,
-            filesystem_scope,
-            network,
-            root_path,
-        )
-    }
-
     pub(crate) fn admit_for_summary(
         &self,
         program: &source_compiler::publication::ProducedTerminalProgram,

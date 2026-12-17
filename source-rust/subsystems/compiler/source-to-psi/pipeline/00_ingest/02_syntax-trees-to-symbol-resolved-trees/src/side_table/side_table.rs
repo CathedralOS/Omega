@@ -12,7 +12,7 @@ mod bodies;
 mod declarations;
 mod symbols;
 
-use crate::resolver::ResolutionRequest;
+use crate::ResolutionRequest;
 use symbol_resolved_trees::side_table::{
     CallRoute, ResolvedSideTable, ResolvedSyntaxProgram, SymbolId,
 };
@@ -105,7 +105,6 @@ pub fn resolve_to_side_table(request: ResolutionRequest) -> ResolvedSyntaxProgra
         syntax,
         sources,
         top_level_bindings,
-        retained_base: _,
     } = request;
 
     let mut program = ResolvedSyntaxProgram::from_syntax_trees(syntax);
@@ -135,7 +134,7 @@ pub fn resolve_to_side_table(request: ResolutionRequest) -> ResolvedSyntaxProgra
 #[cfg(test)]
 mod tests {
     use super::resolve_to_side_table;
-    use crate::resolver::ResolutionRequest;
+    use crate::ResolutionRequest;
     use arena::HandleSpan;
     use source_text::{SourceId, SourceSpan, Span};
     use symbol_resolved_trees::side_table::ResolveRefusalKind;

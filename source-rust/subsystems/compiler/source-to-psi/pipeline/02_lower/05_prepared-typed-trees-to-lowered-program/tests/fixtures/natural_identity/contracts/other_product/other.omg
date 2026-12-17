@@ -1,9 +1,0 @@
-use {omega}/language/core/math/nat.omg;
-public machine mul(
-    left: |nat|::Nat,
-    factor: |nat|::Nat
-) -> |nat|::Nat {
-    transition {
-        _ -> (left)
-    }
-}

@@ -1,6 +1,4 @@
 //! The accepted program and the Build operations reported by Psi publication.
-#[cfg(feature = "legacy-typed-trees")]
-pub use checked_program_to_psi::AcceptedTerminalSource;
 pub use checked_program_to_psi::{
     AcceptedTerminalSummary, BuildBackingSummary, BuildCallSite, CheckedBuildReceiver,
     DeclaredBoundaryRequirement, ProducedBuildProvider, ProducedTerminalProgram,

@@ -1,8 +1,6 @@
 //! Bind the returned Build's selections to the dependency's own Product declarations.
-#[cfg(feature = "legacy-typed-trees")]
-use crate::compile_product::provider_declarations::capture_provider_selection;
 use crate::{StageSource, declaration_selection};
-use declaration_selection::{CapturedNativeIntent, NativeBindingFormation};
+use declaration_selection::CapturedNativeIntent;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use retained_product_selections::{CapturedNativeDeclaration, RetainedProviderSelection};
 use semantic_vocabulary::source_selections::ProductTarget;
@@ -116,109 +114,6 @@ impl InterpretedProviderSelections {
     pub fn is_empty(&self) -> bool {
         self.overrides.is_empty() && self.defaults.is_empty()
     }
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-impl crate::ProductDeclarations {
-    /// Resolve the predecessor's executed selections with its original authors
-    /// and the exact files and registered packages granted to its product.
-    pub fn interpreted_provider_selections(
-        &self,
-        policy: crate::compile_product::ProductPolicyInputs<'_>,
-        subject: Option<semantic_vocabulary::PackageKeyIdentity>,
-    ) -> Result<InterpretedProviderSelections, Vec<Diagnostic>> {
-        let applicable = |target: Option<ProductTarget>| {
-            target.is_none_or(|target| target == ProductTarget::Interpreter)
-        };
-        let selected = policy.executed.iter().any(|event| {
-            event.request.operation == declaration_selection::BuildOperation::ProviderSelection
-                && applicable(event.target)
-        });
-        if !selected {
-            return Ok(Default::default());
-        }
-        let mut typed = self.typed.as_ref().clone();
-        let (_, admitted) = policy.admit(&mut typed, subject, None)?;
-        Ok(InterpretedProviderSelections {
-            overrides: capture_providers(
-                &typed,
-                admitted
-                    .providers
-                    .iter()
-                    .filter(|choice| applicable(choice.target)),
-            )?,
-            defaults: Vec::new(),
-        })
-    }
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-fn capture_providers<'a>(
-    typed: &crate::source_state::TypedTrees,
-    selected: impl Iterator<Item = &'a crate::compile_product::provider_declarations::ProviderSelection>,
-) -> Result<Vec<RetainedProviderSelection>, Vec<Diagnostic>> {
-    selected
-        .map(|row| {
-            capture_provider_selection(typed, row).map_err(|reason| {
-                vec![
-                    Diagnostic::error(reason)
-                        .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid),
-                ]
-            })
-        })
-        .collect()
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-pub fn package_handoff_declarations_with_timings(
-    source: StageSource<'_>,
-    formations: &[NativeBindingFormation],
-    timings: &mut crate::CompileTimings,
-) -> Result<PackageHandoffDeclarations, Vec<Diagnostic>> {
-    let package = source.product.subject.ok_or_else(|| {
-        vec![
-            Diagnostic::error("a dependency Build handoff requires a named package")
-                .with_refusal_kind(DriverRefusalKind::MissingNamedPackage),
-        ]
-    })?;
-    if source.product.policy.declared.is_empty()
-        && source.product.policy.executed.is_empty()
-        && source.product.policy.native_bindings.is_empty()
-        && formations.is_empty()
-    {
-        return Ok(PackageHandoffDeclarations {
-            providers: Vec::new(),
-            native: Vec::new(),
-            intents: Vec::new(),
-            deferred_services: Vec::new(),
-        });
-    }
-    let (product, declarations) = source.resolve_declarations(timings)?;
-    // Dependency handoff uses only the package's typed declarations and Build requests.
-    timings.record_result(
-        artifacts::compile_timings::StageMeta::new(
-            "dependency handoff / capture declarations",
-            "TypedTrees",
-            "PackageHandoffDeclarations",
-        ),
-        || {
-            let mut typed = declarations.into_typed();
-            let (_, admitted) = product.policy.admit(&mut typed, Some(package), None)?;
-            let providers = capture_providers(&typed, admitted.providers.iter())?;
-            let (native, intents) = crate::compile_product::capture_package_native_bindings(
-                &mut typed,
-                package,
-                formations,
-                product.policy.native_bindings,
-            )?;
-            Ok(PackageHandoffDeclarations {
-                providers,
-                native,
-                intents,
-                deferred_services: admitted.declarations.deferred_services,
-            })
-        },
-    )
 }
 
 /// Zero-`TypedTrees` package export summary extracted directly from frozen

@@ -209,10 +209,7 @@ pub(super) enum Step {
 /// that case's edge before cleanup."
 #[derive(Debug, Clone)]
 pub(super) struct Chosen {
-    capture: Option<(
-        arena::Handle<crate::source_state::expression::CompletedValueCapture>,
-        Located,
-    )>,
+    capture: Option<(arena::Handle<crate::body::CompletedValueCapture>, Located)>,
     place: ExactPlaceId,
     case: Option<usize>,
     parameters: Vec<Option<ValueId>>,

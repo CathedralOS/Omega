@@ -301,43 +301,6 @@ pub(super) fn require_numeric_support(
     }
 }
 
-#[cfg(feature = "legacy-typed-trees")]
-impl super::TargetSupplySourceContext for crate::source_state::FrozenTypedTrees {
-    #[cfg(feature = "legacy-typed-trees")]
-    fn locate_checked_float_machine(
-        &self,
-        expected: language_core::float_operations::CheckedFloatMachine,
-    ) -> Result<symbols::SymbolHandle, &'static str> {
-        locate_checked_float_machine(self, expected)
-    }
-
-    fn native_requirement_identity(
-        &self,
-        selection: &provider_choice_inputs::NativeBindingSelection,
-        requirement: symbols::SymbolHandle,
-    ) -> Result<Option<String>, String> {
-        selection.requirement_identity_for(self, requirement)
-    }
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-impl super::TargetSupplySourceContext for crate::source_state::TypedTrees {
-    fn locate_checked_float_machine(
-        &self,
-        expected: language_core::float_operations::CheckedFloatMachine,
-    ) -> Result<symbols::SymbolHandle, &'static str> {
-        locate_checked_float_machine(self, expected)
-    }
-
-    fn native_requirement_identity(
-        &self,
-        selection: &provider_choice_inputs::NativeBindingSelection,
-        requirement: symbols::SymbolHandle,
-    ) -> Result<Option<String>, String> {
-        selection.requirement_identity_for(self, requirement)
-    }
-}
-
 /// Flat, AST-free provenance record for one machine declaration in
 /// [`SideTableTargetSupplyContext`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -395,41 +358,6 @@ impl super::TargetSupplySourceContext for SideTableTargetSupplyContext<'_> {
         requirement: symbols::SymbolHandle,
     ) -> Result<Option<String>, String> {
         selection.requirement_identity_for_with(self.native_requirement_lookup, requirement)
-    }
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-pub(super) fn locate_checked_float_machine(
-    source: &crate::source_state::TypedTrees,
-    expected: language_core::float_operations::CheckedFloatMachine,
-) -> Result<symbols::SymbolHandle, &'static str> {
-    let expected_digest = expected
-        .file
-        .core_revision_digest()
-        .ok_or("checked float machine file has no canonical core revision digest")?;
-    let mut matches = source.machines().iter().filter(|machine| {
-        if !machine.body_is_present {
-            return false;
-        }
-        let Some(span) = source.symbols.symbol_provenance_source_span(machine.symbol) else {
-            return false;
-        };
-        let Some(file) = source.symbols.source_file(span) else {
-            return false;
-        };
-        if !file.origin.is_toolchain()
-            || !source
-                .symbols
-                .toolchain_source_identity_digest(file.source_id)
-                .is_ok_and(|digest| digest == *expected_digest)
-        {
-            return false;
-        }
-        source.symbols.display_path(machine.symbol, "::") == expected.machine
-    });
-    match (matches.next(), matches.next()) {
-        (Some(machine), None) => Ok(machine.symbol),
-        _ => Err("checked float realization machine is missing or ambiguous in bundled core"),
     }
 }
 

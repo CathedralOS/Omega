@@ -286,7 +286,6 @@ pub fn stream_program_via_side_tables(
             syntax,
             sources: None,
             top_level_bindings: Vec::new(),
-            retained_base: None,
         };
         let resolved_program = resolve_to_side_table(resolution);
         if !resolved_program.is_ok() {

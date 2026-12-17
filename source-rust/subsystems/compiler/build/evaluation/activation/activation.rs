@@ -292,8 +292,6 @@ impl ReturnedBuild {
 
 #[derive(Clone)]
 pub(crate) enum AcceptedBuildOwner {
-    #[cfg(feature = "legacy-typed-trees")]
-    Legacy(Arc<source_compiler::publication::AcceptedTerminalSource>),
     Summary(Arc<source_compiler::publication::AcceptedTerminalSummary>),
 }
 
@@ -302,8 +300,6 @@ impl AcceptedBuildOwner {
         &self,
     ) -> Option<Arc<source_compiler::representations::source_inputs::SourceMap>> {
         match self {
-            #[cfg(feature = "legacy-typed-trees")]
-            Self::Legacy(accepted) => accepted.source().symbols.source_map(),
             Self::Summary(summary) => summary.source_map().cloned(),
         }
     }
@@ -314,8 +310,6 @@ impl AcceptedBuildOwner {
         site: terminal_psi::CallSite,
     ) -> Option<source_text::SourceSpan> {
         let sources = match self {
-            #[cfg(feature = "legacy-typed-trees")]
-            Self::Legacy(accepted) => accepted.closure().elaboration().sources.get(machine)?,
             Self::Summary(summary) => summary.closure().elaboration().sources.get(machine)?,
         };
         match site {
@@ -328,7 +322,6 @@ impl AcceptedBuildOwner {
 
 #[derive(Clone)]
 pub(crate) enum HostBuildMachine {
-    Legacy(Arc<package_compilation::build_execution::SelectedBuildMachine>),
     Summary {
         name: String,
         entry_span: Option<source_text::SourceSpan>,
@@ -339,14 +332,12 @@ pub(crate) enum HostBuildMachine {
 impl HostBuildMachine {
     pub(crate) fn name(&self) -> &str {
         match self {
-            Self::Legacy(selected) => &selected.name,
             Self::Summary { name, .. } => name,
         }
     }
 
     pub(crate) fn filesystem_reachable(&self) -> bool {
         match self {
-            Self::Legacy(selected) => selected.filesystem_reachable,
             Self::Summary {
                 filesystem_reachable,
                 ..
@@ -359,7 +350,6 @@ impl HostBuildMachine {
         module: &'module terminal_psi::TerminalModule,
     ) -> Result<&'module terminal_psi::StructuralParameterDeclaration, String> {
         match self {
-            Self::Legacy(selected) => selected.receiver_for(module),
             Self::Summary { .. } => summary_receiver_for(module),
         }
     }
@@ -376,7 +366,6 @@ impl HostBuildMachine {
     > {
         let parameter = self.receiver_for(instance.program().module())?;
         let initial = match self {
-            Self::Legacy(selected) => Some(&selected.initial_build),
             Self::Summary { .. } => None,
         };
         crate::build_settings::extract(instance, parameter, initial)
@@ -433,46 +422,6 @@ pub struct TerminalBuildHost {
 }
 
 impl TerminalBuildHost {
-    #[cfg(feature = "legacy-typed-trees")]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new(
-        execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
-        produced: Arc<ProducedTerminalProgram>,
-        accepted: Arc<source_compiler::publication::AcceptedTerminalSource>,
-        providers: Arc<
-            crate::build_execution::admission::provider_execution::BuildProviderInstallation,
-        >,
-        account: &EvaluationInvocationAccount,
-        machine: Arc<package_compilation::build_execution::SelectedBuildMachine>,
-        filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
-        programs: Arc<crate::build_execution::host::programs::ProgramInstallation>,
-        network: package_compilation::build_execution::BuildNetworkInvocation,
-        execution_profile: Option<target::TargetProfile>,
-        default_source: bool,
-        default_sources: Option<Arc<package_compilation::PackageCompilationSourceInputs>>,
-        original_sources: Option<Arc<OriginalBuildSources>>,
-        arguments: Arc<[String]>,
-    ) -> Result<Arc<Self>, String> {
-        let entry_source_span = accepted.source().symbols.symbol_source_span(machine.symbol);
-        Self::init_with_owner(
-            execution_purpose,
-            produced,
-            AcceptedBuildOwner::Legacy(accepted),
-            providers,
-            account,
-            HostBuildMachine::Legacy(machine),
-            entry_source_span,
-            filesystem_scope,
-            programs,
-            network,
-            execution_profile,
-            default_source,
-            default_sources,
-            original_sources,
-            arguments,
-        )
-    }
-
     /// Construct a Build execution host directly from a source-free
     /// [`source_compiler::publication::AcceptedTerminalSummary`] and its
     /// [`ProducedTerminalProgram`] without touching legacy `TypedTrees`.
@@ -709,10 +658,6 @@ impl TerminalBuildHost {
             return Err(refuse("Build host has already started its activation".into()).into());
         }
         let ready_providers = match &self.accepted {
-            #[cfg(feature = "legacy-typed-trees")]
-            AcceptedBuildOwner::Legacy(accepted) => {
-                provider_installation::check_backings(accepted, &self.produced, provide)?
-            }
             AcceptedBuildOwner::Summary(_) => {
                 provider_installation::check_backings_for_summary(&self.produced, &[], provide)?
             }

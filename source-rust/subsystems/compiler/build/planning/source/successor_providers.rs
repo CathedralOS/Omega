@@ -4,6 +4,7 @@ use crate::build_execution::{CompileFailure, EvaluatedBuild};
 use package_compilation::build_declarations::BuildEntryPath;
 use package_compilation::source_imports::{ProductQueryInputs, SuppliedBuildLibrary};
 use semantic_vocabulary::source_selections::ProductTarget;
+#[allow(unused_imports)]
 use source_compiler::{InterpretedProviderSelections, compile_product::ProductPolicyInputs};
 use std::sync::Arc;
 
@@ -118,31 +119,6 @@ impl PlanningSource {
                 }
             }
         }
-        #[cfg(feature = "legacy-typed-trees")]
-        {
-            let declarations = assembled.prepare_for_entry_files(
-                &self.preparation,
-                self.profile.target_name(),
-                scope,
-                entry_files,
-            )?;
-            let declared = events
-                .iter()
-                .map(|event| Arc::clone(&event.request))
-                .collect::<Vec<_>>();
-            let choices = declarations.interpreted_provider_selections(
-                ProductPolicyInputs {
-                    activation_owner,
-                    activation: build.selected_build_declaration(),
-                    declared: &declared,
-                    executed: &events,
-                    ..Default::default()
-                },
-                subject,
-            )?;
-            Ok((choices, completed))
-        }
-        #[cfg(not(feature = "legacy-typed-trees"))]
         {
             let _ = (
                 assembled,

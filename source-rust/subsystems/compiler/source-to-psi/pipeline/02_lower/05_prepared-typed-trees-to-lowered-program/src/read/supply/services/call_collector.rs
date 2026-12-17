@@ -4,7 +4,7 @@ use arena::IdTable;
 use semantic_vocabulary::{ContractId, MachineId, ServiceReachId};
 use terminal_check_tables::Checked;
 
-use super::policies::union_services;
+use super::union_services;
 use crate::publication::identity as foreign;
 
 use crate::body::{

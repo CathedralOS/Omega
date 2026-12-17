@@ -7,10 +7,6 @@ use review_evidence::record::{
     PackageReviewToolchainSourceIdentity,
 };
 use semantic_vocabulary::{TerminalAuthorityDisposition, provider_identity::ServiceSchemaDigest};
-#[cfg(feature = "legacy-typed-trees")]
-use source_compiler::representations::source_state::{
-    TypedTrees, trait_definition::TraitDefinition,
-};
 
 /// Source-free metadata describing one checked Product boundary service candidate
 /// so review and locked execution can match `AcceptedSemanticBinding` without `TypedTrees`.
@@ -69,74 +65,6 @@ pub fn reviewed_nominal_identity_from(
         ]);
     }
     Ok(PackageReviewNominalIdentity { owner, path })
-}
-
-/// Review and locked execution resolve the same Product declaration. Core declares
-/// ProcessExit even when a dependency supplies its selected implementation.
-#[cfg(feature = "legacy-typed-trees")]
-pub fn reviewed_service_declaration<'a>(
-    source: &'a TypedTrees,
-    binding: &AcceptedSemanticBinding,
-) -> Result<&'a TraitDefinition, Vec<Diagnostic>> {
-    reviewed_service_declaration_from(
-        source.traits().iter().map(|service| {
-            (
-                service,
-                ReviewedServiceCandidate {
-                    declaration_path: source.symbols.display_path(service.symbol, "::"),
-                    is_boundary: service.is_boundary,
-                    in_product_scope: source.symbols.symbol_is_in_dependency_scope(
-                        service.symbol,
-                        source_provenance::DependencyScope::Product,
-                    ),
-                    is_process_exit_service: source.core_vocabulary(service.symbol)
-                        == Some(language_core::core_vocabulary::CoreVocabulary::ProcessExitService),
-                    package: source.symbols.symbol_package_identity(service.symbol),
-                },
-            )
-        }),
-        binding,
-    )
-}
-
-/// The nominal coordinate recorded at review and re-derived from the locked
-/// program. Package review supplies its prepared, source-local digest roster.
-#[cfg(feature = "legacy-typed-trees")]
-pub fn reviewed_nominal_identity(
-    source: &TypedTrees,
-    symbol: symbols::SymbolHandle,
-    toolchain_digest: impl FnOnce(&source_admission::SourceFile) -> Result<[u8; 32], String>,
-) -> Result<PackageReviewNominalIdentity, Vec<Diagnostic>> {
-    let unavailable = |reason: &str| {
-        vec![
-            Diagnostic::error(format!(
-                "cannot identify the accepted declaration: {reason}"
-            ))
-            .with_refusal_kind(diagnostics::DriverRefusalKind::RuntimeConsentInvalid),
-        ]
-    };
-    let symbols = &source.symbols;
-    if !symbols.symbols().nodes().is_valid(symbol) {
-        return Err(unavailable(
-            "internal compiler error: stale named declaration",
-        ));
-    }
-    let owner = if let Some(package) = symbols.symbol_package_identity(symbol) {
-        PackageReviewNominalOwner::Package(package)
-    } else {
-        let file = symbols
-            .symbol_provenance_source_span(symbol)
-            .and_then(|span| symbols.source_file(span))
-            .filter(|file| file.origin.is_toolchain())
-            .ok_or_else(|| unavailable("declaration without package or toolchain custody"))?;
-        PackageReviewNominalOwner::ToolchainSource(PackageReviewToolchainSourceIdentity {
-            digest: toolchain_digest(file).map_err(|reason| unavailable(&reason))?,
-        })
-    };
-    let path = source
-        .authored_declaration_path(symbol)
-        .map_err(|reason| unavailable(&reason))?;
-    reviewed_nominal_identity_from(owner, path)
 }
 
 /// The receiving target checks both package-supplied permissions and the

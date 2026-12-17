@@ -4,13 +4,6 @@ use crate::compile_time_invocations::BuildTimeValue;
 
 pub(super) type Fields = [(String, BuildTimeValue)];
 
-pub(super) fn require_empty_roster(fields: &Fields) -> Result<(), String> {
-    if !fields.is_empty() {
-        return Err("access-plan record differs from its complete declared field roster".into());
-    }
-    Ok(())
-}
-
 pub(super) fn extract_fields<'v, const N: usize>(
     fields: &'v Fields,
     names: [&str; N],
@@ -57,20 +50,6 @@ pub(super) fn array(value: &BuildTimeValue) -> Result<&[BuildTimeValue], String>
     match value {
         BuildTimeValue::Array(values) => Ok(values),
         _ => Err("access-plan value lost its complete sequence".into()),
-    }
-}
-
-pub(super) fn bytes(value: &BuildTimeValue) -> Result<&[u8], String> {
-    match value {
-        BuildTimeValue::Text(value) => Ok(value),
-        _ => Err("declaration description lost its immutable byte contents".into()),
-    }
-}
-
-pub(super) fn word(value: &BuildTimeValue) -> Result<u64, String> {
-    match value {
-        BuildTimeValue::Int(value) => Ok(*value as u64),
-        _ => Err("access-plan value lost its unsigned scalar carrier".into()),
     }
 }
 

@@ -68,8 +68,6 @@ pub use runtime_consent::{
     RealizedServicePermissions, ReviewedServiceCandidate, reviewed_nominal_identity_from,
     reviewed_service_declaration_from,
 };
-#[cfg(feature = "legacy-typed-trees")]
-pub use runtime_consent::{reviewed_nominal_identity, reviewed_service_declaration};
 
 use diagnostics::Diagnostic;
 use psi_authorization::{

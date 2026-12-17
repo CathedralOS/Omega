@@ -40,12 +40,6 @@ calling a machine declared inside the theorem with the case's own payload,
 and that machine's body a list of calls of the theorem at a child.
 */
 
-mod declarations;
-mod evidence_body;
-mod evidence_fields;
-mod evidence_uses;
-mod theorems;
-
 use semantic_vocabulary::{
     IntegerType, Proposition, ScalarTerm, ScalarType, StructuralCaseId, StructuralCaseSubject,
     StructuralFieldId, StructuralTypeId,
@@ -53,7 +47,52 @@ use semantic_vocabulary::{
 use source_text::SourceSpan;
 use symbols::SymbolHandle;
 
-pub(crate) use evidence_uses::{Construction, EvidenceTerm, EvidenceUse};
+/// What a machine that runs does with evidence of indexed data: each value
+/// it builds, checked to be passed and held only at the index it has.
+#[derive(Debug, Clone)]
+pub(crate) struct EvidenceUse {
+    pub(crate) machine: SymbolHandle,
+    pub(crate) name: String,
+    /// The machine's value parameters, in declared order.
+    pub(crate) parameters: Vec<FamilyValue>,
+    /// What the machine requires of its value parameters: parameter `i` is
+    /// the scalar value numbered `i + 1`. A requirement about anything else
+    /// is left out; it is no hypothesis here.
+    pub(crate) requires: Vec<Proposition>,
+    pub(crate) constructions: Vec<Construction>,
+    pub(crate) index_equalities: Vec<IndexEquality>,
+}
+
+/// One index equality obligation between two computed indices of the same
+/// indexed family, proved via `LawProof::Integers`.
+#[derive(Debug, Clone)]
+pub(crate) struct IndexEquality {
+    pub(crate) left: EvidenceTerm,
+    pub(crate) right: EvidenceTerm,
+    pub(crate) source: Option<SourceSpan>,
+}
+
+/// One value of indexed data a machine builds with a case literal.
+#[derive(Debug, Clone)]
+pub(crate) struct Construction {
+    pub(crate) record: StructuralTypeId,
+    /// The case's position in the family.
+    pub(crate) case: usize,
+    /// The index the value is declared at.
+    pub(crate) at: Vec<EvidenceTerm>,
+    /// The payload values, in declared order.
+    pub(crate) payload: Vec<EvidenceTerm>,
+    pub(crate) source: Option<SourceSpan>,
+}
+
+/// An index or payload value where a running machine names evidence: one
+/// of the machine's own value parameters, a number, or integer arithmetic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum EvidenceTerm {
+    Parameter(u32),
+    Literal(i128),
+    Binary(IndexOp, Box<EvidenceTerm>, Box<EvidenceTerm>),
+}
 
 use crate::body::ValueType;
 

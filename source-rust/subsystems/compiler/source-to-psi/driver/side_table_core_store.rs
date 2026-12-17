@@ -185,7 +185,6 @@ pub fn build_bundled_core_snapshot(
         syntax,
         sources: Some(Arc::clone(&sources)),
         top_level_bindings: Vec::new(),
-        retained_base: None,
     });
     let typed_program =
         symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved_program);

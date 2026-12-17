@@ -1,6 +1,5 @@
 //! The parser output, capture and import bindings supplied to one Build or Product.
 
-use crate::driver::resolve_and_type::ResolveAndTypeRequest;
 use crate::source_inputs::SourceMap;
 use crate::source_symbols::SourceScopedTopLevelBinding;
 use crate::{CompilationSources, CompileTimings, SourceInput, SourceSyntax};
@@ -83,40 +82,6 @@ impl ParsedStageSources {
         })
     }
 
-    pub(crate) fn into_request(
-        mut self,
-        host: &'static str,
-        purpose: source_provenance::DependencyScope,
-        primary: SourceId,
-    ) -> Result<ResolveAndTypeRequest, Vec<Diagnostic>> {
-        if !self.files.source_is_selected(primary)
-            || self
-                .roots
-                .iter()
-                .any(|id| !self.files.source_is_selected(*id))
-        {
-            return Err(vec![
-                Diagnostic::error("stage root is outside its selected sources")
-                    .with_refusal_kind(DriverRefusalKind::UnselectedStageRoot),
-            ]);
-        }
-        self.syntax.set_primary_source(primary);
-        let source_items = self.syntax.take_selected_items(&self.files)?;
-        Ok(ResolveAndTypeRequest {
-            syntax: self.syntax,
-            source_items,
-            root_sources: self.roots,
-            sources: self.files,
-            top_level_bindings: self.imports,
-            build_helper_identity: host,
-            purpose,
-            selection_authority: None,
-            frontends: Default::default(),
-            core_scope: Default::default(),
-            body_demand: Default::default(),
-        })
-    }
-
     /// Convert parsed stage sources directly into an additive side-table pipeline
     /// request over frozen `SyntaxTrees`, bypassing `SymbolResolvedTrees` and `TypedTrees`.
     pub fn into_side_table_request(
@@ -146,7 +111,6 @@ impl ParsedStageSources {
                     syntax,
                     sources: Some(self.files),
                     top_level_bindings: self.imports,
-                    retained_base: None,
                 },
                 specialization_requests: Vec::new(),
                 compile_time_requests: Vec::new(),
@@ -199,5 +163,57 @@ mod tests {
         let checked = crate::driver::side_table_pipeline::check_syntax_via_side_tables(request)
             .expect("side-table request checks cleanly without TypedTrees");
         assert!(checked.checked.checked_instruction_count() > 0);
+    }
+}
+
+/// The admitted files and reusable frontend state for one invocation.
+#[derive(Clone, Default)]
+pub struct SourcePreparation {
+    catalogue: std::sync::Arc<std::sync::Mutex<crate::CompilationSources>>,
+    pub frontends: SourceFrontends,
+}
+
+impl SourcePreparation {
+    pub fn release_catalogue(&self) {
+        if let Ok(mut catalogue) = self.catalogue.lock() {
+            catalogue.clear();
+        }
+    }
+
+    pub fn release_retained_frontends(&self) {
+        self.frontends.clear();
+    }
+
+    pub fn catalogue(
+        &self,
+    ) -> Result<std::sync::MutexGuard<'_, crate::CompilationSources>, Vec<diagnostics::Diagnostic>>
+    {
+        self.catalogue.lock().map_err(|_| {
+            vec![
+                diagnostics::Diagnostic::error("source catalogue owner is poisoned")
+                    .with_refusal_kind(diagnostics::DriverRefusalKind::RetainedSourceStateInvalid),
+            ]
+        })
+    }
+
+    pub fn fork_catalogue(&self) -> Result<Self, Vec<diagnostics::Diagnostic>> {
+        let forked = self.catalogue()?.fork();
+        Ok(Self {
+            catalogue: std::sync::Arc::new(std::sync::Mutex::new(forked)),
+            frontends: self.frontends.clone(),
+        })
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct SourceFrontends;
+
+impl SourceFrontends {
+    pub fn clear(&self) {}
+}
+
+impl crate::StageSource<'_> {
+    pub fn declaration_source_key(self) -> Option<[u8; 32]> {
+        None
     }
 }

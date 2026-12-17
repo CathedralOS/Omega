@@ -198,14 +198,6 @@ impl SourceSyntax {
         summary
     }
 
-    pub(crate) fn deferred_unit(&self, source_id: SourceId) -> Option<&DeferredParsedUnit> {
-        self.deferred.iter().find(|unit| unit.id == source_id)
-    }
-
-    pub(crate) fn drop_deferred_matching(&mut self, predicate: impl Fn(SourceId) -> bool) {
-        self.deferred.retain(|unit| !predicate(unit.id));
-    }
-
     pub(crate) fn materialize_all_deferred(
         &mut self,
         timings: &mut artifacts::compile_timings::CompileTimings,

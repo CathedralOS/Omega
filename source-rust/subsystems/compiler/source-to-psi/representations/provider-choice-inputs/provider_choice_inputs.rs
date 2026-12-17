@@ -7,8 +7,6 @@ use semantic_vocabulary::source_selections::{
     CompositionMode, NativeBindingProducer, ProductTarget,
 };
 use symbols::SymbolHandle;
-#[cfg(feature = "legacy-typed-trees")]
-use typed_trees::source_state;
 
 /// Exact prepared application coordinate. Only the source owner can join it
 /// to its private arena; native consumers use the full canonical identity.
@@ -104,73 +102,6 @@ pub trait NativeBindingRequirementLookup {
     ) -> bool;
 }
 
-#[cfg(feature = "legacy-typed-trees")]
-impl NativeBindingRequirementLookup for source_state::TypedTrees {
-    fn requirement_summary(&self, symbol: SymbolHandle) -> Option<BoundaryRequirementSummary> {
-        let (owner, requirement) = self.trait_machine_signature(symbol)?;
-        let declaration = self
-            .closed_requirement_application(symbol)
-            .map_or(symbol, |closed| closed.template);
-        let declared_in_owner = self
-            .trait_machine_signatures(owner)
-            .iter()
-            .any(|signature| signature.symbol == declaration);
-        let owner_has_static_parameters =
-            !self.trait_type_parameters(owner).is_empty() || !owner.lifetime_parameters.is_empty();
-        Some(BoundaryRequirementSummary {
-            owner_symbol: owner.symbol,
-            owner_is_boundary: owner.is_boundary,
-            owner_has_static_parameters,
-            requirement_symbol: requirement.symbol,
-            declared_in_owner,
-            callable_identity: self.trait_requirement_callable_identity_text(owner, requirement),
-        })
-    }
-
-    fn closed_requirement_application(
-        &self,
-        symbol: SymbolHandle,
-    ) -> Option<ClosedRequirementApplicationSummary> {
-        let closed = source_state::TypedTrees::closed_requirement_application(self, symbol)?;
-        Some(ClosedRequirementApplicationSummary {
-            template: closed.template,
-            declaring_trait: closed.declaring_trait,
-            signature_symbol: symbol,
-        })
-    }
-
-    fn product_requirement_application(
-        &self,
-        application: ProviderApplicationId,
-    ) -> Result<ClosedRequirementApplicationSummary, String> {
-        let closed = source_state::TypedTrees::product_requirement_application(
-            self,
-            source_application(application),
-        )?;
-        Ok(ClosedRequirementApplicationSummary {
-            template: closed.template,
-            declaring_trait: closed.declaring_trait,
-            signature_symbol: closed.signature.symbol,
-        })
-    }
-
-    fn requirement_application_matches_owner_scope(
-        &self,
-        requirement: SymbolHandle,
-        owner: SymbolHandle,
-    ) -> bool {
-        let Some((trait_definition, _)) = self.trait_machine_signature(requirement) else {
-            return false;
-        };
-        if trait_definition.symbol != owner {
-            return false;
-        }
-        let scope =
-            source_state::trait_definition::AppliedTraitScope::abstract_scope(trait_definition);
-        self.requirement_application_matches_contract_scope(requirement, &scope)
-    }
-}
-
 impl NativeBuildSupply {
     fn materialization_with_identity(
         &self,
@@ -192,15 +123,6 @@ impl NativeBuildSupply {
         self.materialization_with_identity(self.selection.requirement_identity.clone())
     }
 
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn materialization_for(
-        &self,
-        typed: &source_state::TypedTrees,
-        requirement: SymbolHandle,
-    ) -> Result<Option<build_model::receipts::NativeBindingMaterialization>, String> {
-        self.materialization_for_with(typed, requirement)
-    }
-
     /// Source-free materialization lookup backed by [`NativeBindingRequirementLookup`].
     pub fn materialization_for_with(
         &self,
@@ -218,18 +140,6 @@ impl NativeBuildSupply {
 }
 
 impl NativeBindingSelection {
-    /// A binding of a generic method supplies its checked applications. An
-    /// explicitly applied binding still supplies only that exact application.
-    /// The original Build occurrence and evaluation remain the binding's origin.
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn requirement_identity_for(
-        &self,
-        typed: &source_state::TypedTrees,
-        requirement: SymbolHandle,
-    ) -> Result<Option<String>, String> {
-        self.requirement_identity_for_with(typed, requirement)
-    }
-
     /// Source-free requirement identity resolution backed by
     /// [`NativeBindingRequirementLookup`].
     pub fn requirement_identity_for_with(
@@ -392,30 +302,6 @@ impl ProviderSelectionSubject {
     }
 }
 
-#[cfg(feature = "legacy-typed-trees")]
-pub fn application_id(
-    handle: arena::Handle<source_state::product_operand::ProductOperandApplication>,
-) -> ProviderApplicationId {
-    ProviderApplicationId::from_parts(handle.arena_index(), handle.generation())
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-pub fn source_application(
-    id: ProviderApplicationId,
-) -> arena::Handle<source_state::product_operand::ProductOperandApplication> {
-    arena::Handle::from_parts(id.arena_index(), id.generation())
-}
-
-/// Publication needs the same boundary and closed arguments that Build
-/// selected. The evaluation receipt separately authenticates the locator.
-#[cfg(feature = "legacy-typed-trees")]
-pub fn require_canonical_requirement(
-    selection: &NativeBindingSelection,
-    typed: &source_state::TypedTrees,
-) -> Result<(), String> {
-    require_canonical_requirement_with(selection, typed)
-}
-
 /// Source-free canonical requirement validation backed by
 /// [`NativeBindingRequirementLookup`].
 pub fn require_canonical_requirement_with(
@@ -435,16 +321,6 @@ pub fn require_canonical_requirement_with(
         return Err("native binding lost its complete requirement application".into());
     }
     Ok(())
-}
-
-/// The boundary trait that declares `symbol` as one of its requirements. A
-/// boundary with static parameters is bound only as a complete application.
-#[cfg(feature = "legacy-typed-trees")]
-pub fn requirement_owner(
-    typed: &source_state::TypedTrees,
-    symbol: SymbolHandle,
-) -> Result<(SymbolHandle, SymbolHandle), String> {
-    requirement_owner_with(typed, symbol)
 }
 
 /// Source-free boundary requirement owner lookup backed by

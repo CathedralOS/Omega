@@ -7,15 +7,6 @@ version.workspace = true
 [lib]
 path = "project_build.rs"
 
-[features]
-default = ["legacy-typed-trees"]
-legacy-typed-trees = [
-    "compiler/legacy-typed-trees",
-    "package-compilation/legacy-typed-trees",
-    "provider-choice-inputs/legacy-typed-trees",
-    "source-compiler/legacy-typed-trees",
-    "source-completion-accounting/legacy-typed-trees",
-]
 
 [dependencies]
 access-vocabulary = { path = "../psi/access/policies" }

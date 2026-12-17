@@ -179,87 +179,6 @@ impl TerminalBuildBindings {
     }
 }
 
-#[cfg(feature = "legacy-typed-trees")]
-fn validate_companion_sites(
-    emitted: &mut [(
-        semantic_vocabulary::MachineId,
-        semantic_vocabulary::OperationId,
-        BoundaryMachineId,
-    )],
-    sites: &mut [(
-        semantic_vocabulary::MachineId,
-        semantic_vocabulary::OperationId,
-        BoundaryMachineId,
-    )],
-) -> Result<(), &'static str> {
-    if sites.is_empty() {
-        return Ok(());
-    }
-    if emitted.len() > 1 && !emitted.is_sorted() {
-        emitted.sort_unstable();
-    }
-    if sites.len() > 1 {
-        if !sites.is_sorted() {
-            sites.sort_unstable();
-        }
-        if sites
-            .windows(2)
-            .any(|pair| (pair[0].0, pair[0].1) == (pair[1].0, pair[1].1))
-        {
-            return Err("Build boundary call has duplicate source companions");
-        }
-    }
-    let mut emitted_index = 0usize;
-    for site in sites.iter() {
-        while emitted_index < emitted.len() && emitted[emitted_index] < *site {
-            emitted_index += 1;
-        }
-        if emitted.get(emitted_index) != Some(site) {
-            return Err("Build companion has no exact emitted boundary call");
-        }
-    }
-    Ok(())
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-pub(crate) fn validate_companions(
-    artifact: TerminalExecutionView<'_>,
-    companions: &super::companions::BuildCompanions,
-) -> Result<(), &'static str> {
-    let companion_count = companions.bindings.len()
-        + companions.queries.len()
-        + companions.requests.len()
-        + companions.filesystem.len();
-    let mut emitted = Vec::new();
-    for machine in &artifact.module().machines {
-        for operation in machine.operations() {
-            if let terminal_psi::OperationKind::BoundaryCall { boundary, .. } = operation.kind {
-                if artifact.module().boundary_machine(boundary).is_none() {
-                    return Err("Build boundary call has no emitted declaration");
-                }
-                if companion_count > 0 {
-                    emitted.push((machine.id, operation.id, boundary));
-                }
-            }
-        }
-    }
-    if companion_count == 0 {
-        return Ok(());
-    }
-    let mut sites = Vec::with_capacity(companion_count);
-    sites.extend(
-        companions
-            .bindings
-            .iter()
-            .map(|call| call.site)
-            .chain(companions.queries.iter().map(|call| call.site))
-            .chain(companions.requests.iter().map(|call| call.site))
-            .chain(companions.filesystem.iter().map(|call| call.site))
-            .map(|site| (site.machine, site.operation, site.boundary)),
-    );
-    validate_companion_sites(&mut emitted, &mut sites)
-}
-
 /// Build hosts can read protocol calls only for the program that emitted them.
 #[derive(Debug, PartialEq, Eq)]
 pub struct BuildProtocolCalls<Call> {
@@ -343,25 +262,6 @@ pub(crate) mod build_provider {
     }
 
     impl ProducedBuildProvider {
-        #[cfg(feature = "legacy-typed-trees")]
-        pub(crate) fn new(
-            code: Option<std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>>,
-            path: String,
-            package: semantic_vocabulary::PackageKeyIdentity,
-            declaration: String,
-            requirement: String,
-            application: String,
-        ) -> Self {
-            Self {
-                code,
-                path,
-                package,
-                declaration,
-                requirement,
-                application,
-            }
-        }
-
         pub fn artifact(
             &self,
         ) -> Option<&std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>> {
@@ -482,63 +382,4 @@ pub(crate) mod build_requests {
     }
 
     pub type TerminalBuildRequests = super::BuildProtocolCalls<TerminalBuildRequestCall>;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::build_queries::TerminalBuildQueryOperation;
-    use super::build_requests::TerminalBuildRequestOperation;
-    use super::validate_companion_sites;
-    use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId};
-
-    fn site(
-        machine: u64,
-        operation: u64,
-        boundary: u64,
-    ) -> (MachineId, OperationId, BoundaryMachineId) {
-        (
-            MachineId::new(machine).expect("machine id"),
-            OperationId::new(operation).expect("operation id"),
-            BoundaryMachineId::new(boundary).expect("boundary id"),
-        )
-    }
-
-    #[test]
-    fn validate_companion_sites_accepts_sorted_and_unsorted_subsets() {
-        let mut emitted = [site(2, 5, 10), site(1, 2, 8), site(2, 1, 9)];
-        let mut sites = [site(2, 5, 10), site(1, 2, 8)];
-        assert_eq!(validate_companion_sites(&mut emitted, &mut sites), Ok(()));
-        assert_eq!(validate_companion_sites(&mut emitted, &mut []), Ok(()));
-    }
-
-    #[test]
-    fn validate_companion_sites_rejects_duplicate_machine_op_and_missing_emitted() {
-        let mut emitted = [site(1, 2, 8), site(1, 3, 9)];
-        let mut duplicate = [site(1, 2, 8), site(1, 2, 9)];
-        assert_eq!(
-            validate_companion_sites(&mut emitted, &mut duplicate),
-            Err("Build boundary call has duplicate source companions")
-        );
-
-        let mut missing = [site(1, 2, 8), site(1, 3, 99)];
-        assert_eq!(
-            validate_companion_sites(&mut emitted, &mut missing),
-            Err("Build companion has no exact emitted boundary call")
-        );
-    }
-
-    #[test]
-    fn query_and_request_operation_classifiers_match_declared_roles() {
-        assert!(TerminalBuildQueryOperation::Parameter.requires_named_source());
-        assert!(TerminalBuildQueryOperation::Field.requires_named_source());
-        assert!(TerminalBuildQueryOperation::Case.requires_named_source());
-        assert!(!TerminalBuildQueryOperation::Entry.requires_named_source());
-        assert!(!TerminalBuildQueryOperation::Provider.requires_named_source());
-
-        assert!(TerminalBuildRequestOperation::ConfigureTestFixture.configures_test_group());
-        assert!(TerminalBuildRequestOperation::ConfigureTestEngine.configures_test_group());
-        assert!(TerminalBuildRequestOperation::ConfigureTestTag.configures_test_group());
-        assert!(!TerminalBuildRequestOperation::LaunchProgram.configures_test_group());
-        assert!(!TerminalBuildRequestOperation::SandboxWrite.configures_test_group());
-    }
 }

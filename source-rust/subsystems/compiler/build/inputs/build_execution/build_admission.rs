@@ -3,11 +3,7 @@
 // by structurally emitted compiler-owned Build protocol companions.
 
 use super::BuildMachineExecutionMode;
-#[cfg(feature = "legacy-typed-trees")]
-use super::BuildMachineFilesystemScope;
 use super::build_value::BuildValueAdmission;
-#[cfg(feature = "legacy-typed-trees")]
-use build_consent::filesystem_authority::FilesystemMetadataLayout;
 use build_model::values::BuildTimeValue;
 use diagnostics::Diagnostic;
 use symbols::SymbolHandle;
@@ -52,16 +48,6 @@ pub fn select_build_machine_from_entries<Id: Copy>(
     }
 }
 
-/// Select the unique admitted Build entry machine from a [`TypedBuildInterval`]
-/// without requiring callers to inspect `TypedTrees`.
-#[cfg(feature = "legacy-typed-trees")]
-pub fn select_build_machine_from_interval(
-    interval: &source_compiler::TypedBuildInterval,
-    entry: crate::source_assembly::BuildSourceSelection,
-) -> Result<SymbolHandle, Vec<Diagnostic>> {
-    select_build_machine_from_entries(interval.machine_selection_entries(), entry)
-}
-
 /// Select the unique admitted Build entry machine from a zero-`TypedTrees`
 /// [`source_compiler::SideTableBuildInterval`].
 pub fn select_build_machine_from_side_table_interval(
@@ -69,92 +55,6 @@ pub fn select_build_machine_from_side_table_interval(
     entry: crate::source_assembly::BuildSourceSelection,
 ) -> Result<syntax_trees::declarations::ItemHandle, Vec<Diagnostic>> {
     select_build_machine_from_entries(interval.machine_selection_entries(), entry)
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-pub fn select_build_machine(
-    typed: &source_compiler::representations::source_state::TypedTrees,
-    entry: crate::source_assembly::BuildSourceSelection,
-) -> Result<&source_compiler::representations::source_state::machine::Machine, Vec<Diagnostic>> {
-    let mut machines = typed.machines().iter().filter(|machine| {
-        typed.symbols.symbol_source_is_selected(machine.symbol)
-            && typed.symbols.symbol_source_span(machine.symbol) == Some(entry.entry())
-    });
-    match (machines.next(), machines.next()) {
-        (Some(machine), None) => Ok(machine),
-        _ => Err(vec![
-            Diagnostic::error("the selected Build declaration has no unique typed machine")
-                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)
-                .with_source_span(entry.entry()),
-        ]),
-    }
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-pub fn admit_build_machine_with_timings(
-    invocation: source_compiler::CheckedBuildInvocation,
-    machine_symbol: SymbolHandle,
-    filesystem_scope: &mut BuildMachineFilesystemScope,
-    timings: &mut artifacts::compile_timings::CompileTimings,
-) -> Result<
-    (
-        SelectedBuildMachine,
-        source_compiler::PreparedBuildInvocation,
-    ),
-    Vec<Diagnostic>,
-> {
-    let prepared = invocation.accepted();
-    let typed = prepared.source();
-    let receiver = prepared.build_receiver(machine_symbol).map_err(|reason| {
-        vec![
-            Diagnostic::error(reason)
-                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
-        ]
-    })?;
-    let machine = typed.machine(machine_symbol).ok_or_else(|| {
-        vec![
-            Diagnostic::error("prepared Build program lost its selected entry")
-                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
-        ]
-    })?;
-    let machine_name = machine.name.as_str().to_owned();
-    let normalized_callable_identity =
-        typed
-            .machine_callable_identity_text(machine)
-            .ok_or_else(|| {
-                vec![
-                Diagnostic::error(
-                    "internal compiler error: selected build machine has no resolved callable ID",
-                )
-                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
-            ]
-            })?;
-    let value_admission = BuildValueAdmission::admit(typed)?;
-
-    let publication = invocation.prepare_publication_with_timings(timings)?;
-    let filesystem_reachable = publication.uses_build_filesystem();
-
-    let initial_build = value_admission.initial_value();
-    let execution_mode = if !filesystem_reachable {
-        BuildMachineExecutionMode::Pure
-    } else {
-        let filesystem = filesystem_scope.establish_filesystem_access()?;
-        BuildMachineExecutionMode::Granted {
-            filesystem,
-            filesystem_metadata_layout: FilesystemMetadataLayout::default(),
-        }
-    };
-    let machine = SelectedBuildMachine {
-        receiver,
-        symbol: machine_symbol,
-        name: machine_name,
-        normalized_callable_identity,
-        value_admission,
-        filesystem_reachable,
-        execution_mode,
-        initial_build,
-    };
-    Ok((machine, publication))
 }
 
 #[cfg(test)]

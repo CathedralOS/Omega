@@ -23,14 +23,10 @@ mod output_custody;
 mod restricted_requests;
 mod snapshot_request;
 
-#[cfg(feature = "legacy-typed-trees")]
-pub use build_admission::select_build_machine_from_interval;
 pub use build_admission::{
     SelectedBuildMachine, select_build_machine_from_entries,
     select_build_machine_from_side_table_interval,
 };
-#[cfg(feature = "legacy-typed-trees")]
-pub use build_admission::{admit_build_machine_with_timings, select_build_machine};
 pub use completed_outputs::RetainedBuildOutputs;
 pub use execution_inputs::{BuildExecutionContract, BuildExecutionInputs, BuildNetworkInvocation};
 pub use filesystem_scope::delegated::{DelegatedFilesystem, MemoryFilesystemTree};

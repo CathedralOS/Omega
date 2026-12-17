@@ -7,14 +7,6 @@
 mod driver;
 mod inspection;
 
-#[cfg(feature = "legacy-typed-trees")]
-pub use compile_product::ProductDeclarations;
-#[cfg(feature = "legacy-typed-trees")]
-pub use driver::compile_build::TypedBuildInterval;
-#[cfg(feature = "legacy-typed-trees")]
-pub use driver::compile_build::{
-    BuildInvocationJudgment, CheckedBuildInvocation, PreparedBuildInvocation,
-};
 pub use driver::compile_build::{
     BuildSourceCheck, BuildStageSource, PendingBuildImport, ProductDeclarationFrontier,
     ProductDeclarationSource, SideTableBuildInterval, SideTableBuildInvocation,
@@ -28,8 +20,6 @@ pub use driver::frontend_stats::{
     FrontendStageStats, LoweredPsiStageCounts, PreparedStageCounts, ResolvedStageCounts,
     StageBaselineSnapshot, SyntaxStageCounts, TypedStageCounts,
 };
-#[cfg(feature = "legacy-typed-trees")]
-pub use driver::package_handoff::package_handoff_declarations_with_timings;
 pub use driver::package_handoff::{InterpretedProviderSelections, PackageHandoffDeclarations};
 pub use driver::parse_source_batch::{
     CompilationSources, FileImportAdvisories, ParsedSourceBatch, ParsedSourceSummary,
@@ -64,9 +54,6 @@ pub mod test_support;
 
 pub use artifacts::compile_timings::CompileTimings;
 pub use driver::prepare_typed_source::SourcePreparationFailure;
-pub use driver::resolve_and_type::{
-    SourceFrontends, SourcePreparation, flush_pending_core_store_writes,
-};
 pub use driver::rewrite_analysis::{
     RewriteSourceId, RewriteSpan, SourceRewriteAnalysis, SourceRewriteFinding,
     SourceRewriteFindingKind, SourceRewriteQuery, SourceRewriteSnapshot, StagedSourceOverride,
@@ -80,7 +67,8 @@ use representations::{declaration_selection, source_inputs, source_state, source
 
 use compile_product::{ProductEntry, ProductSourceInputs};
 use diagnostics::{Diagnostic, DriverRefusalKind};
-use driver::resolve_and_type::SourceTypingCheckpoint;
+#[derive(Clone, Default)]
+pub(crate) struct SourceTypingCheckpoint;
 use std::sync::Arc;
 
 pub type PublishedPsi = Arc<terminal_codec::CanonicalTerminalArtifact>;
@@ -102,7 +90,6 @@ pub struct StageSource<'a> {
 /// resolution has completed and Stage 06 checking is about to run.
 pub fn release_in_process_frontend_caches() {
     driver::parse_source_batch::clear_in_process_parses();
-    driver::resolve_and_type::clear_in_process_cores();
 }
 
 /// Share the portable route between direct source requests and the compiler facade.
@@ -169,40 +156,6 @@ pub fn check_with_retained_typing_and_declaration_usage(
     {
         return Ok(compiled.advisories);
     }
-    #[cfg(feature = "legacy-typed-trees")]
-    {
-        let (product, resolved) = match retained {
-            Some(RetainedProductTyping(checkpoint)) => (source.product, checkpoint),
-            None => source.resolve(timings)?,
-        };
-        match compile_product::check_product_source(
-            resolved,
-            product.clone(),
-            &mut Default::default(),
-            timings,
-        )? {
-            compile_product::CheckProductOutcome::Checked {
-                advisories,
-                declaration_usage: observed,
-            } => {
-                if let Some(declaration_usage) = declaration_usage {
-                    declaration_usage.extend(&observed);
-                }
-                Ok(advisories)
-            }
-            compile_product::CheckProductOutcome::Full(checked) => {
-                checked.admit_dependency_uses()?;
-                if let Some(declaration_usage) = declaration_usage {
-                    declaration_usage.extend(&checked.declaration_usage);
-                }
-                checked.terminal_publication.check(
-                    product.declaration_scope.as_deref().map(|scope| scope as _),
-                    timings,
-                )
-            }
-        }
-    }
-    #[cfg(not(feature = "legacy-typed-trees"))]
     {
         let _ = retained;
         let compiled = SideTablePipelineRequest::compile_stage_product(
@@ -406,7 +359,6 @@ pub fn review_package(
     checked.retain_package_review_bindings(package, target)?;
     let declarations = CheckedPackageDeclarations {
         published_program: artifact.view().identity(),
-        publication: Arc::clone(checked.terminal_publication()),
         explicit_providers: checked.explicit_providers.clone(),
         native_supplies: checked.native_supplies.clone(),
         service_audits: std::mem::take(&mut checked.declarations.service_audits),
@@ -482,7 +434,6 @@ pub struct CheckedPackageDeclarations {
     native_supplies: Vec<provider_choice_inputs::NativeBuildSupply>,
     service_audits: Vec<symbols::SymbolHandle>,
     root_grants: Vec<symbols::root_grants::AuthoredRootGrant>,
-    publication: Arc<driver::judge_lowered_source::SourcePublication>,
 }
 
 impl CheckedPackageDeclarations {
@@ -503,10 +454,6 @@ impl CheckedPackageDeclarations {
     pub fn root_grants(&self) -> &[symbols::root_grants::AuthoredRootGrant] {
         &self.root_grants
     }
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn accepted(&self) -> Result<&publication::AcceptedTerminalSource, Vec<Diagnostic>> {
-        self.publication.accepted()
-    }
 }
 
 /// A checked provider supply from the accepted roster, preserving exact static
@@ -517,12 +464,9 @@ pub struct SuppliedProviderDeclaration {
     pub slot_application: Option<String>,
     pub provider: symbols::SymbolHandle,
     pub provider_application: Option<String>,
-    pub provider_application_handle:
-        Option<arena::Handle<source_state::product_operand::ProductOperandApplication>>,
 }
 
 impl CheckedPackageDeclarations {
-    #[cfg(not(feature = "legacy-typed-trees"))]
     pub fn supplied_declarations(
         &self,
         _target: &str,
@@ -530,103 +474,6 @@ impl CheckedPackageDeclarations {
         Err(vec![Diagnostic::error(
             "source-free side-table publication does not retain legacy TypedTrees publication state",
         )])
-    }
-
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn supplied_declarations(
-        &self,
-        target: &str,
-    ) -> Result<Vec<SuppliedProviderDeclaration>, Vec<Diagnostic>> {
-        let roster = self.publication.roster()?;
-        let source = self.accepted()?.source();
-        let mut declarations = Vec::new();
-        for supply in &roster.supplies {
-            let slot_parameterized =
-                source
-                    .trait_definition_by_symbol(supply.slot)
-                    .is_some_and(|definition| {
-                        !definition.type_parameters.is_empty()
-                            || !definition.lifetime_parameters.is_empty()
-                    });
-            let provider_parameterized =
-                source
-                    .conformance_by_symbol(supply.provider)
-                    .is_some_and(|definition| {
-                        !definition.type_parameters.is_empty()
-                            || !definition.lifetime_parameters.is_empty()
-                    });
-            if !slot_parameterized && !provider_parameterized {
-                declarations.push(SuppliedProviderDeclaration {
-                    slot: supply.slot,
-                    slot_application: None,
-                    provider: supply.provider,
-                    provider_application: None,
-                    provider_application_handle: None,
-                });
-            }
-        }
-        // A provider already realized during normalization needs no additional
-        // body judgment during settlement. Both belong to this accepted roster.
-        for choice in &roster.normalization.providers {
-            if matches!(&choice.use_as, lowered_source_publication::provider_selections::ProviderUse::Selection { target: selected, .. } if selected == target)
-            {
-                let (slot, slot_application) = match &choice.schema {
-                    lowered_source_publication::provider_selections::ProviderSchemaInput::BoundaryTrait(env) => {
-                        let schema = env.scope(source).ok_or_else(|| {
-                            vec![
-                                Diagnostic::error("checked provider selection lost its source schema")
-                                    .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid),
-                            ]
-                        })?;
-                        let slot_application = if !schema.declaration.type_parameters.is_empty()
-                            || !schema.declaration.lifetime_parameters.is_empty()
-                        {
-                            let identity = schema
-                                .portable_application_identity(source)
-                                .and_then(|identity| source.type_identity_text(identity))
-                                .ok_or_else(|| {
-                                    vec![
-                                        Diagnostic::error(
-                                            "checked provider selection lost its service application identity",
-                                        )
-                                        .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid),
-                                    ]
-                                })?;
-                            Some(identity)
-                        } else {
-                            None
-                        };
-                        (schema.declaration.symbol, slot_application)
-                    }
-                    lowered_source_publication::provider_selections::ProviderSchemaInput::BoundaryOperator(slot)
-                    | lowered_source_publication::provider_selections::ProviderSchemaInput::BoundaryRequirement(slot) => {
-                        (*slot, None)
-                    }
-                };
-                let provider_application =
-                    choice
-                        .provider_application
-                        .map(|handle| {
-                            source
-                                .product_operand_application_identity(handle)
-                                .map_err(|reason| {
-                                    vec![Diagnostic::error(reason).with_refusal_kind(
-                                        DriverRefusalKind::ProviderSelectionInvalid,
-                                    )]
-                                })
-                        })
-                        .transpose()?
-                        .flatten();
-                declarations.push(SuppliedProviderDeclaration {
-                    slot,
-                    slot_application,
-                    provider: choice.provider,
-                    provider_application,
-                    provider_application_handle: choice.provider_application,
-                });
-            }
-        }
-        Ok(declarations)
     }
 }
 
@@ -644,3 +491,9 @@ pub fn inspect(source: StageSource<'_>, machine: &str) -> Result<PublishedPsi, V
         Ok(artifact)
     })
 }
+
+pub fn flush_pending_core_store_writes() {}
+
+pub use driver::compile_product::policy::declaration_lookup::opaque_representations::OpaqueRepresentationCopyDisposition;
+
+pub use driver::stage_sources::{SourceFrontends, SourcePreparation};

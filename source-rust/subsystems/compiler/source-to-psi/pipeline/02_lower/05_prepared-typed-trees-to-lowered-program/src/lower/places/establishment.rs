@@ -583,7 +583,7 @@ impl<'a> Lowering<'a> {
         arms: &[usize],
         wildcard: Option<SourceOrigin>,
         source: SourceOrigin,
-        capture: Option<arena::Handle<crate::source_state::expression::CompletedValueCapture>>,
+        capture: Option<arena::Handle<crate::body::CompletedValueCapture>>,
     ) -> Evaluation<CaseSelection> {
         let at = continuing!(self.located(subject));
         self.select_at(at, arms, wildcard, source, capture)
@@ -611,7 +611,7 @@ impl<'a> Lowering<'a> {
         arms: &[usize],
         wildcard: Option<SourceOrigin>,
         source: SourceOrigin,
-        capture: Option<arena::Handle<crate::source_state::expression::CompletedValueCapture>>,
+        capture: Option<arena::Handle<crate::body::CompletedValueCapture>>,
     ) -> Evaluation<CaseSelection> {
         let data = self.record_type(at.record)?;
         if data.cases().is_empty() {

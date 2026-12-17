@@ -2,11 +2,7 @@
 //! This nominates source to check; package policy still admits its schema.
 
 use crate::compile_product::source_targets::SourceTarget;
-use crate::source_state::trait_definition::{AppliedTraitScope, TraitApplicationEnvironment};
-#[cfg(feature = "legacy-typed-trees")]
-use crate::source_state::{FrozenTypedTrees, ProductSourceIdentity};
 use diagnostics::{Diagnostic, DriverRefusalKind};
-use std::sync::Arc;
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::item::{Item, ItemHandle};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
@@ -126,120 +122,6 @@ pub fn select_program_entry_contract_from_side_tables(
     })
 }
 
-#[derive(Debug, Clone)]
-#[cfg(feature = "legacy-typed-trees")]
-pub struct SelectedProgramEntryContractSource {
-    owner: ProductSourceIdentity,
-    application: TraitApplicationEnvironment,
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-impl SelectedProgramEntryContractSource {
-    pub fn require_owner(&self, source: &Arc<FrozenTypedTrees>) -> Result<(), Diagnostic> {
-        if !self.owner.is_for(source) {
-            return Err(Diagnostic::error(
-                "entry contract selection belongs to another frozen source owner",
-            )
-            .with_refusal_kind(DriverRefusalKind::EntryContractInvalid));
-        }
-        Ok(())
-    }
-    pub fn application(&self) -> &TraitApplicationEnvironment {
-        &self.application
-    }
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-fn find_entry_contract_schema<'program>(
-    typed: &'program crate::source_state::TypedTrees,
-    owned_source_id: source_text::SourceId,
-    default_schema: &str,
-) -> Option<&'program crate::source_state::trait_definition::TraitDefinition> {
-    let mut declarations = typed.traits().iter().filter(|declaration| {
-        if !declaration.is_boundary
-            || !typed
-                .symbols
-                .symbol_source_span(declaration.symbol)
-                .is_some_and(|span| span.source_id == owned_source_id)
-        {
-            return false;
-        }
-        let parent = typed.symbols.get(declaration.symbol).parent;
-        if !parent.is_valid()
-            || !matches!(
-                typed.symbols.get(parent).kind,
-                symbols::SymbolKind::Root | symbols::SymbolKind::Module
-            )
-        {
-            return false;
-        }
-        typed.trait_declaration_path(declaration) == default_schema
-    });
-    match (declarations.next(), declarations.next()) {
-        (Some(schema), None) => Some(schema),
-        _ => None,
-    }
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-pub(crate) fn selected_program_entry_schema_symbol(
-    typed: &crate::source_state::TypedTrees,
-    profile: &SourceTarget,
-    boundary_schema: Option<&str>,
-) -> Option<symbols::SymbolHandle> {
-    let contract = profile.entry_contract.as_ref()?;
-    let default_schema = boundary_schema.or(profile.boundary_schema)?;
-    let sources = typed.symbols.source_map()?;
-    let mut matches = sources.selected_files().filter(|file| contract.owns(file));
-    let (Some(file), None) = (matches.next(), matches.next()) else {
-        return None;
-    };
-    find_entry_contract_schema(typed, file.source_id, default_schema).map(|schema| schema.symbol)
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-pub fn select_program_entry_contract(
-    typed: &Arc<FrozenTypedTrees>,
-    profile: &SourceTarget,
-    boundary_schema: Option<&str>,
-) -> Result<SelectedProgramEntryContractSource, Vec<Diagnostic>> {
-    let refuse = |reason: String| {
-        vec![Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::EntryContractInvalid)]
-    };
-    let contract = profile.entry_contract.as_ref().ok_or_else(|| {
-        refuse(format!(
-            "target `{}` has no physical entry contract",
-            profile.name,
-        ))
-    })?;
-    let default_schema = boundary_schema
-        .or(profile.boundary_schema)
-        .ok_or_else(|| refuse("selected target entry has no boundary schema".into()))?;
-    let sources = typed
-        .symbols
-        .source_map()
-        .ok_or_else(|| refuse("entry contract selection has no source inventory".into()))?;
-    let mut matches = sources.selected_files().filter(|file| contract.owns(file));
-    let (Some(file), None) = (matches.next(), matches.next()) else {
-        return Err(refuse(format!(
-            "target `{}` entry contract does not have one exact selected source occurrence",
-            profile.name
-        )));
-    };
-    let schema =
-        find_entry_contract_schema(typed, file.source_id, default_schema).ok_or_else(|| {
-            refuse(
-                "selected entry contract source does not declare one exact boundary schema".into(),
-            )
-        })?;
-    let application = AppliedTraitScope::abstract_scope(schema);
-    let environment = application.environment();
-    Ok(SelectedProgramEntryContractSource {
-        owner: ProductSourceIdentity::new(typed),
-        application: environment,
-    })
-}
-
 fn physical_entry_contract(
     profile: &SourceTarget,
 ) -> Result<&super::source_targets::SourceEntryContract, Vec<Diagnostic>> {
@@ -287,7 +169,7 @@ impl super::super::ProductSourceInputs<'_> {
 /// unique product-scoped boundary trait [`SymbolId`] owned by `profile`'s
 /// physical entry contract over frozen `SyntaxTrees` + `ResolvedSideTable` +
 /// `SourceMap`, with zero `TypedTrees` dependency.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn selected_program_entry_boundary_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
@@ -354,86 +236,6 @@ pub fn selected_program_entry_boundary_from_side_tables(
             .with_refusal_kind(DriverRefusalKind::EntryContractInvalid),
         ]),
     }
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-pub fn selected_program_entry_boundary(
-    typed: &crate::source_state::TypedTrees,
-    exact_sources: &[(source_text::SourceId, [u8; 32])],
-    profile: &SourceTarget,
-    boundary_schema: Option<&str>,
-) -> Result<symbols::SymbolHandle, Vec<diagnostics::Diagnostic>> {
-    use crate::source_state::service_declarations::{
-        exact_identity, projection, provider_declarations::ProviderPlanningContext,
-    };
-    let failure = |message| {
-        vec![Diagnostic::error(message).with_refusal_kind(DriverRefusalKind::EntryContractInvalid)]
-    };
-    let context = ProviderPlanningContext::new(typed, source_provenance::DependencyScope::Product);
-    let contract = physical_entry_contract(profile)?;
-    let schema = boundary_schema
-        .or(profile.boundary_schema)
-        .ok_or_else(|| failure("selected target has no calling boundary schema"))?;
-    let mut matching = Vec::new();
-    for definition in typed
-        .traits()
-        .iter()
-        .filter(|definition| definition.is_boundary && context.contains(definition.symbol))
-    {
-        let symbol = definition.symbol;
-        let Some(file) = typed
-            .symbols
-            .symbol_provenance_source_span(symbol)
-            .and_then(|span| typed.symbols.source_file(span))
-        else {
-            continue;
-        };
-        if file.package_identity != contract.package_owner
-            || file.dependency_scope != source_provenance::DependencyScope::Product
-            || file.resolution_stratum != source_admission::SourceResolutionStratum::Base
-        {
-            continue;
-        }
-        let package = typed.symbols.symbol_package_identity(symbol);
-        if package != file.package_identity
-            || (file.package_identity.is_none()
-                && !exact_sources
-                    .iter()
-                    .any(|(source, _)| *source == file.source_id))
-        {
-            continue;
-        }
-        if typed.trait_declaration_path(definition) != schema || !contract.owns(file) {
-            continue;
-        }
-        exact_identity(typed, symbol, exact_sources).map_err(|error| vec![error])?;
-        let projected = projection::from_typed(context, definition).map_err(|error| vec![error])?;
-        projected
-            .validate_correspondence()
-            .map_err(|error| vec![error])?;
-        matching.push(symbol);
-    }
-    match matching.as_slice() {
-        [symbol] => Ok(*symbol),
-        [] => Err(failure(
-            "selected entry source does not publish its exact target boundary schema",
-        )),
-        _ => Err(failure(
-            "selected entry source publishes competing target boundary declarations",
-        )),
-    }
-}
-
-pub(in super::super) fn selected_program_entry(
-    root_bindings: &[crate::RootBinding],
-    selected_profile: &SourceTarget,
-    targets: &[SourceTarget],
-) -> Result<Option<usize>, Vec<Diagnostic>> {
-    selected_entry_slot(
-        root_bindings.iter().map(|row| row.slot.as_str()),
-        selected_profile,
-        targets,
-    )
 }
 
 /// Find this deployment's exact row before projecting its calling contract.

@@ -368,7 +368,6 @@ dependencies = [
  "lowered-source-publication",
  "numerics",
  "optimization",
- "prepared-source",
  "prepared-typed-trees-to-lowered-program",
  "provider-choice-inputs",
  "psi-authorization",
@@ -395,7 +394,6 @@ dependencies = [
  "terminal-psi",
  "terminal-semantics",
  "tokens",
- "typed-trees",
  "typed-trees-to-prepared-typed-trees",
  "wire",
 ]
@@ -1047,16 +1045,13 @@ dependencies = [
  "diagnostics",
  "language-core",
  "numerics",
- "prepared-source",
  "semantic-vocabulary",
- "source-declarations",
  "source-provenance",
  "source-text",
  "symbols",
  "terminal-check-tables",
  "terminal-codec",
  "terminal-psi",
- "typed-trees",
 ]
 
 [[package]]
@@ -1925,7 +1920,6 @@ dependencies = [
  "source-declarations",
  "source-text",
  "symbols",
- "typed-trees",
 ]
 
 [[package]]
@@ -2181,7 +2175,6 @@ dependencies = [
  "semantic-vocabulary",
  "symbols",
  "terminal-codec",
- "typed-trees",
 ]
 
 [[package]]
@@ -2697,7 +2690,6 @@ dependencies = [
  "semantic-vocabulary",
  "symbols",
  "terminal-work",
- "typed-trees",
 ]
 
 [[package]]

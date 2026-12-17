@@ -21,11 +21,6 @@ pub struct SourceFormCorrespondence {
     /// The public machine whose authored generic body this particular form checks.
     /// A conformance witness or an application does not review the template.
     pub generic_callable: Option<symbols::SymbolHandle>,
-    /// On the primary form, definitions and proved laws in the compilation's
-    /// mathematical signature. These have no executable machine ID.
-    pub mathematical_bodies: Vec<symbols::SymbolHandle>,
-    #[cfg(feature = "legacy-typed-trees")]
-    pub records: Vec<crate::source_state::SourceRecordCorrespondence>,
     /// Declaration-owned review facts from this exact form. They become
     /// available only after every form of the source compilation accepts.
     pub review_requirements: Vec<RequirementReview>,
@@ -46,24 +41,10 @@ pub struct SourceFormCorrespondence {
         semantic_vocabulary::ServiceId,
         terminal_psi::NominalDeclarationIdentity,
     )>,
-    #[cfg(feature = "legacy-typed-trees")]
-    pub calls: Vec<crate::source_state::SourceCallCorrespondence>,
     /// Pre-extracted call `(path, span, origin)` summaries computed during Stage 05
     /// so Stage 07 can compute `DependencyCallOrigins` without walking
     /// `FrozenTypedTrees` expression or statement tables.
     pub dependency_calls: Vec<SourceDependencyCallSummary>,
-    #[cfg(feature = "legacy-typed-trees")]
-    pub constructions: Vec<(
-        MachineId,
-        OperationId,
-        symbols::SymbolHandle,
-        crate::source_state::expression::ExpressionHandle,
-    )>,
-    #[cfg(feature = "legacy-typed-trees")]
-    pub folded_calls:
-        Vec<crate::source_state::SourceCallCorrespondence<semantic_vocabulary::EdgeId>>,
-    #[cfg(feature = "legacy-typed-trees")]
-    pub selection_questions: Option<crate::selection_questions::RawSelectionQuestions>,
 }
 
 /// An effect retains its source owner across check forms. Applied terms also
@@ -109,10 +90,6 @@ pub struct RequirementReview {
 /// The designated operands of one Build selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DesignatedOperands {
-    /// The request and the protocol operation as the typed trees hold
-    /// them (`ExpressionTable::build_selection_call`).
-    #[cfg(feature = "legacy-typed-trees")]
-    pub request: arena::Handle<crate::source_state::expression::BuildSelectionCall>,
     /// The machine whose source wrote the selection. The declarations a
     /// selection names are resolved for the place that wrote it
     /// (scoped_execution.md: "using the occurrence's package authority,

@@ -7,15 +7,6 @@ autotests = false
 autoexamples = false
 autobenches = false
 
-[features]
-default = ["legacy-typed-trees"]
-legacy-typed-trees = [
-    "dep:prepared-source",
-    "dep:typed-trees",
-    "lowered-source-publication/legacy-typed-trees",
-    "provider-choice-inputs/legacy-typed-trees",
-    "published-source-invocation/legacy-typed-trees",
-]
 
 [dependencies]
 provider-choice-inputs = { path = "../../../representations/provider-choice-inputs", default-features = false }
@@ -33,8 +24,6 @@ lowered-source-publication = { path = "../../../representations/lowered-source-p
 checked-program = { path = "../../../representations/checked-program" }
 source-declarations = { path = "../../../representations/symbol-resolved-trees/declarations" }
 source-symbol-table = { path = "../../../representations/symbol-resolved-trees/symbol-table" }
-prepared-source = { path = "../../../representations/prepared-source", optional = true }
-typed-trees = { path = "../../../representations/typed-trees", optional = true }
 source-provenance = { path = "../../../../foundation/source-provenance" }
 source-admission = { path = "../../../representations/source-files/custody" }
 source-text = { path = "../../../../../../foundation/source-text" }

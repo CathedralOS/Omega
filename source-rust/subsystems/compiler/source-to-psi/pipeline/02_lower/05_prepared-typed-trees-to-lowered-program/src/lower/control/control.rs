@@ -213,22 +213,7 @@ impl Lowering<'_> {
             structural_arguments,
             cleanup_actions,
         })?;
-        if let SourceOrigin::AuthoredNode {
-            source_member,
-            owner,
-            node,
-            ..
-        } = source
-        {
-            self.source_folded_calls
-                .push(crate::source_state::SourceCallCorrespondence {
-                    machine: self.id,
-                    source_member,
-                    site: edge,
-                    owner,
-                    source: node,
-                });
-        }
+        {}
         // `Lowering::arrivals` creates this edge's `ArrivalInvariant` and adds
         // it to the head's invariant row.
         Ok(())
@@ -1367,7 +1352,7 @@ impl Lowering<'_> {
         arms: impl IntoIterator<Item = (&'a CaseSelector, &'a T, SourceOrigin)>,
         default: Option<(&'a T, SourceOrigin)>,
         source: SourceOrigin,
-        capture: Option<arena::Handle<crate::source_state::expression::CompletedValueCapture>>,
+        capture: Option<arena::Handle<crate::body::CompletedValueCapture>>,
         mut finish: impl FnMut(&mut Self, &T, SourceOrigin, Option<PlaceId>) -> Checked<()>,
     ) -> Evaluation<()> {
         let arms = arms.into_iter().collect::<Vec<_>>();

@@ -3,15 +3,6 @@
 use crate::compile_time_invocations::BuildTimeValue;
 use layout_plans::LayoutPlacementReport;
 
-pub(super) fn placement(value: &BuildTimeValue) -> Result<LayoutPlacementReport, String> {
-    if let BuildTimeValue::Int(_) = value {
-        return Ok(LayoutPlacementReport::At {
-            offset: super::validation::count(value, "offset")?,
-        });
-    }
-    field_plan(value)
-}
-
 /// Decode the placement value returned by an executed public or private policy entry.
 pub(super) fn field_plan(value: &BuildTimeValue) -> Result<LayoutPlacementReport, String> {
     let BuildTimeValue::Case { variant, payload } = value else {

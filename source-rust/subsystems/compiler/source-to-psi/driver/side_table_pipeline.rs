@@ -601,7 +601,6 @@ impl SideTablePipelineRequest {
                 syntax,
                 sources: None,
                 top_level_bindings: Vec::new(),
-                retained_base: None,
             },
             specialization_requests: Vec::new(),
             compile_time_requests: Vec::new(),

@@ -36,24 +36,6 @@ pub struct ExecutedBuildEntry {
 }
 
 impl ExecutedBuildEntry {
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn rejoin(
-        &self,
-        typed: &source_compiler::representations::source_state::TypedTrees,
-    ) -> Result<symbols::SymbolHandle, Vec<diagnostics::Diagnostic>> {
-        source_compiler::representations::source_state::source_subjects::rejoin_build_activation(
-            typed,
-            self.declaration.source().package_identity,
-            &self.declaration,
-        )
-        .map_err(|reason| {
-            vec![
-                diagnostics::Diagnostic::error(reason)
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
-            ]
-        })
-    }
-
     /// Rejoin this executed Build entry against source-free machine candidate
     /// coordinates (`(SourceFile, Span, Id)`) without touching legacy `TypedTrees`.
     pub fn rejoin_from_entries<Id: Copy + Eq>(
@@ -127,15 +109,6 @@ pub struct ComputedBuildConfig {
     /// Published programs in execution order. Review can read their checked
     /// contracts without keeping the compiler's source trees alive.
     pub accepted_builds: Vec<terminal_codec::RetainedTerminalCode>,
-    /// Authored Build declarations and their checked bodies in the final activation.
-    /// Source acquisition may name the original capture after the Build has run.
-    #[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
-    pub(crate) accepted_build_bodies: std::sync::Arc<
-        [(
-            source_admission::RetainedDeclaration,
-            semantic_vocabulary::MachineId,
-        )],
-    >,
     /// The dependencies this checked Build activation waited for, in execution order.
     pub dependency_preparations: std::sync::Arc<build_model::receipts::DependencyPreparations>,
     pub config: BuildConfig,
@@ -174,7 +147,6 @@ impl ComputedBuildConfig {
         let Self {
             enabled_unsafe_atoms,
             accepted_builds: _,
-            accepted_build_bodies: _,
             dependency_preparations,
             config,
             root_binding_requests,
@@ -260,39 +232,6 @@ impl std::fmt::Debug for ComputedBuildConfig {
 impl ComputedBuildConfig {
     pub fn selected_build_declaration(&self) -> Option<&source_admission::RetainedDeclaration> {
         self.executed_entry.as_ref().map(|entry| &entry.declaration)
-    }
-
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn selected_machine_identity(
-        &self,
-        typed: &source_compiler::representations::source_state::TypedTrees,
-    ) -> Result<Option<String>, Vec<diagnostics::Diagnostic>> {
-        self.executed_entry
-            .as_ref()
-            .map(|entry| {
-                let selected = entry.rejoin(typed)?;
-                let machine = typed.machine(selected).ok_or_else(|| {
-                    vec![
-                        diagnostics::Diagnostic::error(
-                            "selected build machine disappeared before final checking",
-                        )
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
-                    ]
-                })?;
-                typed
-                    .machine_callable_identity_text(machine)
-                    .ok_or_else(|| {
-                        vec![
-                            diagnostics::Diagnostic::error(
-                                "internal compiler error: selected build machine has no resolved callable ID",
-                            )
-                            .with_refusal_kind(
-                                diagnostics::BuildRefusalKind::BuildEvaluationInvalid,
-                            ),
-                        ]
-                    })
-            })
-            .transpose()
     }
 
     /// Rejoin the selected Build machine against source-free candidate metadata

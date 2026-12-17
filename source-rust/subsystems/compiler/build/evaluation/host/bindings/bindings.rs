@@ -886,6 +886,3 @@ fn activation_ticket<'values>(
     }
     Ok((ticket, values))
 }
-
-#[cfg(all(test, feature = "legacy-typed-trees"))]
-mod tests;

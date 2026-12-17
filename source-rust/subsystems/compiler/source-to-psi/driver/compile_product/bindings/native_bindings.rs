@@ -4,13 +4,10 @@ use super::native_binding_declarations::SideTableNativeBindingSelection;
 use crate::declaration_selection::CapturedNativeIntent;
 use build_model::receipts::NativeBuildEvaluation;
 use diagnostics::{Diagnostic, DriverRefusalKind};
-use provider_choice_inputs::{NativeBindingSelection, NativeBuildSupply};
 use retained_product_selections::CapturedNativeDeclaration;
 use std::sync::Arc;
 use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
-#[cfg(feature = "legacy-typed-trees")]
-use typed_trees::TypedTrees;
 
 /// Side-table counterpart of [`NativeBuildSupply`] pairing a
 /// [`SideTableNativeBindingSelection`] with its completed Build evaluation.
@@ -35,41 +32,6 @@ pub struct NativeBindingInputs<'a> {
 }
 
 impl NativeBindingInputs<'_> {
-    #[cfg(feature = "legacy-typed-trees")]
-    pub(crate) fn resolve(
-        &self,
-        typed: &mut TypedTrees,
-        local: Vec<NativeBindingSelection>,
-    ) -> Result<Vec<NativeBuildSupply>, Vec<Diagnostic>> {
-        let mut supplies = Vec::with_capacity(local.len());
-        attach_with(
-            &mut supplies,
-            local,
-            self.evaluation,
-            |selection, evaluation| NativeBuildSupply {
-                selection,
-                evaluation,
-            },
-        )?;
-        for package in self.packages {
-            let selections = super::native_binding_declarations::collect_captured(
-                typed,
-                &package.declarations,
-                package.intents,
-            )?;
-            attach_with(
-                &mut supplies,
-                selections,
-                package.evaluation,
-                |selection, evaluation| NativeBuildSupply {
-                    selection,
-                    evaluation,
-                },
-            )?;
-        }
-        Ok(supplies)
-    }
-
     /// Side-table counterpart of [`Self::resolve`]: attaches local and
     /// dependency native supplies directly over frozen `SyntaxTrees` +
     /// `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees` dependency.

@@ -26,8 +26,6 @@
 
 use std::time::Duration;
 
-use crate::driver::compile_product::CompletedProductSource;
-
 /// Stage 01 syntax arena counts captured from `SyntaxTrees`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SyntaxStageCounts {
@@ -112,22 +110,6 @@ pub struct TypedStageCounts {
 }
 
 impl TypedStageCounts {
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn from_typed_trees(typed: &typed_trees::TypedTrees) -> Self {
-        let expression_count = typed.expression_table.expression_count() as u64;
-        let statement_count = typed.statement_table.statement_count() as u64;
-        let type_reference_count = typed.type_reference_table.type_reference_count() as u64;
-        Self {
-            machine_count: typed.machines().len() as u64,
-            expression_count,
-            statement_count,
-            type_reference_count,
-            total_node_count: expression_count
-                .saturating_add(statement_count)
-                .saturating_add(type_reference_count),
-        }
-    }
-
     /// Captures Stage 03 counts from the additive [`typed_trees::side_table::TypedSideTable`].
     pub fn from_side_table(typed: &typed_trees::side_table::TypedSideTable) -> Self {
         let machine_count = typed
@@ -175,17 +157,6 @@ pub struct PreparedStageCounts {
 }
 
 impl PreparedStageCounts {
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn from_prepared_trees(prepared: &prepared_source::PreparedTypedTrees) -> Self {
-        let typed = prepared.trees();
-        Self {
-            machine_count: typed.machines().len() as u64,
-            specialization_count: typed.machine_specializations.len() as u64,
-            constant_count: prepared.constants().count() as u64,
-            domain_schema_count: prepared.domain_schemas().len() as u64,
-        }
-    }
-
     /// Captures Stage 04 counts from the additive [`prepared_source::side_table::PreparedSideTable`].
     pub fn from_side_table(prepared: &prepared_source::side_table::PreparedSideTable) -> Self {
         let specialization_count = prepared.specs.len() as u64;
@@ -297,18 +268,8 @@ impl FrontendStageStats {
         self.resolved = ResolvedStageCounts::from_side_table(resolved);
     }
 
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn record_typed(&mut self, typed: &typed_trees::TypedTrees) {
-        self.typed = TypedStageCounts::from_typed_trees(typed);
-    }
-
     pub fn record_typed_side_table(&mut self, typed: &typed_trees::side_table::TypedSideTable) {
         self.typed = TypedStageCounts::from_side_table(typed);
-    }
-
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn record_prepared(&mut self, prepared: &prepared_source::PreparedTypedTrees) {
-        self.prepared = PreparedStageCounts::from_prepared_trees(prepared);
     }
 
     pub fn record_prepared_side_table(
@@ -327,31 +288,6 @@ impl FrontendStageStats {
 
     pub fn record_baseline(&mut self, elapsed: Duration) {
         self.baseline = Some(StageBaselineSnapshot::capture(elapsed));
-    }
-
-    /// Populate post-judgment stage counts from a completed product compilation.
-    pub(crate) fn record_completed_product(
-        &mut self,
-        checked: &CompletedProductSource,
-        elapsed: Option<Duration>,
-    ) {
-        if let Some(side_table_stats) = checked.terminal_publication.side_table_stats() {
-            *self = side_table_stats;
-            if let Some(duration) = elapsed {
-                self.record_baseline(duration);
-            }
-            return;
-        }
-        #[cfg(feature = "legacy-typed-trees")]
-        if let Ok(accepted) = checked.terminal_publication.accepted() {
-            self.record_resolved_table(&accepted.source().symbols);
-            self.record_typed(accepted.source());
-            self.record_prepared(accepted.prepared());
-            self.record_lowered_elaboration(accepted.closure().elaboration());
-        }
-        if let Some(duration) = elapsed {
-            self.record_baseline(duration);
-        }
     }
 
     pub fn merge(&mut self, other: &Self) {

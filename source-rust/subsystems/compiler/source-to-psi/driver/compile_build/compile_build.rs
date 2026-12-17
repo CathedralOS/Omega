@@ -1,29 +1,14 @@
 //! Check the complete Build program before its activation. The host may
 //! inspect the checked program to admit filesystem access before publishing it.
-use crate::compile_time_invocations::{InvocationSourceConsent, SourceCompletionAccounting};
-use crate::driver::judge_lowered_source;
-#[cfg(feature = "legacy-typed-trees")]
-use crate::driver::prepare_typed_source::{
-    InvocationProviders, SourceAdmission, SourcePreparationFailure, SourcePreparationRequest,
-};
-#[cfg(feature = "legacy-typed-trees")]
-use crate::driver::resolve_and_type::ResolveAndTypeRequest;
-#[cfg(feature = "legacy-typed-trees")]
-use crate::source_state::TypedTrees;
-use crate::{CompileTimings, ParsedStageSources, SourcePreparation};
+use crate::{CompileTimings, ParsedStageSources};
 use checked_program_to_psi as production;
 use checked_program_to_psi::ProducedTerminalProgram;
-#[cfg(feature = "legacy-typed-trees")]
-use checked_program_to_psi::{AcceptedTerminalSource, PreparedTerminalPublication};
-use declaration_scope::PackageDeclarationScope;
 use diagnostics::{Diagnostic, DriverRefusalKind};
-use lowered_source_publication::Compilation as TerminalSourceCompilation;
 use prepared_source::ConstantRead;
 use semantic_vocabulary::PackageKeyIdentity;
 pub(super) mod imports;
 use source_text::{SourceId, Span};
 use std::sync::Arc;
-use symbols::SymbolHandle;
 
 /// A Build import without a supplied module binding for this invocation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,126 +37,12 @@ pub struct BuildSourceCheck<'a> {
     pub check_entry_file: bool,
 }
 
-/// The complete typed source of one Build invocation.
-#[cfg(feature = "legacy-typed-trees")]
-pub struct TypedBuildInterval {
-    pub program: Arc<TypedTrees>,
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-impl TypedBuildInterval {
-    /// Returns the admitted source map carried by this Build interval without
-    /// requiring callers to inspect legacy `TypedTrees` internals.
-    pub fn source_map(&self) -> Option<Arc<crate::source_inputs::SourceMap>> {
-        self.program.symbols.source_map()
-    }
-
-    /// Returns the admitted source files carried by this Build interval without
-    /// requiring callers to inspect legacy `TypedTrees` internals.
-    pub fn source_files(&self) -> impl Iterator<Item = &source_admission::SourceFile> {
-        self.program.symbols.source_files()
-    }
-
-    /// Retains the exact authored source occurrence for `symbol` without
-    /// exposing legacy `SymbolTable` lookup details to Build evaluation.
-    pub fn retain_declaration(
-        &self,
-        symbol: SymbolHandle,
-    ) -> Result<source_admission::RetainedDeclaration, &'static str> {
-        crate::source_symbols::retain_declaration(&self.program.symbols, symbol)
-    }
-
-    /// Returns whether the user Build sources declare any boundary trait,
-    /// conformance, or non-entry top-level machine requiring a provisional
-    /// whole-subject check before execution.
-    pub fn requires_provisional_subject_check(
-        &self,
-        build_sources: &[SourceId],
-        entry_span: Option<source_text::SourceSpan>,
-    ) -> bool {
-        let Some(sources) = self.program.symbols.source_map() else {
-            return true;
-        };
-        let contains_source = |source_id: SourceId| {
-            build_sources
-                .binary_search_by_key(&source_id.0, |id| id.0)
-                .is_ok()
-        };
-        let is_user_build = |span: source_text::SourceSpan| {
-            contains_source(span.source_id)
-                && sources
-                    .get(span.source_id)
-                    .is_some_and(|file| file.origin == source_admission::SourceOrigin::User)
-        };
-        if self.program.traits().iter().any(|trait_def| {
-            trait_def.is_boundary
-                && self
-                    .program
-                    .symbols
-                    .symbol_source_span(trait_def.symbol)
-                    .is_some_and(is_user_build)
-        }) {
-            return true;
-        }
-        if self.program.conformances().iter().any(|conformance| {
-            self.program
-                .symbols
-                .symbol_source_span(conformance.symbol)
-                .is_some_and(is_user_build)
-        }) {
-            return true;
-        }
-        self.program.machines().iter().any(|machine| {
-            let parent = self.program.symbols.get(machine.symbol).parent;
-            let is_top_level = !parent.is_valid()
-                || !matches!(
-                    self.program.symbols.get(parent).kind,
-                    symbols::SymbolKind::Machine | symbols::SymbolKind::State
-                );
-            is_top_level
-                && self
-                    .program
-                    .symbols
-                    .symbol_source_span(machine.symbol)
-                    .is_some_and(|span| is_user_build(span) && Some(span) != entry_span)
-        })
-    }
-
-    /// Observe Build import usage for `stage` without exposing `TypedTrees`
-    /// directly to Build planning.
-    pub fn observe_file_imports(
-        &self,
-        stage: &ParsedStageSources,
-        advisories: &mut crate::FileImportAdvisories,
-    ) {
-        advisories.observe_build(stage, &self.program);
-    }
-
-    /// Returns source-free `(source_span, is_selected, symbol)` candidate rows
-    /// for Build entry machine selection without exposing `TypedTrees`.
-    pub fn machine_selection_entries(&self) -> Vec<(source_text::SourceSpan, bool, SymbolHandle)> {
-        self.program
-            .machines()
-            .iter()
-            .filter_map(|machine| {
-                let span = self.program.symbols.symbol_source_span(machine.symbol)?;
-                let selected = self
-                    .program
-                    .symbols
-                    .symbol_source_is_selected(machine.symbol);
-                Some((span, selected, machine.symbol))
-            })
-            .collect()
-    }
-}
-
 /// Zero-`TypedTrees` typed Build interval backed by frozen [`syntax_trees::SyntaxTrees`]
 /// and Stage 02–03 additive side-tables (`ResolvedSideTable`, `TypedSideTable`).
 pub struct SideTableBuildInterval {
     pub(crate) program: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     pub(crate) files: Arc<crate::source_inputs::SourceMap>,
-    #[allow(dead_code)]
-    pub(crate) build_sources: Vec<SourceId>,
+    pub build_sources: Vec<SourceId>,
     pub(crate) entry: source_text::SourceSpan,
 }
 
@@ -275,7 +146,6 @@ impl SideTableBuildInterval {
 
     /// Retain the exact authored machine declaration coordinate directly from
     /// frozen `SyntaxTrees` + `SourceMap`.
-    #[allow(dead_code)]
     pub fn retain_machine_declaration(
         &self,
         item_handle: syntax_trees::declarations::ItemHandle,
@@ -301,7 +171,6 @@ impl SideTableBuildInterval {
     /// Returns whether the user Build sources declare any boundary trait,
     /// conformance, or non-entry top-level machine directly from frozen
     /// `SyntaxTrees` + `SourceMap` without touching legacy `TypedTrees`.
-    #[allow(dead_code)]
     pub fn requires_provisional_subject_check(
         &self,
         build_sources: &[SourceId],
@@ -860,18 +729,13 @@ pub struct SideTableBuildJudgment {
 
 /// Zero-`TypedTrees` Product declaration frontier backed by frozen
 /// [`syntax_trees::SyntaxTrees`] and Stage 02–03 additive side-tables.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) struct SideTableProductDeclarations {
-    pub(crate) program: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     pub(crate) files: Arc<crate::source_inputs::SourceMap>,
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 impl SideTableProductDeclarations {
-    pub(crate) fn source_map(&self) -> &Arc<crate::source_inputs::SourceMap> {
-        &self.files
-    }
-
     /// Rejoin a Build query's authored locations to this admitted side-table
     /// declaration frontier without touching legacy `TypedTrees`.
     pub(crate) fn rejoin_product_query_origin(
@@ -934,7 +798,6 @@ fn resolve_and_type_stage_via_side_tables(
         syntax,
         sources: Some(Arc::clone(&files)),
         top_level_bindings: parsed.imports,
-        retained_base: None,
     };
     let resolved_program = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(resolution);
     if !resolved_program.is_ok() {
@@ -1034,77 +897,9 @@ impl ProductDeclarationSource {
         }
     }
 
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn prepare(
-        self,
-        preparation: &SourcePreparation,
-        host: &'static str,
-        authority: Option<Arc<PackageDeclarationScope>>,
-    ) -> Result<crate::compile_product::ProductDeclarations, Vec<Diagnostic>> {
-        self.prepare_with_timings(preparation, host, authority, &mut CompileTimings::default())
-    }
-
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn prepare_with_timings(
-        self,
-        preparation: &SourcePreparation,
-        host: &'static str,
-        authority: Option<Arc<PackageDeclarationScope>>,
-        timings: &mut CompileTimings,
-    ) -> Result<crate::compile_product::ProductDeclarations, Vec<Diagnostic>> {
-        self.prepare_for_entry_files_with_timings(preparation, host, authority, Vec::new(), timings)
-    }
-
-    /// Resolve and type declarations for Product queries, completing machine
-    /// bodies only in `entry_files` (such as Build files carrying executed
-    /// provider selection occurrences for successor admission).
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn prepare_for_entry_files(
-        self,
-        preparation: &SourcePreparation,
-        host: &'static str,
-        authority: Option<Arc<PackageDeclarationScope>>,
-        entry_files: Vec<SourceId>,
-    ) -> Result<crate::compile_product::ProductDeclarations, Vec<Diagnostic>> {
-        self.prepare_for_entry_files_with_timings(
-            preparation,
-            host,
-            authority,
-            entry_files,
-            &mut CompileTimings::default(),
-        )
-    }
-
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn prepare_for_entry_files_with_timings(
-        self,
-        _preparation: &SourcePreparation,
-        host: &'static str,
-        authority: Option<Arc<PackageDeclarationScope>>,
-        entry_files: Vec<SourceId>,
-        timings: &mut CompileTimings,
-    ) -> Result<crate::compile_product::ProductDeclarations, Vec<Diagnostic>> {
-        let entry = self.0.entry_declaration();
-        let _ = imports::DeferredBuildImports::new(self.0.pending_imports)?;
-        let mut request = self.0.parsed.into_request(
-            host,
-            source_provenance::DependencyScope::Build,
-            self.0.entry.source_id,
-        )?;
-        request.selection_authority = authority;
-        request.body_demand =
-            crate::driver::resolve_and_type::BodyDemandRequest::DeclarationEntryFiles(entry_files);
-        let checkpoint = request
-            .with_build_entry(entry.as_ref())
-            .prepare_declarations(timings)?;
-        Ok(crate::compile_product::ProductDeclarations::new(
-            checkpoint.shared_typed(),
-        ))
-    }
-
     /// Resolve and type Product declarations directly over frozen `SyntaxTrees`
     /// and Stage 02–03 additive side-tables without constructing `TypedTrees`.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn prepare_side_table(
         self,
         timings: &mut CompileTimings,
@@ -1112,47 +907,14 @@ impl ProductDeclarationSource {
         let _ = imports::DeferredBuildImports::new(self.0.pending_imports)?;
         let (program, files) =
             resolve_and_type_stage_via_side_tables(self.0.parsed, self.0.entry.source_id, timings)?;
-        Ok(SideTableProductDeclarations { program, files })
+        let _ = program;
+        Ok(SideTableProductDeclarations { files })
     }
 }
 
 impl BuildStageSource {
     /// Only free machines in the initial entry file declare profiles.
     pub const PROFILE_PREFIX: &'static str = "build_profile_";
-
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn prepare(
-        self,
-        preparation: &SourcePreparation,
-        host: &'static str,
-        authority: Option<Arc<PackageDeclarationScope>>,
-        check: BuildSourceCheck<'_>,
-    ) -> Result<TypedBuildInterval, Vec<Diagnostic>> {
-        self.prepare_with_timings(
-            preparation,
-            host,
-            authority,
-            check,
-            &mut CompileTimings::default(),
-        )
-    }
-
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn prepare_with_timings(
-        self,
-        preparation: &SourcePreparation,
-        host: &'static str,
-        authority: Option<Arc<PackageDeclarationScope>>,
-        check: BuildSourceCheck<'_>,
-        timings: &mut CompileTimings,
-    ) -> Result<TypedBuildInterval, Vec<Diagnostic>> {
-        let program =
-            self.typed_source_scoped(&preparation.frontends, host, authority, check, timings)?;
-        program
-            .check_build_provider_declarations()
-            .map_err(|error| vec![error])?;
-        Ok(TypedBuildInterval { program })
-    }
 
     /// Resolve and type this Build stage directly over frozen `SyntaxTrees` and
     /// Stage 02–03 additive side-tables without constructing legacy `TypedTrees`.
@@ -1192,7 +954,6 @@ impl BuildStageSource {
 
     /// Rejoin the selected Build entry over frozen `SyntaxTrees` + additive
     /// side-tables without constructing legacy `TypedTrees`.
-    #[allow(dead_code)]
     pub fn rejoin_build_entry_side_table(
         self,
         subject: Option<PackageKeyIdentity>,
@@ -1216,421 +977,9 @@ impl BuildStageSource {
             })?;
         Ok((interval, entry))
     }
-
-    /// Rejoin the selected Build entry in the assembled Product sources so the
-    /// Build evaluator can check the constants demanded by that entry.
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn rejoin_build_entry(
-        self,
-        frontends: &crate::SourceFrontends,
-        host: &'static str,
-        authority: Option<Arc<PackageDeclarationScope>>,
-        subject: Option<PackageKeyIdentity>,
-        declaration: &source_admission::RetainedDeclaration,
-        check: BuildSourceCheck<'_>,
-        timings: &mut CompileTimings,
-    ) -> Result<(Arc<TypedTrees>, SymbolHandle), Vec<Diagnostic>> {
-        let typed = self.typed_source_scoped(frontends, host, authority, check, timings)?;
-        let entry = crate::source_state::source_subjects::rejoin_build_activation(
-            &typed,
-            subject,
-            declaration,
-        )
-        .map_err(|reason| {
-            vec![
-                Diagnostic::error(reason)
-                    .with_refusal_kind(DriverRefusalKind::BuildActivationInvalid),
-            ]
-        })?;
-        Ok((typed, entry))
-    }
-
-    fn entry_declaration(&self) -> Option<source_admission::RetainedDeclaration> {
-        self.parsed.files.get(self.entry.source_id).map(|file| {
-            source_admission::RetainedDeclaration::from_source_occurrence(
-                file.clone(),
-                self.entry.span,
-                symbols::SymbolKind::Machine,
-            )
-        })
-    }
-
-    #[cfg(feature = "legacy-typed-trees")]
-    fn typed_source_scoped(
-        self,
-        frontends: &crate::SourceFrontends,
-        host: &'static str,
-        authority: Option<Arc<PackageDeclarationScope>>,
-        check: BuildSourceCheck<'_>,
-        timings: &mut CompileTimings,
-    ) -> Result<Arc<TypedTrees>, Vec<Diagnostic>> {
-        let checkpoint = self
-            .request(frontends, host, authority, check)?
-            .prepare(timings)?;
-        Ok(checkpoint.shared_typed())
-    }
-
-    #[cfg(feature = "legacy-typed-trees")]
-    fn request(
-        self,
-        frontends: &crate::SourceFrontends,
-        host: &'static str,
-        authority: Option<Arc<PackageDeclarationScope>>,
-        check: BuildSourceCheck<'_>,
-    ) -> Result<ResolveAndTypeRequest, Vec<Diagnostic>> {
-        let entry_span = self.entry;
-        let subject_files: Vec<_> = self
-            .parsed
-            .files
-            .selected_files()
-            .filter(|file| {
-                file.dependency_scope == source_provenance::DependencyScope::Build
-                    && ((file.origin == source_admission::SourceOrigin::User
-                        && check.check_entry_file
-                        && file.source_id == entry_span.source_id)
-                        || (file.origin == source_admission::SourceOrigin::Toolchain
-                            && source_admission::source_identity::is_build_prelude_path(
-                                &file.path,
-                            )))
-            })
-            .map(|file| file.source_id)
-            .collect();
-        let entry = self.entry_declaration();
-        let pending = imports::DeferredBuildImports::new(self.pending_imports)?;
-        let providers = check.providers;
-        let mut provider_conformances =
-            Vec::with_capacity(providers.overrides.len() + providers.defaults.len());
-        for choice in &providers.overrides {
-            provider_conformances.push((
-                choice.provider.source().path.clone(),
-                choice.provider.span(),
-            ));
-        }
-        for choice in &providers.defaults {
-            if !providers.overrides.is_empty()
-                && providers
-                    .overrides
-                    .iter()
-                    .any(|selected| selected.subject == choice.subject)
-            {
-                continue;
-            }
-            provider_conformances.push((
-                choice.provider.source().path.clone(),
-                choice.provider.span(),
-            ));
-        }
-        let mut request = self.parsed.into_request(
-            host,
-            source_provenance::DependencyScope::Build,
-            self.entry.source_id,
-        )?;
-        request.frontends = frontends.clone();
-        request.core_scope = crate::driver::resolve_and_type::PrecheckedCoreScope {
-            optimizations: Default::default(),
-            target_profiles: vec![host.to_owned()],
-        };
-        request.selection_authority = authority;
-        request.body_demand = crate::driver::resolve_and_type::BodyDemandRequest::BuildDemand {
-            entry_machine: entry_span,
-            subject_files,
-            provider_conformances,
-            pending,
-        };
-        Ok(request.with_build_entry(entry.as_ref()))
-    }
 }
 
-#[cfg(feature = "legacy-typed-trees")]
-pub struct BuildInvocationJudgment {
-    pub invocation: CheckedBuildInvocation,
-    pub constants: Vec<ConstantRead>,
-    pub accounting: SourceCompletionAccounting,
-    pub declaration_usage: crate::DeclarationUsageAdvisories,
-}
-
-/// Carries the source consent used to check this invocation through publication.
-#[cfg(feature = "legacy-typed-trees")]
-pub struct CheckedBuildInvocation {
-    accepted: AcceptedTerminalSource,
-    invocation_sources: Option<Arc<dyn InvocationSourceConsent>>,
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-impl CheckedBuildInvocation {
-    pub fn judge(
-        typed: &TypedTrees,
-        entry: SymbolHandle,
-        subjects: &[Option<PackageKeyIdentity>],
-        declaration_scope: Option<Arc<PackageDeclarationScope>>,
-        invocation_sources: Option<Arc<dyn InvocationSourceConsent>>,
-        providers: &crate::InterpretedProviderSelections,
-    ) -> Result<BuildInvocationJudgment, SourcePreparationFailure> {
-        Self::judge_with_timings(
-            typed,
-            entry,
-            subjects,
-            declaration_scope,
-            invocation_sources,
-            providers,
-            &mut CompileTimings::default(),
-        )
-    }
-
-    pub fn judge_with_timings(
-        typed: &TypedTrees,
-        entry: SymbolHandle,
-        subjects: &[Option<PackageKeyIdentity>],
-        declaration_scope: Option<Arc<PackageDeclarationScope>>,
-        invocation_sources: Option<Arc<dyn InvocationSourceConsent>>,
-        providers: &crate::InterpretedProviderSelections,
-        timings: &mut CompileTimings,
-    ) -> Result<BuildInvocationJudgment, SourcePreparationFailure> {
-        use crate::compile_product::provider_declarations;
-        use source_provenance::DependencyScope;
-
-        let uncharged = |diagnostics| SourcePreparationFailure {
-            diagnostics,
-            accounting: Default::default(),
-        };
-        // The complete entry file belongs to a subject Build. Other files enter
-        // this private program through the declarations the entry and its selected
-        // providers actually need. Product checks have their own full subjects.
-        let build_invocation_entry = typed
-            .symbols
-            .symbol_provenance_source_span(entry)
-            .ok_or_else(|| {
-                uncharged(vec![
-                    Diagnostic::error("Build entry has no matching source declaration")
-                        .with_refusal_kind(DriverRefusalKind::BuildActivationInvalid),
-                ])
-            })?;
-        let mut program = typed.clone();
-        program.build_invocation_entry = Some(build_invocation_entry);
-        let overrides = provider_declarations::rejoin_in_scope(
-            &mut program,
-            &providers.overrides,
-            DependencyScope::Build,
-            false,
-        )
-        .map_err(uncharged)?;
-        let defaults = provider_declarations::rejoin_in_scope(
-            &mut program,
-            &providers.defaults,
-            DependencyScope::Build,
-            true,
-        )
-        .map_err(uncharged)?;
-        let mut roots = Vec::with_capacity(overrides.len() + defaults.len());
-        roots.extend(
-            overrides
-                .iter()
-                .chain(&defaults)
-                .map(|choice| choice.provider_type.symbol),
-        );
-        let compilation = TerminalSourceCompilation {
-            declaration_metadata: &[],
-            entries: &[entry],
-            subjects,
-            purpose: DependencyScope::Build,
-            selected: &roots,
-            calling: None,
-            providers: None,
-            bindings: &[],
-            supplies: &[],
-        };
-        let request = SourcePreparationRequest {
-            program,
-            accounting: Default::default(),
-            admission: SourceAdmission {
-                invocation_sources: invocation_sources.clone(),
-                layout_selection_authority: declaration_scope,
-                ..Default::default()
-            },
-            compilation,
-        };
-        let judged = request.judge_with_timings(
-            terminal_codec::TerminalPublication::Invocation,
-            InvocationProviders {
-                targets: &[
-                    semantic_vocabulary::source_selections::ProductTarget::Interpreter
-                        .canonical_name(),
-                ],
-                overrides: &overrides,
-                defaults: &defaults,
-            },
-            timings,
-        )?;
-        let constants = judged.accepted.constants_read();
-        let mut build_roots = Vec::with_capacity(1 + roots.len());
-        build_roots.push(entry);
-        build_roots.extend(roots);
-        let mut declaration_usage = crate::DeclarationUsageAdvisories::default();
-        timings.record_result(
-            artifacts::compile_timings::StageMeta::new(
-                "Build/declaration usage",
-                "AcceptedTerminalSource",
-                "DeclarationUsageAdvisories",
-            ),
-            || {
-                declaration_usage
-                    .observe(
-                        judged.accepted.source(),
-                        subjects,
-                        DependencyScope::Build,
-                        &build_roots,
-                        &[],
-                    )
-                    .map_err(|reason| {
-                        uncharged(vec![Diagnostic::error(reason).with_refusal_kind(
-                            DriverRefusalKind::DeclarationUsageObservationFailed,
-                        )])
-                    })
-            },
-        )?;
-        Ok(BuildInvocationJudgment {
-            invocation: Self {
-                accepted: judged.accepted,
-                invocation_sources,
-            },
-            constants,
-            accounting: judged.accounting,
-            declaration_usage,
-        })
-    }
-
-    pub fn accepted(&self) -> &AcceptedTerminalSource {
-        &self.accepted
-    }
-
-    /// Returns the authored source span of `symbol` without requiring callers
-    /// to reach through `accepted().source().symbols`.
-    pub fn entry_source_span(&self, symbol: SymbolHandle) -> Option<source_text::SourceSpan> {
-        self.accepted.source().symbols.symbol_source_span(symbol)
-    }
-
-    /// Returns the admitted source map of this checked Build invocation without
-    /// requiring callers to reach through `accepted().source().symbols`.
-    pub fn source_map(&self) -> Option<Arc<crate::source_inputs::SourceMap>> {
-        self.accepted.source().symbols.source_map()
-    }
-
-    /// Returns source-free `(SourceFile, Span, const_id)` rows for every `const`
-    /// declaration in this checked Build invocation so constant-rejoin checks do
-    /// not depend on `TypedTrees`.
-    pub fn rejoinable_const_declarations(&self) -> Vec<(source_admission::SourceFile, Span, u64)> {
-        let typed = self.accepted.source();
-        typed
-            .const_declarations()
-            .iter()
-            .filter_map(|constant| {
-                let span = typed.symbols.symbol_source_span(constant.symbol)?;
-                let source_file = typed.symbols.source_file(span)?;
-                let identity = (u64::from(constant.symbol.arena_index()) << 32)
-                    | u64::from(constant.symbol.generation());
-                Some((source_file.clone(), span.span, identity))
-            })
-            .collect()
-    }
-
-    pub fn prepare_publication(self) -> Result<PreparedBuildInvocation, Vec<Diagnostic>> {
-        self.prepare_publication_with_timings(&mut CompileTimings::default())
-    }
-
-    pub fn prepare_publication_with_timings(
-        self,
-        timings: &mut CompileTimings,
-    ) -> Result<PreparedBuildInvocation, Vec<Diagnostic>> {
-        let publication = self
-            .accepted
-            .prepare_publication_timed(self.invocation_sources.as_deref(), timings)?;
-        Ok(PreparedBuildInvocation {
-            accepted: self.accepted,
-            publication,
-        })
-    }
-}
-
-/// Keeps the host operations inspected during admission with the code that will run.
-#[cfg(feature = "legacy-typed-trees")]
-pub struct PreparedBuildInvocation {
-    accepted: AcceptedTerminalSource,
-    publication: PreparedTerminalPublication,
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-impl PreparedBuildInvocation {
-    pub fn uses_build_filesystem(&self) -> bool {
-        self.publication.uses_build_filesystem()
-    }
-
-    pub fn publish(
-        self,
-    ) -> Result<(AcceptedTerminalSource, ProducedTerminalProgram), Vec<Diagnostic>> {
-        self.publish_with_timings(&mut CompileTimings::default())
-    }
-
-    pub fn publish_with_timings(
-        self,
-        timings: &mut CompileTimings,
-    ) -> Result<(AcceptedTerminalSource, ProducedTerminalProgram), Vec<Diagnostic>> {
-        let produced = self.publication.publish(timings)?;
-        Ok((self.accepted, produced))
-    }
-}
-
-impl crate::StageSource<'_> {
-    /// Check the selected package and the declared implementation before installing its code in Build.
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn produce_build_provider(
-        self,
-        deployment: &str,
-        declaration_path: &str,
-    ) -> Result<production::ProducedBuildProvider, Vec<Diagnostic>> {
-        let package = self.product.subject.ok_or_else(|| {
-            vec![
-                Diagnostic::error("Build provider production requires an acquired package")
-                    .with_refusal_kind(DriverRefusalKind::MissingNamedPackage),
-            ]
-        })?;
-        if !self.product.calling_targets.contains(&deployment) {
-            return Err(vec![
-                Diagnostic::error(format!(
-                    "Build provider source did not select deployment target `{deployment}`"
-                ))
-                .with_refusal_kind(DriverRefusalKind::UnselectedDeploymentTarget),
-            ]);
-        }
-        let mut timings = crate::CompileTimings::default();
-        let (product, resolved) = self.resolve(&mut timings)?;
-        let checked = product.judge(
-            resolved,
-            crate::compile_product::ProductEntry::BuildBindings,
-            &mut SourceCompletionAccounting::default(),
-            &mut timings,
-        )?;
-        let publication = checked.terminal_publication();
-        let accepted = publication.accepted()?;
-        let supply = AcceptedTerminalSource::build_backing_supply(
-            accepted.source(),
-            package,
-            declaration_path,
-        )?;
-        let mut roster = publication.unpublished_roster()?.clone();
-        if !roster.supplies.contains(&supply) {
-            roster.supplies.push(supply);
-        }
-        let supplied = judge_lowered_source::SourcePublication::judge(
-            accepted.prepared().clone(),
-            roster,
-            publication.optimizations()?.clone(),
-            &mut timings,
-        )?;
-        supplied
-            .accepted()?
-            .produce_build_provider(package, declaration_path)
-    }
-}
+impl crate::StageSource<'_> {}
 
 #[cfg(test)]
 mod tests {

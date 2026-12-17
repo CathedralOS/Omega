@@ -22,6 +22,7 @@ mod signatures;
 mod statements;
 
 pub use content_contracts::{ContentEquation, ProjectedContent};
+pub(crate) use expressions::CompletedValueCapture;
 pub(crate) use expressions::scalar_clause_value;
 pub use expressions::{
     AppliedHead, AtomicAccess, AtomicOperation, BorrowWindow, CallTarget, CaseSelector,
@@ -398,7 +399,6 @@ pub struct ErasedField {
     /// machines pass it as an unread erased value.
     pub evidence: bool,
     /// Mathematical type of an explicitly typed evidence field, when present.
-    pub mathematical_type: Option<crate::source_state::mathematical::MathematicalTypeHandle>,
     /// True when this erased field stands for an independent runtime-capable
     /// `Value` binder of the data declaration (`data Index<Limit: u32>`),
     /// rather than an authored `[erased]` field. Construction supplies it
