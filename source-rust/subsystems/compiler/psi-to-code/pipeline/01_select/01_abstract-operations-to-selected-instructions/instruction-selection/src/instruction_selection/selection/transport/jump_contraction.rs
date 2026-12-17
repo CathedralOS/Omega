@@ -254,10 +254,14 @@ fn contract_inner(
         .map(|block| block.id.0 as usize)
         .max()
         .unwrap_or(0);
+    const NONE_FALLTHROUGH: u32 = u32::MAX;
+    if function.blocks.len() >= NONE_FALLTHROUGH as usize {
+        return Ok(());
+    }
     let mut id_to_pos = vec![usize::MAX; max_block_id + 1];
     let mut pred_counts = vec![0u32; function.blocks.len()];
     let mut removed = vec![false; function.blocks.len()];
-    let mut fallthrough_next: Vec<Option<usize>> = vec![None; function.blocks.len()];
+    let mut fallthrough_next: Vec<u32> = vec![NONE_FALLTHROUGH; function.blocks.len()];
     let mut fallthrough_claimed = vec![false; function.blocks.len()];
 
     let max_inst_id = next_inst_id as usize;
@@ -326,8 +330,8 @@ fn contract_inner(
                 }
             }
             pred_counts.fill(0);
-            fallthrough_next.resize(function.blocks.len(), None);
-            fallthrough_next.fill(None);
+            fallthrough_next.resize(function.blocks.len(), NONE_FALLTHROUGH);
+            fallthrough_next.fill(NONE_FALLTHROUGH);
             fallthrough_claimed.resize(function.blocks.len(), false);
             fallthrough_claimed.fill(false);
             for (pos, block) in function.blocks.iter().enumerate() {
@@ -352,7 +356,7 @@ fn contract_inner(
                         .copied()
                         .unwrap_or(usize::MAX);
                     if dst != usize::MAX {
-                        fallthrough_next[pos] = Some(dst);
+                        fallthrough_next[pos] = dst as u32;
                         fallthrough_claimed[dst] = true;
                     }
                 }
@@ -467,7 +471,8 @@ fn contract_inner(
                                 }
                                 let mut walk = fallthrough_next[b_pos];
                                 let mut closes_cycle = false;
-                                while let Some(next_ft) = walk {
+                                while walk != NONE_FALLTHROUGH {
+                                    let next_ft = walk as usize;
                                     if next_ft == a_pos {
                                         closes_cycle = true;
                                         break;
@@ -649,10 +654,10 @@ fn contract_inner(
                             if succ_idx == 1 {
                                 fallthrough_claimed[e_pos] = false;
                                 if b_pos != usize::MAX {
-                                    fallthrough_next[a_pos] = Some(b_pos);
+                                    fallthrough_next[a_pos] = b_pos as u32;
                                     fallthrough_claimed[b_pos] = true;
                                 } else {
-                                    fallthrough_next[a_pos] = None;
+                                    fallthrough_next[a_pos] = NONE_FALLTHROUGH;
                                 }
                             }
                         }
@@ -766,7 +771,8 @@ fn contract_inner(
                             removed[b_pos] = true;
                             id_to_pos[b_id.0 as usize] = usize::MAX;
                             pred_counts[b_pos] = 0;
-                            fallthrough_next[a_pos] = fallthrough_next[b_pos].take();
+                            fallthrough_next[a_pos] =
+                                std::mem::replace(&mut fallthrough_next[b_pos], NONE_FALLTHROUGH);
                         }
                         Action::FoldThroughEdge {
                             a_pos,
@@ -875,7 +881,8 @@ fn contract_inner(
                             removed[b_pos] = true;
                             id_to_pos[b_id.0 as usize] = usize::MAX;
                             pred_counts[b_pos] = 0;
-                            fallthrough_next[a_pos] = fallthrough_next[b_pos].take();
+                            fallthrough_next[a_pos] =
+                                std::mem::replace(&mut fallthrough_next[b_pos], NONE_FALLTHROUGH);
                         }
                     }
                     // Keep `a_pos` unchanged so newly exposed outgoing chains
