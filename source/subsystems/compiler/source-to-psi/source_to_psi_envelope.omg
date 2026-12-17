@@ -1670,7 +1670,7 @@ machine direct_value(
     typed: @|tside|::TypedSyntaxSideTable,
     type_id: u32
 ) -> bool {
-    scalar_value(type_id) || |tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_DATA
+    type_id == |tside|::TYPE_BOOL || local_integer(typed, type_id) || |tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_DATA
 }
 
 machine supported_capture(
@@ -1876,7 +1876,7 @@ machine supported_expressions(
                         && callable_alias_clause_fact(roots, index, expression))),
                 // Stage 07 checks the cast proof for conversions that can lose values.
                 |values|::ExpressionNode::Cast { expression } ->
-                    index < typed.expr_types.length && integer_scalar(typed.expr_types[index]) && (expression.form.tag == |semantics|::CAST_FORM_VALUE
+                    index < typed.expr_types.length && local_integer(typed, typed.expr_types[index]) && (expression.form.tag == |semantics|::CAST_FORM_VALUE
                         || expression.form.tag == |semantics|::CAST_FORM_RECAST || expression.form.tag == |semantics|::CAST_FORM_ENTRY),
                 |values|::ExpressionNode::Unary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && expression.operator in |values|::UnaryOperator::LogicalNot)

@@ -66,7 +66,7 @@ const WORK_DOMAIN_RETURN: u8 = 15u8;
 const WORK_INDEX_RETURN: u8 = 16u8;
 const WORK_MATCH_ROW: u8 = 17u8;
 const WORK_CONDITION: u8 = 18u8;
-const WORK_BOOLEAN_RESULT: u8 = 19u8;
+const WORK_FALSE_RESULT: u8 = 19u8;
 const WORK_NESTED_DISPATCH: u8 = 20u8;
 // lower/operational.rs::boundary marks the authored root. Children
 // scheduled during expansion do not inherit a suspension position.
@@ -75,6 +75,7 @@ const WORK_TRANSITION_SUBJECT: u8 = 22u8;
 const WORK_IMPLICIT_DISCARD: u8 = 23u8;
 const WORK_ASSEMBLY_FINISH: u8 = 24u8;
 const WORK_SUSPENSION_FINISH: u8 = 25u8;
+const WORK_TRUE_RESULT: u8 = 26u8;
 
 machine nested_suspend(
     kind: u8,
@@ -1028,14 +1029,34 @@ machine scalar_zero(
     program: @mutable |lpir|::LoweredProgram
 ) -> u32 {
     let ty: u32 = runtime_carrier(typed, instance);
-    transition {
-        ty == |tside|::TYPE_BOOL -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_BOOL, ty, 0, 0, 0),
+    match {
         ty == |tside|::TYPE_F32 -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_FLOAT, ty, 0, 0, 0),
         ty == |tside|::TYPE_F64 -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_FLOAT, ty, 1, 0, 0),
-        |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT -> |lpir|::VALUE_NONE,
-        |tside|::type_data_b(@typed.pool, ty) == 128u32 -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_INTEGER128, ty, 0, 0, 0),
-        |tside|::type_data_a(@typed.pool, ty) == 1 -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_INT, ty, 0, 0, 0),
-        _ -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_UINT, ty, 0, 0, 0)
+        _ -> scalar_bit(typed, ty, block, false, program)
+    }
+}
+
+machine scalar_bit(
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32,
+    block: u32,
+    value: bool,
+    program: @mutable |lpir|::LoweredProgram
+) -> u32 {
+    let bit: u64 = match value {
+        true -> 1,
+        false -> 0
+    };
+    let op: u8 = match {
+        ty == |tside|::TYPE_BOOL -> |lpir|::OP_CONST_BOOL,
+        |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT -> |lpir|::OP_NONE,
+        |tside|::type_data_b(@typed.pool, ty) == 128 -> |lpir|::OP_CONST_INTEGER128,
+        |tside|::type_data_a(@typed.pool, ty) == 1 -> |lpir|::OP_CONST_INT,
+        _ -> |lpir|::OP_CONST_UINT
+    };
+    match op == |lpir|::OP_NONE {
+        true -> |lpir|::VALUE_NONE,
+        false -> |lpir|::append_inst(program, block, op, ty, 0, 0, bit)
     }
 }
 
@@ -2786,11 +2807,35 @@ machine retain_origin(
     };
 }
 
-// lower/control/control.rs::short_circuit. A value context supplies a
-// pair of destinations for the ordinary branch condition. Lowered jumps
-// pass each decided value to a single Boolean block parameter.
+machine expand_cast(
+    typed: @|tside|::TypedSyntaxSideTable,
+    bindings: @|instance_types|::Substitution,
+    result: |rel|::PageHandle,
+    expression: |exprs|::TableCastExpression,
+    span: |rel|::SyntaxSpan,
+    stack: @mutable LowerWorkStack,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    let source: u32 = |instance_types|::lookup(bindings, get_expr_type(typed, expression.value));
+    let target: u32 = |instance_types|::lookup(bindings, get_expr_type(typed, result));
+    transition {
+        expression.form.tag != |semantics|::CAST_FORM_VALUE || source != |tside|::TYPE_BOOL || |tside|::type_kind(@typed.pool, target) != |tside|::TY_KIND_INT -> {
+            push_work(stack, WORK_EXPR_FINISH, result, 0, program);
+            push_work(stack, WORK_EXPR_EXPAND, expression.value, 0, program);
+        },
+        // Both decisions must fit. A signed carrier needs a bit beyond its sign.
+        |tside|::type_data_b(@typed.pool, target) <= |tside|::type_data_a(@typed.pool, target) ->
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start, span.end, target),
+        _ -> expand_boolean_value(expression.value, result, target, stack, program)
+    }
+}
+
+// Short-circuit expressions and Boolean casts share one decision.
+// The two edges supply zero or one directly in the result carrier.
 machine expand_boolean_value(
-    handle: |rel|::PageHandle,
+    condition: |rel|::PageHandle,
+    result: |rel|::PageHandle,
+    carrier: u32,
     stack: @mutable LowerWorkStack,
     program: @mutable |lpir|::LoweredProgram
 ) {
@@ -2798,12 +2843,12 @@ machine expand_boolean_value(
     let no: u32 = |lpir|::append_block(program);
     let join: u32 = |lpir|::append_block(program);
     let empty: |rel|::PageHandle = |rel|::PageHandle { .. };
-    push_work_ext(stack, WORK_VALUE_JOIN, handle, empty, join, |tside|::TYPE_BOOL, program);
-    push_work_ext(stack, WORK_BOOLEAN_RESULT, empty, empty, join, 0, program);
+    push_work_ext(stack, WORK_VALUE_JOIN, result, empty, join, carrier, program);
+    push_work_ext(stack, WORK_FALSE_RESULT, empty, empty, join, carrier, program);
     push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, no, 0, program);
-    push_work_ext(stack, WORK_BOOLEAN_RESULT, empty, empty, join, 1, program);
+    push_work_ext(stack, WORK_TRUE_RESULT, empty, empty, join, carrier, program);
     push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, yes, 0, program);
-    push_work_ext(stack, WORK_CONDITION, handle, empty, yes, no, program);
+    push_work_ext(stack, WORK_CONDITION, condition, empty, yes, no, program);
 }
 
 // lower/control/conditions.rs::branch_condition_chain. Each operand
@@ -3714,7 +3759,7 @@ machine drain_lower_worklist(
                                                     match {
                                                         folded.kind != |pside|::CONST_NONE -> push_work(stack, WORK_EXPR_FINISH, work.handle, 0, program),
                                                         expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or ->
-                                                            expand_boolean_value(work.handle, stack, program),
+                                                            expand_boolean_value(work.handle, work.handle, |tside|::TYPE_BOOL, stack, program),
                                                         _ -> {
                                                             push_work(stack, WORK_EXPR_FINISH, work.handle, 0, program);
                                                             push_work(stack, WORK_EXPR_EXPAND, expression.right, 0, program);
@@ -3738,6 +3783,16 @@ machine drain_lower_worklist(
                                                             ),
                                                         false -> push_work(stack, WORK_EXPR_FINISH, work.handle, 0, program)
                                                     },
+                                                |exprs|::ExpressionNode::Cast { expression } ->
+                                                    expand_cast(
+                                                        typed,
+                                                        @val_map.substitutions,
+                                                        work.handle,
+                                                        expression,
+                                                        tables.expressions.spans[slot].span,
+                                                        stack,
+                                                        program
+                                                    ),
                                                 _ -> {
                                                     // Preserve the position of this call while its arguments are lowered independently.
                                                     let finish: u8 = match work.kind == WORK_SUSPENSION_ROOT && node in |exprs|::ExpressionNode::Call {
@@ -3745,8 +3800,7 @@ machine drain_lower_worklist(
                                                         false -> WORK_EXPR_FINISH
                                                     };
                                                     push_work(stack, finish, work.handle, 0u32, program);
-                                                    match !(node in |exprs|::ExpressionNode::Cast) && (folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT
-                                                            || folded.kind == |pside|::CONST_BOOL) {
+                                                    match folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT || folded.kind == |pside|::CONST_BOOL {
                                                         true -> {},
                                                         false -> {
                                                             match node {
@@ -3754,8 +3808,6 @@ machine drain_lower_worklist(
                                                                     push_work(stack, WORK_EXPR_EXPAND, expression.operand, 0u32, program),
                                                                 |exprs|::ExpressionNode::Borrow { expression } ->
                                                                     push_work(stack, WORK_EXPR_EXPAND, expression.target, 0u32, program),
-                                                                |exprs|::ExpressionNode::Cast { expression } ->
-                                                                    push_work(stack, WORK_EXPR_EXPAND, expression.value, 0u32, program),
                                                                 |exprs|::ExpressionNode::Call { value } ->
                                                                     match prepared.calls[slot].target {
                                                                         |pside|::CallTarget::Selection { request } -> {
@@ -4138,8 +4190,8 @@ machine drain_lower_worklist(
                             };
                             block_id
                         },
-                        work.kind == WORK_BOOLEAN_RESULT -> {
-                            let value: u32 = |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_BOOL, |tside|::TYPE_BOOL, 0, 0, work.aux_u32 as u64);
+                        work.kind == WORK_FALSE_RESULT || work.kind == WORK_TRUE_RESULT -> {
+                            let value: u32 = scalar_bit(typed, work.aux_u32, block_id, work.kind == WORK_TRUE_RESULT, program);
                             |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_JUMP, value, 0, work.local_id, 0);
                             block_id
                         },

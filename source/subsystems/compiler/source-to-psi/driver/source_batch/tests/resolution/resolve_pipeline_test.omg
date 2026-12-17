@@ -3385,6 +3385,29 @@ public machine test_application_publishes_lossless_integer_casts()
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
     check(
+        "machine number(flag: bool) -> i8 { flag as i8 } machine main() { let n: i8 = number(true); }",
+        true,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(
+        "machine number(a: bool, b: bool) -> u1 { (a && b) as u1 } machine main() { let n: u1 = number(true, false); }",
+        true,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(
+        "machine number(flag: bool) -> u24 { match flag { true -> 1u24, false -> 0u24 } } machine main() { let n: u24 = number(true); }",
+        true,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    let narrow: @[u8] = "machine number(flag: bool) -> i1 { flag as i1 } machine main() { let n: i1 = number(true); }";
+    require_ok(|envelope|::parse_through_check_text(narrow, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    check(
         "machine plus(x: u8) -> u16 { (x as u16) + 1u16 } machine main() { let n: u16 = plus(255u8); }",
         true,
         @mutable workspace,
