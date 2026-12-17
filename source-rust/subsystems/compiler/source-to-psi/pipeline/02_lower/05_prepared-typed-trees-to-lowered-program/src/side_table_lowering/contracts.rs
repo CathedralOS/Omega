@@ -1096,6 +1096,79 @@ pub(super) fn indexed_clauses(
     Ok(result)
 }
 
+/// Lowers `requires` clauses of a generic machine over its rigid `const` width
+/// parameters (ignoring clauses that reference runtime parameters, since runtime
+/// inputs cannot prove their own width positive).
+pub(crate) fn lower_generic_width_requires(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    width_param_names: &[String],
+    signature: &Signature,
+    requires_facts: &[ProofFact],
+) -> Vec<Proposition> {
+    let formal_values = signature.formal_values();
+    let formal_count = width_param_names.len();
+    let scope = ClauseScope {
+        machine_id,
+        spec_type_args: &[],
+        formal_names: width_param_names.to_vec(),
+        formal_types: signature.parameters[..formal_count].to_vec(),
+        formal_domains: vec![None; formal_count],
+        formal_values: formal_values[..formal_count].to_vec(),
+        formal_places: vec![None; formal_count],
+        formal_is_borrowed: vec![false; formal_count],
+        result_value: None,
+        result_policy: None,
+        result_place: None,
+        self_structural: None,
+        self_data_definition: None,
+        self_scalar: None,
+        const_bindings: Vec::new(),
+        composite_const_bindings: Vec::new(),
+        type_param_bindings: Vec::new(),
+        active_case: None,
+        place_version: ContentPlaceVersion::Entry,
+        is_state_signature: false,
+        is_boundary_ensures: false,
+        arg_substitutions: Vec::new(),
+        parent_substitutions: Vec::new(),
+        inline_depth: 0,
+    };
+
+    fn collect_conjuncts(
+        syntax: &syntax_trees::SyntaxTrees,
+        expr: syntax_trees::expression::ExpressionHandle,
+        out: &mut Vec<ProofFact>,
+    ) {
+        if let syntax_trees::expression::ExpressionNode::Binary(binary) =
+            syntax.expressions.expression(expr)
+            && binary.operator == syntax_trees::expression::BinaryOperator::And
+        {
+            collect_conjuncts(syntax, binary.left, out);
+            collect_conjuncts(syntax, binary.right, out);
+            return;
+        }
+        out.push(ProofFact::Expression(expr));
+    }
+
+    let mut facts = Vec::new();
+    for fact in requires_facts {
+        match fact {
+            ProofFact::Expression(expr) => collect_conjuncts(context.syntax, *expr, &mut facts),
+            other => facts.push(other.clone()),
+        }
+    }
+
+    let mut lowered = Vec::new();
+    for fact in facts {
+        let mut clause_out = Vec::new();
+        if lower_proof_fact(context, &scope, fact, &mut clause_out).is_ok() {
+            lowered.extend(clause_out);
+        }
+    }
+    lowered
+}
+
 pub(crate) fn lower_data_requires(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,

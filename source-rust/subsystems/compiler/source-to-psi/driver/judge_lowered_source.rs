@@ -841,13 +841,46 @@ impl SourcePublication {
         };
         stats.record_lowered_elaboration(&elaboration);
 
+        let declaration_forms = if matches!(
+            publication_kind,
+            terminal_codec::TerminalPublication::Portable
+        ) {
+            match prepared_typed_trees_to_lowered_program::lower_side_table_declaration_forms(
+                prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
+                    syntax: &typed.ast,
+                    dense_index: &typed.dense_index,
+                    resolved: &typed.resolved,
+                    typed: &typed.typed,
+                    prepared: &prepared,
+                    entry_specialization,
+                },
+                semantic_vocabulary::IntegerType::supported_address_representation(),
+            ) {
+                Ok(forms) => forms,
+                Err(refusal) => {
+                    return Err(prepare_typed_source::SourcePreparationFailure {
+                        diagnostics: DiagnosticStage::Lowering.attribute(vec![
+                            diagnostics::Diagnostic::error(format!(
+                                "side-table declaration-form lowering refused ({:?}) at {:?}: {}",
+                                refusal.reason, refusal.site, refusal.detail
+                            )),
+                        ]),
+                        accounting,
+                    });
+                }
+            }
+        } else {
+            Vec::new()
+        };
+
         // Drop all frontend AST and side-table memory at the Stage 05 translation cliff.
         drop(prepared);
         drop(typed);
 
         let compilation =
-            crate::driver::side_table_pipeline::SideTableLoweredCompilation::from_elaboration(
+            crate::driver::side_table_pipeline::SideTableLoweredCompilation::from_elaboration_with_forms(
                 elaboration,
+                declaration_forms,
             );
         let checked = timings
             .record_result(stages::CHECK, || {

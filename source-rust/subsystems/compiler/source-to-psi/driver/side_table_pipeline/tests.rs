@@ -3850,6 +3850,12 @@ fn stage05_tail_deref_inferred_service_width_named_const_and_record_const_twins(
         "samples/spec/language/unannotated_direct_boundary_call/invalid_local/main.omg",
         "samples/spec/language/data_where_standing/predicate_helper/invalid_local/main.omg",
         "samples/spec/language/data_where_standing/predicate_helper/invalid_const_name_window/main.omg",
+        "samples/spec/language/data_where_standing/predicate_helper/controls/literal_invalid/main.omg",
+        "samples/spec/language/integer_width_positive/invalid_unproved_width/main.omg",
+        "samples/spec/language/data_where_standing/write_only/controls/enclosing_array_violation/main.omg",
+        "samples/spec/language/data_where_standing/write_only/controls/enclosing_owner_violation/main.omg",
+        "samples/spec/language/data_where_standing/write_only/controls/outer_owner_violation/main.omg",
+        "samples/spec/language/data_where_standing/write_only/controls/recast_owner_violation/main.omg",
     ];
     for rel in negative_samples {
         let res = publish_sample_entry_with_imports(&root, rel, &library_root);
