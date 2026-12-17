@@ -189,8 +189,8 @@ machine retain_pages(
         !|consumed|::absorb(@work.inputs.files[..count], @work.inputs.pool[..extent], @mutable work.consumption) -> {
             work.capture = |consumed|::Start::Invalid;
         },
-        work.consumption.toolchain_files != |prelude|::PRELUDE_UNIT_COUNT -> {
-            // The receiving library still requires exactly the base prelude.
+        work.consumption.build_files != 0 || work.consumption.toolchain_files != |prelude|::PRELUDE_UNIT_COUNT -> {
+            // The leaf receipt covers the base prelude and Product queries only.
             work.capture = |consumed|::Start::Pending;
         },
         _ -> {}
