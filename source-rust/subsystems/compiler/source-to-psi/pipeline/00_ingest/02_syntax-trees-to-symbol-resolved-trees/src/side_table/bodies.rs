@@ -71,34 +71,36 @@ pub(crate) fn resolve_all_bodies(
                 }
             }
             Item::Conformance(conformance) => {
-                if let Some(conf_symbol) = sink.item_symbol(item_handle) {
+                if let Some(conformance_symbol) = sink.item_symbol(item_handle) {
                     let source_id = conformance.trait_name.source_span().source_id;
                     let trait_text = conformance.trait_name.as_str(ast);
                     if !trait_text.is_empty()
                         && let QualifiedNameLookup::Resolved { symbol, .. } = symbols
                             .resolve_path_str(
                                 sink.side_table,
-                                conf_symbol,
+                                conformance_symbol,
                                 source_id,
                                 trait_text,
                                 NS_TYPE | NS_CONFORMANCE,
                             )
-                        && let Some(record) = symbols.record_mut(conf_symbol)
+                        && let Some(record) = symbols.record_mut(conformance_symbol)
                     {
                         record.alias_target_symbol = Some(symbol);
                         // Keep the declared implementation even if no caller instantiates it.
                         if conformance.alias.is_some()
                             && !sink.side_table.bind_static_descriptor(
                                 conformance.trait_name.source_span(),
-                                conf_symbol,
-                                Some(symbol),
+                                StaticDescriptor::Conformance {
+                                    symbol: conformance_symbol,
+                                    implemented_trait: Some(symbol),
+                                },
                             )
                         {
                             SideTableSymbolIndex::record_refusal(
                                 sink.side_table,
                                 ResolveRefusalKind::InvalidHandle,
                                 conformance.trait_name.source_span(),
-                                Some(conf_symbol),
+                                Some(conformance_symbol),
                                 None,
                             );
                         }
