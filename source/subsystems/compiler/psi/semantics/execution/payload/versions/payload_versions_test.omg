@@ -218,3 +218,104 @@ machine scalar_captures_arrivals_and_transfers_test()
     assert_true(|cap|::classify_resident_value_transfer(true, false, true) == |cap|::TRANSFER_UNRESOLVED_ADDR);
     assert_true(|cap|::classify_resident_value_transfer(true, false, false) == |cap|::TRANSFER_COMPLETE);
 }
+
+machine dense_version_flow_and_entry_fast_path_test()
+    satisfies PsiSemanticsPayloadVersionsTests::run
+    crashes? Trap
+{
+    // 1. Entry fast-path verdict (`#20047`).
+    assert_true(|ver|::check_entry_version_fast_path(|ver|::START_ENTRY, false, false, false, false, false, true) == |ver|::ENTRY_FAST_PATH_PRESERVED);
+    assert_true(|ver|::check_entry_version_fast_path(|ver|::START_ENTRY, false, false, false, false, false, false) == |ver|::ENTRY_FAST_PATH_ABSENT);
+    // Any unresolved write, invalidation, def/param root, overlapping derivation, or non-Entry start falls back.
+    assert_true(|ver|::check_entry_version_fast_path(|ver|::START_BEFORE, false, false, false, false, false, true) == |ver|::ENTRY_FAST_PATH_FALLBACK);
+    assert_true(|ver|::check_entry_version_fast_path(|ver|::START_ENTRY, true, false, false, false, false, true) == |ver|::ENTRY_FAST_PATH_FALLBACK);
+    assert_true(|ver|::check_entry_version_fast_path(|ver|::START_ENTRY, false, false, true, false, false, true) == |ver|::ENTRY_FAST_PATH_FALLBACK);
+    assert_true(|ver|::check_entry_version_fast_path(|ver|::START_ENTRY, false, false, false, false, true, true) == |ver|::ENTRY_FAST_PATH_FALLBACK);
+
+    // 2. `version_flow_from_dense` filters edges strictly via the dense `edge_mask` bitset.
+    // Diamond: step 0 -> step 1 (e0, clean) -> step 3 (e2); step 0 -> step 2 (e1, modifies_home) -> step 3 (e3).
+    let steps: [|ver|::VersionStepRow; 4] = [
+        |ver|::VersionStepRow { modifies_home: false, edge_start: 0u64, edge_len: 2u64 },
+        |ver|::VersionStepRow { modifies_home: false, edge_start: 2u64, edge_len: 1u64 },
+        |ver|::VersionStepRow { modifies_home: true, edge_start: 3u64, edge_len: 1u64 },
+        |ver|::VersionStepRow { modifies_home: false, edge_start: 0u64, edge_len: 0u64 }
+    ];
+    let edges: [|ver|::VersionEdgeRow; 4] = [
+        |ver|::VersionEdgeRow {
+            target_step: 1u64,
+            included: false,
+            replaces_on_arrival: false
+        },
+        |ver|::VersionEdgeRow {
+            target_step: 2u64,
+            included: false,
+            replaces_on_arrival: false
+        },
+        |ver|::VersionEdgeRow {
+            target_step: 3u64,
+            included: false,
+            replaces_on_arrival: false
+        },
+        |ver|::VersionEdgeRow {
+            target_step: 3u64,
+            included: false,
+            replaces_on_arrival: false
+        }
+    ];
+
+    // Mask with only clean path {e0, e2} = 0b0101 = 5 -> preserved!
+    let clean_mask: [u64; 1] = [5u64];
+    mutable versions_ok: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable queued_ok: [bool; 4] = [false, false, false, false];
+    mutable queue: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let ok_res: u8 = |ver|::version_flow_from_dense(
+        @steps[..],
+        @edges[..],
+        @clean_mask[..],
+        0u64,
+        |ver|::START_ENTRY,
+        0u64,
+        3u64,
+        @mutable versions_ok[..],
+        @mutable queued_ok[..],
+        @mutable queue[..],
+        16u64
+    );
+    assert_true(ok_res == |ver|::VER_OK_TRUE);
+
+    // Mask including dirty branch {e0, e1, e2, e3} = 0b1111 = 15 -> modified along e1->e3 -> VER_OK_FALSE!
+    let dirty_mask: [u64; 1] = [15u64];
+    mutable versions_bad: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable queued_bad: [bool; 4] = [false, false, false, false];
+    let bad_res: u8 = |ver|::version_flow_from_dense(
+        @steps[..],
+        @edges[..],
+        @dirty_mask[..],
+        0u64,
+        |ver|::START_ENTRY,
+        0u64,
+        3u64,
+        @mutable versions_bad[..],
+        @mutable queued_bad[..],
+        @mutable queue[..],
+        16u64
+    );
+    assert_true(bad_res == |ver|::VER_OK_FALSE);
+}

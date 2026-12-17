@@ -426,3 +426,211 @@ public machine version_flow_from(
         }
     }
 }
+
+// =========================================================================
+// Dense edge-bitset version propagation and `VersionStart::Entry` fast path
+// (`#20047`, `payload/versions.rs`).
+// =========================================================================
+
+public const ENTRY_FAST_PATH_FALLBACK: u8 = 0u8;
+public const ENTRY_FAST_PATH_PRESERVED: u8 = 1u8;
+public const ENTRY_FAST_PATH_ABSENT: u8 = 2u8;
+
+public machine edge_mask_contains(
+    edge_mask: @[u64],
+    edge_id: u64
+) -> bool {
+    let word_idx: u64 = edge_id / 64u64;
+    let bit: u64 = edge_id % 64u64;
+    match word_idx < edge_mask.length {
+        false -> false,
+        true -> (edge_mask[word_idx] & (1u64 << bit)) != 0u64
+    }
+}
+
+// Mirrors `#20047` `require_preserved_from` `VersionStart::Entry` fast path:
+// when no unresolved write, invalidation, definition, parameter rebinding, or
+// reachable derivation can overlap the target home, entry reachability decides
+// preservation directly in O(1) without running predecessor/version BFS.
+public machine check_entry_version_fast_path(
+    start_kind: u8,
+    has_unresolved_writes: bool,
+    has_invalidations: bool,
+    has_def_root: bool,
+    has_param_root: bool,
+    has_overlapping_reachable_derivation: bool,
+    obs_entry_reachable: bool
+) -> u8 {
+    match start_kind == START_ENTRY && !has_unresolved_writes && !has_invalidations && !has_def_root && !has_param_root && !has_overlapping_reachable_derivation {
+        false -> ENTRY_FAST_PATH_FALLBACK,
+        true ->
+            match obs_entry_reachable {
+                true -> ENTRY_FAST_PATH_PRESERVED,
+                false -> ENTRY_FAST_PATH_ABSENT
+            }
+    }
+}
+
+machine propagate_dense_version_edges_loop(
+    edges: @[VersionEdgeRow],
+    edge_mask: @[u64],
+    idx: u64,
+    end: u64,
+    after: bool,
+    versions: @mutable [u8],
+    queued: @mutable [bool],
+    queue: @mutable [u64],
+    q_tail: u64
+) -> u64
+    requires idx <= end
+    requires end <= edges.length
+    requires versions.length == queued.length
+    requires q_tail <= queue.length
+    ensures result <= queue.length
+    terminates by end - idx
+{
+    transition (idx == end) {
+        true -> q_tail,
+        false -> {
+            let edge: VersionEdgeRow = edges[idx];
+            transition (!edge_mask_contains(edge_mask, idx) || edge.target_step >= versions.length) {
+                true -> propagate_dense_version_edges_loop(edges, edge_mask, idx + 1u64, end, after, versions, queued, queue, q_tail),
+                false -> {
+                    let arrival: bool = after && !edge.replaces_on_arrival;
+                    let target: u64 = edge.target_step;
+                    let joined: u8 = join_version_state(versions[target], arrival);
+                    transition (versions[target] == joined) {
+                        true -> propagate_dense_version_edges_loop(edges, edge_mask, idx + 1u64, end, after, versions, queued, queue, q_tail),
+                        false -> {
+                            versions[target] = joined;
+                            transition (!queued[target] && q_tail < queue.length) {
+                                true -> {
+                                    queued[target] = true;
+                                    queue[q_tail] = target;
+                                    propagate_dense_version_edges_loop(edges, edge_mask, idx + 1u64, end, after, versions, queued, queue, q_tail + 1u64)
+                                },
+                                false -> propagate_dense_version_edges_loop(edges, edge_mask, idx + 1u64, end, after, versions, queued, queue, q_tail)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine version_bfs_dense_loop(
+    steps: @[VersionStepRow],
+    edges: @[VersionEdgeRow],
+    edge_mask: @[u64],
+    start_kind: u8,
+    start_step: u64,
+    versions: @mutable [u8],
+    queued: @mutable [bool],
+    queue: @mutable [u64],
+    q_head: u64,
+    q_tail: u64,
+    max_steps: u64
+) -> u8
+    requires versions.length == steps.length
+    requires queued.length == steps.length
+    requires q_head <= q_tail
+    requires q_tail <= queue.length
+    terminates by queue.length - q_head
+{
+    transition (q_head == q_tail || q_head >= max_steps) {
+        true -> VER_OK_TRUE,
+        false -> {
+            let cur: u64 = queue[q_head];
+            transition (cur >= steps.length) {
+                true -> VER_ERR_ABSENT,
+                false -> {
+                    queued[cur] = false;
+                    let st: u8 = versions[cur];
+                    transition (st == STATE_UNSEEN) {
+                        true -> VER_ERR_INVALID_FLOW,
+                        false -> {
+                            let step: VersionStepRow = steps[cur];
+                            let after: bool = (start_kind == START_COMPLETED && cur == start_step) || ((st == STATE_TRUE || (start_kind == START_BEFORE
+                                && cur == start_step)) && !step.modifies_home);
+                            let e_start: u64 = step.edge_start;
+                            let e_len: u64 = step.edge_len;
+                            transition (e_start <= edges.length && e_len <= edges.length - e_start) {
+                                false -> VER_ERR_INVALID_FLOW,
+                                true -> {
+                                    let next_tail: u64 = propagate_dense_version_edges_loop(
+                                        edges,
+                                        edge_mask,
+                                        e_start,
+                                        e_start + e_len,
+                                        after,
+                                        versions,
+                                        queued,
+                                        queue,
+                                        q_tail
+                                    );
+                                    transition (q_head + 1u64 <= next_tail) {
+                                        true ->
+                                            version_bfs_dense_loop(
+                                                steps,
+                                                edges,
+                                                edge_mask,
+                                                start_kind,
+                                                start_step,
+                                                versions,
+                                                queued,
+                                                queue,
+                                                q_head + 1u64,
+                                                next_tail,
+                                                max_steps
+                                            ),
+                                        false -> VER_ERR_INVALID_FLOW
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `versions.rs::version_flow_from_dense` (`#20047`): propagates
+// preservation along dense edge indices filtered by `edge_mask` bitset without
+// per-edge binary searches.
+public machine version_flow_from_dense(
+    steps: @[VersionStepRow],
+    edges: @[VersionEdgeRow],
+    edge_mask: @[u64],
+    entry_step: u64,
+    start_kind: u8,
+    start_step: u64,
+    obs_step: u64,
+    versions: @mutable [u8],
+    queued: @mutable [bool],
+    queue: @mutable [u64],
+    fuel: u64
+) -> u8
+    requires versions.length == steps.length
+    requires queued.length == steps.length
+{
+    transition (entry_step >= steps.length || obs_step >= steps.length || (start_kind != START_ENTRY && start_step >= steps.length) || queue.length == 0u64) {
+        true -> VER_ERR_ABSENT,
+        false -> {
+            versions[entry_step] = initial_version_state(start_kind);
+            queued[entry_step] = true;
+            queue[0u64] = entry_step;
+            let status: u8 = version_bfs_dense_loop(steps, edges, edge_mask, start_kind, start_step, versions, queued, queue, 0u64, 1u64, fuel);
+            transition (status != VER_OK_TRUE) {
+                true -> status,
+                false -> {
+                    transition (versions[obs_step] == STATE_TRUE) {
+                        true -> VER_OK_TRUE,
+                        false -> VER_OK_FALSE
+                    }
+                }
+            }
+        }
+    }
+}

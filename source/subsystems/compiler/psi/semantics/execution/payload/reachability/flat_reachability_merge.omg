@@ -293,3 +293,437 @@ public machine incoming_csr_range(
 {
     IncomingRange { start: offsets[dst_idx], end: offsets[dst_idx + 1u64] }
 }
+
+// =========================================================================
+// Dense forward CSR, entry-reachability bitset, dense predecessor edge mask,
+// and root-summary lookup (`#20047`, `payload/reachability.rs`).
+// =========================================================================
+
+public machine bitset_test_bit(
+    words: @[u64],
+    index: u64
+) -> bool {
+    let word_idx: u64 = index / 64u64;
+    let bit: u64 = index % 64u64;
+    match word_idx < words.length {
+        false -> false,
+        true -> (words[word_idx] & (1u64 << bit)) != 0u64
+    }
+}
+
+// Sets `index` in `words`; returns `true` iff the bit transitioned `0 -> 1`.
+public machine bitset_set_bit(
+    words: @mutable [u64],
+    index: u64
+) -> bool {
+    let word_idx: u64 = index / 64u64;
+    let bit: u64 = index % 64u64;
+    match word_idx < words.length {
+        false -> false,
+        true -> {
+            let mask: u64 = 1u64 << bit;
+            let cur: u64 = words[word_idx];
+            match (cur & mask) != 0u64 {
+                true -> false,
+                false -> {
+                    words[word_idx] = cur | mask;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine zero_u64_slice(
+    buf: @mutable [u64],
+    pos: u64,
+    end: u64
+)
+    requires pos <= end && end <= buf.length
+    terminates by end - pos
+{
+    transition pos < end {
+        true -> {
+            buf[pos] = 0u64;
+            zero_u64_slice(buf, pos + 1u64, end)
+        },
+        false -> {}
+    }
+}
+
+// Builds a dense forward CSR (`forward_offsets[src]..forward_offsets[src + 1]`
+// indexing `forward_targets` and `forward_edge_ids`) in two linear passes over
+// `edges`. Mirrors `IncomingFlow::forward_offsets` / `forward_targets` (`#20047`).
+public machine build_forward_csr(
+    node_count: u64,
+    edges: @[|pr|::FlowEdgeDesc],
+    forward_offsets: @mutable [u64],
+    forward_targets: @mutable [u64],
+    forward_edge_ids: @mutable [u64],
+    cursors_scratch: @mutable [u64]
+) -> IncomingCsrBuildResult {
+    match node_count >= 18446744073709551615u64 || node_count + 1u64 > forward_offsets.length || node_count > cursors_scratch.length || edges.length > forward_targets.length
+            || edges.length > forward_edge_ids.length {
+        true -> IncomingCsrBuildResult { valid: false, total_edges: 0u64 },
+        false -> {
+            zero_u64_slice(cursors_scratch, 0u64, node_count);
+            match count_outgoing(node_count, edges, cursors_scratch, 0u64) {
+                false -> IncomingCsrBuildResult { valid: false, total_edges: 0u64 },
+                true -> {
+                    let total: u64 = prefix_sum_outgoing(node_count, forward_offsets, cursors_scratch, 0u64, 0u64, edges.length);
+                    scatter_outgoing(node_count, edges, cursors_scratch, forward_targets, forward_edge_ids, 0u64);
+                    IncomingCsrBuildResult { valid: true, total_edges: total }
+                }
+            }
+        }
+    }
+
+    machine count_outgoing(
+        node_count: u64,
+        edges: @[|pr|::FlowEdgeDesc],
+        counts: @mutable [u64],
+        ei: u64
+    ) -> bool
+        requires node_count <= counts.length && ei <= edges.length
+        terminates by edges.length - ei
+    {
+        transition ei >= edges.length {
+            true -> true,
+            false -> {
+                let e: |pr|::FlowEdgeDesc = edges[ei];
+                match e.src < node_count && e.dst < node_count {
+                    false -> false,
+                    true -> {
+                        let cur: u64 = counts[e.src];
+                        match cur < edges.length {
+                            false -> false,
+                            true -> {
+                                counts[e.src] = cur + 1u64;
+                                count_outgoing(node_count, edges, counts, ei + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine prefix_sum_outgoing(
+        node_count: u64,
+        offsets: @mutable [u64],
+        counts_and_cursors: @mutable [u64],
+        idx: u64,
+        running: u64,
+        max_edges: u64
+    ) -> u64
+        requires node_count < offsets.length && node_count <= counts_and_cursors.length && idx <= node_count && running <= max_edges
+        terminates by node_count - idx
+    {
+        transition idx >= node_count {
+            true -> {
+                offsets[idx] = running;
+                running
+            },
+            false -> {
+                let c: u64 = counts_and_cursors[idx];
+                offsets[idx] = running;
+                counts_and_cursors[idx] = running;
+                let next_running: u64 = match c <= max_edges - running {
+                    true -> running + c,
+                    false -> max_edges
+                };
+                prefix_sum_outgoing(node_count, offsets, counts_and_cursors, idx + 1u64, next_running, max_edges)
+            }
+        }
+    }
+
+    machine scatter_outgoing(
+        node_count: u64,
+        edges: @[|pr|::FlowEdgeDesc],
+        cursors: @mutable [u64],
+        targets: @mutable [u64],
+        edge_ids: @mutable [u64],
+        ei: u64
+    )
+        requires node_count <= cursors.length && edges.length <= targets.length && edges.length <= edge_ids.length && ei <= edges.length
+        terminates by edges.length - ei
+    {
+        transition ei < edges.length {
+            true -> {
+                let e: |pr|::FlowEdgeDesc = edges[ei];
+                match e.src < node_count {
+                    true -> {
+                        let slot: u64 = cursors[e.src];
+                        match slot < edges.length {
+                            true -> {
+                                targets[slot] = e.dst;
+                                edge_ids[slot] = ei;
+                                cursors[e.src] = slot + 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scatter_outgoing(node_count, edges, cursors, targets, edge_ids, ei + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Mirrors `IncomingFlow::compute_entry_reachable` (`#20047`): BFS from
+// `entry_idx` along forward CSR populating the dense `reachable_bits` bitset.
+public machine compute_entry_reachable_bits(
+    node_count: u64,
+    entry_idx: u64,
+    forward_offsets: @[u64],
+    forward_targets: @[u64],
+    reachable_bits: @mutable [u64],
+    queue_scratch: @mutable [u64]
+) -> bool {
+    let words_needed: u64 = match node_count == 0u64 {
+        true -> 0u64,
+        false -> ((node_count - 1u64) / 64u64) + 1u64
+    };
+    match node_count == 0u64 || entry_idx >= node_count || node_count >= 18446744073709551615u64 || node_count + 1u64 > forward_offsets.length
+            || words_needed > reachable_bits.length || node_count > queue_scratch.length {
+        true -> false,
+        false -> {
+            zero_u64_slice(reachable_bits, 0u64, words_needed);
+            _ = bitset_set_bit(reachable_bits, entry_idx);
+            queue_scratch[0u64] = entry_idx;
+            bfs_forward(node_count, forward_offsets, forward_targets, reachable_bits, queue_scratch, 0u64, 1u64)
+        }
+    }
+
+    machine push_neighbors(
+        node_count: u64,
+        forward_targets: @[u64],
+        pos: u64,
+        end: u64,
+        reachable_bits: @mutable [u64],
+        queue: @mutable [u64],
+        tail: u64
+    ) -> u64
+        requires pos <= end && end <= forward_targets.length && tail <= queue.length
+        ensures result <= queue.length
+        terminates by end - pos
+    {
+        transition pos >= end {
+            true -> tail,
+            false -> {
+                let dst: u64 = forward_targets[pos];
+                match dst < node_count && bitset_set_bit(reachable_bits, dst) && tail < queue.length {
+                    true -> {
+                        queue[tail] = dst;
+                        push_neighbors(node_count, forward_targets, pos + 1u64, end, reachable_bits, queue, tail + 1u64)
+                    },
+                    false -> push_neighbors(node_count, forward_targets, pos + 1u64, end, reachable_bits, queue, tail)
+                }
+            }
+        }
+    }
+
+    machine bfs_forward(
+        node_count: u64,
+        forward_offsets: @[u64],
+        forward_targets: @[u64],
+        reachable_bits: @mutable [u64],
+        queue: @mutable [u64],
+        head: u64,
+        tail: u64
+    ) -> bool
+        requires node_count < forward_offsets.length && head <= tail && tail <= queue.length
+        terminates by queue.length - head
+    {
+        transition head >= tail {
+            true -> true,
+            false -> {
+                let src: u64 = queue[head];
+                match src >= node_count {
+                    true -> false,
+                    false -> {
+                        let start: u64 = forward_offsets[src];
+                        let end: u64 = forward_offsets[src + 1u64];
+                        match start > end || end > forward_targets.length {
+                            true -> false,
+                            false -> {
+                                let next_tail: u64 = push_neighbors(node_count, forward_targets, start, end, reachable_bits, queue, tail);
+                                match head + 1u64 <= next_tail {
+                                    true -> bfs_forward(node_count, forward_offsets, forward_targets, reachable_bits, queue, head + 1u64, next_tail),
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `QueryFlow::predecessor_edge_mask_with_incoming` (`#20047`):
+// backward BFS from `query_idx` through the incoming CSR marking feasible
+// predecessor edge IDs (`e.ordinal`) in the dense `edge_mask` bitset without sorting.
+public machine predecessor_edge_mask_from_incoming(
+    node_count: u64,
+    edge_count: u64,
+    query_idx: u64,
+    incoming_offsets: @[u64],
+    incoming_edges: @[IncomingEdge],
+    edge_mask: @mutable [u64],
+    visited_bits: @mutable [u64],
+    queue_scratch: @mutable [u64]
+) -> bool {
+    let node_words: u64 = match node_count == 0u64 {
+        true -> 0u64,
+        false -> ((node_count - 1u64) / 64u64) + 1u64
+    };
+    let edge_words: u64 = match edge_count == 0u64 {
+        true -> 0u64,
+        false -> ((edge_count - 1u64) / 64u64) + 1u64
+    };
+    match node_count == 0u64 || query_idx >= node_count || node_count >= 18446744073709551615u64 || node_count + 1u64 > incoming_offsets.length
+            || node_words > visited_bits.length || edge_words > edge_mask.length || node_count > queue_scratch.length {
+        true -> false,
+        false -> {
+            zero_u64_slice(edge_mask, 0u64, edge_words);
+            zero_u64_slice(visited_bits, 0u64, node_words);
+            _ = bitset_set_bit(visited_bits, query_idx);
+            queue_scratch[0u64] = query_idx;
+            bfs_backward(node_count, incoming_offsets, incoming_edges, edge_mask, visited_bits, queue_scratch, 0u64, 1u64)
+        }
+    }
+
+    machine walk_incoming(
+        node_count: u64,
+        incoming_edges: @[IncomingEdge],
+        pos: u64,
+        end: u64,
+        edge_mask: @mutable [u64],
+        visited_bits: @mutable [u64],
+        queue: @mutable [u64],
+        tail: u64
+    ) -> u64
+        requires pos <= end && end <= incoming_edges.length && tail <= queue.length
+        ensures result <= queue.length
+        terminates by end - pos
+    {
+        transition pos >= end {
+            true -> tail,
+            false -> {
+                let inc: IncomingEdge = incoming_edges[pos];
+                _ = bitset_set_bit(edge_mask, inc.ordinal);
+                match inc.src_idx < node_count && bitset_set_bit(visited_bits, inc.src_idx) && tail < queue.length {
+                    true -> {
+                        queue[tail] = inc.src_idx;
+                        walk_incoming(node_count, incoming_edges, pos + 1u64, end, edge_mask, visited_bits, queue, tail + 1u64)
+                    },
+                    false -> walk_incoming(node_count, incoming_edges, pos + 1u64, end, edge_mask, visited_bits, queue, tail)
+                }
+            }
+        }
+    }
+
+    machine bfs_backward(
+        node_count: u64,
+        incoming_offsets: @[u64],
+        incoming_edges: @[IncomingEdge],
+        edge_mask: @mutable [u64],
+        visited_bits: @mutable [u64],
+        queue: @mutable [u64],
+        head: u64,
+        tail: u64
+    ) -> bool
+        requires node_count < incoming_offsets.length && head <= tail && tail <= queue.length
+        terminates by queue.length - head
+    {
+        transition head >= tail {
+            true -> true,
+            false -> {
+                let dst: u64 = queue[head];
+                match dst >= node_count {
+                    true -> false,
+                    false -> {
+                        let start: u64 = incoming_offsets[dst];
+                        let end: u64 = incoming_offsets[dst + 1u64];
+                        match start > end || end > incoming_edges.length {
+                            true -> false,
+                            false -> {
+                                let next_tail: u64 = walk_incoming(node_count, incoming_edges, start, end, edge_mask, visited_bits, queue, tail);
+                                match head + 1u64 <= next_tail {
+                                    true -> bfs_backward(node_count, incoming_offsets, incoming_edges, edge_mask, visited_bits, queue, head + 1u64, next_tail),
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `IncomingFlow::has_def_root` / `has_param_root` (`#20047`):
+// linear scan for small slices (<= 8 entries), binary search otherwise.
+public machine root_in_sorted_summary(
+    roots: @[u64],
+    target_root: u64
+) -> bool {
+    match roots.length <= 8u64 {
+        true -> scan_linear(roots, target_root, 0u64),
+        false -> scan_bsearch(roots, target_root, 0u64, roots.length)
+    }
+
+    machine scan_linear(
+        roots: @[u64],
+        target: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= roots.length
+        terminates by roots.length - idx
+    {
+        transition idx >= roots.length {
+            true -> false,
+            false ->
+                match roots[idx] == target {
+                    true -> true,
+                    false -> scan_linear(roots, target, idx + 1u64)
+                }
+        }
+    }
+
+    machine scan_bsearch(
+        roots: @[u64],
+        target: u64,
+        lo: u64,
+        span: u64
+    ) -> bool
+        requires lo <= roots.length && span <= roots.length - lo
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> false,
+            false -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                transition half <= span_m1 && half < roots.length - lo {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let val: u64 = roots[mid];
+                        match val == target {
+                            true -> true,
+                            false ->
+                                match val < target {
+                                    true -> scan_bsearch(roots, target, mid + 1u64, span_m1 - half),
+                                    false -> scan_bsearch(roots, target, lo, half)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
