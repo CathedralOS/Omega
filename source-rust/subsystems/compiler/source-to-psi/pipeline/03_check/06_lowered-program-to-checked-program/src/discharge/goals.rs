@@ -509,35 +509,44 @@ fn resolve_hypothesis_rows(
         }
         return Some(resolved);
     }
+    const EMPTY_SLOT: u32 = u32::MAX;
     let capacity = available_propositions
         .len()
         .saturating_mul(2)
         .max(ARRIVAL_HYPOTHESIS_INLINE_THRESHOLD * 2)
         .next_power_of_two();
     let mask = capacity - 1;
-    let mut slots: Vec<Option<usize>> = vec![None; capacity];
+    let mut slots: Vec<u32> = vec![EMPTY_SLOT; capacity];
     let hasher = arena::BuildIndexHasher;
     for (hypothesis_index, proposition) in available_propositions.iter().enumerate() {
+        let hypothesis_slot =
+            u32::try_from(hypothesis_index).expect("hypothesis lookup exceeded u32 limit");
+        assert!(
+            hypothesis_slot != EMPTY_SLOT,
+            "hypothesis lookup exceeded u32 limit"
+        );
         let mut slot_position = (hasher.hash_one(proposition) as usize) & mask;
         loop {
-            match slots[slot_position] {
-                None => {
-                    slots[slot_position] = Some(hypothesis_index);
-                    break;
-                }
-                Some(existing_index) if available_propositions[existing_index] == *proposition => {
-                    break;
-                }
-                Some(_) => {
-                    slot_position = (slot_position + 1) & mask;
-                }
+            let existing_slot = slots[slot_position];
+            if existing_slot == EMPTY_SLOT {
+                slots[slot_position] = hypothesis_slot;
+                break;
             }
+            if available_propositions[existing_slot as usize] == *proposition {
+                break;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
     for needed in needed_propositions {
         let mut slot_position = (hasher.hash_one(needed) as usize) & mask;
         let mut matched_index = None;
-        while let Some(existing_index) = slots[slot_position] {
+        loop {
+            let existing_slot = slots[slot_position];
+            if existing_slot == EMPTY_SLOT {
+                break;
+            }
+            let existing_index = existing_slot as usize;
             if available_propositions[existing_index] == *needed {
                 matched_index = Some(existing_index);
                 break;
