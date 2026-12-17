@@ -1,4 +1,5 @@
 use memory_atomics_and_accessors.omg as maa;
+use memory_lowering.omg as ml;
 
 public trait MemoryAtomicsAndAccessorsTests {
     machine run()
@@ -132,4 +133,478 @@ public machine test_accessor_transfers()
     // 24-bit width and unknown op_kind >= 3 are rejected.
     assert_true(!|maa|::plan_accessor_scalar_transfer(|maa|::ACCESSOR_OP_READ, 24u64, false, true, true, true).ok);
     assert_true(!|maa|::plan_accessor_scalar_transfer(3u64, 32u64, false, true, true, true).ok);
+}
+
+machine full_x86_keys(
+) -> |ml|::MemConstraintKeys {
+    |ml|::MemConstraintKeys {
+        place_pointer: 1u32,
+        cross_ref: 2u32,
+        scale_index: 3u32,
+        transport_offset: 4u32,
+        local_slot_addr: 5u32,
+        load64: 6u32,
+        store64: 7u32,
+        store32: 8u32,
+        store16: 9u32,
+        store8: 10u32,
+        norm_zero_ext_8: 11u32,
+        norm_zero_ext_16: 12u32,
+        norm_zero_ext_32: 13u32,
+        norm_sign_ext_8: 14u32,
+        norm_sign_ext_16: 15u32,
+        norm_sign_ext_32: 16u32,
+        byte_copy: 17u32,
+        leaf_copy: 18u32,
+        hosted_write_byte_i32: 19u32,
+        byte_literal_image_address: 20u32,
+        prefetch_read: 21u32,
+        control_register_read: 22u32,
+        control_register_write: 23u32,
+        system_register_read: 24u32,
+        system_register_write: 25u32,
+        port_register_read: 26u32,
+        port_register_write: 27u32,
+        model_specific_read: 28u32,
+        model_specific_write: 29u32,
+        cpu_feature_probe: 30u32,
+        time_stamp_counter_read: 31u32,
+        cpu_pause: 32u32,
+        processor_halt: 33u32,
+        swap_gs_base: 34u32,
+        software_interrupt: 35u32,
+        interrupt_control: 36u32,
+        memory_fence: 37u32
+    }
+}
+
+public machine test_atomic_access_standard_outcome_and_wide128_lowering()
+    satisfies MemoryAtomicsAndAccessorsTests::run
+    crashes? Trap
+{
+    mutable st: |ml|::MemEmitState = |ml|::MemEmitState {
+        arch: |maa|::ARCH_X86_64,
+        x86_wide_compare_exchange: false,
+        next_vreg: 10u32,
+        inst_len: 0u64,
+        fp_len: 0u64,
+        slot_len: 0u64,
+        settlement_len: 0u64,
+        scalar_def_len: 2u64,
+        wide_def_len: 2u64,
+        ptr_len: 0u64,
+        keys: full_x86_keys()
+    };
+    mutable insts: [|ml|::MemInst; 32];
+    mutable fps: [|ml|::MemFootprint; 16];
+    mutable slots: [|ml|::MemLocalSlot; 8];
+    mutable sdefs: [|ml|::MemScalarDef; 8];
+    mutable wdefs: [|ml|::MemWideDef; 8];
+    mutable ptrs: [|ml|::MemPtrEntry; 8];
+    sdefs[0u64] = |ml|::MemScalarDef {
+        value: 100u64,
+        vreg: 1u32,
+        definition_site: 0u32,
+        scalar_type: |ml|::SCALAR_U32
+    };
+    sdefs[1u64] = |ml|::MemScalarDef {
+        value: 101u64,
+        vreg: 2u32,
+        definition_site: 0u32,
+        scalar_type: |ml|::SCALAR_U64
+    };
+    wdefs[0u64] = |ml|::MemWideDef {
+        value: 200u64,
+        slot_index: 0u32,
+        definition_site: 0u32,
+        scalar_type: |ml|::SCALAR_U128
+    };
+    wdefs[1u64] = |ml|::MemWideDef {
+        value: 201u64,
+        slot_index: 1u32,
+        definition_site: 0u32,
+        scalar_type: |ml|::SCALAR_U128
+    };
+
+    // 1. Standard 32-bit FetchAdd: emits PlacePointer + TransportOffset(8) + AtomicAccess(3 ops) + NormalizeCarrier(ZeroExt32).
+    let fa_spec: |ml|::AtomicAccessSpec = |ml|::AtomicAccessSpec {
+        operation: 50u64,
+        location_place: 7u64,
+        root_access: |maa|::ACCESS_MUTABLE,
+        location_access: |maa|::ACCESS_MUTABLE,
+        field_byte_offset: 8u32,
+        geom_byte_offset: 8u32,
+        geom_byte_size: 4u32,
+        pointer_slot_count: 0u8,
+        event_kind: |ml|::ATOMIC_EV_FETCH_ADD,
+        width_bytes: 4u8,
+        storage_scalar_type: |ml|::SCALAR_U32,
+        logical_scalar_type: |ml|::SCALAR_U32,
+        logical_type_matches: true,
+        storage_type_matches: true,
+        has_single_attempt_custody: false,
+        has_outcome: false,
+        outcome_layout_matches: false,
+        form_has_outcome_operand: false,
+        has_row_result: true,
+        result_value: 102u64,
+        result_def_site: 1u32,
+        result_scalar_type: |ml|::SCALAR_U32,
+        outcome_place: 0u64,
+        outcome_tag_offset: 0u32,
+        outcome_value_offset: 0u32,
+        outcome_shape_bytes: 0u32,
+        operand_count: 1u8,
+        operand0_value: 100u64,
+        operand1_value: 0u64,
+        atomic_constraint_key: 77u32
+    };
+    assert_true(|ml|::emit_atomic_access(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable sdefs[..],
+        @mutable wdefs[..],
+        @mutable ptrs[..],
+        fa_spec
+    ) == |ml|::MEM_OK);
+    assert_true(st.inst_len == 4u64 && st.fp_len == 2u64 && st.scalar_def_len == 3u64);
+    assert_true(insts[2u64].operand_count == 3u8 && insts[2u64].op1 == 1u32);
+    assert_true(insts[3u64].sub_kind == |ml|::NORM_ZERO_EXT_32);
+
+    // 2. Single-attempt 64-bit CAS with outcome establishment (5 operands + outcome slot + tag/val stores + ptr).
+    let cas_once: |ml|::AtomicAccessSpec = |ml|::AtomicAccessSpec {
+        operation: 51u64,
+        location_place: 7u64,
+        root_access: |maa|::ACCESS_MUTABLE,
+        location_access: |maa|::ACCESS_MUTABLE,
+        field_byte_offset: 16u32,
+        geom_byte_offset: 16u32,
+        geom_byte_size: 8u32,
+        pointer_slot_count: 0u8,
+        event_kind: |ml|::ATOMIC_EV_COMPARE_EXCHANGE_ONCE,
+        width_bytes: 8u8,
+        storage_scalar_type: |ml|::SCALAR_U64,
+        logical_scalar_type: |ml|::SCALAR_U64,
+        logical_type_matches: true,
+        storage_type_matches: true,
+        has_single_attempt_custody: true,
+        has_outcome: true,
+        outcome_layout_matches: true,
+        form_has_outcome_operand: true,
+        has_row_result: false,
+        result_value: 0u64,
+        result_def_site: 0u32,
+        result_scalar_type: 0u8,
+        outcome_place: 9u64,
+        outcome_tag_offset: 0u32,
+        outcome_value_offset: 8u32,
+        outcome_shape_bytes: 16u32,
+        operand_count: 2u8,
+        operand0_value: 101u64,
+        operand1_value: 101u64,
+        atomic_constraint_key: 78u32
+    };
+    assert_true(|ml|::emit_atomic_access(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable sdefs[..],
+        @mutable wdefs[..],
+        @mutable ptrs[..],
+        cas_once
+    ) == |ml|::MEM_OK);
+    // Added: PlacePointer, TransportOffset, AtomicAccess(5 ops), LocalSlotAddress, Store8(tag), Store64(val) -> +6 = 10 insts.
+    assert_true(st.inst_len == 10u64 && st.slot_len == 1u64 && st.ptr_len == 1u64 && st.fp_len == 6u64);
+    assert_true(insts[6u64].operand_count == 5u8 && ptrs[0u64].place == 9u64);
+
+    // 3. 128-bit wide CAS gated on x86_wide_compare_exchange.
+    let cas128: |ml|::AtomicAccessSpec = |ml|::AtomicAccessSpec {
+        operation: 52u64,
+        location_place: 7u64,
+        root_access: |maa|::ACCESS_MUTABLE,
+        location_access: |maa|::ACCESS_MUTABLE,
+        field_byte_offset: 32u32,
+        geom_byte_offset: 32u32,
+        geom_byte_size: 16u32,
+        pointer_slot_count: 0u8,
+        event_kind: |ml|::ATOMIC_EV_COMPARE_EXCHANGE,
+        width_bytes: 16u8,
+        storage_scalar_type: |ml|::SCALAR_U128,
+        logical_scalar_type: |ml|::SCALAR_U128,
+        logical_type_matches: true,
+        storage_type_matches: true,
+        has_single_attempt_custody: false,
+        has_outcome: false,
+        outcome_layout_matches: false,
+        form_has_outcome_operand: false,
+        has_row_result: true,
+        result_value: 202u64,
+        result_def_site: 2u32,
+        result_scalar_type: |ml|::SCALAR_U128,
+        outcome_place: 0u64,
+        outcome_tag_offset: 0u32,
+        outcome_value_offset: 0u32,
+        outcome_shape_bytes: 0u32,
+        operand_count: 2u8,
+        operand0_value: 200u64,
+        operand1_value: 201u64,
+        atomic_constraint_key: 79u32
+    };
+    // Disabled on x86-64 -> AtomicFormUnavailable.
+    assert_true(|ml|::emit_atomic_access(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable sdefs[..],
+        @mutable wdefs[..],
+        @mutable ptrs[..],
+        cas128
+    ) == |ml|::MEM_ERR_ATOMIC_UNAVAILABLE);
+    // Enabled -> succeeds and emits 7-operand AtomicAccess128 + wide result def.
+    st.x86_wide_compare_exchange = true;
+    assert_true(|ml|::emit_atomic_access(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable sdefs[..],
+        @mutable wdefs[..],
+        @mutable ptrs[..],
+        cas128
+    ) == |ml|::MEM_OK);
+    // Added: PlacePointer, TransportOffset, 2*SlotAddr, 4*Load64, AtomicAccess128, SlotAddr, 2*Store64 = +12 -> 22 insts.
+    assert_true(st.inst_len == 22u64 && st.wide_def_len == 3u64 && wdefs[2u64].value == 202u64);
+    assert_true(insts[18u64].operand_count == 7u8 && insts[18u64].byte_width == 16u32);
+}
+
+public machine test_accessor_byte_output_and_register_access_lowering()
+    satisfies MemoryAtomicsAndAccessorsTests::run
+    crashes? Trap
+{
+    mutable st: |ml|::MemEmitState = |ml|::MemEmitState {
+        arch: |maa|::ARCH_X86_64,
+        x86_wide_compare_exchange: true,
+        next_vreg: 20u32,
+        inst_len: 0u64,
+        fp_len: 0u64,
+        slot_len: 0u64,
+        settlement_len: 0u64,
+        scalar_def_len: 3u64,
+        wide_def_len: 0u64,
+        ptr_len: 0u64,
+        keys: full_x86_keys()
+    };
+    mutable insts: [|ml|::MemInst; 32];
+    mutable fps: [|ml|::MemFootprint; 16];
+    mutable slots: [|ml|::MemLocalSlot; 8];
+    mutable settlements: [|ml|::MemSettlement; 8];
+    mutable sdefs: [|ml|::MemScalarDef; 8];
+    mutable ptrs: [|ml|::MemPtrEntry; 8];
+    sdefs[0u64] = |ml|::MemScalarDef {
+        value: 1u64,
+        vreg: 5u32,
+        definition_site: 0u32,
+        scalar_type: |ml|::SCALAR_U16
+    };
+    sdefs[1u64] = |ml|::MemScalarDef {
+        value: 2u64,
+        vreg: 6u32,
+        definition_site: 0u32,
+        scalar_type: |ml|::SCALAR_I32
+    };
+    sdefs[2u64] = |ml|::MemScalarDef {
+        value: 3u64,
+        vreg: 7u32,
+        definition_site: 0u32,
+        scalar_type: |ml|::SCALAR_U32
+    };
+
+    // 1. Structural accessor swap (displaced copy + replacement leaf copy).
+    let struct_swap: |ml|::AccessorScalarSpec = |ml|::AccessorScalarSpec {
+        operation: 10u64,
+        has_structural: true,
+        location_place: 11u64,
+        selected_matches_accessor: true,
+        readable: true,
+        runtime_indices_match: true,
+        pointer_slot_count: 1u8,
+        remaining_index_count: 1u8,
+        geom_byte_offset: 16u32,
+        op_kind: |maa|::ACCESSOR_OP_SWAP,
+        contract_id: 99u64,
+        is_structural_transfer: true,
+        uses_stable_observation: true,
+        shape_matches: true,
+        shape_byte_size: 24u32,
+        shape_alignment: 8u32,
+        has_structural_replacement: true,
+        replacement_arg_id: 42u64,
+        has_displaced: true,
+        displaced_place: 12u64,
+        displaced_type_matches: true,
+        transfer_width_bits: 0u16,
+        demand_scalar_type: 0u8,
+        has_scalar_replacement: false,
+        replacement_value: 0u64,
+        has_row_result: false,
+        result_value: 0u64,
+        result_def_site: 0u32,
+        result_scalar_type: 0u8,
+        read_constraint_key: 0u32,
+        write_constraint_key: 0u32
+    };
+    assert_true(|ml|::emit_accessor_scalar_access(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable sdefs[..],
+        @mutable ptrs[..],
+        struct_swap
+    ) == |ml|::MEM_OK);
+    // PlacePointer + CrossRef + ScaleIndex + TransportOffset + SlotAddr + ByteCopy + LeafCopy = 7 insts.
+    assert_true(st.inst_len == 7u64 && st.fp_len == 3u64 && st.slot_len == 1u64 && st.ptr_len == 1u64);
+    assert_true(ptrs[0u64].place == 12u64);
+
+    // 2. Scalar 16-bit accessor swap: read + write(work_cleared=true) + NormalizeCarrier(ZeroExt16).
+    let scalar_swap: |ml|::AccessorScalarSpec = |ml|::AccessorScalarSpec {
+        operation: 11u64,
+        has_structural: true,
+        location_place: 11u64,
+        selected_matches_accessor: true,
+        readable: true,
+        runtime_indices_match: true,
+        pointer_slot_count: 0u8,
+        remaining_index_count: 0u8,
+        geom_byte_offset: 0u32,
+        op_kind: |maa|::ACCESSOR_OP_SWAP,
+        contract_id: 100u64,
+        is_structural_transfer: false,
+        uses_stable_observation: false,
+        shape_matches: false,
+        shape_byte_size: 0u32,
+        shape_alignment: 0u32,
+        has_structural_replacement: false,
+        replacement_arg_id: 0u64,
+        has_displaced: false,
+        displaced_place: 0u64,
+        displaced_type_matches: false,
+        transfer_width_bits: 16u16,
+        demand_scalar_type: |ml|::SCALAR_U16,
+        has_scalar_replacement: true,
+        replacement_value: 1u64,
+        has_row_result: true,
+        result_value: 4u64,
+        result_def_site: 3u32,
+        result_scalar_type: |ml|::SCALAR_U16,
+        read_constraint_key: 81u32,
+        write_constraint_key: 82u32
+    };
+    assert_true(|ml|::emit_accessor_scalar_access(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable sdefs[..],
+        @mutable ptrs[..],
+        scalar_swap
+    ) == |ml|::MEM_OK);
+    // +4 insts (PlacePointer, Read, Write, Norm) -> 11 insts; write has work_cleared == true.
+    assert_true(st.inst_len == 11u64 && !insts[8u64].work_cleared && insts[9u64].work_cleared && insts[10u64].sub_kind == |ml|::NORM_ZERO_EXT_16);
+    assert_true(st.scalar_def_len == 4u64 && sdefs[3u64].value == 4u64);
+
+    // 3. HostedWriteByteI32: emits boundary slot (1,1), settlement with instruction_index = 11 - 5 = 6, and HostedWriteByteI32.
+    let hw_spec: |ml|::HostedWriteByteSpec = |ml|::HostedWriteByteSpec {
+        operation: 12u64,
+        block: 2u32,
+        block_start: 5u64,
+        boundary: 300u64,
+        execution: 400u64,
+        source_value: 2u64,
+        has_row_result: false,
+        has_empty_claim_completion: true
+    };
+    assert_true(|ml|::emit_hosted_write_byte_i32(@mutable st, @mutable insts[..], @mutable slots[..], @mutable settlements[..], @mutable sdefs[..], hw_spec) == |ml|::MEM_OK);
+    assert_true(st.inst_len == 12u64 && st.settlement_len == 1u64 && settlements[0u64].instruction_index == 6u32 && insts[11u64].op0 == 6u32);
+    // Non-i32 source (u32 value 3) refused.
+    let bad_hw: |ml|::HostedWriteByteSpec = |ml|::HostedWriteByteSpec {
+        operation: 13u64,
+        block: 2u32,
+        block_start: 5u64,
+        boundary: 300u64,
+        execution: 400u64,
+        source_value: 3u64,
+        has_row_result: false,
+        has_empty_claim_completion: true
+    };
+    assert_true(|ml|::emit_hosted_write_byte_i32(@mutable st, @mutable insts[..], @mutable slots[..], @mutable settlements[..], @mutable sdefs[..], bad_hw) == |ml|::MEM_ERR_CUSTODY);
+
+    // 4. RegisterAccess: PrefetchRead + sealed ModelSpecificEntryWrite (mirrors Rust register_access unit test) + CpuFeatureProbe + refused GDT.
+    let pf_spec: |ml|::RegisterPrefetchSpec = |ml|::RegisterPrefetchSpec {
+        operation: 14u64,
+        op_kind: |ml|::REG_OP_PREFETCH_READ,
+        source_place: 11u64,
+        backing_place_found: true,
+        backing_vreg: 99u32,
+        has_row_result: false
+    };
+    assert_true(|ml|::emit_register_prefetch(@mutable st, @mutable insts[..], pf_spec) == |ml|::MEM_OK);
+    assert_true(st.inst_len == 13u64 && insts[12u64].op0 == 99u32);
+
+    let msr_entry: |ml|::RegisterAccessSpec = |ml|::RegisterAccessSpec {
+        operation: 15u64,
+        op_kind: |ml|::REG_OP_MODEL_SPECIFIC_ENTRY_WRITE,
+        target_machine: 7u64,
+        input_count: 1u8,
+        input0_value: 3u64,
+        input1_value: 0u64,
+        has_row_result: false,
+        result_value: 0u64,
+        result_def_site: 0u32,
+        result_scalar_type: 0u8
+    };
+    assert_true(|ml|::emit_register_access(@mutable st, @mutable insts[..], @mutable sdefs[..], msr_entry) == |ml|::MEM_OK);
+    // Emitted 3 instructions: ImageAddressNativeCodeLayout -> Load64(0) -> RegisterAccess(MSR_WRITE).
+    assert_true(st.inst_len == 16u64);
+    let layout_ptr: u32 = insts[13u64].op0;
+    let entry_addr: u32 = insts[14u64].op1;
+    assert_true(insts[13u64].aux_u64 == 7u64 && insts[14u64].op0 == layout_ptr && insts[14u64].byte_offset == 0u32);
+    assert_true(insts[15u64].sub_kind == |ml|::REG_OP_MSR_WRITE && insts[15u64].op0 == 7u32 && insts[15u64].op1 == entry_addr);
+
+    // CpuFeatureProbe with Boolean result -> accepted and records scalar def.
+    let probe: |ml|::RegisterAccessSpec = |ml|::RegisterAccessSpec {
+        operation: 16u64,
+        op_kind: |ml|::REG_OP_CPU_FEATURE_PROBE,
+        target_machine: 0u64,
+        input_count: 0u8,
+        input0_value: 0u64,
+        input1_value: 0u64,
+        has_row_result: true,
+        result_value: 5u64,
+        result_def_site: 4u32,
+        result_scalar_type: |ml|::SCALAR_BOOL
+    };
+    assert_true(|ml|::emit_register_access(@mutable st, @mutable insts[..], @mutable sdefs[..], probe) == |ml|::MEM_OK);
+    assert_true(st.inst_len == 17u64 && st.scalar_def_len == 5u64 && sdefs[4u64].value == 5u64);
+
+    // GDT rejected by custody; sealed MSR write rejected on AArch64 (no MSR write key).
+    let gdt: |ml|::RegisterAccessSpec = |ml|::RegisterAccessSpec {
+        operation: 17u64,
+        op_kind: |ml|::REG_OP_GDT,
+        target_machine: 0u64,
+        input_count: 0u8,
+        input0_value: 0u64,
+        input1_value: 0u64,
+        has_row_result: false,
+        result_value: 0u64,
+        result_def_site: 0u32,
+        result_scalar_type: 0u8
+    };
+    assert_true(|ml|::emit_register_access(@mutable st, @mutable insts[..], @mutable sdefs[..], gdt) == |ml|::MEM_ERR_CUSTODY);
+    st.keys.model_specific_write = 0u32;
+    assert_true(|ml|::emit_register_access(@mutable st, @mutable insts[..], @mutable sdefs[..], msr_entry) == |ml|::MEM_ERR_UNSUPPORTED_SHAPE);
 }
