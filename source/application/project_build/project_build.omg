@@ -2427,7 +2427,7 @@ machine visit_children(
                     finish_child(command, path, host, result, 0, |children|::package_length(result), child)
                 },
                 _ -> {
-                    transition selected in |acquisition|::Result::Path || selected in |acquisition|::Result::Bundled {
+                    match selected in |acquisition|::Result::Path || selected in |acquisition|::Result::Bundled {
                         false -> false,
                         true -> {
                             let outcome: BuildInputResult = evaluate_selected(selected, slot, target, library, child);
@@ -2680,13 +2680,13 @@ machine continue_build(
             let next: Continuation = match complete {
                 false -> Continuation::Reported,
                 true -> {
-                    transition plan_children(outcome, target, inputs, parsed, @runtime.product_text[..], host, child) {
+                    match plan_children(outcome, target, inputs, parsed, @runtime.product_text[..], host, child) {
                         ChildStep::Refused { reason } -> {
                             source_error(command, "", path, "", ": ", reason);
                             Continuation::Reported
                         },
                         ChildStep::Joined { count } -> {
-                            transition {
+                            match {
                                 runtime.dependencies.query_serial != 0 || runtime.dependencies.groups.count != 0 || runtime.dependencies.providers.count != 0 || runtime.dependencies.native.count != 0 -> {
                                     source_error(command, "", path, "", ": ", "unresolved Build requests on preparing stage");
                                     Continuation::Reported

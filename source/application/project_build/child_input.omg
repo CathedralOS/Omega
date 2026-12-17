@@ -233,14 +233,14 @@ public machine capture(
                             // Workspace locators keep their held root. External
                             // locators always start at the canonical requester.
                             let depth: u64 = scopes.depth;
-                            transition {
+                            match {
                                 depth == 0 -> blocks? capture_path(host, requester, root, base_dir, inventory, cursor, parsed, inputs),
                                 depth > scopes.frames.length -> Result::InvalidRequest,
                                 _ -> {
                                     let directory: |views|::FieldSpan = scopes.frames[depth - 1].directory;
                                     let start: u64 = directory.offset;
                                     let size: u64 = directory.length;
-                                    transition {
+                                    match {
                                         scopes.used > scopes.text.length || start >= scopes.used || size == 0 || size > scopes.used - start ->
                                             Result::InvalidRequest,
                                         _ -> {
