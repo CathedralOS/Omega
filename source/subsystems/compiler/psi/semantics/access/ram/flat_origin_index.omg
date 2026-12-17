@@ -233,29 +233,23 @@ public machine lookup_callee_caller_range(
         len == 0 || target_callee == 0 -> CallerRange { .. },
         len > 0 && target_callee < edges[0].callee_id -> CallerRange { .. },
         len > 0 && target_callee > edges[len - 1].callee_id -> CallerRange { start: len, .. },
-        len > 0 -> {
+        _ -> {
             let last: u64 = len - 1;
             let start: u64 = match target_callee == edges[0].callee_id || last == 0 {
                 true -> 0,
                 false -> partition(edges, target_callee, 1, last, false)
             };
             transition {
-                start >= len -> CallerRange { start: len, .. },
                 edges[start].callee_id != target_callee -> CallerRange { start: start, .. },
                 edges[last].callee_id == target_callee -> CallerRange { start: start, count: len - start },
                 len - start >= 1 && (start + 1 >= last || edges[start + 1].callee_id != target_callee) -> CallerRange { start: start, count: 1 },
-                start + 1 < last -> {
+                _ -> {
                     let after_pair: u64 = start + 2;
                     let end: u64 = partition(edges, target_callee, after_pair, last, true);
-                    transition end >= start && end <= len && end - start <= len - start {
-                        true -> CallerRange { start: start, count: end - start },
-                        false -> CallerRange { .. }
-                    }
-                },
-                _ -> CallerRange { .. }
+                    CallerRange { start: start, count: end - start }
+                }
             }
-        },
-        _ -> CallerRange { .. }
+        }
     }
 
     machine partition(

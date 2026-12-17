@@ -1015,12 +1015,7 @@ public machine descriptor_closure(
                                 true -> ClosureOutcome { kind: CLOSURE_ROW_ERROR, value: failed.error_code },
                                 false -> {
                                     transition missing_count > 0u64 {
-                                        true -> {
-                                            transition missing_ids.length > 0u64 {
-                                                true -> ClosureOutcome { kind: CLOSURE_MISSING_MACHINE, value: missing_ids[0u64] },
-                                                false -> ClosureOutcome { kind: CLOSURE_BUDGET_EXCEEDED, value: 0u64 }
-                                            }
-                                        },
+                                        true -> ClosureOutcome { kind: CLOSURE_MISSING_MACHINE, value: missing_ids[0u64] },
                                         false -> ClosureOutcome { kind: CLOSURE_SHARED, value: reached_count }
                                     }
                                 }
