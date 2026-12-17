@@ -26,6 +26,7 @@ use model/preservation_storage.omg as xps;
 use model/form_effects.omg as fe;
 use entry/calling_and_keys.omg as ck;
 use model/catalog_and_effects.omg as ce;
+use target_x86_64_entrypoints.omg as x86_ep;
 
 public data TargetX86Bufs {
     insts: [|pl|::GeneratedEntryInstruction; 16];
@@ -1346,4 +1347,83 @@ public machine test_catalog_and_machine_effects(
             _ -> false
         }
     }
+}
+
+public machine test_wired_all_target_x86_64_entrypoints(
+    bufs: @mutable TargetX86Bufs
+)
+    satisfies TargetX86Tests::run
+    crashes? Trap
+{
+    let rax: |na|::MachineRegister = |na|::MachineRegister { wire_class: |na|::REG_CLASS_X86_GPR, index: 0u8 };
+    let empty_places: [|sf|::LayoutPlacementReport; 0] = [];
+    let cb_bytes: |cg|::OptU16 = |x86_ep|::x86_callback_field_bytes(rax, @empty_places[..]);
+    assert_true(!cb_bytes.some);
+    let key: |cc|::RegisterConstraintKey = |x86_ep|::x86_key_call(0u32);
+    assert_true(key.variant == 0u32);
+    let empty_code: [u8; 0] = [];
+    let bad_code: [u8; 1] = [255u8];
+    let ge_dec: |ge|::X86GeneratedEntryDecode = |x86_ep|::x86_decode_generated_entry(
+        @bad_code[..],
+        false,
+        0u32,
+        @mutable bufs.insts[..],
+        @mutable bufs.reg_pool[..],
+        @mutable bufs.reads[..],
+        @mutable bufs.writes[..]
+    );
+    assert_true(ge_dec.error != 0u8);
+    let linux_nt: |tp|::NativeTarget = |tp|::NativeTarget {
+        architecture: |tp|::ARCH_X86_64,
+        object_format: |tp|::FMT_ELF,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let hk_res: |hk|::OptHostedKernel = |x86_ep|::x86_hosted_kernel(linux_nt);
+    assert_true(hk_res.some);
+    assert_true(|x86_ep|::x86_import_thunk_footprint_state().bits != 0u16);
+    let wl_lay: |wl|::WriteLineLayout = |x86_ep|::x86_write_line_layout(5u64);
+    assert_true(wl_lay.ok && wl_lay.data_end > wl_lay.data_start);
+    assert_true(!|x86_ep|::x86_decode_immediate_port_write(@empty_code[..]).some);
+    let stop_bytes: [u8; 4] = [
+        |ib|::PRIVILEGED_STOP_B0,
+        |ib|::PRIVILEGED_STOP_B1,
+        |ib|::PRIVILEGED_STOP_B2,
+        |ib|::PRIVILEGED_STOP_B3
+    ];
+    let dec_stop: |ib|::DecodedInst = |x86_ep|::x86_decode_instruction_one(@stop_bytes[..]);
+    assert_true(dec_stop.ok && dec_stop.kind == |ib|::INST_PRIVILEGED_STOP);
+    assert_true(|x86_ep|::x86_check_catalog_model(|tp|::ARCH_X86_64, true) == |ce|::CAT_ERR_NONE);
+    assert_true(|x86_ep|::x86_check_catalog_model(|tp|::ARCH_AARCH64, true) == |ce|::CAT_ERR_ARCH_MISMATCH);
+    let fsz: |fs|::MachineSizeBounds = |x86_ep|::x86_float_result_policy_size(|fs|::FLOAT_POLICY_TRAPPING);
+    assert_true(fsz.minimum_bytes > 0u16);
+    let enc_rax: |fe|::OptU8 = |x86_ep|::x86_machine_register_encoding(rax);
+    assert_true(enc_rax.some);
+    assert_true(|x86_ep|::x86_expected_stack_probe_touches(0u64) == 0u64);
+    let msr_ok: |msr|::MsrStateEffectsResult = |x86_ep|::x86_model_specific_register_state(|msr|::MSR_OP_READ, true, |msr|::IA32_FS_BASE);
+    assert_true(msr_ok.error == |msr|::MSR_OK);
+    mutable id_a: [u8; 32];
+    mutable id_b: [u8; 32];
+    id_a[0u64] = 1u8;
+    id_b[0u64] = 1u8;
+    let fv: |pm|::OptViewId = |x86_ep|::x86_fixed_register_view(@id_a, @id_b, rax);
+    assert_true(fv.some && fv.view_id == |pm|::VIEW_RAX);
+    id_b[0u64] = 2u8;
+    let pcat: |xps|::X86PreservationCatalogResult = |x86_ep|::x86_preservation_storage_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @mutable bufs.flags_scratch[..],
+        @id_a,
+        @id_b,
+        linux_nt,
+        0u64,
+        @bufs.views[0u64..0u64],
+        @bufs.conventions[0u64..0u64],
+        @bufs.name_pool[0u64..0u64],
+        @bufs.unit_pool[0u64..0u64],
+        @mutable bufs.pres_groups[..],
+        @mutable bufs.pres_names[..],
+        @mutable bufs.pres_units[..]
+    );
+    assert_true(pcat.error != 0u8);
 }

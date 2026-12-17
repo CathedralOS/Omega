@@ -26,6 +26,7 @@ use model/form_effects.omg as fe;
 use entry/calling_and_keys.omg as ck;
 use model/catalog_and_effects.omg as ce;
 use memory_inspection.omg as mem_insp;
+use target_aarch64_entrypoints.omg as a64_ep;
 
 public data TargetAarch64Bufs {
     insts: [|pl|::GeneratedEntryInstruction; 16];
@@ -1129,4 +1130,65 @@ public machine test_memory_inspection_transfers(
     let unaligned: [u8; 2] = [0u8, 1u8];
     assert_true(!|mem_insp|::inspect_aarch64_memory_transfers(@unaligned[..], @mutable range_scratch[..]).valid);
     assert_true(bufs.name_pool.length == 4096u64);
+}
+
+public machine test_wired_all_target_aarch64_entrypoints(
+    bufs: @mutable TargetAarch64Bufs
+)
+    satisfies TargetAarch64Tests::run
+    crashes? Trap
+{
+    let x0: |na|::MachineRegister = |na|::MachineRegister { wire_class: |na|::REG_CLASS_AARCH64_X, index: 0u8 };
+    let empty_places: [|sf|::LayoutPlacementReport; 0] = [];
+    assert_true(!|a64_ep|::a64_callback_field_bytes(x0, @empty_places[..]).some);
+    let key: |cc|::RegisterConstraintKey = |a64_ep|::a64_key_call(0u32);
+    assert_true(key.variant == 0u32);
+    assert_true(|a64_ep|::a64_valid_logical_immediate(0u32));
+    assert_true(!|a64_ep|::a64_valid_logical_immediate(63u32 << 10u32));
+    let thunk_reg: |na|::MachineRegister = |a64_ep|::a64_import_thunk_footprint_register();
+    assert_true(thunk_reg.wire_class == |na|::REG_CLASS_AARCH64_X);
+    let wl_lay: |wl|::WriteLineLayout = |a64_ep|::a64_write_line_layout(5u64);
+    assert_true(wl_lay.ok && wl_lay.data_end > wl_lay.data_start);
+    let empty_code: [u8; 0] = [];
+    assert_true(!|a64_ep|::a64_decode_address_bytes(@empty_code[..], 0u8, 1u8).some);
+    mutable rscratch: [|mem_insp|::StoreByteRange; 4];
+    let unaligned: [u8; 2] = [0u8, 1u8];
+    assert_true(!|a64_ep|::a64_inspect_memory_transfers(@unaligned[..], @mutable rscratch[..]).valid);
+    mutable d1: [u8; 32];
+    mutable d2: [u8; 32];
+    d1[0u64] = 7u8;
+    d2[0u64] = 7u8;
+    assert_true(|a64_ep|::a64_digests_equal(d1, d2));
+    d2[0u64] = 8u8;
+    assert_true(!|a64_ep|::a64_digests_equal(d1, d2));
+    assert_true(|a64_ep|::a64_float_result_policy_size(|fs|::FLOAT_POLICY_TRAPPING) > 0u16);
+    assert_true(|a64_ep|::a64_add_sub_immediate_field(16u64).some);
+    let vx0: u16 = |a64_ep|::a64_view_x(0u8);
+    let reg_dec: |fp|::Aarch64RegDecode = |a64_ep|::a64_decode_canonical_frame_register(vx0);
+    assert_true(reg_dec.ok && reg_dec.number == 0u8);
+    let a64_nt: |tp|::NativeTarget = |tp|::NativeTarget {
+        architecture: |tp|::ARCH_AARCH64,
+        object_format: |tp|::FMT_MACHO,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let pcat: |aps|::A64PreservationCatalogResult = |a64_ep|::a64_preservation_storage_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @mutable bufs.flags_scratch[..],
+        @d1,
+        @d2,
+        a64_nt,
+        0u64,
+        @bufs.views[0u64..0u64],
+        @bufs.conventions[0u64..0u64],
+        @bufs.name_pool[0u64..0u64],
+        @bufs.unit_pool[0u64..0u64],
+        @mutable bufs.pres_groups[..],
+        @mutable bufs.pres_names[..],
+        @mutable bufs.pres_units[..]
+    );
+    assert_true(pcat.error != 0u8);
+    assert_true(|a64_ep|::a64_carrier_is_signed(|sat|::SAT_CARRIER_I64));
+    assert_true(!|a64_ep|::a64_carrier_is_signed(|sat|::SAT_CARRIER_U64));
 }
