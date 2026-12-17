@@ -6,6 +6,7 @@ use predicates.omg as pred;
 use discovery.omg as disc;
 use feedback.omg as fb;
 use latency.omg as lat;
+use pressure_order_entrypoints.omg as po_ep;
 
 public trait PressureOrderTests {
     machine run()
@@ -1292,4 +1293,44 @@ public machine test_latency_prefix_and_budgeted_apply()
     require_true(block[6u64].defined_register == 7u32 && block[6u64].instruction_id == 6u32);
     // All rows renumbered to exact positions.
     require_true(block[0u64].instruction_id == 0u32 && block[1u64].instruction_id == 1u32 && block[2u64].instruction_id == 2u32);
+}
+
+public machine test_wired_all_pressure_order_entrypoints()
+    satisfies PressureOrderTests::run
+    crashes? Trap
+{
+    // 1. discovery
+    let empty_blks: [|disc|::DiscoveryBlockSpan; 0] = [];
+    let empty_rows: [|po|::SelectedRow; 0] = [];
+    let empty_edges: [|disc|::EdgeUse; 0] = [];
+    mutable empty_sites: [|disc|::ReductionSite; 0] = [];
+    let dout: |disc|::DiscoveryOutcome = |po_ep|::po_scan_function_reductions(
+        @empty_blks[..],
+        0u64,
+        @empty_rows[..],
+        @empty_edges[..],
+        0u64,
+        0u64,
+        16u64,
+        0u64,
+        @mutable empty_sites[..],
+        0u64
+    );
+    require_true(dout.site_count == 0u64);
+
+    // 2. feedback
+    let empty_callees: [|fb|::CalleeRow; 0] = [];
+    require_true(!|po_ep|::po_has_serial_work(0u64, 0u64, true, 0u32, @empty_callees[..], 0u64, false, 0u32));
+
+    // 3. interactions
+    let delta: |inter|::SignedDelta128 = |po_ep|::po_compute_extra_savings(10u64, 10u64, 10u64, 10u64);
+    require_true(!delta.negative && delta.magnitude_lo == 0u64 && delta.magnitude_hi == 0u64);
+
+    // 4. latency + predicates + pressure_order
+    let bud: |lat|::LatencyBudget = |po_ep|::po_clamp_latency_budget(10u64, 20u64, 30u64, 40u64);
+    require_true(bud.remaining_visits == 10u64 && bud.remaining_commits == 40u64);
+    require_true(|po_ep|::po_trace_fits_budget(2u64, 2u64, 2u64, 16u64));
+    require_true(!|po_ep|::po_trace_fits_budget(10u64, 10u64, 10u64, 4u64));
+    let m: |po|::ScheduleMode = |po_ep|::po_mode_ready();
+    require_true(m.schedule && !m.reassociate);
 }

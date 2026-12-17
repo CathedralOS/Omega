@@ -1,0 +1,46 @@
+// Canonical entrypoint facade for `operation_operands`, wiring all 6 direct
+// modules (`access_lifecycles`, `access_references`, `calls`,
+// `integer_arithmetic`, `structural_stores`, and `values`).
+
+use access_lifecycles.omg as oo_al;
+use access_references.omg as oo_ar;
+use calls.omg as oo_calls;
+use integer_arithmetic.omg as oo_ia;
+use structural_stores.omg as oo_ss;
+use values.omg as oo_val;
+
+public machine oo_empty_arg_ref(
+) -> |oo_al|::StructuralArgRef {
+    |oo_al|::empty_arg_ref()
+}
+
+public machine oo_backing_ordinary_ram(
+    schema: u64,
+    carrier: u64,
+    placement_commitment: [u8; 32]
+) -> |oo_ar|::AccessReferenceBacking {
+    |oo_ar|::backing_ordinary_ram(schema, carrier, placement_commitment)
+}
+
+public machine oo_call_target_machine(
+    machine_id: u64
+) -> |oo_calls|::AbstractCallTarget {
+    |oo_calls|::call_target_machine(machine_id)
+}
+
+public machine oo_operator_is_division(
+    operator: u8
+) -> bool {
+    |oo_ia|::operator_is_division(operator)
+}
+
+public machine oo_store_dest_borrowed_parameter(
+    dest: |oo_ss|::StructuralStoreDestination
+) -> bool {
+    |oo_ss|::store_dest_borrowed_parameter(dest)
+}
+
+public machine oo_abstract_result_empty(
+) -> |oo_val|::AbstractResult {
+    |oo_val|::abstract_result_empty()
+}

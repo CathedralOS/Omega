@@ -1,0 +1,90 @@
+// Canonical entrypoint facade for Stage 02 `pressure_order`, wiring all 6
+// direct modules (`discovery`, `feedback`, `interactions`, `latency`,
+// `predicates`, and `pressure_order`).
+
+use discovery.omg as po_disc;
+use feedback.omg as po_fb;
+use interactions.omg as po_inter;
+use latency.omg as po_lat;
+use predicates.omg as po_pred;
+use pressure_order.omg as po_core;
+
+public machine po_scan_function_reductions(
+    blocks: @[|po_disc|::DiscoveryBlockSpan],
+    block_count: u64,
+    rows: @[|po_core|::SelectedRow],
+    edges: @[|po_disc|::EdgeUse],
+    edge_count: u64,
+    register_count: u64,
+    remaining_extent: u64,
+    remaining_sites: u64,
+    out_sites: @mutable [|po_disc|::ReductionSite],
+    initial_site_count: u64
+) -> |po_disc|::DiscoveryOutcome
+    requires block_count <=
+    blocks.length && block_count <= |po_disc|::MAX_DISCOVERY_BLOCKS
+    requires edge_count <= edges.length
+    requires register_count <= |po_disc|::MAX_DISCOVERY_REGS
+    requires initial_site_count <= out_sites.length
+    ensures result.site_count <= out_sites.length
+{
+    |po_disc|::scan_function_reductions(
+        blocks,
+        block_count,
+        rows,
+        edges,
+        edge_count,
+        register_count,
+        remaining_extent,
+        remaining_sites,
+        out_sites,
+        initial_site_count
+    )
+}
+
+public machine po_has_serial_work(
+    block_count: u64,
+    register_count: u64,
+    ids_are_positions: bool,
+    entry_param_reg: u32,
+    rows: @[|po_fb|::CalleeRow],
+    row_count: u64,
+    is_return: bool,
+    return_reg: u32
+) -> bool
+    requires row_count <= rows.length
+{
+    |po_fb|::has_serial_work(block_count, register_count, ids_are_positions, entry_param_reg, rows, row_count, is_return, return_reg)
+}
+
+public machine po_compute_extra_savings(
+    single_left: u64,
+    single_right: u64,
+    baseline: u64,
+    together: u64
+) -> |po_inter|::SignedDelta128 {
+    |po_inter|::compute_extra_savings(single_left, single_right, baseline, together)
+}
+
+public machine po_clamp_latency_budget(
+    visits: u64,
+    checks: u64,
+    candidates: u64,
+    commits: u64
+) -> |po_lat|::LatencyBudget {
+    |po_lat|::clamp_latency_budget(visits, checks, candidates, commits)
+}
+
+public machine po_trace_fits_budget(
+    event_count: u64,
+    test_count: u64,
+    lazy_count: u64,
+    budget: u64
+) -> bool {
+    |po_pred|::trace_fits_budget(event_count, test_count, lazy_count, budget)
+}
+
+public machine po_mode_ready(
+) -> |po_core|::ScheduleMode {
+    |po_core|::mode_ready()
+}
