@@ -1274,7 +1274,10 @@ CLI_DEPENDENCIES = {
     'callable_values_terminal_projection': (),
     'callable_values_terminal': (),
     'caller_matching': (),
-    'calls': (),
+    'calls': (
+        'call_composition_and_layout_target', 'call_composition_views', 'callable_reachable',
+        'callable_refinement', 'callable_solver', 'caller_matching',
+    ),
     'psi_callables_packages_and_content_verifier': (
         'omega_bignum',
         'callable_envelopes',
