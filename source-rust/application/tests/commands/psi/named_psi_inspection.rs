@@ -469,6 +469,17 @@ fn published_source_declarations_distinguish_same_named_imports() {
     assert!(output.status.success(), "{output:?}");
     let saved = CanonicalTerminalArtifact::from_bytes(&std::fs::read(path).unwrap()).unwrap();
     let module = saved.semantic_module();
+    let scope = &module.scalars.scalar_applications.proof_scope;
+    assert_eq!(scope.callable_headers.len(), 3);
+    for (_, header) in scope.callable_headers.iter() {
+        assert!(header.supplies_checked_body);
+        assert!(header.package.is_some());
+    }
+    saved
+        .publication_metadata()
+        .unwrap()
+        .require_calling_custody()
+        .unwrap();
     assert_ne!(
         source_machine(module, "left.omg::step").id,
         source_machine(module, "right.omg::step").id,

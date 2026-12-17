@@ -2773,7 +2773,7 @@ fn lower_from_side_tables_internal(
         .collect();
 
     let mut machine_sources: arena::IdTable<MachineId, _> = arena::IdTable::default();
-    if !extra_root_machines.is_empty() {
+    if sources.is_some() || !extra_root_machines.is_empty() {
         for plan in &context.machine_plans {
             let source = context
                 .machine_decl(plan.source)
