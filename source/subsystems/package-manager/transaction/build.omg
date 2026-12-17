@@ -1,8 +1,12 @@
+use {omega}/build/dependency.omg;
 use transaction_test.omg as txtest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "package_manager_transaction_primitives" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "planning-and-proposal" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "restricted-build-grants" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "review-and-state" }));
     _ = builder.tests.group::<|txtest|::TransactionPrimitivesTests::run>();
 }
