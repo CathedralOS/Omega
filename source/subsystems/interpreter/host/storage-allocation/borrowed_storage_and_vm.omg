@@ -3,13 +3,20 @@
 //   - source-rust/subsystems/interpreter/host/src/execution/host_imports/storage/virtual_memory.rs
 //
 // In-place sorted interval coalescing, O(log K) coalesced range coverage,
-// NUL-terminated prefix validation, compact scalar array extent checks, and
-// OS virtual-memory request policy (Linux mmap, Darwin mmap, Windows VirtualAlloc/Free).
+// NUL-terminated prefix validation, compact scalar array extent checks,
+// PointerOutputPlan prepare/validate, endpoint-probing path lookup, byte_path_at,
+// staging validation, and OS virtual-memory admission & ledger-wired effect dispatch
+// (Linux mmap/munmap, Darwin mmap/munmap, Windows VirtualAlloc/Free).
+
+use allocation_ledger.omg as al;
 
 public const VM_OP_LINUX_MMAP: u8 = 0u8;
 public const VM_OP_DARWIN_MMAP: u8 = 1u8;
 public const VM_OP_WINDOWS_VIRTUAL_ALLOC: u8 = 2u8;
 public const VM_OP_WINDOWS_VIRTUAL_FREE: u8 = 3u8;
+public const VM_OP_LINUX_MUNMAP: u8 = 4u8;
+public const VM_OP_DARWIN_MUNMAP: u8 = 5u8;
+public const VM_OP_NONE: u8 = 255u8;
 
 public const VM_DECISION_ALLOCATE: u8 = 0u8;
 public const VM_DECISION_RELEASE: u8 = 1u8;
@@ -301,6 +308,1485 @@ public machine evaluate_virtual_memory_request(
                                 false -> VirtualMemoryDecision {
                                         decision_kind: VM_DECISION_REJECT_WITH_STATUS,
                                         fallback_status: -1i64
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Remaining `borrowed_storage.rs` rules: CompactScalarArray, PointerOutputPlan,
+// endpoint-probing path search, linear coverage, byte_path_at, and stage validation.
+
+public const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_FIXED_INDEX: u8 = 1u8;
+public const SEG_CASE: u8 = 2u8;
+
+public const CMP_LESS: i8 = -1i8;
+public const CMP_EQUAL: i8 = 0i8;
+public const CMP_GREATER: i8 = 1i8;
+
+public const PLAN_STATUS_OK: u8 = 0u8;
+public const PLAN_ERR_INVALID_ROOT_GEOMETRY: u8 = 1u8;
+public const PLAN_ERR_INVALID_OPERANDS: u8 = 2u8;
+public const PLAN_ERR_INVALID_REFERENCE_LANES: u8 = 3u8;
+public const PLAN_ERR_MISSING_POINTER_REGION: u8 = 4u8;
+public const PLAN_ERR_OVERLAP_CAPACITY: u8 = 5u8;
+public const PLAN_ERR_INACTIVE_SELECTED: u8 = 6u8;
+public const PLAN_ERR_ACTIVE_OVERLAP: u8 = 7u8;
+
+public const BYTE_PATH_FOUND_EMPTY: u8 = 0u8;
+public const BYTE_PATH_FOUND_FIXED_INDEX: u8 = 1u8;
+public const BYTE_PATH_FOUND_CELL: u8 = 2u8;
+public const BYTE_PATH_ERR_INVALID: u8 = 3u8;
+
+public const STAGE_STATUS_OK: u8 = 0u8;
+public const STAGE_ERR_INVALID_OPERANDS: u8 = 1u8;
+public const STAGE_ERR_UNCOVERED_ACTIVE_CASE: u8 = 2u8;
+public const STAGE_ERR_UNKNOWN_DISCRIMINATOR: u8 = 3u8;
+
+public data CompactScalarArrayInput [copy] {
+    discriminator_count: u64;
+    opaque_region_count: u64;
+    field_count: u64;
+    field_byte_offset: u64;
+    field_path_len: u64;
+    field_path_0_is_fixed_zero: bool;
+    repetition_count: u64;
+    repetition_path_position: u64;
+    repetition_length: u64;
+    repetition_byte_stride: u64;
+    stored_scalar_extent_ok: bool;
+    stored_scalar_extent: u64;
+    layout_byte_size: u64;
+    logical_scalar_tag: u32;
+    stored_scalar_tag: u32;
+}
+
+public data CompactScalarArraySpec [copy] {
+    is_compact: bool;
+    length: u64;
+    elem_bytes: u64;
+    logical_scalar_tag: u32;
+    stored_scalar_tag: u32;
+}
+
+// Mirrors `borrowed_storage.rs::CompactScalarArray::from_layout`.
+public machine detect_compact_scalar_array(
+    input: CompactScalarArrayInput
+) -> CompactScalarArraySpec {
+    let basic_ok: bool = input.discriminator_count == 0u64 && input.opaque_region_count == 0u64 && input.field_count == 1u64 && input.field_byte_offset == 0u64
+        && input.field_path_len == 1u64 && input.field_path_0_is_fixed_zero && input.repetition_count == 1u64 && input.repetition_path_position == 0u64
+        && input.stored_scalar_extent_ok && input.stored_scalar_extent > 0u64 && input.repetition_byte_stride == input.stored_scalar_extent;
+    match !basic_ok {
+        true -> CompactScalarArraySpec {
+                is_compact: false,
+                length: 0u64,
+                elem_bytes: 0u64,
+                logical_scalar_tag: 0u32,
+                stored_scalar_tag: 0u32
+            },
+        false -> {
+            let exact_fit: bool = (input.layout_byte_size % input.stored_scalar_extent) == 0u64 && (input.layout_byte_size / input.stored_scalar_extent) == input.repetition_length;
+            match exact_fit {
+                false -> CompactScalarArraySpec {
+                        is_compact: false,
+                        length: 0u64,
+                        elem_bytes: 0u64,
+                        logical_scalar_tag: 0u32,
+                        stored_scalar_tag: 0u32
+                    },
+                true ->
+                    CompactScalarArraySpec {
+                        is_compact: true,
+                        length: input.repetition_length,
+                        elem_bytes: input.stored_scalar_extent,
+                        logical_scalar_tag: input.logical_scalar_tag,
+                        stored_scalar_tag: input.stored_scalar_tag
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `borrowed_storage.rs::covered_range` (frontier scan over sorted uncoalesced intervals).
+machine range_is_covered_linear_loop(
+    intervals: @[ByteRangeInterval],
+    interval_count: u64,
+    index: u64,
+    frontier: u64,
+    end_offset: u64
+) -> bool
+    requires interval_count <= intervals.length
+    requires index <= interval_count
+    terminates by interval_count - index
+{
+    match frontier >= end_offset {
+        true -> true,
+        false ->
+            match index < interval_count {
+                false -> false,
+                true -> {
+                    let cur: ByteRangeInterval = intervals[index];
+                    match cur.start_offset > frontier {
+                        true -> false,
+                        false -> {
+                            let next_frontier: u64 = match cur.end_offset > frontier {
+                                true -> cur.end_offset,
+                                false -> frontier
+                            };
+                            range_is_covered_linear_loop(intervals, interval_count, index + 1u64, next_frontier, end_offset)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine range_is_covered_linear(
+    intervals: @[ByteRangeInterval],
+    interval_count: u64,
+    start_offset: u64,
+    end_offset: u64
+) -> bool {
+    match start_offset >= end_offset {
+        true -> true,
+        false ->
+            match interval_count <= intervals.length {
+                false -> false,
+                true -> range_is_covered_linear_loop(intervals, interval_count, 0u64, start_offset, end_offset)
+            }
+    }
+}
+
+public data PathSegment [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public data PathSliceRef [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data SortedCellMeta [copy] {
+    path_start: u64;
+    path_len: u64;
+    byte_offset: u64;
+    byte_size: u64;
+    is_8bit_non_address_matching_scalar: bool;
+}
+
+public data CellSearchResult [copy] {
+    found: bool;
+    cell_index: u64;
+    next_cursor: u64;
+}
+
+machine compare_segments_loop(
+    segments: @[PathSegment],
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64,
+    offset: u64,
+    min_len: u64
+) -> i8
+    requires a_start <= segments.length
+    requires a_len <= segments.length - a_start
+    requires b_start <= segments.length
+    requires b_len <= segments.length - b_start
+    requires min_len <= a_len && min_len <= b_len
+    requires offset <= min_len
+    terminates by min_len - offset
+{
+    match offset < min_len {
+        false ->
+            match a_len < b_len {
+                true -> CMP_LESS,
+                false ->
+                    match a_len > b_len {
+                        true -> CMP_GREATER,
+                        false -> CMP_EQUAL
+                    }
+            },
+        true -> {
+            let sa: PathSegment = segments[a_start + offset];
+            let sb: PathSegment = segments[b_start + offset];
+            match sa.kind < sb.kind {
+                true -> CMP_LESS,
+                false ->
+                    match sa.kind > sb.kind {
+                        true -> CMP_GREATER,
+                        false ->
+                            match sa.value < sb.value {
+                                true -> CMP_LESS,
+                                false ->
+                                    match sa.value > sb.value {
+                                        true -> CMP_GREATER,
+                                        false -> compare_segments_loop(segments, a_start, a_len, b_start, b_len, offset + 1u64, min_len)
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine compare_path_slices(
+    segments: @[PathSegment],
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64
+) -> i8 {
+    let valid_a: bool = a_start <= segments.length && a_len <= segments.length - a_start;
+    let valid_b: bool = b_start <= segments.length && b_len <= segments.length - b_start;
+    match valid_a && valid_b {
+        false -> CMP_LESS,
+        true -> {
+            let min_len: u64 = match a_len < b_len {
+                true -> a_len,
+                false -> b_len
+            };
+            compare_segments_loop(segments, a_start, a_len, b_start, b_len, 0u64, min_len)
+        }
+    }
+}
+
+machine bsearch_sorted_cells_loop(
+    cells: @[SortedCellMeta],
+    segments: @[PathSegment],
+    low: u64,
+    span: u64,
+    target_start: u64,
+    target_len: u64
+) -> CellSearchResult
+    requires low <= cells.length
+    requires span <= cells.length - low
+    terminates by span
+{
+    match span == 0u64 {
+        true -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: low },
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < cells.length - low {
+                false -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: low },
+                true -> {
+                    let mid: u64 = low + half;
+                    let cell: SortedCellMeta = cells[mid];
+                    let ord: i8 = compare_path_slices(segments, cell.path_start, cell.path_len, target_start, target_len);
+                    match ord == CMP_EQUAL {
+                        true -> CellSearchResult { found: true, cell_index: mid, next_cursor: mid + 1u64 },
+                        false ->
+                            match ord == CMP_LESS {
+                                true -> bsearch_sorted_cells_loop(cells, segments, mid + 1u64, span_minus_one - half, target_start, target_len),
+                                false -> bsearch_sorted_cells_loop(cells, segments, low, half, target_start, target_len)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `borrowed_storage.rs::find_sorted_cell_by_path` with O(1) first/last endpoint probes.
+public machine find_sorted_cell_by_path(
+    cells: @[SortedCellMeta],
+    cell_count: u64,
+    segments: @[PathSegment],
+    target_start: u64,
+    target_len: u64
+) -> CellSearchResult {
+    match cell_count == 0u64 || cell_count > cells.length {
+        true -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: 0u64 },
+        false -> {
+            let first: SortedCellMeta = cells[0u64];
+            let first_ord: i8 = compare_path_slices(segments, first.path_start, first.path_len, target_start, target_len);
+            match first_ord == CMP_EQUAL {
+                true -> CellSearchResult { found: true, cell_index: 0u64, next_cursor: 1u64 },
+                false ->
+                    match first_ord == CMP_GREATER || cell_count == 1u64 {
+                        true -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: 0u64 },
+                        false -> {
+                            let last_idx: u64 = cell_count - 1u64;
+                            let last: SortedCellMeta = cells[last_idx];
+                            let last_ord: i8 = compare_path_slices(segments, last.path_start, last.path_len, target_start, target_len);
+                            match last_ord == CMP_EQUAL {
+                                true -> CellSearchResult { found: true, cell_index: last_idx, next_cursor: cell_count },
+                                false ->
+                                    match last_ord == CMP_LESS || last_idx <= 1u64 {
+                                        true -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: 0u64 },
+                                        false -> bsearch_sorted_cells_loop(cells, segments, 1u64, last_idx - 1u64, target_start, target_len)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine partition_cells_less_than_loop(
+    cells: @[SortedCellMeta],
+    segments: @[PathSegment],
+    low: u64,
+    span: u64,
+    target_start: u64,
+    target_len: u64
+) -> u64
+    requires low <= cells.length
+    requires span <= cells.length - low
+    terminates by span
+{
+    match span == 0u64 {
+        true -> low,
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < cells.length - low {
+                false -> low,
+                true -> {
+                    let mid: u64 = low + half;
+                    let cell: SortedCellMeta = cells[mid];
+                    let ord: i8 = compare_path_slices(segments, cell.path_start, cell.path_len, target_start, target_len);
+                    match ord == CMP_LESS {
+                        true -> partition_cells_less_than_loop(cells, segments, mid + 1u64, span_minus_one - half, target_start, target_len),
+                        false -> partition_cells_less_than_loop(cells, segments, low, half, target_start, target_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `borrowed_storage.rs::advance_sorted_cell_by_path` (monotonic cursor over sorted cells).
+public machine advance_sorted_cell_by_path(
+    cells: @[SortedCellMeta],
+    cell_count: u64,
+    cursor: u64,
+    segments: @[PathSegment],
+    target_start: u64,
+    target_len: u64
+) -> CellSearchResult {
+    match cell_count > cells.length || cursor >= cell_count {
+        true -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: cell_count },
+        false -> {
+            let first: SortedCellMeta = cells[cursor];
+            let first_ord: i8 = compare_path_slices(segments, first.path_start, first.path_len, target_start, target_len);
+            match first_ord == CMP_EQUAL {
+                true -> CellSearchResult { found: true, cell_index: cursor, next_cursor: cursor + 1u64 },
+                false ->
+                    match first_ord == CMP_GREATER {
+                        true -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: cursor },
+                        false -> {
+                            let tail_start: u64 = cursor + 1u64;
+                            match tail_start >= cell_count {
+                                true -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: cell_count },
+                                false -> {
+                                    let last_idx: u64 = cell_count - 1u64;
+                                    let last: SortedCellMeta = cells[last_idx];
+                                    let last_ord: i8 = compare_path_slices(segments, last.path_start, last.path_len, target_start, target_len);
+                                    match last_ord == CMP_EQUAL {
+                                        true -> CellSearchResult { found: true, cell_index: last_idx, next_cursor: cell_count },
+                                        false ->
+                                            match last_ord == CMP_LESS {
+                                                true -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: cell_count },
+                                                false ->
+                                                    match tail_start == last_idx {
+                                                        true -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: tail_start },
+                                                        false -> {
+                                                            let pos: u64 = partition_cells_less_than_loop(
+                                                                cells,
+                                                                segments,
+                                                                tail_start,
+                                                                last_idx - tail_start,
+                                                                target_start,
+                                                                target_len
+                                                            );
+                                                            match pos < cell_count {
+                                                                false -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: cell_count },
+                                                                true -> {
+                                                                    let hit: SortedCellMeta = cells[pos];
+                                                                    let hit_ord: i8 = compare_path_slices(
+                                                                        segments,
+                                                                        hit.path_start,
+                                                                        hit.path_len,
+                                                                        target_start,
+                                                                        target_len
+                                                                    );
+                                                                    match hit_ord == CMP_EQUAL {
+                                                                        true -> CellSearchResult { found: true, cell_index: pos, next_cursor: pos + 1u64 },
+                                                                        false -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: pos }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine bsearch_sorted_paths_loop(
+    paths: @[PathSliceRef],
+    segments: @[PathSegment],
+    low: u64,
+    span: u64,
+    target_start: u64,
+    target_len: u64
+) -> bool
+    requires low <= paths.length
+    requires span <= paths.length - low
+    terminates by span
+{
+    match span == 0u64 {
+        true -> false,
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < paths.length - low {
+                false -> false,
+                true -> {
+                    let mid: u64 = low + half;
+                    let p: PathSliceRef = paths[mid];
+                    let ord: i8 = compare_path_slices(segments, p.start, p.len, target_start, target_len);
+                    match ord == CMP_EQUAL {
+                        true -> true,
+                        false ->
+                            match ord == CMP_LESS {
+                                true -> bsearch_sorted_paths_loop(paths, segments, mid + 1u64, span_minus_one - half, target_start, target_len),
+                                false -> bsearch_sorted_paths_loop(paths, segments, low, half, target_start, target_len)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `borrowed_storage.rs::contains_sorted_path`.
+public machine contains_sorted_path(
+    paths: @[PathSliceRef],
+    path_count: u64,
+    segments: @[PathSegment],
+    target_start: u64,
+    target_len: u64
+) -> bool {
+    match path_count == 0u64 || path_count > paths.length {
+        true -> false,
+        false -> {
+            let first: PathSliceRef = paths[0u64];
+            let first_ord: i8 = compare_path_slices(segments, first.start, first.len, target_start, target_len);
+            match first_ord == CMP_EQUAL {
+                true -> true,
+                false ->
+                    match first_ord == CMP_GREATER || path_count == 1u64 {
+                        true -> false,
+                        false -> {
+                            let last_idx: u64 = path_count - 1u64;
+                            let last: PathSliceRef = paths[last_idx];
+                            let last_ord: i8 = compare_path_slices(segments, last.start, last.len, target_start, target_len);
+                            match last_ord == CMP_EQUAL {
+                                true -> true,
+                                false ->
+                                    match last_ord == CMP_LESS || last_idx <= 1u64 {
+                                        true -> false,
+                                        false -> bsearch_sorted_paths_loop(paths, segments, 1u64, last_idx - 1u64, target_start, target_len)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public data PointerOutputPlanInput [copy] {
+    pointer_bytes: u64;
+    layout_alignment: u64;
+    layout_byte_size: u64;
+    tip_found: bool;
+    tip_is_reference: bool;
+    referent_found: bool;
+    referent_is_primitive_scalar: bool;
+    referent_scalar_codec_valid: bool;
+    scalar_ref_address_byte_size: u64;
+    scalar_ref_address_byte_offset: u64;
+    scalar_ref_codec_byte_offset: u64;
+    scalar_ref_codec_byte_size: u64;
+    scalar_ref_byte_size: u64;
+    scalar_ref_alignment: u64;
+}
+
+public data ExpandedOpaqueRegion [copy] {
+    path_id: u64;
+    byte_offset: u64;
+    byte_size: u64;
+    storage_path_valid: bool;
+    matches_declared_path: bool;
+}
+
+public data PointerOutputPlanResult [copy] {
+    status: u8;
+    selected_path_id: u64;
+    overlap_count: u64;
+}
+
+machine is_power_of_two_u64(
+    value: u64
+) -> bool {
+    value != 0u64 && ((value & (value - 1u64)) == 0u64)
+}
+
+data CollectCellOverlapsResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine collect_cell_overlaps_loop(
+    cells: @[SortedCellMeta],
+    cell_count: u64,
+    index: u64,
+    pointer_bytes: u64,
+    out_overlap_ids: @mutable [u64],
+    written: u64
+) -> CollectCellOverlapsResult
+    requires cell_count <= cells.length
+    requires index <= cell_count
+    requires written <= out_overlap_ids.length
+    ensures result.count <= out_overlap_ids.length
+    terminates by cell_count - index
+{
+    match index < cell_count {
+        false -> CollectCellOverlapsResult { ok: true, count: written },
+        true -> {
+            let cell: SortedCellMeta = cells[index];
+            match cell.byte_offset < pointer_bytes && cell.byte_size != 0u64 {
+                false -> collect_cell_overlaps_loop(cells, cell_count, index + 1u64, pointer_bytes, out_overlap_ids, written),
+                true ->
+                    match written < out_overlap_ids.length {
+                        false -> CollectCellOverlapsResult { ok: false, count: written },
+                        true -> {
+                            out_overlap_ids[written] = index;
+                            collect_cell_overlaps_loop(cells, cell_count, index + 1u64, pointer_bytes, out_overlap_ids, written + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine scan_opaque_regions_for_plan_loop(
+    regions: @[ExpandedOpaqueRegion],
+    region_count: u64,
+    index: u64,
+    pointer_bytes: u64,
+    descriptor_bytes: u64,
+    has_selected: bool,
+    selected_path_id: u64,
+    out_overlap_ids: @mutable [u64],
+    written: u64
+) -> PointerOutputPlanResult
+    requires region_count <= regions.length
+    requires index <= region_count
+    requires written <= out_overlap_ids.length
+    terminates by region_count - index
+{
+    match index < region_count {
+        false ->
+            match has_selected {
+                false -> PointerOutputPlanResult {
+                        status: PLAN_ERR_MISSING_POINTER_REGION,
+                        selected_path_id: 0u64,
+                        overlap_count: 0u64
+                    },
+                true -> PointerOutputPlanResult {
+                        status: PLAN_STATUS_OK,
+                        selected_path_id: selected_path_id,
+                        overlap_count: written
+                    }
+            },
+        true -> {
+            let reg: ExpandedOpaqueRegion = regions[index];
+            match !reg.storage_path_valid {
+                true -> PointerOutputPlanResult {
+                        status: PLAN_ERR_INVALID_OPERANDS,
+                        selected_path_id: 0u64,
+                        overlap_count: 0u64
+                    },
+                false ->
+                    match reg.matches_declared_path {
+                        true ->
+                            match reg.byte_offset != 0u64 || reg.byte_size != descriptor_bytes || has_selected {
+                                true -> PointerOutputPlanResult {
+                                        status: PLAN_ERR_INVALID_REFERENCE_LANES,
+                                        selected_path_id: 0u64,
+                                        overlap_count: 0u64
+                                    },
+                                false ->
+                                    scan_opaque_regions_for_plan_loop(
+                                        regions,
+                                        region_count,
+                                        index + 1u64,
+                                        pointer_bytes,
+                                        descriptor_bytes,
+                                        true,
+                                        reg.path_id,
+                                        out_overlap_ids,
+                                        written
+                                    )
+                            },
+                        false ->
+                            match reg.byte_offset < pointer_bytes && reg.byte_size != 0u64 {
+                                false ->
+                                    scan_opaque_regions_for_plan_loop(
+                                        regions,
+                                        region_count,
+                                        index + 1u64,
+                                        pointer_bytes,
+                                        descriptor_bytes,
+                                        has_selected,
+                                        selected_path_id,
+                                        out_overlap_ids,
+                                        written
+                                    ),
+                                true ->
+                                    match written < out_overlap_ids.length {
+                                        false -> PointerOutputPlanResult {
+                                                status: PLAN_ERR_OVERLAP_CAPACITY,
+                                                selected_path_id: 0u64,
+                                                overlap_count: written
+                                            },
+                                        true -> {
+                                            out_overlap_ids[written] = reg.path_id;
+                                            scan_opaque_regions_for_plan_loop(
+                                                regions,
+                                                region_count,
+                                                index + 1u64,
+                                                pointer_bytes,
+                                                descriptor_bytes,
+                                                has_selected,
+                                                selected_path_id,
+                                                out_overlap_ids,
+                                                written + 1u64
+                                            )
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `borrowed_storage.rs::PointerOutputPlan::prepare`.
+public machine prepare_pointer_output_plan(
+    input: PointerOutputPlanInput,
+    cells: @[SortedCellMeta],
+    cell_count: u64,
+    regions: @[ExpandedOpaqueRegion],
+    region_count: u64,
+    out_overlap_ids: @mutable [u64]
+) -> PointerOutputPlanResult
+    requires cell_count <= cells.length
+    requires region_count <= regions.length
+{
+    let root_ok: bool = is_power_of_two_u64(input.pointer_bytes) && is_power_of_two_u64(input.layout_alignment) && input.layout_alignment >= input.pointer_bytes
+        && input.layout_byte_size >= input.pointer_bytes;
+    match !root_ok {
+        true -> PointerOutputPlanResult {
+                status: PLAN_ERR_INVALID_ROOT_GEOMETRY,
+                selected_path_id: 0u64,
+                overlap_count: 0u64
+            },
+        false ->
+            match !input.tip_found || !input.tip_is_reference || !input.referent_found {
+                true -> PointerOutputPlanResult {
+                        status: PLAN_ERR_INVALID_OPERANDS,
+                        selected_path_id: 0u64,
+                        overlap_count: 0u64
+                    },
+                false -> {
+                    let scalar_lanes_bad: bool = input.referent_is_primitive_scalar && (!input.referent_scalar_codec_valid || input.scalar_ref_address_byte_size != input.pointer_bytes
+                        || input.scalar_ref_address_byte_offset != 0u64 || input.scalar_ref_codec_byte_offset != input.scalar_ref_address_byte_size
+                        || input.scalar_ref_codec_byte_offset > U64_MAX_VALUE - input.scalar_ref_codec_byte_size || input.scalar_ref_codec_byte_offset + input.scalar_ref_codec_byte_size != input.scalar_ref_byte_size
+                        || input.layout_alignment < input.scalar_ref_alignment);
+                    match scalar_lanes_bad {
+                        true -> PointerOutputPlanResult {
+                                status: PLAN_ERR_INVALID_OPERANDS,
+                                selected_path_id: 0u64,
+                                overlap_count: 0u64
+                            },
+                        false -> {
+                            let descriptor_bytes: u64 = match input.referent_is_primitive_scalar {
+                                true -> input.scalar_ref_byte_size,
+                                false -> input.pointer_bytes
+                            };
+                            let cell_overlaps: CollectCellOverlapsResult = collect_cell_overlaps_loop(
+                                cells,
+                                cell_count,
+                                0u64,
+                                input.pointer_bytes,
+                                out_overlap_ids,
+                                0u64
+                            );
+                            match !cell_overlaps.ok {
+                                true ->
+                                    PointerOutputPlanResult {
+                                        status: PLAN_ERR_OVERLAP_CAPACITY,
+                                        selected_path_id: 0u64,
+                                        overlap_count: cell_overlaps.count
+                                    },
+                                false ->
+                                    scan_opaque_regions_for_plan_loop(
+                                        regions,
+                                        region_count,
+                                        0u64,
+                                        input.pointer_bytes,
+                                        descriptor_bytes,
+                                        false,
+                                        0u64,
+                                        out_overlap_ids,
+                                        cell_overlaps.count
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine any_overlap_active_loop(
+    overlap_active_flags: @[bool],
+    overlap_count: u64,
+    index: u64
+) -> bool
+    requires overlap_count <= overlap_active_flags.length
+    requires index <= overlap_count
+    terminates by overlap_count - index
+{
+    match index < overlap_count {
+        false -> false,
+        true ->
+            match overlap_active_flags[index] {
+                true -> true,
+                false -> any_overlap_active_loop(overlap_active_flags, overlap_count, index + 1u64)
+            }
+    }
+}
+
+// Mirrors `borrowed_storage.rs::PointerOutputPlan::validate`.
+public machine validate_pointer_output_plan(
+    selected_is_active: bool,
+    overlap_active_flags: @[bool],
+    overlap_count: u64
+) -> u8
+    requires overlap_count <= overlap_active_flags.length
+{
+    match !selected_is_active {
+        true -> PLAN_ERR_INACTIVE_SELECTED,
+        false ->
+            match any_overlap_active_loop(overlap_active_flags, overlap_count, 0u64) {
+                true -> PLAN_ERR_ACTIVE_OVERLAP,
+                false -> PLAN_STATUS_OK
+            }
+    }
+}
+
+public data BytePathLookupResult [copy] {
+    kind: u8;
+    index_or_cell: u64;
+}
+
+machine find_unique_byte_cell_loop(
+    cells: @[SortedCellMeta],
+    cell_count: u64,
+    captured_paths: @[PathSliceRef],
+    captured_path_count: u64,
+    segments: @[PathSegment],
+    offset: u64,
+    index: u64,
+    match_count: u8,
+    matched_cell_index: u64
+) -> BytePathLookupResult
+    requires cell_count <= cells.length
+    requires index <= cell_count
+    terminates by cell_count - index
+{
+    match index < cell_count {
+        false ->
+            match match_count == 1u8 {
+                true -> BytePathLookupResult {
+                        kind: BYTE_PATH_FOUND_CELL,
+                        index_or_cell: matched_cell_index
+                    },
+                false -> BytePathLookupResult { kind: BYTE_PATH_ERR_INVALID, index_or_cell: 0u64 }
+            },
+        true -> {
+            let cell: SortedCellMeta = cells[index];
+            let matches_cell: bool = cell.byte_offset == offset && cell.is_8bit_non_address_matching_scalar && contains_sorted_path(
+                captured_paths,
+                captured_path_count,
+                segments,
+                cell.path_start,
+                cell.path_len
+            );
+            match !matches_cell {
+                true ->
+                    find_unique_byte_cell_loop(
+                        cells,
+                        cell_count,
+                        captured_paths,
+                        captured_path_count,
+                        segments,
+                        offset,
+                        index + 1u64,
+                        match_count,
+                        matched_cell_index
+                    ),
+                false ->
+                    match match_count == 0u8 {
+                        true -> find_unique_byte_cell_loop(cells, cell_count, captured_paths, captured_path_count, segments, offset, index + 1u64, 1u8, index),
+                        false -> BytePathLookupResult { kind: BYTE_PATH_ERR_INVALID, index_or_cell: 0u64 }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `borrowed_storage.rs::CapturedStorage::byte_path_at`.
+public machine resolve_byte_path_at(
+    primitive_byte_root: bool,
+    has_compact_array: bool,
+    compact_is_1byte_non_address_matching: bool,
+    compact_length: u64,
+    coalesced: @[ByteRangeInterval],
+    interval_count: u64,
+    cells: @[SortedCellMeta],
+    cell_count: u64,
+    captured_paths: @[PathSliceRef],
+    captured_path_count: u64,
+    segments: @[PathSegment],
+    offset: u64
+) -> BytePathLookupResult
+    requires cell_count <= cells.length
+{
+    match primitive_byte_root && offset == 0u64 {
+        true -> BytePathLookupResult { kind: BYTE_PATH_FOUND_EMPTY, index_or_cell: 0u64 },
+        false ->
+            match has_compact_array {
+                true ->
+                    match compact_is_1byte_non_address_matching && offset < compact_length && range_is_covered_coalesced(
+                            coalesced,
+                            interval_count,
+                            offset,
+                            offset + 1u64
+                        ) {
+                        true -> BytePathLookupResult { kind: BYTE_PATH_FOUND_FIXED_INDEX, index_or_cell: offset },
+                        false -> BytePathLookupResult { kind: BYTE_PATH_ERR_INVALID, index_or_cell: 0u64 }
+                    },
+                false -> find_unique_byte_cell_loop(cells, cell_count, captured_paths, captured_path_count, segments, offset, 0u64, 0u8, 0u64)
+            }
+    }
+}
+
+public data DiscriminatorCaseEntry [copy] {
+    native_tag: u64;
+    case_id: u64;
+}
+
+public data StageCaseDecodeResult [copy] {
+    status: u8;
+    case_id: u64;
+}
+
+machine read_le_tag_loop(
+    bytes: @[u8],
+    start: u64,
+    size: u64,
+    index: u64,
+    acc: u64
+) -> u64
+    requires size <= 8u64
+    requires start <= bytes.length
+    requires size <= bytes.length - start
+    requires index <= size
+    terminates by size - index
+{
+    match index < size {
+        false -> acc,
+        true -> {
+            let shift: u64 = index * 8u64;
+            let next_acc: u64 = acc | ((bytes[start + index] as u64) << shift);
+            read_le_tag_loop(bytes, start, size, index + 1u64, next_acc)
+        }
+    }
+}
+
+machine find_discriminator_case_loop(
+    cases: @[DiscriminatorCaseEntry],
+    case_count: u64,
+    tag: u64,
+    index: u64
+) -> StageCaseDecodeResult
+    requires case_count <= cases.length
+    requires index <= case_count
+    terminates by case_count - index
+{
+    match index < case_count {
+        false -> StageCaseDecodeResult { status: STAGE_ERR_UNKNOWN_DISCRIMINATOR, case_id: 0u64 },
+        true ->
+            match cases[index].native_tag == tag {
+                true -> StageCaseDecodeResult { status: STAGE_STATUS_OK, case_id: cases[index].case_id },
+                false -> find_discriminator_case_loop(cases, case_count, tag, index + 1u64)
+            }
+    }
+}
+
+// Mirrors `borrowed_storage.rs::CapturedStorage::stage` cell coverage and discriminator tag resolution.
+public machine validate_and_decode_stage_cell(
+    bytes: @[u8],
+    written: u64,
+    coalesced: @[ByteRangeInterval],
+    interval_count: u64,
+    cell_byte_offset: u64,
+    cell_byte_size: u64,
+    is_discriminator: bool,
+    cases: @[DiscriminatorCaseEntry],
+    case_count: u64
+) -> StageCaseDecodeResult
+    requires case_count <= cases.length
+{
+    match written > bytes.length || cell_byte_offset > bytes.length || cell_byte_size > bytes.length - cell_byte_offset {
+        true -> StageCaseDecodeResult { status: STAGE_ERR_INVALID_OPERANDS, case_id: 0u64 },
+        false -> {
+            let end: u64 = cell_byte_offset + cell_byte_size;
+            match !range_is_covered_coalesced_with_prefix(coalesced, interval_count, written, cell_byte_offset, end) {
+                true -> StageCaseDecodeResult { status: STAGE_ERR_UNCOVERED_ACTIVE_CASE, case_id: 0u64 },
+                false ->
+                    match !is_discriminator {
+                        true -> StageCaseDecodeResult { status: STAGE_STATUS_OK, case_id: 0u64 },
+                        false ->
+                            match cell_byte_size > 8u64 {
+                                true -> StageCaseDecodeResult { status: STAGE_ERR_INVALID_OPERANDS, case_id: 0u64 },
+                                false -> {
+                                    let tag: u64 = read_le_tag_loop(bytes, cell_byte_offset, cell_byte_size, 0u64, 0u64);
+                                    find_discriminator_case_loop(cases, case_count, tag, 0u64)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Remaining `virtual_memory.rs` rules: OS target/locator operation selection,
+// exact ABI signature validation, and ledger-wired effect dispatch across all 6 OS ops.
+
+public const VM_TARGET_OTHER: u8 = 0u8;
+public const VM_TARGET_LINUX_X64: u8 = 1u8;
+public const VM_TARGET_LINUX_ARM64: u8 = 2u8;
+public const VM_TARGET_MACOS_X64: u8 = 3u8;
+public const VM_TARGET_MACOS_ARM64: u8 = 4u8;
+public const VM_TARGET_WINDOWS_X64: u8 = 5u8;
+public const VM_TARGET_WINDOWS_ARM64: u8 = 6u8;
+
+public const VM_LOCATOR_PE_BY_NAME: u8 = 1u8;
+public const VM_LOCATOR_MACHO_DYLIB: u8 = 2u8;
+public const VM_LOCATOR_OTHER: u8 = 3u8;
+
+public const VM_SCALAR_U64: u8 = 1u8;
+public const VM_SCALAR_I64: u8 = 2u8;
+public const VM_SCALAR_U32: u8 = 3u8;
+public const VM_SCALAR_I32: u8 = 4u8;
+public const VM_SCALAR_OTHER: u8 = 5u8;
+
+public const VM_ADMIT_OK: u8 = 0u8;
+public const VM_ADMIT_ERR_NOT_APPLICABLE: u8 = 1u8;
+public const VM_ADMIT_ERR_SIGNATURE: u8 = 2u8;
+public const VM_ADMIT_ERR_EXACT_CALL: u8 = 3u8;
+
+public const VM_EFF_OK_SIGNED: u8 = 0u8;
+public const VM_EFF_OK_UNSIGNED: u8 = 1u8;
+public const VM_EFF_ERR_INVALID_OPERANDS: u8 = 2u8;
+public const VM_EFF_ERR_LEDGER: u8 = 3u8;
+
+public data VirtualMemoryEffectOutcome [copy] {
+    status: u8;
+    signed_result: i64;
+    unsigned_result: u64;
+    ledger_err: u8;
+    next_state: |al|::LedgerState;
+}
+
+machine vm_bytes_eq_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> bool
+    requires a.length == b.length
+    requires idx <= a.length
+    terminates by a.length - idx
+{
+    match idx < a.length {
+        false -> true,
+        true ->
+            match a[idx] == b[idx] {
+                false -> false,
+                true -> vm_bytes_eq_loop(a, b, idx + 1u64)
+            }
+    }
+}
+
+machine vm_bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    match a.length == b.length {
+        false -> false,
+        true -> vm_bytes_eq_loop(a, b, 0u64)
+    }
+}
+
+// Mirrors `virtual_memory.rs::select_operation`.
+public machine select_virtual_memory_operation(
+    is_syscall: bool,
+    target: u8,
+    syscall_number: u64,
+    locator_kind: u8,
+    library_or_install: @[u8],
+    symbol_or_export: @[u8]
+) -> u8 {
+    match is_syscall {
+        true ->
+            match (target == VM_TARGET_LINUX_X64 && syscall_number == 9u64) || (target == VM_TARGET_LINUX_ARM64 && syscall_number == 222u64) {
+                true -> VM_OP_LINUX_MMAP,
+                false ->
+                    match (target == VM_TARGET_LINUX_X64 && syscall_number == 11u64) || (target == VM_TARGET_LINUX_ARM64 && syscall_number == 215u64) {
+                        true -> VM_OP_LINUX_MUNMAP,
+                        false -> VM_OP_NONE
+                    }
+            },
+        false ->
+            match target == VM_TARGET_WINDOWS_X64 || target == VM_TARGET_WINDOWS_ARM64 {
+                true -> {
+                    let kernel32: [u8; 12] = [
+                        107u8,
+                        101u8,
+                        114u8,
+                        110u8,
+                        101u8,
+                        108u8,
+                        51u8,
+                        50u8,
+                        46u8,
+                        100u8,
+                        108u8,
+                        108u8
+                    ]; // "kernel32.dll"
+                    let v_alloc: [u8; 12] = [
+                        86u8,
+                        105u8,
+                        114u8,
+                        116u8,
+                        117u8,
+                        97u8,
+                        108u8,
+                        65u8,
+                        108u8,
+                        108u8,
+                        111u8,
+                        99u8
+                    ]; // "VirtualAlloc"
+                    let v_free: [u8; 11] = [
+                        86u8,
+                        105u8,
+                        114u8,
+                        116u8,
+                        117u8,
+                        97u8,
+                        108u8,
+                        70u8,
+                        114u8,
+                        101u8,
+                        101u8
+                    ]; // "VirtualFree"
+                    match locator_kind == VM_LOCATOR_PE_BY_NAME && vm_bytes_eq(library_or_install, @kernel32[..]) {
+                        false -> VM_OP_NONE,
+                        true ->
+                            match vm_bytes_eq(symbol_or_export, @v_alloc[..]) {
+                                true -> VM_OP_WINDOWS_VIRTUAL_ALLOC,
+                                false ->
+                                    match vm_bytes_eq(symbol_or_export, @v_free[..]) {
+                                        true -> VM_OP_WINDOWS_VIRTUAL_FREE,
+                                        false -> VM_OP_NONE
+                                    }
+                            }
+                    }
+                },
+                false ->
+                    match target == VM_TARGET_MACOS_ARM64 || target == VM_TARGET_MACOS_X64 {
+                        false -> VM_OP_NONE,
+                        true -> {
+                            let libsys: [u8; 26] = [
+                                47u8,
+                                117u8,
+                                115u8,
+                                114u8,
+                                47u8,
+                                108u8,
+                                105u8,
+                                98u8,
+                                47u8,
+                                108u8,
+                                105u8,
+                                98u8,
+                                83u8,
+                                121u8,
+                                115u8,
+                                116u8,
+                                101u8,
+                                109u8,
+                                46u8,
+                                66u8,
+                                46u8,
+                                100u8,
+                                121u8,
+                                108u8,
+                                105u8,
+                                98u8
+                            ];
+                            let u_mmap: [u8; 5] = [95u8, 109u8, 109u8, 97u8, 112u8]; // "_mmap"
+                            let u_munmap: [u8; 7] = [95u8, 109u8, 117u8, 110u8, 109u8, 97u8, 112u8]; // "_munmap"
+                            match locator_kind == VM_LOCATOR_MACHO_DYLIB && vm_bytes_eq(library_or_install, @libsys[..]) {
+                                false -> VM_OP_NONE,
+                                true ->
+                                    match vm_bytes_eq(symbol_or_export, @u_mmap[..]) {
+                                        true -> VM_OP_DARWIN_MMAP,
+                                        false ->
+                                            match vm_bytes_eq(symbol_or_export, @u_munmap[..]) {
+                                                true -> VM_OP_DARWIN_MUNMAP,
+                                                false -> VM_OP_NONE
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `virtual_memory.rs::validate_signature`.
+public machine validate_virtual_memory_signature(
+    operation: u8,
+    scalar_params: @[u8],
+    structural_param_count: u64,
+    param_order_all_scalar_matching_count: bool,
+    result_is_scalar: bool,
+    result_scalar_kind: u8,
+    exact_foreign_call_admitted: bool
+) -> u8 {
+    match operation == VM_OP_NONE {
+        true -> VM_ADMIT_ERR_NOT_APPLICABLE,
+        false ->
+            match structural_param_count != 0u64 || !param_order_all_scalar_matching_count || !result_is_scalar {
+                true -> VM_ADMIT_ERR_SIGNATURE,
+                false -> {
+                    let shape_ok: bool = match operation == VM_OP_LINUX_MMAP {
+                        true ->
+                            scalar_params.length == 6u64 && scalar_params[0u64] == VM_SCALAR_U64 && scalar_params[1u64] == VM_SCALAR_U64 && scalar_params[2u64] == VM_SCALAR_U64
+                                && scalar_params[3u64] == VM_SCALAR_U64 && scalar_params[4u64] == VM_SCALAR_I64 && scalar_params[5u64] == VM_SCALAR_U64
+                                && result_scalar_kind == VM_SCALAR_I64,
+                        false ->
+                            match operation == VM_OP_LINUX_MUNMAP {
+                                true ->
+                                    scalar_params.length == 2u64 && scalar_params[0u64] == VM_SCALAR_U64 && scalar_params[1u64] == VM_SCALAR_U64
+                                        && result_scalar_kind == VM_SCALAR_I64,
+                                false ->
+                                    match operation == VM_OP_DARWIN_MMAP {
+                                        true ->
+                                            scalar_params.length == 6u64 && scalar_params[0u64] == VM_SCALAR_U64 && scalar_params[1u64] == VM_SCALAR_U64
+                                                && scalar_params[2u64] == VM_SCALAR_I32 && scalar_params[3u64] == VM_SCALAR_I32 && scalar_params[4u64] == VM_SCALAR_I32
+                                                && scalar_params[5u64] == VM_SCALAR_I64 && result_scalar_kind == VM_SCALAR_U64,
+                                        false ->
+                                            match operation == VM_OP_DARWIN_MUNMAP {
+                                                true ->
+                                                    scalar_params.length == 2u64 && scalar_params[0u64] == VM_SCALAR_U64 && scalar_params[1u64] == VM_SCALAR_U64
+                                                        && result_scalar_kind == VM_SCALAR_I32,
+                                                false ->
+                                                    match operation == VM_OP_WINDOWS_VIRTUAL_ALLOC {
+                                                        true ->
+                                                            scalar_params.length == 4u64 && scalar_params[0u64] == VM_SCALAR_U64 && scalar_params[1u64] == VM_SCALAR_U64
+                                                                && scalar_params[2u64] == VM_SCALAR_U32 && scalar_params[3u64] == VM_SCALAR_U32
+                                                                && result_scalar_kind == VM_SCALAR_U64,
+                                                        false ->
+                                                            match operation == VM_OP_WINDOWS_VIRTUAL_FREE {
+                                                                true ->
+                                                                    scalar_params.length == 3u64 && scalar_params[0u64] == VM_SCALAR_U64 && scalar_params[1u64] == VM_SCALAR_U64
+                                                                        && scalar_params[2u64] == VM_SCALAR_U32 && result_scalar_kind == VM_SCALAR_I32,
+                                                                false -> false
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    };
+                    match !shape_ok {
+                        true -> VM_ADMIT_ERR_SIGNATURE,
+                        false ->
+                            match !exact_foreign_call_admitted {
+                                true -> VM_ADMIT_ERR_EXACT_CALL,
+                                false -> VM_ADMIT_OK
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `virtual_memory.rs::VirtualMemoryImport::handle_effect_with_buffers`,
+// wired directly into `allocation_ledger.omg::{allocate, release}`.
+public machine handle_virtual_memory_effect(
+    operation: u8,
+    result_matches_signature: bool,
+    byte_buffer_count: u64,
+    storage_buffer_count: u64,
+    structural_argument_count: u64,
+    arg_count: u64,
+    addr: u64,
+    len_or_size: u64,
+    prot_or_type: i64,
+    flags_or_protect: i64,
+    fd: i64,
+    file_offset: i64,
+    ledger_state: |al|::LedgerState,
+    allocs: @mutable [|al|::AllocationEntry],
+    hosts: @[u64],
+    boundary_id: u64
+) -> VirtualMemoryEffectOutcome {
+    let invalid_outcome: VirtualMemoryEffectOutcome = VirtualMemoryEffectOutcome {
+        status: VM_EFF_ERR_INVALID_OPERANDS,
+        signed_result: 0i64,
+        unsigned_result: 0u64,
+        ledger_err: |al|::LEDGER_OK,
+        next_state: ledger_state
+    };
+    match !result_matches_signature || byte_buffer_count != 0u64 || storage_buffer_count != 0u64 || structural_argument_count != 0u64 {
+        true -> invalid_outcome,
+        false ->
+            match operation == VM_OP_LINUX_MMAP {
+                true ->
+                    match arg_count != 6u64 {
+                        true -> invalid_outcome,
+                        false ->
+                            match addr != 0u64 || prot_or_type != 3i64 || flags_or_protect != 34i64 || fd != -1i64 || file_offset != 0i64 || len_or_size == 0u64 {
+                                true ->
+                                    VirtualMemoryEffectOutcome {
+                                        status: VM_EFF_OK_SIGNED,
+                                        signed_result: -22i64,
+                                        unsigned_result: 0u64,
+                                        ledger_err: |al|::LEDGER_OK,
+                                        next_state: ledger_state
+                                    },
+                                false -> {
+                                    let res: |al|::AllocateResult = |al|::allocate(ledger_state, allocs, hosts, len_or_size, 1u64, boundary_id);
+                                    match res.err != |al|::LEDGER_OK {
+                                        true ->
+                                            VirtualMemoryEffectOutcome {
+                                                status: VM_EFF_ERR_LEDGER,
+                                                signed_result: 0i64,
+                                                unsigned_result: 0u64,
+                                                ledger_err: res.err,
+                                                next_state: res.state
+                                            },
+                                        false ->
+                                            match res.address > 9223372036854775807u64 {
+                                                true ->
+                                                    VirtualMemoryEffectOutcome {
+                                                        status: VM_EFF_ERR_INVALID_OPERANDS,
+                                                        signed_result: 0i64,
+                                                        unsigned_result: 0u64,
+                                                        ledger_err: |al|::LEDGER_OK,
+                                                        next_state: res.state
+                                                    },
+                                                false -> {
+                                                    let val: i64 = match res.address == 0u64 {
+                                                        true -> -12i64,
+                                                        false -> res.address as i64
+                                                    };
+                                                    VirtualMemoryEffectOutcome {
+                                                        status: VM_EFF_OK_SIGNED,
+                                                        signed_result: val,
+                                                        unsigned_result: 0u64,
+                                                        ledger_err: |al|::LEDGER_OK,
+                                                        next_state: res.state
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    },
+                false ->
+                    match operation == VM_OP_DARWIN_MMAP {
+                        true ->
+                            match arg_count != 6u64 {
+                                true -> invalid_outcome,
+                                false ->
+                                    match addr != 0u64 || prot_or_type != 3i64 || flags_or_protect != 4098i64 || fd != -1i64 || file_offset != 0i64
+                                            || len_or_size == 0u64 {
+                                        true ->
+                                            VirtualMemoryEffectOutcome {
+                                                status: VM_EFF_OK_UNSIGNED,
+                                                signed_result: 0i64,
+                                                unsigned_result: U64_MAX_VALUE,
+                                                ledger_err: |al|::LEDGER_OK,
+                                                next_state: ledger_state
+                                            },
+                                        false -> {
+                                            let res: |al|::AllocateResult = |al|::allocate(ledger_state, allocs, hosts, len_or_size, 1u64, boundary_id);
+                                            match res.err != |al|::LEDGER_OK {
+                                                true ->
+                                                    VirtualMemoryEffectOutcome {
+                                                        status: VM_EFF_ERR_LEDGER,
+                                                        signed_result: 0i64,
+                                                        unsigned_result: 0u64,
+                                                        ledger_err: res.err,
+                                                        next_state: res.state
+                                                    },
+                                                false -> {
+                                                    let val: u64 = match res.address == 0u64 {
+                                                        true -> U64_MAX_VALUE,
+                                                        false -> res.address
+                                                    };
+                                                    VirtualMemoryEffectOutcome {
+                                                        status: VM_EFF_OK_UNSIGNED,
+                                                        signed_result: 0i64,
+                                                        unsigned_result: val,
+                                                        ledger_err: |al|::LEDGER_OK,
+                                                        next_state: res.state
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            },
+                        false ->
+                            match operation == VM_OP_WINDOWS_VIRTUAL_ALLOC {
+                                true ->
+                                    match arg_count != 4u64 {
+                                        true -> invalid_outcome,
+                                        false ->
+                                            match addr != 0u64 || prot_or_type != 12288i64 || flags_or_protect != 4i64 || len_or_size == 0u64 {
+                                                true ->
+                                                    VirtualMemoryEffectOutcome {
+                                                        status: VM_EFF_OK_UNSIGNED,
+                                                        signed_result: 0i64,
+                                                        unsigned_result: 0u64,
+                                                        ledger_err: |al|::LEDGER_OK,
+                                                        next_state: ledger_state
+                                                    },
+                                                false -> {
+                                                    let res: |al|::AllocateResult = |al|::allocate(ledger_state, allocs, hosts, len_or_size, 1u64, boundary_id);
+                                                    match res.err != |al|::LEDGER_OK {
+                                                        true ->
+                                                            VirtualMemoryEffectOutcome {
+                                                                status: VM_EFF_ERR_LEDGER,
+                                                                signed_result: 0i64,
+                                                                unsigned_result: 0u64,
+                                                                ledger_err: res.err,
+                                                                next_state: res.state
+                                                            },
+                                                        false ->
+                                                            VirtualMemoryEffectOutcome {
+                                                                status: VM_EFF_OK_UNSIGNED,
+                                                                signed_result: 0i64,
+                                                                unsigned_result: res.address,
+                                                                ledger_err: |al|::LEDGER_OK,
+                                                                next_state: res.state
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    },
+                                false ->
+                                    match operation == VM_OP_LINUX_MUNMAP || operation == VM_OP_DARWIN_MUNMAP {
+                                        true ->
+                                            match arg_count != 2u64 {
+                                                true -> invalid_outcome,
+                                                false -> {
+                                                    let rel_err: u8 = |al|::release(allocs, ledger_state.alloc_count, addr);
+                                                    match rel_err != |al|::LEDGER_OK {
+                                                        true ->
+                                                            VirtualMemoryEffectOutcome {
+                                                                status: VM_EFF_ERR_LEDGER,
+                                                                signed_result: 0i64,
+                                                                unsigned_result: 0u64,
+                                                                ledger_err: rel_err,
+                                                                next_state: ledger_state
+                                                            },
+                                                        false ->
+                                                            VirtualMemoryEffectOutcome {
+                                                                status: VM_EFF_OK_SIGNED,
+                                                                signed_result: 0i64,
+                                                                unsigned_result: 0u64,
+                                                                ledger_err: |al|::LEDGER_OK,
+                                                                next_state: ledger_state
+                                                            }
+                                                    }
+                                                }
+                                            },
+                                        false ->
+                                            match operation == VM_OP_WINDOWS_VIRTUAL_FREE {
+                                                true ->
+                                                    match arg_count != 3u64 {
+                                                        true -> invalid_outcome,
+                                                        false ->
+                                                            match len_or_size != 0u64 || prot_or_type != 32768i64 {
+                                                                true ->
+                                                                    VirtualMemoryEffectOutcome {
+                                                                        status: VM_EFF_OK_SIGNED,
+                                                                        signed_result: 0i64,
+                                                                        unsigned_result: 0u64,
+                                                                        ledger_err: |al|::LEDGER_OK,
+                                                                        next_state: ledger_state
+                                                                    },
+                                                                false -> {
+                                                                    let rel_err: u8 = |al|::release(allocs, ledger_state.alloc_count, addr);
+                                                                    match rel_err != |al|::LEDGER_OK {
+                                                                        true ->
+                                                                            VirtualMemoryEffectOutcome {
+                                                                                status: VM_EFF_ERR_LEDGER,
+                                                                                signed_result: 0i64,
+                                                                                unsigned_result: 0u64,
+                                                                                ledger_err: rel_err,
+                                                                                next_state: ledger_state
+                                                                            },
+                                                                        false ->
+                                                                            VirtualMemoryEffectOutcome {
+                                                                                status: VM_EFF_OK_SIGNED,
+                                                                                signed_result: 1i64,
+                                                                                unsigned_result: 0u64,
+                                                                                ledger_err: |al|::LEDGER_OK,
+                                                                                next_state: ledger_state
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                    },
+                                                false -> invalid_outcome
+                                            }
                                     }
                             }
                     }
