@@ -280,6 +280,23 @@ public trait MachineValueTests {
         crashes? Trap;
 }
 
+public machine test_publication_requires_closed_machine_instances()
+    satisfies MachineValueTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "machine identity<T>(value: T) -> T { value } machine main() crashes? Trap { transition identity::<bool>(true) && identity::<u64>(77u64) == 77u64 { true -> {}, false -> { crash Trap; } } }";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.machine_count == 3 && work.prepared.specs.type_args_count == 2);
+    let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, @mutable publication, @mutable bytes[..]);
+    check(accepted.ok && accepted.written > 0);
+    work.prepared.specs.type_args[1] = 0;
+    let missing: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, @mutable publication, @mutable bytes[..]);
+    check(!missing.ok && missing.written == 0);
+}
+
 public machine test_runtime_call_keeps_the_loaded_callee_ahead_of_its_arguments()
     satisfies MachineValueTests::run
     crashes? Trap
