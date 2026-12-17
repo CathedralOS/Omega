@@ -1210,6 +1210,46 @@ fn assert_main_returns_true(source: &str) {
 }
 
 #[test]
+fn runtime_callable_keeps_its_binding_beside_a_same_named_machine() {
+    let source = include_str!("../../tests/fixtures/runtime_callable/run/shared_name/main.omg");
+    assert_main_returns_true(source);
+    assert_main_returns_true(
+        &source
+            .replace("encode: Transform", "operation: Transform")
+            .replace(
+                "    encode(value)",
+                "    let encode: Transform = operation;\n    encode(value)",
+            ),
+    );
+
+    let recursive = source.replace("encode: Transform", "operation: Transform");
+    let errors = publish_additive_portable_for_entry(&recursive, "main", false)
+        .expect_err("the unshadowed call creates a real recursive cycle");
+    assert!(
+        errors.iter().any(|error| error.message.contains("recurs")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn public_forwarder_infers_only_the_invoked_callback() {
+    let source = include_str!("../../tests/fixtures/runtime_callable/run/public_forward/main.omg");
+    assert_main_returns_true(source);
+    let omitted = source.replace("invokes first", "");
+    assert_ne!(source, omitted);
+    assert_main_returns_true(&omitted);
+    let wrong = source.replace("invokes first", "invokes second");
+    let errors = publish_additive_portable_for_entry(&wrong, "main", false)
+        .expect_err("an authored ceiling on the other parameter is insufficient");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("synchronous invocation")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn boolean_value_match_requires_complementary_unguarded_patterns() {
     let source = include_str!("../../tests/fixtures/boolean_match/run/wrapping_subject/main.omg");
     let pair = "true -> true,\n        false -> false,";

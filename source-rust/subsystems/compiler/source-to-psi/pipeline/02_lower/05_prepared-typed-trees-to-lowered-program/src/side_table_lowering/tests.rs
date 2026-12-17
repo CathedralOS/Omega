@@ -5059,8 +5059,8 @@ fn lowers_policy_qualified_nested_fixed_array_field_in_data_record() {
 }
 
 #[test]
-fn side_table_private_machine_infers_callable_parameter_invocation_while_public_omits_it() {
-    for (is_public, expect_inferred) in [(false, true), (true, false)] {
+fn checked_bodies_infer_callable_parameter_invocation_regardless_of_visibility() {
+    for is_public in [false, true] {
         let mut syntax = SyntaxTrees::new(SourceId(1));
         let u32_ref = make_named_type(&mut syntax, "u32");
         let step_param_ref = make_named_type(&mut syntax, "Unary");
@@ -5166,18 +5166,11 @@ fn side_table_private_machine_infers_callable_parameter_invocation_while_public_
             .first()
             .and_then(|entry| entry.as_ref())
             .expect("machine envelope must be published");
-        if expect_inferred {
-            assert_eq!(
-                envelope.envelope.invocations,
-                vec![terminal_psi::TerminalCallableInvocation::Parameter(0)],
-                "private machine with omitted `invokes` must infer callable parameter invocation"
-            );
-        } else {
-            assert!(
-                envelope.envelope.invocations.is_empty(),
-                "public machine with omitted `invokes` must not infer callable parameter invocation"
-            );
-        }
+        assert_eq!(
+            envelope.envelope.invocations,
+            vec![terminal_psi::TerminalCallableInvocation::Parameter(0)],
+            "omitted invocation row, public={is_public}"
+        );
     }
 }
 

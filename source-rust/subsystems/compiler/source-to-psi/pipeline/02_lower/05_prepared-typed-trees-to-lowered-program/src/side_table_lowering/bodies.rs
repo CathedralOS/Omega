@@ -5066,16 +5066,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     target_name.clone()
                 };
 
+                // A runtime machine value is an indirect call even when a free
+                // machine shares its name. Keep it on the ordinary expression
+                // path below, including the callable's own invocation contract.
+                let local_callable =
+                    !call.receiver.is_valid() && self.is_local_callable(call.callee);
                 let mut selected_constant = false;
                 let mut receiver_consumed_by_callable_field = false;
-                let callee = if let Some(resolved_target) = self.context.resolve_call_target(
-                    self.source,
-                    self.active_spec,
-                    handle,
-                    call.callee,
-                    &effective_target_name,
-                    result_type,
-                ) {
+                let callee = if !local_callable
+                    && let Some(resolved_target) = self.context.resolve_call_target(
+                        self.source,
+                        self.active_spec,
+                        handle,
+                        call.callee,
+                        &effective_target_name,
+                        result_type,
+                    ) {
                     match resolved_target {
                         ResolvedSideTableCall::Machine(machine_id) => {
                             self.context.check_reflect_schema_visibility(
@@ -5137,26 +5143,27 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             installed_interrupt: None,
                         },
                     }
-                } else if let Some(machine_id) = self
-                    .resolve_enclosing_static_callback_param(&effective_target_name)
-                    .or_else(|| {
-                        if call.callee.is_valid()
-                            && let ExpressionNode::Name { members, .. } =
-                                self.context.syntax.expressions.expression(call.callee)
-                            && let Some(last) = self
-                                .context
-                                .syntax
-                                .expressions
-                                .identifier_path_members(*members)
-                                .last()
-                        {
-                            self.resolve_enclosing_static_callback_param(
-                                last.as_str(self.context.syntax),
-                            )
-                        } else {
-                            None
-                        }
-                    })
+                } else if !local_callable
+                    && let Some(machine_id) = self
+                        .resolve_enclosing_static_callback_param(&effective_target_name)
+                        .or_else(|| {
+                            if call.callee.is_valid()
+                                && let ExpressionNode::Name { members, .. } =
+                                    self.context.syntax.expressions.expression(call.callee)
+                                && let Some(last) = self
+                                    .context
+                                    .syntax
+                                    .expressions
+                                    .identifier_path_members(*members)
+                                    .last()
+                            {
+                                self.resolve_enclosing_static_callback_param(
+                                    last.as_str(self.context.syntax),
+                                )
+                            } else {
+                                None
+                            }
+                        })
                 {
                     CallTarget::Machine(machine_id)
                 } else if call.receiver.is_valid()
@@ -7411,6 +7418,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
         }
         names
+    }
+
+    fn is_local_callable(&self, callee: ExpressionHandle) -> bool {
+        if !callee.is_valid() {
+            return false;
+        }
+        let syntax = self.context.syntax;
+        let ExpressionNode::Name { members, .. } = syntax.expressions.expression(callee) else {
+            return false;
+        };
+        let [name] = syntax.expressions.identifier_path_members(*members) else {
+            return false;
+        };
+        let slot = self
+            .context
+            .effective_expression_symbol(self.active_spec, callee)
+            .and_then(|symbol| self.scope.lookup_symbol(symbol.raw()))
+            // Parameters are bound in the current state's lexical scope.
+            .or_else(|| self.scope.lookup_name(name.as_str(syntax)));
+        matches!(
+            slot.and_then(|slot| self.scope.slot_type(slot)),
+            Some(ValueType::Scalar(ScalarType::Callable(_), _))
+        )
     }
 
     fn resolve_enclosing_static_callback_param(&self, param_name: &str) -> Option<MachineId> {

@@ -1781,11 +1781,12 @@ fn lower_machine_signature_inner(
         must_crash: false,
     };
 
-    let invokes = if !machine_decl.is_public || !machine_decl.invokes.is_empty() {
-        Ceiling::Inferred
-    } else {
-        Ceiling::Authored(Vec::new())
-    };
+    let invokes =
+        if machine_decl.invokes.is_empty() && (machine_decl.bodyless || machine_decl.boundary) {
+            Ceiling::Authored(Vec::new())
+        } else {
+            Ceiling::Inferred
+        };
 
     // An exported body publishes the reach inferred from its calls. Only an
     // explicit `reaches none` or a closed public declaration fixes an empty row.
