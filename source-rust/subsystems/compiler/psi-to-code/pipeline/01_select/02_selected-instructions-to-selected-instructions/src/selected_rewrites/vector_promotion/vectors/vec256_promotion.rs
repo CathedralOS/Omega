@@ -1136,7 +1136,8 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
     // Any reachable non-entry block with a single incoming edge (even from a
     // ConditionalBranch) is strictly dominated by its unique predecessor and can
     // inherit its symbolic vector state directly without BlockParameters.
-    let mut inherits_from_pred: Vec<Option<usize>> = vec![None; n];
+    const NO_INDEX: u32 = u32::MAX;
+    let mut inherits_from_pred: Vec<u32> = vec![NO_INDEX; n];
     for p in 0..n {
         if !cfg.reachable[p] {
             continue;
@@ -1159,8 +1160,10 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                 && s != p
                 && cfg.incoming_edges(s).len() == 1
                 && structural_ok
+                && let Ok(p_u32) = u32::try_from(p)
+                && p_u32 != NO_INDEX
             {
-                inherits_from_pred[s] = Some(p);
+                inherits_from_pred[s] = p_u32;
             }
         }
     }
@@ -1169,7 +1172,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
         && (0..n).any(|block_index| {
             cfg.reachable[block_index]
                 && block_index != entry_idx
-                && inherits_from_pred[block_index].is_none()
+                && inherits_from_pred[block_index] == NO_INDEX
                 && !cfg.incoming_edges(block_index).is_empty()
                 && !cfg.in_call_cycle[block_index]
                 && matches!(
@@ -1189,7 +1192,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
     let mut param_chunk_by_vreg: Vec<(VirtualRegisterId, (LocalStorageSlotId, u32))> = Vec::new();
 
     if !chunks.is_empty() {
-        let mut max_existing_param_by_block: Vec<Option<usize>> = vec![None; n];
+        let mut max_existing_param_by_block: Vec<u32> = vec![NO_INDEX; n];
         for r in &function.virtual_registers {
             if let VirtualRegisterOrigin::BlockParameter {
                 block,
@@ -1198,15 +1201,19 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             } = r.origin
                 && let Some(block_pos) = function.block_index(block)
             {
+                let param_u32 = u32::try_from(parameter_index).unwrap_or(NO_INDEX - 1);
                 let slot_entry = &mut max_existing_param_by_block[block_pos];
-                *slot_entry =
-                    Some(slot_entry.map_or(parameter_index, |prev| prev.max(parameter_index)));
+                *slot_entry = if *slot_entry == NO_INDEX {
+                    param_u32
+                } else {
+                    (*slot_entry).max(param_u32)
+                };
             }
         }
         for b in 0..n {
             if !cfg.reachable[b]
                 || b == entry_idx
-                || inherits_from_pred[b].is_some()
+                || inherits_from_pred[b] != NO_INDEX
                 || cfg.incoming_edges(b).is_empty()
                 || cfg.in_call_cycle[b]
             {
@@ -1252,8 +1259,8 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             let Some(base_len) = base_len.filter(|_| edges_ok) else {
                 continue;
             };
-            let existing_params_ok =
-                max_existing_param_by_block[b].is_none_or(|max_idx| max_idx < base_len);
+            let max_slot = max_existing_param_by_block[b];
+            let existing_params_ok = max_slot == NO_INDEX || (max_slot as usize) < base_len;
             if !existing_params_ok {
                 continue;
             }
@@ -2193,12 +2200,11 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             out.push(inst);
         }
 
+        let block_idx_u32 = u32::try_from(block_idx).unwrap_or(NO_INDEX);
         inheriting_succs.clear();
-        inheriting_succs.extend(
-            cfg.succs(block_idx)
-                .iter()
-                .filter_map(|&(_, s)| (inherits_from_pred[s] == Some(block_idx)).then_some(s)),
-        );
+        inheriting_succs.extend(cfg.succs(block_idx).iter().filter_map(|&(_, s)| {
+            (block_idx_u32 != NO_INDEX && inherits_from_pred[s] == block_idx_u32).then_some(s)
+        }));
         let all_succs_inherit = !cfg.succs(block_idx).is_empty()
             && inheriting_succs.len() == cfg.succs(block_idx).len();
 
@@ -2285,7 +2291,9 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                     if !needs_flush {
                         if let Ok(ci) = chunks.binary_search(&(slot, offset)) {
                             for &(_, succ_idx) in cfg.succs(block_idx) {
-                                if inherits_from_pred[succ_idx] == Some(block_idx) {
+                                if block_idx_u32 != NO_INDEX
+                                    && inherits_from_pred[succ_idx] == block_idx_u32
+                                {
                                     continue;
                                 }
                                 if chunk_live_in.is_live(succ_idx, ci)
@@ -2298,11 +2306,9 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                     break;
                                 }
                             }
-                        } else if cfg
-                            .succs(block_idx)
-                            .iter()
-                            .any(|&(_, s)| inherits_from_pred[s] != Some(block_idx))
-                        {
+                        } else if cfg.succs(block_idx).iter().any(|&(_, s)| {
+                            block_idx_u32 == NO_INDEX || inherits_from_pred[s] != block_idx_u32
+                        }) {
                             needs_flush = true;
                         }
                     }
