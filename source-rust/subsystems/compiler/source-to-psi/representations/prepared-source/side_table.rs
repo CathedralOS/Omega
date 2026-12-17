@@ -452,6 +452,62 @@ impl SparseEntryIndex {
     }
 }
 
+/// Open-addressed hash index deduplicating [`PreparedSideTable::evaluated_constants`]
+/// in O(1) amortized time without `HashMap` or linear scans.
+#[derive(Debug, Clone, Default)]
+struct EvaluatedConstantIndex {
+    /// 1-based index into [`PreparedSideTable::evaluated_constants`] (`0` = empty slot).
+    buckets: Vec<u32>,
+    /// Parallel [`ConstValueId`] for each slot in [`PreparedSideTable::evaluated_constants`].
+    const_ids: Vec<ConstValueId>,
+    indexed_len: usize,
+}
+
+impl EvaluatedConstantIndex {
+    fn rebuild(
+        &mut self,
+        entries: &[EvaluatedConstant],
+        const_values: &[PreparedConstValue],
+        min_entries: usize,
+    ) {
+        let needed = entries.len().max(min_entries);
+        let capacity = needed.saturating_mul(2).next_power_of_two().max(16);
+        self.buckets.clear();
+        self.buckets.resize(capacity, 0);
+        if self.const_ids.len() != entries.len() {
+            self.const_ids.clear();
+            self.const_ids.reserve(entries.len());
+            for entry_index in 0..entries.len() {
+                let target = PreparedConstValue::EvaluatedRef {
+                    index: entry_index as u32,
+                };
+                let value_id = const_values
+                    .iter()
+                    .position(|existing| *existing == target)
+                    .map(ConstValueId::from_zero_based)
+                    .unwrap_or_else(|| ConstValueId::from_zero_based(0));
+                self.const_ids.push(value_id);
+            }
+        }
+        let mask = capacity - 1;
+        for (index, entry) in entries.iter().enumerate() {
+            let mut bucket = hash_evaluated_constant(entry) & mask;
+            loop {
+                let slot = self.buckets[bucket];
+                if slot == 0 {
+                    self.buckets[bucket] = (index as u32) + 1;
+                    break;
+                }
+                if entries[(slot - 1) as usize] == *entry {
+                    break;
+                }
+                bucket = (bucket + 1) & mask;
+            }
+        }
+        self.indexed_len = entries.len();
+    }
+}
+
 /// Fail-closed Stage 04 preparation refusal kinds (mirrors `PREP_REFUSAL_*` in Omega).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -529,6 +585,8 @@ pub struct PreparedSideTable {
     pub const_values: Vec<PreparedConstValue>,
     /// Side pool of rich encoded constants referenced by [`PreparedConstValue::EvaluatedRef`].
     pub evaluated_constants: Vec<EvaluatedConstant>,
+    /// Open-addressed hash index deduplicating [`Self::evaluated_constants`] in O(1).
+    evaluated_constants_index: EvaluatedConstantIndex,
     /// Sparse declaration constant values keyed by `symbol_id`.
     pub symbol_consts: Vec<SymbolConstEntry>,
     /// Open-addressed hash index over [`Self::symbol_consts`] for O(1) lookup and update.
@@ -636,30 +694,41 @@ impl PreparedSideTable {
     }
 
     /// Interns a rich [`EvaluatedConstant`] into [`Self::evaluated_constants`]
-    /// (deduplicating identical constants so specialization keys remain canonical)
-    /// and returns a 1-based [`ConstValueId`] referencing it.
+    /// (deduplicating identical constants in O(1) amortized time so specialization
+    /// keys remain canonical) and returns a 1-based [`ConstValueId`] referencing it.
     pub fn push_evaluated_constant(&mut self, constant: EvaluatedConstant) -> ConstValueId {
-        if let Some(existing_index) = self
-            .evaluated_constants
-            .iter()
-            .position(|existing| existing == &constant)
+        let len = self.evaluated_constants.len();
+        if self.evaluated_constants_index.indexed_len != len
+            || self.evaluated_constants_index.const_ids.len() != len
+            || self.evaluated_constants_index.buckets.is_empty()
+            || (len + 1).saturating_mul(2) > self.evaluated_constants_index.buckets.len()
         {
-            let target = PreparedConstValue::EvaluatedRef {
-                index: existing_index as u32,
-            };
-            if let Some(existing_slot) = self
-                .const_values
-                .iter()
-                .position(|existing| *existing == target)
-            {
-                return ConstValueId::from_zero_based(existing_slot);
-            }
-            return self.push_const_value(target);
+            self.evaluated_constants_index.rebuild(
+                &self.evaluated_constants,
+                &self.const_values,
+                len + 1,
+            );
         }
-        let index = u32::try_from(self.evaluated_constants.len())
-            .expect("evaluated constant index exceeds u32");
-        self.evaluated_constants.push(constant);
-        self.push_const_value(PreparedConstValue::EvaluatedRef { index })
+        let mask = self.evaluated_constants_index.buckets.len() - 1;
+        let mut bucket = hash_evaluated_constant(&constant) & mask;
+        loop {
+            let slot = self.evaluated_constants_index.buckets[bucket];
+            if slot == 0 {
+                let index = u32::try_from(self.evaluated_constants.len())
+                    .expect("evaluated constant index exceeds u32");
+                self.evaluated_constants.push(constant);
+                let value_id = self.push_const_value(PreparedConstValue::EvaluatedRef { index });
+                self.evaluated_constants_index.const_ids.push(value_id);
+                self.evaluated_constants_index.buckets[bucket] = index + 1;
+                self.evaluated_constants_index.indexed_len = self.evaluated_constants.len();
+                return value_id;
+            }
+            let existing_index = (slot - 1) as usize;
+            if self.evaluated_constants[existing_index] == constant {
+                return self.evaluated_constants_index.const_ids[existing_index];
+            }
+            bucket = (bucket + 1) & mask;
+        }
     }
 
     /// Looks up the compact [`PreparedConstValue`] for `value_id`.
@@ -1062,6 +1131,71 @@ impl PreparedSideTable {
         )
     }
 
+    /// Populates the body expression span and allocates per-specialization dense
+    /// slices for a specialization previously registered with `body_expression_count == 0`.
+    pub fn initialize_specialization_body_span(
+        &mut self,
+        spec_id: SpecId,
+        body_expression_base: u32,
+        body_expression_count: u32,
+    ) -> Option<SpecializationEntry> {
+        let slot = spec_id.zero_based_index();
+        let entry = self.specs.get(slot)?;
+        if entry.body_expression_count == 0 && body_expression_count > 0 {
+            let specialized_types =
+                allocate_zeroed_slice(&mut self.spec_expr_types, body_expression_count);
+            let specialized_symbols =
+                allocate_zeroed_slice(&mut self.spec_expr_symbols, body_expression_count);
+            let specialized_coercions =
+                allocate_zeroed_slice(&mut self.spec_expr_coercions, body_expression_count);
+            let specialized_consts =
+                allocate_zeroed_slice(&mut self.spec_expr_consts, body_expression_count);
+            let entry_mut = &mut self.specs[slot];
+            entry_mut.body_expression_base = body_expression_base;
+            entry_mut.body_expression_count = body_expression_count;
+            entry_mut.specialized_types = specialized_types;
+            entry_mut.specialized_symbols = specialized_symbols;
+            entry_mut.specialized_coercions = specialized_coercions;
+            entry_mut.specialized_consts = specialized_consts;
+        }
+        self.specs.get(slot).copied()
+    }
+
+    /// Writes any nonzero specialized type, symbol, coercion, and constant IDs for
+    /// `(spec_id, local_expression_index)` in one header lookup.
+    #[inline]
+    pub fn set_specialized_expression(
+        &mut self,
+        spec_id: SpecId,
+        local_expression_index: u32,
+        type_id: u32,
+        symbol_id: u32,
+        coercion_id: u32,
+        const_id: u32,
+    ) -> bool {
+        let Some(entry) = self.specs.get(spec_id.zero_based_index()) else {
+            return false;
+        };
+        if local_expression_index >= entry.body_expression_count {
+            return false;
+        }
+        let local = local_expression_index as usize;
+        if type_id != NONE_SENTINEL {
+            self.spec_expr_types[(entry.specialized_types.offset as usize) + local] = type_id;
+        }
+        if symbol_id != NONE_SENTINEL {
+            self.spec_expr_symbols[(entry.specialized_symbols.offset as usize) + local] = symbol_id;
+        }
+        if coercion_id != NONE_SENTINEL {
+            self.spec_expr_coercions[(entry.specialized_coercions.offset as usize) + local] =
+                coercion_id;
+        }
+        if const_id != NONE_SENTINEL {
+            self.spec_expr_consts[(entry.specialized_consts.offset as usize) + local] = const_id;
+        }
+        true
+    }
+
     /// Returns the number of registered specializations.
     #[inline]
     pub fn specialization_count(&self) -> usize {
@@ -1460,6 +1594,21 @@ const fn hash_u32_key(key: u32) -> usize {
 }
 
 #[inline]
+fn hash_evaluated_constant(constant: &EvaluatedConstant) -> usize {
+    match constant {
+        EvaluatedConstant::Encoded(text) => {
+            let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+            for &byte in text.as_bytes() {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            (hash ^ (hash >> 32)) as usize
+        }
+        EvaluatedConstant::UndeterminedNaN(_) => 0x517c_c1b7_2722_0a95,
+    }
+}
+
+#[inline]
 const fn hash_closed_call_key(key: (SpecId, u32)) -> usize {
     let mixed = (key.0.raw() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
         ^ (key.1 as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -1739,5 +1888,46 @@ mod spec_lookup_index_tests {
             .unwrap();
         assert_eq!(table.find_specialization(900, &[777, 888]), Some(manual_id));
         assert_eq!(table.find_monomorphic_specialization(901), Some(next));
+    }
+
+    #[test]
+    fn evaluated_constant_dedup_and_deferred_body_span_work() {
+        let mut table = PreparedSideTable::new();
+        let mut ids = Vec::new();
+        for index in 0..40u32 {
+            let id = table.push_evaluated_constant(EvaluatedConstant::Encoded(format!(
+                "string:entry-{index}"
+            )));
+            ids.push(id);
+        }
+        assert_eq!(table.evaluated_constants.len(), 40);
+        for (index, &expected) in ids.iter().enumerate() {
+            let duplicate = table.push_evaluated_constant(EvaluatedConstant::Encoded(format!(
+                "string:entry-{index}"
+            )));
+            assert_eq!(duplicate, expected);
+        }
+        assert_eq!(table.evaluated_constants.len(), 40);
+
+        let spec = table
+            .register_monomorphic_specialization(77, 5, false, 0, 0)
+            .expect("register spec");
+        assert_eq!(table.local_expression_index(spec, 100), None);
+        assert!(!table.set_specialized_expression(spec, 0, 1, 2, 3, 4));
+
+        let header = table
+            .initialize_specialization_body_span(spec, 100, 4)
+            .expect("initialize body span");
+        assert_eq!(header.body_expression_base, 100);
+        assert_eq!(header.body_expression_count, 4);
+        assert_eq!(table.local_expression_index(spec, 102), Some(2));
+        assert_eq!(table.local_expression_index(spec, 104), None);
+
+        assert!(table.set_specialized_expression(spec, 2, 11, 22, 33, ids[0].raw()));
+        assert!(!table.set_specialized_expression(spec, 4, 11, 22, 33, ids[0].raw()));
+        assert_eq!(table.specialized_type(spec, 2), Some(11));
+        assert_eq!(table.specialized_symbol(spec, 2), Some(22));
+        assert_eq!(table.specialized_coercion(spec, 2), Some(33));
+        assert_eq!(table.specialized_const_id(spec, 2), Some(ids[0]));
     }
 }
