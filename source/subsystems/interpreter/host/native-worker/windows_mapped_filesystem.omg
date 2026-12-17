@@ -180,10 +180,7 @@ machine normalize_windows_components_loop(
                             match component_end < trimmed_end {
                                 true -> {
                                     let next_start: u64 = component_end + 1u64;
-                                    match trimmed_end - next_start < trimmed_end - component_start {
-                                        true -> normalize_windows_components_loop(raw_bytes, trimmed_end, next_start, output_buffer, output_length),
-                                        false -> WindowsPathNormResult { error_code: WIN32_ERROR_INVALID_NAME, output_length: 0u64 }
-                                    }
+                                    normalize_windows_components_loop(raw_bytes, trimmed_end, next_start, output_buffer, output_length)
                                 },
                                 false ->
                                     match output_length == 0u64 {

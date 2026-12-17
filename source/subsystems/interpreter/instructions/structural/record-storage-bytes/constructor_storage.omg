@@ -200,12 +200,7 @@ public machine packed_scalars_slice_step(
                     let delta: u64 = axis_index * sub_count;
                     let next_start: u64 = start + delta;
                     transition (next_start <= 65536u64) {
-                        true -> {
-                            transition (sub_count <= 65536u64) {
-                                true -> PackedSliceResult { ok: true, start: next_start, count: sub_count },
-                                false -> PackedSliceResult { ok: false, start: 0u64, count: 0u64 }
-                            }
-                        },
+                        true -> PackedSliceResult { ok: true, start: next_start, count: sub_count },
                         false -> PackedSliceResult { ok: false, start: 0u64, count: 0u64 }
                     }
                 }
