@@ -1556,6 +1556,94 @@ public machine test_install_selection_separates_network_and_local_paths()
     require_condition(|command|::plan(@remote, @positions[..], @bytes[..], false) in |command|::Plan::GitRequest);
 }
 
+public machine test_git_install_plan_validates_package_locator_and_revision()
+    satisfies PublicationRecoveryTests::run
+    crashes? Trap
+{
+    mutable positions: [|views|::FieldSpan; 1];
+    mutable bytes: [u8; 256];
+
+    // Valid HTTPS Git install with valid snake_case --package and valid --rev.
+    mutable valid_https: |command|::Selection = |command|::Selection { .. };
+    require_condition(|command|::retain(
+        @mutable valid_https,
+        @mutable positions[..],
+        @mutable bytes[..],
+        |command|::Field::Positional,
+        "https://github.com/org/repo.git"
+    ));
+    require_condition(|command|::retain(@mutable valid_https, @mutable positions[..], @mutable bytes[..], |command|::Field::Member, "my_pkg"));
+    require_condition(|command|::retain(@mutable valid_https, @mutable positions[..], @mutable bytes[..], |command|::Field::Revision, "refs/tags/v1.0.0"));
+    require_condition(|command|::plan(@valid_https, @positions[..], @bytes[..], false) in |command|::Plan::GitRequest);
+
+    // Invalid --package name (non-snake_case) rejected before Git locator checks.
+    mutable bad_member: |command|::Selection = |command|::Selection { .. };
+    require_condition(|command|::retain(
+        @mutable bad_member,
+        @mutable positions[..],
+        @mutable bytes[..],
+        |command|::Field::Positional,
+        "http://insecure.example/repo"
+    ));
+    require_condition(|command|::retain(@mutable bad_member, @mutable positions[..], @mutable bytes[..], |command|::Field::Member, "BadPkg"));
+    require_condition(|command|::plan(@bad_member, @positions[..], @bytes[..], false) in |command|::Plan::InvalidPackageName);
+
+    // Insecure http:// Git locator rejected.
+    mutable insecure_http: |command|::Selection = |command|::Selection { .. };
+    require_condition(|command|::retain(
+        @mutable insecure_http,
+        @mutable positions[..],
+        @mutable bytes[..],
+        |command|::Field::Positional,
+        "http://github.com/org/repo.git"
+    ));
+    require_condition(
+        match |command|::plan(@insecure_http, @positions[..], @bytes[..], false) {
+            |command|::Plan::InvalidGitLocator { status } -> status == |source_policy|::GIT_LOCATOR_UNSUPPORTED_PROTOCOL,
+            _ -> false
+        }
+    );
+
+    // Embedded credentials in HTTPS URL rejected.
+    mutable creds_https: |command|::Selection = |command|::Selection { .. };
+    require_condition(|command|::retain(
+        @mutable creds_https,
+        @mutable positions[..],
+        @mutable bytes[..],
+        |command|::Field::Positional,
+        "https://user:pass@github.com/org/repo.git"
+    ));
+    require_condition(
+        match |command|::plan(@creds_https, @positions[..], @bytes[..], false) {
+            |command|::Plan::InvalidGitLocator { status } -> status == |source_policy|::GIT_LOCATOR_CREDENTIALS_FORBIDDEN,
+            _ -> false
+        }
+    );
+
+    // Invalid Git revision selectors (leading '-', '..', '.lock', refspec ':').
+    mutable leading_dash_rev: |command|::Selection = |command|::Selection { .. };
+    require_condition(|command|::retain(
+        @mutable leading_dash_rev,
+        @mutable positions[..],
+        @mutable bytes[..],
+        |command|::Field::Positional,
+        "https://github.com/org/repo.git"
+    ));
+    require_condition(|command|::retain(@mutable leading_dash_rev, @mutable positions[..], @mutable bytes[..], |command|::Field::Revision, "--upload-pack"));
+    require_condition(|command|::plan(@leading_dash_rev, @positions[..], @bytes[..], false) in |command|::Plan::InvalidGitRevision);
+
+    require_condition(|command|::is_valid_git_revision("HEAD"));
+    require_condition(|command|::is_valid_git_revision("main"));
+    require_condition(|command|::is_valid_git_revision("refs/heads/release-1.2_a"));
+    require_condition(!|command|::is_valid_git_revision(""));
+    require_condition(!|command|::is_valid_git_revision("-flag"));
+    require_condition(!|command|::is_valid_git_revision("a..b"));
+    require_condition(!|command|::is_valid_git_revision("a/b.lock"));
+    require_condition(!|command|::is_valid_git_revision("a.lock/b"));
+    require_condition(!|command|::is_valid_git_revision("a//b"));
+    require_condition(!|command|::is_valid_git_revision("a:b"));
+}
+
 public machine test_review_state_distinguishes_new_and_pending_commands()
     satisfies PublicationRecoveryTests::run
     crashes? Trap

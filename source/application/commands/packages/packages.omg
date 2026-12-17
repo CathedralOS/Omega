@@ -25,6 +25,7 @@ use {omega_package_manager}/driver/driver.omg as pm_driver;
 use {omega_package_manager}/driver/proposal_recovery.omg as proposal_codec;
 use {omega_package_manager}/driver/publication_recovery.omg as recovery;
 use {omega_package_manager}/driver/review_admission.omg as admission;
+use {omega_package_manager}/driver/source_policy.omg;
 use {package_manager_local_capture_policy_and_identity}/tree_identity.omg as identity;
 use {package_manager_local_capture_policy_and_identity}/tree_inventory.omg as inventory;
 use {pm_bundled_build_store}/member.omg;
@@ -1273,6 +1274,11 @@ machine report_plan(
             write_argument(arguments, selection.alias, false);
             |err|::ErrorConsole::write_line("` must use snake_case Omega identifier spelling");
         },
+        |planning|::Plan::InvalidPackageName -> {
+            |err|::ErrorConsole::write("package identity `");
+            write_argument(arguments, selection.member, false);
+            |err|::ErrorConsole::write_line("` must start with a lowercase letter and use snake_case lowercase words");
+        },
         |planning|::Plan::LocalMember -> |err|::ErrorConsole::write_line("--package is only valid for a Git source; use the local package directory directly"),
         |planning|::Plan::LocalRevision -> {
             |err|::ErrorConsole::write("invalid local package source: LocalSourceCannotUseRevision { locator: ");
@@ -1287,6 +1293,13 @@ machine report_plan(
             |err|::ErrorConsole::write_line(" }");
         },
         |planning|::Plan::EmptyLocator -> |err|::ErrorConsole::write_line("invalid local package source: EmptySourceLocator"),
+        |planning|::Plan::GitLocatorTooLong -> |err|::ErrorConsole::write_line("Git source locator exceeds 4096 bytes"),
+        |planning|::Plan::InvalidGitLocator { status } -> {
+            |err|::ErrorConsole::write("invalid Git source locator: ");
+            |err|::ErrorConsole::write_line(|source_policy|::git_locator_status_message(status));
+        },
+        |planning|::Plan::GitRevisionTooLong -> |err|::ErrorConsole::write_line("Git source revision exceeds 1024 bytes"),
+        |planning|::Plan::InvalidGitRevision -> |err|::ErrorConsole::write_line("Git source revision must be one closed selector without refspec syntax"),
         |planning|::Plan::RevisionNeedsOneSelection -> |err|::ErrorConsole::write_line("--to requires exactly one package or root dependency alias"),
         |planning|::Plan::MissingAcceptedGraph ->
             |err|::ErrorConsole::write_line("omega.lock is missing; run omega packages update without package selections to review the complete graph first"),
