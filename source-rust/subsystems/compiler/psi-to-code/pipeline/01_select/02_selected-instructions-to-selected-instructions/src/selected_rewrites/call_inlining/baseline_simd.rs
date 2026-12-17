@@ -483,8 +483,12 @@ pub(crate) fn normalize_baseline_simd(
     environment: &ValidatedTargetRegisterEnvironment,
     selections: &OptimizationSelections,
 ) -> Result<(), StructuralRewriteError> {
-    let run_inline = !selections.contains(Optimization::SelectedAcyclicCallInlining);
+    // Baseline vector promotion (`run_promote`) requires leaf SIMD wrappers to
+    // be inlined into callers first; otherwise `SelectedAcyclicCallInlining`
+    // would inline unpromoted/isolated-promoted wrappers after baseline
+    // promotion has already finished, leaving 128-bit values on the stack.
     let run_promote = !selections.contains(Optimization::SelectedPackedVectorPromotion);
+    let run_inline = !selections.contains(Optimization::SelectedAcyclicCallInlining) || run_promote;
     if (!run_inline && !run_promote)
         || !program
             .plan
