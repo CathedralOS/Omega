@@ -1753,3 +1753,1043 @@ public machine encode_physical_stack_switch(
         }
     }
 }
+
+public const ADAPTER_TMPL_ALIGN_STACK: u8 = 0u8;
+public const ADAPTER_TMPL_MASK_AND_TEST_IST: u8 = 1u8;
+public const ADAPTER_TMPL_SHIFT_HIGH_GATE_ADDR: u8 = 2u8;
+public const ADAPTER_TMPL_MERGE_MIDDLE_GATE_ADDR: u8 = 3u8;
+public const ADAPTER_TMPL_MERGE_LOW_GATE_ADDR: u8 = 4u8;
+public const ADAPTER_TMPL_READ_TASK_SELECTOR: u8 = 5u8;
+public const ADAPTER_TMPL_TEST_SELECTOR_ALIGN: u8 = 6u8;
+public const ADAPTER_TMPL_TEST_SELECTOR_NONZERO: u8 = 7u8;
+public const ADAPTER_TMPL_SELECTOR_LIMIT: u8 = 8u8;
+public const ADAPTER_TMPL_COMPARE_DESC_LIMIT: u8 = 9u8;
+public const ADAPTER_TMPL_ADD_DESC_BASE: u8 = 10u8;
+public const ADAPTER_TMPL_HIGH_DESC_BASE: u8 = 11u8;
+public const ADAPTER_TMPL_MERGE_DESC_BASE: u8 = 12u8;
+public const ADAPTER_TMPL_FINISH_DESC_BASE: u8 = 13u8;
+public const ADAPTER_TMPL_LOAD_IST_TOP: u8 = 14u8;
+public const ADAPTER_TMPL_LOAD_IST_ROOT: u8 = 15u8;
+public const ADAPTER_TMPL_COMPARE_ACTIVE_ROOT: u8 = 16u8;
+public const ADAPTER_TMPL_COMPARE_PROVIDER: u8 = 17u8;
+
+// Mirrors `adapters.rs::template_bytes` (all 18 `X86AdapterTemplate` sequences).
+public machine encode_x86_adapter_template(
+    template: u8,
+    out: @mutable [u8],
+    pos: u64
+) -> EncodeResult {
+    match template == ADAPTER_TMPL_ALIGN_STACK {
+        true -> {
+            let seq: [u8; 4] = [0x48u8, 0x83u8, 0xe4u8, 0xf0u8];
+            append_bytes(@seq[..], out, pos)
+        },
+        false ->
+            match template == ADAPTER_TMPL_MASK_AND_TEST_IST {
+                true -> {
+                    let seq: [u8; 5] = [0x83u8, 0xe0u8, 7u8, 0x85u8, 0xc0u8];
+                    append_bytes(@seq[..], out, pos)
+                },
+                false ->
+                    match template == ADAPTER_TMPL_SHIFT_HIGH_GATE_ADDR {
+                        true -> {
+                            let seq: [u8; 7] = [0x48u8, 0xc1u8, 0xe0u8, 32u8, 0x48u8, 0x89u8, 0xc1u8];
+                            append_bytes(@seq[..], out, pos)
+                        },
+                        false ->
+                            match template == ADAPTER_TMPL_MERGE_MIDDLE_GATE_ADDR {
+                                true -> {
+                                    let seq: [u8; 7] = [0x48u8, 0xc1u8, 0xe0u8, 16u8, 0x48u8, 0x09u8, 0xc1u8];
+                                    append_bytes(@seq[..], out, pos)
+                                },
+                                false ->
+                                    match template == ADAPTER_TMPL_MERGE_LOW_GATE_ADDR {
+                                        true -> {
+                                            let seq: [u8; 3] = [0x48u8, 0x09u8, 0xc8u8];
+                                            append_bytes(@seq[..], out, pos)
+                                        },
+                                        false ->
+                                            match template == ADAPTER_TMPL_READ_TASK_SELECTOR {
+                                                true -> {
+                                                    let seq: [u8; 6] = [0x0fu8, 0x00u8, 0xc8u8, 0x0fu8, 0xb7u8, 0xc0u8];
+                                                    append_bytes(@seq[..], out, pos)
+                                                },
+                                                false ->
+                                                    match template == ADAPTER_TMPL_TEST_SELECTOR_ALIGN {
+                                                        true -> {
+                                                            let seq: [u8; 5] = [0xa9u8, 7u8, 0u8, 0u8, 0u8];
+                                                            append_bytes(@seq[..], out, pos)
+                                                        },
+                                                        false ->
+                                                            match template == ADAPTER_TMPL_TEST_SELECTOR_NONZERO {
+                                                                true -> {
+                                                                    let seq: [u8; 2] = [0x85u8, 0xc0u8];
+                                                                    append_bytes(@seq[..], out, pos)
+                                                                },
+                                                                false ->
+                                                                    match template == ADAPTER_TMPL_SELECTOR_LIMIT {
+                                                                        true -> {
+                                                                            let seq: [u8; 6] = [0x48u8, 0x89u8, 0xc1u8, 0x83u8, 0xc0u8, 15u8];
+                                                                            append_bytes(@seq[..], out, pos)
+                                                                        },
+                                                                        false -> encode_x86_adapter_template_hi(template, out, pos)
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine encode_x86_adapter_template_hi(
+    template: u8,
+    out: @mutable [u8],
+    pos: u64
+) -> EncodeResult {
+    match template == ADAPTER_TMPL_COMPARE_DESC_LIMIT {
+        true -> {
+            let seq: [u8; 2] = [0x39u8, 0xd0u8];
+            append_bytes(@seq[..], out, pos)
+        },
+        false ->
+            match template == ADAPTER_TMPL_ADD_DESC_BASE {
+                true -> {
+                    let seq: [u8; 3] = [0x48u8, 0x01u8, 0xcau8];
+                    append_bytes(@seq[..], out, pos)
+                },
+                false ->
+                    match template == ADAPTER_TMPL_HIGH_DESC_BASE {
+                        true -> {
+                            let seq: [u8; 8] = [0x25u8, 0u8, 0u8, 0u8, 0xffu8, 0x48u8, 0x89u8, 0xc1u8];
+                            append_bytes(@seq[..], out, pos)
+                        },
+                        false ->
+                            match template == ADAPTER_TMPL_MERGE_DESC_BASE {
+                                true -> {
+                                    let seq: [u8; 3] = [0x48u8, 0x09u8, 0xc1u8];
+                                    append_bytes(@seq[..], out, pos)
+                                },
+                                false ->
+                                    match template == ADAPTER_TMPL_FINISH_DESC_BASE {
+                                        true -> {
+                                            let seq: [u8; 10] = [
+                                                0x48u8,
+                                                0xc1u8,
+                                                0xe0u8,
+                                                32u8,
+                                                0x48u8,
+                                                0x09u8,
+                                                0xc8u8,
+                                                0x48u8,
+                                                0x89u8,
+                                                0xc2u8
+                                            ];
+                                            append_bytes(@seq[..], out, pos)
+                                        },
+                                        false ->
+                                            match template == ADAPTER_TMPL_LOAD_IST_TOP {
+                                                true -> {
+                                                    let seq: [u8; 5] = [0x48u8, 0x8bu8, 0x54u8, 0xcau8, 28u8];
+                                                    append_bytes(@seq[..], out, pos)
+                                                },
+                                                false ->
+                                                    match template == ADAPTER_TMPL_LOAD_IST_ROOT {
+                                                        true -> {
+                                                            let seq: [u8; 4] = [0x48u8, 0x8bu8, 0x52u8, 0xc8u8];
+                                                            append_bytes(@seq[..], out, pos)
+                                                        },
+                                                        false ->
+                                                            match template == ADAPTER_TMPL_COMPARE_ACTIVE_ROOT {
+                                                                true -> {
+                                                                    // `runtime_abi::static_interrupts::root::ACTIVE == 2`.
+                                                                    let seq: [u8; 4] = [0x48u8, 0x83u8, 0xf8u8, 2u8];
+                                                                    append_bytes(@seq[..], out, pos)
+                                                                },
+                                                                false ->
+                                                                    match template == ADAPTER_TMPL_COMPARE_PROVIDER {
+                                                                        true -> {
+                                                                            let seq: [u8; 3] = [0x48u8, 0x39u8, 0xc8u8];
+                                                                            append_bytes(@seq[..], out, pos)
+                                                                        },
+                                                                        false -> EncodeResult { ok: false, next_pos: pos }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public const ENTRY_FIXUP_X86_REL32: u8 = 0u8;
+public const ENTRY_FIXUP_A64_PAGE21: u8 = 1u8;
+public const ENTRY_FIXUP_A64_PAGEOFF12: u8 = 2u8;
+public const ENTRY_FIXUP_A64_BRANCH26: u8 = 3u8;
+
+public const HOSTED_OP_X86_FIXED: u8 = 0u8;
+public const HOSTED_OP_X86_REFERENCE: u8 = 1u8;
+public const HOSTED_OP_X86_INITIALIZE: u8 = 2u8;
+public const HOSTED_OP_X86_STACK: u8 = 3u8;
+public const HOSTED_OP_X86_STACK_CONSTANT: u8 = 4u8;
+public const HOSTED_OP_X86_WRITE_LENGTH: u8 = 5u8;
+public const HOSTED_OP_X86_COMPARE_LENGTH: u8 = 6u8;
+public const HOSTED_OP_FAILURE: u8 = 7u8;
+public const HOSTED_OP_FAILURE_LABEL: u8 = 8u8;
+public const HOSTED_OP_A64_FIXED: u8 = 9u8;
+public const HOSTED_OP_A64_ADDRESS: u8 = 10u8;
+public const HOSTED_OP_A64_INITIALIZE: u8 = 11u8;
+public const HOSTED_OP_A64_COUNT: u8 = 12u8;
+public const HOSTED_OP_CALL: u8 = 13u8;
+
+public const HOSTED_ENCODE_OK: u8 = 0u8;
+public const HOSTED_ENCODE_ERR_ARCH: u8 = 1u8;
+public const HOSTED_ENCODE_ERR_OP: u8 = 2u8;
+public const HOSTED_ENCODE_ERR_CAPACITY: u8 = 3u8;
+public const HOSTED_ENCODE_ERR_DUP_FAILURE_LABEL: u8 = 4u8;
+public const HOSTED_ENCODE_ERR_MISSING_FAILURE_LABEL: u8 = 5u8;
+public const HOSTED_ENCODE_ERR_FAILURE_BRANCH_RANGE: u8 = 6u8;
+
+public data EntryFixup [copy] {
+    offset: u64;
+    destination: u32;
+    addend: i64;
+    kind: u8;
+}
+
+public data HostedEntryOp [copy] {
+    kind: u8;
+    code: u8;
+    reg: u8;
+    flag: bool;
+    destination: u32;
+    imm32: u32;
+    addend: i64;
+    init_offset: u64;
+    init_len: u64;
+}
+
+public data HostedEntryEncodeResult [copy] {
+    status: u8;
+    bytes_written: u64;
+    fixup_count: u64;
+}
+
+data HostedInitStep [copy] {
+    ok: bool;
+    next_pos: u64;
+    next_fixups: u64;
+}
+
+machine emit_x86_init_bytes_loop(
+    init_pool: @[u8],
+    init_off: u64,
+    init_len: u64,
+    destination: u32,
+    out: @mutable [u8],
+    out_fixups: @mutable [EntryFixup],
+    pos: u64,
+    fixup_count: u64,
+    idx: u64
+) -> HostedInitStep
+    requires init_off <= init_pool.length && init_len <= init_pool.length - init_off && idx <= init_len && fixup_count <= out_fixups.length
+    terminates by init_len - idx
+{
+    transition idx < init_len {
+        false -> HostedInitStep { ok: true, next_pos: pos, next_fixups: fixup_count },
+        true ->
+            match out.length < 7u64 || pos > out.length - 7u64 || fixup_count >= out_fixups.length || idx > 0x7fffffffu64 {
+                true -> HostedInitStep { ok: false, next_pos: pos, next_fixups: fixup_count },
+                false -> {
+                    out[pos] = 0xc6u8;
+                    out[pos + 1u64] = 0x05u8;
+                    write_u32_le(out, pos + 2u64, 0u32);
+                    out[pos + 6u64] = init_pool[init_off + idx];
+                    out_fixups[fixup_count] = EntryFixup {
+                        offset: pos + 2u64,
+                        destination: destination,
+                        addend: (idx as i64) - 1i64,
+                        kind: ENTRY_FIXUP_X86_REL32
+                    };
+                    emit_x86_init_bytes_loop(init_pool, init_off, init_len, destination, out, out_fixups, pos + 7u64, fixup_count + 1u64, idx + 1u64)
+                }
+            }
+    }
+}
+
+machine emit_a64_init_bytes_loop(
+    init_pool: @[u8],
+    init_off: u64,
+    init_len: u64,
+    out: @mutable [u8],
+    pos: u64,
+    idx: u64
+) -> EncodeResult
+    requires init_off <= init_pool.length && init_len <= init_pool.length - init_off && idx <= init_len
+    terminates by init_len - idx
+{
+    transition idx < init_len {
+        false -> EncodeResult { ok: true, next_pos: pos },
+        true ->
+            match out.length < 12u64 || pos > out.length - 12u64 {
+                true -> EncodeResult { ok: false, next_pos: pos },
+                false -> {
+                    let b: u32 = init_pool[init_off + idx] as u32;
+                    write_u32_le(out, pos, 0x5280000au32 | (b << 5u32));
+                    write_u32_le(out, pos + 4u64, 0x3900012au32);
+                    write_u32_le(out, pos + 8u64, 0x91000529u32);
+                    emit_a64_init_bytes_loop(init_pool, init_off, init_len, out, pos + 12u64, idx + 1u64)
+                }
+            }
+    }
+}
+
+machine patch_all_hosted_failures_loop(
+    arch: u64,
+    out: @mutable [u8],
+    failures: @[u64],
+    fail_count: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    requires fail_count <= failures.length && idx <= fail_count
+    terminates by fail_count - idx
+{
+    transition idx < fail_count {
+        false -> true,
+        true ->
+            match patch_hosted_failure_branch(arch, out, failures[idx], target) {
+                false -> false,
+                true -> patch_all_hosted_failures_loop(arch, out, failures, fail_count, target, idx + 1u64)
+            }
+    }
+}
+
+machine encode_hosted_ops_loop(
+    arch: u64,
+    ops: @[HostedEntryOp],
+    init_pool: @[u8],
+    out: @mutable [u8],
+    out_fixups: @mutable [EntryFixup],
+    scratch_failures: @mutable [u64],
+    idx: u64,
+    pos: u64,
+    fixup_count: u64,
+    fail_count: u64,
+    has_fail_label: bool,
+    fail_label_pos: u64
+) -> HostedEntryEncodeResult
+    requires idx <= ops.length && fixup_count <= out_fixups.length && fail_count <= scratch_failures.length
+    terminates by ops.length - idx
+{
+    transition idx < ops.length {
+        false ->
+            match fail_count > 0u64 {
+                false -> HostedEntryEncodeResult {
+                        status: HOSTED_ENCODE_OK,
+                        bytes_written: pos,
+                        fixup_count: fixup_count
+                    },
+                true ->
+                    match !has_fail_label {
+                        true -> HostedEntryEncodeResult {
+                                status: HOSTED_ENCODE_ERR_MISSING_FAILURE_LABEL,
+                                bytes_written: 0u64,
+                                fixup_count: 0u64
+                            },
+                        false ->
+                            match patch_all_hosted_failures_loop(arch, out, @scratch_failures[..], fail_count, fail_label_pos, 0u64) {
+                                false -> HostedEntryEncodeResult {
+                                        status: HOSTED_ENCODE_ERR_FAILURE_BRANCH_RANGE,
+                                        bytes_written: 0u64,
+                                        fixup_count: 0u64
+                                    },
+                                true -> HostedEntryEncodeResult {
+                                        status: HOSTED_ENCODE_OK,
+                                        bytes_written: pos,
+                                        fixup_count: fixup_count
+                                    }
+                            }
+                    }
+            },
+        true -> {
+            let op: HostedEntryOp = ops[idx];
+            let k: u8 = op.kind;
+            match k == HOSTED_OP_X86_FIXED {
+                true -> {
+                    let r: EncodeResult = encode_hosted_x86_template(op.code, out, pos);
+                    match !r.ok {
+                        true -> HostedEntryEncodeResult {
+                                status: HOSTED_ENCODE_ERR_CAPACITY,
+                                bytes_written: 0u64,
+                                fixup_count: 0u64
+                            },
+                        false ->
+                            encode_hosted_ops_loop(
+                                arch,
+                                ops,
+                                init_pool,
+                                out,
+                                out_fixups,
+                                scratch_failures,
+                                idx + 1u64,
+                                r.next_pos,
+                                fixup_count,
+                                fail_count,
+                                has_fail_label,
+                                fail_label_pos
+                            )
+                    }
+                },
+                false ->
+                    match k == HOSTED_OP_X86_REFERENCE {
+                        true ->
+                            match fixup_count >= out_fixups.length {
+                                true -> HostedEntryEncodeResult {
+                                        status: HOSTED_ENCODE_ERR_CAPACITY,
+                                        bytes_written: 0u64,
+                                        fixup_count: 0u64
+                                    },
+                                false -> {
+                                    let r: EncodeResult = encode_hosted_x86_reference(op.code as u64, op.reg, out, pos);
+                                    match !r.ok || out.length < 7u64 || pos > out.length - 7u64 {
+                                        true -> HostedEntryEncodeResult {
+                                                status: HOSTED_ENCODE_ERR_OP,
+                                                bytes_written: 0u64,
+                                                fixup_count: 0u64
+                                            },
+                                        false -> {
+                                            out_fixups[fixup_count] = EntryFixup {
+                                                offset: pos + 3u64,
+                                                destination: op.destination,
+                                                addend: op.addend,
+                                                kind: ENTRY_FIXUP_X86_REL32
+                                            };
+                                            encode_hosted_ops_loop(
+                                                arch,
+                                                ops,
+                                                init_pool,
+                                                out,
+                                                out_fixups,
+                                                scratch_failures,
+                                                idx + 1u64,
+                                                r.next_pos,
+                                                fixup_count + 1u64,
+                                                fail_count,
+                                                has_fail_label,
+                                                fail_label_pos
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                        false ->
+                            match k == HOSTED_OP_X86_INITIALIZE {
+                                true ->
+                                    match op.init_offset > init_pool.length || op.init_len > init_pool.length - op.init_offset {
+                                        true -> HostedEntryEncodeResult {
+                                                status: HOSTED_ENCODE_ERR_OP,
+                                                bytes_written: 0u64,
+                                                fixup_count: 0u64
+                                            },
+                                        false -> {
+                                            let st: HostedInitStep = emit_x86_init_bytes_loop(
+                                                init_pool,
+                                                op.init_offset,
+                                                op.init_len,
+                                                op.destination,
+                                                out,
+                                                out_fixups,
+                                                pos,
+                                                fixup_count,
+                                                0u64
+                                            );
+                                            match !st.ok || st.next_fixups > out_fixups.length {
+                                                true -> HostedEntryEncodeResult {
+                                                        status: HOSTED_ENCODE_ERR_CAPACITY,
+                                                        bytes_written: 0u64,
+                                                        fixup_count: 0u64
+                                                    },
+                                                false ->
+                                                    encode_hosted_ops_loop(
+                                                        arch,
+                                                        ops,
+                                                        init_pool,
+                                                        out,
+                                                        out_fixups,
+                                                        scratch_failures,
+                                                        idx + 1u64,
+                                                        st.next_pos,
+                                                        st.next_fixups,
+                                                        fail_count,
+                                                        has_fail_label,
+                                                        fail_label_pos
+                                                    )
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match k == HOSTED_OP_X86_STACK {
+                                        true ->
+                                            match out.length < 4u64 || pos > out.length - 4u64 {
+                                                true -> HostedEntryEncodeResult {
+                                                        status: HOSTED_ENCODE_ERR_CAPACITY,
+                                                        bytes_written: 0u64,
+                                                        fixup_count: 0u64
+                                                    },
+                                                false -> {
+                                                    out[pos] = 0x48u8;
+                                                    out[pos + 1u64] = 0x83u8;
+                                                    out[pos + 2u64] = match op.flag {
+                                                        true -> 0xc4u8,
+                                                        false -> 0xecu8
+                                                    };
+                                                    out[pos + 3u64] = op.code;
+                                                    encode_hosted_ops_loop(
+                                                        arch,
+                                                        ops,
+                                                        init_pool,
+                                                        out,
+                                                        out_fixups,
+                                                        scratch_failures,
+                                                        idx + 1u64,
+                                                        pos + 4u64,
+                                                        fixup_count,
+                                                        fail_count,
+                                                        has_fail_label,
+                                                        fail_label_pos
+                                                    )
+                                                }
+                                            },
+                                        false ->
+                                            match k == HOSTED_OP_X86_STACK_CONSTANT {
+                                                true ->
+                                                    match out.length < 9u64 || pos > out.length - 9u64 {
+                                                        true ->
+                                                            HostedEntryEncodeResult {
+                                                                status: HOSTED_ENCODE_ERR_CAPACITY,
+                                                                bytes_written: 0u64,
+                                                                fixup_count: 0u64
+                                                            },
+                                                        false -> {
+                                                            out[pos] = 0x48u8;
+                                                            out[pos + 1u64] = 0xc7u8;
+                                                            out[pos + 2u64] = 0x44u8;
+                                                            out[pos + 3u64] = 0x24u8;
+                                                            out[pos + 4u64] = op.code;
+                                                            write_u32_le(out, pos + 5u64, op.imm32);
+                                                            encode_hosted_ops_loop(
+                                                                arch,
+                                                                ops,
+                                                                init_pool,
+                                                                out,
+                                                                out_fixups,
+                                                                scratch_failures,
+                                                                idx + 1u64,
+                                                                pos + 9u64,
+                                                                fixup_count,
+                                                                fail_count,
+                                                                has_fail_label,
+                                                                fail_label_pos
+                                                            )
+                                                        }
+                                                    },
+                                                false ->
+                                                    match k == HOSTED_OP_X86_WRITE_LENGTH {
+                                                        true ->
+                                                            match op.flag {
+                                                                true ->
+                                                                    match out.length < 6u64 || pos > out.length - 6u64 {
+                                                                        true ->
+                                                                            HostedEntryEncodeResult {
+                                                                                status: HOSTED_ENCODE_ERR_CAPACITY,
+                                                                                bytes_written: 0u64,
+                                                                                fixup_count: 0u64
+                                                                            },
+                                                                        false -> {
+                                                                            out[pos] = 0x41u8;
+                                                                            out[pos + 1u64] = 0xb8u8;
+                                                                            write_u32_le(out, pos + 2u64, op.imm32);
+                                                                            encode_hosted_ops_loop(
+                                                                                arch,
+                                                                                ops,
+                                                                                init_pool,
+                                                                                out,
+                                                                                out_fixups,
+                                                                                scratch_failures,
+                                                                                idx + 1u64,
+                                                                                pos + 6u64,
+                                                                                fixup_count,
+                                                                                fail_count,
+                                                                                has_fail_label,
+                                                                                fail_label_pos
+                                                                            )
+                                                                        }
+                                                                    },
+                                                                false ->
+                                                                    match out.length < 5u64 || pos > out.length - 5u64 {
+                                                                        true ->
+                                                                            HostedEntryEncodeResult {
+                                                                                status: HOSTED_ENCODE_ERR_CAPACITY,
+                                                                                bytes_written: 0u64,
+                                                                                fixup_count: 0u64
+                                                                            },
+                                                                        false -> {
+                                                                            out[pos] = 0xbau8;
+                                                                            write_u32_le(out, pos + 1u64, op.imm32);
+                                                                            encode_hosted_ops_loop(
+                                                                                arch,
+                                                                                ops,
+                                                                                init_pool,
+                                                                                out,
+                                                                                out_fixups,
+                                                                                scratch_failures,
+                                                                                idx + 1u64,
+                                                                                pos + 5u64,
+                                                                                fixup_count,
+                                                                                fail_count,
+                                                                                has_fail_label,
+                                                                                fail_label_pos
+                                                                            )
+                                                                        }
+                                                                    }
+                                                            },
+                                                        false ->
+                                                            match k == HOSTED_OP_X86_COMPARE_LENGTH {
+                                                                true ->
+                                                                    match out.length < 8u64 || pos > out.length - 8u64 {
+                                                                        true ->
+                                                                            HostedEntryEncodeResult {
+                                                                                status: HOSTED_ENCODE_ERR_CAPACITY,
+                                                                                bytes_written: 0u64,
+                                                                                fixup_count: 0u64
+                                                                            },
+                                                                        false -> {
+                                                                            match op.flag {
+                                                                                true -> {
+                                                                                    out[pos] = 0x81u8;
+                                                                                    out[pos + 1u64] = 0x7cu8;
+                                                                                    out[pos + 2u64] = 0x24u8;
+                                                                                    out[pos + 3u64] = 48u8;
+                                                                                },
+                                                                                false -> {
+                                                                                    out[pos] = 0x0fu8;
+                                                                                    out[pos + 1u64] = 0x05u8;
+                                                                                    out[pos + 2u64] = 0x48u8;
+                                                                                    out[pos + 3u64] = 0x3du8;
+                                                                                }
+                                                                            };
+                                                                            write_u32_le(out, pos + 4u64, op.imm32);
+                                                                            encode_hosted_ops_loop(
+                                                                                arch,
+                                                                                ops,
+                                                                                init_pool,
+                                                                                out,
+                                                                                out_fixups,
+                                                                                scratch_failures,
+                                                                                idx + 1u64,
+                                                                                pos + 8u64,
+                                                                                fixup_count,
+                                                                                fail_count,
+                                                                                has_fail_label,
+                                                                                fail_label_pos
+                                                                            )
+                                                                        }
+                                                                    },
+                                                                false ->
+                                                                    match k == HOSTED_OP_FAILURE {
+                                                                        true ->
+                                                                            match fail_count >= scratch_failures.length {
+                                                                                true ->
+                                                                                    HostedEntryEncodeResult {
+                                                                                        status: HOSTED_ENCODE_ERR_CAPACITY,
+                                                                                        bytes_written: 0u64,
+                                                                                        fixup_count: 0u64
+                                                                                    },
+                                                                                false -> {
+                                                                                    let fb: FailureBranchResult = encode_hosted_failure_branch(
+                                                                                        arch,
+                                                                                        op.code as u64,
+                                                                                        out,
+                                                                                        pos
+                                                                                    );
+                                                                                    match !fb.ok {
+                                                                                        true ->
+                                                                                            HostedEntryEncodeResult {
+                                                                                                status: HOSTED_ENCODE_ERR_CAPACITY,
+                                                                                                bytes_written: 0u64,
+                                                                                                fixup_count: 0u64
+                                                                                            },
+                                                                                        false -> {
+                                                                                            scratch_failures[fail_count] = fb.patch_offset;
+                                                                                            encode_hosted_ops_loop(
+                                                                                                arch,
+                                                                                                ops,
+                                                                                                init_pool,
+                                                                                                out,
+                                                                                                out_fixups,
+                                                                                                scratch_failures,
+                                                                                                idx + 1u64,
+                                                                                                fb.next_pos,
+                                                                                                fixup_count,
+                                                                                                fail_count + 1u64,
+                                                                                                has_fail_label,
+                                                                                                fail_label_pos
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            },
+                                                                        false ->
+                                                                            match k == HOSTED_OP_FAILURE_LABEL {
+                                                                                true ->
+                                                                                    match has_fail_label {
+                                                                                        true ->
+                                                                                            HostedEntryEncodeResult {
+                                                                                                status: HOSTED_ENCODE_ERR_DUP_FAILURE_LABEL,
+                                                                                                bytes_written: 0u64,
+                                                                                                fixup_count: 0u64
+                                                                                            },
+                                                                                        false ->
+                                                                                            encode_hosted_ops_loop(
+                                                                                                arch,
+                                                                                                ops,
+                                                                                                init_pool,
+                                                                                                out,
+                                                                                                out_fixups,
+                                                                                                scratch_failures,
+                                                                                                idx + 1u64,
+                                                                                                pos,
+                                                                                                fixup_count,
+                                                                                                fail_count,
+                                                                                                true,
+                                                                                                pos
+                                                                                            )
+                                                                                    },
+                                                                                false ->
+                                                                                    match k == HOSTED_OP_A64_FIXED {
+                                                                                        true -> {
+                                                                                            let r: EncodeResult = encode_hosted_a64_template(op.code, out, pos);
+                                                                                            match !r.ok {
+                                                                                                true ->
+                                                                                                    HostedEntryEncodeResult {
+                                                                                                        status: HOSTED_ENCODE_ERR_CAPACITY,
+                                                                                                        bytes_written: 0u64,
+                                                                                                        fixup_count: 0u64
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    encode_hosted_ops_loop(
+                                                                                                        arch,
+                                                                                                        ops,
+                                                                                                        init_pool,
+                                                                                                        out,
+                                                                                                        out_fixups,
+                                                                                                        scratch_failures,
+                                                                                                        idx + 1u64,
+                                                                                                        r.next_pos,
+                                                                                                        fixup_count,
+                                                                                                        fail_count,
+                                                                                                        has_fail_label,
+                                                                                                        fail_label_pos
+                                                                                                    )
+                                                                                            }
+                                                                                        },
+                                                                                        false ->
+                                                                                            match k == HOSTED_OP_A64_ADDRESS {
+                                                                                                true ->
+                                                                                                    match out_fixups.length < 2u64 || fixup_count > out_fixups.length - 2u64 {
+                                                                                                        true ->
+                                                                                                            HostedEntryEncodeResult {
+                                                                                                                status: HOSTED_ENCODE_ERR_CAPACITY,
+                                                                                                                bytes_written: 0u64,
+                                                                                                                fixup_count: 0u64
+                                                                                                            },
+                                                                                                        false -> {
+                                                                                                            let r: EncodeResult = encode_hosted_a64_address(
+                                                                                                                op.reg,
+                                                                                                                out,
+                                                                                                                pos
+                                                                                                            );
+                                                                                                            match !r.ok || out.length < 8u64 || pos > out.length - 8u64 {
+                                                                                                                true ->
+                                                                                                                    HostedEntryEncodeResult {
+                                                                                                                        status: HOSTED_ENCODE_ERR_OP,
+                                                                                                                        bytes_written: 0u64,
+                                                                                                                        fixup_count: 0u64
+                                                                                                                    },
+                                                                                                                false -> {
+                                                                                                                    out_fixups[fixup_count] = EntryFixup {
+                                                                                                                        offset: pos,
+                                                                                                                        destination: op.destination,
+                                                                                                                        addend: 0i64,
+                                                                                                                        kind: ENTRY_FIXUP_A64_PAGE21
+                                                                                                                    };
+                                                                                                                    out_fixups[fixup_count + 1u64] = EntryFixup {
+                                                                                                                        offset: pos + 4u64,
+                                                                                                                        destination: op.destination,
+                                                                                                                        addend: 0i64,
+                                                                                                                        kind: ENTRY_FIXUP_A64_PAGEOFF12
+                                                                                                                    };
+                                                                                                                    encode_hosted_ops_loop(
+                                                                                                                        arch,
+                                                                                                                        ops,
+                                                                                                                        init_pool,
+                                                                                                                        out,
+                                                                                                                        out_fixups,
+                                                                                                                        scratch_failures,
+                                                                                                                        idx + 1u64,
+                                                                                                                        r.next_pos,
+                                                                                                                        fixup_count + 2u64,
+                                                                                                                        fail_count,
+                                                                                                                        has_fail_label,
+                                                                                                                        fail_label_pos
+                                                                                                                    )
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    match k == HOSTED_OP_A64_INITIALIZE {
+                                                                                                        true ->
+                                                                                                            match op.init_offset > init_pool.length
+                                                                                                                    || op.init_len > init_pool.length - op.init_offset
+                                                                                                                    || out_fixups.length < 2u64
+                                                                                                                    || fixup_count > out_fixups.length - 2u64 {
+                                                                                                                true ->
+                                                                                                                    HostedEntryEncodeResult {
+                                                                                                                        status: HOSTED_ENCODE_ERR_CAPACITY,
+                                                                                                                        bytes_written: 0u64,
+                                                                                                                        fixup_count: 0u64
+                                                                                                                    },
+                                                                                                                false -> {
+                                                                                                                    let ra: EncodeResult = encode_hosted_a64_address(
+                                                                                                                        9u8,
+                                                                                                                        out,
+                                                                                                                        pos
+                                                                                                                    );
+                                                                                                                    match !ra.ok || out.length < 8u64
+                                                                                                                            || pos > out.length - 8u64 {
+                                                                                                                        true ->
+                                                                                                                            HostedEntryEncodeResult {
+                                                                                                                                status: HOSTED_ENCODE_ERR_CAPACITY,
+                                                                                                                                bytes_written: 0u64,
+                                                                                                                                fixup_count: 0u64
+                                                                                                                            },
+                                                                                                                        false -> {
+                                                                                                                            out_fixups[fixup_count] = EntryFixup {
+                                                                                                                                offset: pos,
+                                                                                                                                destination: op.destination,
+                                                                                                                                addend: 0i64,
+                                                                                                                                kind: ENTRY_FIXUP_A64_PAGE21
+                                                                                                                            };
+                                                                                                                            out_fixups[fixup_count + 1u64] = EntryFixup {
+                                                                                                                                offset: pos + 4u64,
+                                                                                                                                destination: op.destination,
+                                                                                                                                addend: 0i64,
+                                                                                                                                kind: ENTRY_FIXUP_A64_PAGEOFF12
+                                                                                                                            };
+                                                                                                                            let ri: EncodeResult = emit_a64_init_bytes_loop(
+                                                                                                                                init_pool,
+                                                                                                                                op.init_offset,
+                                                                                                                                op.init_len,
+                                                                                                                                out,
+                                                                                                                                ra.next_pos,
+                                                                                                                                0u64
+                                                                                                                            );
+                                                                                                                            match !ri.ok {
+                                                                                                                                true ->
+                                                                                                                                    HostedEntryEncodeResult {
+                                                                                                                                        status: HOSTED_ENCODE_ERR_CAPACITY,
+                                                                                                                                        bytes_written: 0u64,
+                                                                                                                                        fixup_count: 0u64
+                                                                                                                                    },
+                                                                                                                                false ->
+                                                                                                                                    encode_hosted_ops_loop(
+                                                                                                                                        arch,
+                                                                                                                                        ops,
+                                                                                                                                        init_pool,
+                                                                                                                                        out,
+                                                                                                                                        out_fixups,
+                                                                                                                                        scratch_failures,
+                                                                                                                                        idx + 1u64,
+                                                                                                                                        ri.next_pos,
+                                                                                                                                        fixup_count + 2u64,
+                                                                                                                                        fail_count,
+                                                                                                                                        has_fail_label,
+                                                                                                                                        fail_label_pos
+                                                                                                                                    )
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            },
+                                                                                                        false ->
+                                                                                                            match k == HOSTED_OP_A64_COUNT {
+                                                                                                                true -> {
+                                                                                                                    let r: EncodeResult = encode_hosted_a64_count(
+                                                                                                                        op.reg,
+                                                                                                                        op.imm32,
+                                                                                                                        out,
+                                                                                                                        pos
+                                                                                                                    );
+                                                                                                                    match !r.ok {
+                                                                                                                        true ->
+                                                                                                                            HostedEntryEncodeResult {
+                                                                                                                                status: HOSTED_ENCODE_ERR_CAPACITY,
+                                                                                                                                bytes_written: 0u64,
+                                                                                                                                fixup_count: 0u64
+                                                                                                                            },
+                                                                                                                        false ->
+                                                                                                                            encode_hosted_ops_loop(
+                                                                                                                                arch,
+                                                                                                                                ops,
+                                                                                                                                init_pool,
+                                                                                                                                out,
+                                                                                                                                out_fixups,
+                                                                                                                                scratch_failures,
+                                                                                                                                idx + 1u64,
+                                                                                                                                r.next_pos,
+                                                                                                                                fixup_count,
+                                                                                                                                fail_count,
+                                                                                                                                has_fail_label,
+                                                                                                                                fail_label_pos
+                                                                                                                            )
+                                                                                                                    }
+                                                                                                                },
+                                                                                                                false ->
+                                                                                                                    match k == HOSTED_OP_CALL {
+                                                                                                                        true ->
+                                                                                                                            match fixup_count >= out_fixups.length {
+                                                                                                                                true ->
+                                                                                                                                    HostedEntryEncodeResult {
+                                                                                                                                        status: HOSTED_ENCODE_ERR_CAPACITY,
+                                                                                                                                        bytes_written: 0u64,
+                                                                                                                                        fixup_count: 0u64
+                                                                                                                                    },
+                                                                                                                                false ->
+                                                                                                                                    match arch == ARCH_X86_64 {
+                                                                                                                                        true ->
+                                                                                                                                            match out.length < 5u64
+                                                                                                                                                    || pos > out.length - 5u64 {
+                                                                                                                                                true ->
+                                                                                                                                                    HostedEntryEncodeResult {
+                                                                                                                                                        status: HOSTED_ENCODE_ERR_CAPACITY,
+                                                                                                                                                        bytes_written: 0u64,
+                                                                                                                                                        fixup_count: 0u64
+                                                                                                                                                    },
+                                                                                                                                                false -> {
+                                                                                                                                                    out[pos] = 0xe8u8;
+                                                                                                                                                    write_u32_le(
+                                                                                                                                                        out,
+                                                                                                                                                        pos + 1u64,
+                                                                                                                                                        0u32
+                                                                                                                                                    );
+                                                                                                                                                    out_fixups[fixup_count] = EntryFixup {
+                                                                                                                                                        offset: pos + 1u64,
+                                                                                                                                                        destination: op.destination,
+                                                                                                                                                        addend: 0i64,
+                                                                                                                                                        kind: ENTRY_FIXUP_X86_REL32
+                                                                                                                                                    };
+                                                                                                                                                    encode_hosted_ops_loop(
+                                                                                                                                                        arch,
+                                                                                                                                                        ops,
+                                                                                                                                                        init_pool,
+                                                                                                                                                        out,
+                                                                                                                                                        out_fixups,
+                                                                                                                                                        scratch_failures,
+                                                                                                                                                        idx + 1u64,
+                                                                                                                                                        pos + 5u64,
+                                                                                                                                                        fixup_count + 1u64,
+                                                                                                                                                        fail_count,
+                                                                                                                                                        has_fail_label,
+                                                                                                                                                        fail_label_pos
+                                                                                                                                                    )
+                                                                                                                                                }
+                                                                                                                                            },
+                                                                                                                                        false ->
+                                                                                                                                            match out.length < 4u64
+                                                                                                                                                    || pos > out.length - 4u64 {
+                                                                                                                                                true ->
+                                                                                                                                                    HostedEntryEncodeResult {
+                                                                                                                                                        status: HOSTED_ENCODE_ERR_CAPACITY,
+                                                                                                                                                        bytes_written: 0u64,
+                                                                                                                                                        fixup_count: 0u64
+                                                                                                                                                    },
+                                                                                                                                                false -> {
+                                                                                                                                                    write_u32_le(
+                                                                                                                                                        out,
+                                                                                                                                                        pos,
+                                                                                                                                                        0x94000000u32
+                                                                                                                                                    );
+                                                                                                                                                    out_fixups[fixup_count] = EntryFixup {
+                                                                                                                                                        offset: pos,
+                                                                                                                                                        destination: op.destination,
+                                                                                                                                                        addend: 0i64,
+                                                                                                                                                        kind: ENTRY_FIXUP_A64_BRANCH26
+                                                                                                                                                    };
+                                                                                                                                                    encode_hosted_ops_loop(
+                                                                                                                                                        arch,
+                                                                                                                                                        ops,
+                                                                                                                                                        init_pool,
+                                                                                                                                                        out,
+                                                                                                                                                        out_fixups,
+                                                                                                                                                        scratch_failures,
+                                                                                                                                                        idx + 1u64,
+                                                                                                                                                        pos + 4u64,
+                                                                                                                                                        fixup_count + 1u64,
+                                                                                                                                                        fail_count,
+                                                                                                                                                        has_fail_label,
+                                                                                                                                                        fail_label_pos
+                                                                                                                                                    )
+                                                                                                                                                }
+                                                                                                                                            }
+                                                                                                                                    }
+                                                                                                                            },
+                                                                                                                        false ->
+                                                                                                                            HostedEntryEncodeResult {
+                                                                                                                                status: HOSTED_ENCODE_ERR_OP,
+                                                                                                                                bytes_written: 0u64,
+                                                                                                                                fixup_count: 0u64
+                                                                                                                            }
+                                                                                                                    }
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `hosted_entry.rs::encode_hosted_entry`: encodes a full hosted entry
+// program (x86-64 or AArch64), emits symbolic relocation fixups, validates
+// failure-label uniqueness/presence, and patches all failure branches.
+public machine encode_hosted_entry(
+    arch: u64,
+    ops: @[HostedEntryOp],
+    init_pool: @[u8],
+    out: @mutable [u8],
+    out_fixups: @mutable [EntryFixup],
+    scratch_failures: @mutable [u64]
+) -> HostedEntryEncodeResult {
+    match arch == ARCH_X86_64 || arch == ARCH_AARCH64 {
+        false -> HostedEntryEncodeResult {
+                status: HOSTED_ENCODE_ERR_ARCH,
+                bytes_written: 0u64,
+                fixup_count: 0u64
+            },
+        true -> encode_hosted_ops_loop(arch, ops, init_pool, out, out_fixups, scratch_failures, 0u64, 0u64, 0u64, 0u64, false, 0u64)
+    }
+}
