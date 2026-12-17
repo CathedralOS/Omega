@@ -1630,3 +1630,136 @@ public machine test_site_effects_indices_concurrent_earlier_and_touch_classifica
     );
     assert_true(ordinary_change_distinct.conflict == |conflicts_mod|::CONFLICT_NONE && ordinary_change_distinct.spared);
 }
+
+public machine test_borrow_backing_replays_selector_captures_for_returned_refs()
+    satisfies SourcesAndFormationTests::run
+    crashes? Trap
+{
+    let exact_storage: |sources_formation_mod|::PayloadCaptureResult = |sources_formation_mod|::PayloadCaptureResult {
+        status: |sources_formation_mod|::STATUS_OK,
+        region_kind: |conflicts_mod|::REGION_STORAGE,
+        provider_access: |conflicts_mod|::STRUCT_OWNED,
+        root_place: 10u64,
+        path_start: 0u64,
+        path_length: 3u64,
+        exact: true,
+        part_count: 1u64
+    };
+    mutable non_exact_storage: |sources_formation_mod|::PayloadCaptureResult = exact_storage;
+    non_exact_storage.exact = false;
+    mutable provider_region: |sources_formation_mod|::PayloadCaptureResult = exact_storage;
+    provider_region.region_kind = |conflicts_mod|::REGION_PROVIDER;
+    provider_region.provider_access = |conflicts_mod|::STRUCT_SHARED_BORROW;
+
+    // 1. #19987 regression: no element prefix, dynamic index in path, returned-ref backing needs index capture
+    //    -> replays `borrowed_source_storage_family` + `captured_backing`.
+    let returned_ref_replay: |sources_formation_mod|::BorrowBackingRouteResult = |sources_formation_mod|::resolve_borrow_backing_route(|sources_formation_mod|::BorrowBackingInput {
+        borrowed_resource: |sources_formation_mod|::RESOURCE_STORAGE,
+        is_view: false,
+        has_element_prefix: false,
+        element_prefix_position: 0u64,
+        path_length: 3u64,
+        raw_segments_length: 3u64,
+        path_has_runtime_index: true,
+        element_prefix_capture: exact_storage,
+        storage_region: exact_storage,
+        storage_backing_needs_index_capture: true
+    });
+    assert_true(returned_ref_replay.status == |sources_formation_mod|::STATUS_OK);
+    assert_true(returned_ref_replay.route_kind == |sources_formation_mod|::BORROW_BACKING_ROUTE_REPLAY_CAPTURED_FAMILY);
+
+    // 2. Canonical path length mismatch fails closed with STATUS_FOREIGN_IDENTITY.
+    let bad_len: |sources_formation_mod|::BorrowBackingRouteResult = |sources_formation_mod|::resolve_borrow_backing_route(|sources_formation_mod|::BorrowBackingInput {
+        borrowed_resource: |sources_formation_mod|::RESOURCE_STORAGE,
+        is_view: false,
+        has_element_prefix: false,
+        element_prefix_position: 0u64,
+        path_length: 2u64,
+        raw_segments_length: 3u64,
+        path_has_runtime_index: true,
+        element_prefix_capture: exact_storage,
+        storage_region: exact_storage,
+        storage_backing_needs_index_capture: true
+    });
+    assert_true(bad_len.status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
+
+    // 3. When backing already retains indices (`needs_index_capture == false`), keep `storage_loan_region`.
+    let retained_ok: |sources_formation_mod|::BorrowBackingRouteResult = |sources_formation_mod|::resolve_borrow_backing_route(|sources_formation_mod|::BorrowBackingInput {
+        borrowed_resource: |sources_formation_mod|::RESOURCE_STORAGE,
+        is_view: false,
+        has_element_prefix: false,
+        element_prefix_position: 0u64,
+        path_length: 3u64,
+        raw_segments_length: 3u64,
+        path_has_runtime_index: true,
+        element_prefix_capture: exact_storage,
+        storage_region: exact_storage,
+        storage_backing_needs_index_capture: false
+    });
+    assert_true(retained_ok.status == |sources_formation_mod|::STATUS_OK);
+    assert_true(retained_ok.route_kind == |sources_formation_mod|::BORROW_BACKING_ROUTE_USE_STORAGE_LOAN_REGION);
+    assert_true(retained_ok.region.root_place == 10u64);
+
+    // 4. Provider region or path without runtime index keeps `storage_loan_region` directly.
+    let provider_keep: |sources_formation_mod|::BorrowBackingRouteResult = |sources_formation_mod|::resolve_borrow_backing_route(|sources_formation_mod|::BorrowBackingInput {
+        borrowed_resource: |sources_formation_mod|::RESOURCE_STORAGE,
+        is_view: false,
+        has_element_prefix: false,
+        element_prefix_position: 0u64,
+        path_length: 3u64,
+        raw_segments_length: 3u64,
+        path_has_runtime_index: true,
+        element_prefix_capture: exact_storage,
+        storage_region: provider_region,
+        storage_backing_needs_index_capture: true
+    });
+    assert_true(provider_keep.status == |sources_formation_mod|::STATUS_OK);
+    assert_true(provider_keep.route_kind == |sources_formation_mod|::BORROW_BACKING_ROUTE_USE_STORAGE_LOAN_REGION);
+
+    // 5. Element prefix: exact storage triggers replay; non-exact storage returns prefix capture directly.
+    let elem_exact: |sources_formation_mod|::BorrowBackingRouteResult = |sources_formation_mod|::resolve_borrow_backing_route(|sources_formation_mod|::BorrowBackingInput {
+        borrowed_resource: |sources_formation_mod|::RESOURCE_STORAGE,
+        is_view: true,
+        has_element_prefix: true,
+        element_prefix_position: 1u64,
+        path_length: 3u64,
+        raw_segments_length: 3u64,
+        path_has_runtime_index: true,
+        element_prefix_capture: exact_storage,
+        storage_region: exact_storage,
+        storage_backing_needs_index_capture: false
+    });
+    assert_true(elem_exact.status == |sources_formation_mod|::STATUS_OK);
+    assert_true(elem_exact.route_kind == |sources_formation_mod|::BORROW_BACKING_ROUTE_REPLAY_CAPTURED_FAMILY);
+
+    let elem_non_exact: |sources_formation_mod|::BorrowBackingRouteResult = |sources_formation_mod|::resolve_borrow_backing_route(|sources_formation_mod|::BorrowBackingInput {
+        borrowed_resource: |sources_formation_mod|::RESOURCE_STORAGE,
+        is_view: true,
+        has_element_prefix: true,
+        element_prefix_position: 1u64,
+        path_length: 3u64,
+        raw_segments_length: 3u64,
+        path_has_runtime_index: true,
+        element_prefix_capture: non_exact_storage,
+        storage_region: exact_storage,
+        storage_backing_needs_index_capture: false
+    });
+    assert_true(elem_non_exact.status == |sources_formation_mod|::STATUS_OK);
+    assert_true(elem_non_exact.route_kind == |sources_formation_mod|::BORROW_BACKING_ROUTE_USE_ELEMENT_PREFIX_CAPTURE);
+
+    // 6. View payload resource on a view routes to `capture_payload`.
+    let view_payload: |sources_formation_mod|::BorrowBackingRouteResult = |sources_formation_mod|::resolve_borrow_backing_route(|sources_formation_mod|::BorrowBackingInput {
+        borrowed_resource: |sources_formation_mod|::RESOURCE_VIEW_PAYLOAD,
+        is_view: true,
+        has_element_prefix: false,
+        element_prefix_position: 0u64,
+        path_length: 1u64,
+        raw_segments_length: 1u64,
+        path_has_runtime_index: false,
+        element_prefix_capture: exact_storage,
+        storage_region: exact_storage,
+        storage_backing_needs_index_capture: false
+    });
+    assert_true(view_payload.status == |sources_formation_mod|::STATUS_OK);
+    assert_true(view_payload.route_kind == |sources_formation_mod|::BORROW_BACKING_ROUTE_CAPTURE_PAYLOAD);
+}

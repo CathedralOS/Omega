@@ -1594,3 +1594,112 @@ public machine test_fail_closed_bounds_enum_and_empty_projection_guards()
     assert_true(|backing_and_writes|::classify_payload_inventory_route(|alignment_and_arrivals|::SHAPE_INVALID, true, true, false) == |backing_and_writes|::INVENTORY_ROUTE_ERR_FOREIGN);
     assert_true(|backing_and_writes|::classify_payload_inventory_route(99u64, true, true, false) == |backing_and_writes|::INVENTORY_ROUTE_ERR_FOREIGN);
 }
+
+public machine test_backing_needs_index_capture()
+    satisfies BackingAndWritesTests::run
+    crashes? Trap
+{
+    // Segment layout:
+    // [0..3): [Field(0), RuntimeIndex(77), Field(1)] — physical place with dynamic index suffix.
+    // [3..4): [Field(0)] — call argument address stopping BEFORE the dynamic index (needs capture!).
+    // [4..6): [Field(0), RuntimeIndex(77)] — call argument address that retains the dynamic index.
+    let segs: [|backing_and_writes|::BackingSegment; 6] = [
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 0u64),
+        make_segment(|backing_and_writes|::SEGMENT_RUNTIME_INDEX, 77u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 1u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 0u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 0u64),
+        make_segment(|backing_and_writes|::SEGMENT_RUNTIME_INDEX, 77u64)
+    ];
+
+    let missing_idx_region: |backing_and_writes|::CapturedStorageRegion = |backing_and_writes|::CapturedStorageRegion {
+        root_place: 10u64,
+        segment_offset: 0u64,
+        segment_count: 3u64,
+        place_is_exact: true,
+        native_storage: false,
+        origin_kind: |backing_and_writes|::CALL_ORIGIN_ARGUMENT,
+        origin_source_place: 10u64,
+        origin_machine_id: 0u64,
+        origin_operation_id: 0u64,
+        origin_identity: 1u64,
+        origin_indirect: false,
+        origin_native_enclosing_storage: false,
+        origin_within_region_enclosing: false,
+        origin_resident_extent_view: false,
+        origin_address_segment_offset: 3u64,
+        origin_address_segment_count: 1u64,
+        has_origin_window: false,
+        origin_window_start_value: 0u64,
+        origin_window_end_value: 0u64,
+        origin_window_repeated: false,
+        has_origin_captured_position: false,
+        origin_captured_block_id: 0u64,
+        origin_captured_ordinal: 0u64,
+        window_projection: |backing_and_writes|::empty_window_projection(),
+        index_can_change_on_reentry: false
+    };
+
+    mutable retained_idx_region: |backing_and_writes|::CapturedStorageRegion = missing_idx_region;
+    retained_idx_region.origin_address_segment_offset = 4u64;
+    retained_idx_region.origin_address_segment_count = 2u64;
+
+    mutable indirect_region: |backing_and_writes|::CapturedStorageRegion = missing_idx_region;
+    indirect_region.origin_indirect = true;
+
+    mutable native_region: |backing_and_writes|::CapturedStorageRegion = missing_idx_region;
+    native_region.native_storage = true;
+
+    mutable non_exact_region: |backing_and_writes|::CapturedStorageRegion = missing_idx_region;
+    non_exact_region.place_is_exact = false;
+
+    mutable windowed_region: |backing_and_writes|::CapturedStorageRegion = missing_idx_region;
+    windowed_region.window_projection = |backing_and_writes|::ViewWindowProjection {
+        has_window: true,
+        window_start_value: 0u64,
+        window_end_value: 4u64,
+        window_repeated: false,
+        has_captured_position: false,
+        captured_block_id: 0u64,
+        captured_operation_ordinal: 0u64,
+        has_collection_formation: false,
+        formation_block_id: 0u64,
+        formation_operation_ordinal: 0u64,
+        base_segment_offset: 0u64,
+        base_segment_count: 0u64,
+        projection_indirect: false,
+        projection_native_enclosing: false,
+        projection_within_region_enclosing: false,
+        projection_resident_extent_view: false
+    };
+
+    mutable non_arg_region: |backing_and_writes|::CapturedStorageRegion = missing_idx_region;
+    non_arg_region.origin_kind = |backing_and_writes|::CALL_ORIGIN_LITERAL;
+
+    let regions: [|backing_and_writes|::CapturedStorageRegion; 8] = [
+        missing_idx_region,
+        missing_idx_region,
+        retained_idx_region,
+        indirect_region,
+        native_region,
+        non_exact_region,
+        windowed_region,
+        non_arg_region
+    ];
+
+    // Positive: single and multi-region backings whose direct argument origins omit the runtime index.
+    assert_true(|backing_and_writes|::backing_needs_index_capture(@segs[..], @regions[..], make_backing_slice(10u64, 0u64, 3u64, 0u64, 1u64)));
+    assert_true(|backing_and_writes|::backing_needs_index_capture(@segs[..], @regions[..], make_backing_slice(10u64, 0u64, 3u64, 0u64, 2u64)));
+
+    // Negative: empty backing, out-of-bounds slice, retained index, mixed (one missing + one retained),
+    // indirect projection, native storage, non-exact place, windowed projection, non-argument origin.
+    assert_true(!|backing_and_writes|::backing_needs_index_capture(@segs[..], @regions[..], make_backing_slice(10u64, 0u64, 3u64, 0u64, 0u64)));
+    assert_true(!|backing_and_writes|::backing_needs_index_capture(@segs[..], @regions[..], make_backing_slice(10u64, 0u64, 3u64, 9u64, 1u64)));
+    assert_true(!|backing_and_writes|::backing_needs_index_capture(@segs[..], @regions[..], make_backing_slice(10u64, 0u64, 3u64, 2u64, 1u64)));
+    assert_true(!|backing_and_writes|::backing_needs_index_capture(@segs[..], @regions[..], make_backing_slice(10u64, 0u64, 3u64, 1u64, 2u64)));
+    assert_true(!|backing_and_writes|::backing_needs_index_capture(@segs[..], @regions[..], make_backing_slice(10u64, 0u64, 3u64, 3u64, 1u64)));
+    assert_true(!|backing_and_writes|::backing_needs_index_capture(@segs[..], @regions[..], make_backing_slice(10u64, 0u64, 3u64, 4u64, 1u64)));
+    assert_true(!|backing_and_writes|::backing_needs_index_capture(@segs[..], @regions[..], make_backing_slice(10u64, 0u64, 3u64, 5u64, 1u64)));
+    assert_true(!|backing_and_writes|::backing_needs_index_capture(@segs[..], @regions[..], make_backing_slice(10u64, 0u64, 3u64, 6u64, 1u64)));
+    assert_true(!|backing_and_writes|::backing_needs_index_capture(@segs[..], @regions[..], make_backing_slice(10u64, 0u64, 3u64, 7u64, 1u64)));
+}
