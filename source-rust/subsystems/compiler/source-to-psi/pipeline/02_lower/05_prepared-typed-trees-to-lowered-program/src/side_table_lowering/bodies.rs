@@ -9850,7 +9850,7 @@ fn lower_crash_cause(cause: SyntaxCrashCause) -> CrashCause {
     }
 }
 
-fn lower_binary_operator(operator: BinaryOperator) -> Strict {
+pub(super) fn lower_binary_operator(operator: BinaryOperator) -> Strict {
     match operator {
         BinaryOperator::Add => Strict::Add,
         BinaryOperator::Subtract => Strict::Subtract,

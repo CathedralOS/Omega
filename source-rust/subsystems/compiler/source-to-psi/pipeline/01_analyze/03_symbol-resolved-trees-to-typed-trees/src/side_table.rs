@@ -6734,19 +6734,17 @@ impl<'input> SideTableTyper<'input> {
                 } else if let Some(symbol) = resolved_symbol {
                     if let Some(symbol_type) = self.symbol_type(symbol) {
                         Some(symbol_type)
-                    } else if let Some(variant) = {
-                        let owner_hint = (idents.len() >= 2).then(|| {
-                            let raw = idents[idents.len() - 2].as_str(self.ast);
-                            raw.rsplit("::").next().unwrap_or(raw)
-                        });
-                        self.lookup_variant_by_names_in(
-                            owner_hint,
+                    } else if let [.., owner, _] = idents
+                        && let Some(variant) = self.lookup_variant_by_names_in(
+                            owner.as_str(self.ast).rsplit("::").next(),
                             name_text,
                             Some(span.source_id),
                             expected_type,
                         )
-                        .map(|entry| entry.owner_symbol)
-                    } {
+                    {
+                        // Case values require a carrier. A bare name can be a value binder
+                        // even when an unrelated sum declares a case with that spelling.
+                        let variant = variant.owner_symbol;
                         let variant_owner_ty = expected_type
                             .filter(|&exp| {
                                 self.typed.type_pool.row(exp).is_some_and(|row| {
