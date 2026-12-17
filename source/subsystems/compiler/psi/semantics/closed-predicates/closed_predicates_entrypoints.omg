@@ -1,0 +1,27 @@
+use budget.omg as bud;
+use closed_predicates.omg as cp;
+use ieee.omg as flt;
+use integer.omg as int_eval;
+
+public machine closed_predicates_admits_literal_bits(
+    bits: u64
+) -> bool {
+    |bud|::admits_literal_bits(bits)
+}
+
+public machine closed_predicates_guard_ok(
+    truth: u8
+) -> |cp|::GuardResult {
+    |cp|::guard_ok(truth)
+}
+
+public machine closed_predicates_tri_from_bool(
+    v: bool
+) -> u8 {
+    |flt|::tri_from_bool(v)
+}
+
+public machine closed_predicates_evaluator_new(
+) -> |int_eval|::ClosedIntegerEvaluator {
+    |int_eval|::evaluator_new()
+}

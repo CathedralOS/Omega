@@ -4,6 +4,7 @@ use {omega_record_storage}/reader.omg as rr;
 use schedule.omg as sch;
 use attribution.omg as attr;
 use meter.omg as mtr;
+use work_entrypoints.omg as ep;
 
 public trait TerminalWorkTests {
     machine run()
@@ -203,4 +204,19 @@ public machine test_payment_refusal_sparse_and_wire_roundtrip()
             _ -> require_true(false)
         }
     }
+}
+
+public machine test_wired_work_entrypoints()
+    satisfies TerminalWorkTests::run
+    crashes? Trap
+{
+    mutable attr_map: |attr|::WorkAttributionMap;
+    |attr|::attr_map_init(@mutable attr_map);
+    require_true(|ep|::work_attr_map_is_empty(@attr_map));
+
+    let pay: |mtr|::PaymentSource = |ep|::work_payment_with_limit(100u64);
+    require_true(pay.bounded && pay.available_units == 100u64 && pay.charged_units == 0u64);
+
+    require_true(|ep|::work_terminator_is_single_edge(|sch|::TERM_JUMP));
+    require_true(!|ep|::work_terminator_is_single_edge(|sch|::TERM_CONDITIONAL));
 }

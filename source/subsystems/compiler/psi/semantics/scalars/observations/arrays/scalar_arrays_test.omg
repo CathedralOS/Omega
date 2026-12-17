@@ -1,5 +1,6 @@
 use scalar_array.omg as sa;
 use scalar_observations.omg as so;
+use scalar_arrays_entrypoints.omg as ep;
 
 public trait PsiSemanticsScalarArraysTests {
     machine run()
@@ -386,4 +387,22 @@ public machine scalar_read_endpoint_and_alignment_test()
         field_scalar: 99u8
     };
     expect(!|so|::scalar_read_endpoint(@types[..], 4u32, @wo_steps[..], 1u64).valid);
+}
+
+public machine test_wired_scalar_arrays_entrypoints()
+    satisfies PsiSemanticsScalarArraysTests::run
+    crashes? Trap
+{
+    mutable plain_ty: |sa|::ScalarArrayTypeRow;
+    plain_ty.is_copyable = true;
+    mutable linear_ty: |sa|::ScalarArrayTypeRow;
+    linear_ty.is_copyable = true;
+    linear_ty.owns_linear_claim = true;
+    expect(|ep|::scalar_arrays_is_plain_packed_type(plain_ty));
+    expect(!|ep|::scalar_arrays_is_plain_packed_type(linear_ty));
+
+    let exact: |so|::KnownAlignment = |ep|::scalar_arrays_known_storage_alignment(true, 8u64, true, 8u64);
+    let unknown_align: |so|::KnownAlignment = |ep|::scalar_arrays_known_storage_alignment(false, 8u64, true, 8u64);
+    expect(exact.known && exact.alignment == 8u64);
+    expect(!unknown_align.known);
 }

@@ -3,6 +3,7 @@
 // subpackages fail-closed.
 
 use {callable_envelopes}/callable_envelopes.omg;
+use callables_packages_and_content_verifier_entrypoints.omg as ep;
 use {callable_reachable}/callable_reachable.omg;
 use {callable_refinement}/callable_refinement.omg;
 use {callable_solver}/callable_solver.omg;
@@ -1611,6 +1612,46 @@ public machine test_cluster3_membership_quotients_and_closed_predicates_negative
     bad_reach_union.reach_published_ceiling_mask = 1u64;
     expect_cluster_refusal(
         |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@bad_reach_union, scratch),
+        |refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING
+    );
+}
+
+public machine test_wired_callables_packages_and_content_verifier_entrypoints(
+    scratch: @mutable |refusals|::VerifierScratch
+)
+    satisfies CallablesPackagesAndContentVerifierTests::run
+    crashes? Trap
+{
+    let c_bundle: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
+    let p_bundle: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
+    let m_bundle: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
+
+    let c_ok: bool = match |ep|::callables_packages_and_content_verify_callables(@c_bundle, scratch) {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    let p_ok: bool = match |ep|::callables_packages_and_content_verify_packages_and_supply(@p_bundle, scratch) {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    let m_ok: bool = match |ep|::callables_packages_and_content_verify_membership_and_content(@m_bundle, scratch) {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    let all_ok: bool = match |ep|::callables_packages_and_content_verify_all(@c_bundle, @p_bundle, @m_bundle, scratch) {
+        |refusals|::CombinedVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    let adm_ok: bool = match |ep|::callables_packages_and_content_cluster_admitted(1u64, 1u64) {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(c_ok && p_ok && m_ok && all_ok && adm_ok);
+
+    mutable bad_m: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = m_bundle;
+    bad_m.reach_published_ceiling_mask = 1u64;
+    expect_cluster_refusal(
+        |ep|::callables_packages_and_content_verify_membership_and_content(@bad_m, scratch),
         |refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING
     );
 }

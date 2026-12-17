@@ -2,6 +2,7 @@
 
 use boundary.omg as bnd;
 use prepared_owner.omg as po;
+use boundary_invocations_entrypoints.omg as ep;
 
 public trait PsiSemanticsBoundaryInvocationsTests {
     machine run()
@@ -289,4 +290,22 @@ public machine boundary_invocations_fail_closed_tags_and_flags_test()
 
     // Contradictory is_plain_park && is_lease_park fails closed.
     assert_true(!|po|::checked_park_args_valid(true, true, 1u64, 1u64, true, 0u64, 0u32, false));
+}
+
+public machine test_wired_boundary_invocations_entrypoints()
+    satisfies PsiSemanticsBoundaryInvocationsTests::run
+    crashes? Trap
+{
+    let one: [|bnd|::ProviderChoiceRow; 1] = [|bnd|::ProviderChoiceRow { provider_id: 7u32, provider_decl: 9u32 }];
+    let two: [|bnd|::ProviderChoiceRow; 2] = [
+        |bnd|::ProviderChoiceRow { provider_id: 7u32, provider_decl: 9u32 },
+        |bnd|::ProviderChoiceRow { provider_id: 8u32, provider_decl: 10u32 }
+    ];
+    let ok_choice: |bnd|::UniqueChoiceResult = |ep|::boundary_invocations_select_unique_provider_choice(@one[..]);
+    let ambig_choice: |bnd|::UniqueChoiceResult = |ep|::boundary_invocations_select_unique_provider_choice(@two[..]);
+    assert_true(ok_choice.ok);
+    assert_true(!ambig_choice.ok);
+
+    assert_true(|ep|::boundary_invocations_transfer_activation_access(|po|::XFER_RESUME_LEASE) == |po|::ACT_RESUME);
+    assert_true(|ep|::boundary_invocations_transfer_activation_access(99u8) == |po|::ACT_INVALID);
 }

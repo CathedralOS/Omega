@@ -1,0 +1,42 @@
+use callables_packages_and_content_verifier.omg as combined;
+use callables_verifier.omg as cv;
+use membership_and_content_verifier.omg as mcv;
+use packages_and_supply_verifier.omg as psv;
+use refusals.omg;
+
+public machine callables_packages_and_content_verify_all(
+    callable_bundle: @|cv|::CallableVerificationBundle,
+    package_bundle: @|psv|::PackageAndSupplyVerificationBundle,
+    content_bundle: @|mcv|::MembershipAndContentVerificationBundle,
+    scratch: @mutable |refusals|::VerifierScratch
+) -> |refusals|::CombinedVerifyOutcome {
+    |combined|::verify_callables_packages_and_content(callable_bundle, package_bundle, content_bundle, scratch)
+}
+
+public machine callables_packages_and_content_verify_callables(
+    bundle: @|cv|::CallableVerificationBundle,
+    scratch: @mutable |refusals|::VerifierScratch
+) -> |refusals|::ClusterVerifyOutcome {
+    |cv|::verify_callables_refinement_and_boundary(bundle, scratch)
+}
+
+public machine callables_packages_and_content_verify_packages_and_supply(
+    bundle: @|psv|::PackageAndSupplyVerificationBundle,
+    scratch: @mutable |refusals|::VerifierScratch
+) -> |refusals|::ClusterVerifyOutcome {
+    |psv|::verify_packages_opening_witnesses_and_supply(bundle, scratch)
+}
+
+public machine callables_packages_and_content_verify_membership_and_content(
+    bundle: @|mcv|::MembershipAndContentVerificationBundle,
+    scratch: @mutable |refusals|::VerifierScratch
+) -> |refusals|::ClusterVerifyOutcome {
+    |mcv|::verify_membership_content_and_closed_predicates(bundle, scratch)
+}
+
+public machine callables_packages_and_content_cluster_admitted(
+    subpackages: u64,
+    checks: u64
+) -> |refusals|::ClusterVerifyOutcome {
+    |refusals|::cluster_admitted(subpackages, checks)
+}

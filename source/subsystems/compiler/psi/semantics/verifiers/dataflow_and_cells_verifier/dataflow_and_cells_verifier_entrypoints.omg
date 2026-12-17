@@ -1,0 +1,28 @@
+use dataflow_and_cells_verifier.omg as combined;
+use descriptor_dataflow_verifier.omg as df;
+use private_cells_verifier.omg as cells;
+use spin_termination_verifier.omg as spin;
+
+public machine dataflow_and_cells_verify_all(
+    request: @|combined|::DataflowCellsSpinRequest
+) -> |combined|::DataflowCellsSpinVerdict {
+    |combined|::verify_dataflow_private_cells_and_spin(request)
+}
+
+public machine dataflow_and_cells_verify_descriptor_dataflow(
+    request: @|df|::DescriptorDataflowRequest
+) -> |df|::DescriptorDataflowVerdict {
+    |df|::verify_descriptor_dataflow(request)
+}
+
+public machine dataflow_and_cells_verify_private_cells(
+    request: @|cells|::PrivateCellsRequest
+) -> |cells|::PrivateCellsVerdict {
+    |cells|::verify_private_cells_and_storage(request)
+}
+
+public machine dataflow_and_cells_verify_spin_termination(
+    request: @|spin|::SpinTerminationRequest
+) -> |spin|::SpinTerminationVerdict {
+    |spin|::verify_spin_termination_and_custody(request)
+}

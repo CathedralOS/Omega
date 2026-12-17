@@ -6,6 +6,7 @@ use budget.omg as bud;
 use integer.omg as int_eval;
 use ieee.omg;
 use closed_predicates.omg as cp;
+use closed_predicates_entrypoints.omg as ep;
 
 public data ClosedTestBufs {
     val_stack: [|bn|::BigInt; 136];
@@ -832,4 +833,22 @@ public machine test_depth_and_shared_node_budget(
             _ -> {}
         }
     }
+}
+
+public machine test_wired_closed_predicates_entrypoints(
+    bufs: @mutable ClosedTestBufs
+)
+    satisfies ClosedPredicatesTests::run
+    crashes? Trap
+{
+    require_true(|ep|::closed_predicates_admits_literal_bits(64u64));
+    require_true(!|ep|::closed_predicates_admits_literal_bits(1000000u64));
+
+    let g: |cp|::GuardResult = |ep|::closed_predicates_guard_ok(|ep|::closed_predicates_tri_from_bool(true));
+    require_true(g.status == |int_eval|::EVAL_OK && g.truth == |ep|::closed_predicates_tri_from_bool(true));
+    require_true(|ep|::closed_predicates_tri_from_bool(true) != |ep|::closed_predicates_tri_from_bool(false));
+
+    let eval: |int_eval|::ClosedIntegerEvaluator = |ep|::closed_predicates_evaluator_new();
+    require_true(eval.limb_work == 0u64);
+    let _bufs_used: u64 = bufs.val_stack.length;
 }

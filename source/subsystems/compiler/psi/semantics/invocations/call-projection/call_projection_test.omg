@@ -1,5 +1,6 @@
 use call_projection.omg as cp;
 use boundary_results.omg as br;
+use call_projection_entrypoints.omg as ep;
 
 public trait PsiSemanticsCallProjectionTests {
     machine run()
@@ -334,4 +335,14 @@ public machine boundary_descriptor_access_and_outputs_test()
         anchors_len: 1u64
     };
     expect(|br|::validate_boundary_reference_outputs(@bad_params[..], @outputs[..], 1u64, @bad_anchors[..]) == |br|::OUT_BAD_ANCHOR_ACCESS);
+}
+
+public machine test_wired_call_projection_entrypoints()
+    satisfies PsiSemanticsCallProjectionTests::run
+    crashes? Trap
+{
+    expect(|ep|::call_projection_resolve_boundary_descriptor_access(|br|::B_ACCESS_SHARED, |br|::B_ACCESS_SHARED) == |br|::B_ACCESS_SHARED);
+    expect(|ep|::call_projection_resolve_boundary_descriptor_access(|br|::B_ACCESS_NONE, |br|::B_ACCESS_SHARED) == |br|::B_ACCESS_NONE);
+    expect(|ep|::call_projection_access_compatible(|cp|::ACCESS_SHARED, |cp|::ACCESS_MUTABLE));
+    expect(!|ep|::call_projection_access_compatible(|cp|::ACCESS_MUTABLE, |cp|::ACCESS_SHARED));
 }

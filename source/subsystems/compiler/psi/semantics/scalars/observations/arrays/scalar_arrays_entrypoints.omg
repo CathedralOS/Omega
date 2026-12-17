@@ -1,0 +1,17 @@
+use scalar_array.omg as sa;
+use scalar_observations.omg as so;
+
+public machine scalar_arrays_is_plain_packed_type(
+    ty: |sa|::ScalarArrayTypeRow
+) -> bool {
+    |sa|::is_plain_packed_type(ty)
+}
+
+public machine scalar_arrays_known_storage_alignment(
+    is_fresh_inline: bool,
+    guarantee: u64,
+    has_cap: bool,
+    cap: u64
+) -> |so|::KnownAlignment {
+    |so|::known_storage_alignment(is_fresh_inline, guarantee, has_cap, cap)
+}

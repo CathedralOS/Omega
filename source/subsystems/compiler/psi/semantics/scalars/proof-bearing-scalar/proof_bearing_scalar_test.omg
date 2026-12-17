@@ -3,6 +3,7 @@
 
 use canonical_goal.omg as cg;
 use proof_bearing_scalar.omg as pbs;
+use proof_bearing_scalar_entrypoints.omg as ep;
 
 public trait PsiSemanticsProofBearingScalarTests {
     machine run()
@@ -173,4 +174,13 @@ public machine test_proof_bearing_cohort_and_trapping_dispatch()
     assert_true(|pbs|::trapping_row(1).operands == |pbs|::OPERANDS_BINARY_INT);
     assert_true(|pbs|::trapping_row(6).operands == |pbs|::OPERANDS_SHIFT && |pbs|::trapping_row(7).operands == |pbs|::OPERANDS_SHIFT);
     assert_true(|pbs|::trapping_row(8).operands == |pbs|::OPERANDS_EXACT_CAST);
+}
+
+public machine test_wired_proof_bearing_scalar_entrypoints()
+    satisfies PsiSemanticsProofBearingScalarTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::proof_bearing_scalar_canonical_pair_shape(true, true) != |ep|::proof_bearing_scalar_canonical_pair_shape(false, false));
+    assert_true(|ep|::proof_bearing_scalar_validate_cohort_tag(|pbs|::TAG_INTEGER_EXACT_CAST));
+    assert_true(!|ep|::proof_bearing_scalar_validate_cohort_tag(255u8));
 }
