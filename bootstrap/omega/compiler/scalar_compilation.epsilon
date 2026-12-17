@@ -12363,41 +12363,59 @@ machine OmegaScalarCompiler::preserve_entry_place(@mutable self, state_index: i3
             ((offset >= 0) && (root >= first) && (root < first + count) &&
              (self.immutable_aggregate_parameter(root) == 1)) {
             true -> return 1
-            _ -> next(0)
+            _ -> start_walk(self.parser.machine_states[self.local_state_row(state_index)])
         }
     }
-    machine next(cursor: i32) {
-        transition cursor < before {
-            true -> statement(cursor, self.parser.statements[self.parser.machine_states[self.local_state_row(state_index)].first_statement + cursor])
+    machine start_walk(body: OmegaMachineStateSyntax) {
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> next(body.first_statement, before - 1, self.enclosing_match_edges[body.first_statement + before])
+            _ -> next(body.first_statement, before - 1, 0)
+        }
+    }
+    machine next(base: i32, cursor: i32, active_edge: i32) {
+        transition cursor >= 0 {
+            true -> statement(base, cursor, active_edge, self.parser.statements[base + cursor])
             _ -> return 1
         }
     }
-    machine statement(cursor: i32, row: OmegaStatementSyntax) {
+    machine statement(base: i32, cursor: i32, active_edge: i32, row: OmegaStatementSyntax) {
         transition row.kind {
-            OmegaStatementKind::LocalData -> next(cursor + 1)
-            OmegaStatementKind::Call -> next(cursor + 1)
-            OmegaStatementKind::UnitExpression -> next(cursor + 1)
-            OmegaStatementKind::Discard -> next(cursor + 1)
-            OmegaStatementKind::Transition -> next(cursor + 1)
-            OmegaStatementKind::Expression -> next(cursor + 1)
-            OmegaStatementKind::CrashTrap -> next(cursor + 1)
-            OmegaStatementKind::ArmResult -> next(cursor + 1)
-            OmegaStatementKind::MatchTest -> next(cursor + 1)
-            OmegaStatementKind::MatchOtherwise -> next(cursor + 1)
-            OmegaStatementKind::MatchEnd -> next(cursor + 1)
-            OmegaStatementKind::JoinedResult -> next(cursor + 1)
-            OmegaStatementKind::ArmJoin -> next(cursor + 1)
-            OmegaStatementKind::CaseArmBody -> next(cursor + 1)
-            OmegaStatementKind::Assembly -> target(cursor, self.parser.expressions[row.item_index].payload2)
-            OmegaStatementKind::Assignment -> target(cursor, self.parser.assignment_statements[row.item_index].target)
+            OmegaStatementKind::LocalData -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::Call -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::UnitExpression -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::Discard -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::Transition -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::Expression -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::CrashTrap -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::ArmResult -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::MatchTest -> match_test(base, cursor, active_edge)
+            OmegaStatementKind::MatchOtherwise -> match_otherwise(base, cursor, active_edge, row.item_index)
+            OmegaStatementKind::MatchEnd -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::JoinedResult -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::ArmJoin -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::CaseArmBody -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::Assembly -> target(base, cursor, active_edge, self.parser.expressions[row.item_index].payload2)
+            OmegaStatementKind::Assignment -> target(base, cursor, active_edge, self.parser.assignment_statements[row.item_index].target)
             _ -> return 0
         }
     }
-    machine target(cursor: i32, target: i32) {
+    machine match_test(base: i32, cursor: i32, active_edge: i32) {
+        transition active_edge == base + cursor + 1 {
+            true -> next(base, cursor - 1, self.enclosing_match_edges[base + cursor])
+            _ -> next(base, cursor - 1, active_edge)
+        }
+    }
+    machine match_otherwise(base: i32, cursor: i32, active_edge: i32, mtest: i32) {
+        transition (active_edge == -1 - mtest) && (mtest >= base) {
+            true -> next(base, (mtest - base) - 1, self.enclosing_match_edges[mtest])
+            _ -> next(base, cursor - 1, active_edge)
+        }
+    }
+    machine target(base: i32, cursor: i32, active_edge: i32, target: i32) {
         transition (self.place_roots[target] != root) ||
             (self.place_offsets[target] + self.place_extent[target] <= offset) ||
             (offset + 8 <= self.place_offsets[target]) {
-            true -> next(cursor + 1)
+            true -> next(base, cursor - 1, active_edge)
             _ -> return 0
         }
     }

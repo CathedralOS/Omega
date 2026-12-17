@@ -79,6 +79,19 @@ machine OmegaCallEffects::rewind_arm(@mutable self, mark: i32) {
     }
 }
 
+// After a closed statement match rejoins, reactivate call effects from its
+// rewound true arm so subsequent code sees conservative effects from both arms.
+machine OmegaCallEffects::unrewind_arm(@mutable self, mark: i32, limit: i32) {
+    transition true { true -> next(mark) }
+    machine next(index: i32) {
+        transition (index < limit) && (index < self.count) { true -> restore_one(index) _ -> return }
+    }
+    machine restore_one(index: i32) {
+        self.events[index].rewound = 0;
+        transition true { true -> next(index + 1) }
+    }
+}
+
 // Pop in reverse insertion order to restore every affected state's head when
 // clearing the entire history between compilations.
 machine OmegaCallEffects::rewind(@mutable self, mark: i32) {
