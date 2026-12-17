@@ -8070,7 +8070,8 @@ impl<'input> SideTableTyper<'input> {
 
         // Designated compiler-owned `Build::bind(builder, <slot>, <implementation>)`:
         // Stage 02 intentionally skips value-resolving the middle slot descriptor operand
-        // (e.g. `linux_x86_64::ProgramEntry` or a named `PrivateCallbackSlot` conformance `InitSlot`).
+        // (e.g. `linux_x86_64::ProgramEntry` or a named `PrivateCallbackSlot` conformance `InitSlot`)
+        // and the final designated Product implementation operand (e.g. `|app|::main`).
         if syntax_trees::root_bindings::is_root_binding_candidate(self.ast, call)
             && argument_handles.len() == 3
         {
@@ -8082,7 +8083,13 @@ impl<'input> SideTableTyper<'input> {
             {
                 let _ = self.type_expression(argument_handles[1], None);
             }
-            let _ = self.type_expression(argument_handles[2], None);
+            if self
+                .resolved
+                .expression_symbol(self.dense_index, argument_handles[2])
+                .is_some()
+            {
+                let _ = self.type_expression(argument_handles[2], None);
+            }
             return Some(TypeId::UNIT);
         }
 
