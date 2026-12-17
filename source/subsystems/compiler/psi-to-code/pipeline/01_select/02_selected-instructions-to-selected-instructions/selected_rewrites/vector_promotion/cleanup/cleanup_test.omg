@@ -1625,7 +1625,7 @@ public machine test_provenance_inlined_obligations_and_zero_unit_work_guard()
     }
 }
 
-machine test_wired_cleanup_subpackage_entrypoints()
+public machine test_wired_cleanup_subpackage_entrypoints()
     satisfies CleanupTests::run
     crashes? Trap
 {

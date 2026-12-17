@@ -1304,7 +1304,7 @@ public machine test_storage_mutations_inventory_and_carrier_conflicts(
     bufs.ws.visited_block[0u64] = false;
 }
 
-machine test_integer_result_types(
+public machine test_integer_result_types(
     bufs: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
@@ -1341,7 +1341,7 @@ machine test_integer_result_types(
     }
 }
 
-machine test_wired_semantics_and_verified_input_entrypoints(
+public machine test_wired_semantics_and_verified_input_entrypoints(
     bufs: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run

@@ -365,7 +365,7 @@ public machine test_operation_result_and_home_queries()
     require_true(|toops|::structural_result(@operation).result.place == 0u64);
 }
 
-machine test_wired_body_plan_and_legalized_operations_entrypoints()
+public machine test_wired_body_plan_and_legalized_operations_entrypoints()
     satisfies TargetOperationsTests::run
     crashes? Trap
 {

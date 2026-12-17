@@ -709,7 +709,7 @@ public machine test_scalar_demand_application_collection_and_scope_filter(
     require_true(tight_err.status == |sd|::DEMAND_ERR_CAPACITY)
 }
 
-machine test_wired_reach_scope_and_proposal_entrypoints(
+public machine test_wired_reach_scope_and_proposal_entrypoints(
     bufs: @mutable TbpTestBufs
 )
     satisfies TargetBoundProgramTests::run

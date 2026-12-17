@@ -458,7 +458,7 @@ public machine test_large_offset_split_and_cse_fail_closed_hardening(
 
 // Mirrors Rust `#19184`: spill-referenced registers block both large-offset
 // splitting and same-block CSE, and settled blocks skip same-block CSE.
-machine test_address_cse_spill_ref_and_settlement_guards(
+public machine test_address_cse_spill_ref_and_settlement_guards(
     bufs: @mutable TestBufs
 )
     satisfies AddressCseTests::run

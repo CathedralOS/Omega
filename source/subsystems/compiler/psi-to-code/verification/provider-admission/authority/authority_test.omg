@@ -108,7 +108,7 @@ machine empty_selected_provider_closure_digest(
     |dde|::dde_finish(enc)
 }
 
-machine test_physical_classification_and_receiver_permission_are_independent(
+public machine test_physical_classification_and_receiver_permission_are_independent(
     bufs: @mutable AuthorityBufs
 )
     satisfies AuthorityTests::run
@@ -233,7 +233,7 @@ machine test_physical_classification_and_receiver_permission_are_independent(
     assert_true(r4.error == |rcpt|::REVIEW_ERR_ADMISSION_AXIS_INCONSISTENT);
 }
 
-machine test_physical_sites_order_and_golden_digests(
+public machine test_physical_sites_order_and_golden_digests(
     bufs: @mutable AuthorityBufs
 )
     satisfies AuthorityTests::run
@@ -430,7 +430,7 @@ machine test_physical_sites_order_and_golden_digests(
     assert_true(|rcpt|::validate_leaf(bad_orig).error == |rcpt|::REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH);
 }
 
-machine test_checked_terminator_program_roots_and_mechanisms(
+public machine test_checked_terminator_program_roots_and_mechanisms(
     bufs: @mutable AuthorityBufs
 )
     satisfies AuthorityTests::run
@@ -649,7 +649,7 @@ machine test_checked_terminator_program_roots_and_mechanisms(
     assert_true(r_alias_dup.error == |rcpt|::REVIEW_ERR_DUPLICATE_REQUIREMENT_LEAF);
 }
 
-machine test_permission_policy_custody_and_retained_reentry(
+public machine test_permission_policy_custody_and_retained_reentry(
     bufs: @mutable AuthorityBufs
 )
     satisfies AuthorityTests::run
@@ -688,7 +688,7 @@ machine test_permission_policy_custody_and_retained_reentry(
     assert_true(!|mech|::digest32_eq(@unused_dig, @|mech|::zero_digest32()));
 }
 
-machine test_bounded_file_handle_release_lattice_and_refinement(
+public machine test_bounded_file_handle_release_lattice_and_refinement(
     bufs: @mutable AuthorityBufs
 )
     satisfies AuthorityTests::run
@@ -757,7 +757,7 @@ machine test_bounded_file_handle_release_lattice_and_refinement(
     assert_true(!|mech|::digest32_eq(@unused_dig, @|mech|::zero_digest32()));
 }
 
-machine test_wired_authority_closure_review_end_to_end(
+public machine test_wired_authority_closure_review_end_to_end(
     bufs: @mutable AuthorityBufs
 )
     satisfies AuthorityTests::run

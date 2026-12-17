@@ -28,7 +28,7 @@ machine require_true(
     }
 }
 
-machine test_project_native_callback_arguments()
+public machine test_project_native_callback_arguments()
     satisfies CallbackEntriesTests::run
     crashes? Trap
     reaches none
@@ -77,7 +77,7 @@ machine test_project_native_callback_arguments()
     require_true(reg_res.status == |ce|::STATUS_REGISTRAR_MISMATCH && reg_res.count == 0);
 }
 
-machine test_prepare_and_admit_in_order_and_permuted_formals()
+public machine test_prepare_and_admit_in_order_and_permuted_formals()
     satisfies CallbackEntriesTests::run
     crashes? Trap
     reaches none
