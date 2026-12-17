@@ -12,6 +12,7 @@ use boundary.omg as bnd;
 use values.omg as vals;
 use identity_codec.omg as idc;
 use calling_and_foreign_identity.omg as cfi;
+use structural_identity.omg as sid;
 
 public trait TargetVocabularyTests {
     machine run()
@@ -1952,4 +1953,277 @@ public machine test_normalized_foreign_identity_codecs()
     |cfi|::encode_descriptor_input_guard_opt(@mutable enc2, false, guard);
     require_true(|cfi|::encode_callback_context_rosters(@mutable enc2, @binders[..], @demands[..], @slots[..]));
     require_true(!digests_equal(dc1, |de|::dde_finish(@enc2)));
+}
+
+public machine test_structural_type_and_slot_identity_codecs()
+    satisfies TargetVocabularyTests::run
+    crashes? Trap
+{
+    let dom: [u8; 4] = [83u8, 84u8, 82u8, 67u8];
+    let empty_req: [u8; 0] = [];
+    mutable enc1: |de|::DomainDigestEncoder;
+    mutable enc2: |de|::DomainDigestEncoder;
+
+    // 1. Nominal cleanup selection changes structural type identity (mirrors structural_types.rs:625).
+    let hdr_none: |sid|::WireStructuralTypeHeader = |sid|::WireStructuralTypeHeader {
+        id: 1u64,
+        identity: 1u64,
+        declaration_identity: 1u64,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        multiplicity: |sid|::MULT_AFFINE,
+        has_nominal_cleanup: false,
+        nominal_cleanup_decl: 0u64,
+        nominal_cleanup_machine: 0u64
+    };
+    let hdr_clean_a: |sid|::WireStructuralTypeHeader = |sid|::WireStructuralTypeHeader {
+        id: 1u64,
+        identity: 1u64,
+        declaration_identity: 1u64,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        multiplicity: |sid|::MULT_AFFINE,
+        has_nominal_cleanup: true,
+        nominal_cleanup_decl: 2u64,
+        nominal_cleanup_machine: 3u64
+    };
+    let hdr_clean_b: |sid|::WireStructuralTypeHeader = |sid|::WireStructuralTypeHeader {
+        id: 1u64,
+        identity: 1u64,
+        declaration_identity: 1u64,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        multiplicity: |sid|::MULT_AFFINE,
+        has_nominal_cleanup: true,
+        nominal_cleanup_decl: 4u64,
+        nominal_cleanup_machine: 3u64
+    };
+    |de|::dde_init(@mutable enc1, @dom[..]);
+    |sid|::encode_structural_type_header(@mutable enc1, hdr_none, 0u64, @empty_req[..]);
+    let d_none: [u8; 32] = |de|::dde_finish(@enc1);
+    |de|::dde_init(@mutable enc2, @dom[..]);
+    |sid|::encode_structural_type_header(@mutable enc2, hdr_clean_a, 0u64, @empty_req[..]);
+    let d_ca: [u8; 32] = |de|::dde_finish(@enc2);
+    |de|::dde_init(@mutable enc2, @dom[..]);
+    |sid|::encode_structural_type_header(@mutable enc2, hdr_clean_b, 0u64, @empty_req[..]);
+    let d_cb: [u8; 32] = |de|::dde_finish(@enc2);
+    require_true(!digests_equal(d_none, d_ca));
+    require_true(!digests_equal(d_ca, d_cb));
+
+    // 2. ElementView shape binds optional access ceiling (shared vs mutable vs none).
+    |de|::dde_init(@mutable enc1, @dom[..]);
+    |sid|::encode_element_view_shape(@mutable enc1, 10u64, true, |sid|::ACCESS_SHARED_BORROW);
+    let dev_shared: [u8; 32] = |de|::dde_finish(@enc1);
+    |de|::dde_init(@mutable enc2, @dom[..]);
+    |sid|::encode_element_view_shape(@mutable enc2, 10u64, true, |sid|::ACCESS_MUTABLE_BORROW);
+    require_true(!digests_equal(dev_shared, |de|::dde_finish(@enc2)));
+    |de|::dde_init(@mutable enc2, @dom[..]);
+    |sid|::encode_element_view_shape(@mutable enc2, 10u64, false, |sid|::ACCESS_SHARED_BORROW);
+    require_true(!digests_equal(dev_shared, |de|::dde_finish(@enc2)));
+
+    // 3. Record shape: Packed vs Authored with Fragmented bitfield storage.
+    let u32_desc: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_FIXED,
+        sign: |arith|::SIGN_UNSIGNED,
+        bits: 32u16
+    };
+    let bs_bounded: |sid|::WireByteSeqCarrier = |sid|::WireByteSeqCarrier {
+        kind: |sid|::BS_CARRIER_BOUNDED_VIEW,
+        has_access: true,
+        access: |sid|::ACCESS_SHARED_BORROW,
+        capacity: 64u64
+    };
+    let ftype_int: |sid|::WireFieldType = |sid|::WireFieldType {
+        kind: |sid|::FTYPE_BOUNDED_INTEGER,
+        scalar_tag: |idc|::WIRE_SCALAR_INTEGER,
+        scalar_int: u32_desc,
+        scalar_float_fmt: 0u8,
+        scalar_callable_contract: 0u64,
+        bound_min: |idc|::WireIntegerValue { is_unsigned: true, raw_bits: 0u64 },
+        bound_max: |idc|::WireIntegerValue { is_unsigned: true, raw_bits: 255u64 },
+        bs_carrier: bs_bounded,
+        predicate_bits: 0u8,
+        structural_or_erased_id: 0u64,
+        refinement_pred_start: 0u32,
+        refinement_pred_len: 0u32
+    };
+    let frags: [|sid|::WireBitFragment; 1] = [|sid|::WireBitFragment { container_byte_offset: 0u32, container_width_bits: 32u16, destination_lsb: 0u16, source_lsb: 4u16, width: 8u16 }];
+    let fields: [|sid|::WireStructuralField; 1] = [|sid|::WireStructuralField { id: 1u64, identity: 11u64, declaration_identity: 12u64, has_inline_carrier: false, inline_carrier: 0u64, relevance: |sid|::RELEVANCE_RELEVANT, field_type: ftype_int, storage: |sid|::WireAuthoredFieldStorage { kind: |sid|::FSTOR_FRAGMENTED, byte_offset: 0u32, element_stride: 0u32, stored_scalar_tag: |idc|::WIRE_SCALAR_INTEGER, stored_scalar_int: u32_desc, stored_scalar_float_fmt: 0u8, stored_scalar_callable: 0u64, fragments_start: 0u32, fragments_len: 1u32 } }];
+    let pred_bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    |de|::dde_init(@mutable enc1, @dom[..]);
+    require_true(|sid|::encode_record_shape(@mutable enc1, |sid|::SHAPE_RECORD_AUTHORED, 4u32, 4u16, 0u64, @fields[..], 0u64, 1u64, @pred_bytes[..], @frags[..]));
+    let d_rec_auth: [u8; 32] = |de|::dde_finish(@enc1);
+    |de|::dde_init(@mutable enc2, @dom[..]);
+    require_true(|sid|::encode_record_shape(@mutable enc2, |sid|::SHAPE_RECORD_PACKED, 4u32, 4u16, 0u64, @fields[..], 0u64, 1u64, @pred_bytes[..], @frags[..]));
+    require_true(!digests_equal(d_rec_auth, |de|::dde_finish(@enc2)));
+
+    // 4. StructuralSlotDecl & FixedArray shapes (including negative invalid kind checks).
+    let slot_constr: |sid|::WireStructuralSlotDecl = |sid|::WireStructuralSlotDecl {
+        id: 5u64,
+        kind: |sid|::SLOT_TRIVIAL_AFFINE_LOCAL_CONSTR,
+        arg0: 0u64,
+        arg1: 99u64,
+        arg2: 0u64,
+        ordinal_or_pos: 2u32,
+        construction_root_type: 50u64,
+        construction_index: 1u32
+    };
+    let bad_slot: |sid|::WireStructuralSlotDecl = |sid|::WireStructuralSlotDecl {
+        id: 5u64,
+        kind: 99u8,
+        arg0: 0u64,
+        arg1: 0u64,
+        arg2: 0u64,
+        ordinal_or_pos: 0u32,
+        construction_root_type: 0u64,
+        construction_index: 0u32
+    };
+    require_true(|sid|::encode_structural_slot_decl(@mutable enc1, slot_constr));
+    require_true(!|sid|::encode_structural_slot_decl(@mutable enc1, bad_slot));
+    require_true(|sid|::encode_fixed_array_shape(@mutable enc1, 7u64, |sid|::ARR_EXTENT_LITERAL, 16u64, 0u64));
+    require_true(|sid|::encode_fixed_array_shape(@mutable enc1, 7u64, |sid|::ARR_EXTENT_PARAMETER, 1u64, 2u64));
+    require_true(!|sid|::encode_fixed_array_shape(@mutable enc1, 7u64, 99u8, 0u64, 0u64));
+}
+
+public machine test_sum_layout_runtime_indices_and_access_bindings_codecs()
+    satisfies TargetVocabularyTests::run
+    crashes? Trap
+{
+    let dom: [u8; 4] = [76u8, 65u8, 89u8, 84u8];
+    mutable enc1: |de|::DomainDigestEncoder;
+    mutable enc2: |de|::DomainDigestEncoder;
+
+    // 1. ConventionalSumLayout: TaggedWithValues vs ZeroSentinel + fail-closed invalid discriminant.
+    let shape_u64: |idc|::WireValueShape = |idc|::WireValueShape {
+        class_tag: |idc|::CLASS_INTEGER,
+        class_arg0: 0u8,
+        class_arg1: 0u8,
+        byte_size: 8u32,
+        alignment: 8u16
+    };
+    let shape_tag: |idc|::WireValueShape = |idc|::WireValueShape {
+        class_tag: |idc|::CLASS_INTEGER,
+        class_arg0: 0u8,
+        class_arg1: 0u8,
+        byte_size: 1u32,
+        alignment: 1u16
+    };
+    let case_tags: [u64; 2] = [10u64, 20u64];
+    let common_fields: [|sid|::WireSumFieldOffset; 1] = [|sid|::WireSumFieldOffset { shape: shape_u64, byte_offset: 8u32 }];
+    let case_fields: [|sid|::WireSumFieldOffset; 2] = [
+        |sid|::WireSumFieldOffset { shape: shape_u64, byte_offset: 16u32 },
+        |sid|::WireSumFieldOffset { shape: shape_tag, byte_offset: 16u32 }
+    ];
+    let cases: [|sid|::WireSumCaseSlice; 2] = [
+        |sid|::WireSumCaseSlice { fields_start: 0u32, fields_len: 1u32 },
+        |sid|::WireSumCaseSlice { fields_start: 1u32, fields_len: 1u32 }
+    ];
+    let layout_tv: |sid|::WireSumLayout = |sid|::WireSumLayout {
+        shape: shape_u64,
+        discriminant: |sid|::SUM_DISC_TAGGED_WITH_VALUES,
+        case_tags_start: 0u32,
+        case_tags_len: 2u32,
+        tag_byte_offset: 0u32,
+        tag_shape: shape_tag,
+        common_fields_start: 0u32,
+        common_fields_len: 1u32,
+        payload_byte_offset: 16u32,
+        cases_start: 0u32,
+        cases_len: 2u32
+    };
+    let layout_zs: |sid|::WireSumLayout = |sid|::WireSumLayout {
+        shape: shape_u64,
+        discriminant: |sid|::SUM_DISC_ZERO_SENTINEL,
+        case_tags_start: 0u32,
+        case_tags_len: 0u32,
+        tag_byte_offset: 0u32,
+        tag_shape: shape_tag,
+        common_fields_start: 0u32,
+        common_fields_len: 1u32,
+        payload_byte_offset: 16u32,
+        cases_start: 0u32,
+        cases_len: 2u32
+    };
+    |de|::dde_init(@mutable enc1, @dom[..]);
+    require_true(|sid|::encode_conventional_sum_layout(@mutable enc1, layout_tv, @case_tags[..], @common_fields[..], @cases[..], @case_fields[..]));
+    let dl1: [u8; 32] = |de|::dde_finish(@enc1);
+    |de|::dde_init(@mutable enc2, @dom[..]);
+    require_true(|sid|::encode_conventional_sum_layout(@mutable enc2, layout_zs, @case_tags[..], @common_fields[..], @cases[..], @case_fields[..]));
+    require_true(!digests_equal(dl1, |de|::dde_finish(@enc2)));
+
+    let bad_layout: |sid|::WireSumLayout = |sid|::WireSumLayout {
+        shape: shape_u64,
+        discriminant: 9u8,
+        case_tags_start: 0u32,
+        case_tags_len: 0u32,
+        tag_byte_offset: 0u32,
+        tag_shape: shape_tag,
+        common_fields_start: 0u32,
+        common_fields_len: 0u32,
+        payload_byte_offset: 0u32,
+        cases_start: 0u32,
+        cases_len: 0u32
+    };
+    require_true(!|sid|::encode_conventional_sum_layout(@mutable enc2, bad_layout, @case_tags[..], @common_fields[..], @cases[..], @case_fields[..]));
+
+    // 2. Runtime indices + ownership/cleanup/effect/algebra + access call bindings.
+    let u64_desc: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_FIXED,
+        sign: |arith|::SIGN_UNSIGNED,
+        bits: 64u16
+    };
+    let fact: [u8; 32] = sample_digest(0x44u8);
+    let rt_indices: [|sid|::WireRuntimeIndexOperand; 1] = [|sid|::WireRuntimeIndexOperand { value_id: 7u64, scalar_tag: |idc|::WIRE_SCALAR_INTEGER, scalar_int: u64_desc, scalar_float_fmt: 0u8, scalar_callable_contract: 0u64, stride: 8u32, has_extent: true, extent: 128u64, obligation_id: 3u64, accepted_fact: fact }];
+    let access_in: |sid|::WireAccessViewInput = |sid|::WireAccessViewInput {
+        machine_id: 1u64,
+        position: 0u32,
+        runtime_position: 0u32,
+        carrier_identity: 2u64,
+        source_machine_identity: 3u64,
+        source_state_identity: 4u64,
+        source_parameter_identity: 5u64,
+        access: |sid|::ACCESS_MUTABLE_BORROW,
+        binding_is_const: false,
+        binding_is_mutable: true,
+        view_identity: 6u64,
+        policy_identity: 7u64,
+        policy_plan_machine_identity: 8u64,
+        schema_identity: 9u64,
+        report_fingerprint: 10u64,
+        slot_commitment: fact
+    };
+    let bindings_cap: [|sid|::WireAccessCallBinding; 1] = [|sid|::WireAccessCallBinding { input: access_in, argument_index: 0u32, assoc_kind: |sid|::ACCESS_ASSOC_CAPTURED, captured_schema: 100u64, captured_carrier: 200u64, caller_formal: access_in }];
+    let bindings_frm: [|sid|::WireAccessCallBinding; 1] = [|sid|::WireAccessCallBinding { input: access_in, argument_index: 0u32, assoc_kind: |sid|::ACCESS_ASSOC_CALLER_FORMAL, captured_schema: 100u64, captured_carrier: 200u64, caller_formal: access_in }];
+    let claims: [u64; 2] = [11u64, 22u64];
+    let alg_param: [u8; 3] = [114u8, 110u8, 103u8];
+    let ests: [|sid|::WireResultEstablishment; 1] = [|sid|::WireResultEstablishment { domain_id: 9u64, route: 2u32 }];
+    let empty_steps: [u8; 0] = [];
+    |de|::dde_init(@mutable enc1, @dom[..]);
+    require_true(|sid|::encode_runtime_indices(@mutable enc1, @rt_indices[..]));
+    |sid|::encode_access_call_bindings(@mutable enc1, @bindings_cap[..]);
+    |sid|::encode_effect(@mutable enc1, |sid|::WireEffectLink { input_version: 1u64, output_version: 2u64 });
+    require_true(|sid|::encode_content_algebra(@mutable enc1, |sid|::ALGEBRA_INTERVAL_SET, @alg_param[..]));
+    |sid|::encode_result_establishments(@mutable enc1, @ests[..]);
+    require_true(|sid|::encode_cleanup_action_simple(@mutable enc1, |sid|::CLEANUP_RETIRE_HOME, 5u64, 0u64, @empty_steps[..]));
+    require_true(|sid|::encode_ownership_ids_event(@mutable enc1, |sid|::OWN_CLAIM_TRANSFER, @claims[..]));
+    let dm1: [u8; 32] = |de|::dde_finish(@enc1);
+
+    // CallerFormal vs Captured differs.
+    |de|::dde_init(@mutable enc2, @dom[..]);
+    require_true(|sid|::encode_runtime_indices(@mutable enc2, @rt_indices[..]));
+    |sid|::encode_access_call_bindings(@mutable enc2, @bindings_frm[..]);
+    |sid|::encode_effect(@mutable enc2, |sid|::WireEffectLink { input_version: 1u64, output_version: 2u64 });
+    require_true(|sid|::encode_content_algebra(@mutable enc2, |sid|::ALGEBRA_INTERVAL_SET, @alg_param[..]));
+    |sid|::encode_result_establishments(@mutable enc2, @ests[..]);
+    require_true(|sid|::encode_cleanup_action_simple(@mutable enc2, |sid|::CLEANUP_RETIRE_HOME, 5u64, 0u64, @empty_steps[..]));
+    require_true(|sid|::encode_ownership_ids_event(@mutable enc2, |sid|::OWN_CLAIM_TRANSFER, @claims[..]));
+    require_true(!digests_equal(dm1, |de|::dde_finish(@enc2)));
+
+    // Fail-closed invalid tags.
+    require_true(!|sid|::encode_content_algebra(@mutable enc2, 99u8, @alg_param[..]));
+    require_true(!|sid|::encode_cleanup_action_simple(@mutable enc2, 99u8, 5u64, 0u64, @empty_steps[..]));
+    require_true(!|sid|::encode_ownership_ids_event(@mutable enc2, |sid|::OWN_CLEANUP, @claims[..]));
 }
