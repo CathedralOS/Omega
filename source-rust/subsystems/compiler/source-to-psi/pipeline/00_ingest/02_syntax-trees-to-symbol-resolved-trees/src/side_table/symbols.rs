@@ -121,10 +121,28 @@ const fn mix_u64(mut value: u64) -> u64 {
 
 #[inline]
 fn hash_name_bytes(bytes: &[u8]) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for &byte in bytes {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let mut hash = (bytes.len() as u64).wrapping_mul(K);
+    let mut rest = bytes;
+    while rest.len() >= 8 {
+        let word = u64::from_ne_bytes([
+            rest[0], rest[1], rest[2], rest[3], rest[4], rest[5], rest[6], rest[7],
+        ]);
+        hash = (hash.rotate_left(5) ^ word).wrapping_mul(K);
+        rest = &rest[8..];
+    }
+    if rest.len() >= 4 {
+        let word = u32::from_ne_bytes([rest[0], rest[1], rest[2], rest[3]]) as u64;
+        hash = (hash.rotate_left(5) ^ word).wrapping_mul(K);
+        rest = &rest[4..];
+    }
+    if rest.len() >= 2 {
+        let word = u16::from_ne_bytes([rest[0], rest[1]]) as u64;
+        hash = (hash.rotate_left(5) ^ word).wrapping_mul(K);
+        rest = &rest[2..];
+    }
+    if let Some(&tail) = rest.first() {
+        hash = (hash.rotate_left(5) ^ u64::from(tail)).wrapping_mul(K);
     }
     mix_u64(hash)
 }
@@ -154,7 +172,6 @@ struct NameBucket {
 pub(crate) struct NamePool {
     bytes: Vec<u8>,
     spans: Vec<(u32, u32)>,
-    hashes: Vec<u64>,
     /// Open-addressed hash table storing `(hash_low, 1-based entry_id)` (`0` = empty slot).
     buckets: Vec<NameBucket>,
 }
@@ -169,7 +186,6 @@ impl NamePool {
         Self {
             bytes: Vec::with_capacity(entries.saturating_mul(10)),
             spans: Vec::with_capacity(entries),
-            hashes: Vec::with_capacity(entries),
             buckets: vec![NameBucket::default(); bucket_capacity],
         }
     }
@@ -178,15 +194,15 @@ impl NamePool {
         let capacity = new_capacity.next_power_of_two().max(64);
         let mask = capacity - 1;
         let mut buckets = vec![NameBucket::default(); capacity];
-        for (slot_index, &hash) in self.hashes.iter().enumerate() {
-            let mut bucket = (hash as usize) & mask;
+        for &entry in &self.buckets {
+            if entry.entry_id == 0 {
+                continue;
+            }
+            let mut bucket = (entry.hash_low as usize) & mask;
             while buckets[bucket].entry_id != 0 {
                 bucket = (bucket + 1) & mask;
             }
-            buckets[bucket] = NameBucket {
-                hash_low: hash as u32,
-                entry_id: (slot_index as u32) + 1,
-            };
+            buckets[bucket] = entry;
         }
         self.buckets = buckets;
     }
@@ -202,10 +218,9 @@ impl NamePool {
             return None;
         }
         let needle = text.as_bytes();
-        let hash = hash_name_bytes(needle);
-        let hash_low = hash as u32;
+        let hash_low = hash_name_bytes(needle) as u32;
         let mask = self.buckets.len() - 1;
-        let mut bucket = (hash as usize) & mask;
+        let mut bucket = (hash_low as usize) & mask;
         loop {
             let entry = self.buckets[bucket];
             if entry.entry_id == 0 {
@@ -213,14 +228,12 @@ impl NamePool {
             }
             if entry.hash_low == hash_low {
                 let slot = (entry.entry_id - 1) as usize;
-                if self.hashes[slot] == hash {
-                    let (start, length) = self.spans[slot];
-                    if length as usize == needle.len() {
-                        let start_index = start as usize;
-                        let end_index = start_index + length as usize;
-                        if &self.bytes[start_index..end_index] == needle {
-                            return Some(entry.entry_id);
-                        }
+                let (start, length) = self.spans[slot];
+                if length as usize == needle.len() {
+                    let start_index = start as usize;
+                    let end_index = start_index + length as usize;
+                    if &self.bytes[start_index..end_index] == needle {
+                        return Some(entry.entry_id);
                     }
                 }
             }
@@ -230,14 +243,13 @@ impl NamePool {
 
     pub(crate) fn intern(&mut self, text: &str) -> u32 {
         let needle = text.as_bytes();
-        let hash = hash_name_bytes(needle);
-        let hash_low = hash as u32;
+        let hash_low = hash_name_bytes(needle) as u32;
         if self.buckets.is_empty() || (self.spans.len() + 1) * 10 >= self.buckets.len() * 7 {
             let next_capacity = self.buckets.len().saturating_mul(2).max(64);
             self.grow_buckets(next_capacity);
         }
         let mask = self.buckets.len() - 1;
-        let mut bucket = (hash as usize) & mask;
+        let mut bucket = (hash_low as usize) & mask;
         loop {
             let entry = self.buckets[bucket];
             if entry.entry_id == 0 {
@@ -246,7 +258,6 @@ impl NamePool {
                 let length = u32::try_from(needle.len()).expect("identifier length exceeds u32");
                 self.bytes.extend_from_slice(needle);
                 self.spans.push((start, length));
-                self.hashes.push(hash);
                 let new_id =
                     u32::try_from(self.spans.len()).expect("name pool entry count exceeds u32");
                 self.buckets[bucket] = NameBucket {
@@ -257,14 +268,12 @@ impl NamePool {
             }
             if entry.hash_low == hash_low {
                 let slot = (entry.entry_id - 1) as usize;
-                if self.hashes[slot] == hash {
-                    let (start, length) = self.spans[slot];
-                    if length as usize == needle.len() {
-                        let start_index = start as usize;
-                        let end_index = start_index + length as usize;
-                        if &self.bytes[start_index..end_index] == needle {
-                            return entry.entry_id;
-                        }
+                let (start, length) = self.spans[slot];
+                if length as usize == needle.len() {
+                    let start_index = start as usize;
+                    let end_index = start_index + length as usize;
+                    if &self.bytes[start_index..end_index] == needle {
+                        return entry.entry_id;
                     }
                 }
             }
@@ -296,32 +305,30 @@ struct ParentNameBucket {
     parent_raw: u32,
     /// 1-based interned name ID.
     name_id: u32,
-    /// 1-based slot of the oldest symbol for `(parent, name_id)` (`0` = empty bucket).
-    first: u32,
-    /// 1-based slot of the newest symbol for `(parent, name_id)`.
+    /// 1-based slot of the newest symbol for `(parent, name_id)` (`0` = empty bucket).
     last: u32,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-struct ParentNameLinks {
-    /// 1-based slot of the next newer symbol with the same `(parent, name_id)` (`0` = end).
-    next: u32,
-    /// 1-based slot of the previous older symbol with the same `(parent, name_id)` (`0` = start).
-    prev: u32,
-}
+const DENSE_SOURCE_MODULE_LIMIT: usize = 4096;
 
 /// Flat dense resolver state paired with a target [`ResolvedSideTable`].
 pub(crate) struct SideTableSymbolIndex {
     pub(crate) names: NamePool,
+    empty_name_id: u32,
+    self_name_id: u32,
+    nat_name_id: u32,
     pub(crate) records: Vec<SymbolRecord>,
-    /// Open-addressed index keyed by `(parent, name_id)` pointing to the head/tail of
-    /// that key's doubly-linked chain in `parent_name_links`.
+    /// Open-addressed index keyed by `(parent, name_id)` storing inline keys and the
+    /// 1-based slot of the newest symbol for that key (`0` = empty bucket).
     parent_name_buckets: Vec<ParentNameBucket>,
     parent_name_key_count: usize,
-    parent_name_links: Vec<ParentNameLinks>,
+    /// 1-based slot of the previous older symbol with the same `(parent, name_id)` (`0` = oldest).
+    parent_name_prev: Vec<u32>,
     /// Sorted `(overload_group, member_symbol)` pairs for O(log M + group_size) arity selection.
     overload_group_members: Vec<(SymbolId, SymbolId)>,
-    /// Sorted by `SourceId.0` for O(log F) lookup of each file's module scope.
+    /// Direct O(1) lookup for dense `SourceId`s (`< DENSE_SOURCE_MODULE_LIMIT`); `0` = absent.
+    source_modules_dense: Vec<u32>,
+    /// Sorted by `SourceId.0` for O(log F) lookup of sparse `SourceId`s.
     source_modules: Vec<(SourceId, SymbolId)>,
     /// Sorted list of toolchain `SourceId`s (for compiler-supplied core namespaces).
     toolchain_sources: Vec<SourceId>,
@@ -415,13 +422,21 @@ impl SideTableSymbolIndex {
             .div_ceil(7)
             .next_power_of_two()
             .max(128);
+        let mut names = NamePool::with_capacity(estimated_names);
+        let empty_name_id = names.intern("");
+        let self_name_id = names.intern("self");
+        let nat_name_id = names.intern("Nat");
         let mut index = Self {
-            names: NamePool::with_capacity(estimated_names),
+            names,
+            empty_name_id,
+            self_name_id,
+            nat_name_id,
             records: Vec::with_capacity(estimated_symbols),
             parent_name_buckets: vec![ParentNameBucket::default(); bucket_capacity],
             parent_name_key_count: 0,
-            parent_name_links: Vec::with_capacity(estimated_symbols),
+            parent_name_prev: Vec::with_capacity(estimated_symbols),
             overload_group_members: Vec::new(),
+            source_modules_dense: Vec::new(),
             source_modules: Vec::new(),
             toolchain_sources: Vec::new(),
             build_prelude_module: None,
@@ -432,11 +447,10 @@ impl SideTableSymbolIndex {
             build_reflection_modules: Vec::new(),
             cpu_feature_modules: Vec::new(),
         };
-        let root_name = index.names.intern("");
         let root = index.insert_symbol(
             SideTableSymbolKind::Root,
             None,
-            root_name,
+            empty_name_id,
             SourceId(0),
             true,
             None,
@@ -514,50 +528,60 @@ impl SideTableSymbolIndex {
         index
     }
 
+    #[inline]
+    pub(crate) fn self_name_id(&self) -> u32 {
+        self.self_name_id
+    }
+
+    #[inline]
+    pub(crate) fn has_children(&self, symbol: SymbolId) -> bool {
+        self.records
+            .get(symbol.zero_based_index())
+            .is_some_and(|record| record.child_name_bloom != 0)
+    }
+
     fn grow_parent_name_buckets(&mut self, new_capacity: usize) {
         let capacity = new_capacity.next_power_of_two().max(128);
         let mask = capacity - 1;
         let mut buckets = vec![ParentNameBucket::default(); capacity];
-        for entry in &self.parent_name_buckets {
-            if entry.first == 0 {
+        for &entry in &self.parent_name_buckets {
+            if entry.last == 0 {
                 continue;
             }
             let Some(parent) = SymbolId::new(entry.parent_raw) else {
                 continue;
             };
             let mut bucket = (hash_parent_name(parent, entry.name_id) as usize) & mask;
-            while buckets[bucket].first != 0 {
+            while buckets[bucket].last != 0 {
                 bucket = (bucket + 1) & mask;
             }
-            buckets[bucket] = *entry;
+            buckets[bucket] = entry;
         }
         self.parent_name_buckets = buckets;
     }
 
     #[inline]
-    fn lookup_parent_name_bucket(
-        &self,
-        parent: SymbolId,
-        name_id: u32,
-    ) -> Option<ParentNameBucket> {
+    fn lookup_parent_name_last(&self, parent: SymbolId, name_id: u32) -> u32 {
         if name_id == 0 || self.parent_name_buckets.is_empty() {
-            return None;
+            return 0;
         }
-        let parent_record = self.records.get(parent.zero_based_index())?;
+        let Some(parent_record) = self.records.get(parent.zero_based_index()) else {
+            return 0;
+        };
         let bloom_mask = name_bloom_mask(name_id);
         if (parent_record.child_name_bloom & bloom_mask) != bloom_mask {
-            return None;
+            return 0;
         }
         let parent_raw = parent.raw();
         let mask = self.parent_name_buckets.len() - 1;
         let mut bucket = (hash_parent_name(parent, name_id) as usize) & mask;
         loop {
             let entry = self.parent_name_buckets[bucket];
-            if entry.first == 0 {
-                return None;
+            if entry.last == 0 {
+                return 0;
             }
             if entry.parent_raw == parent_raw && entry.name_id == name_id {
-                return Some(entry);
+                return entry.last;
             }
             bucket = (bucket + 1) & mask;
         }
@@ -587,7 +611,7 @@ impl SideTableSymbolIndex {
             item_handle,
             child_name_bloom: 0,
         });
-        self.parent_name_links.push(ParentNameLinks::default());
+        self.parent_name_prev.push(0);
         if let Some(parent_id) = parent
             && name_id != 0
         {
@@ -600,28 +624,25 @@ impl SideTableSymbolIndex {
                 let next_capacity = self.parent_name_buckets.len().saturating_mul(2).max(128);
                 self.grow_parent_name_buckets(next_capacity);
             }
+            let parent_raw = parent_id.raw();
             let one_based =
                 u32::try_from(slot_index + 1).expect("side-table symbol count exceeds u32");
-            let parent_raw = parent_id.raw();
             let mask = self.parent_name_buckets.len() - 1;
             let mut bucket = (hash_parent_name(parent_id, name_id) as usize) & mask;
             loop {
-                let entry = self.parent_name_buckets[bucket];
-                if entry.first == 0 {
-                    self.parent_name_buckets[bucket] = ParentNameBucket {
+                let entry = &mut self.parent_name_buckets[bucket];
+                if entry.last == 0 {
+                    *entry = ParentNameBucket {
                         parent_raw,
                         name_id,
-                        first: one_based,
                         last: one_based,
                     };
                     self.parent_name_key_count += 1;
                     break;
                 }
                 if entry.parent_raw == parent_raw && entry.name_id == name_id {
-                    let old_last = entry.last;
-                    self.parent_name_links[(old_last - 1) as usize].next = one_based;
-                    self.parent_name_links[slot_index].prev = old_last;
-                    self.parent_name_buckets[bucket].last = one_based;
+                    self.parent_name_prev[slot_index] = entry.last;
+                    entry.last = one_based;
                     break;
                 }
                 bucket = (bucket + 1) & mask;
@@ -728,30 +749,51 @@ impl SideTableSymbolIndex {
         name_id: u32,
         namespace_mask: u32,
     ) -> Option<SymbolId> {
-        let mut cursor = self.lookup_parent_name_bucket(parent, name_id)?.first;
+        let mut cursor = self.lookup_parent_name_last(parent, name_id);
+        let mut found = None;
         while cursor != 0 {
             let slot = (cursor - 1) as usize;
             let record = &self.records[slot];
             if record.is_public && record.kind.in_namespace(namespace_mask) {
-                return Some(SymbolId::from_zero_based(slot));
+                found = Some(SymbolId::from_zero_based(slot));
             }
-            cursor = self.parent_name_links[slot].next;
+            cursor = self.parent_name_prev[slot];
         }
-        None
+        found
     }
 
     pub(crate) fn ensure_source_module(&mut self, source_id: SourceId) -> SymbolId {
+        let dense_slot = source_id.0;
+        if dense_slot < DENSE_SOURCE_MODULE_LIMIT {
+            if let Some(&raw) = self.source_modules_dense.get(dense_slot)
+                && let Some(existing) = SymbolId::new(raw)
+            {
+                return existing;
+            }
+            let module_symbol = self.insert_symbol(
+                SideTableSymbolKind::Module,
+                Some(SymbolId::ROOT),
+                self.empty_name_id,
+                source_id,
+                true,
+                None,
+            );
+            if dense_slot >= self.source_modules_dense.len() {
+                self.source_modules_dense.resize(dense_slot + 1, 0);
+            }
+            self.source_modules_dense[dense_slot] = module_symbol.raw();
+            return module_symbol;
+        }
         match self
             .source_modules
             .binary_search_by_key(&source_id.0, |(existing, _)| existing.0)
         {
             Ok(position) => self.source_modules[position].1,
             Err(position) => {
-                let module_name = self.names.intern("");
                 let module_symbol = self.insert_symbol(
                     SideTableSymbolKind::Module,
                     Some(SymbolId::ROOT),
-                    module_name,
+                    self.empty_name_id,
                     source_id,
                     true,
                     None,
@@ -769,16 +811,17 @@ impl SideTableSymbolIndex {
         name_id: u32,
         namespace_mask: u32,
     ) -> Option<SymbolId> {
-        let mut cursor = self.lookup_parent_name_bucket(parent, name_id)?.first;
+        let mut cursor = self.lookup_parent_name_last(parent, name_id);
+        let mut found = None;
         while cursor != 0 {
             let slot = (cursor - 1) as usize;
             let record = &self.records[slot];
             if record.kind.in_namespace(namespace_mask) {
-                return Some(SymbolId::from_zero_based(slot));
+                found = Some(SymbolId::from_zero_based(slot));
             }
-            cursor = self.parent_name_links[slot].next;
+            cursor = self.parent_name_prev[slot];
         }
-        None
+        found
     }
 
     /// Carrier-qualified domains may share a leaf in one file. Namespace lookup
@@ -790,13 +833,13 @@ impl SideTableSymbolIndex {
         if domain.kind != SideTableSymbolKind::Domain || domain.item_handle.is_none() {
             return false;
         }
-        let Some(bucket) = domain
-            .parent
-            .and_then(|parent| self.lookup_parent_name_bucket(parent, domain.name_id))
-        else {
+        let Some(parent) = domain.parent else {
             return false;
         };
-        let mut cursor = bucket.first;
+        let mut cursor = self.lookup_parent_name_last(parent, domain.name_id);
+        if cursor == 0 {
+            return false;
+        }
         while cursor != 0 {
             let slot = (cursor - 1) as usize;
             if slot != symbol.zero_based_index()
@@ -804,7 +847,7 @@ impl SideTableSymbolIndex {
             {
                 return false;
             }
-            cursor = self.parent_name_links[slot].next;
+            cursor = self.parent_name_prev[slot];
         }
         true
     }
@@ -815,15 +858,16 @@ impl SideTableSymbolIndex {
         name_id: u32,
         kind: SideTableSymbolKind,
     ) -> Option<SymbolId> {
-        let mut cursor = self.lookup_parent_name_bucket(parent, name_id)?.first;
+        let mut cursor = self.lookup_parent_name_last(parent, name_id);
+        let mut found = None;
         while cursor != 0 {
             let slot = (cursor - 1) as usize;
             if self.records[slot].kind == kind {
-                return Some(SymbolId::from_zero_based(slot));
+                found = Some(SymbolId::from_zero_based(slot));
             }
-            cursor = self.parent_name_links[slot].next;
+            cursor = self.parent_name_prev[slot];
         }
-        None
+        found
     }
 
     pub(crate) fn find_visible_runtime_binding(
@@ -841,15 +885,13 @@ impl SideTableSymbolIndex {
                 break;
             }
             depth += 1;
-            if let Some(bucket) = self.lookup_parent_name_bucket(scope_symbol, name_id) {
-                let mut cursor = bucket.last;
-                while cursor != 0 {
-                    let slot = (cursor - 1) as usize;
-                    if self.records[slot].kind.is_runtime_binding() {
-                        return Some(SymbolId::from_zero_based(slot));
-                    }
-                    cursor = self.parent_name_links[slot].prev;
+            let mut cursor = self.lookup_parent_name_last(scope_symbol, name_id);
+            while cursor != 0 {
+                let slot = (cursor - 1) as usize;
+                if self.records[slot].kind.is_runtime_binding() {
+                    return Some(SymbolId::from_zero_based(slot));
                 }
+                cursor = self.parent_name_prev[slot];
             }
             let Some(record) = self.record(scope_symbol) else {
                 break;
@@ -872,7 +914,7 @@ impl SideTableSymbolIndex {
         namespace_mask: u32,
         allow_runtime: bool,
     ) -> Option<SymbolId> {
-        let mut cursor = self.lookup_parent_name_bucket(parent, name_id)?.last;
+        let mut cursor = self.lookup_parent_name_last(parent, name_id);
         while cursor != 0 {
             let slot = (cursor - 1) as usize;
             let record = &self.records[slot];
@@ -881,7 +923,7 @@ impl SideTableSymbolIndex {
             {
                 return Some(SymbolId::from_zero_based(slot));
             }
-            cursor = self.parent_name_links[slot].prev;
+            cursor = self.parent_name_prev[slot];
         }
         None
     }
@@ -940,7 +982,7 @@ impl SideTableSymbolIndex {
                             }
                         }
                     }
-                    if name == "Nat"
+                    if name_id == self.nat_name_id
                         && let Some(nat_module) = self.core_nat_module
                         && nat_module != scope_symbol
                         && let Some(found) = self.find_public_direct_child_in_namespace(
@@ -1149,9 +1191,9 @@ impl SideTableSymbolIndex {
             let mut len = 0usize;
             let mut overflow: Option<Vec<&str>> = None;
             push_segment(&mut stack, &mut len, &mut overflow, alias);
-            for part in rest.split("::") {
+            for_each_double_colon_segment(rest, |part| {
                 push_segment(&mut stack, &mut len, &mut overflow, part);
-            }
+            });
             for &tail in &segments[1..] {
                 push_segment(&mut stack, &mut len, &mut overflow, tail);
             }
@@ -1455,18 +1497,64 @@ fn push_segment<'a>(
     }
 }
 
+#[inline]
+pub(crate) fn find_double_colon(bytes: &[u8]) -> Option<usize> {
+    if bytes.len() < 2 {
+        return None;
+    }
+    for (index, &byte) in bytes[..bytes.len() - 1].iter().enumerate() {
+        if byte == b':' && bytes[index + 1] == b':' {
+            return Some(index);
+        }
+    }
+    None
+}
+
+#[inline]
+pub(crate) fn contains_double_colon(text: &str) -> bool {
+    find_double_colon(text.as_bytes()).is_some()
+}
+
+#[inline]
+pub(crate) fn rsplit_double_colon_last(text: &str) -> &str {
+    let bytes = text.as_bytes();
+    if bytes.len() < 2 {
+        return text;
+    }
+    let mut index = bytes.len() - 2;
+    loop {
+        if bytes[index] == b':' && bytes[index + 1] == b':' {
+            return &text[index + 2..];
+        }
+        if index == 0 {
+            return text;
+        }
+        index -= 1;
+    }
+}
+
+#[inline]
+fn for_each_double_colon_segment<'a>(mut rest: &'a str, mut visit: impl FnMut(&'a str)) {
+    while let Some(pos) = find_double_colon(rest.as_bytes()) {
+        visit(&rest[..pos]);
+        rest = &rest[pos + 2..];
+    }
+    visit(rest);
+}
+
 /// Splits a `::`-delimited path on the stack (spilling to a `Vec` only beyond 8 segments).
 #[inline]
 pub(crate) fn with_str_path_segments<R>(text: &str, f: impl FnOnce(&[&str]) -> R) -> R {
-    if !text.contains("::") {
+    let Some(first_sep) = find_double_colon(text.as_bytes()) else {
         return f(&[text]);
-    }
+    };
     let mut stack = [""; 8];
     let mut len = 0usize;
     let mut overflow: Option<Vec<&str>> = None;
-    for part in text.split("::") {
+    push_segment(&mut stack, &mut len, &mut overflow, &text[..first_sep]);
+    for_each_double_colon_segment(&text[first_sep + 2..], |part| {
         push_segment(&mut stack, &mut len, &mut overflow, part);
-    }
+    });
     let segments = overflow.as_deref().unwrap_or(&stack[..len]);
     f(segments)
 }
@@ -1478,16 +1566,17 @@ pub(crate) fn with_prefix_and_str_path_segments<R>(
     text: &str,
     f: impl FnOnce(&[&str]) -> R,
 ) -> R {
-    if !text.contains("::") {
+    let Some(first_sep) = find_double_colon(text.as_bytes()) else {
         return f(&[prefix, text]);
-    }
+    };
     let mut stack = [""; 8];
     let mut len = 0usize;
     let mut overflow: Option<Vec<&str>> = None;
     push_segment(&mut stack, &mut len, &mut overflow, prefix);
-    for part in text.split("::") {
+    push_segment(&mut stack, &mut len, &mut overflow, &text[..first_sep]);
+    for_each_double_colon_segment(&text[first_sep + 2..], |part| {
         push_segment(&mut stack, &mut len, &mut overflow, part);
-    }
+    });
     let segments = overflow.as_deref().unwrap_or(&stack[..len]);
     f(segments)
 }
@@ -1501,17 +1590,23 @@ pub(crate) fn with_identifier_path_segments<R>(
 ) -> R {
     if idents.len() == 1 {
         let text = idents[0].as_str(syntax);
-        if !text.contains("::") {
+        if !contains_double_colon(text) {
             return f(&[text]);
+        }
+    } else if idents.len() == 2 {
+        let first = idents[0].as_str(syntax);
+        let second = idents[1].as_str(syntax);
+        if !contains_double_colon(first) && !contains_double_colon(second) {
+            return f(&[first, second]);
         }
     }
     let mut stack = [""; 8];
     let mut len = 0usize;
     let mut overflow: Option<Vec<&str>> = None;
     for ident in idents {
-        for part in ident.as_str(syntax).split("::") {
+        for_each_double_colon_segment(ident.as_str(syntax), |part| {
             push_segment(&mut stack, &mut len, &mut overflow, part);
-        }
+        });
     }
     let segments = overflow.as_deref().unwrap_or(&stack[..len]);
     f(segments)
@@ -1812,5 +1907,34 @@ mod tests {
                 ]
             );
         });
+
+        // Byte-level `::` helpers handle single colons, multi-segment paths, and trailing delimiters.
+        assert!(!contains_double_colon(""));
+        assert!(!contains_double_colon("a:b"));
+        assert!(contains_double_colon("a::b"));
+        assert_eq!(rsplit_double_colon_last("Plain"), "Plain");
+        assert_eq!(rsplit_double_colon_last("a:b"), "a:b");
+        assert_eq!(rsplit_double_colon_last("a::b::Leaf"), "Leaf");
+        assert_eq!(rsplit_double_colon_last("a::"), "");
+
+        // Dense and sparse source modules return stable SymbolIds.
+        let sparse_mod = index.ensure_source_module(SourceId(DENSE_SOURCE_MODULE_LIMIT + 7));
+        assert_eq!(
+            index.ensure_source_module(SourceId(DENSE_SOURCE_MODULE_LIMIT + 7)),
+            sparse_mod
+        );
+        assert_eq!(index.ensure_source_module(SourceId(2)), module);
+
+        // NamePool rehashes cleanly using bucket hash_low without a side hash table.
+        let mut small_pool = NamePool::with_capacity(4);
+        let ids: Vec<u32> = (0..120)
+            .map(|i| small_pool.intern(&format!("ident_{i:03}")))
+            .collect();
+        for (i, &id) in ids.iter().enumerate() {
+            let name = format!("ident_{i:03}");
+            assert_eq!(small_pool.lookup(&name), Some(id));
+            assert_eq!(small_pool.spelling(id), Some(name.as_str()));
+        }
+        assert_eq!(small_pool.lookup("ident_999"), None);
     }
 }

@@ -5,14 +5,14 @@
 use super::ResolveSink;
 use super::symbols::{
     NS_CONFORMANCE, NS_DOMAIN, NS_MATHEMATICAL, NS_MEASURE, NS_TYPE, NS_VALUE,
-    SideTableSymbolIndex, SideTableSymbolKind, with_str_path_segments,
+    SideTableSymbolIndex, SideTableSymbolKind, contains_double_colon, rsplit_double_colon_last,
+    with_str_path_segments,
 };
 use crate::source_inputs::SourceMap;
-use crate::source_symbols::{
-    SourceScopedTopLevelBinding, SymbolLookup, SymbolTableBuilder, is_builtin_type_spelling,
-};
+use crate::source_symbols::{SourceScopedTopLevelBinding, is_builtin_type_spelling};
 use language_core::bundled_files::BundledFile;
-use source_text::{SourceId, SourceSpan, Span};
+use source_text::SourceId;
+use std::borrow::Cow;
 use symbol_resolved_trees::side_table::{FileAliasEntry, ResolveRefusalKind, SymbolId};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::Identifier;
@@ -38,6 +38,16 @@ const BUILD_DESIGNATED_OPERATIONS: &[&str] = &[
     "require_wire_compatibility",
 ];
 
+#[inline]
+fn normalize_path_slashes(path: &std::path::Path) -> Cow<'_, str> {
+    let raw = path.to_string_lossy();
+    if !raw.as_bytes().contains(&b'\\') {
+        raw
+    } else {
+        Cow::Owned(raw.replace('\\', "/"))
+    }
+}
+
 pub(crate) fn index_file_aliases(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
@@ -46,16 +56,21 @@ pub(crate) fn index_file_aliases(
     top_level_bindings: &[SourceScopedTopLevelBinding],
 ) {
     // Ensure every source present in `SourceMap` or root items has a module scope.
-    let mut all_source_ids: Vec<SourceId> = Vec::new();
+    let mut all_source_ids: Vec<SourceId> =
+        Vec::with_capacity(sources.map_or(0, |map| map.len()) + 4);
     if let Some(source_map) = sources {
         for file in source_map.files() {
             all_source_ids.push(file.source_id);
         }
     }
     all_source_ids.push(ast.source_id);
+    let mut last_item_source: Option<SourceId> = None;
     for &item_handle in ast.root_item_handles() {
         let source_id = item_source_id(ast, ast.root_item(item_handle));
-        all_source_ids.push(source_id);
+        if last_item_source != Some(source_id) {
+            last_item_source = Some(source_id);
+            all_source_ids.push(source_id);
+        }
     }
     all_source_ids.sort_unstable_by_key(|source_id| source_id.0);
     all_source_ids.dedup();
@@ -63,12 +78,15 @@ pub(crate) fn index_file_aliases(
         symbols.ensure_source_module(*source_id);
     }
 
+    let mut prelude_namespace_sources: Vec<(String, SourceId)> = Vec::new();
+
     // Seed compiler-supplied proof-kernel declarations (`Level`, `Type`, `Strict`, `Squash`,
     // `Box`, `Identity`) into any toolchain `proof/foundation.omg` module scope, and mark
     // `<build-prelude>` + `DependencyScope::Build` sources + designated `Build::*` operations.
     if let Some(source_map) = sources {
         const PROOF_FOUNDATION_DECLARATIONS: &[&str] =
             &["Level", "Type", "Strict", "Squash", "Box", "Identity"];
+        let prelude_root = source_admission::source_identity::BUILD_PRELUDE_ROOT;
         for file in source_map.files() {
             if file.dependency_scope == source_provenance::DependencyScope::Build {
                 symbols.mark_build_scope_source(file.source_id);
@@ -78,74 +96,95 @@ pub(crate) fn index_file_aliases(
                 continue;
             }
             symbols.mark_toolchain_source(file.source_id);
-            if let Ok(relative) = file.path.strip_prefix(&file.package_root)
-                && let Some(hardware @ (BundledFile::CoreX86_64 | BundledFile::CoreAarch64)) =
-                    BundledFile::from_core_relative_path(relative)
-                && source_map.source_is_selected(file.source_id)
-                && crate::source_symbols::recognize_bundled_core_file(file) == Some(hardware)
+            let stripped_relative = file.path.strip_prefix(&file.package_root).ok();
+            if let Some(relative) = stripped_relative
+                && let Some(bundled) = BundledFile::from_core_relative_path(relative)
             {
-                let module = symbols.ensure_source_module(file.source_id);
-                symbols.cpu_feature_modules.push((module, hardware));
-            }
-            if file.dependency_scope == source_provenance::DependencyScope::Build
-                && source_map.source_is_selected(file.source_id)
-                && crate::source_symbols::recognize_bundled_core_file(file)
-                    == Some(language_core::bundled_files::BundledFile::CoreReflect)
-            {
-                let module = symbols.ensure_source_module(file.source_id);
-                symbols.build_reflection_modules.push(module);
-            }
-            if source_map.source_is_selected(file.source_id) {
-                use language_core::bundled_files::BundledFile;
-                match crate::source_symbols::recognize_bundled_core_file(file) {
-                    Some(BundledFile::CoreExternalBinding) => sink
-                        .side_table
-                        .external_binding_sources
-                        .push(file.source_id),
-                    Some(BundledFile::CoreProcessExit) => {
-                        sink.side_table.core_exit_sources.push(file.source_id)
+                match bundled {
+                    hardware @ (BundledFile::CoreX86_64 | BundledFile::CoreAarch64)
+                        if source_map.source_is_selected(file.source_id)
+                            && crate::source_symbols::recognize_bundled_core_file(file)
+                                == Some(hardware) =>
+                    {
+                        let module = symbols.ensure_source_module(file.source_id);
+                        symbols.cpu_feature_modules.push((module, hardware));
                     }
-                    Some(BundledFile::CoreProcessExitNative) => sink
-                        .side_table
-                        .core_exit_primitive_sources
-                        .push(file.source_id),
+                    BundledFile::CoreReflect
+                        if file.dependency_scope == source_provenance::DependencyScope::Build
+                            && source_map.source_is_selected(file.source_id)
+                            && crate::source_symbols::recognize_bundled_core_file(file)
+                                == Some(BundledFile::CoreReflect) =>
+                    {
+                        let module = symbols.ensure_source_module(file.source_id);
+                        symbols.build_reflection_modules.push(module);
+                    }
+                    BundledFile::CoreExternalBinding
+                        if source_map.source_is_selected(file.source_id)
+                            && crate::source_symbols::recognize_bundled_core_file(file)
+                                == Some(BundledFile::CoreExternalBinding) =>
+                    {
+                        sink.side_table
+                            .external_binding_sources
+                            .push(file.source_id);
+                    }
+                    BundledFile::CoreProcessExit
+                        if source_map.source_is_selected(file.source_id)
+                            && crate::source_symbols::recognize_bundled_core_file(file)
+                                == Some(BundledFile::CoreProcessExit) =>
+                    {
+                        sink.side_table.core_exit_sources.push(file.source_id);
+                    }
+                    BundledFile::CoreProcessExitNative
+                        if source_map.source_is_selected(file.source_id)
+                            && crate::source_symbols::recognize_bundled_core_file(file)
+                                == Some(BundledFile::CoreProcessExitNative) =>
+                    {
+                        sink.side_table
+                            .core_exit_primitive_sources
+                            .push(file.source_id);
+                    }
                     _ => {}
                 }
             }
-            let normalized_path = file.path.to_string_lossy().replace('\\', "/");
-            if normalized_path == source_admission::source_identity::BUILD_PRELUDE_ROOT {
+            let normalized_path = normalize_path_slashes(&file.path);
+            if normalized_path.as_ref() == prelude_root {
                 let prelude_scope = symbols.ensure_source_module(file.source_id);
                 symbols.set_build_prelude_module(prelude_scope);
                 sink.side_table.prelude_sources.push(file.source_id);
-            } else if normalized_path == "<build-prelude>/Build/mod.omg" {
-                let build_module_scope = symbols.ensure_source_module(file.source_id);
-                for &operation_name in BUILD_DESIGNATED_OPERATIONS {
-                    let name_id = symbols.names.intern(operation_name);
-                    if symbols
-                        .find_direct_child_by_name_and_kind(
-                            build_module_scope,
-                            name_id,
-                            SideTableSymbolKind::FixedCore,
-                        )
-                        .is_none()
-                    {
-                        symbols.insert_symbol(
-                            SideTableSymbolKind::FixedCore,
-                            Some(build_module_scope),
-                            name_id,
-                            file.source_id,
-                            true,
-                            None,
-                        );
+            } else if let Some(rest) = normalized_path
+                .as_ref()
+                .strip_prefix(prelude_root)
+                .and_then(|s| s.strip_prefix('/'))
+                && let Some(namespace) = rest.strip_suffix("/mod.omg")
+            {
+                prelude_namespace_sources.push((namespace.to_owned(), file.source_id));
+                if namespace == "Build" {
+                    let build_module_scope = symbols.ensure_source_module(file.source_id);
+                    for &operation_name in BUILD_DESIGNATED_OPERATIONS {
+                        let name_id = symbols.names.intern(operation_name);
+                        if symbols
+                            .find_direct_child_by_name_and_kind(
+                                build_module_scope,
+                                name_id,
+                                SideTableSymbolKind::FixedCore,
+                            )
+                            .is_none()
+                        {
+                            symbols.insert_symbol(
+                                SideTableSymbolKind::FixedCore,
+                                Some(build_module_scope),
+                                name_id,
+                                file.source_id,
+                                true,
+                                None,
+                            );
+                        }
                     }
                 }
             }
-            let relative = file
-                .path
-                .strip_prefix(&file.package_root)
-                .unwrap_or(file.path.as_path())
-                .to_string_lossy()
-                .replace('\\', "/");
+            let relative_path = stripped_relative.unwrap_or(file.path.as_path());
+            let relative = normalize_path_slashes(relative_path);
+            let relative = relative.as_ref();
             if relative == "math/nat.omg" || relative.ends_with("/math/nat.omg") {
                 let nat_scope = symbols.ensure_source_module(file.source_id);
                 symbols.set_core_nat_module(nat_scope);
@@ -218,6 +257,7 @@ pub(crate) fn index_file_aliases(
             sources,
             top_level_bindings,
             &all_source_ids,
+            &prelude_namespace_sources,
         )
     };
 
@@ -260,61 +300,91 @@ fn register_explicit_top_level_file_aliases(
     sources: Option<&SourceMap>,
     top_level_bindings: &[SourceScopedTopLevelBinding],
     all_source_ids: &[SourceId],
+    prelude_namespace_sources: &[(String, SourceId)],
 ) -> Vec<(SourceId, u32)> {
     let mut unresolved_bindings = Vec::new();
-    const PROBE_SYMBOL_NAME: &str = "__omega_side_table_alias_probe__";
-    let mut builder =
-        SymbolTableBuilder::with_sources_and_top_level_bindings(None, top_level_bindings.to_vec());
-    let root = builder.insert_root(
-        symbols::SymbolKind::Root,
-        symbols::SymbolNameRef::Static(""),
-    );
-    let probe_children: Vec<(symbols::SymbolKind, symbols::SymbolNameRef<'static>)> =
-        all_source_ids
-            .iter()
-            .map(|&source_id| {
-                (
-                    symbols::SymbolKind::Data,
-                    symbols::SymbolNameRef::OwnedSource {
-                        value: PROBE_SYMBOL_NAME,
-                        source_span: SourceSpan::new(source_id, Span::new(0, 1)),
-                    },
-                )
+    let mut file_aliases: Vec<(SourceId, u32, SourceId)> = Vec::new();
+    let mut product_aliases: Vec<(SourceId, u32, SourceId)> = Vec::new();
+    let mut prelude_bindings: Vec<(SourceId, &str, SourceId)> = Vec::new();
+
+    for binding in top_level_bindings {
+        let importer_source = binding.reference_source();
+        if let Some((alias, target_source)) = binding.file_import_alias() {
+            let alias_name = symbols.names.intern(alias);
+            file_aliases.push((importer_source, alias_name, target_source));
+        } else if let Some((alias, target_source)) = binding.product_file_import_alias() {
+            let alias_name = symbols.names.intern(alias);
+            product_aliases.push((importer_source, alias_name, target_source));
+        } else if let Some((namespace, target_source)) = binding.prelude_module_alias() {
+            prelude_bindings.push((importer_source, namespace, target_source));
+        }
+    }
+
+    // 1. Ordinary file aliases: unique per `(importer_source, alias_name)` targeting an admitted source.
+    if file_aliases.len() > 1 {
+        file_aliases.sort_unstable_by_key(|&(importer, alias_name, _)| (importer.0, alias_name));
+    }
+    let mut index = 0;
+    while index < file_aliases.len() {
+        let (importer_source, alias_name, target_source) = file_aliases[index];
+        let mut end = index + 1;
+        while end < file_aliases.len()
+            && file_aliases[end].0 == importer_source
+            && file_aliases[end].1 == alias_name
+        {
+            end += 1;
+        }
+        let unique = end == index + 1;
+        let known_target = all_source_ids
+            .binary_search_by_key(&target_source.0, |existing| existing.0)
+            .is_ok();
+        if unique
+            && known_target
+            && sources.is_none_or(|files| {
+                files.source_is_selected(importer_source) && files.source_is_selected(target_source)
             })
-            .collect();
-    let probe_span = builder.insert_children(root, probe_children);
-    let probe_handles: Vec<(symbols::SymbolHandle, SourceId)> =
-        SymbolTableBuilder::child_handles(probe_span)
-            .zip(all_source_ids.iter().copied())
-            .collect();
-    let probe_table = builder.finish();
+        {
+            let target_scope = symbols.ensure_source_module(target_source);
+            let same_instance = sources.is_some_and(|source_map| {
+                sources_share_instance(source_map, importer_source, target_source)
+            });
+            sink.side_table.record_file_alias(FileAliasEntry {
+                importer_source,
+                alias_name,
+                target_scope,
+                same_instance,
+            });
+        } else {
+            unresolved_bindings.push((importer_source, alias_name));
+        }
+        index = end;
+    }
 
-    let mut importer_sources: Vec<SourceId> = top_level_bindings
-        .iter()
-        .map(SourceScopedTopLevelBinding::reference_source)
-        .collect();
-    importer_sources.sort_unstable_by_key(|source_id| source_id.0);
-    importer_sources.dedup();
-
-    for importer_source in importer_sources {
-        let aliases: Vec<String> = probe_table
-            .source_file_aliases(importer_source)
-            .map(ToOwned::to_owned)
-            .collect();
-        let reference_span = SourceSpan::new(importer_source, Span::new(0, 1));
-        for alias in aliases {
-            let query = format!("|{alias}|::{PROBE_SYMBOL_NAME}");
-            let lookup = probe_table.lookup_top_level_by_name_and_kinds_from_source_matching(
-                &query,
-                &[symbols::SymbolKind::Data],
-                reference_span,
-                |_| true,
-            );
-            let alias_name = symbols.names.intern(&alias);
-            if let SymbolLookup::Unique(found_handle) = lookup
-                && let Some(&(_, target_source)) = probe_handles
-                    .iter()
-                    .find(|&&(handle, _)| handle == found_handle)
+    // 2. Designated product-file aliases (`use main.omg as app;` in Build files)
+    // when no ordinary Build-scope file alias already owns the name.
+    if product_aliases.len() > 1 {
+        product_aliases.sort_unstable_by_key(|&(importer, alias_name, _)| (importer.0, alias_name));
+    }
+    let mut index = 0;
+    while index < product_aliases.len() {
+        let (importer_source, alias_name, target_source) = product_aliases[index];
+        let mut end = index + 1;
+        let mut duplicate = false;
+        while end < product_aliases.len()
+            && product_aliases[end].0 == importer_source
+            && product_aliases[end].1 == alias_name
+        {
+            if product_aliases[end].2 != target_source {
+                duplicate = true;
+            }
+            end += 1;
+        }
+        if sink
+            .side_table
+            .file_alias(importer_source, alias_name)
+            .is_none()
+        {
+            if !duplicate
                 && sources.is_none_or(|files| {
                     files.source_is_selected(importer_source)
                         && files.source_is_selected(target_source)
@@ -330,136 +400,73 @@ fn register_explicit_top_level_file_aliases(
                     target_scope,
                     same_instance,
                 });
-            } else {
-                unresolved_bindings.push((importer_source, alias_name));
-            }
-        }
-
-        // Recover designated product-file aliases (`use main.omg as app;` in Build files)
-        // when no ordinary Build-scope file alias already owns the name.
-        let product_aliases: Vec<(String, SourceId)> = probe_table
-            .product_file_aliases(importer_source)
-            .map(|(alias, target)| (alias.to_owned(), target))
-            .collect();
-        for (index, (alias, target_source)) in product_aliases.iter().enumerate() {
-            let alias_name = symbols.names.intern(alias);
-            if sink
-                .side_table
-                .file_alias(importer_source, alias_name)
-                .is_some()
-            {
-                continue;
-            }
-            let duplicate = product_aliases.iter().enumerate().any(
-                |(other_index, (other_alias, other_target))| {
-                    other_index != index && other_alias == alias && other_target != target_source
-                },
-            );
-            if !duplicate
-                && sources.is_none_or(|files| {
-                    files.source_is_selected(importer_source)
-                        && files.source_is_selected(*target_source)
-                })
-            {
-                let target_scope = symbols.ensure_source_module(*target_source);
-                let same_instance = sources.is_some_and(|source_map| {
-                    sources_share_instance(source_map, importer_source, *target_source)
-                });
-                sink.side_table.record_file_alias(FileAliasEntry {
-                    importer_source,
-                    alias_name,
-                    target_scope,
-                    same_instance,
-                });
             } else if duplicate {
                 unresolved_bindings.push((importer_source, alias_name));
             }
         }
+        index = end;
+    }
 
-        // Recover `<build-prelude>` namespace module bindings (`Build`, `TestGroup`,
-        // `Optimizations`, `BuildLog`, `BuildDeclarations`, `RequiredOutput`, etc.).
-        let prelude_namespaces: Vec<String> = probe_table
-            .prelude_module_paths(importer_source)
-            .map(ToOwned::to_owned)
-            .collect();
-        if !prelude_namespaces.is_empty() {
-            for namespace in prelude_namespaces {
-                let expected_path = format!(
-                    "{}/{namespace}/mod.omg",
-                    source_admission::source_identity::BUILD_PRELUDE_ROOT
-                );
-                let target_source = sources
-                    .and_then(|source_map| {
-                        source_map.files().find_map(|file| {
-                            let normalized = file.path.to_string_lossy().replace('\\', "/");
-                            (file.origin == source_admission::SourceOrigin::Toolchain
-                                && normalized == expected_path)
-                                .then_some(file.source_id)
-                        })
+    // 3. Recover `<build-prelude>` namespace module bindings (`Build`, `TestGroup`,
+    // `Optimizations`, `BuildLog`, `BuildDeclarations`, `RequiredOutput`, etc.).
+    for &(importer_source, namespace, binding_target) in &prelude_bindings {
+        let target_source = prelude_namespace_sources
+            .iter()
+            .find_map(|(known_namespace, source_id)| {
+                (known_namespace == namespace).then_some(*source_id)
+            })
+            .or_else(|| {
+                // Non-standard/unit-test prelude module paths: first matching binding for
+                // `(importer_source, namespace)` whose declaration source is in `all_source_ids`.
+                let first_target = prelude_bindings
+                    .iter()
+                    .find_map(|&(imp, ns, target)| {
+                        (imp == importer_source && ns == namespace).then_some(target)
                     })
-                    .or_else(|| {
-                        // Fallback for non-standard/unit-test prelude module paths: probe
-                        // `prelude_module_target` by registering each source under `namespace`.
-                        let mut module_probe =
-                            SymbolTableBuilder::with_sources_and_top_level_bindings(
-                                None,
-                                top_level_bindings.to_vec(),
-                            )
-                            .finish();
-                        for &candidate_source in all_source_ids {
-                            let _ = module_probe.register_source_module(
-                                candidate_source,
-                                [(
-                                    namespace.as_str(),
-                                    SourceSpan::new(candidate_source, Span::new(0, 1)),
-                                )],
-                            );
-                        }
-                        module_probe
-                            .prelude_module_target(importer_source, &namespace)
-                            .and_then(|handle| module_probe.symbol_provenance_source_span(handle))
-                            .map(|span| span.source_id)
-                    });
-                if let Some(target_source) = target_source {
-                    // If the Build prelude module was supplied under a non-standard test path,
-                    // still seed compiler-owned designated `Build::*` operations into it.
-                    if namespace == "Build" {
-                        let build_module_scope = symbols.ensure_source_module(target_source);
-                        for &operation_name in BUILD_DESIGNATED_OPERATIONS {
-                            let name_id = symbols.names.intern(operation_name);
-                            if symbols
-                                .find_direct_child_by_name_and_kind(
-                                    build_module_scope,
-                                    name_id,
-                                    SideTableSymbolKind::FixedCore,
-                                )
-                                .is_none()
-                            {
-                                symbols.insert_symbol(
-                                    SideTableSymbolKind::FixedCore,
-                                    Some(build_module_scope),
-                                    name_id,
-                                    target_source,
-                                    true,
-                                    None,
-                                );
-                            }
-                        }
+                    .unwrap_or(binding_target);
+                all_source_ids
+                    .binary_search_by_key(&first_target.0, |existing| existing.0)
+                    .is_ok()
+                    .then_some(first_target)
+            });
+        if let Some(target_source) = target_source {
+            // If the Build prelude module was supplied under a non-standard test path,
+            // still seed compiler-owned designated `Build::*` operations into it.
+            if namespace == "Build" {
+                let build_module_scope = symbols.ensure_source_module(target_source);
+                for &operation_name in BUILD_DESIGNATED_OPERATIONS {
+                    let name_id = symbols.names.intern(operation_name);
+                    if symbols
+                        .find_direct_child_by_name_and_kind(
+                            build_module_scope,
+                            name_id,
+                            SideTableSymbolKind::FixedCore,
+                        )
+                        .is_none()
+                    {
+                        symbols.insert_symbol(
+                            SideTableSymbolKind::FixedCore,
+                            Some(build_module_scope),
+                            name_id,
+                            target_source,
+                            true,
+                            None,
+                        );
                     }
-                    let alias_name = symbols.names.intern(&namespace);
-                    let target_scope = symbols.ensure_source_module(target_source);
-                    let same_instance = importer_source == target_source
-                        || sources.is_some_and(|source_map| {
-                            sources_share_instance(source_map, importer_source, target_source)
-                        });
-                    sink.side_table.record_file_alias(FileAliasEntry {
-                        importer_source,
-                        alias_name,
-                        target_scope,
-                        same_instance,
-                    });
                 }
             }
+            let alias_name = symbols.names.intern(namespace);
+            let target_scope = symbols.ensure_source_module(target_source);
+            let same_instance = importer_source == target_source
+                || sources.is_some_and(|source_map| {
+                    sources_share_instance(source_map, importer_source, target_source)
+                });
+            sink.side_table.record_file_alias(FileAliasEntry {
+                importer_source,
+                alias_name,
+                target_scope,
+                same_instance,
+            });
         }
     }
     unresolved_bindings
@@ -552,7 +559,7 @@ pub(crate) fn index_all_declarations(
         let source_id = item_source_id(ast, item);
         let module_scope = symbols.ensure_source_module(source_id);
         match item {
-            Item::Data(data) if data.name.as_str(ast).contains("::") => {
+            Item::Data(data) if contains_double_colon(data.name.as_str(ast)) => {
                 deferred_nested_data.push((module_scope, item_handle));
                 continue;
             }
@@ -562,7 +569,7 @@ pub(crate) fn index_all_declarations(
             }
             Item::Const(constant)
                 if !constant.scope.as_str(ast).is_empty()
-                    || constant.name.as_str(ast).contains("::") =>
+                    || contains_double_colon(constant.name.as_str(ast)) =>
             {
                 deferred_qualified_consts.push((module_scope, item_handle));
                 continue;
@@ -886,15 +893,12 @@ fn index_item(
         Item::Domain(domain) => {
             let source_id = domain.name.source_span().source_id;
             let raw_domain_name = domain.name.as_str(ast);
-            let leaf_domain_name = raw_domain_name
-                .rsplit("::")
-                .next()
-                .unwrap_or(raw_domain_name);
+            let leaf_domain_name = rsplit_double_colon_last(raw_domain_name);
             let name_id = symbols.names.intern(leaf_domain_name);
             // Domains with distinct carriers (e.g. `domain [u8; 31]::Utf8` and
             // `domain [u8; 4]::Utf8`) share a leaf name legally; only refuse duplicate
             // bare domains (no carrier prefix) in the same module scope.
-            if !raw_domain_name.contains("::")
+            if leaf_domain_name.len() == raw_domain_name.len()
                 && let Some(existing) =
                     symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_DOMAIN)
             {
@@ -1436,10 +1440,7 @@ fn index_machine_item(
     let source_id = machine.name.source_span().source_id;
     let raw_machine_name = machine.name.as_str(ast);
     let effective_name = if machine.attached_data.is_some() {
-        raw_machine_name
-            .rsplit("::")
-            .next()
-            .unwrap_or(raw_machine_name)
+        rsplit_double_colon_last(raw_machine_name)
     } else {
         raw_machine_name
     };
