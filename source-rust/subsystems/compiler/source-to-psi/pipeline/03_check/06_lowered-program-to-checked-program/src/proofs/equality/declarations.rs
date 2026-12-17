@@ -118,11 +118,12 @@ impl NamedEntryIndex {
 }
 
 const RECORD_DECLARATION_INLINE_THRESHOLD: usize = 16;
+const EMPTY_DECL_SLOT: u32 = u32::MAX;
 
 #[derive(Clone)]
 pub(super) struct RecordDeclarationTable<T> {
     entries: Vec<(StructuralTypeId, T)>,
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
 }
 
 impl<T> Default for RecordDeclarationTable<T> {
@@ -140,12 +141,18 @@ impl<T> RecordDeclarationTable<T> {
         arena::BuildIndexHasher.hash_one(record) as usize
     }
 
-    fn place_slot(slots: &mut [Option<usize>], record: StructuralTypeId, entry_index: usize) {
+    fn place_slot(slots: &mut [u32], record: StructuralTypeId, entry_index: usize) {
+        let entry_slot =
+            u32::try_from(entry_index).expect("record declaration table exceeded u32 limit");
+        assert!(
+            entry_slot != EMPTY_DECL_SLOT,
+            "record declaration table exceeded u32 limit"
+        );
         let mask = slots.len() - 1;
         let mut slot_position = Self::record_hash(record) & mask;
         loop {
-            if slots[slot_position].is_none() {
-                slots[slot_position] = Some(entry_index);
+            if slots[slot_position] == EMPTY_DECL_SLOT {
+                slots[slot_position] = entry_slot;
                 return;
             }
             slot_position = (slot_position + 1) & mask;
@@ -153,7 +160,7 @@ impl<T> RecordDeclarationTable<T> {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity];
+        let mut slots = vec![EMPTY_DECL_SLOT; capacity];
         for (entry_index, &(record, _)) in self.entries.iter().enumerate() {
             Self::place_slot(&mut slots, record, entry_index);
         }
@@ -170,7 +177,11 @@ impl<T> RecordDeclarationTable<T> {
         let mask = self.slots.len() - 1;
         let mut slot_position = Self::record_hash(record) & mask;
         loop {
-            let entry_index = self.slots[slot_position]?;
+            let entry_slot = self.slots[slot_position];
+            if entry_slot == EMPTY_DECL_SLOT {
+                return None;
+            }
+            let entry_index = entry_slot as usize;
             if self.entries[entry_index].0 == record {
                 return Some(entry_index);
             }
@@ -336,7 +347,7 @@ pub(super) struct Declarations<'a> {
     pub(super) contents: Vec<ScalarTerm>,
     /// Builtin same-type integer comparisons appearing in terms, for the identity bridge.
     pub(super) integer_comparisons: Vec<(IntegerType, TermHandle, TermHandle, TermHandle)>,
-    integer_comparison_slots: Vec<Option<usize>>,
+    integer_comparison_slots: Vec<u32>,
     pub(super) arena: TermArena,
     pub(super) entries: Vec<(Named, TermHandle)>,
     pub(super) entry_index: NamedEntryIndex,
@@ -345,7 +356,7 @@ pub(super) struct Declarations<'a> {
     pub(super) sums: RecordDeclarationTable<FiniteSum>,
     /// Storage observation and the case test it denotes on its sum value.
     pub(super) case_values: Vec<(semantic_vocabulary::ValueId, TermHandle)>,
-    case_value_slots: Vec<Option<usize>>,
+    case_value_slots: Vec<u32>,
     /// Records currently being declared, to reject self-referential records.
     pub(super) declaring: Vec<StructuralTypeId>,
     /// Const record parameters of the generic check form's Identity table.
@@ -1248,7 +1259,7 @@ impl<'a> Declarations<'a> {
         budget: &mut Budget,
     ) -> Result<Vec<TermHandle>, &'static str> {
         let mut bridged = Vec::new();
-        let mut bridged_slots: Vec<Option<usize>> = Vec::new();
+        let mut bridged_slots: Vec<u32> = Vec::new();
         for (scalar_type, left, right, applied) in self.integer_comparisons.clone() {
             let reflexivity = self.integer_reflexivity(scalar_type)?;
             for subject in [left, right] {
@@ -1284,8 +1295,12 @@ impl<'a> Declarations<'a> {
             let mask = self.case_value_slots.len() - 1;
             let mut slot_position = decl_key_hash(&id) & mask;
             let mut matched = false;
-            while let Some(entry_index) = self.case_value_slots[slot_position] {
-                let (seen, observation) = self.case_values[entry_index];
+            loop {
+                let entry_slot = self.case_value_slots[slot_position];
+                if entry_slot == EMPTY_DECL_SLOT {
+                    break;
+                }
+                let (seen, observation) = self.case_values[entry_slot as usize];
                 if seen == id && self.arena.structurally_equal(observation, tested) {
                     matched = true;
                     break;
@@ -1308,14 +1323,14 @@ impl<'a> Declarations<'a> {
                 .saturating_mul(2)
                 .max(RECORD_DECLARATION_INLINE_THRESHOLD * 2)
                 .next_power_of_two();
-            let mut slots = vec![None; capacity];
+            let mut slots = vec![EMPTY_DECL_SLOT; capacity];
             for (existing_index, &(existing_id, _)) in self.case_values.iter().enumerate() {
                 place_decl_slot(&mut slots, decl_key_hash(&existing_id), existing_index);
             }
             self.case_value_slots = slots;
         } else if count.saturating_mul(4) >= self.case_value_slots.len().saturating_mul(3) {
             let capacity = self.case_value_slots.len().saturating_mul(2);
-            let mut slots = vec![None; capacity];
+            let mut slots = vec![EMPTY_DECL_SLOT; capacity];
             for (existing_index, &(existing_id, _)) in self.case_values.iter().enumerate() {
                 place_decl_slot(&mut slots, decl_key_hash(&existing_id), existing_index);
             }
@@ -1338,8 +1353,12 @@ impl<'a> Declarations<'a> {
         let mask = self.case_value_slots.len() - 1;
         let mut slot_position = decl_key_hash(&id) & mask;
         let mut found = None;
-        while let Some(entry_index) = self.case_value_slots[slot_position] {
-            let (known, test) = self.case_values[entry_index];
+        loop {
+            let entry_slot = self.case_value_slots[slot_position];
+            if entry_slot == EMPTY_DECL_SLOT {
+                break;
+            }
+            let (known, test) = self.case_values[entry_slot as usize];
             if known == id {
                 if found.is_some() {
                     return CaseValueMatch::Ambiguous;
@@ -1366,8 +1385,12 @@ impl<'a> Declarations<'a> {
         } else {
             let mask = self.integer_comparison_slots.len() - 1;
             let mut slot_position = target_hash & mask;
-            while let Some(entry_index) = self.integer_comparison_slots[slot_position] {
-                if self.integer_comparisons[entry_index] == compared {
+            loop {
+                let entry_slot = self.integer_comparison_slots[slot_position];
+                if entry_slot == EMPTY_DECL_SLOT {
+                    break;
+                }
+                if self.integer_comparisons[entry_slot as usize] == compared {
                     return;
                 }
                 slot_position = (slot_position + 1) & mask;
@@ -1384,14 +1407,14 @@ impl<'a> Declarations<'a> {
                 .saturating_mul(2)
                 .max(RECORD_DECLARATION_INLINE_THRESHOLD * 2)
                 .next_power_of_two();
-            let mut slots = vec![None; capacity];
+            let mut slots = vec![EMPTY_DECL_SLOT; capacity];
             for (existing_index, existing) in self.integer_comparisons.iter().enumerate() {
                 place_decl_slot(&mut slots, decl_key_hash(existing), existing_index);
             }
             self.integer_comparison_slots = slots;
         } else if count.saturating_mul(4) >= self.integer_comparison_slots.len().saturating_mul(3) {
             let capacity = self.integer_comparison_slots.len().saturating_mul(2);
-            let mut slots = vec![None; capacity];
+            let mut slots = vec![EMPTY_DECL_SLOT; capacity];
             for (existing_index, existing) in self.integer_comparisons.iter().enumerate() {
                 place_decl_slot(&mut slots, decl_key_hash(existing), existing_index);
             }
@@ -1899,18 +1922,23 @@ fn decl_key_hash<K: Hash>(key: &K) -> usize {
     arena::BuildIndexHasher.hash_one(key) as usize
 }
 
-fn place_decl_slot(slots: &mut [Option<usize>], key_hash: usize, entry_index: usize) {
+fn place_decl_slot(slots: &mut [u32], key_hash: usize, entry_index: usize) {
+    let entry_slot = u32::try_from(entry_index).expect("declaration slot table exceeded u32 limit");
+    assert!(
+        entry_slot != EMPTY_DECL_SLOT,
+        "declaration slot table exceeded u32 limit"
+    );
     let mask = slots.len() - 1;
     let mut slot_position = key_hash & mask;
-    while slots[slot_position].is_some() {
+    while slots[slot_position] != EMPTY_DECL_SLOT {
         slot_position = (slot_position + 1) & mask;
     }
-    slots[slot_position] = Some(entry_index);
+    slots[slot_position] = entry_slot;
 }
 
 fn sync_pushed_term_handle_slot(
     handles: &[TermHandle],
-    slots: &mut Vec<Option<usize>>,
+    slots: &mut Vec<u32>,
     pushed: TermHandle,
     entry_index: usize,
 ) {
@@ -1923,14 +1951,14 @@ fn sync_pushed_term_handle_slot(
             .saturating_mul(2)
             .max(RECORD_DECLARATION_INLINE_THRESHOLD * 2)
             .next_power_of_two();
-        let mut next_slots = vec![None; capacity];
+        let mut next_slots = vec![EMPTY_DECL_SLOT; capacity];
         for (existing_index, existing) in handles.iter().enumerate() {
             place_decl_slot(&mut next_slots, decl_key_hash(existing), existing_index);
         }
         *slots = next_slots;
     } else if count.saturating_mul(4) >= slots.len().saturating_mul(3) {
         let capacity = slots.len().saturating_mul(2);
-        let mut next_slots = vec![None; capacity];
+        let mut next_slots = vec![EMPTY_DECL_SLOT; capacity];
         for (existing_index, existing) in handles.iter().enumerate() {
             place_decl_slot(&mut next_slots, decl_key_hash(existing), existing_index);
         }
@@ -1942,7 +1970,7 @@ fn sync_pushed_term_handle_slot(
 
 fn record_unique_term_handle(
     handles: &mut Vec<TermHandle>,
-    slots: &mut Vec<Option<usize>>,
+    slots: &mut Vec<u32>,
     handle: TermHandle,
 ) {
     if slots.is_empty() {
@@ -1952,8 +1980,12 @@ fn record_unique_term_handle(
     } else {
         let mask = slots.len() - 1;
         let mut slot_position = decl_key_hash(&handle) & mask;
-        while let Some(entry_index) = slots[slot_position] {
-            if handles[entry_index] == handle {
+        loop {
+            let entry_slot = slots[slot_position];
+            if entry_slot == EMPTY_DECL_SLOT {
+                break;
+            }
+            if handles[entry_slot as usize] == handle {
                 return;
             }
             slot_position = (slot_position + 1) & mask;
