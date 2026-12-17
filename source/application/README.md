@@ -24,7 +24,7 @@ and selects a handler or prints [usage](arguments/usage.omg).
 | `run` | [run](arguments/run.omg) | [Source or artifact](commands/run/run.omg) | [Execution limits](execution/policy.omg) and the [interpreter](../subsystems/interpreter/engine.omg) |
 | `psi inspect` | [inspect](arguments/inspect.omg) | [Source or artifact](commands/inspect/inspect.omg) | [Read or compile the artifact](saved_program/input.omg) and [report errors](commands/inspect/inspection_error.omg) |
 | `source` | [source](arguments/source.omg) | [parse](commands/source.omg) or [format](commands/format.omg) | [Read source bytes](read_file.omg) |
-| `source analyze` | [analyze](arguments/analyze.omg) | [analyze](commands/analyze/analyze.omg) | [Render findings](commands/analyze/render.omg) |
+| `source analyze` | [analyze](arguments/analyze.omg) | [Source or artifact](commands/analyze/analyze.omg) | [Render findings](commands/analyze/render.omg) |
 | `source complexity` | [complexity](arguments/complexity.omg) | [run_complexity](commands/source.omg) | [Check analysis limits](../subsystems/source/source.omg) |
 | `source rewrite` | [rewrite](arguments/rewrite.omg) | [run_rewrite](commands/source.omg) | [Select rules](../subsystems/source/rewrite/rules.omg) and [plan edits](../subsystems/source/rewrite/plan.omg) |
 | `packages` | [packages](arguments/packages.omg) | [packages](commands/packages/packages.omg) | [Package manager](../subsystems/package-manager/README.md) |
@@ -42,7 +42,6 @@ execute it. To follow a refusal, start at the last decision below.
 
 | Request | Hosted behavior | Rust counterpart |
 | --- | --- | --- |
-| `source analyze` | [Analyze](arguments/analyze.omg) accepts saved artifacts. A source request can return `Invocation::Unavailable` before the handler runs. | [Analyze](../../source-rust/application/src/commands/analyze/analyze.rs) |
 | `source complexity` | [run_complexity](commands/source.omg) validates the target, limits and input files. It stops before lowering. | [Complexity](../../source-rust/application/src/commands/inspect/inspect.rs) |
 | `source rewrite` | [run_rewrite_on_bytes](commands/source.omg) can finish a check with no candidates. Semantic analysis of candidate clauses is still pending. | [Rewrite](../../source-rust/application/src/commands/rewrite.rs) |
 | `packages install` and `packages update` | [The package handler](commands/packages/packages.omg) checks project state. Transaction execution is still pending. | [Package commands](../../source-rust/application/src/commands/packages/packages.rs) |

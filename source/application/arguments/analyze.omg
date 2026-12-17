@@ -8,6 +8,7 @@ use {cli_options}/subcommands.omg as tokens;
 data AnalyzeParseState {
     seen_flags: u32;
     has_root: bool;
+    root_arg_index: u64;
     has_artifact: bool;
     artifact_arg_index: u64;
     has_max_bytes: bool;
@@ -57,7 +58,8 @@ machine analyze_flag_bit(
 }
 
 machine finalize_analyze(
-    state: @AnalyzeParseState
+    state: @AnalyzeParseState,
+    verbose: bool
 ) -> |request|::Invocation {
     let any_rule: bool = state.padding || state.sparse || state.allocations;
     let use_padding: bool = match any_rule {
@@ -82,11 +84,40 @@ machine finalize_analyze(
             |request|::Invocation::AnalyzeUsage {
                 reason: |request|::AnalyzeUsageReason::MaxBytesRequiresArtifact
             },
-        state.has_root && !state.has_artifact -> |request|::Invocation::Unavailable,
+        state.has_root && !state.has_artifact ->
+            |request|::Invocation::AnalyzeSource {
+                request: |request|::AnalyzeRequest {
+                    artifact_arg_index: 0u64,
+                    root_arg_index: state.root_arg_index,
+                    verbose: verbose,
+                    has_max_bytes: false,
+                    max_bytes: 0u64,
+                    has_wire: state.has_wire,
+                    wire_arg_index: state.wire_arg_index,
+                    has_target: state.has_target,
+                    target_arg_index: state.target_arg_index,
+                    timings: state.timings,
+                    padding: use_padding,
+                    sparse: use_sparse,
+                    allocations: use_allocations,
+                    min_padding: state.min_padding,
+                    min_padding_percent: state.min_padding_percent,
+                    min_element_size: state.min_element_size,
+                    max_access_percent: state.max_access_percent,
+                    min_allocation: state.min_allocation,
+                    view_kind: match state.has_view {
+                        true -> state.view_kind,
+                        false -> |request|::ANALYZE_VIEW_BRIEF
+                    },
+                    finding_number: state.finding_number
+                }
+            },
         !state.has_root && state.has_artifact ->
             |request|::Invocation::AnalyzeArtifact {
                 request: |request|::AnalyzeRequest {
                     artifact_arg_index: state.artifact_arg_index,
+                    root_arg_index: 0u64,
+                    verbose: verbose,
                     has_max_bytes: state.has_max_bytes,
                     max_bytes: state.max_bytes,
                     has_wire: state.has_wire,
@@ -123,7 +154,7 @@ machine parse_analyze_loop(
 {
     let next: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
     transition next {
-        |argv|::ArgumentRead::End -> finalize_analyze(state),
+        |argv|::ArgumentRead::End -> finalize_analyze(state, args.verbose),
         |argv|::ArgumentRead::Ok { length } -> {
             transition length <= output.length {
                 false -> |request|::Invocation::ReadError,
@@ -399,6 +430,7 @@ machine parse_analyze_loop(
                                         state.has_root -> |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::UnexpectedPositional },
                                         _ -> {
                                             state.has_root = true;
+                                            state.root_arg_index = args.index -| 1u64;
                                             parse_analyze_loop(args, output, state)
                                         }
                                     }
@@ -423,6 +455,7 @@ public machine parse_analyze(
     mutable state: AnalyzeParseState = AnalyzeParseState {
         seen_flags: 0u32,
         has_root: false,
+        root_arg_index: 0u64,
         has_artifact: false,
         artifact_arg_index: 0u64,
         has_max_bytes: false,
