@@ -98,9 +98,11 @@ pub(crate) fn hypotheses(
     })
 }
 
+const EMPTY_SLOT: u32 = u32::MAX;
+
 struct PtrMap<V> {
     entries: Vec<(usize, V)>,
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
 }
 
 impl<V> Default for PtrMap<V> {
@@ -127,14 +129,16 @@ impl<V> PtrMap<V> {
         } else {
             self.slots.len() * 2
         };
-        let mut next = vec![None; target];
+        let mut next = vec![EMPTY_SLOT; target];
         let mask = target - 1;
         for (index, (key, _)) in self.entries.iter().enumerate() {
+            let entry_slot = u32::try_from(index).expect("pointer map exceeded u32 limit");
+            assert!(entry_slot != EMPTY_SLOT, "pointer map exceeded u32 limit");
             let mut slot = Self::hash_key(*key) & mask;
-            while next[slot].is_some() {
+            while next[slot] != EMPTY_SLOT {
                 slot = (slot + 1) & mask;
             }
-            next[slot] = Some(index);
+            next[slot] = entry_slot;
         }
         self.slots = next;
     }
@@ -146,13 +150,15 @@ impl<V> PtrMap<V> {
         let mask = self.slots.len() - 1;
         let mut slot = Self::hash_key(*key) & mask;
         loop {
-            match self.slots[slot] {
-                Some(index) if self.entries[index].0 == *key => {
-                    return Some(&self.entries[index].1);
-                }
-                Some(_) => slot = (slot + 1) & mask,
-                None => return None,
+            let entry_slot = self.slots[slot];
+            if entry_slot == EMPTY_SLOT {
+                return None;
             }
+            let index = entry_slot as usize;
+            if self.entries[index].0 == *key {
+                return Some(&self.entries[index].1);
+            }
+            slot = (slot + 1) & mask;
         }
     }
 
@@ -163,19 +169,21 @@ impl<V> PtrMap<V> {
         let mask = self.slots.len() - 1;
         let mut slot = Self::hash_key(key) & mask;
         loop {
-            match self.slots[slot] {
-                Some(index) if self.entries[index].0 == key => {
-                    self.entries[index].1 = value;
-                    return;
-                }
-                Some(_) => slot = (slot + 1) & mask,
-                None => {
-                    let index = self.entries.len();
-                    self.entries.push((key, value));
-                    self.slots[slot] = Some(index);
-                    return;
-                }
+            let entry_slot = self.slots[slot];
+            if entry_slot == EMPTY_SLOT {
+                let index = self.entries.len();
+                let next_slot = u32::try_from(index).expect("pointer map exceeded u32 limit");
+                assert!(next_slot != EMPTY_SLOT, "pointer map exceeded u32 limit");
+                self.entries.push((key, value));
+                self.slots[slot] = next_slot;
+                return;
             }
+            let index = entry_slot as usize;
+            if self.entries[index].0 == key {
+                self.entries[index].1 = value;
+                return;
+            }
+            slot = (slot + 1) & mask;
         }
     }
 }

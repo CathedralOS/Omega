@@ -15,8 +15,10 @@ use terminal_psi::{TerminalIdentityIndex, TerminalMathematicalCarrier, TerminalM
 
 use crate::laws::SignatureJudgment;
 
+const EMPTY_SLOT: u32 = u32::MAX;
+
 struct CarrierIdentityLookup {
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
 }
 
 impl CarrierIdentityLookup {
@@ -27,7 +29,7 @@ impl CarrierIdentityLookup {
         }
         let capacity = total.saturating_mul(2).next_power_of_two().max(16);
         let mut lookup = Self {
-            slots: vec![None; capacity],
+            slots: vec![EMPTY_SLOT; capacity],
         };
         for (row_index, row) in existing_rows.iter().enumerate() {
             lookup.insert_if_absent(existing_rows, row.type_identity, row_index);
@@ -50,13 +52,17 @@ impl CarrierIdentityLookup {
         }
         let mask = self.slots.len() - 1;
         let mut slot_index = Self::slot_for(identity, mask);
-        while let Some(row_index) = self.slots[slot_index] {
+        loop {
+            let row_slot = self.slots[slot_index];
+            if row_slot == EMPTY_SLOT {
+                return None;
+            }
+            let row_index = row_slot as usize;
             if rows[row_index].type_identity == identity {
                 return Some(row_index);
             }
             slot_index = (slot_index + 1) & mask;
         }
-        None
     }
 
     fn insert_if_absent(
@@ -68,15 +74,25 @@ impl CarrierIdentityLookup {
         if self.slots.is_empty() {
             return;
         }
+        let row_slot =
+            u32::try_from(row_index).expect("carrier identity lookup exceeded u32 limit");
+        assert!(
+            row_slot != EMPTY_SLOT,
+            "carrier identity lookup exceeded u32 limit"
+        );
         let mask = self.slots.len() - 1;
         let mut slot_index = Self::slot_for(identity, mask);
-        while let Some(existing_index) = self.slots[slot_index] {
-            if rows[existing_index].type_identity == identity {
+        loop {
+            let existing_slot = self.slots[slot_index];
+            if existing_slot == EMPTY_SLOT {
+                self.slots[slot_index] = row_slot;
+                return;
+            }
+            if rows[existing_slot as usize].type_identity == identity {
                 return;
             }
             slot_index = (slot_index + 1) & mask;
         }
-        self.slots[slot_index] = Some(row_index);
     }
 }
 

@@ -2040,13 +2040,14 @@ fn construction_parts(
 }
 
 struct StorageUseIndex {
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
     unique_count: usize,
     has_duplicate_at: bool,
 }
 
 impl StorageUseIndex {
     const INLINE_LIMIT: usize = 16;
+    const EMPTY_SLOT: u32 = u32::MAX;
 
     fn hash_construct(at: Construct) -> usize {
         use arena::NumericId;
@@ -2079,27 +2080,29 @@ impl StorageUseIndex {
 
     fn rebuild(&mut self, uses: &[crate::StorageUse]) {
         let slot_capacity = ((uses.len() * 10) / 7 + 1).next_power_of_two().max(32);
-        let mut next_slots: Vec<Option<usize>> = vec![None; slot_capacity];
+        let mut next_slots: Vec<u32> = vec![Self::EMPTY_SLOT; slot_capacity];
         let slot_mask = slot_capacity - 1;
         let mut unique_count = 0usize;
         let mut has_duplicate_at = false;
         for (use_slot, entry) in uses.iter().enumerate() {
+            let entry_slot = u32::try_from(use_slot).expect("storage use index exceeded u32 limit");
+            assert!(
+                entry_slot != Self::EMPTY_SLOT,
+                "storage use index exceeded u32 limit"
+            );
             let mut bucket = Self::hash_construct(entry.at) & slot_mask;
             loop {
-                match next_slots[bucket] {
-                    Some(existing_slot) => {
-                        if uses[existing_slot].at == entry.at {
-                            has_duplicate_at = true;
-                            break;
-                        }
-                        bucket = (bucket + 1) & slot_mask;
-                    }
-                    None => {
-                        next_slots[bucket] = Some(use_slot);
-                        unique_count += 1;
-                        break;
-                    }
+                let existing_slot = next_slots[bucket];
+                if existing_slot == Self::EMPTY_SLOT {
+                    next_slots[bucket] = entry_slot;
+                    unique_count += 1;
+                    break;
                 }
+                if uses[existing_slot as usize].at == entry.at {
+                    has_duplicate_at = true;
+                    break;
+                }
+                bucket = (bucket + 1) & slot_mask;
             }
         }
         self.slots = next_slots;
@@ -2113,13 +2116,17 @@ impl StorageUseIndex {
         }
         let slot_mask = self.slots.len() - 1;
         let mut bucket = Self::hash_construct(at) & slot_mask;
-        while let Some(use_slot) = self.slots[bucket] {
-            if uses[use_slot].at == at {
-                return Some(use_slot);
+        loop {
+            let use_slot = self.slots[bucket];
+            if use_slot == Self::EMPTY_SLOT {
+                return None;
+            }
+            let use_index = use_slot as usize;
+            if uses[use_index].at == at {
+                return Some(use_index);
             }
             bucket = (bucket + 1) & slot_mask;
         }
-        None
     }
 
     fn find_first_ok_at(&self, uses: &[crate::StorageUse], at: Construct) -> Option<usize> {
@@ -2143,24 +2150,26 @@ impl StorageUseIndex {
             self.rebuild(uses);
             return;
         }
+        let entry_slot = u32::try_from(new_slot).expect("storage use index exceeded u32 limit");
+        assert!(
+            entry_slot != Self::EMPTY_SLOT,
+            "storage use index exceeded u32 limit"
+        );
         let at = uses[new_slot].at;
         let slot_mask = self.slots.len() - 1;
         let mut bucket = Self::hash_construct(at) & slot_mask;
         loop {
-            match self.slots[bucket] {
-                Some(existing_slot) => {
-                    if uses[existing_slot].at == at {
-                        self.has_duplicate_at = true;
-                        return;
-                    }
-                    bucket = (bucket + 1) & slot_mask;
-                }
-                None => {
-                    self.slots[bucket] = Some(new_slot);
-                    self.unique_count += 1;
-                    return;
-                }
+            let existing_slot = self.slots[bucket];
+            if existing_slot == Self::EMPTY_SLOT {
+                self.slots[bucket] = entry_slot;
+                self.unique_count += 1;
+                return;
             }
+            if uses[existing_slot as usize].at == at {
+                self.has_duplicate_at = true;
+                return;
+            }
+            bucket = (bucket + 1) & slot_mask;
         }
     }
 }

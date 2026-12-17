@@ -671,6 +671,7 @@ fn machine_operations<'a>(
 }
 
 const STATIC_CONTRACT_INLINE_THRESHOLD: usize = 16;
+const EMPTY_SLOT: u32 = u32::MAX;
 
 fn static_key_hash<K: std::hash::Hash>(key: &K) -> usize {
     use std::hash::BuildHasher;
@@ -679,7 +680,7 @@ fn static_key_hash<K: std::hash::Hash>(key: &K) -> usize {
 
 struct SmallKeySet<K> {
     items: Vec<K>,
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
 }
 
 impl<K> Default for SmallKeySet<K> {
@@ -709,17 +710,19 @@ impl<K: Copy + Eq + std::hash::Hash> SmallKeySet<K> {
         set
     }
 
-    fn place_slot(slots: &mut [Option<usize>], key: K, entry_index: usize) {
+    fn place_slot(slots: &mut [u32], key: K, entry_index: usize) {
+        let entry_slot = u32::try_from(entry_index).expect("small key set exceeded u32 limit");
+        assert!(entry_slot != EMPTY_SLOT, "small key set exceeded u32 limit");
         let mask = slots.len() - 1;
         let mut slot_position = static_key_hash(&key) & mask;
-        while slots[slot_position].is_some() {
+        while slots[slot_position] != EMPTY_SLOT {
             slot_position = (slot_position + 1) & mask;
         }
-        slots[slot_position] = Some(entry_index);
+        slots[slot_position] = entry_slot;
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity];
+        let mut slots = vec![EMPTY_SLOT; capacity];
         for (entry_index, &item) in self.items.iter().enumerate() {
             Self::place_slot(&mut slots, item, entry_index);
         }
@@ -732,13 +735,16 @@ impl<K: Copy + Eq + std::hash::Hash> SmallKeySet<K> {
         }
         let mask = self.slots.len() - 1;
         let mut slot_position = static_key_hash(&key) & mask;
-        while let Some(entry_index) = self.slots[slot_position] {
-            if self.items[entry_index] == key {
+        loop {
+            let entry_slot = self.slots[slot_position];
+            if entry_slot == EMPTY_SLOT {
+                return false;
+            }
+            if self.items[entry_slot as usize] == key {
                 return true;
             }
             slot_position = (slot_position + 1) & mask;
         }
-        false
     }
 
     fn insert(&mut self, key: K) -> bool {
@@ -769,7 +775,7 @@ impl<K: Copy + Eq + std::hash::Hash> SmallKeySet<K> {
 
 struct ReachArgumentLookup<'a> {
     arguments: &'a [terminal_psi::static_reach::StaticReachArgument],
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
 }
 
 impl<'a> ReachArgumentLookup<'a> {
@@ -786,26 +792,29 @@ impl<'a> ReachArgumentLookup<'a> {
             .max(STATIC_CONTRACT_INLINE_THRESHOLD * 2)
             .next_power_of_two();
         let mask = capacity - 1;
-        let mut slots: Vec<Option<usize>> = vec![None; capacity];
+        let mut slots: Vec<u32> = vec![EMPTY_SLOT; capacity];
         for (argument_index, argument) in arguments.iter().enumerate() {
+            let arg_slot =
+                u32::try_from(argument_index).expect("reach argument lookup exceeded u32 limit");
+            assert!(
+                arg_slot != EMPTY_SLOT,
+                "reach argument lookup exceeded u32 limit"
+            );
             let key = (argument.parameter, argument.requirement);
             let mut slot_position = static_key_hash(&key) & mask;
             loop {
-                match slots[slot_position] {
-                    None => {
-                        slots[slot_position] = Some(argument_index);
-                        break;
-                    }
-                    Some(existing_index) => {
-                        let existing = &arguments[existing_index];
-                        if existing.parameter == argument.parameter
-                            && existing.requirement == argument.requirement
-                        {
-                            break;
-                        }
-                        slot_position = (slot_position + 1) & mask;
-                    }
+                let existing_slot = slots[slot_position];
+                if existing_slot == EMPTY_SLOT {
+                    slots[slot_position] = arg_slot;
+                    break;
                 }
+                let existing = &arguments[existing_slot as usize];
+                if existing.parameter == argument.parameter
+                    && existing.requirement == argument.requirement
+                {
+                    break;
+                }
+                slot_position = (slot_position + 1) & mask;
             }
         }
         Self { arguments, slots }
@@ -824,20 +833,23 @@ impl<'a> ReachArgumentLookup<'a> {
         }
         let mask = self.slots.len() - 1;
         let mut slot_position = static_key_hash(&(parameter, requirement)) & mask;
-        while let Some(argument_index) = self.slots[slot_position] {
-            let actual = &self.arguments[argument_index];
+        loop {
+            let argument_slot = self.slots[slot_position];
+            if argument_slot == EMPTY_SLOT {
+                return None;
+            }
+            let actual = &self.arguments[argument_slot as usize];
             if actual.parameter == parameter && actual.requirement == requirement {
                 return Some(actual);
             }
             slot_position = (slot_position + 1) & mask;
         }
-        None
     }
 }
 
 struct BinderRenamingLookup<'a> {
     entries: &'a [((u32, u32), (u32, u32))],
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
 }
 
 impl<'a> BinderRenamingLookup<'a> {
@@ -854,22 +866,25 @@ impl<'a> BinderRenamingLookup<'a> {
             .max(STATIC_CONTRACT_INLINE_THRESHOLD * 2)
             .next_power_of_two();
         let mask = capacity - 1;
-        let mut slots: Vec<Option<usize>> = vec![None; capacity];
+        let mut slots: Vec<u32> = vec![EMPTY_SLOT; capacity];
         for (entry_index, &(from, _)) in entries.iter().enumerate() {
+            let entry_slot =
+                u32::try_from(entry_index).expect("binder renaming lookup exceeded u32 limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "binder renaming lookup exceeded u32 limit"
+            );
             let mut slot_position = static_key_hash(&from) & mask;
             loop {
-                match slots[slot_position] {
-                    None => {
-                        slots[slot_position] = Some(entry_index);
-                        break;
-                    }
-                    Some(existing_index) if entries[existing_index].0 == from => {
-                        break;
-                    }
-                    Some(_) => {
-                        slot_position = (slot_position + 1) & mask;
-                    }
+                let existing_slot = slots[slot_position];
+                if existing_slot == EMPTY_SLOT {
+                    slots[slot_position] = entry_slot;
+                    break;
                 }
+                if entries[existing_slot as usize].0 == from {
+                    break;
+                }
+                slot_position = (slot_position + 1) & mask;
             }
         }
         Self { entries, slots }
@@ -885,14 +900,17 @@ impl<'a> BinderRenamingLookup<'a> {
         }
         let mask = self.slots.len() - 1;
         let mut slot_position = static_key_hash(&from) & mask;
-        while let Some(entry_index) = self.slots[slot_position] {
-            let (candidate, to) = self.entries[entry_index];
+        loop {
+            let entry_slot = self.slots[slot_position];
+            if entry_slot == EMPTY_SLOT {
+                return None;
+            }
+            let (candidate, to) = self.entries[entry_slot as usize];
             if candidate == from {
                 return Some(to);
             }
             slot_position = (slot_position + 1) & mask;
         }
-        None
     }
 }
 
