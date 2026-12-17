@@ -135,8 +135,7 @@ machine write_zero_bytes(
                 out[base + i] = 0u8;
                 loop (out, base, i + 1u64, count)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -172,8 +171,7 @@ machine write_fixed_string_16_at(
                 };
                 loop (out, base, text, i + 1u64, len)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -184,7 +182,7 @@ machine copy_bytes_at(
     src: @[u8]
 ) -> u64
     requires src.length <= out.length && pos <= out.length - src.length
-    ensures result == pos + src.length
+    ensures src.length <= out.length && pos <= out.length - src.length && result == pos + src.length
     reaches none
 {
     loop (out, pos, src, 0u64);
@@ -205,8 +203,7 @@ machine copy_bytes_at(
                 out[base + i] = src[i];
                 loop (out, base, src, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
