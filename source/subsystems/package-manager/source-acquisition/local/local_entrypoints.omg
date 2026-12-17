@@ -4,6 +4,7 @@
 // `tree-traversal-and-batch-request`) into `package_manager_source_acquisition_local`.
 
 use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and_identity.omg as l_pol;
+use local_lineage_and_digests.omg as l_dig;
 use {package_manager_source_capture_filesystem_and_accounting}/source_capture_filesystem_and_accounting.omg as l_fs;
 use {package_manager_local_tree_capture_and_observation}/local_tree_capture_and_observation.omg as l_obs;
 use {package_manager_tree_filesystem_and_capture_selection}/tree_filesystem_and_capture_selection.omg as l_sel;
@@ -72,4 +73,10 @@ public machine local_capture_worker_count(
     is_windows: bool
 ) -> u64 {
     |l_trav|::capture_worker_count(work_items, available_cpus, is_windows)
+}
+
+public machine local_valid_source_relative_path(
+    path: @[u8]
+) -> bool {
+    |l_dig|::valid_source_relative_path(path)
 }

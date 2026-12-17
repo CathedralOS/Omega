@@ -3,6 +3,7 @@
 // `source_acquisition_selection`.
 
 use {package_manager_captured_tree_and_snapshot}/captured_source_tree.omg as acq_tree;
+use selection.omg as sel;
 use {package_manager_source_acquisition_identity}/immutable_resolution.omg as acq_id;
 use {package_manager_source_acquisition_local}/local_entrypoints.omg as acq_local;
 use {package_manager_snapshot_construction_and_modes}/snapshot_construction_and_modes.omg as acq_snap;
@@ -244,4 +245,17 @@ public machine acq_storage_same_source_identity(
         content_digest: right_digest
     };
     |sto_pub|::same_source_identity(left, right)
+}
+
+public machine acq_is_valid_utf8(
+    bytes: @[u8]
+) -> bool {
+    |sel|::is_valid_utf8(bytes)
+}
+
+public machine acq_canonical_metadata_path_is_canonical(
+    relative: @[u8],
+    allow_empty: bool
+) -> bool {
+    |sel|::canonical_filesystem_metadata_path_is_canonical(relative, allow_empty)
 }

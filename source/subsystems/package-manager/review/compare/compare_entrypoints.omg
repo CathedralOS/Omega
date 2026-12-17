@@ -2,9 +2,12 @@
 // (`assembly`, `paths`, `review-fingerprints-and-rendering`) into
 // `package_manager_review_compare`.
 
+use {wire}/hashes/digest_encoder.omg as dde;
 use {pm_review_compare_assembly}/package_change_assembly.omg as rc_asm;
 use {pm_review_compare_paths}/bfs_paths_and_role_change.omg as rc_paths;
 use {package_manager_review_fingerprints_and_rendering}/review_rendering.omg as rc_rend;
+use assembly.omg as asm;
+use fingerprints.omg as fp;
 use limits.omg as lim;
 use merge.omg as mrg;
 use replacements.omg as rep;
@@ -178,4 +181,24 @@ public machine rc_compare_package_policy_changes(
         path_steps_out,
         replacements_out
     )
+}
+
+public machine rc_init_comparison_context(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    policy_row_version: u16,
+    has_accepted: bool,
+    accepted_source_bytes: @[u8],
+    candidate_source_bytes: @[u8]
+) {
+    |fp|::init_comparison_context(enc, policy_row_version, has_accepted, accepted_source_bytes, candidate_source_bytes)
+}
+
+public machine rc_detect_root_role_contract_break(
+    has_baseline: bool,
+    old_root_digest: @[u8; 32],
+    new_root_digest: @[u8; 32],
+    old_role: u8,
+    new_role: u8
+) -> u8 {
+    |asm|::detect_root_role_contract_break(has_baseline, old_root_digest, new_root_digest, old_role, new_role)
 }
