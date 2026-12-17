@@ -335,3 +335,77 @@ public machine test_snapshot_metadata_codec_and_retained_storage_custody()
     };
     assert_true(!|sm|::validate_git_retained_storage_custody(empty_custody, 77u64, 1048576u64));
 }
+
+public machine test_cached_utf8_views_share_entry_across_direct_and_symlink_reads()
+    satisfies CapturedTreeAndSnapshotTests::run
+    crashes? Trap
+{
+    // Tree entries in sorted order:
+    //   slot 0: "a" (dir)
+    //   slot 1: "a/f.omg" (file, valid UTF-8 including multi-byte "é" = 0xC3 0xA9)
+    //   slot 2: "a/l.omg" (symlink -> "a/f.omg")
+    //   slot 3: "raw.bin" (file, invalid UTF-8 bytes 0xFF 0xFE)
+    let dir_a: |ct|::Path32 = p32_from(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u64);
+    let file_f: |ct|::Path32 = p32_from(97u8, 47u8, 102u8, 46u8, 111u8, 109u8, 103u8, 0u8, 7u64);
+    let link_l: |ct|::Path32 = p32_from(97u8, 47u8, 108u8, 46u8, 111u8, 109u8, 103u8, 0u8, 7u64);
+    let raw_bin: |ct|::Path32 = p32_from(114u8, 97u8, 119u8, 46u8, 98u8, 105u8, 110u8, 0u8, 7u64);
+
+    mutable tree: |ct|::CapturedTree = |ct|::tree_new();
+    |ct|::tree_insert(@mutable tree, |ct|::TreeEntry { path: dir_a, kind: |ct|::NODE_DIRECTORY, symlink_target: |ct|::empty_path32() });
+    |ct|::tree_insert(@mutable tree, |ct|::TreeEntry { path: file_f, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
+    |ct|::tree_insert(@mutable tree, |ct|::TreeEntry { path: link_l, kind: |ct|::NODE_SYMLINK, symlink_target: file_f });
+    |ct|::tree_insert(@mutable tree, |ct|::TreeEntry { path: raw_bin, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
+    assert_true(tree.err == |ct|::TREE_OK && tree.len == 4u64);
+
+    // resolve_direct_index hits canonical dir/file in one lookup and returns NONE_SLOT for symlinks.
+    assert_true(|ct|::tree_resolve_direct_index(@tree, dir_a) == 0u64);
+    assert_true(|ct|::tree_resolve_direct_index(@tree, file_f) == 1u64);
+    assert_true(|ct|::tree_resolve_direct_index(@tree, link_l) == |ct|::NONE_SLOT);
+    assert_true(|ct|::tree_resolve_direct_index(@tree, raw_bin) == 3u64);
+
+    // Payload bytes: "ok\xc3\xa9" (4 bytes) + "\xff\xfe" (2 bytes).
+    let payloads: [u8; 6] = [111u8, 107u8, 195u8, 169u8, 255u8, 254u8];
+    let spans: [|ct|::FilePayloadSpan; 4] = [
+        |ct|::FilePayloadSpan { start: 0u64, len: 0u64 },
+        |ct|::FilePayloadSpan { start: 0u64, len: 4u64 },
+        |ct|::FilePayloadSpan { start: 0u64, len: 0u64 },
+        |ct|::FilePayloadSpan { start: 4u64, len: 2u64 }
+    ];
+    mutable cache: |ct|::Utf8ViewCache = |ct|::utf8_view_cache_new();
+
+    // First direct read validates UTF-8 once and caches UTF8_VIEW_VALID at slot 1.
+    let first: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached(@tree, @spans[..], @payloads[..], @mutable cache, file_f);
+    assert_true(first.err == |ct|::TREE_OK && first.entry_index == 1u64 && first.payload_start == 0u64 && first.payload_len == 4u64);
+    assert_true(!first.reused_cached_view && cache.validations_performed == 1u64);
+
+    // Second direct read reuses the cached view without re-validating.
+    let second: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached(@tree, @spans[..], @payloads[..], @mutable cache, file_f);
+    assert_true(second.err == |ct|::TREE_OK && second.entry_index == 1u64 && second.reused_cached_view);
+    assert_true(cache.validations_performed == 1u64);
+
+    // Symlink read resolves to slot 1 and reuses the exact same cached UTF-8 view!
+    let via_link: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached(@tree, @spans[..], @payloads[..], @mutable cache, link_l);
+    assert_true(via_link.err == |ct|::TREE_OK && via_link.entry_index == 1u64 && via_link.reused_cached_view);
+    assert_true(cache.validations_performed == 1u64);
+
+    // Invalid UTF-8 file fails closed on first and repeated reads while caching the failure.
+    let bad1: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached(@tree, @spans[..], @payloads[..], @mutable cache, raw_bin);
+    assert_true(bad1.err == |ct|::ERR_INVALID_DATA && bad1.entry_index == 3u64 && !bad1.reused_cached_view);
+    assert_true(cache.validations_performed == 2u64);
+
+    let bad2: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached(@tree, @spans[..], @payloads[..], @mutable cache, raw_bin);
+    assert_true(bad2.err == |ct|::ERR_INVALID_DATA && bad2.entry_index == 3u64 && bad2.reused_cached_view);
+    assert_true(cache.validations_performed == 2u64);
+
+    // Reading a directory reports ERR_IS_A_DIRECTORY without touching validation count.
+    let dir_read: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached(@tree, @spans[..], @payloads[..], @mutable cache, dir_a);
+    assert_true(dir_read.err == |ct|::ERR_IS_A_DIRECTORY && cache.validations_performed == 2u64);
+
+    // RFC 3629 strict UTF-8 twins: overlong 0xC0 0x80 and UTF-16 surrogate 0xED 0xA0 0x80 fail closed.
+    let overlong: [u8; 2] = [192u8, 128u8];
+    let surrogate: [u8; 3] = [237u8, 160u8, 128u8];
+    let valid_4b: [u8; 4] = [240u8, 159u8, 152u8, 128u8];
+    assert_true(!|ct|::bytes_are_valid_utf8(@overlong[..]));
+    assert_true(!|ct|::bytes_are_valid_utf8(@surrogate[..]));
+    assert_true(|ct|::bytes_are_valid_utf8(@valid_4b[..]));
+}

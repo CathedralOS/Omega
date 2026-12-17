@@ -10,6 +10,11 @@ public const ERR_PERMISSION_DENIED: u64 = 3u64;
 public const ERR_NOT_A_DIRECTORY: u64 = 4u64;
 public const ERR_NOT_FOUND: u64 = 5u64;
 public const ERR_INVALID_DATA: u64 = 6u64;
+public const ERR_IS_A_DIRECTORY: u64 = 7u64;
+
+public const UTF8_VIEW_UNCHECKED: u8 = 0u8;
+public const UTF8_VIEW_VALID: u8 = 1u8;
+public const UTF8_VIEW_INVALID: u8 = 2u8;
 
 public const NODE_DIRECTORY: u64 = 1u64;
 public const NODE_FILE: u64 = 2u64;
@@ -822,6 +827,290 @@ public machine tree_resolve(
                         link_hops: 0u64
                     }
             }
+        }
+    }
+}
+
+// =========================================================================
+// Lazy cached UTF-8 views (`#19385`, `capture/tree.rs`)
+// Mirrors `CapturedSourceTree::resolve_direct_index`, `utf8_views`, and
+// `CapturedSourceTree::read_to_string`: validates UTF-8 at most once per
+// entry slot across repeated direct and symlink reads, caching both valid
+// views and invalid-UTF-8 failures.
+// =========================================================================
+
+public data FilePayloadSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data Utf8ViewCache [copy] {
+    states: [u8; 16];
+    validations_performed: u64;
+}
+
+public data CachedUtf8ReadOutcome [copy] {
+    err: u64;
+    entry_index: u64;
+    payload_start: u64;
+    payload_len: u64;
+    reused_cached_view: bool;
+}
+
+public machine utf8_view_cache_new(
+) -> Utf8ViewCache
+    reaches none
+{
+    Utf8ViewCache {
+        states: [
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        validations_performed: 0u64
+    }
+}
+
+machine is_utf8_cont(
+    b: u8
+) -> bool
+    reaches none
+{
+    b >= 128u8 && b <= 191u8
+}
+
+// Strict RFC 3629 UTF-8 validation (rejects overlong sequences, UTF-16
+// surrogates U+D800..U+DFFF, and code points above U+10FFFF).
+public machine bytes_are_valid_utf8(
+    bytes: @[u8]
+) -> bool
+    reaches none
+{
+    scan(bytes, 0u64)
+
+    machine scan(
+        buf: @[u8],
+        index: u64
+    ) -> bool
+        reaches none
+        requires index <= buf.length
+        terminates by buf.length - index
+    {
+        transition index < buf.length {
+            false -> true,
+            true -> {
+                let tail: @[u8] = @buf[index..buf.length];
+                let b0: u8 = tail[0u64];
+                match b0 <= 127u8 {
+                    true -> scan(buf, index + 1u64),
+                    false ->
+                        match b0 >= 194u8 && b0 <= 223u8 {
+                            true ->
+                                match tail.length >= 2u64 && is_utf8_cont(tail[1u64]) {
+                                    true -> scan(buf, index + 2u64),
+                                    false -> false
+                                },
+                            false ->
+                                match b0 >= 224u8 && b0 <= 239u8 {
+                                    true ->
+                                        match tail.length >= 3u64 {
+                                            false -> false,
+                                            true -> {
+                                                let b1: u8 = tail[1u64];
+                                                let b2: u8 = tail[2u64];
+                                                let b1_ok: bool = match b0 == 224u8 {
+                                                    true -> b1 >= 160u8 && b1 <= 191u8,
+                                                    false ->
+                                                        match b0 == 237u8 {
+                                                            true -> b1 >= 128u8 && b1 <= 159u8,
+                                                            false -> is_utf8_cont(b1)
+                                                        }
+                                                };
+                                                match b1_ok && is_utf8_cont(b2) {
+                                                    true -> scan(buf, index + 3u64),
+                                                    false -> false
+                                                }
+                                            }
+                                        },
+                                    false ->
+                                        match b0 >= 240u8 && b0 <= 244u8 {
+                                            true ->
+                                                match tail.length >= 4u64 {
+                                                    false -> false,
+                                                    true -> {
+                                                        let b1: u8 = tail[1u64];
+                                                        let b2: u8 = tail[2u64];
+                                                        let b3: u8 = tail[3u64];
+                                                        let b1_ok: bool = match b0 == 240u8 {
+                                                            true -> b1 >= 144u8 && b1 <= 191u8,
+                                                            false ->
+                                                                match b0 == 244u8 {
+                                                                    true -> b1 >= 128u8 && b1 <= 143u8,
+                                                                    false -> is_utf8_cont(b1)
+                                                                }
+                                                        };
+                                                        match b1_ok && is_utf8_cont(b2) && is_utf8_cont(b3) {
+                                                            true -> scan(buf, index + 4u64),
+                                                            false -> false
+                                                        }
+                                                    }
+                                                },
+                                            false -> false
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `CapturedSourceTree::resolve_direct_index` (`tree.rs:128-137`, #19385):
+// returns the sorted entry index directly for canonical file/directory entries
+// without symlink traversal, or `NONE_SLOT` for symlinks/missing/invalid paths.
+public machine tree_resolve_direct_index(
+    tree: @CapturedTree,
+    path: Path32
+) -> u64 {
+    match validate_entry_path(path) == TREE_OK {
+        false -> NONE_SLOT,
+        true -> {
+            let slot: u64 = tree_find(tree, path);
+            match slot < tree.len && slot < 16u64 {
+                false -> NONE_SLOT,
+                true -> {
+                    let kind: u64 = tree.entries[slot].kind;
+                    match kind == NODE_DIRECTORY || kind == NODE_FILE {
+                        true -> slot,
+                        false -> NONE_SLOT
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine failed_utf8_read(
+    err: u64,
+    entry_index: u64,
+    reused: bool
+) -> CachedUtf8ReadOutcome
+    reaches none
+{
+    CachedUtf8ReadOutcome {
+        err: err,
+        entry_index: entry_index,
+        payload_start: 0u64,
+        payload_len: 0u64,
+        reused_cached_view: reused
+    }
+}
+
+// Mirrors `CapturedSourceTree::read_to_string` (`tree.rs:348-370`, #19385):
+// resolves direct entries in one lookup or falls back to contained symlink
+// resolution, then consults and lazily populates `cache.states[slot]`.
+public machine tree_read_to_string_cached(
+    tree: @CapturedTree,
+    payload_spans: @[FilePayloadSpan],
+    payload_bytes: @[u8],
+    cache: @mutable Utf8ViewCache,
+    path: Path32
+) -> CachedUtf8ReadOutcome {
+    let direct: u64 = tree_resolve_direct_index(tree, path);
+    match direct < tree.len && direct < 16u64 {
+        true -> read_entry_at_slot(tree, direct, payload_spans, payload_bytes, cache),
+        false -> {
+            let resolved: ResolveResult = tree_resolve(tree, path);
+            match resolved.err != TREE_OK {
+                true -> failed_utf8_read(resolved.err, NONE_SLOT, false),
+                false -> {
+                    let slot: u64 = tree_find(tree, resolved.resolved);
+                    match slot < tree.len && slot < 16u64 {
+                        false -> failed_utf8_read(ERR_IS_A_DIRECTORY, NONE_SLOT, false),
+                        true -> read_entry_at_slot(tree, slot, payload_spans, payload_bytes, cache)
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_entry_at_slot(
+        tree: @CapturedTree,
+        slot: u64,
+        payload_spans: @[FilePayloadSpan],
+        payload_bytes: @[u8],
+        cache: @mutable Utf8ViewCache
+    ) -> CachedUtf8ReadOutcome
+        requires slot < 16u64
+    {
+        let kind: u64 = tree.entries[slot].kind;
+        match kind == NODE_DIRECTORY {
+            true -> failed_utf8_read(ERR_IS_A_DIRECTORY, slot, false),
+            false ->
+                match kind != NODE_FILE || slot >= payload_spans.length {
+                    true -> failed_utf8_read(ERR_INVALID_DATA, slot, false),
+                    false -> {
+                        let span: FilePayloadSpan = payload_spans[slot];
+                        match span.start <= payload_bytes.length {
+                            false -> failed_utf8_read(ERR_INVALID_DATA, slot, false),
+                            true -> {
+                                let tail: @[u8] = @payload_bytes[span.start..payload_bytes.length];
+                                match span.len <= tail.length {
+                                    false -> failed_utf8_read(ERR_INVALID_DATA, slot, false),
+                                    true -> {
+                                        let cached_state: u8 = cache.states[slot];
+                                        match cached_state == UTF8_VIEW_VALID {
+                                            true ->
+                                                CachedUtf8ReadOutcome {
+                                                    err: TREE_OK,
+                                                    entry_index: slot,
+                                                    payload_start: span.start,
+                                                    payload_len: span.len,
+                                                    reused_cached_view: true
+                                                },
+                                            false ->
+                                                match cached_state == UTF8_VIEW_INVALID {
+                                                    true -> failed_utf8_read(ERR_INVALID_DATA, slot, true),
+                                                    false -> {
+                                                        cache.validations_performed = cache.validations_performed +% 1u64;
+                                                        match bytes_are_valid_utf8(@tail[0u64..span.len]) {
+                                                            true -> {
+                                                                cache.states[slot] = UTF8_VIEW_VALID;
+                                                                CachedUtf8ReadOutcome {
+                                                                    err: TREE_OK,
+                                                                    entry_index: slot,
+                                                                    payload_start: span.start,
+                                                                    payload_len: span.len,
+                                                                    reused_cached_view: false
+                                                                }
+                                                            },
+                                                            false -> {
+                                                                cache.states[slot] = UTF8_VIEW_INVALID;
+                                                                failed_utf8_read(ERR_INVALID_DATA, slot, false)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
         }
     }
 }
