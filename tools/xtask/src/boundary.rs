@@ -1783,6 +1783,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "package_manager_lockfile_primitives",
             "package_manager_review_build_session",
             "package_manager_review_compare",
+            "package_manager_review_inspect",
             "package_manager_transaction_review_and_state",
             "package_review_decision",
             "pm_dependency_declarations_edit",
