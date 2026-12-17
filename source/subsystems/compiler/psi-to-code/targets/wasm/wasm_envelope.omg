@@ -1,30 +1,191 @@
-use {backend_wasm_id_table_and_imports_exports}/id_table_and_imports_exports.omg as wasm_sub_00;
-use {backend_wasm_lower_ops}/lower_ops.omg as wasm_sub_01;
+use {backend_wasm_emit_and_component_wrap}/emit_and_component_wrap.omg as wasm_emit;
+use {backend_wasm_id_table_and_imports_exports}/id_table_and_imports_exports.omg as wasm_ids;
+use {backend_wasm_lower_function_and_coroutine}/lower_function_and_coroutine.omg as wasm_fn;
+use {backend_wasm_lower_ops}/lower_ops.omg as wasm_ops;
 
 public const WASM_SUB_ENVELOPE_OK: u64 = 0u64;
+public const WASM_ENVELOPE_ERR_DISABLED: u64 = 1u64;
+public const WASM_ENVELOPE_ERR_IMPORT_PLAN: u64 = 2u64;
+public const WASM_ENVELOPE_ERR_OP_LOWERING: u64 = 3u64;
+public const WASM_ENVELOPE_ERR_WRAPPER_POLICY: u64 = 4u64;
+public const WASM_ENVELOPE_ERR_ATOMIC_GEOMETRY: u64 = 5u64;
 
 public data WasmEnvelopeResult [copy] {
     status: u64;
     checked_subpackages: u64;
 }
 
-machine touch_u64(
-    value: u64
-) -> u64 {
-    value
+public data WasmClosureSpec [copy] {
+    boundary_id_a: u64;
+    boundary_id_b: u64;
+    include_proc_exit: bool;
+    require_proc_exit: bool;
+    arith_value_kind: u64;
+    arith_operator: u64;
+    arith_signed: bool;
+    range_start: u64;
+    range_end: u64;
+    fixed_length: u64;
+    element_stride_bytes: u64;
+    is_foreign_shared_library: bool;
+    has_entry_machine: bool;
+    is_component_target: bool;
+    entry_has_result: bool;
+    require_start_wrapper: bool;
+    indirect_table_entries: u64;
+    atomic_scalar_kind: u64;
+    atomic_bit_width: u64;
+    atomic_signed: bool;
+}
+
+public machine default_wasm_closure_spec(
+) -> WasmClosureSpec
+    reaches none
+{
+    WasmClosureSpec {
+        boundary_id_a: 1u64,
+        boundary_id_b: 2u64,
+        include_proc_exit: true,
+        require_proc_exit: true,
+        arith_value_kind: |wasm_ops|::WASM_VALUE_I64,
+        arith_operator: |wasm_ops|::ARITH_OP_DIVIDE,
+        arith_signed: false,
+        range_start: 2u64,
+        range_end: 6u64,
+        fixed_length: 8u64,
+        element_stride_bytes: 4u64,
+        is_foreign_shared_library: false,
+        has_entry_machine: true,
+        is_component_target: false,
+        entry_has_result: true,
+        require_start_wrapper: true,
+        indirect_table_entries: 3u64,
+        atomic_scalar_kind: |wasm_fn|::SCALAR_INT,
+        atomic_bit_width: 64u64,
+        atomic_signed: false
+    }
+}
+
+public machine admit_wasm_closure(
+    spec: WasmClosureSpec
+) -> WasmEnvelopeResult
+    reaches none
+{
+    // 1. backend_wasm_id_table_and_imports_exports: deduplicated import planning + proc_exit + boundary signature.
+    mutable import_plan: |wasm_ids|::WasmImportPlanTable;
+    |wasm_ids|::import_plan_reset(@mutable import_plan);
+    |wasm_ids|::import_plan_push(@mutable import_plan, spec.boundary_id_a, 100u64, 200u64);
+    |wasm_ids|::import_plan_push(@mutable import_plan, spec.boundary_id_b, 100u64, 200u64);
+    match spec.include_proc_exit {
+        true -> |wasm_ids|::import_plan_push(@mutable import_plan, 999u64, |wasm_ids|::WASI_SNAPSHOT_PREVIEW1_MODULE_ID, |wasm_ids|::WASI_PROC_EXIT_NAME_ID),
+        false -> {}
+    };
+    mutable has_proc_exit: bool = false;
+    mutable proc_exit_func: u64 = 0u64;
+    |wasm_ids|::import_plan_proc_exit_func(@import_plan, @mutable has_proc_exit, @mutable proc_exit_func);
+
+    let boundary_params: [|wasm_ids|::BoundaryParamSpec; 1] = [|wasm_ids|::BoundaryParamSpec { param_kind: |wasm_ids|::PARAM_KIND_SCALAR, scalar_val_type: |wasm_ids|::VAL_TYPE_I32 }];
+    mutable lowered_sig: |wasm_ids|::LoweredBoundarySignature;
+    |wasm_ids|::plan_boundary_func_signature(@boundary_params[..], |wasm_ids|::RESULT_KIND_UNIT, |wasm_ids|::VAL_TYPE_I32, false, false, @mutable lowered_sig);
+
+    let expected_entries: u64 = match spec.include_proc_exit {
+        true -> 3u64,
+        false -> 2u64
+    };
+    let expected_unique: u64 = match spec.include_proc_exit {
+        true -> 2u64,
+        false -> 1u64
+    };
+    let imports_ok: bool = import_plan.entry_count == expected_entries && import_plan.unique_import_count == expected_unique && lowered_sig.ok
+        && lowered_sig.param_count == 1u64 && (!spec.require_proc_exit || (has_proc_exit && proc_exit_func == 1u64));
+
+    match imports_ok {
+        false -> WasmEnvelopeResult {
+                status: WASM_ENVELOPE_ERR_IMPORT_PLAN,
+                checked_subpackages: 0u64
+            },
+        true -> {
+            // 2. backend_wasm_lower_ops: opcode selection, fixed element-view range bounds, and compact bswap.
+            let arith_opcode: u64 = |wasm_ops|::select_integer_arithmetic_opcode(spec.arith_value_kind, spec.arith_operator, spec.arith_signed);
+            let range_args_valid: bool = spec.range_start <= 0x00000000FFFFFFFFu64 && spec.element_stride_bytes <= 0x00000000FFFFFFFFu64;
+            let range_ok: bool = match range_args_valid {
+                false -> false,
+                true -> {
+                    let range_plan: |wasm_ops|::ElementViewFixedRangePlan = |wasm_ops|::plan_element_view_fixed_range(
+                        spec.range_start,
+                        spec.range_end,
+                        true,
+                        spec.fixed_length,
+                        false,
+                        spec.element_stride_bytes
+                    );
+                    !range_plan.emits_unconditional_trap && !range_plan.needs_runtime_end_check
+                }
+            };
+            let bswap_ok: bool = |wasm_ops|::eval_compact_bswap32(0x12345678u32) == 0x78563412u32;
+            match arith_opcode != |wasm_ops|::OPCODE_NONE && range_ok && bswap_ok {
+                false -> WasmEnvelopeResult {
+                        status: WASM_ENVELOPE_ERR_OP_LOWERING,
+                        checked_subpackages: 1u64
+                    },
+                true -> {
+                    // 3. backend_wasm_emit_and_component_wrap: entry wrapper policy and indirect call table sizing.
+                    let wrapper_policy: u64 = |wasm_emit|::decide_entry_wrapper_policy(
+                        spec.is_foreign_shared_library,
+                        spec.has_entry_machine,
+                        spec.is_component_target,
+                        spec.entry_has_result,
+                        has_proc_exit
+                    );
+                    let table_ok: bool = match spec.indirect_table_entries <= 1000000u64 {
+                        false -> false,
+                        true -> {
+                            let table_plan: |wasm_emit|::IndirectCallTablePlan = |wasm_emit|::plan_indirect_call_table(spec.indirect_table_entries);
+                            match spec.indirect_table_entries == 0u64 {
+                                true -> !table_plan.emitted && table_plan.table_length == 0u64,
+                                false ->
+                                    table_plan.emitted && table_plan.table_length == spec.indirect_table_entries + 1u64 && table_plan.first_populated_slot == 1u64
+                            }
+                        }
+                    };
+                    let wrapper_ok: bool = (!spec.require_start_wrapper || wrapper_policy != |wasm_emit|::ENTRY_WRAPPER_NONE) && table_ok;
+                    match wrapper_ok {
+                        false -> WasmEnvelopeResult {
+                                status: WASM_ENVELOPE_ERR_WRAPPER_POLICY,
+                                checked_subpackages: 2u64
+                            },
+                        true -> {
+                            // 4. backend_wasm_lower_function_and_coroutine: atomic scalar geometry validation.
+                            let atomic_geom: |wasm_fn|::AtomicScalarGeometry = |wasm_fn|::compute_atomic_scalar_geometry(
+                                spec.atomic_scalar_kind,
+                                spec.atomic_bit_width,
+                                spec.atomic_signed
+                            );
+                            match atomic_geom.byte_size > 0u8 {
+                                false -> WasmEnvelopeResult {
+                                        status: WASM_ENVELOPE_ERR_ATOMIC_GEOMETRY,
+                                        checked_subpackages: 3u64
+                                    },
+                                true -> WasmEnvelopeResult { status: WASM_SUB_ENVELOPE_OK, checked_subpackages: 4u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine validate_wasm_envelope(
     enabled: bool
-) -> WasmEnvelopeResult {
+) -> WasmEnvelopeResult
+    reaches none
+{
     transition !enabled {
-        true -> {
-            WasmEnvelopeResult { status: 1u64, checked_subpackages: 0u64 }
-        },
-        false -> {
-            _ = touch_u64(|wasm_sub_00|::MAX_FLAT_ENTRIES);
-            _ = touch_u64(|wasm_sub_01|::WASM_VALUE_I32);
-            WasmEnvelopeResult { status: WASM_SUB_ENVELOPE_OK, checked_subpackages: 2u64 }
-        }
+        true -> WasmEnvelopeResult {
+                status: WASM_ENVELOPE_ERR_DISABLED,
+                checked_subpackages: 0u64
+            },
+        false -> admit_wasm_closure(default_wasm_closure_spec())
     }
 }
