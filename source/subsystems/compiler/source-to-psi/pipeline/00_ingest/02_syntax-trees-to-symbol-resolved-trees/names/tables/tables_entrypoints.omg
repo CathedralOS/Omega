@@ -1,0 +1,15 @@
+use handle_map.omg as hm;
+use spelled_integers.omg as si;
+
+public machine tables_hkey_eq(
+    a: |hm|::HandleKey,
+    b: |hm|::HandleKey
+) -> bool {
+    |hm|::hkey_eq(a, b)
+}
+
+public machine tables_carrier_has_fixed_roster_slot(
+    bits: u64
+) -> bool {
+    |si|::carrier_has_fixed_roster_slot(bits)
+}

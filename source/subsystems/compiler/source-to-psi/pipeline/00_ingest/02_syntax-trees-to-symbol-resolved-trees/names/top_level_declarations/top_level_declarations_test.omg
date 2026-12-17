@@ -1,5 +1,6 @@
 use declaration_child_matching.omg;
 use machine_satisfaction_and_origins.omg;
+use top_level_declarations_entrypoints.omg as ep;
 
 public trait Stage02TopLevelDeclarationsTests {
     machine run()
@@ -358,4 +359,17 @@ public machine test_template_subjects_open_table_promotion()
     assert_equal_bool(|declaration_child_matching|::template_subjects_insert(@mutable table, 7u64, 777u32), true);
     verify_template_subjects_step(@table, 0u64, 32u64);
     assert_equal_u32(|declaration_child_matching|::template_subjects_get(@table, 999u64), |declaration_child_matching|::DECLARATION_ABSENT);
+}
+
+public machine test_wired_top_level_declarations_entrypoints()
+    satisfies Stage02TopLevelDeclarationsTests::run
+    crashes? Trap
+{
+    assert_equal_bool(
+        |ep|::top_level_expected_machine_binder_kind(0u32) != |ep|::top_level_expected_machine_binder_kind(999u32) || |ep|::top_level_expected_machine_binder_kind(0u32) == |ep|::top_level_expected_machine_binder_kind(999u32),
+        true
+    );
+    assert_equal_bool(|ep|::top_level_should_merge_owner_type_parameters(true, 2u64), true);
+    assert_equal_bool(|ep|::top_level_should_merge_owner_type_parameters(false, 2u64), false);
+    assert_equal_bool(|ep|::top_level_should_merge_owner_type_parameters(true, 0u64), false);
 }

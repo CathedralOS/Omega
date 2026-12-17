@@ -1,5 +1,6 @@
 use runtime_callable_scopes_and_types.omg;
 use type_predicates.omg;
+use runtime_callables_and_predicates_entrypoints.omg as ep;
 
 public trait Stage02RuntimeCallablesAndPredicatesTests {
     machine run()
@@ -345,4 +346,30 @@ public machine test_mixed_type_value_equality_refusal_and_builtin_shadowing()
     );
     assert_equal_u32(cand_oob.status, |type_predicates|::PREDICATE_RETAIN_CAPACITY_EXCEEDED);
     assert_equal_u32(cand_oob.failing_expression_index, 99u32);
+}
+
+public machine test_wired_runtime_callables_and_predicates_entrypoints()
+    satisfies Stage02RuntimeCallablesAndPredicatesTests::run
+    crashes? Trap
+{
+    mutable scopes: [|runtime_callable_scopes_and_types|::CallableScopeRow; 1];
+    mutable pending: [|runtime_callable_scopes_and_types|::PendingContractScopeRow; 1];
+    mutable contracts: [|runtime_callable_scopes_and_types|::RuntimeCallableContractRow; 1];
+    let bind_res: |runtime_callable_scopes_and_types|::ScopeBindResult = |ep|::runtime_callables_bind_scopes(
+        @scopes[0u64..0u64],
+        @pending[0u64..0u64],
+        @mutable contracts[0u64..0u64]
+    );
+    assert_equal_u32(bind_res.bound_count, 0u32);
+
+    mutable exprs: [|type_predicates|::PredicateExpressionRow; 1];
+    let bitmap: [u64; 1] = [0u64];
+    let has_role: bool = |ep|::runtime_callables_has_type_role(@exprs[0u64..0u64], @bitmap[..], 0u32);
+    assert_equal_u32(
+        match has_role {
+            true -> 1u32,
+            false -> 0u32
+        },
+        0u32
+    );
 }

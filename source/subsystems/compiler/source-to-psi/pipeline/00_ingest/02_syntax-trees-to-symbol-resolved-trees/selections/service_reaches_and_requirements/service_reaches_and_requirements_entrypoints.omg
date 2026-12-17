@@ -1,0 +1,34 @@
+use service_reaches.omg as sr;
+use signature_free_requirements.omg as sfr;
+
+public machine service_reaches_validate_application(
+    service_is_generic: bool,
+    has_arguments: bool,
+    has_lifetime_arguments: bool
+) -> u32 {
+    |sr|::validate_service_application(service_is_generic, has_arguments, has_lifetime_arguments)
+}
+
+public machine service_reaches_resolve_signature_free_requirement(
+    path_segment_count: u32,
+    trait_lookup_kind: u32,
+    unique_trait_index: u32,
+    target_requirement_name_hash: u64,
+    traits: @[|sfr|::TraitNodeRow],
+    requirements: @[|sfr|::TraitRequirementRow],
+    parent_trait_indices: @[u32],
+    visited_bitmap: @mutable [u64],
+    work_stack: @mutable [u32]
+) -> |sfr|::SignatureFreeResolutionOutcome {
+    |sfr|::resolve_signature_free_requirement(
+        path_segment_count,
+        trait_lookup_kind,
+        unique_trait_index,
+        target_requirement_name_hash,
+        traits,
+        requirements,
+        parent_trait_indices,
+        visited_bitmap,
+        work_stack
+    )
+}
