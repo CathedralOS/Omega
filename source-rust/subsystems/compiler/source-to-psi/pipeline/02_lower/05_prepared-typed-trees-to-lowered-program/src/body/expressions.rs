@@ -410,12 +410,13 @@ pub enum ExpressionKind {
         index: Box<Expression>,
         bits: u16,
     },
-    /// Writes an unaligned little-endian 32-bit or 64-bit unsigned integer to a
-    /// mutable byte view at `index`, requiring `embed(index) + (bits / 8) <= embed(length)`.
+    /// A sealed cache or spin operation with its checked memory operands.
     CpuHint {
         primitive: language_core::sealed_intrinsics::CpuHintPrimitive,
         operands: Vec<Expression>,
     },
+    /// Writes an unaligned little-endian 32-bit or 64-bit unsigned integer to a
+    /// mutable byte view at `index`, requiring `embed(index) + (bits / 8) <= embed(length)`.
     ByteWordStore {
         base: Box<Expression>,
         index: Box<Expression>,
