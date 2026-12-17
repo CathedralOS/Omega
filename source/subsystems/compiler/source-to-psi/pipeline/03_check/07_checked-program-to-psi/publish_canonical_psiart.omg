@@ -2559,7 +2559,9 @@ machine emit_place(
                         }
                     }
                 },
-                !local.is_param && local.is_mutable && !|projection|::nominal(@typed.pool, local.type_id) && !(|typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_ARRAY && workspace.last_borrow[a - 1] != 0) ->
+                // Zeroed storage is already a local place even when no
+                // borrow follows. The store below checks its producer.
+                !local.is_param && local.is_mutable && !|projection|::nominal(@typed.pool, local.type_id) && !(|typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_ARRAY && (local.defaulted || workspace.last_borrow[a - 1] != 0)) ->
                     invalid,
                 inst.op == |lowered_ir|::OP_STORE_LOCAL -> {
                     transition {

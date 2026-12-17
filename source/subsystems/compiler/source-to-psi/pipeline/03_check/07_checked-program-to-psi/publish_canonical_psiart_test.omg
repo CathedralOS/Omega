@@ -7427,6 +7427,50 @@ public machine test_returned_loan_needs_an_uninterrupted_binding_chain(
     require_ok(|returned_borrow|::consumer_slot(@typed, @program, reference, 4, 5) == 0);
 }
 
+public machine test_defaulted_array_read_without_a_loan(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let array: u32 = |typed_table|::intern_array(@mutable typed.pool, |typed_table|::TYPE_U64, |typed_table|::FixedArrayLength::Literal { value: 257 });
+    let local: u32 = |lowered_ir|::append_local(@mutable program, 100, array, false, true);
+    program.locals[0].defaulted = true;
+    program.machines[0].local_count = 1;
+    program.insts[2] = |lowered_ir|::LoweredInst {
+        op: |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        type_id: array,
+        ..
+    };
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_STORE_LOCAL, array, local, 3, 0);
+    let loaded: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_LOAD_LOCAL, array, local, 0, 0);
+    let index: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0, 0, 256);
+    let element: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_INDEX_READ, |typed_table|::TYPE_U64, loaded, index, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, 1, |lowered_ir|::TERM_RETURN, element, 0, 0, 0);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    let published: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(published.ok && published.written > 0);
+    require_ok(bufs.workspace.input.struct_ops[0].op_tag == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+    program.insts[2].arg_b = 257;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.insts[2].arg_b = 0;
+    program.locals[0].defaulted = false;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
 public machine test_terminal_arms_discard_affine_storage_after_a_shared_array_loan(
     bufs: @mutable CanonicalPsiartTestBufs
 )
