@@ -3599,3 +3599,42 @@ fn const_literal_static_arg_encodes_via_spec_const_value_without_type_id_collisi
         Some(PreparedConstValue::Uint(5))
     );
 }
+
+#[test]
+fn specialization_depth_is_independent_of_root_and_sibling_count() {
+    use super::{MAX_SPECIALIZATION_DEPTH, SpecId, SpecializationWorklist};
+
+    let width = MAX_SPECIALIZATION_DEPTH + 1;
+    let mut work = SpecializationWorklist::with_capacity(width);
+    for slot in 0..width {
+        work.push(SpecId::from_zero_based(slot));
+    }
+    assert_eq!(
+        work.pop().unwrap().unwrap(),
+        SpecId::from_zero_based(width - 1)
+    );
+    for slot in width..2 * width {
+        work.push(SpecId::from_zero_based(slot));
+    }
+    for slot in (width..2 * width).rev().chain((0..width - 1).rev()) {
+        assert_eq!(work.pop().unwrap().unwrap(), SpecId::from_zero_based(slot));
+    }
+    assert!(work.pop().is_none());
+}
+
+#[test]
+fn specialization_depth_refuses_the_first_excessive_descendant() {
+    use super::{MAX_SPECIALIZATION_DEPTH, SpecId, SpecializationWorklist};
+
+    let mut work = SpecializationWorklist::with_capacity(1);
+    for slot in 0..MAX_SPECIALIZATION_DEPTH {
+        let id = SpecId::from_zero_based(slot);
+        work.push(id);
+        assert_eq!(work.pop().unwrap().unwrap(), id);
+    }
+    let excess = SpecId::from_zero_based(MAX_SPECIALIZATION_DEPTH);
+    work.push(excess);
+    let refusal = work.pop().unwrap().unwrap_err();
+    assert_eq!(refusal.kind, PrepareRefusalKind::SpecializationDepthLimit);
+    assert_eq!(refusal.specialization, Some(excess));
+}
