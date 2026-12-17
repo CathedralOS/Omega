@@ -567,9 +567,13 @@ impl ResolvedSideTable {
 
     /// Forwarded specializations retain the descriptor symbol without the original call span.
     pub fn has_static_conformance(&self, implementation: SymbolId, required: SymbolId) -> bool {
-        self.static_descriptors.iter().any(|(_, descriptor)| {
-            descriptor.symbol == implementation && descriptor.implemented_trait == Some(required)
-        })
+        let expected = StaticDescriptor::Conformance {
+            symbol: implementation,
+            implemented_trait: Some(required),
+        };
+        self.static_descriptors
+            .iter()
+            .any(|(_, descriptor)| *descriptor == expected)
     }
 
     pub fn bind_conformance_member(&mut self, owner: SymbolId, ordinal: usize, member: SymbolId) {
