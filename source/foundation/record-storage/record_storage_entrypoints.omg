@@ -1,0 +1,31 @@
+// Unified package entrypoints for foundation record storage.
+use limits.omg;
+use reader.omg;
+use values.omg;
+use writer.omg;
+
+public machine record_limits_default(
+) -> |limits|::RecordLimits {
+    |limits|::record_limits_default()
+}
+
+public machine rr_init(
+    r: @mutable |reader|::RecordReader,
+    bytes_len: u64,
+    lim: |limits|::RecordLimits
+) -> |limits|::RecordStatus {
+    |reader|::rr_init(r, bytes_len, lim)
+}
+
+public machine is_unicode_scalar(
+    code_point: u32
+) -> bool {
+    |values|::is_unicode_scalar(code_point)
+}
+
+public machine rw_init(
+    w: @mutable |writer|::RecordWriter,
+    lim: |limits|::RecordLimits
+) {
+    |writer|::rw_init(w, lim)
+}

@@ -1,0 +1,47 @@
+// Unified package entrypoints for application inspection and reporting.
+use diagnostic_output.omg;
+use diagnostics.omg;
+use measurements.omg;
+use metrics.omg;
+use summary.omg;
+
+public machine write_cause_of(
+    message: @[u8],
+    out: @mutable [u8]
+) -> |summary|::SummaryWriteResult
+    ensures result.written <= out.length
+{
+    |diagnostic_output|::write_cause_of(message, out)
+}
+
+public machine should_bypass_diagnostic_grouping(
+    diagnostic_count: u64,
+    all_running_registered_tests: bool
+) -> bool {
+    |diagnostics|::should_bypass_diagnostic_grouping(diagnostic_count, all_running_registered_tests)
+}
+
+public machine validate_non_zero_hex_digest(
+    digest: @[u8],
+    is_baseline: bool
+) -> |measurements|::MeasurementErrorKind {
+    |measurements|::validate_non_zero_hex_digest(digest, is_baseline)
+}
+
+public machine compute_units_per_second(
+    units: u64,
+    microseconds: u64
+) -> u64 {
+    |metrics|::compute_units_per_second(units, microseconds)
+}
+
+public machine append_u64_dec(
+    out: @mutable [u8],
+    pos: u64,
+    value: u64
+) -> |summary|::SummaryWriteResult
+    requires pos <= out.length
+    ensures result.written <= out.length
+{
+    |summary|::append_u64_dec(out, pos, value)
+}

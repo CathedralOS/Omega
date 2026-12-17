@@ -4,6 +4,7 @@
 
 use authorization.omg as auth;
 use storage_access.omg as sa;
+use storage_access_entrypoints.omg as entrypoints;
 
 public trait InterpreterStorageAccessTests {
     machine run()
@@ -193,4 +194,15 @@ public machine test_restrict_to_loan_and_initialization_congruence()
         rights_mask: 7u64
     };
     assert_true(|sa|::check_initialization_compatibility(authority, shared_loan, 16u64, 0u64) == |sa|::SA_ERR_INIT_REQUIRES_EXCLUSIVE);
+}
+
+public machine test_wired_storage_access_entrypoints()
+    satisfies InterpreterStorageAccessTests::run
+    crashes? Trap
+{
+    assert_true(|entrypoints|::ordering_valid_for_load(|auth|::ORD_RECEIVE));
+    assert_true(!|entrypoints|::ordering_valid_for_load(|auth|::ORD_PUBLISH));
+
+    assert_true(|entrypoints|::mask_contains_all(7u64, 5u64));
+    assert_true(!|entrypoints|::mask_contains_all(5u64, 7u64));
 }

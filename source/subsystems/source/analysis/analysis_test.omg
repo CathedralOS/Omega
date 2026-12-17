@@ -3,6 +3,7 @@
 // `layout/tests.rs`, `wire/tests.rs`, plus coverage for `allocation/lifetime.omg`,
 // `allocation/visits.omg`, `layout/constraints.omg`, `timings.omg`, and `analysis.omg`.
 
+use analysis_entrypoints.omg as entrypoints;
 use model.omg;
 use timings.omg;
 use layout/ordering.omg;
@@ -2300,4 +2301,22 @@ public machine test_wired_all_source_analysis_modules()
         @mutable enc_out[..]
     );
     require_true(enc.status == |wire|::WIRE_OK && enc.bytes_written > 0u64);
+}
+
+public machine test_wired_source_analysis_entrypoints()
+    satisfies SourceAnalysisTests::run
+    crashes? Trap
+{
+    require_true(|entrypoints|::analysis_allocation_eligible(true, 1024u64, false, 0u64, 64u64));
+    require_true(!|entrypoints|::analysis_allocation_eligible(true, 16u64, false, 0u64, 64u64));
+
+    mutable cfg: |model|::Config = |entrypoints|::config_default();
+    require_true(|entrypoints|::config_validate(cfg) == |model|::CONFIG_OK);
+    cfg.padding = false;
+    cfg.sparse = false;
+    cfg.allocations = false;
+    require_true(|entrypoints|::config_validate(cfg) == |model|::CONFIG_ERR_NO_RULES);
+
+    let t: |timings|::Timings = |entrypoints|::timings_default();
+    require_true(t.layout.elapsed_nanos == 0u64 && t.report.calls == 0u64);
 }

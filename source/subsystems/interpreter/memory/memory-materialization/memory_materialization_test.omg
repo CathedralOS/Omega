@@ -1,9 +1,10 @@
 // Unit tests for interpreter memory materialization: fragment_writes,
 // materialization, and field_codec.
 
+use field_codec.omg as fc;
 use fragment_writes.omg as fw;
 use materialization.omg as mat;
-use field_codec.omg as fc;
+use memory_materialization_entrypoints.omg as entrypoints;
 
 public trait InterpreterMemoryMaterializationTests {
     machine run()
@@ -328,4 +329,20 @@ public machine test_field_codec_stage_scalar_and_decode_aggregate()
     assert_true(rep_out[3u64] == 4u8);
     assert_true(rep_out[4u64] == 5u8);
     assert_true(rep_out[5u64] == 6u8);
+}
+
+public machine test_wired_memory_materialization_entrypoints()
+    satisfies InterpreterMemoryMaterializationTests::run
+    crashes? Trap
+{
+    let empty_entries: [|fw|::LayoutEntry; 0] = [];
+    mutable dst: [u8; 4] = [9u8, 9u8, 9u8, 9u8];
+    let st_miss: u8 = |entrypoints|::stage_scalar_field(@empty_entries[..], 0u64, 4u64, 1u64, 32u64, 42u64, |fw|::BYTE_ORDER_LITTLE, @mutable dst[..]);
+    assert_true(st_miss == |mat|::MAT_ERR_ABSENT_FIELD);
+
+    assert_true(|entrypoints|::low_mask(8u64) == 255u64);
+    assert_true(|entrypoints|::low_mask(0u64) == 0u64);
+
+    |entrypoints|::zero_bytes_loop(@mutable dst[..], 4u64, 0u64);
+    assert_true(dst[0u64] == 0u8 && dst[3u64] == 0u8);
 }

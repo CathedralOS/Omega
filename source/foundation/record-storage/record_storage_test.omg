@@ -5,6 +5,7 @@
 // validation, canonical renumbering, generation remapping, and multi-frame budgets.
 
 use limits.omg as lim;
+use record_storage_entrypoints.omg as entrypoints;
 use writer.omg as wr;
 use reader.omg as rd;
 use values.omg as val;
@@ -509,4 +510,19 @@ public machine test_varint_wire_limits(
     |wr|::rw_clear_renumbering(@mutable bufs.writer);
     require_true(!|wr|::rw_is_renumbering(@bufs.writer));
     require_true(|wr|::rw_renumbered(@bufs.writer, 5u64, 0u64).mapped == 0u64);
+}
+
+public machine test_wired_record_storage_entrypoints(
+    bufs: @mutable RecordTestBufs
+)
+    satisfies RecordStorageTests::run
+    crashes? Trap
+{
+    let lims: |lim|::RecordLimits = |entrypoints|::record_limits_default();
+    |entrypoints|::rw_init(@mutable bufs.writer, lims);
+    let r_ok: |lim|::RecordStatus = |entrypoints|::rr_init(@mutable bufs.reader, 16u64, lims);
+    require_true(r_ok.code == 0u8);
+
+    require_true(|entrypoints|::is_unicode_scalar(65u32));
+    require_true(!|entrypoints|::is_unicode_scalar(55296u32));
 }

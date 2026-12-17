@@ -1,4 +1,7 @@
 use diagnostics.omg as id;
+use inspection_entrypoints.omg as entrypoints;
+use measurements.omg as meas;
+use summary.omg as sum;
 
 public trait InspectionAndDiagnosticsTests {
     machine run()
@@ -145,4 +148,30 @@ public machine test_inspection_bounds_and_safe_diagnostic_formatting_twins()
     assert_true(escaped[5u64] == 92u8 && escaped[6u64] == 114u8);
     assert_true(escaped[7u64] == 92u8 && escaped[8u64] == 116u8);
     assert_true(escaped[9u64] == 63u8);
+}
+
+public machine test_wired_inspection_entrypoints()
+    satisfies InspectionAndDiagnosticsTests::run
+    crashes? Trap
+{
+    mutable out_buf: [u8; 64];
+    let cause_res: |sum|::SummaryWriteResult = |entrypoints|::write_cause_of("boom", @mutable out_buf[..]);
+    assert_true(cause_res.ok && cause_res.written > 0u64);
+
+    assert_true(|entrypoints|::should_bypass_diagnostic_grouping(1u64, false));
+    assert_true(!|entrypoints|::should_bypass_diagnostic_grouping(10u64, false));
+
+    let dig_bad: |meas|::MeasurementErrorKind = |entrypoints|::validate_non_zero_hex_digest("zz", true);
+    assert_true(
+        match dig_bad {
+            |meas|::MeasurementErrorKind::None -> false,
+            _ -> true
+        }
+    );
+
+    assert_true(|entrypoints|::compute_units_per_second(100u64, 1000000u64) == 100u64);
+    assert_true(|entrypoints|::compute_units_per_second(100u64, 0u64) == 0u64);
+
+    let dec_res: |sum|::SummaryWriteResult = |entrypoints|::append_u64_dec(@mutable out_buf[..], 0u64, 42u64);
+    assert_true(dec_res.ok && dec_res.written == 2u64);
 }

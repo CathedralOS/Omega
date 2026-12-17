@@ -1,0 +1,30 @@
+// Unified package entrypoints for source analysis.
+use analysis.omg;
+use model.omg;
+use timings.omg;
+
+public machine analysis_allocation_eligible(
+    has_requested: bool,
+    requested: u64,
+    has_bound: bool,
+    bound: u64,
+    minimum: u64
+) -> bool {
+    |analysis|::analysis_allocation_eligible(has_requested, requested, has_bound, bound, minimum)
+}
+
+public machine config_default(
+) -> |model|::Config {
+    |model|::config_default()
+}
+
+public machine config_validate(
+    config: |model|::Config
+) -> u8 {
+    |model|::config_validate(config)
+}
+
+public machine timings_default(
+) -> |timings|::Timings {
+    |timings|::timings_default()
+}
