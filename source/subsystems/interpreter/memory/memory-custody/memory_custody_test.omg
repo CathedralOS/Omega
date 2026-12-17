@@ -821,3 +821,277 @@ public machine test_custody_boundary_requirements_home_retirement_and_windows()
     let dropped: |cu|::ClaimTableOutcome = |cu|::stage_window_store_claims(c0.table, false, 0u64, p_empty, 10u64, p_empty);
     assert_true(dropped.status == |cu|::CUSTODY_OK && dropped.table.count == 0u64);
 }
+
+public machine test_affine_frontier_bind_split_exclude_consume_and_validate()
+    satisfies InterpreterMemoryCustodyTests::run
+    crashes? Trap
+{
+    let p_empty: |af|::PathKey = |af|::empty_path();
+    let p_f1: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
+    let p_f2: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 2u64, seg1: 0u64 };
+    let p_f1_0: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 1u64, seg1: 0u64 };
+    let p_f1_1: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 1u64, seg1: 1u64 };
+
+    // 1. bind_affine_frontier_types + contains_sorted_place + cleanup_field_type.
+    let params: [|af|::AffineParamSpec; 3] = [
+        |af|::AffineParamSpec {
+            place: 10u64,
+            structural_type: 1u64,
+            multiplicity: |af|::MULT_AFFINE,
+            access: |af|::ACCESS_OWNED,
+            is_view_descriptor: false,
+            has_source_type: true,
+            source_type: 1u64
+        },
+        |af|::AffineParamSpec {
+            place: 20u64,
+            structural_type: 2u64,
+            multiplicity: |af|::MULT_UNRESTRICTED,
+            access: |af|::ACCESS_OWNED,
+            is_view_descriptor: false,
+            has_source_type: true,
+            source_type: 2u64
+        },
+        |af|::AffineParamSpec {
+            place: 30u64,
+            structural_type: 3u64,
+            multiplicity: |af|::MULT_AFFINE,
+            access: |af|::ACCESS_SHARED_BORROW,
+            is_view_descriptor: true,
+            has_source_type: true,
+            source_type: 3u64
+        }
+    ];
+    let bound: |af|::FrontierOpOutcome = |af|::bind_affine_frontier_types(@params[..], 3u64);
+    assert_true(bound.status == |af|::FRONTIER_OK && bound.table.count == 2u64);
+    let pr10: |af|::PlaceRange = |af|::frontier_place_range(bound.table, 10u64);
+    assert_true(pr10.start == 0u64 && pr10.end == 1u64);
+    let sorted_places: [u64; 4] = [10u64, 11u64, 30u64, 50u64];
+    assert_true(|af|::contains_sorted_place(@sorted_places[..], 4u64, 10u64));
+    assert_true(|af|::contains_sorted_place(@sorted_places[..], 4u64, 11u64));
+    assert_true(|af|::contains_sorted_place(@sorted_places[..], 4u64, 30u64));
+    assert_true(!|af|::contains_sorted_place(@sorted_places[..], 4u64, 25u64));
+
+    let view_field_missing: |af|::FrontierFieldDecl = |af|::FrontierFieldDecl {
+        owner_case_id: 0u64,
+        segment_id: 9u64,
+        is_erased: false,
+        field_kind: |af|::FIELD_KIND_INLINE_BYTE_VIEW,
+        structural_type: 0u64,
+        has_inline_carrier_decl: false,
+        inline_carrier_decl_id: 0u64
+    };
+    assert_true(|af|::cleanup_field_type(view_field_missing).status == |af|::FRONTIER_ERR_NOT_REPRESENTABLE);
+
+    // 2. Type graph:
+    //    Type 1 (Affine Record): field 1 -> Type 2 (FixedArray[len=2, elem=Type 4]), field 2 -> Type 4 (Unsplittable)
+    //    Type 3 (Affine Sum/Mixed): direct field 1 -> Type 4, case 7 field 2 -> Type 4, case 8 field 3 -> Type 4
+    let type_decls: [|af|::FrontierTypeDecl; 4] = [
+        |af|::FrontierTypeDecl {
+            type_id: 1u64,
+            multiplicity: |af|::MULT_AFFINE,
+            shape_kind: |af|::SHAPE_RECORD,
+            has_literal_length: false,
+            array_element_type: 0u64,
+            array_length: 0u64,
+            direct_field_start: 0u64,
+            direct_field_count: 2u64
+        },
+        |af|::FrontierTypeDecl {
+            type_id: 2u64,
+            multiplicity: |af|::MULT_AFFINE,
+            shape_kind: |af|::SHAPE_FIXED_ARRAY,
+            has_literal_length: true,
+            array_element_type: 4u64,
+            array_length: 2u64,
+            direct_field_start: 0u64,
+            direct_field_count: 0u64
+        },
+        |af|::FrontierTypeDecl {
+            type_id: 3u64,
+            multiplicity: |af|::MULT_AFFINE,
+            shape_kind: |af|::SHAPE_SUM_OR_MIXED,
+            has_literal_length: false,
+            array_element_type: 0u64,
+            array_length: 0u64,
+            direct_field_start: 2u64,
+            direct_field_count: 3u64
+        },
+        |af|::FrontierTypeDecl {
+            type_id: 4u64,
+            multiplicity: |af|::MULT_AFFINE,
+            shape_kind: |af|::SHAPE_UNSPLITTABLE,
+            has_literal_length: false,
+            array_element_type: 0u64,
+            array_length: 0u64,
+            direct_field_start: 0u64,
+            direct_field_count: 0u64
+        }
+    ];
+    let fields: [|af|::FrontierFieldDecl; 5] = [
+        |af|::FrontierFieldDecl {
+            owner_case_id: 0u64,
+            segment_id: 1u64,
+            is_erased: false,
+            field_kind: |af|::FIELD_KIND_STRUCTURAL,
+            structural_type: 2u64,
+            has_inline_carrier_decl: false,
+            inline_carrier_decl_id: 0u64
+        },
+        |af|::FrontierFieldDecl {
+            owner_case_id: 0u64,
+            segment_id: 2u64,
+            is_erased: false,
+            field_kind: |af|::FIELD_KIND_STRUCTURAL,
+            structural_type: 4u64,
+            has_inline_carrier_decl: false,
+            inline_carrier_decl_id: 0u64
+        },
+        |af|::FrontierFieldDecl {
+            owner_case_id: 0u64,
+            segment_id: 1u64,
+            is_erased: false,
+            field_kind: |af|::FIELD_KIND_STRUCTURAL,
+            structural_type: 4u64,
+            has_inline_carrier_decl: false,
+            inline_carrier_decl_id: 0u64
+        },
+        |af|::FrontierFieldDecl {
+            owner_case_id: 7u64,
+            segment_id: 2u64,
+            is_erased: false,
+            field_kind: |af|::FIELD_KIND_STRUCTURAL,
+            structural_type: 4u64,
+            has_inline_carrier_decl: false,
+            inline_carrier_decl_id: 0u64
+        },
+        |af|::FrontierFieldDecl {
+            owner_case_id: 8u64,
+            segment_id: 3u64,
+            is_erased: false,
+            field_kind: |af|::FIELD_KIND_STRUCTURAL,
+            structural_type: 4u64,
+            has_inline_carrier_decl: false,
+            inline_carrier_decl_id: 0u64
+        }
+    ];
+    let active_cases: [|af|::ActiveCaseBinding; 1] = [|af|::ActiveCaseBinding { place: 30u64, path: p_empty, case_id: 7u64 }];
+
+    // 3. exclude_linear_regions at place 10 path [1, 0]: splits Type 1 -> keeps [2] and [1, 1] (plus untouched place 30).
+    let linear_claims: [|af|::ClaimPathEntry; 1] = [|af|::ClaimPathEntry { place: 10u64, path: p_f1_0 }];
+    let excluded: |af|::FrontierOpOutcome = |af|::exclude_linear_regions(
+        @type_decls[..],
+        4u64,
+        @fields[..],
+        5u64,
+        @active_cases[..],
+        1u64,
+        bound.table,
+        @linear_claims[..],
+        1u64
+    );
+    assert_true(excluded.status == |af|::FRONTIER_OK && excluded.table.count == 3u64);
+    let pr10_after: |af|::PlaceRange = |af|::frontier_place_range(excluded.table, 10u64);
+    assert_true(pr10_after.start == 0u64 && pr10_after.end == 2u64);
+    assert_true(|af|::path_eq(excluded.table.entries[0u64].path, p_f2) || |af|::path_eq(excluded.table.entries[1u64].path, p_f2));
+    assert_true(|af|::path_eq(excluded.table.entries[0u64].path, p_f1_1) || |af|::path_eq(excluded.table.entries[1u64].path, p_f1_1));
+
+    // 4. validate_complete_affine_frontier matches intact place 10 with its linear claim at [1, 0].
+    let valid_whole: |af|::FrontierOpOutcome = |af|::validate_complete_affine_frontier(
+        @type_decls[..],
+        4u64,
+        @fields[..],
+        5u64,
+        @active_cases[..],
+        1u64,
+        excluded.table,
+        @linear_claims[..],
+        1u64,
+        10u64,
+        1u64,
+        1u64
+    );
+    assert_true(valid_whole.status == |af|::FRONTIER_OK && valid_whole.table.count == 2u64);
+
+    // 5. consume_affine_discard refuses overlapping linear claim [1, 0], succeeds on sibling [2], after which whole validation fails!
+    assert_true(|af|::consume_affine_discard(
+        @type_decls[..],
+        4u64,
+        @fields[..],
+        5u64,
+        @active_cases[..],
+        1u64,
+        excluded.table,
+        @linear_claims[..],
+        1u64,
+        10u64,
+        1u64,
+        4u64,
+        4u64,
+        p_f1_0
+    ).status == |af|::FRONTIER_ERR_MISMATCH);
+    let after_discard: |af|::FrontierOpOutcome = |af|::consume_affine_discard(
+        @type_decls[..],
+        4u64,
+        @fields[..],
+        5u64,
+        @active_cases[..],
+        1u64,
+        excluded.table,
+        @linear_claims[..],
+        1u64,
+        10u64,
+        1u64,
+        4u64,
+        4u64,
+        p_f2
+    );
+    assert_true(after_discard.status == |af|::FRONTIER_OK && after_discard.table.count == 2u64);
+    assert_true(|af|::validate_complete_affine_frontier(
+        @type_decls[..],
+        4u64,
+        @fields[..],
+        5u64,
+        @active_cases[..],
+        1u64,
+        after_discard.table,
+        @linear_claims[..],
+        1u64,
+        10u64,
+        1u64,
+        1u64
+    ).status == |af|::FRONTIER_ERR_MISMATCH);
+
+    // 6. consume_projected_affine_complement on Sum/Mixed place 30 (active case 7) at [2] leaves only direct field [1];
+    //    and on place 10 at [1] clears contained descendant [1, 1].
+    let sum_comp: |af|::FrontierOpOutcome = |af|::consume_projected_affine_complement(
+        @type_decls[..],
+        4u64,
+        @fields[..],
+        5u64,
+        @active_cases[..],
+        1u64,
+        after_discard.table,
+        |af|::ACCESS_OWNED,
+        30u64,
+        3u64,
+        p_f2
+    );
+    assert_true(sum_comp.status == |af|::FRONTIER_OK && sum_comp.consumed && sum_comp.table.count == 2u64);
+    let pr30: |af|::PlaceRange = |af|::frontier_place_range(sum_comp.table, 30u64);
+    assert_true(pr30.start == 1u64 && pr30.end == 2u64 && |af|::path_eq(sum_comp.table.entries[1u64].path, p_f1));
+    let clear_desc: |af|::FrontierOpOutcome = |af|::consume_projected_affine_complement(
+        @type_decls[..],
+        4u64,
+        @fields[..],
+        5u64,
+        @active_cases[..],
+        1u64,
+        sum_comp.table,
+        |af|::ACCESS_OWNED,
+        10u64,
+        1u64,
+        p_f1
+    );
+    assert_true(clear_desc.status == |af|::FRONTIER_OK && clear_desc.consumed && clear_desc.table.count == 1u64);
+}

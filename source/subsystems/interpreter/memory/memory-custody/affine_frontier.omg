@@ -354,3 +354,1549 @@ public machine remove_frontier_entries_for_place_prefix(
         }
     }
 }
+
+// Remaining `affine_frontier.rs` rules: sorted set ops, place ranges,
+// `contains_sorted_place`, `bind_affine_frontier_types`, `cleanup_field_type`,
+// `split_affine_frontier_at_projection`, `exclude_linear_regions`,
+// `whole_value_frontier`, `consume_affine_*`, and `validate_complete_affine_frontier`.
+
+public const FRONTIER_OK: u8 = 0u8;
+public const FRONTIER_ERR_MALFORMED: u8 = 1u8;
+public const FRONTIER_ERR_PLACE_MISSING: u8 = 2u8;
+public const FRONTIER_ERR_MISMATCH: u8 = 3u8;
+public const FRONTIER_ERR_CLAIM_TRANSFER_MISMATCH: u8 = 4u8;
+public const FRONTIER_ERR_NOT_REPRESENTABLE: u8 = 5u8;
+public const FRONTIER_ERR_CAPACITY: u8 = 6u8;
+
+public const SHAPE_RECORD: u8 = 0u8;
+public const SHAPE_FIXED_ARRAY: u8 = 1u8;
+public const SHAPE_SUM_OR_MIXED: u8 = 2u8;
+public const SHAPE_UNSPLITTABLE: u8 = 3u8;
+
+public const FIELD_KIND_STRUCTURAL: u8 = 0u8;
+public const FIELD_KIND_SCALAR_OR_OWNED_BYTES: u8 = 1u8;
+public const FIELD_KIND_INLINE_BYTE_VIEW: u8 = 2u8;
+
+public const CMP_LT: i8 = -1i8;
+public const CMP_EQ: i8 = 0i8;
+public const CMP_GT: i8 = 1i8;
+
+public data PlaceRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data FrontierInsertResult [copy] {
+    ok: bool;
+    inserted: bool;
+    table: FrontierTable;
+}
+
+public data FrontierRemoveResult [copy] {
+    removed: bool;
+    table: FrontierTable;
+}
+
+public data FrontierOpOutcome [copy] {
+    status: u8;
+    consumed: bool;
+    table: FrontierTable;
+}
+
+public data AffineParamSpec [copy] {
+    place: u64;
+    structural_type: u64;
+    multiplicity: u8;
+    access: u8;
+    is_view_descriptor: bool;
+    has_source_type: bool;
+    source_type: u64;
+}
+
+public data CleanupFieldTypeResult [copy] {
+    status: u8;
+    has_type: bool;
+    structural_type: u64;
+}
+
+public data FrontierTypeDecl [copy] {
+    type_id: u64;
+    multiplicity: u8;
+    shape_kind: u8;
+    // For SHAPE_FIXED_ARRAY:
+    has_literal_length: bool;
+    array_element_type: u64;
+    array_length: u64;
+    // For SHAPE_RECORD and SHAPE_SUM_OR_MIXED direct fields:
+    direct_field_start: u64;
+    direct_field_count: u64;
+}
+
+public data FrontierFieldDecl [copy] {
+    owner_case_id: u64; // 0 = direct field (Record or Mixed direct); >0 = case field
+    segment_id: u64;
+    is_erased: bool;
+    field_kind: u8;
+    structural_type: u64;
+    has_inline_carrier_decl: bool;
+    inline_carrier_decl_id: u64;
+}
+
+public data ActiveCaseBinding [copy] {
+    place: u64;
+    path: PathKey;
+    case_id: u64;
+}
+
+public data ClaimPathEntry [copy] {
+    place: u64;
+    path: PathKey;
+}
+
+public machine empty_frontier_table(
+) -> FrontierTable
+    reaches none
+{
+    FrontierTable { count: 0u64, entries: zero_value::<[FrontierEntry; 8]>() }
+}
+
+machine path_append_seg(
+    path: PathKey,
+    seg: u64
+) -> PathKey
+    requires path.len < 2u64
+    reaches none
+{
+    match path.len == 0u64 {
+        true -> PathKey { len: 1u64, seg0: seg, seg1: 0u64 },
+        false -> PathKey { len: 2u64, seg0: path.seg0, seg1: seg }
+    }
+}
+
+machine path_get_seg(
+    path: PathKey,
+    index: u64
+) -> u64
+    requires index < path.len && path.len <= 2u64
+    reaches none
+{
+    match index == 0u64 {
+        true -> path.seg0,
+        false -> path.seg1
+    }
+}
+
+machine compare_paths(
+    a: PathKey,
+    b: PathKey
+) -> i8
+    reaches none
+{
+    match a.len == 0u64 {
+        true ->
+            match b.len == 0u64 {
+                true -> CMP_EQ,
+                false -> CMP_LT
+            },
+        false ->
+            match b.len == 0u64 {
+                true -> CMP_GT,
+                false ->
+                    match a.seg0 < b.seg0 {
+                        true -> CMP_LT,
+                        false ->
+                            match a.seg0 > b.seg0 {
+                                true -> CMP_GT,
+                                false ->
+                                    match a.len == 1u64 {
+                                        true ->
+                                            match b.len == 1u64 {
+                                                true -> CMP_EQ,
+                                                false -> CMP_LT
+                                            },
+                                        false ->
+                                            match b.len == 1u64 {
+                                                true -> CMP_GT,
+                                                false ->
+                                                    match a.seg1 < b.seg1 {
+                                                        true -> CMP_LT,
+                                                        false ->
+                                                            match a.seg1 > b.seg1 {
+                                                                true -> CMP_GT,
+                                                                false -> CMP_EQ
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine compare_frontier_entries(
+    a: FrontierEntry,
+    b: FrontierEntry
+) -> i8
+    reaches none
+{
+    match a.place < b.place {
+        true -> CMP_LT,
+        false ->
+            match a.place > b.place {
+                true -> CMP_GT,
+                false -> {
+                    let p_ord: i8 = compare_paths(a.path, b.path);
+                    match p_ord != CMP_EQ {
+                        true -> p_ord,
+                        false ->
+                            match a.structural_type < b.structural_type {
+                                true -> CMP_LT,
+                                false ->
+                                    match a.structural_type > b.structural_type {
+                                        true -> CMP_GT,
+                                        false -> CMP_EQ
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine frontier_lower_bound_entry_loop(
+    entries: @[FrontierEntry],
+    low: u64,
+    span: u64,
+    target: FrontierEntry
+) -> u64
+    requires low <= entries.length
+    requires span <= entries.length - low
+    terminates by span
+    reaches none
+{
+    match span == 0u64 {
+        true -> low,
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < entries.length - low {
+                false -> low,
+                true -> {
+                    let mid: u64 = low + half;
+                    match compare_frontier_entries(entries[mid], target) == CMP_LT {
+                        true -> frontier_lower_bound_entry_loop(entries, mid + 1u64, span_minus_one - half, target),
+                        false -> frontier_lower_bound_entry_loop(entries, low, half, target)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_frontier_right_loop(
+    entries: @mutable [FrontierEntry],
+    from_pos: u64,
+    cursor: u64
+)
+    requires cursor < entries.length
+    terminates by cursor
+    reaches none
+{
+    transition cursor > from_pos {
+        false -> {},
+        true -> {
+            entries[cursor] = entries[cursor - 1u64];
+            shift_frontier_right_loop(entries, from_pos, cursor - 1u64)
+        }
+    }
+}
+
+public machine frontier_table_insert(
+    table: FrontierTable,
+    entry: FrontierEntry
+) -> FrontierInsertResult
+    reaches none
+{
+    match table.count > MAX_FRONTIER {
+        true -> FrontierInsertResult { ok: false, inserted: false, table: table },
+        false -> {
+            let pos: u64 = frontier_lower_bound_entry_loop(@table.entries[..], 0u64, table.count, entry);
+            match pos < table.count && pos < MAX_FRONTIER && compare_frontier_entries(table.entries[pos], entry) == CMP_EQ {
+                true -> FrontierInsertResult { ok: true, inserted: false, table: table },
+                false ->
+                    match table.count >= MAX_FRONTIER || pos > table.count {
+                        true -> FrontierInsertResult { ok: false, inserted: false, table: table },
+                        false -> {
+                            mutable next: FrontierTable = table;
+                            shift_frontier_right_loop(@mutable next.entries[..], pos, next.count);
+                            next.entries[pos] = entry;
+                            next.count = next.count + 1u64;
+                            FrontierInsertResult { ok: true, inserted: true, table: next }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine frontier_table_remove_entry(
+    table: FrontierTable,
+    entry: FrontierEntry
+) -> FrontierRemoveResult
+    reaches none
+{
+    match table.count == 0u64 || table.count > MAX_FRONTIER {
+        true -> FrontierRemoveResult { removed: false, table: table },
+        false -> {
+            let pos: u64 = frontier_lower_bound_entry_loop(@table.entries[..], 0u64, table.count, entry);
+            match pos < table.count && pos < MAX_FRONTIER && compare_frontier_entries(table.entries[pos], entry) == CMP_EQ {
+                false -> FrontierRemoveResult { removed: false, table: table },
+                true -> {
+                    let shifted: [FrontierEntry; 8] = shift_left_loop(table.entries, table.count, pos);
+                    FrontierRemoveResult {
+                        removed: true,
+                        table: FrontierTable { count: table.count - 1u64, entries: shifted }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `affine_frontier.rs::frontier_place_range`.
+machine upper_bound_place_loop(
+    entries: @[FrontierEntry],
+    low: u64,
+    span: u64,
+    place: u64
+) -> u64
+    requires low <= entries.length
+    requires span <= entries.length - low
+    terminates by span
+    reaches none
+{
+    match span == 0u64 {
+        true -> low,
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < entries.length - low {
+                false -> low,
+                true -> {
+                    let mid: u64 = low + half;
+                    match entries[mid].place == place {
+                        true -> upper_bound_place_loop(entries, mid + 1u64, span_minus_one - half, place),
+                        false -> upper_bound_place_loop(entries, low, half, place)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine frontier_place_range(
+    table: FrontierTable,
+    place: u64
+) -> PlaceRange
+    reaches none
+{
+    match table.count == 0u64 || table.count > MAX_FRONTIER {
+        true -> PlaceRange { start: 0u64, end: 0u64 },
+        false -> {
+            let start: u64 = lower_bound_place(@table.entries[..table.count], place);
+            match start >= table.count || start >= MAX_FRONTIER || table.entries[start].place != place {
+                true -> PlaceRange { start: start, end: start },
+                false -> {
+                    let next_idx: u64 = start + 1u64;
+                    match next_idx < table.count && next_idx < MAX_FRONTIER && table.entries[next_idx].place == place {
+                        false -> PlaceRange { start: start, end: next_idx },
+                        true -> {
+                            let end: u64 = upper_bound_place_loop(@table.entries[..], next_idx, table.count - next_idx, place);
+                            PlaceRange { start: start, end: end }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bsearch_sorted_place_loop(
+    roots: @[u64],
+    low: u64,
+    span: u64,
+    target: u64
+) -> bool
+    requires low <= roots.length
+    requires span <= roots.length - low
+    terminates by span
+    reaches none
+{
+    match span == 0u64 {
+        true -> false,
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < roots.length - low {
+                false -> false,
+                true -> {
+                    let mid: u64 = low + half;
+                    let candidate: u64 = roots[mid];
+                    match candidate == target {
+                        true -> true,
+                        false ->
+                            match candidate < target {
+                                true -> bsearch_sorted_place_loop(roots, mid + 1u64, span_minus_one - half, target),
+                                false -> bsearch_sorted_place_loop(roots, low, half, target)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `affine_frontier.rs::contains_sorted_place` (O(1) endpoint/direct-offset + binary search).
+public machine contains_sorted_place(
+    roots: @[u64],
+    count: u64,
+    target: u64
+) -> bool
+    requires count <= roots.length
+    reaches none
+{
+    match count == 0u64 {
+        true -> false,
+        false -> {
+            let first: u64 = roots[0u64];
+            match target < first {
+                true -> false,
+                false ->
+                    match target == first {
+                        true -> true,
+                        false -> {
+                            let last_idx: u64 = count - 1u64;
+                            match last_idx == 0u64 {
+                                true -> false,
+                                false -> {
+                                    let last: u64 = roots[last_idx];
+                                    match target > last {
+                                        true -> false,
+                                        false ->
+                                            match target == last {
+                                                true -> true,
+                                                false ->
+                                                    match last_idx <= 1u64 {
+                                                        true -> false,
+                                                        false -> {
+                                                            let offset: u64 = target -first;
+                                                            match offset < count && roots[offset] == target {
+                                                                true -> true,
+                                                                false -> bsearch_sorted_place_loop(roots, 1u64, last_idx - 1u64, target)
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine bind_affine_frontier_loop(
+    params: @[AffineParamSpec],
+    param_count: u64,
+    index: u64,
+    table: FrontierTable
+) -> FrontierOpOutcome
+    requires param_count <= params.length
+    requires index <= param_count
+    terminates by param_count - index
+    reaches none
+{
+    match index < param_count {
+        false -> FrontierOpOutcome { status: FRONTIER_OK, consumed: false, table: table },
+        true -> {
+            let p: AffineParamSpec = params[index];
+            let qualifies: bool = p.multiplicity == MULT_AFFINE && (p.access == ACCESS_OWNED || p.is_view_descriptor);
+            match !qualifies {
+                true -> bind_affine_frontier_loop(params, param_count, index + 1u64, table),
+                false ->
+                    match !p.has_source_type {
+                        true -> FrontierOpOutcome {
+                                status: FRONTIER_ERR_PLACE_MISSING,
+                                consumed: false,
+                                table: table
+                            },
+                        false ->
+                            match p.source_type != p.structural_type {
+                                true -> FrontierOpOutcome {
+                                        status: FRONTIER_ERR_MALFORMED,
+                                        consumed: false,
+                                        table: table
+                                    },
+                                false -> {
+                                    let entry: FrontierEntry = FrontierEntry {
+                                        place: p.place,
+                                        path: empty_path(),
+                                        structural_type: p.structural_type
+                                    };
+                                    let ins: FrontierInsertResult = frontier_table_insert(table, entry);
+                                    match !ins.ok {
+                                        true -> FrontierOpOutcome { status: FRONTIER_ERR_CAPACITY, consumed: false, table: table },
+                                        false ->
+                                            match !ins.inserted {
+                                                true -> FrontierOpOutcome {
+                                                        status: FRONTIER_ERR_MALFORMED,
+                                                        consumed: false,
+                                                        table: table
+                                                    },
+                                                false -> bind_affine_frontier_loop(params, param_count, index + 1u64, ins.table)
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `affine_frontier.rs::bind_affine_frontier_types`.
+public machine bind_affine_frontier_types(
+    params: @[AffineParamSpec],
+    param_count: u64
+) -> FrontierOpOutcome
+    requires param_count <= params.length
+    reaches none
+{
+    bind_affine_frontier_loop(params, param_count, 0u64, empty_frontier_table())
+}
+
+// Mirrors `affine_frontier.rs::cleanup_field_type`.
+public machine cleanup_field_type(
+    field: FrontierFieldDecl
+) -> CleanupFieldTypeResult
+    reaches none
+{
+    match field.field_kind == FIELD_KIND_STRUCTURAL {
+        true -> CleanupFieldTypeResult {
+                status: FRONTIER_OK,
+                has_type: true,
+                structural_type: field.structural_type
+            },
+        false ->
+            match field.field_kind == FIELD_KIND_SCALAR_OR_OWNED_BYTES {
+                true -> CleanupFieldTypeResult { status: FRONTIER_OK, has_type: false, structural_type: 0u64 },
+                false ->
+                    match field.has_inline_carrier_decl {
+                        true -> CleanupFieldTypeResult {
+                                status: FRONTIER_OK,
+                                has_type: true,
+                                structural_type: field.inline_carrier_decl_id
+                            },
+                        false -> CleanupFieldTypeResult {
+                                status: FRONTIER_ERR_NOT_REPRESENTABLE,
+                                has_type: false,
+                                structural_type: 0u64
+                            }
+                    }
+            }
+    }
+}
+
+data TypeDeclLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine find_type_decl_loop(
+    type_decls: @[FrontierTypeDecl],
+    type_count: u64,
+    type_id: u64,
+    index: u64
+) -> TypeDeclLookup
+    requires type_count <= type_decls.length
+    requires index <= type_count
+    terminates by type_count - index
+    reaches none
+{
+    match index < type_count {
+        false -> TypeDeclLookup { found: false, index: 0u64 },
+        true ->
+            match type_decls[index].type_id == type_id {
+                true -> TypeDeclLookup { found: true, index: index },
+                false -> find_type_decl_loop(type_decls, type_count, type_id, index + 1u64)
+            }
+    }
+}
+
+data ActiveCaseLookup [copy] {
+    found: bool;
+    case_id: u64;
+}
+
+machine find_active_case_loop(
+    active_cases: @[ActiveCaseBinding],
+    case_count: u64,
+    place: u64,
+    path: PathKey,
+    index: u64
+) -> ActiveCaseLookup
+    requires case_count <= active_cases.length
+    requires index <= case_count
+    terminates by case_count - index
+    reaches none
+{
+    match index < case_count {
+        false -> ActiveCaseLookup { found: false, case_id: 0u64 },
+        true -> {
+            let ac: ActiveCaseBinding = active_cases[index];
+            match ac.place == place && path_eq(ac.path, path) {
+                true -> ActiveCaseLookup { found: true, case_id: ac.case_id },
+                false -> find_active_case_loop(active_cases, case_count, place, path, index + 1u64)
+            }
+        }
+    }
+}
+
+data SplitStepOutcome [copy] {
+    status: u8;
+    has_selected: bool;
+    selected: FrontierEntry;
+    table: FrontierTable;
+}
+
+machine split_record_or_sum_fields_loop(
+    fields: @[FrontierFieldDecl],
+    field_start: u64,
+    field_end: u64,
+    index: u64,
+    filter_case_id: u64, // 0 for Record (accepts owner_case_id == 0); >0 for Sum/Mixed (accepts owner_case_id == 0 || owner_case_id == filter_case_id)
+    current: FrontierEntry,
+    projected_path: PathKey,
+    has_selected: bool,
+    selected: FrontierEntry,
+    table: FrontierTable
+) -> SplitStepOutcome
+    requires field_start <= field_end && field_end <= fields.length
+    requires index >= field_start && index <= field_end
+    requires current.path.len < 2u64
+    terminates by field_end - index
+    reaches none
+{
+    match index < field_end {
+        false -> SplitStepOutcome {
+                status: FRONTIER_OK,
+                has_selected: has_selected,
+                selected: selected,
+                table: table
+            },
+        true -> {
+            let field: FrontierFieldDecl = fields[index];
+            let case_matches: bool = field.owner_case_id == 0u64 || (filter_case_id != 0u64 && field.owner_case_id == filter_case_id);
+            match field.is_erased || !case_matches {
+                true ->
+                    split_record_or_sum_fields_loop(
+                        fields,
+                        field_start,
+                        field_end,
+                        index + 1u64,
+                        filter_case_id,
+                        current,
+                        projected_path,
+                        has_selected,
+                        selected,
+                        table
+                    ),
+                false -> {
+                    let cft: CleanupFieldTypeResult = cleanup_field_type(field);
+                    match cft.status != FRONTIER_OK {
+                        true -> SplitStepOutcome {
+                                status: cft.status,
+                                has_selected: false,
+                                selected: empty_frontier_entry(),
+                                table: table
+                            },
+                        false ->
+                            match !cft.has_type {
+                                true ->
+                                    split_record_or_sum_fields_loop(
+                                        fields,
+                                        field_start,
+                                        field_end,
+                                        index + 1u64,
+                                        filter_case_id,
+                                        current,
+                                        projected_path,
+                                        has_selected,
+                                        selected,
+                                        table
+                                    ),
+                                false -> {
+                                    let child_path: PathKey = path_append_seg(current.path, field.segment_id);
+                                    let child: FrontierEntry = FrontierEntry {
+                                        place: current.place,
+                                        path: child_path,
+                                        structural_type: cft.structural_type
+                                    };
+                                    match path_starts_with(projected_path, child.path) {
+                                        true ->
+                                            split_record_or_sum_fields_loop(
+                                                fields,
+                                                field_start,
+                                                field_end,
+                                                index + 1u64,
+                                                filter_case_id,
+                                                current,
+                                                projected_path,
+                                                true,
+                                                child,
+                                                table
+                                            ),
+                                        false -> {
+                                            let ins: FrontierInsertResult = frontier_table_insert(table, child);
+                                            match !ins.ok {
+                                                true ->
+                                                    SplitStepOutcome {
+                                                        status: FRONTIER_ERR_CAPACITY,
+                                                        has_selected: false,
+                                                        selected: empty_frontier_entry(),
+                                                        table: table
+                                                    },
+                                                false ->
+                                                    match !ins.inserted {
+                                                        true ->
+                                                            SplitStepOutcome {
+                                                                status: FRONTIER_ERR_MISMATCH,
+                                                                has_selected: false,
+                                                                selected: empty_frontier_entry(),
+                                                                table: table
+                                                            },
+                                                        false ->
+                                                            split_record_or_sum_fields_loop(
+                                                                fields,
+                                                                field_start,
+                                                                field_end,
+                                                                index + 1u64,
+                                                                filter_case_id,
+                                                                current,
+                                                                projected_path,
+                                                                has_selected,
+                                                                selected,
+                                                                ins.table
+                                                            )
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine split_fixed_array_loop(
+    element_type: u64,
+    array_length: u64,
+    selected_index: u64,
+    current: FrontierEntry,
+    index: u64,
+    has_selected: bool,
+    selected: FrontierEntry,
+    table: FrontierTable
+) -> SplitStepOutcome
+    requires current.path.len < 2u64
+    requires index <= array_length
+    terminates by array_length - index
+    reaches none
+{
+    match index < array_length {
+        false -> SplitStepOutcome {
+                status: FRONTIER_OK,
+                has_selected: has_selected,
+                selected: selected,
+                table: table
+            },
+        true -> {
+            let child: FrontierEntry = FrontierEntry {
+                place: current.place,
+                path: path_append_seg(current.path, index),
+                structural_type: element_type
+            };
+            match index == selected_index {
+                true -> split_fixed_array_loop(element_type, array_length, selected_index, current, index + 1u64, true, child, table),
+                false -> {
+                    let ins: FrontierInsertResult = frontier_table_insert(table, child);
+                    match !ins.ok {
+                        true -> SplitStepOutcome {
+                                status: FRONTIER_ERR_CAPACITY,
+                                has_selected: false,
+                                selected: empty_frontier_entry(),
+                                table: table
+                            },
+                        false ->
+                            match !ins.inserted {
+                                true -> SplitStepOutcome {
+                                        status: FRONTIER_ERR_MISMATCH,
+                                        has_selected: false,
+                                        selected: empty_frontier_entry(),
+                                        table: table
+                                    },
+                                false ->
+                                    split_fixed_array_loop(element_type, array_length, selected_index, current, index + 1u64, has_selected, selected, ins.table)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `affine_frontier.rs::split_affine_frontier_at_projection`.
+machine split_affine_frontier_loop(
+    type_decls: @[FrontierTypeDecl],
+    type_count: u64,
+    fields: @[FrontierFieldDecl],
+    field_count: u64,
+    active_cases: @[ActiveCaseBinding],
+    case_count: u64,
+    table: FrontierTable,
+    current: FrontierEntry,
+    projected_path: PathKey,
+    remaining_depth: u64
+) -> FrontierOpOutcome
+    requires type_count <= type_decls.length
+    requires field_count <= fields.length
+    requires case_count <= active_cases.length
+    terminates by remaining_depth
+    reaches none
+{
+    match path_eq(current.path, projected_path) {
+        true -> FrontierOpOutcome { status: FRONTIER_OK, consumed: true, table: table },
+        false ->
+            match remaining_depth == 0u64 || current.path.len >= 2u64 || current.path.len >= projected_path.len || projected_path.len > 2u64 {
+                true -> FrontierOpOutcome { status: FRONTIER_ERR_MISMATCH, consumed: false, table: table },
+                false -> {
+                    let next_seg: u64 = path_get_seg(projected_path, current.path.len);
+                    let decl_lk: TypeDeclLookup = find_type_decl_loop(type_decls, type_count, current.structural_type, 0u64);
+                    match !decl_lk.found || decl_lk.index >= type_count {
+                        true -> FrontierOpOutcome {
+                                status: FRONTIER_ERR_MALFORMED,
+                                consumed: false,
+                                table: table
+                            },
+                        false -> {
+                            let decl: FrontierTypeDecl = type_decls[decl_lk.index];
+                            let step: SplitStepOutcome = match decl.shape_kind == SHAPE_RECORD {
+                                true ->
+                                    match decl.direct_field_start <= field_count && decl.direct_field_count <= field_count - decl.direct_field_start {
+                                        false ->
+                                            SplitStepOutcome {
+                                                status: FRONTIER_ERR_MALFORMED,
+                                                has_selected: false,
+                                                selected: empty_frontier_entry(),
+                                                table: table
+                                            },
+                                        true ->
+                                            split_record_or_sum_fields_loop(
+                                                fields,
+                                                decl.direct_field_start,
+                                                decl.direct_field_start + decl.direct_field_count,
+                                                decl.direct_field_start,
+                                                0u64,
+                                                current,
+                                                projected_path,
+                                                false,
+                                                empty_frontier_entry(),
+                                                table
+                                            )
+                                    },
+                                false ->
+                                    match decl.shape_kind == SHAPE_FIXED_ARRAY && decl.has_literal_length && next_seg < decl.array_length {
+                                        true ->
+                                            split_fixed_array_loop(
+                                                decl.array_element_type,
+                                                decl.array_length,
+                                                next_seg,
+                                                current,
+                                                0u64,
+                                                false,
+                                                empty_frontier_entry(),
+                                                table
+                                            ),
+                                        false ->
+                                            match decl.shape_kind == SHAPE_SUM_OR_MIXED {
+                                                false ->
+                                                    SplitStepOutcome {
+                                                        status: FRONTIER_ERR_NOT_REPRESENTABLE,
+                                                        has_selected: false,
+                                                        selected: empty_frontier_entry(),
+                                                        table: table
+                                                    },
+                                                true -> {
+                                                    let ac: ActiveCaseLookup = find_active_case_loop(
+                                                        active_cases,
+                                                        case_count,
+                                                        current.place,
+                                                        current.path,
+                                                        0u64
+                                                    );
+                                                    match !ac.found || ac.case_id == 0u64 || decl.direct_field_start > field_count || decl.direct_field_count > field_count - decl.direct_field_start {
+                                                        true ->
+                                                            SplitStepOutcome {
+                                                                status: FRONTIER_ERR_MALFORMED,
+                                                                has_selected: false,
+                                                                selected: empty_frontier_entry(),
+                                                                table: table
+                                                            },
+                                                        false ->
+                                                            split_record_or_sum_fields_loop(
+                                                                fields,
+                                                                decl.direct_field_start,
+                                                                decl.direct_field_start + decl.direct_field_count,
+                                                                decl.direct_field_start,
+                                                                ac.case_id,
+                                                                current,
+                                                                projected_path,
+                                                                false,
+                                                                empty_frontier_entry(),
+                                                                table
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                    }
+                            };
+                            match step.status != FRONTIER_OK {
+                                true -> FrontierOpOutcome { status: step.status, consumed: false, table: table },
+                                false ->
+                                    match !step.has_selected {
+                                        true -> FrontierOpOutcome {
+                                                status: FRONTIER_ERR_NOT_REPRESENTABLE,
+                                                consumed: false,
+                                                table: table
+                                            },
+                                        false ->
+                                            split_affine_frontier_loop(
+                                                type_decls,
+                                                type_count,
+                                                fields,
+                                                field_count,
+                                                active_cases,
+                                                case_count,
+                                                step.table,
+                                                step.selected,
+                                                projected_path,
+                                                remaining_depth - 1u64
+                                            )
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine split_affine_frontier_at_projection(
+    type_decls: @[FrontierTypeDecl],
+    type_count: u64,
+    fields: @[FrontierFieldDecl],
+    field_count: u64,
+    active_cases: @[ActiveCaseBinding],
+    case_count: u64,
+    table: FrontierTable,
+    current: FrontierEntry,
+    projected_path: PathKey
+) -> FrontierOpOutcome
+    requires type_count <= type_decls.length
+    requires field_count <= fields.length
+    requires case_count <= active_cases.length
+    reaches none
+{
+    split_affine_frontier_loop(type_decls, type_count, fields, field_count, active_cases, case_count, table, current, projected_path, 3u64)
+}
+
+data ContainingEntryLookup [copy] {
+    found: bool;
+    entry: FrontierEntry;
+}
+
+machine find_containing_entry_loop(
+    table: FrontierTable,
+    place: u64,
+    target_path: PathKey,
+    index: u64,
+    end: u64
+) -> ContainingEntryLookup
+    requires end <= MAX_FRONTIER
+    requires index <= end
+    terminates by end - index
+    reaches none
+{
+    match index < end {
+        false -> ContainingEntryLookup { found: false, entry: empty_frontier_entry() },
+        true -> {
+            let e: FrontierEntry = table.entries[index];
+            match e.place == place && path_starts_with(target_path, e.path) {
+                true -> ContainingEntryLookup { found: true, entry: e },
+                false -> find_containing_entry_loop(table, place, target_path, index + 1u64, end)
+            }
+        }
+    }
+}
+
+machine collect_unique_places_loop(
+    table: FrontierTable,
+    count: u64,
+    index: u64,
+    out_roots: @mutable [u64],
+    written: u64
+) -> u64
+    requires count <= MAX_FRONTIER
+    requires index <= count
+    requires written <= out_roots.length
+    ensures result <= out_roots.length
+    terminates by count - index
+    reaches none
+{
+    match index < count {
+        false -> written,
+        true -> {
+            let p: u64 = table.entries[index].place;
+            let duplicate: bool = written > 0u64 && out_roots[written - 1u64] == p;
+            match duplicate || written >= out_roots.length {
+                true -> collect_unique_places_loop(table, count, index + 1u64, out_roots, written),
+                false -> {
+                    out_roots[written] = p;
+                    collect_unique_places_loop(table, count, index + 1u64, out_roots, written + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine exclude_linear_regions_loop(
+    type_decls: @[FrontierTypeDecl],
+    type_count: u64,
+    fields: @[FrontierFieldDecl],
+    field_count: u64,
+    active_cases: @[ActiveCaseBinding],
+    case_count: u64,
+    initial_roots: @[u64],
+    initial_root_count: u64,
+    claims: @[ClaimPathEntry],
+    claim_count: u64,
+    index: u64,
+    table: FrontierTable
+) -> FrontierOpOutcome
+    requires type_count <= type_decls.length
+    requires field_count <= fields.length
+    requires case_count <= active_cases.length
+    requires initial_root_count <= initial_roots.length
+    requires claim_count <= claims.length
+    requires index <= claim_count
+    terminates by claim_count - index
+    reaches none
+{
+    match index < claim_count {
+        false -> FrontierOpOutcome { status: FRONTIER_OK, consumed: false, table: table },
+        true -> {
+            let c: ClaimPathEntry = claims[index];
+            match !contains_sorted_place(initial_roots, initial_root_count, c.place) {
+                true ->
+                    exclude_linear_regions_loop(
+                        type_decls,
+                        type_count,
+                        fields,
+                        field_count,
+                        active_cases,
+                        case_count,
+                        initial_roots,
+                        initial_root_count,
+                        claims,
+                        claim_count,
+                        index + 1u64,
+                        table
+                    ),
+                false -> {
+                    let pr: PlaceRange = frontier_place_range(table, c.place);
+                    match pr.start > pr.end || pr.end > MAX_FRONTIER {
+                        true -> FrontierOpOutcome {
+                                status: FRONTIER_ERR_CLAIM_TRANSFER_MISMATCH,
+                                consumed: false,
+                                table: table
+                            },
+                        false -> {
+                            let hit: ContainingEntryLookup = find_containing_entry_loop(table, c.place, c.path, pr.start, pr.end);
+                            match !hit.found {
+                                true -> FrontierOpOutcome {
+                                        status: FRONTIER_ERR_CLAIM_TRANSFER_MISMATCH,
+                                        consumed: false,
+                                        table: table
+                                    },
+                                false -> {
+                                    let rem: FrontierRemoveResult = frontier_table_remove_entry(table, hit.entry);
+                                    let split: FrontierOpOutcome = split_affine_frontier_at_projection(
+                                        type_decls,
+                                        type_count,
+                                        fields,
+                                        field_count,
+                                        active_cases,
+                                        case_count,
+                                        rem.table,
+                                        hit.entry,
+                                        c.path
+                                    );
+                                    match split.status != FRONTIER_OK {
+                                        true -> split,
+                                        false ->
+                                            exclude_linear_regions_loop(
+                                                type_decls,
+                                                type_count,
+                                                fields,
+                                                field_count,
+                                                active_cases,
+                                                case_count,
+                                                initial_roots,
+                                                initial_root_count,
+                                                claims,
+                                                claim_count,
+                                                index + 1u64,
+                                                split.table
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `affine_frontier.rs::exclude_linear_regions`.
+public machine exclude_linear_regions(
+    type_decls: @[FrontierTypeDecl],
+    type_count: u64,
+    fields: @[FrontierFieldDecl],
+    field_count: u64,
+    active_cases: @[ActiveCaseBinding],
+    case_count: u64,
+    table: FrontierTable,
+    claims: @[ClaimPathEntry],
+    claim_count: u64
+) -> FrontierOpOutcome
+    requires type_count <= type_decls.length
+    requires field_count <= fields.length
+    requires case_count <= active_cases.length
+    requires claim_count <= claims.length
+    reaches none
+{
+    match table.count == 0u64 || table.count > MAX_FRONTIER || claim_count == 0u64 {
+        true -> FrontierOpOutcome { status: FRONTIER_OK, consumed: false, table: table },
+        false -> {
+            mutable roots: [u64; 8] = zero_value::<[u64; 8]>();
+            let root_count: u64 = collect_unique_places_loop(table, table.count, 0u64, @mutable roots[..], 0u64);
+            exclude_linear_regions_loop(
+                type_decls,
+                type_count,
+                fields,
+                field_count,
+                active_cases,
+                case_count,
+                @roots[..],
+                root_count,
+                claims,
+                claim_count,
+                0u64,
+                table
+            )
+        }
+    }
+}
+
+// Mirrors `affine_frontier.rs::whole_value_frontier`.
+public machine whole_value_frontier(
+    type_decls: @[FrontierTypeDecl],
+    type_count: u64,
+    fields: @[FrontierFieldDecl],
+    field_count: u64,
+    active_cases: @[ActiveCaseBinding],
+    case_count: u64,
+    place: u64,
+    structural_type: u64,
+    multiplicity: u8,
+    claims: @[ClaimPathEntry],
+    claim_count: u64
+) -> FrontierOpOutcome
+    requires type_count <= type_decls.length
+    requires field_count <= fields.length
+    requires case_count <= active_cases.length
+    requires claim_count <= claims.length
+    reaches none
+{
+    match multiplicity != MULT_AFFINE {
+        true -> FrontierOpOutcome {
+                status: FRONTIER_OK,
+                consumed: false,
+                table: empty_frontier_table()
+            },
+        false -> {
+            let root_entry: FrontierEntry = FrontierEntry {
+                place: place,
+                path: empty_path(),
+                structural_type: structural_type
+            };
+            let ins: FrontierInsertResult = frontier_table_insert(empty_frontier_table(), root_entry);
+            exclude_linear_regions(type_decls, type_count, fields, field_count, active_cases, case_count, ins.table, claims, claim_count)
+        }
+    }
+}
+
+// Mirrors `affine_frontier.rs::consume_affine_projection_if_present`.
+public machine consume_affine_projection_if_present(
+    type_decls: @[FrontierTypeDecl],
+    type_count: u64,
+    fields: @[FrontierFieldDecl],
+    field_count: u64,
+    active_cases: @[ActiveCaseBinding],
+    case_count: u64,
+    table: FrontierTable,
+    place: u64,
+    root_structural_type: u64,
+    arg_path: PathKey
+) -> FrontierOpOutcome
+    requires type_count <= type_decls.length
+    requires field_count <= fields.length
+    requires case_count <= active_cases.length
+    reaches none
+{
+    let pr: PlaceRange = frontier_place_range(table, place);
+    match pr.start > pr.end || pr.end > MAX_FRONTIER {
+        true -> FrontierOpOutcome { status: FRONTIER_OK, consumed: false, table: table },
+        false -> {
+            let hit: ContainingEntryLookup = find_containing_entry_loop(table, place, arg_path, pr.start, pr.end);
+            match !hit.found {
+                true -> FrontierOpOutcome { status: FRONTIER_OK, consumed: false, table: table },
+                false ->
+                    match hit.entry.path.len == 0u64 && hit.entry.structural_type != root_structural_type {
+                        true -> FrontierOpOutcome { status: FRONTIER_ERR_MISMATCH, consumed: false, table: table },
+                        false -> {
+                            let rem: FrontierRemoveResult = frontier_table_remove_entry(table, hit.entry);
+                            split_affine_frontier_at_projection(
+                                type_decls,
+                                type_count,
+                                fields,
+                                field_count,
+                                active_cases,
+                                case_count,
+                                rem.table,
+                                hit.entry,
+                                arg_path
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `affine_frontier.rs::consume_affine_projection`.
+public machine consume_affine_projection(
+    type_decls: @[FrontierTypeDecl],
+    type_count: u64,
+    fields: @[FrontierFieldDecl],
+    field_count: u64,
+    active_cases: @[ActiveCaseBinding],
+    case_count: u64,
+    table: FrontierTable,
+    place: u64,
+    root_structural_type: u64,
+    arg_path: PathKey
+) -> FrontierOpOutcome
+    requires type_count <= type_decls.length
+    requires field_count <= fields.length
+    requires case_count <= active_cases.length
+    reaches none
+{
+    let res: FrontierOpOutcome = consume_affine_projection_if_present(
+        type_decls,
+        type_count,
+        fields,
+        field_count,
+        active_cases,
+        case_count,
+        table,
+        place,
+        root_structural_type,
+        arg_path
+    );
+    match res.status != FRONTIER_OK {
+        true -> res,
+        false ->
+            match !res.consumed {
+                true -> FrontierOpOutcome { status: FRONTIER_ERR_MISMATCH, consumed: false, table: table },
+                false -> res
+            }
+    }
+}
+
+machine any_claim_overlaps_path_loop(
+    claims: @[ClaimPathEntry],
+    claim_count: u64,
+    place: u64,
+    target_path: PathKey,
+    index: u64
+) -> bool
+    requires claim_count <= claims.length
+    requires index <= claim_count
+    terminates by claim_count - index
+    reaches none
+{
+    match index < claim_count {
+        false -> false,
+        true -> {
+            let c: ClaimPathEntry = claims[index];
+            match c.place == place && path_may_overlap(c.path, target_path) {
+                true -> true,
+                false -> any_claim_overlaps_path_loop(claims, claim_count, place, target_path, index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `affine_frontier.rs::consume_affine_discard`.
+public machine consume_affine_discard(
+    type_decls: @[FrontierTypeDecl],
+    type_count: u64,
+    fields: @[FrontierFieldDecl],
+    field_count: u64,
+    active_cases: @[ActiveCaseBinding],
+    case_count: u64,
+    table: FrontierTable,
+    claims: @[ClaimPathEntry],
+    claim_count: u64,
+    discard_place: u64,
+    root_structural_type: u64,
+    resolved_path_type: u64,
+    discard_structural_type: u64,
+    discard_path: PathKey
+) -> FrontierOpOutcome
+    requires type_count <= type_decls.length
+    requires field_count <= fields.length
+    requires case_count <= active_cases.length
+    requires claim_count <= claims.length
+    reaches none
+{
+    match resolved_path_type != discard_structural_type || any_claim_overlaps_path_loop(claims, claim_count, discard_place, discard_path, 0u64) {
+        true -> FrontierOpOutcome { status: FRONTIER_ERR_MISMATCH, consumed: false, table: table },
+        false ->
+            consume_affine_projection(
+                type_decls,
+                type_count,
+                fields,
+                field_count,
+                active_cases,
+                case_count,
+                table,
+                discard_place,
+                root_structural_type,
+                discard_path
+            )
+    }
+}
+
+// Mirrors `affine_frontier.rs::consume_projected_affine_complement`.
+public machine consume_projected_affine_complement(
+    type_decls: @[FrontierTypeDecl],
+    type_count: u64,
+    fields: @[FrontierFieldDecl],
+    field_count: u64,
+    active_cases: @[ActiveCaseBinding],
+    case_count: u64,
+    table: FrontierTable,
+    arg_access: u8,
+    place: u64,
+    root_structural_type: u64,
+    arg_path: PathKey
+) -> FrontierOpOutcome
+    requires type_count <= type_decls.length
+    requires field_count <= fields.length
+    requires case_count <= active_cases.length
+    reaches none
+{
+    match arg_access != ACCESS_OWNED || arg_path.len == 0u64 {
+        true -> FrontierOpOutcome {
+                status: FRONTIER_ERR_MALFORMED,
+                consumed: false,
+                table: table
+            },
+        false -> {
+            let containing_res: FrontierOpOutcome = consume_affine_projection_if_present(
+                type_decls,
+                type_count,
+                fields,
+                field_count,
+                active_cases,
+                case_count,
+                table,
+                place,
+                root_structural_type,
+                arg_path
+            );
+            match containing_res.status != FRONTIER_OK || containing_res.consumed {
+                true -> containing_res,
+                false -> {
+                    let removed: RemovePlaceEntriesResult = remove_frontier_entries_for_place_prefix(table, place, arg_path);
+                    FrontierOpOutcome {
+                        status: FRONTIER_OK,
+                        consumed: removed.removed_count > 0u64,
+                        table: removed.table
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine filter_overlapping_entries_loop(
+    table: FrontierTable,
+    place: u64,
+    subject_path: PathKey,
+    index: u64,
+    end: u64,
+    acc: FrontierTable
+) -> FrontierTable
+    requires end <= MAX_FRONTIER
+    requires index <= end
+    terminates by end - index
+    reaches none
+{
+    match index < end {
+        false -> acc,
+        true -> {
+            let e: FrontierEntry = table.entries[index];
+            match e.place == place && path_may_overlap(e.path, subject_path) {
+                false -> filter_overlapping_entries_loop(table, place, subject_path, index + 1u64, end, acc),
+                true -> {
+                    let ins: FrontierInsertResult = frontier_table_insert(acc, e);
+                    filter_overlapping_entries_loop(table, place, subject_path, index + 1u64, end, ins.table)
+                }
+            }
+        }
+    }
+}
+
+machine frontier_tables_equal_loop(
+    a: FrontierTable,
+    b: FrontierTable,
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= MAX_FRONTIER
+    requires index <= count
+    terminates by count - index
+    reaches none
+{
+    match index < count {
+        false -> true,
+        true ->
+            match compare_frontier_entries(a.entries[index], b.entries[index]) != CMP_EQ {
+                true -> false,
+                false -> frontier_tables_equal_loop(a, b, count, index + 1u64)
+            }
+    }
+}
+
+// Mirrors `affine_frontier.rs::validate_complete_affine_frontier` (at whole root subject).
+public machine validate_complete_affine_frontier(
+    type_decls: @[FrontierTypeDecl],
+    type_count: u64,
+    fields: @[FrontierFieldDecl],
+    field_count: u64,
+    active_cases: @[ActiveCaseBinding],
+    case_count: u64,
+    table: FrontierTable,
+    claims: @[ClaimPathEntry],
+    claim_count: u64,
+    subject_place: u64,
+    resolved_subject_type: u64,
+    expected_structural_type: u64
+) -> FrontierOpOutcome
+    requires type_count <= type_decls.length
+    requires field_count <= fields.length
+    requires case_count <= active_cases.length
+    requires claim_count <= claims.length
+    reaches none
+{
+    match resolved_subject_type != expected_structural_type {
+        true -> FrontierOpOutcome {
+                status: FRONTIER_ERR_MISMATCH,
+                consumed: false,
+                table: empty_frontier_table()
+            },
+        false -> {
+            let decl_lk: TypeDeclLookup = find_type_decl_loop(type_decls, type_count, expected_structural_type, 0u64);
+            match !decl_lk.found || decl_lk.index >= type_count {
+                true -> FrontierOpOutcome {
+                        status: FRONTIER_ERR_MALFORMED,
+                        consumed: false,
+                        table: empty_frontier_table()
+                    },
+                false -> {
+                    let expected_res: FrontierOpOutcome = whole_value_frontier(
+                        type_decls,
+                        type_count,
+                        fields,
+                        field_count,
+                        active_cases,
+                        case_count,
+                        subject_place,
+                        expected_structural_type,
+                        type_decls[decl_lk.index].multiplicity,
+                        claims,
+                        claim_count
+                    );
+                    match expected_res.status != FRONTIER_OK {
+                        true -> expected_res,
+                        false -> {
+                            let pr: PlaceRange = frontier_place_range(table, subject_place);
+                            let actual: FrontierTable = match pr.start <= pr.end && pr.end <= MAX_FRONTIER {
+                                true -> filter_overlapping_entries_loop(table, subject_place, empty_path(), pr.start, pr.end, empty_frontier_table()),
+                                false -> empty_frontier_table()
+                            };
+                            match actual.count == expected_res.table.count && actual.count <= MAX_FRONTIER && frontier_tables_equal_loop(
+                                    actual,
+                                    expected_res.table,
+                                    actual.count,
+                                    0u64
+                                ) {
+                                true -> FrontierOpOutcome {
+                                        status: FRONTIER_OK,
+                                        consumed: false,
+                                        table: expected_res.table
+                                    },
+                                false -> FrontierOpOutcome {
+                                        status: FRONTIER_ERR_MISMATCH,
+                                        consumed: false,
+                                        table: empty_frontier_table()
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
