@@ -187,6 +187,33 @@ fn review_keeps_the_result_and_borrowed_length_in_compound_contracts() {
 }
 
 #[test]
+fn review_keeps_case_membership_and_rejects_a_payload_outside_its_invariant() {
+    let build = include_str!(
+        "../../../../../samples/spec/language/unsigned_byte_to_signed_case_domain/local/build.omg"
+    );
+    let source = include_str!(
+        "../../../../../samples/spec/language/unsigned_byte_to_signed_case_domain/local/main.omg"
+    );
+    let invalid = source.replace("self.value <= 255", "self.value <= 254");
+    for (program, expected) in [(source, true), (invalid.as_str(), false)] {
+        let (accepted, diagnostic) = project::check(
+            "review-case-payload",
+            &[("build.omg", build), ("main.omg", program)],
+            &[
+                "packages",
+                "update",
+                "--offline",
+                "--target",
+                "windows_x86_64",
+                "--project",
+                ".",
+            ],
+        );
+        assert_eq!(accepted, expected, "{diagnostic}");
+    }
+}
+
+#[test]
 fn review_checks_the_effects_of_private_indexed_instances() {
     let build =
         include_str!("../../../../../samples/spec/language/source_indexed_family/build.omg");
