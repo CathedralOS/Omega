@@ -4,6 +4,7 @@
 use byte_record.omg as br;
 use byte_region_projection.omg as brp;
 use leaf_copy.omg as lc;
+use structural_copy_observe_entrypoints.omg as entry;
 use structural_observations.omg as obs;
 
 public trait StructuralCopyObserveTests {
@@ -367,4 +368,61 @@ public machine test_byte_region_projection_and_anchor_agreement()
     // Non-scalar geometry is refused cleanly.
     let non_scalar_table: [|brp|::ByteRegionAnchor; 1] = [non_scalar_anchor];
     assert_true(|brp|::project_byte_region_scalar_access(@non_scalar_table[..], 1u64, 10u64, 1u64, 2u64).status == |brp|::PROJ_UNSUPPORTED_GEOMETRY);
+}
+
+public machine test_unified_structural_copy_observe_entrypoints()
+    satisfies StructuralCopyObserveTests::run
+    crashes? Trap
+{
+    // byte_record: layout bounds fit positive + fail-closed overflow.
+    assert_true(|entry|::layout_fits_at(4u64, 8u64, 16u64));
+    assert_true(!|entry|::layout_fits_at(12u64, 8u64, 16u64));
+
+    // byte_region_projection: identity lookup positive + fail-closed empty slice.
+    let anchor: |brp|::ByteRegionAnchor = |brp|::ByteRegionAnchor {
+        opaque_identity: 10u64,
+        anchor_path_len: 1u64,
+        endpoint_id: 7u64,
+        region_byte_length: 8u64,
+        geometry_byte_offset: 4u64,
+        geometry_byte_length: 4u64,
+        logical_scalar_kind: 32u64,
+        stored_scalar_kind: 32u64,
+        has_byte_region: true,
+        resolved_view_type_matches: true,
+        geometry_is_contiguous: true,
+        has_scalar_geometry: true
+    };
+    let anchors: [|brp|::ByteRegionAnchor; 1] = [anchor];
+    assert_true(|entry|::has_byte_region_for_identity(@anchors[..], 1u64, 10u64));
+    assert_true(!|entry|::has_byte_region_for_identity(@anchors[..], 1u64, 99u64));
+    assert_true(|entry|::project_byte_region_scalar_access(@anchors[..], 1u64, 10u64, 2u64, 1u64).status == |brp|::PROJ_MALFORMED);
+
+    // leaf_copy: unrestricted copy header admitted vs affine case-copy refused.
+    assert_true(|entry|::validate_leaf_copy_header(false, |lc|::MULT_UNRESTRICTED, false, false, false) == |lc|::COPY_OK);
+    assert_true(|entry|::validate_leaf_copy_header(true, |lc|::MULT_AFFINE, false, false, false) == |lc|::COPY_AFFINE_CASE_FORBIDDEN);
+
+    // structural_observations: observation routing + byte-sequence read bounds.
+    assert_true(|entry|::select_observation_route(true, false, true, false) == |obs|::ROUTE_REFERENT_PATH);
+    assert_true(|entry|::select_observation_route(false, false, false, false) == |obs|::ROUTE_SCALAR_FIELD);
+    let seq: [u64; 16] = [
+        0x11u64,
+        0x22u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    assert_true(|entry|::execute_byte_sequence_read(seq, 0u64, 2u64, 8u64).status == |obs|::OBS_OK);
+    assert_true(|entry|::execute_byte_sequence_read(seq, 2u64, 2u64, 8u64).status == |obs|::OBS_MALFORMED);
 }

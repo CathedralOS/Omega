@@ -1,0 +1,148 @@
+// Unified package entrypoint for `interpreter/instructions/structural/structural-establish-mutate`:
+// wires establishment contracts, field mutations, store validation, and
+// structural local/literal establishment behind one surface.
+
+use establishment_contracts.omg as ec;
+use field_mutations.omg as fm;
+use store_validation.omg as sv;
+use structural_establishment.omg as est;
+
+public machine validate_vacant_structural_local_contract(
+    shape_kind: u8,
+    claim_count: u64,
+    qualification_establishment_count: u64,
+    whole_qualification_count: u64,
+    projected_rows: @[|ec|::ProjectedQualificationSummary],
+    projected_count: u64
+) -> u8
+    reaches none
+{
+    |ec|::validate_vacant_structural_local_contract(
+        shape_kind,
+        claim_count,
+        qualification_establishment_count,
+        whole_qualification_count,
+        projected_rows,
+        projected_count
+    )
+}
+
+public machine validate_sorted_reference_path_set(
+    declared_path_keys: @[u64],
+    declared_count: u64,
+    offered_path_keys: @[u64],
+    offered_count: u64
+) -> bool
+    reaches none
+{
+    |ec|::validate_sorted_reference_path_set(declared_path_keys, declared_count, offered_path_keys, offered_count)
+}
+
+public machine scalar_store_projection_access(
+    param_access: u64
+) -> u64 {
+    |fm|::scalar_store_projection_access(param_access)
+}
+
+public machine select_scalar_store_route(
+    has_aggregate_view: bool,
+    has_any_referents: bool,
+    has_any_arg_backings: bool
+) -> u64 {
+    |fm|::select_scalar_store_route(has_aggregate_view, has_any_referents, has_any_arg_backings)
+}
+
+public machine validate_move_structural_header(
+    source_access: u64,
+    dest_in_use: bool,
+    result_multiplicity: u64,
+    whole_multiplicity: u64,
+    path_empty: bool,
+    has_empty_path_claim: bool,
+    has_establishments: bool
+) -> u64 {
+    |fm|::validate_move_structural_header(
+        source_access,
+        dest_in_use,
+        result_multiplicity,
+        whole_multiplicity,
+        path_empty,
+        has_empty_path_claim,
+        has_establishments
+    )
+}
+
+public machine validate_move_field_qualifications(
+    is_aggregate_view: bool,
+    types_match: bool,
+    required_whole: u64,
+    available_whole: u64,
+    required_active_projections: u64,
+    available_projections: u64
+) -> u64 {
+    |fm|::validate_move_field_qualifications(
+        is_aggregate_view,
+        types_match,
+        required_whole,
+        available_whole,
+        required_active_projections,
+        available_projections
+    )
+}
+
+public machine validate_scalar_field_store_type(
+    check: |sv|::ScalarFieldStoreCheck
+) -> u8
+    reaches none
+{
+    |sv|::validate_scalar_field_store_type(check)
+}
+
+public machine select_scalar_store_route_by_identity(
+    has_aggregate_view: bool,
+    has_matching_byte_region: bool
+) -> u8
+    reaches none
+{
+    |sv|::select_scalar_store_route_by_identity(has_aggregate_view, has_matching_byte_region)
+}
+
+public machine validate_whole_element_view_replace(
+    check: |sv|::WholeElementViewReplaceCheck
+) -> u8
+    reaches none
+{
+    |sv|::validate_whole_element_view_replace(check)
+}
+
+public machine empty_occupancy(
+) -> |est|::PlaceOccupancy {
+    |est|::empty_occupancy()
+}
+
+public machine establish_structural_local(
+    st: |est|::PlaceOccupancy,
+    place: u64,
+    multiplicity: u64
+) -> |est|::EstablishOutcome {
+    |est|::establish_structural_local(st, place, multiplicity)
+}
+
+public machine establish_byte_sequence_literal(
+    st: |est|::PlaceOccupancy,
+    place: u64,
+    structural_type: u64,
+    digest: u64,
+    qualifications_hold: bool
+) -> |est|::EstablishOutcome {
+    |est|::establish_byte_sequence_literal(st, place, structural_type, digest, qualifications_hold)
+}
+
+public machine lookup_scalar_field_contents(
+    stored_present: [bool; 8],
+    stored_values: [u64; 8],
+    zero_fallback_present: [bool; 8],
+    slot: u64
+) -> |est|::ScalarCellLookup {
+    |est|::lookup_scalar_field_contents(stored_present, stored_values, zero_fallback_present, slot)
+}

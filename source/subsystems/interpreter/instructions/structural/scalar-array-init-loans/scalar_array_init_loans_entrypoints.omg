@@ -1,0 +1,102 @@
+// Unified package entrypoint for `interpreter/instructions/structural/scalar-array-init-loans`:
+// wires array initialization, borrowed array loans, IEEE binary16 helpers,
+// and scalar-array snapshot/packed-route checks behind one surface.
+
+use array_initialization.omg as ai;
+use array_loans.omg as al;
+use ieee_binary16.omg as f16;
+use scalar_array_snapshots.omg as snapshots;
+
+public machine prepare_retirement_vacancy(
+    table: |ai|::InitTable,
+    root: |ai|::InitPlace
+) -> |ai|::VacancyResult
+    requires table.len <= 8u64
+    requires root.len <= 8u64
+{
+    |ai|::prepare_retirement_vacancy(table, root)
+}
+
+public machine fixed_array_indices_cover_extent(
+    observed_indices: @[u64],
+    entry_count: u64,
+    array_length: u64
+) -> |ai|::FixedArrayIndexCoverage
+    requires entry_count <= observed_indices.length
+    requires array_length <= 64u64
+{
+    |ai|::fixed_array_indices_cover_extent(observed_indices, entry_count, array_length)
+}
+
+public machine borrowed_array_memberships_match(
+    param_access: u64,
+    param_whole: u64,
+    param_proj: u64,
+    value_whole: u64,
+    value_proj: u64
+) -> bool {
+    |al|::borrowed_array_memberships_match(param_access, param_whole, param_proj, value_whole, value_proj)
+}
+
+public machine prepare_scalar_array_loan_check(
+    input: |al|::LoanCheckInput
+) -> u64 {
+    |al|::prepare_scalar_array_loan_check(input)
+}
+
+public machine half_to_single_bits(
+    half_bits: u16
+) -> u32 {
+    |f16|::half_to_single_bits(half_bits)
+}
+
+public machine single_to_half_bits(
+    single_bits: u32
+) -> u16 {
+    |f16|::single_to_half_bits(single_bits)
+}
+
+public machine binary32_is_nan(
+    single_bits: u32
+) -> bool {
+    |f16|::binary32_is_nan(single_bits)
+}
+
+public machine classify_scalar_array_snapshot_route(
+    snapshot_check: |snapshots|::DirectSnapshotCheck,
+    binding_element_scalar_types: @[u64],
+    resolved_path_type_matches: bool,
+    empty_array_initialized: bool
+) -> u64 {
+    |snapshots|::classify_scalar_array_snapshot_route(snapshot_check, binding_element_scalar_types, resolved_path_type_matches, empty_array_initialized)
+}
+
+public machine resident_install_admitted(
+    install_check: |snapshots|::ResidentInstallCheck
+) -> bool {
+    |snapshots|::resident_install_admitted(install_check)
+}
+
+public machine empty_scalar_array_leaf_admitted(
+    has_selected_path: bool,
+    selected_path_matches_current: bool,
+    is_scalar_array: bool,
+    leaf_count: u64
+) -> bool {
+    |snapshots|::empty_scalar_array_leaf_admitted(has_selected_path, selected_path_matches_current, is_scalar_array, leaf_count)
+}
+
+public machine classify_packed_input_read_route(
+    read_check: |snapshots|::PackedInputReadCheck,
+    binding_element_scalar_types: @[u64],
+    resolved_path_type_matches: bool,
+    empty_array_initialized: bool
+) -> u64 {
+    |snapshots|::classify_packed_input_read_route(read_check, binding_element_scalar_types, resolved_path_type_matches, empty_array_initialized)
+}
+
+public machine publish_packed_output_admitted(
+    publish_check: |snapshots|::PackedOutputPublishCheck
+) -> bool {
+    |snapshots|::publish_packed_output_admitted(publish_check)
+}
