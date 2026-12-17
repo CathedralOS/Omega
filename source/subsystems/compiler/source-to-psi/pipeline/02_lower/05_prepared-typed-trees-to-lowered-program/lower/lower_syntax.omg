@@ -2600,12 +2600,12 @@ machine finish_lower_expr(
                                             };
                                             // Keep the declared domain on indexed entries. An unresolved
                                             // carrier or index proof cannot become an ordinary integer cast.
-                                            // The policy predicate checks the fixed-width type at
-                                            // selection. Only that exact tag has no value predicate.
-                                            let policy: bool = dom_sym != 0 && arity == 0 && predicate.indices.count == 0 && |tside|::type_kind(
-                                                @typed.pool,
+                                            let policy: bool = dom_sym != 0 && arity == 0 && predicate.indices.count == 0 && |policies|::establishes_entry(
+                                                resolved,
+                                                typed,
+                                                dom_sym,
                                                 instance
-                                            ) == |tside|::TY_KIND_POLICY_INTEGER && |tside|::type_data_b(@typed.pool, instance) == dom_sym;
+                                            );
                                             let obligation: u32 = match !policy && (predicate.facts.count > 0 || arity > 0) && |tside|::type_kind(
                                                     @typed.pool,
                                                     expr_ty
