@@ -70,6 +70,8 @@ pub(crate) mod egraph;
 mod encoded_cost_tests;
 #[path = "analysis/entry_ranges.rs"]
 mod entry_ranges;
+#[cfg(any(test, feature = "dag-profile"))]
+mod schedule_oracle;
 #[cfg(feature = "dag-trial")]
 #[path = "trial/trial.rs"]
 pub(crate) mod trial;
@@ -2428,10 +2430,25 @@ fn optimize_pure_region(
     )?;
     let schedule = dp.schedule_roots(&eg, &scratch.root_classes);
     #[cfg(feature = "dag-profile")]
-    if let Some(profile) = profile
-        && profile.record(&eg, model, &scratch.root_classes, &dp, &schedule)
-    {
-        return None;
+    if let Some(profile) = profile {
+        if profile.record(&eg, model, &scratch.root_classes, &dp, &schedule) {
+            return None;
+        }
+        if model.arch == Architecture::Aarch64 && schedule_oracle::enabled() {
+            if checked_arithmetic.is_empty() {
+                schedule_oracle::report(
+                    &eg,
+                    model,
+                    &scratch.root_classes,
+                    &dp,
+                    &schedule,
+                    emit_rows,
+                    &scratch.region_live_units,
+                );
+            } else {
+                eprintln!("DAG schedule skipped checked_arithmetic");
+            }
+        }
     }
 
     // Track original last use of external virtual registers so we never define a
