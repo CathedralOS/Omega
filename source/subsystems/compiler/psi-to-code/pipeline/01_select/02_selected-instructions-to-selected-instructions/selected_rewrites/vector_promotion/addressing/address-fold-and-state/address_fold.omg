@@ -32,6 +32,8 @@ public const KIND_PACKED_LOAD128: u8 = 9u8;
 public const KIND_PACKED_STORE32: u8 = 10u8;
 public const KIND_PACKED_STORE64: u8 = 11u8;
 public const KIND_PACKED_STORE128: u8 = 12u8;
+public const KIND_PACKED_LOAD256: u8 = 13u8;
+public const KIND_PACKED_STORE256: u8 = 14u8;
 
 public data ConsumerShape [copy] {
     valid: bool;
@@ -88,6 +90,8 @@ public machine consumer_shape(
         10u8 -> ConsumerShape { valid: true, scale: 4u32, second_access: ACCESS_USE },
         11u8 -> ConsumerShape { valid: true, scale: 8u32, second_access: ACCESS_USE },
         12u8 -> ConsumerShape { valid: true, scale: 16u32, second_access: ACCESS_USE },
+        13u8 -> ConsumerShape { valid: true, scale: 32u32, second_access: ACCESS_DEF },
+        14u8 -> ConsumerShape { valid: true, scale: 32u32, second_access: ACCESS_USE },
         6u8 -> {
             transition store_byte_size {
                 1u8 -> ConsumerShape { valid: true, scale: 1u32, second_access: ACCESS_USE },
@@ -101,7 +105,7 @@ public machine consumer_shape(
     }
 }
 
-// Fast division-free offset check for power-of-two AArch64 scales (1, 2, 4, 8, 16).
+// Fast division-free offset check for power-of-two AArch64 scales (1, 2, 4, 8, 16, 32).
 public machine admitted_offset(
     combined: u32,
     scale: u32,
@@ -109,7 +113,7 @@ public machine admitted_offset(
 ) -> bool {
     transition arch {
         0u8 -> {
-            transition scale == 0u32 || scale > 16u32 || (scale & (scale - 1u32)) != 0u32 {
+            transition scale == 0u32 || scale > 32u32 || (scale & (scale - 1u32)) != 0u32 {
                 true -> false,
                 _ -> {
                     let mask: u32 = scale - 1u32;
@@ -405,6 +409,51 @@ machine admit_address_fold_producer(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// Mirrors `admission.rs::rewritten`: updates consumer's `byte_offset` and operand 0 vreg in place.
+public machine apply_address_fold_rewrite(
+    insts: @mutable [AfInstruction],
+    operands: @mutable [AfOperand],
+    adm: AddressFoldAdmission
+) -> bool {
+    transition adm.status != AF_OK || adm.consumer_index >= insts.length {
+        true -> false,
+        false -> {
+            let c_start: u64 = insts[adm.consumer_index].operands_start as u64;
+            let c_len: u64 = insts[adm.consumer_index].operands_len as u64;
+            transition c_len == 0u64 || c_start >= operands.length {
+                true -> false,
+                false -> {
+                    insts[adm.consumer_index].byte_offset = adm.combined_offset;
+                    operands[c_start].vreg = adm.base_vreg;
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `address_fold.rs::measured_steps`: `base_scan_steps + 2 * largest_block_len`.
+public data MeasuredStepsResult [copy] {
+    ok: bool;
+    steps: u64;
+}
+
+public machine measured_address_fold_steps(
+    base_scan_steps: u64,
+    largest_block_len: u64
+) -> MeasuredStepsResult {
+    transition largest_block_len > 9223372036854775807u64 {
+        true -> MeasuredStepsResult { ok: false, steps: 0u64 },
+        false -> {
+            let dbl: u64 = largest_block_len + largest_block_len;
+            transition base_scan_steps > 18446744073709551615u64 - dbl {
+                true -> MeasuredStepsResult { ok: false, steps: 0u64 },
+                false -> MeasuredStepsResult { ok: true, steps: base_scan_steps + dbl }
             }
         }
     }
