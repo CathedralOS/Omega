@@ -1,4 +1,5 @@
 use admission/admission_and_classicality.omg as bd;
+use bounded_entrypoints.omg as bep;
 use integer_rules/arithmetic/open_terms_and_order.omg as ot;
 use kernel/equality_and_order_rules.omg as eo;
 use predicate_denotation/propositional_and_traversal.omg as pt;
@@ -1776,4 +1777,59 @@ public machine test_quotient_reconstruction_orientation_and_divisor()
     // Symbolic (non-closed) divisor matches syntactic shape, but decide_quotient_reconstruction refuses it.
     require_true(|kdr|::match_quotient_reconstruction_parts(@nodes[..], 0u16, 17u16).matched);
     require_true(!|kdr|::decide_quotient_reconstruction(@nodes[..], 0u16, 17u16));
+}
+
+public machine test_wired_all_bounded_entrypoints()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+{
+    require_true(|bep|::pa_accepted_rule_foundation(|bd|::RULE_ASSUMPTION) == |bd|::FOUNDATION_CONSTRUCTIVE);
+    require_true(|bep|::pa_accepted_rule_foundation(|bd|::RULE_SEMANTIC_AXIOM) == |bd|::FOUNDATION_TRUSTED_ADMISSION);
+
+    let wnodes: [|wft|::WrapRingNode; 1] = [|wft|::WrapRingNode { kind: |wft|::WRAP_LIT, left: 0u16, right: 0u16, val: 5i64 }];
+    require_true(|bep|::pa_decide_wrapping_equality(@wnodes[..], 0u16, 0u16, 64u16));
+
+    require_true(|bep|::pa_is_finite_nonzero_f32(0x3f800000u32));
+    require_true(!|bep|::pa_is_finite_nonzero_f32(0u32));
+
+    let edge: |isc|::IeeeOrderEdge = |isc|::IeeeOrderEdge {
+        kind: |isc|::IEEE_CMP_LT,
+        format_id: 1u8,
+        left: 1u32,
+        right: 2u32
+    };
+    let premises: [|isc|::IeeeOrderEdge; 1] = [edge];
+    require_true(|bep|::pa_check_ieee_order_chain(edge, @premises[..]) == |isc|::IEEE_OK);
+
+    let img: |apm|::PrefixImageResult = |bep|::pa_bitwise_prefix_image(0u64, 15u64, 7u64, true);
+    require_true(img.ok && img.lower == 0u64 && img.upper == 7u64);
+
+    let mono: |ot|::Monomial = |bep|::pa_monomial_single(9u32);
+    require_true(mono.len == 1u8);
+
+    let refl_ok: |eo|::BinaryRelation = |eo|::BinaryRelation {
+        kind: |eo|::PROP_EQUAL,
+        carrier_id: 1u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 4u32,
+        right: 4u32
+    };
+    let refl_bad: |eo|::BinaryRelation = |eo|::BinaryRelation {
+        kind: |eo|::PROP_EQUAL,
+        carrier_id: 1u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 4u32,
+        right: 5u32
+    };
+    require_true(|bep|::pa_check_reflexive_equality(refl_ok) == |eo|::RULE_CHECK_OK);
+    require_true(|bep|::pa_check_reflexive_equality(refl_bad) != |eo|::RULE_CHECK_OK);
+
+    let qnodes: [|kdr|::IntMathTermNode; 1] = [|kdr|::IntMathTermNode { .. }];
+    require_true(!|bep|::pa_decide_quotient_reconstruction(@qnodes[..], 0u16, 0u16));
+
+    mutable ridx: [u32; 2] = [0u32, 0u32];
+    mutable rprops: [u32; 2] = [0u32, 0u32];
+    require_true(|bep|::pa_roster_record(@mutable ridx[..], @mutable rprops[..], 0u64, 1u32, 77u32) == 1u64);
 }

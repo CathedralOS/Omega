@@ -1,4 +1,5 @@
 use psi_semantics_proofs.omg as pf;
+use {psi_proof_admission}/admission/admission_and_classicality.omg as pa_ac;
 use claims_and_membership_entrypoints.omg as claims_mem;
 use {closed_conformances}/closed_conformances.omg as closed_conf;
 use {closed_reach}/closed_reach.omg;
@@ -147,4 +148,14 @@ public machine test_wired_claims_and_membership_subpackages()
     // 13. membership_facts/validation
     require_ok(|claims_mem|::membership_validation_roster_is_canonical(1u64, 2u64));
     require_ok(!|claims_mem|::membership_validation_roster_is_canonical(2u64, 2u64));
+}
+
+public machine test_wired_bounded_proof_admission_entrypoints()
+    satisfies PsiSemanticsProofsTests::run
+    crashes? Trap
+{
+    require_ok(|pf|::verify_bounded_proof_admission_facade(|pa_ac|::RULE_ASSUMPTION, 0x3f800000u32, 7u64, 4u32, 4u32));
+    // Negative twins: non-reflexive equality or zero float fails closed.
+    require_ok(!|pf|::verify_bounded_proof_admission_facade(|pa_ac|::RULE_ASSUMPTION, 0x3f800000u32, 7u64, 4u32, 5u32));
+    require_ok(!|pf|::verify_bounded_proof_admission_facade(|pa_ac|::RULE_ASSUMPTION, 0u32, 7u64, 4u32, 4u32));
 }

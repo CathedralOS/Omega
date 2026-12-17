@@ -12,7 +12,10 @@ use {bounded_bounds_chain_parse}/bounds_chain_parse.omg as pf_10;
 use {bounded_bounds_correlated_rem}/bounds_correlated_rem.omg as pf_11;
 use {bounded_bounds_order_cast}/bounds_order_cast.omg as pf_12;
 use {bounded_bounds_shift_mul_quot}/bounds_shift_mul_quot.omg as pf_13;
-use {psi_proof_admission}/floating_point/float_meaning_and_denotation.omg as pf_14;
+use {psi_proof_admission}/admission/admission_and_classicality.omg as pf_14_ac;
+use {psi_proof_admission}/bounded_entrypoints.omg as pf_14;
+use {psi_proof_admission}/integer_rules/affine/affine_prefix_and_mapping.omg as pf_14_apm;
+use {psi_proof_admission}/kernel/equality_and_order_rules.omg as pf_14_eo;
 use {bounded_data_subjects_and_theorems}/data_subjects_and_theorems.omg as pf_15;
 use {bounded_denotation_carriers}/denotation_carriers.omg as pf_16;
 use {psi_bounded_elaboration_driver}/elaboration_driver.omg as pf_17;
@@ -241,7 +244,7 @@ machine check_phase5_mathematical_kernel(
 public machine admit_psi_semantics_proofs_closure(
     spec: PsiSemanticsProofsClosureSpec
 ) -> PsiSemanticsProofsEnvelopeResult {
-    let ok_float: bool = |pf_14|::is_finite_nonzero_f32(spec.f32_bits);
+    let ok_float: bool = |pf_14|::pa_is_finite_nonzero_f32(spec.f32_bits);
     transition !ok_float {
         true -> PsiSemanticsProofsEnvelopeResult {
                 status: PROOFS_ERR_FLOAT,
@@ -324,4 +327,25 @@ public machine psi_semantics_proofs_ready(
 ) -> bool {
     let res: PsiSemanticsProofsEnvelopeResult = validate_psi_semantics_proofs_envelope(0x3f800000u32);
     res.status == PROOFS_OK && res.finite_nonzero && res.checked_subpackages == 59u64
+}
+
+public machine verify_bounded_proof_admission_facade(
+    rule: u8,
+    f32_bits: u32,
+    mask_literal: u64,
+    left_id: u32,
+    right_id: u32
+) -> bool {
+    let found_ok: bool = |pf_14|::pa_accepted_rule_foundation(rule) == |pf_14_ac|::FOUNDATION_CONSTRUCTIVE;
+    let f32_ok: bool = |pf_14|::pa_is_finite_nonzero_f32(f32_bits);
+    let img: |pf_14_apm|::PrefixImageResult = |pf_14|::pa_bitwise_prefix_image(0u64, 15u64, mask_literal, true);
+    let rel: |pf_14_eo|::BinaryRelation = |pf_14_eo|::BinaryRelation {
+        kind: |pf_14_eo|::PROP_EQUAL,
+        carrier_id: 1u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: left_id,
+        right: right_id
+    };
+    found_ok && f32_ok && img.ok && |pf_14|::pa_check_reflexive_equality(rel) == |pf_14_eo|::RULE_CHECK_OK
 }
