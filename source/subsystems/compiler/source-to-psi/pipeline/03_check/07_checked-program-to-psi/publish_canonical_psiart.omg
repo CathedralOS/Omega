@@ -3197,6 +3197,7 @@ machine translate_program(
         let machine_slot: u64 = |machine_order|::original(numbering, destination +| 1) -| 1;
         transition {
             ordinal >= limit -> CANONICAL_PUB_OK,
+            machine_slot >= |lowered_ir|::MAX_LOWERED_MACHINES -> CANONICAL_PUB_CAPACITY,
             machine_slot >= limit || ordinal >= calls.length || destination >= workspace.input.machines.length || destination != numbering.base +| ordinal ->
                 CANONICAL_PUB_CAPACITY,
             numbering.base != 0 && (program.reach.counts[machine_slot] != 0 || program.entries.counts[machine_slot] != 0) -> CANONICAL_PUB_CUSTODY_REFUSED,
