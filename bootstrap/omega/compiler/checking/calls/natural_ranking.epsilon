@@ -587,8 +587,49 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
     machine difference_shifted_op(slot: i32, kind: i32, add_row: OmegaBinaryExpressionSyntax, scale: i32, acc_offset: i32) {
         transition add_row.operator {
             OmegaBinaryOperatorKind::Add -> difference_shifted_side(slot, kind, add_row.left, add_row.right, scale, acc_offset, 1)
+            OmegaBinaryOperatorKind::Subtract -> difference_sub_slice(slot, kind,
+                self.parser.expressions[add_row.left], add_row.right, scale, acc_offset)
             _ -> unsupported()
         }
+    }
+    machine difference_sub_slice(slot: i32, kind: i32, lhs: OmegaExpressionSyntax, shift_expr: i32,
+        scale: i32, acc_offset: i32) {
+        transition lhs.kind {
+            OmegaExpressionKind::Path -> difference_sub_slice_path(slot, kind, lhs, shift_expr, scale, acc_offset)
+            _ -> unsupported()
+        }
+    }
+    machine difference_sub_slice_path(slot: i32, kind: i32, lhs: OmegaExpressionSyntax, shift_expr: i32,
+        scale: i32, acc_offset: i32) {
+        transition lhs.path_kind {
+            OmegaPathExpressionKind::Member -> difference_sub_slice_member(slot, kind, lhs, shift_expr, scale, acc_offset)
+            _ -> unsupported()
+        }
+    }
+    machine difference_sub_slice_member(slot: i32, kind: i32, lhs: OmegaExpressionSyntax, shift_expr: i32,
+        scale: i32, acc_offset: i32) {
+        transition (lhs.payload1 == 2) && (lhs.payload2 == 0) && (lhs.payload3 == 1) {
+            true -> difference_sub_slice_slot(slot, kind, self.parser.members[lhs.payload0],
+                self.parser.members[lhs.payload0 + 1], shift_expr, scale, acc_offset)
+            _ -> unsupported()
+        }
+    }
+    machine difference_sub_slice_slot(slot: i32, kind: i32, slice_name: OmegaRelativeSpan, member: OmegaRelativeSpan,
+        shift_expr: i32, scale: i32, acc_offset: i32) {
+        let slice_slot: i32 = self.value_cell(source, state, 0, slice_name.start, slice_name.end);
+        let first: i32 = self.state_first_parameter(state);
+        let shift: i32 = self.scan_rank_small_int(source, state, shift_expr, 64);
+        transition (kind == 64) && (self.span_equals(source, member.start, member.end, "length") == 1) &&
+            (slice_slot >= first) && (slice_slot < first + self.state_parameter_count(state)) &&
+            (omega_slice_element(self.parameter_type(source, slice_slot)) > 0) &&
+            (shift >= 1) && (shift <= 65535) {
+            true -> remember_sub_slice(slot, slice_slot, shift, scale, acc_offset)
+            _ -> unsupported()
+        }
+    }
+    machine remember_sub_slice(slot: i32, slice_slot: i32, shift: i32, scale: i32, acc_offset: i32) {
+        self.rank_limit_offsets[state] = shift;
+        transition true { true -> remember(slot, 15, slice_slot, scale, acc_offset) }
     }
     machine difference_shifted_side(slot: i32, kind: i32, param_expr: i32, const_expr: i32,
         scale: i32, acc_offset: i32, retry: i32) {
@@ -1141,6 +1182,7 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             12 -> check_weighted_triple(slot, limit, self.rank_limit_offsets[state], scale, offset)
             13 -> check_slice_len_rank(scale, offset)
             14 -> check_weighted_pair_field(slot, limit, self.rank_limit_offsets[state], self.rank_limit_fields[state], scale, offset)
+            15 -> check_sub_slice(slot, kind, limit, scale, offset)
             _ -> linear_step(slot, kind, limit, scale, offset)
         }
     }
@@ -1322,6 +1364,15 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             _ -> reject()
         }
     }
+    machine check_sub_slice(slot: i32, kind: i32, limit: i32, scale: i32, offset: i32) {
+        let shift: i32 = self.rank_limit_offsets[state];
+        transition (shift >= 1) &&
+            (self.prove_place_bound(source, state, 0, limit, 8, -1, 64, shift, -1, -1, 0) == 1) &&
+            (self.entry_slice_plus_const_holds(state, slot, limit, shift) == 1) {
+            true -> linear_step(slot, kind, limit, scale, offset)
+            _ -> reject()
+        }
+    }
     machine check_record_field(slot: i32, kind: i32, limit: i32, scale: i32, offset: i32) {
         transition self.entry_order_path(state, slot, 0, limit, self.rank_limit_offsets[state], self.rank_limit_fields[state], 0) {
             1 -> linear_step(slot, kind, limit, scale, offset)
@@ -1348,6 +1399,7 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             4 -> linear_slot(limit, max_base)
             5 -> linear_slice(limit, max_base)
             7 -> linear_shifted_slot(limit, max_base, self.rank_limit_offsets[state])
+            15 -> linear_slice(limit, max_base)
             _ -> reject()
         }
     }
@@ -1385,6 +1437,69 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
         }
     }
     machine reject_at(at: i32) { self.record_reject(-1, 4, at); return 0; }
+}
+
+// Proves at state entry that `slot + shift <= slice_slot.length` (`shift >= 1`).
+machine OmegaScalarCompiler::entry_slice_plus_const_holds(
+    @mutable self, state: i32, slot: i32, slice_slot: i32, shift: i32
+) -> i32 {
+    transition (slot >= 0) && (slice_slot >= 0) && (shift >= 1) {
+        true -> scan(0)
+        _ -> return 0
+    }
+    machine scan(index: i32) {
+        transition index < self.bound_count[state] {
+            true -> check(index, self.entry_bounds[self.bound_first[state] + index])
+            _ -> return 0
+        }
+    }
+    machine check(index: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::SliceExtent{term, relation, width} -> extent(index, row, term, relation, width)
+            OmegaEntryBoundKind::StrictOrder -> strict_order(index, row)
+            _ -> scan(index + 1)
+        }
+    }
+    machine strict_order(index: i32, row: OmegaEntryBound) {
+        transition (shift == 1) && (row.root == slot) && (row.offset == 0) && (row.field < 0) &&
+            (row.right == slice_slot) && (row.right_offset == 8) && (row.right_field < 0) {
+            true -> return 1
+            _ -> scan(index + 1)
+        }
+    }
+    machine extent(index: i32, row: OmegaEntryBound, term: i32, relation: OmegaSumRelation, width: i32) {
+        transition (row.root == slice_slot) && (row.offset == 8) && (width == 64) {
+            true -> extent_rel(index, term, relation)
+            _ -> scan(index + 1)
+        }
+    }
+    machine extent_rel(index: i32, term: i32, relation: OmegaSumRelation) {
+        transition relation {
+            OmegaSumRelation::AtMost -> extent_term(index, term, 0)
+            OmegaSumRelation::Equal -> extent_term(index, term, 0)
+            OmegaSumRelation::Strict -> extent_term(index, term, 1)
+        }
+    }
+    machine extent_term(index: i32, term: i32, strict: i32) {
+        transition self.equation_terms[term] {
+            OmegaEquationTerm::Addition{a, b} -> extent_add(index, a, b, strict)
+            OmegaEquationTerm::Parameter{p} -> extent_param(index, p, strict)
+            _ -> scan(index + 1)
+        }
+    }
+    machine extent_param(index: i32, p: i32, strict: i32) {
+        transition (p == slot) && (strict == 1) && (shift == 1) {
+            true -> return 1
+            _ -> scan(index + 1)
+        }
+    }
+    machine extent_add(index: i32, a: i32, b: i32, strict: i32) {
+        transition ((self.term_slot(a) == slot) && (self.equation_term_unsigned_min(b, 4) >= shift - strict)) ||
+            ((self.term_slot(b) == slot) && (self.equation_term_unsigned_min(a, 4) >= shift - strict)) {
+            true -> return 1
+            _ -> scan(index + 1)
+        }
+    }
 }
 
 machine OmegaScalarCompiler::is_bundled_nat_type(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
@@ -1544,7 +1659,63 @@ machine OmegaScalarCompiler::base_rank_change(
         14 -> weighted_pair_field(entry_slot, self.rank_limits[caller], self.rank_limit_offsets[caller],
             self.rank_limit_fields[caller], self.rank_scales[caller],
             self.rank_limits[target] - self.state_first_parameter(target))
+        15 -> sub_slice(arg_value, entry_slot, self.rank_limits[caller],
+            self.rank_limit_offsets[caller],
+            self.rank_limits[target] - self.state_first_parameter(target))
         _ -> return OmegaRankChange::Unknown
+    }
+    machine sub_slice(value: i32, current: i32, caller_slice: i32, shift: i32, target_slice_offset: i32) {
+        transition (caller_slice >= 0) && (shift >= 1) && (self.rank_limit_offsets[target] == shift) &&
+            (target_slice_offset >= 0) && (target_slice_offset < count) &&
+            (self.preserve_entry_place(caller, before, caller_slice, 8) == 1) {
+            true -> sub_slice_arg(value, current, caller_slice, shift,
+                self.parser.call_arguments[first + target_slice_offset])
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine sub_slice_arg(value: i32, current: i32, caller_slice: i32, shift: i32, slice_arg: i32) {
+        transition self.value_kinds[slice_arg] {
+            OmegaCheckedValueKind::ForwardedReference -> sub_slice_same(value, current, caller_slice, self.value_payloads[slice_arg])
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine sub_slice_same(value: i32, current: i32, caller_slice: i32, forwarded_slot: i32) {
+        transition forwarded_slot == caller_slice {
+            true -> sub_slice_actual(value, current, caller_slice)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine sub_slice_actual(value: i32, current: i32, caller_slice: i32) {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::Place -> equal(value, current)
+            OmegaCheckedValueKind::ExactAddition -> sub_slice_add(self.parser.binary_expressions[self.value_payloads[value]], current, caller_slice)
+            OmegaCheckedValueKind::ExactWordArithmetic -> sub_slice_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_slice)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> sub_slice_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_slice)
+            OmegaCheckedValueKind::MatchExpr -> sub_slice_match(current, caller_slice)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine sub_slice_word(row: OmegaBinaryExpressionSyntax, current: i32, caller_slice: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> sub_slice_add(row, current, caller_slice)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine sub_slice_add(row: OmegaBinaryExpressionSyntax, current: i32, caller_slice: i32) {
+        transition (self.rank_sum_at_least_entry(source, caller, before, row, current, guard, truth, 1, 0) == 1) &&
+            ((self.parameter_order(source, caller, before, current, 0, caller_slice, 8, guard, truth, 1) == 1) ||
+             (self.entry_slice_plus_const_holds(caller, current, caller_slice, 1) == 1)) {
+            true -> return OmegaRankChange::Strict
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine sub_slice_match(current: i32, caller_slice: i32) {
+        transition (self.rank_at_least_entry(source, caller, before, actual, current, guard, truth, 1, 0) == 1) &&
+            ((self.parameter_order(source, caller, before, current, 0, caller_slice, 8, guard, truth, 1) == 1) ||
+             (self.entry_slice_plus_const_holds(caller, current, caller_slice, 1) == 1)) {
+            true -> return OmegaRankChange::Strict
+            _ -> return OmegaRankChange::Unknown
+        }
     }
     machine weighted_pair_field(caller_a: i32, caller_b: i32, caller_b_off: i32, caller_b_field: i32,
         weight: i32, target_b_offset: i32) {

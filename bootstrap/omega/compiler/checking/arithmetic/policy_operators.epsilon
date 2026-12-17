@@ -22,6 +22,7 @@ machine OmegaScalarCompiler::check_policy_operator(@mutable self, source: @[u8],
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> types()
             OmegaBinaryOperatorKind::Subtract -> types()
+            OmegaBinaryOperatorKind::Multiply -> types()
             _ -> unsupported()
         }
     }

@@ -558,9 +558,9 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                 ((depth > 0) && (self.guard_slice_term_from_diff(state, term, slice, slice_offset, bindings, width, strength,
                     subject, other, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
                 ((depth > 0) && (strict >= strength) && (self.guard_slice_term_monotone(state, term, slice, slice_offset, bindings, width,
-                    subject, other, scope, scope_truth, use_active, stable_only) == 1)) ||
+                    subject, other, (strict == 1) && (strength == 0), scope, scope_truth, use_active, stable_only) == 1)) ||
                 ((width == 64) && (self.extent_endpoint_operand(other, slice, slice_offset) == 1) &&
-                    (self.guard_slice_term_in_sum(state, term, bindings, subject, (strength == 1) && (strict == 0), 6) == 1)) ||
+                    (self.guard_slice_term_in_sum(state, term, bindings, subject, strength - strict, 6) == 1)) ||
                 ((depth > 0) && (width == 64) &&
                     (self.guard_slice_term_in_sum(state, term, bindings, subject, 0, 6) == 1) &&
                     (self.transitive_guard_ordered(other, slice, slice_offset, strength, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
@@ -575,6 +575,8 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                  (self.ordered_upper_difference(other, right, right_offset, (strength == 1) && (strict == 0)) == 1) ||
                  ((depth > 0) &&
                     (self.transitive_guard_ordered_depth(other, right, right_offset, strength, strict, scope, scope_truth, depth - 1, use_active, stable_only) == 1)))) ||
+                ((self.ordered_right_read(other, right, right_offset) == 1) &&
+                    (self.call_result_param_lower_place(subject, left, left_offset, (strength == 1) && (strict == 0)) == 1)) ||
                 (self.ordered_diff_implies_cells(left, left_offset, right, right_offset, strength, subject, other, strict) == 1) ||
                 (self.ordered_sum_implies_cells(left, left_offset, right, right_offset, strength, subject, other, strict,
                     scope, scope_truth, depth, use_active, stable_only) == 1)
@@ -600,6 +602,8 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                     (self.guard_sum_at_length(index, slice, subject, other, strength, strict, scope, scope_truth, depth, use_active, stable_only) == 1) ||
                     ((self.slice_length_operand(other, slice) == 1) &&
                         (self.guard_offset_order(index, subject, strict - strength) == 1)) ||
+                    ((self.slice_length_operand(other, slice) == 1) &&
+                        (self.call_result_param_lower_matches(subject, index, (strength == 1) && (strict == 0)) == 1)) ||
                     ((depth > 0) &&
                         ((self.same_unsigned_value(subject, index) == 1) || (self.same_scalar_place(subject, index) == 1)) &&
                         (self.transitive_guard_ordered(other, slice, 8, strength, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
@@ -2472,7 +2476,7 @@ machine OmegaScalarCompiler::guard_slice_term_from_diff(
 // `arg + second <=/< slice`.
 machine OmegaScalarCompiler::guard_slice_term_monotone(
     @mutable self, state: i32, term: i32, slice: i32, slice_offset: i32, bindings: OmegaEquationBindings,
-    width: i32, subject: i32, other: i32,
+    width: i32, subject: i32, other: i32, headroom: i32,
     scope: i32, scope_truth: i32, use_active: i32, stable_only: i32
 ) -> i32 {
     let diff: i32 = self.immutable_value_source(other);
@@ -2527,7 +2531,8 @@ machine OmegaScalarCompiler::guard_slice_term_monotone(
     }
     machine query_order(arg: i32, bound_term: i32, match_term: i32, second: i32, retry: i32) {
         let sub: OmegaGuardGoal = OmegaGuardGoal::ValueOrder(state, arg, subject, 0);
-        transition (self.predicate_implies_in_scope(sub, scope, scope_truth, -1, 0, 0, 0, stable_only) == 1) ||
+        transition ((headroom == 1) && (self.exact_successor_of(arg, subject) == 1)) ||
+            (self.predicate_implies_in_scope(sub, scope, scope_truth, -1, 0, 0, 0, stable_only) == 1) ||
             ((use_active == 1) && (self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth) == 1)) ||
             (self.statement_arm_direct_stable_goal(state, self.value_befores[subject], sub) == 1) {
             true -> return 1
@@ -3430,21 +3435,43 @@ machine OmegaScalarCompiler::guard_slice_term_in_sum(
         _ -> return 0
     }
     machine direct() {
-        transition (need_strict == 0) &&
+        transition (need_strict <= 0) &&
             (self.match_equation_term(state, term, OmegaEquationValue::Checked(subject), bindings) == 1) {
             true -> return 1
-            _ -> check_const(self.equation_terms[term])
+            _ -> check_node(self.equation_terms[term])
         }
     }
-    machine check_const(node: OmegaEquationTerm) {
+    machine check_node(node: OmegaEquationTerm) {
         transition node {
             OmegaEquationTerm::Constant{value} -> check_const_val(value)
+            OmegaEquationTerm::Parameter{slot} -> check_param_succ(slot)
+            _ -> peel(self.exact_sum_binary_row(state, subject, 0))
+        }
+    }
+    machine check_param_succ(slot: i32) {
+        transition need_strict == -1 {
+            true -> check_param_bind(slot)
+            _ -> peel(self.exact_sum_binary_row(state, subject, 0))
+        }
+    }
+    machine check_param_bind(slot: i32) {
+        transition bindings {
+            OmegaEquationBindings::Call{first, count, target} -> check_param_arg(
+                self.equation_argument(slot, first, count, target))
+            _ -> peel(self.exact_sum_binary_row(state, subject, 0))
+        }
+    }
+    machine check_param_arg(arg: i32) {
+        transition (arg >= 0) && (self.stable_predicate(state, arg) == 1) &&
+            (self.stable_predicate(state, subject) == 1) &&
+            (self.exact_successor_of(arg, subject) == 1) {
+            true -> return 1
             _ -> peel(self.exact_sum_binary_row(state, subject, 0))
         }
     }
     machine check_const_val(value: i32) {
-        transition (value >= 0) && (value <= 2147483647 - need_strict) &&
-            (((value == 0) && (need_strict == 0)) || (self.unsigned_expr_floor(subject, value + need_strict, 4) == 1)) {
+        transition (value >= 0) && ((need_strict <= 0) || (value <= 2147483647 - need_strict)) &&
+            (((value + need_strict) <= 0) || (self.unsigned_expr_floor(subject, value + need_strict, 4) == 1)) {
             true -> return 1
             _ -> peel(self.exact_sum_binary_row(state, subject, 0))
         }
@@ -3480,13 +3507,45 @@ machine OmegaScalarCompiler::guard_slice_term_pair(
     @mutable self, state: i32, a: i32, b: i32, bindings: OmegaEquationBindings,
     bl: i32, br: i32, need_strict: i32, depth: i32
 ) -> i32 {
-    transition need_strict {
-        0 -> return (self.guard_slice_term_in_sum(state, a, bindings, bl, 0, depth) == 1) &&
+    transition need_strict == 0 {
+        true -> return (self.guard_slice_term_in_sum(state, a, bindings, bl, 0, depth) == 1) &&
             (self.guard_slice_term_in_sum(state, b, bindings, br, 0, depth) == 1)
-        _ -> return ((self.guard_slice_term_in_sum(state, a, bindings, bl, 0, depth) == 1) &&
-                (self.guard_slice_term_in_sum(state, b, bindings, br, 1, depth) == 1)) ||
-            ((self.guard_slice_term_in_sum(state, a, bindings, bl, 1, depth) == 1) &&
-                (self.guard_slice_term_in_sum(state, b, bindings, br, 0, depth) == 1))
+        _ -> check_sign()
+    }
+    machine check_sign() {
+        transition need_strict < 0 {
+            true -> return ((self.guard_slice_term_in_sum(state, a, bindings, bl, -1, depth) == 1) &&
+                    (self.guard_slice_term_in_sum(state, b, bindings, br, 0, depth) == 1)) ||
+                ((self.guard_slice_term_in_sum(state, a, bindings, bl, 0, depth) == 1) &&
+                    (self.guard_slice_term_in_sum(state, b, bindings, br, -1, depth) == 1))
+            _ -> return ((self.guard_slice_term_in_sum(state, a, bindings, bl, 0, depth) == 1) &&
+                    (self.guard_slice_term_in_sum(state, b, bindings, br, 1, depth) == 1)) ||
+                ((self.guard_slice_term_in_sum(state, a, bindings, bl, 1, depth) == 1) &&
+                    (self.guard_slice_term_in_sum(state, b, bindings, br, 0, depth) == 1))
+        }
+    }
+}
+
+// Returns 1 when `expr` is checked exact addition `base + 1` (or `1 + base`).
+machine OmegaScalarCompiler::exact_successor_of(@mutable self, expr: i32, base: i32) -> i32 {
+    let origin: i32 = self.immutable_value_source(expr);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::ExactAddition -> check_add(self.parser.binary_expressions[self.value_payloads[origin]])
+        OmegaCheckedValueKind::ExactWordArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+        OmegaCheckedValueKind::WidthBoundArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+        _ -> return 0
+    }
+    machine check_word(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> check_add(row)
+            _ -> return 0
+        }
+    }
+    machine check_add(row: OmegaBinaryExpressionSyntax) {
+        return (((self.same_unsigned_value(row.left, base) == 1) || (self.same_scalar_place(row.left, base) == 1)) &&
+                (self.interval_literal(row.right) == 1)) ||
+            (((self.same_unsigned_value(row.right, base) == 1) || (self.same_scalar_place(row.right, base) == 1)) &&
+                (self.interval_literal(row.left) == 1));
     }
 }
 
@@ -3585,6 +3644,55 @@ machine OmegaScalarCompiler::joined_match_arm_path_implies(
             true -> return self.joined_match_arm_path_implies(goal, root_test, self.enclosing_match_edges[t])
             _ -> return 0
         }
+    }
+}
+
+// If `expr` (or its immutable local initializer) is a Call whose `ensures`
+// guarantees `result >= arg` (or `result > arg`), chain that lower bound into
+// an upper comparison `expr <=/< limit` to prove `target <=/< limit`.
+machine OmegaScalarCompiler::call_result_param_lower_matches(
+    @mutable self, expr: i32, target_expr: i32, need_strict: i32
+) -> i32 {
+    let origin: i32 = self.immutable_value_source(expr);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::Call -> check_call(origin, self.value_payloads[origin],
+            self.parser.call_expressions[self.parser.expressions[origin].payload0])
+        _ -> return 0
+    }
+    machine check_call(origin: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < self.program_state_count()) &&
+            (self.result_param_lower[callee] >= 0) && (self.result_param_lower[callee] < crow.argument_count) &&
+            ((need_strict == 0) || (self.result_param_lower_strict[callee] == 1)) {
+            true -> check_arg(origin, self.parser.call_arguments[crow.first_argument + self.result_param_lower[callee]])
+            _ -> return 0
+        }
+    }
+    machine check_arg(origin: i32, arg: i32) {
+        return ((origin == expr) || (self.stable_predicate(self.value_states[expr], arg) == 1)) &&
+            ((self.same_unsigned_value(target_expr, arg) == 1) || (self.same_scalar_place(target_expr, arg) == 1));
+    }
+}
+
+machine OmegaScalarCompiler::call_result_param_lower_place(
+    @mutable self, expr: i32, left: i32, left_offset: i32, need_strict: i32
+) -> i32 {
+    let origin: i32 = self.immutable_value_source(expr);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::Call -> check_call(origin, self.value_payloads[origin],
+            self.parser.call_expressions[self.parser.expressions[origin].payload0])
+        _ -> return 0
+    }
+    machine check_call(origin: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < self.program_state_count()) &&
+            (self.result_param_lower[callee] >= 0) && (self.result_param_lower[callee] < crow.argument_count) &&
+            ((need_strict == 0) || (self.result_param_lower_strict[callee] == 1)) {
+            true -> check_arg(origin, self.parser.call_arguments[crow.first_argument + self.result_param_lower[callee]])
+            _ -> return 0
+        }
+    }
+    machine check_arg(origin: i32, arg: i32) {
+        return ((origin == expr) || (self.stable_predicate(self.value_states[expr], arg) == 1)) &&
+            (self.ordered_right_read(arg, left, left_offset) == 1);
     }
 }
 

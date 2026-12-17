@@ -11960,6 +11960,15 @@ machine OmegaScalarCompiler::prove_place_bound(
             OmegaEntryBoundKind::ScaledOrder{scale} -> scaled_ceiling(index, bound, scale)
             OmegaEntryBoundKind::OffsetOrder{shift} -> offset_ceiling(index, bound, shift)
             OmegaEntryBoundKind::SumCeiling -> sum_ceiling_upper(index, bound)
+            OmegaEntryBoundKind::SliceExtent{term, relation, fact_width} -> slice_extent_floor(index, bound, term, relation)
+            _ -> contract(index + 1)
+        }
+    }
+    machine slice_extent_floor(index: i32, bound: OmegaEntryBound, term: i32, relation: OmegaSumRelation) {
+        let min_val: i32 = self.equation_term_unsigned_min(term, 8) + omega_sum_entails(relation, OmegaSumRelation::Strict);
+        transition (minimum > 0) && (maximum < 0) && (omega_unsigned_width(kind) > 0) &&
+            (bound.root == root) && (bound.offset == offset) && (field < 0) && (min_val >= minimum) {
+            true -> return 1
             _ -> contract(index + 1)
         }
     }
