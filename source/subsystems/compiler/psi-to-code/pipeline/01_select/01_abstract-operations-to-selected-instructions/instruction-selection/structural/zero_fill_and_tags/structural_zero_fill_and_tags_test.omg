@@ -1,4 +1,5 @@
 use structural_zero_fill_and_tags.omg as zt;
+use zero_fill_and_tags_lowering.omg as ztl;
 
 public trait StructuralZeroFillAndTagsTests {
     machine run()
@@ -146,4 +147,782 @@ public machine test_zeroed_establish_byte_copy_width_and_array_range_merge()
     let overflow_fill: |zt|::ZeroFillPlan = |zt|::plan_whole_home_zero_fill(52u64, 32u64, @mutable small_chunks[..]);
     assert_true(overflow_fill.mode == |zt|::ZERO_MODE_BULK && overflow_fill.chunk_count == 0u64);
     assert_true(|zt|::plan_tag_chunks(7u64, @mutable small_chunks[..]) == 0u64);
+}
+
+machine test_keys(
+    allow_vec: bool,
+    has_v256: bool
+) -> |ztl|::ZtConstraintKeys {
+    |ztl|::ZtConstraintKeys {
+        allow_vector128_copy: allow_vec,
+        has_packed_materialize_zero_256: has_v256,
+        packed_materialize_zero_256: 101u32,
+        vec256_class: 3u32,
+        has_packed_store_256: has_v256,
+        packed_store_256: 102u32,
+        has_packed_materialize_zero: true,
+        packed_materialize_zero: 103u32,
+        vec128_class: 2u32,
+        has_packed_store_128: true,
+        packed_store_128: 104u32,
+        has_zero_bytes: true,
+        zero_bytes: 105u32,
+        materialize_i64: 106u32,
+        store: 107u32,
+        frame_address: 108u32,
+        address_offset: 109u32,
+        has_load8: true,
+        load8: 110u32,
+        has_load16: true,
+        load16: 111u32,
+        has_load32: true,
+        load32: 112u32,
+        has_load64: true,
+        load64: 113u32,
+        shl_i64: 114u32,
+        or_i64: 115u32,
+        and_i64: 116u32,
+        copy_i64: 117u32,
+        compare_i64: 118u32,
+        materialize_boolean: 119u32,
+        has_copy_bytes: true,
+        copy_bytes: 120u32,
+        return_i64: 121u32,
+        return_unit: 122u32,
+        gpr_class: 1u32
+    }
+}
+
+public machine test_zero_fill_and_zeroed_establish_lowering()
+    satisfies StructuralZeroFillAndTagsTests::run
+    crashes? Trap
+{
+    mutable st: |ztl|::ZtState = |ztl|::new_zt_state(|ztl|::ARCH_X86_64, test_keys(true, true));
+    mutable insts: [|ztl|::ZtInst; 64];
+    mutable regs: [|ztl|::ZtVReg; 32];
+    mutable footprints: [|ztl|::ZtFootprint; 32];
+    mutable slots: [|ztl|::ZtLocalSlot; 16];
+    mutable pointers: [|ztl|::ZtPlacePointer; 16];
+    mutable addr_cache: [|ztl|::ZtAddrCacheEntry; 16];
+
+    // 1) Whole-home 52B zero fill on x86_64 with AVX2 => mat256, mat128, mat_i64(0),
+    //    PackedStore256(0), PackedStore128(32), Store(48, 4).
+    let s52: |ztl|::ZtStatus = |ztl|::emit_whole_home_zero_fill(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable footprints[..],
+        @mutable addr_cache[..],
+        10u32,
+        1u32,
+        99u32,
+        52u32,
+        |ztl|::ZtMemoryRole::WritePlace
+    );
+    assert_true(|ztl|::status_is_ok(s52));
+    assert_true(st.inst_len == 6u64);
+    assert_true(st.footprint_len == 3u64);
+    assert_true(
+        match insts[0u64].kind {
+            |ztl|::ZtInstKind::PackedMaterializeZero256 -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[1u64].kind {
+            |ztl|::ZtInstKind::PackedMaterializeZero -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[2u64].kind {
+            |ztl|::ZtInstKind::MaterializeI64 -> insts[2u64].imm_u64 == 0u64,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[3u64].kind {
+            |ztl|::ZtInstKind::PackedStore256 -> insts[3u64].byte_offset == 0u32,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[4u64].kind {
+            |ztl|::ZtInstKind::PackedStore128 -> insts[4u64].byte_offset == 32u32,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[5u64].kind {
+            |ztl|::ZtInstKind::Store -> insts[5u64].byte_offset == 48u32 && insts[5u64].width_bytes == 4u8,
+            _ -> false
+        }
+    );
+
+    // 2) Bulk 320B zero fill => MaterializeI64(320), ZeroBytes([ptr, count, cursor]).
+    let s320: |ztl|::ZtStatus = |ztl|::emit_whole_home_zero_fill(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable footprints[..],
+        @mutable addr_cache[..],
+        11u32,
+        2u32,
+        99u32,
+        320u32,
+        |ztl|::ZtMemoryRole::WritePlace
+    );
+    assert_true(|ztl|::status_is_ok(s320));
+    assert_true(st.inst_len == 8u64);
+    assert_true(
+        match insts[6u64].kind {
+            |ztl|::ZtInstKind::MaterializeI64 -> insts[6u64].imm_u64 == 320u64,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[7u64].kind {
+            |ztl|::ZtInstKind::ZeroBytes -> insts[7u64].op0 == 99u32 && insts[7u64].op_count == 3u8,
+            _ -> false
+        }
+    );
+
+    // 3) Leaf store coalescing: unsorted contiguous bytes merge, padding gap preserved.
+    let unsorted_leaves: [|zt|::ZeroChunk; 4] = [
+        |zt|::ZeroChunk { offset: 8u64, width: 4u64 },
+        |zt|::ZeroChunk { offset: 0u64, width: 1u64 },
+        |zt|::ZeroChunk { offset: 12u64, width: 4u64 },
+        |zt|::ZeroChunk { offset: 4u64, width: 4u64 }
+    ];
+    mutable work_buf: [|zt|::ZeroChunk; 8];
+    mutable coal_buf: [|zt|::ZeroChunk; 8];
+    let cr: |ztl|::CoalesceResult = |ztl|::coalesce_leaf_stores_with_max(@unsorted_leaves[..], 4u64, 16u64, @mutable work_buf[..], @mutable coal_buf[..]);
+    assert_true(|ztl|::status_is_ok(cr.status));
+    // [0,1) stays isolated across padding gap [1,4); [4,16) splits into (4,8) + (12,4).
+    assert_true(cr.count == 3u64);
+    assert_true(coal_buf[0u64].offset == 0u64 && coal_buf[0u64].width == 1u64);
+    assert_true(coal_buf[1u64].offset == 4u64 && coal_buf[1u64].width == 8u64);
+    assert_true(coal_buf[2u64].offset == 12u64 && coal_buf[2u64].width == 4u64);
+
+    // 4) Zeroed establish: deferred records pending provenance with no slot/pointer.
+    let s_def: |ztl|::ZtStatus = |ztl|::emit_zeroed_establish(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable footprints[..],
+        @mutable slots[..],
+        @mutable pointers[..],
+        @mutable addr_cache[..],
+        |ztl|::ZeroedEstablishSpec {
+            operation: 20u32,
+            place: 3u32,
+            byte_size: 16u32,
+            alignment: 8u32,
+            is_deferred: true,
+            is_overwritten_before_read: false,
+            has_leaf_stores: false
+        },
+        @unsorted_leaves[..],
+        0u64,
+        @mutable work_buf[..],
+        @mutable coal_buf[..]
+    );
+    assert_true(|ztl|::status_is_ok(s_def));
+    assert_true(st.pending_provenance_count == 1u64 && st.slot_len == 0u64 && st.pointer_len == 0u64);
+
+    // 5) Zeroed establish: overwritten-before-read emits FrameAddress only, skips zero stores.
+    let s_ovr: |ztl|::ZtStatus = |ztl|::emit_zeroed_establish(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable footprints[..],
+        @mutable slots[..],
+        @mutable pointers[..],
+        @mutable addr_cache[..],
+        |ztl|::ZeroedEstablishSpec {
+            operation: 21u32,
+            place: 4u32,
+            byte_size: 32u32,
+            alignment: 16u32,
+            is_deferred: false,
+            is_overwritten_before_read: true,
+            has_leaf_stores: false
+        },
+        @unsorted_leaves[..],
+        0u64,
+        @mutable work_buf[..],
+        @mutable coal_buf[..]
+    );
+    assert_true(|ztl|::status_is_ok(s_ovr));
+    assert_true(st.slot_len == 1u64 && st.pointer_len == 1u64 && st.inst_len == 9u64);
+    assert_true(
+        match insts[8u64].kind {
+            |ztl|::ZtInstKind::FrameAddress -> insts[8u64].slot_index == 0u32,
+            _ -> false
+        }
+    );
+
+    // 6) Zeroed establish: coalesced leaf stores (padding-preserving).
+    let s_leaf: |ztl|::ZtStatus = |ztl|::emit_zeroed_establish(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable footprints[..],
+        @mutable slots[..],
+        @mutable pointers[..],
+        @mutable addr_cache[..],
+        |ztl|::ZeroedEstablishSpec {
+            operation: 22u32,
+            place: 5u32,
+            byte_size: 16u32,
+            alignment: 4u32,
+            is_deferred: false,
+            is_overwritten_before_read: false,
+            has_leaf_stores: true
+        },
+        @unsorted_leaves[..],
+        4u64,
+        @mutable work_buf[..],
+        @mutable coal_buf[..]
+    );
+    assert_true(|ztl|::status_is_ok(s_leaf));
+    // Emits FrameAddress + MaterializeI64(0) + 3 scalar Store chunks = 5 insts -> total 14.
+    assert_true(st.slot_len == 2u64 && st.pointer_len == 2u64 && st.inst_len == 14u64);
+    assert_true(
+        match insts[9u64].kind {
+            |ztl|::ZtInstKind::FrameAddress -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[10u64].kind {
+            |ztl|::ZtInstKind::MaterializeI64 -> insts[10u64].imm_u64 == 0u64,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[11u64].kind {
+            |ztl|::ZtInstKind::Store -> insts[11u64].byte_offset == 0u32 && insts[11u64].width_bytes == 1u8,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[12u64].kind {
+            |ztl|::ZtInstKind::Store -> insts[12u64].byte_offset == 4u32 && insts[12u64].width_bytes == 8u8,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[13u64].kind {
+            |ztl|::ZtInstKind::Store -> insts[13u64].byte_offset == 12u32 && insts[13u64].width_bytes == 4u8,
+            _ -> false
+        }
+    );
+
+    // 7) Negative twin: vector chunk rejected when allow_vector128_copy == false.
+    mutable st_novec: |ztl|::ZtState = |ztl|::new_zt_state(|ztl|::ARCH_X86_64, test_keys(false, false));
+    let vec_only: [|zt|::ZeroChunk; 1] = [|zt|::ZeroChunk { offset: 0u64, width: 16u64 }];
+    let bad_vec: |ztl|::ZtStatus = |ztl|::emit_zero_chunks(
+        @mutable st_novec,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable footprints[..],
+        @mutable addr_cache[..],
+        23u32,
+        6u32,
+        99u32,
+        @vec_only[..],
+        1u64,
+        |ztl|::ZtMemoryRole::WritePlace
+    );
+    assert_true(
+        match bad_vec {
+            |ztl|::ZtStatus::Custody -> true,
+            _ -> false
+        }
+    );
+}
+
+public machine test_tag_storage_case_membership_and_scalar_case_lowering()
+    satisfies StructuralZeroFillAndTagsTests::run
+    crashes? Trap
+{
+    mutable st: |ztl|::ZtState = |ztl|::new_zt_state(|ztl|::ARCH_AARCH64, test_keys(true, false));
+    mutable insts: [|ztl|::ZtInst; 64];
+    mutable regs: [|ztl|::ZtVReg; 32];
+    mutable footprints: [|ztl|::ZtFootprint; 32];
+    mutable addr_cache: [|ztl|::ZtAddrCacheEntry; 16];
+    let frags: [|ztl|::ZtFragmentEntry; 1] = [|ztl|::ZtFragmentEntry { place: 8u32, byte_offset: 0u32, reg: 50u32 }];
+
+    // 1) 7-byte tag read at offset 16 on AArch64: chunks (0,4), (4,2), (6,1) all aligned!
+    //    Emits Load32(16), Load16(20), MatI64(32), Shl, Or, Load8(22), MatI64(48), Shl, Or = 9 insts.
+    let tr: |ztl|::ZtRegResult = |ztl|::emit_tag_read_memory(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable footprints[..],
+        @mutable addr_cache[..],
+        |ztl|::TagReadSpec {
+            origin: |ztl|::ZtMemoryOrigin::Operation,
+            origin_id: 30u32,
+            provenance_op: 30u32,
+            place: 7u32,
+            offset: 16u32,
+            width: 7u32,
+            index_count: 1u32,
+            observed: false
+        },
+        40u32
+    );
+    assert_true(|ztl|::status_is_ok(tr.status) && tr.has_reg);
+    assert_true(st.inst_len == 9u64 && st.footprint_len == 3u64);
+    assert_true(
+        match insts[0u64].kind {
+            |ztl|::ZtInstKind::Load32 -> insts[0u64].byte_offset == 16u32,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[1u64].kind {
+            |ztl|::ZtInstKind::Load16 -> insts[1u64].byte_offset == 20u32,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[2u64].kind {
+            |ztl|::ZtInstKind::MaterializeI64 -> insts[2u64].imm_u64 == 32u64,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[3u64].kind {
+            |ztl|::ZtInstKind::WrappingShiftLeftI64 -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[4u64].kind {
+            |ztl|::ZtInstKind::BitwiseOrI64 -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[5u64].kind {
+            |ztl|::ZtInstKind::Load8 -> insts[5u64].byte_offset == 22u32,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[6u64].kind {
+            |ztl|::ZtInstKind::MaterializeI64 -> insts[6u64].imm_u64 == 48u64,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[8u64].kind {
+            |ztl|::ZtInstKind::BitwiseOrI64 -> insts[8u64].op2 == tr.reg,
+            _ -> false
+        }
+    );
+
+    // 2) Case membership observe on fragment with 3-byte tag and DISC_ZERO_SENTINEL case 1:
+    //    MaterializeI64(0xffffff) + BitwiseAndI64 + MaterializeI64(0) + CompareI64(0, tag) + MaterializeBooleanU64LessThan.
+    let cm: |ztl|::ZtRegResult = |ztl|::emit_case_membership_observe(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable footprints[..],
+        @mutable addr_cache[..],
+        @frags[..],
+        1u64,
+        |ztl|::CaseMembershipSpec {
+            operation: 31u32,
+            place: 8u32,
+            path_len: 0u32,
+            case_tag: 1u64,
+            tag_byte_offset: 0u32,
+            tag_byte_size: 3u32,
+            discriminant: |zt|::DISC_ZERO_SENTINEL,
+            index_count: 0u32,
+            has_result: true,
+            result_is_boolean: true,
+            result_value: 77u32,
+            has_pointer: false,
+            pointer_reg: 0u32
+        }
+    );
+    assert_true(|ztl|::status_is_ok(cm.status) && cm.has_reg);
+    assert_true(st.inst_len == 14u64);
+    assert_true(
+        match insts[9u64].kind {
+            |ztl|::ZtInstKind::MaterializeI64 -> insts[9u64].imm_u64 == 16777215u64,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[10u64].kind {
+            |ztl|::ZtInstKind::BitwiseAndI64 -> insts[10u64].op0 == 50u32,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[11u64].kind {
+            |ztl|::ZtInstKind::MaterializeI64 -> insts[11u64].imm_u64 == 0u64,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[12u64].kind {
+            |ztl|::ZtInstKind::CompareI64 -> insts[12u64].op0 == insts[11u64].op0 && insts[12u64].op1 == insts[10u64].op2,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[13u64].kind {
+            |ztl|::ZtInstKind::MaterializeBooleanU64LessThan -> insts[13u64].has_value_provenance && insts[13u64].provenance_value == 77u32,
+            _ -> false
+        }
+    );
+
+    // 3) Negative twins for case membership: non-boolean result, fragment nonzero path, sentinel tag 2.
+    let bad_bool: |ztl|::ZtRegResult = |ztl|::emit_case_membership_observe(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable footprints[..],
+        @mutable addr_cache[..],
+        @frags[..],
+        1u64,
+        |ztl|::CaseMembershipSpec {
+            operation: 32u32,
+            place: 8u32,
+            path_len: 0u32,
+            case_tag: 0u64,
+            tag_byte_offset: 0u32,
+            tag_byte_size: 1u32,
+            discriminant: |zt|::DISC_TAGGED,
+            index_count: 0u32,
+            has_result: true,
+            result_is_boolean: false,
+            result_value: 78u32,
+            has_pointer: false,
+            pointer_reg: 0u32
+        }
+    );
+    assert_true(
+        match bad_bool.status {
+            |ztl|::ZtStatus::Invalid -> true,
+            _ -> false
+        }
+    );
+
+    let bad_frag_path: |ztl|::ZtRegResult = |ztl|::emit_case_membership_observe(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable footprints[..],
+        @mutable addr_cache[..],
+        @frags[..],
+        1u64,
+        |ztl|::CaseMembershipSpec {
+            operation: 33u32,
+            place: 8u32,
+            path_len: 1u32,
+            case_tag: 0u64,
+            tag_byte_offset: 0u32,
+            tag_byte_size: 1u32,
+            discriminant: |zt|::DISC_TAGGED,
+            index_count: 0u32,
+            has_result: true,
+            result_is_boolean: true,
+            result_value: 79u32,
+            has_pointer: false,
+            pointer_reg: 0u32
+        }
+    );
+    assert_true(
+        match bad_frag_path.status {
+            |ztl|::ZtStatus::Invalid -> true,
+            _ -> false
+        }
+    );
+
+    // 4) Scalar case tag stores: 3-byte selector 0x112233 (1122867) at unaligned offset 3 on AArch64.
+    //    Chunk 0 (off=3, w=2) is unaligned on AArch64 -> AddressOffset(3) + Store(0, w=2);
+    //    Chunk 1 (off=5, w=1) is aligned -> Store(5, w=1).
+    let sc_ok: |ztl|::ZtStatus = |ztl|::emit_scalar_case_tag_stores(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable footprints[..],
+        @mutable addr_cache[..],
+        |ztl|::ScalarCaseTagSpec {
+            operation: 34u32,
+            place: 9u32,
+            pointer_reg: 41u32,
+            discriminant: |zt|::DISC_TAGGED,
+            ordinal: 2u64,
+            has_selector: true,
+            selector: 1122867u64,
+            tag_byte_offset: 3u32,
+            tag_byte_size: 3u32
+        }
+    );
+    assert_true(|ztl|::status_is_ok(sc_ok));
+    assert_true(st.inst_len == 19u64);
+    assert_true(
+        match insts[14u64].kind {
+            |ztl|::ZtInstKind::MaterializeI64 -> insts[14u64].imm_u64 == 8755u64,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[15u64].kind {
+            |ztl|::ZtInstKind::AddressOffset -> insts[15u64].byte_offset == 3u32,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[16u64].kind {
+            |ztl|::ZtInstKind::Store -> insts[16u64].byte_offset == 0u32 && insts[16u64].width_bytes == 2u8,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[17u64].kind {
+            |ztl|::ZtInstKind::MaterializeI64 -> insts[17u64].imm_u64 == 17u64,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[18u64].kind {
+            |ztl|::ZtInstKind::Store -> insts[18u64].byte_offset == 5u32 && insts[18u64].width_bytes == 1u8,
+            _ -> false
+        }
+    );
+
+    // Negative twin: ZeroSentinel rejects ordinal > 1.
+    let bad_sent: |ztl|::ZtStatus = |ztl|::emit_scalar_case_tag_stores(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable footprints[..],
+        @mutable addr_cache[..],
+        |ztl|::ScalarCaseTagSpec {
+            operation: 35u32,
+            place: 9u32,
+            pointer_reg: 41u32,
+            discriminant: |zt|::DISC_ZERO_SENTINEL,
+            ordinal: 2u64,
+            has_selector: false,
+            selector: 0u64,
+            tag_byte_offset: 0u32,
+            tag_byte_size: 8u32
+        }
+    );
+    assert_true(
+        match bad_sent {
+            |ztl|::ZtStatus::Invalid -> true,
+            _ -> false
+        }
+    );
+
+    // Coverage append helper.
+    mutable cov: [|zt|::ByteRange; 2];
+    let c1: u64 = |ztl|::append_tagged_case_coverage(|zt|::DISC_TAGGED, 0u32, 4u32, 16u32, @mutable cov[..], 0u64);
+    assert_true(c1 == 1u64 && cov[0u64].start_offset == 0u64 && cov[0u64].end_offset == 4u64);
+    let c2: u64 = |ztl|::append_tagged_case_coverage(|zt|::DISC_ZERO_SENTINEL, 0u32, 8u32, 16u32, @mutable cov[..], c1);
+    assert_true(c2 == 1u64);
+}
+
+public machine test_indirect_results_lowering()
+    satisfies StructuralZeroFillAndTagsTests::run
+    crashes? Trap
+{
+    mutable st: |ztl|::ZtState = |ztl|::new_zt_state(|ztl|::ARCH_X86_64, test_keys(true, true));
+    mutable insts: [|ztl|::ZtInst; 32];
+    mutable regs: [|ztl|::ZtVReg; 16];
+    mutable footprints: [|ztl|::ZtFootprint; 16];
+    mutable slots: [|ztl|::ZtLocalSlot; 8];
+    mutable pointers: [|ztl|::ZtPlacePointer; 8];
+
+    // 1) Entry for structural indirect result retains fixed ABI register in result_pointer.
+    let e_ok: |ztl|::ZtStatus = |ztl|::emit_indirect_result_entry(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        |ztl|::IndirectEntrySpec {
+            has_result_placement: true,
+            is_indirect_result: true,
+            policy_matches_target: true,
+            has_structural_result: true,
+            result_place: 12u32,
+            shape_byte_size: 32u64,
+            shape_alignment: 8u64,
+            shape_matches_structural: true,
+            has_fixed_register_view: true,
+            fixed_register_view: 7u32
+        }
+    );
+    assert_true(|ztl|::status_is_ok(e_ok));
+    assert_true(st.has_result_pointer && st.result_pointer == 1u32 && st.inst_len == 1u64);
+    assert_true(regs[0u64].has_entry_fixed_view && regs[0u64].entry_fixed_view == 7u32);
+    assert_true(
+        match insts[0u64].kind {
+            |ztl|::ZtInstKind::CopyI64 -> insts[0u64].op0 == 0u32 && insts[0u64].op1 == 1u32,
+            _ -> false
+        }
+    );
+
+    // Negative twin: mismatched calling policy fails closed.
+    let e_bad: |ztl|::ZtStatus = |ztl|::emit_indirect_result_entry(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        |ztl|::IndirectEntrySpec {
+            has_result_placement: true,
+            is_indirect_result: true,
+            policy_matches_target: false,
+            has_structural_result: true,
+            result_place: 12u32,
+            shape_byte_size: 32u64,
+            shape_alignment: 8u64,
+            shape_matches_structural: true,
+            has_fixed_register_view: true,
+            fixed_register_view: 7u32
+        }
+    );
+    assert_true(
+        match e_bad {
+            |ztl|::ZtStatus::Invalid -> true,
+            _ -> false
+        }
+    );
+
+    // 2) Prepare call pushes slot + FrameAddress; duplicate (op, place) fails closed.
+    let prep: |ztl|::ZtRegResult = |ztl|::emit_indirect_prepare_call(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable slots[..],
+        |ztl|::IndirectCallSpec {
+            operation: 50u32,
+            has_call_completion: true,
+            is_indirect_result: true,
+            result_place: 13u32,
+            byte_size: 24u32,
+            alignment: 8u32
+        }
+    );
+    assert_true(|ztl|::status_is_ok(prep.status) && prep.has_reg && st.slot_len == 1u64);
+    assert_true(
+        match insts[1u64].kind {
+            |ztl|::ZtInstKind::FrameAddress -> insts[1u64].slot_index == 0u32,
+            _ -> false
+        }
+    );
+
+    let dup: |ztl|::ZtRegResult = |ztl|::emit_indirect_prepare_call(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable slots[..],
+        |ztl|::IndirectCallSpec {
+            operation: 50u32,
+            has_call_completion: true,
+            is_indirect_result: true,
+            result_place: 13u32,
+            byte_size: 24u32,
+            alignment: 8u32
+        }
+    );
+    assert_true(
+        match dup.status {
+            |ztl|::ZtStatus::Invalid -> true,
+            _ -> false
+        }
+    );
+
+    // 3) Finish call resolves slot, emits FrameAddress, and records place pointer.
+    let fin: |ztl|::ZtStatus = |ztl|::emit_indirect_finish_call(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @slots[..],
+        @mutable pointers[..],
+        |ztl|::IndirectCallSpec {
+            operation: 50u32,
+            has_call_completion: true,
+            is_indirect_result: true,
+            result_place: 13u32,
+            byte_size: 24u32,
+            alignment: 8u32
+        }
+    );
+    assert_true(|ztl|::status_is_ok(fin) && st.pointer_len == 1u64 && pointers[0u64].place == 13u32);
+
+    // 4) Indirect return on x86_64 (non-in-place): CopyBytes + CopyI64 + ReturnScalar.
+    let ret_x86: |ztl|::ZtStatus = |ztl|::emit_indirect_return(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable footprints[..],
+        |ztl|::IndirectReturnSpec {
+            block_id: 9u32,
+            return_edge: 4u32,
+            has_structural_result: true,
+            source_place: 13u32,
+            dest_place: 12u32,
+            input_reg: pointers[0u64].pointer_reg,
+            byte_size: 32u32,
+            returns_pointer_in_abi: true
+        }
+    );
+    assert_true(|ztl|::status_is_ok(ret_x86));
+    assert_true(st.footprint_len == 2u64 && st.inst_len == 6u64);
+    assert_true(
+        match insts[3u64].kind {
+            |ztl|::ZtInstKind::CopyBytes -> insts[3u64].imm_u64 == 32u64,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[4u64].kind {
+            |ztl|::ZtInstKind::CopyI64 -> insts[4u64].op0 == 1u32,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[5u64].kind {
+            |ztl|::ZtInstKind::ReturnScalar -> insts[5u64].provenance_edge == 4u32,
+            _ -> false
+        }
+    );
+
+    // 5) Indirect return on AArch64 (in-place input == result_pointer): skips copy, emits ReturnUnit.
+    let result_ptr: u32 = st.result_pointer;
+    let ret_arm: |ztl|::ZtStatus = |ztl|::emit_indirect_return(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable footprints[..],
+        |ztl|::IndirectReturnSpec {
+            block_id: 9u32,
+            return_edge: 5u32,
+            has_structural_result: true,
+            source_place: 12u32,
+            dest_place: 12u32,
+            input_reg: result_ptr,
+            byte_size: 32u32,
+            returns_pointer_in_abi: false
+        }
+    );
+    assert_true(|ztl|::status_is_ok(ret_arm));
+    assert_true(st.footprint_len == 2u64 && st.inst_len == 7u64);
+    assert_true(
+        match insts[6u64].kind {
+            |ztl|::ZtInstKind::ReturnUnit -> insts[6u64].provenance_edge == 5u32,
+            _ -> false
+        }
+    );
 }
