@@ -4,7 +4,9 @@ use {psi_tokens}/compact.omg as cm;
 use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/storage/owner.omg;
 use pull_cursor.omg as pull;
+use literals.omg as lit;
 use token_input.omg as ti;
+use token_input_entrypoints.omg as ep;
 
 public data TokenInputTestBufs {
     stream: |cm|::CompactTokenStream;
@@ -401,4 +403,55 @@ public machine test_pull_ring_lookahead_advance_spans_and_nesting_depth(
     let _second: |pull|::PullRingSlot = |pull|::pull_ring_advance(@mutable ring);
     let _third: |pull|::PullRingSlot = |pull|::pull_ring_advance(@mutable ring);
     require_true(|pull|::pull_ring_is_eof(@ring));
+}
+
+public machine test_wired_all_token_input_entrypoints(
+    bufs: @mutable TokenInputTestBufs
+)
+    satisfies TokenInputTests::run
+    crashes? Trap
+{
+    // token_input: cursor_new, cursor_code, cursor_advance
+    |cm|::stream_init(@mutable bufs.stream, 3u32);
+    let p0: bool = |cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 0u32);
+    require_true(p0);
+    |cm|::stream_finish(@mutable bufs.stream);
+    let cur0: |ti|::ParserCursor = |ep|::cursor_new(@bufs.stream, 5u32);
+    require_true(|ep|::cursor_code(@bufs.stream, cur0) == |cm|::KIND_IDENTIFIER);
+    let cur1: |ti|::ParserCursor = |ep|::cursor_advance(@bufs.stream, cur0);
+    require_true(|ep|::cursor_code(@bufs.stream, cur1) == |cm|::TAG_INVALID);
+
+    // literals: parse_integer_literal positive vs invalid; take_float_text fail-closed on non-float
+    let int_src: @[u8] = "42u64";
+    let dec_kind: |cm|::IntegerLiteralKind = |cm|::IntegerLiteralKind { base: 10u8, empty_digits: false, has_suffix: true };
+    let int_ok: bool = match |ep|::parse_integer_literal(int_src, |cm|::TokenSpan { start: 0u32, end: 5u32 }, dec_kind, cur1) {
+        |lit|::IntegerResult::Taken { .. } -> true,
+        _ -> false
+    };
+    require_true(int_ok);
+
+    let bad_src: @[u8] = "42z99";
+    let int_bad: bool = match |ep|::parse_integer_literal(bad_src, |cm|::TokenSpan { start: 0u32, end: 5u32 }, dec_kind, cur1) {
+        |lit|::IntegerResult::UnknownSuffix -> true,
+        |lit|::IntegerResult::Invalid -> true,
+        _ -> false
+    };
+    require_true(int_bad);
+
+    let flt_bad: bool = match |ep|::take_float_text("foo", @bufs.stream, cur0) {
+        |lit|::FloatResult::Invalid -> true,
+        _ -> false
+    };
+    require_true(flt_bad);
+
+    // pull_cursor: pull_ring_init, pull_ring_push, pull_ring_peek, pull_ring_advance, pull_ring_is_eof
+    mutable ring: |pull|::ParserPullRing = |ep|::pull_ring_init(7u32, 10u32);
+    require_true(|ep|::pull_ring_is_eof(@ring));
+    require_true(|ep|::pull_ring_push(@mutable ring, |cm|::KIND_IDENTIFIER, 0u32, 4u32));
+    require_true(!|ep|::pull_ring_is_eof(@ring));
+    let pk: |pull|::PullRingSlot = |ep|::pull_ring_peek(@ring, 0u64);
+    require_true(pk.kind == |cm|::KIND_IDENTIFIER && ring.buffered_count == 1u64);
+    let adv: |pull|::PullRingSlot = |ep|::pull_ring_advance(@mutable ring);
+    require_true(adv.kind == |cm|::KIND_IDENTIFIER);
+    require_true(|ep|::pull_ring_is_eof(@ring));
 }

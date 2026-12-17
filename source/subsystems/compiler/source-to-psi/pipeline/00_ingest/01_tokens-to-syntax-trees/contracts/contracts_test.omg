@@ -176,3 +176,32 @@ public machine test_wired_signature_clauses_and_facts()
     assert_equal_u32(boundary_ok, 1u32);
     assert_equal_u32(operand_not_boundary, 0u32);
 }
+
+public machine test_wired_all_contracts_entrypoints()
+    satisfies Stage01ContractsTests::run
+    crashes? Trap
+{
+    // effects_and_clauses through contracts_entrypoints
+    assert_equal_u32(|ce|::contracts_classify_crash_cause("Trap"), |effects_and_clauses|::CRASH_CAUSE_TRAP);
+    assert_equal_u32(|ce|::contracts_classify_crash_cause("Other"), |effects_and_clauses|::CRASH_CAUSE_UNKNOWN);
+    assert_equal_u32(|ce|::contracts_classify_retired_operational_reach("Suspend"), |effects_and_clauses|::RETIRED_REACH_SUSPEND);
+    assert_equal_u32(|ce|::contracts_classify_retired_operational_reach("io"), |effects_and_clauses|::RETIRED_REACH_NONE);
+    assert_equal_u32(|ce|::contracts_classify_machine_clause_word("requires"), |effects_and_clauses|::CLAUSE_WORD_REQUIRES);
+    assert_equal_u32(|ce|::contracts_classify_machine_clause_word("unknown"), |effects_and_clauses|::CLAUSE_WORD_OTHER);
+    assert_equal_u32(|ce|::contracts_validate_reaches_clause_transition(false, 0u32, false, true, true, false), |effects_and_clauses|::REACHES_CHECK_OK);
+    assert_equal_u32(
+        |ce|::contracts_validate_reaches_clause_transition(false, 0u32, false, true, false, false),
+        |effects_and_clauses|::REACHES_CHECK_NONE_WITH_TRAILING
+    );
+    assert_equal_u32(|ce|::contracts_validate_same_stack_demand(0u64, 64i64), |effects_and_clauses|::STACK_DEMAND_OK);
+    assert_equal_u32(|ce|::contracts_validate_same_stack_demand(0u64, 0i64), |effects_and_clauses|::STACK_DEMAND_NON_POSITIVE);
+
+    // outcome_ensures_validation through contracts_entrypoints
+    let ok_guard: [u32; 2] = [
+        |outcome_ensures_validation|::TOKEN_CLASS_OTHER,
+        |outcome_ensures_validation|::TOKEN_CLASS_ARROW
+    ];
+    assert_equal_u32(|ce|::contracts_scan_ambiguous_outcome_ensures_guard(@ok_guard[..]), |outcome_ensures_validation|::ENSURES_GUARD_NOT_AMBIGUOUS);
+    assert_equal_u32(|ce|::contracts_validate_terminates_clause_state(true, false, false), |outcome_ensures_validation|::TERMINATES_OK);
+    assert_equal_u32(|ce|::contracts_validate_terminates_clause_state(true, true, false), |outcome_ensures_validation|::TERMINATES_DUPLICATE_QUESTION);
+}

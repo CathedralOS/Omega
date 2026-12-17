@@ -6,6 +6,7 @@ use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as spans;
 use positional.omg as pos;
 use properties.omg as prop;
 use patterns_entrypoints.omg as pe;
@@ -603,4 +604,57 @@ public machine test_wired_stage01_patterns_subpackages(
     // 3. patterns_and_membership
     require_true(|pe|::pat_classify_rewrite_expression_action(1u64, 0u64, 2u8, 0u32, false, true, true) == 2u8);
     require_true(|pe|::pat_classify_rewrite_expression_action(0u64, 0u64, 2u8, 0u32, false, true, true) == 0u8);
+}
+
+public machine test_wired_all_patterns_entrypoints(
+    bufs: @mutable PatternsTestBufs
+)
+    satisfies PatternsTests::run
+    crashes? Trap
+{
+    // fields: location preserves source_id and span bounds
+    let loc: |spans|::SyntaxSourceSpan = |pe|::pat_field_location(9u32, |cm|::TokenSpan { start: 3u32, end: 8u32 });
+    require_true(loc.source_id == 9u64 && loc.span.start == 3u64 && loc.span.end == 8u64);
+
+    // positional: starts_positional_arm positive vs non-positional
+    let pos_arm: [u8; 6] = [
+        |cm|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN,
+        |cm|::KIND_IDENTIFIER,
+        |cm|::PUNCT_BASE + |punctuation|::PUNCT_COMMA,
+        |cm|::KIND_IDENTIFIER,
+        |cm|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN,
+        |pos|::PUNCT_ARROW
+    ];
+    let not_pos: [u8; 2] = [|cm|::KIND_IDENTIFIER, |pos|::PUNCT_ARROW];
+    require_true(|pe|::pat_starts_positional_arm(@pos_arm[..]));
+    require_true(!|pe|::pat_starts_positional_arm(@not_pos[..]));
+
+    // positional + properties through parse_positional_pattern and parse_property_brackets
+    let prop_src: @[u8] = "[copy]";
+    |cm|::stream_init(@mutable bufs.stream, 6u32);
+    push(@mutable bufs.stream, |cm|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACKET, 0u32);
+    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32);
+    push(@mutable bufs.stream, |cm|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACKET, 5u32);
+    |cm|::stream_finish(@mutable bufs.stream);
+    match bufs.stream.finished && 3u64 <= bufs.stream.token_len && bufs.stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let pres: |prop|::DataPropertiesResult = |pe|::pat_parse_property_brackets(@bufs.stream, prop_src, 0u64, 3u64);
+            require_true(pres.status == |prop|::PROP_OK && pres.multiplicity == |prop|::MULT_UNRESTRICTED);
+
+            // Fail-closed: non-paren start for positional pattern returns POS_ERR_EXPECTED_OPEN
+            let pos_fail: |pos|::PositionalPatternResult = |pe|::pat_parse_positional_pattern(
+                @bufs.stream,
+                prop_src,
+                0u64,
+                3u64,
+                1u32,
+                1u32,
+                @mutable bufs.rows[..]
+            );
+            require_true(pos_fail.status == |pos|::POS_ERR_EXPECTED_OPEN);
+        }
+    }
 }

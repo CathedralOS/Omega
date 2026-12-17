@@ -1,6 +1,9 @@
-// Parent facade wiring `signature_clauses_and_facts` into `stage01_contracts`.
+// Parent facade wiring `signature_clauses_and_facts`, `effects_and_clauses`,
+// and `outcome_ensures_validation` into `stage01_contracts`.
 
 use {stage01_signature_clauses_and_facts}/signature_clauses_and_facts.omg as scf;
+use effects_and_clauses.omg as ec;
+use outcome_ensures_validation.omg as oev;
 
 public machine contracts_is_signature_clause_boundary(
     token_kind: u32,
@@ -8,4 +11,61 @@ public machine contracts_is_signature_clause_boundary(
 ) -> bool {
     let tokens: [|scf|::ClauseToken; 1] = [|scf|::ClauseToken { kind: token_kind, numeric_value: 0u64, is_operand: is_operand }];
     |scf|::is_signature_clause_boundary(@tokens[..], 0u64)
+}
+
+public machine contracts_classify_crash_cause(
+    name_bytes: @[u8]
+) -> u32 {
+    |ec|::classify_crash_cause(name_bytes)
+}
+
+public machine contracts_classify_retired_operational_reach(
+    name_bytes: @[u8]
+) -> u32 {
+    |ec|::classify_retired_operational_reach(name_bytes)
+}
+
+public machine contracts_classify_machine_clause_word(
+    word_bytes: @[u8]
+) -> u32 {
+    |ec|::classify_machine_clause_word(word_bytes)
+}
+
+public machine contracts_validate_reaches_clause_transition(
+    already_installation_bound: bool,
+    existing_reach_count: u32,
+    has_less_equal: bool,
+    starts_with_none: bool,
+    at_boundary_after_none: bool,
+    at_boundary_after_header: bool
+) -> u32 {
+    |ec|::validate_reaches_clause_transition(
+        already_installation_bound,
+        existing_reach_count,
+        has_less_equal,
+        starts_with_none,
+        at_boundary_after_none,
+        at_boundary_after_header
+    )
+}
+
+public machine contracts_validate_same_stack_demand(
+    already_declared_bytes: u64,
+    declared_bytes: i64
+) -> u32 {
+    |ec|::validate_same_stack_demand(already_declared_bytes, declared_bytes)
+}
+
+public machine contracts_scan_ambiguous_outcome_ensures_guard(
+    token_classes: @[u32]
+) -> u32 {
+    |oev|::scan_ambiguous_outcome_ensures_guard(token_classes)
+}
+
+public machine contracts_validate_terminates_clause_state(
+    is_question_form: bool,
+    already_saw_question: bool,
+    already_saw_ranking: bool
+) -> u32 {
+    |oev|::validate_terminates_clause_state(is_question_form, already_saw_question, already_saw_ranking)
 }

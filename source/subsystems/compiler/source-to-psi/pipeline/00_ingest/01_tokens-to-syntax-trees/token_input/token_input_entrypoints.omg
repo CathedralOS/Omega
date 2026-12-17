@@ -1,0 +1,80 @@
+// Unified package facade wiring parser cursor operations, numeric literal
+// parsing, and the pull-ring lookahead cursor into one entrypoint.
+
+use {psi_tokens}/compact.omg as cm;
+use literals.omg as lit;
+use pull_cursor.omg as pull;
+use token_input.omg as ti;
+
+public machine cursor_new(
+    stream: @|cm|::CompactTokenStream,
+    source_id: u32
+) -> |ti|::ParserCursor {
+    |ti|::cursor_new(stream, source_id)
+}
+
+public machine cursor_advance(
+    stream: @|cm|::CompactTokenStream,
+    cursor: |ti|::ParserCursor
+) -> |ti|::ParserCursor {
+    |ti|::cursor_advance(stream, cursor)
+}
+
+public machine cursor_code(
+    stream: @|cm|::CompactTokenStream,
+    cursor: |ti|::ParserCursor
+) -> u8 {
+    |ti|::cursor_code(stream, cursor)
+}
+
+public machine parse_integer_literal(
+    source: @[u8],
+    span: |cm|::TokenSpan,
+    kind: |cm|::IntegerLiteralKind,
+    rest: |ti|::ParserCursor
+) -> |lit|::IntegerResult {
+    |lit|::parse_integer_literal(source, span, kind, rest)
+}
+
+public machine take_float_text(
+    source: @[u8],
+    stream: @|cm|::CompactTokenStream,
+    cursor: |ti|::ParserCursor
+) -> |lit|::FloatResult {
+    |lit|::take_float_text(source, stream, cursor)
+}
+
+public machine pull_ring_init(
+    source_id: u32,
+    end_byte: u32
+) -> |pull|::ParserPullRing {
+    |pull|::pull_ring_init(source_id, end_byte)
+}
+
+public machine pull_ring_push(
+    ring: @mutable |pull|::ParserPullRing,
+    kind: u8,
+    start_byte: u32,
+    byte_length: u32
+) -> bool {
+    |pull|::pull_ring_push(ring, kind, start_byte, byte_length)
+}
+
+public machine pull_ring_peek(
+    ring: @|pull|::ParserPullRing,
+    lookahead: u64
+) -> |pull|::PullRingSlot {
+    |pull|::pull_ring_peek(ring, lookahead)
+}
+
+public machine pull_ring_advance(
+    ring: @mutable |pull|::ParserPullRing
+) -> |pull|::PullRingSlot {
+    |pull|::pull_ring_advance(ring)
+}
+
+public machine pull_ring_is_eof(
+    ring: @|pull|::ParserPullRing
+) -> bool {
+    |pull|::pull_ring_is_eof(ring)
+}

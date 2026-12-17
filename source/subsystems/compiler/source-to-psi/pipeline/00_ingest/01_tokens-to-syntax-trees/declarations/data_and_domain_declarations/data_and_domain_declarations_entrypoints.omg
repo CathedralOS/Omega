@@ -1,0 +1,63 @@
+// Unified package facade wiring data member identity rules, domain/import
+// boundary rules, and file import/alias checking into one entrypoint.
+
+use data_identity_and_members.omg as dim;
+use domain_and_import_rules.omg as rules;
+use imports.omg as imp;
+
+public machine classify_data_member_introducer(
+    leading_word: u64,
+    following_token: u64,
+    after_nested_declaration: bool
+) -> u64 {
+    |dim|::classify_data_member_introducer(leading_word, following_token, after_nested_declaration)
+}
+
+public machine validate_data_identity_scope(
+    scope: |dim|::Scope,
+    retired_end: u64
+) -> |dim|::Verdict {
+    |dim|::validate(scope, retired_end)
+}
+
+public machine domain_requires_terminator(
+    kinds: @[u8],
+    word: @[u8],
+    after_separator: bool,
+    named_implementation: bool
+) -> bool {
+    |rules|::domain_requires_terminator(kinds, word, after_separator, named_implementation)
+}
+
+public machine classify_domain_access_policy(
+    kinds: @[u8],
+    word: @[u8],
+    requires_consumed: bool,
+    named_implementation: bool
+) -> |rules|::DomainAccess {
+    |rules|::classify_domain_access_policy(kinds, word, requires_consumed, named_implementation)
+}
+
+public machine classify_capability_contract(
+    code: u8,
+    word: @[u8]
+) -> |rules|::CapabilityContractHead {
+    |rules|::classify_capability_contract(code, word)
+}
+
+public machine is_packed_contract_import_path(
+    root: @[u8],
+    path: @[u8]
+) -> bool {
+    |imp|::is_packed_contract_import_path(root, path)
+}
+
+public machine check_file_aliases(
+    source: @[u8],
+    starts: @[u64],
+    lengths: @[u64]
+) -> |imp|::DuplicateAlias
+    requires starts.length == lengths.length
+{
+    |imp|::check_file_aliases(source, starts, lengths)
+}
