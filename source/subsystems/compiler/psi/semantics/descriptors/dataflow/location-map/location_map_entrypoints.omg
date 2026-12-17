@@ -1,0 +1,68 @@
+// Unified package facade wiring location-map paging/chunking and sorted
+// merge/intersection/retain operations into one entrypoint.
+
+use paging_and_chunks.omg as pc;
+use sorted_merge_and_retain.omg as smr;
+
+public machine roots_per_page(
+) -> u64 {
+    |pc|::roots_per_page()
+}
+
+public machine page_for_root(
+    root: u64
+) -> u64
+    requires root >= 1u64
+{
+    |pc|::page_for_root(root)
+}
+
+public machine plan_split_chunks(
+    total: u64
+) -> |pc|::ChunkPlan
+    requires total <= 1000000u64
+    ensures result.base_size <= 1000000u64
+{
+    |pc|::plan_split_chunks(total)
+}
+
+public machine chunk_len_at(
+    plan: |pc|::ChunkPlan,
+    idx: u64
+) -> u64
+    requires plan.base_size <= 1000000u64
+{
+    |pc|::chunk_len_at(plan, idx)
+}
+
+public machine row_entry(
+    key: u64,
+    value: u64
+) -> |smr|::RowEntry {
+    |smr|::row_entry(key, value)
+}
+
+public machine merge_sorted_pages(
+    existing: @[|smr|::RowEntry],
+    incoming: @[|smr|::RowEntry],
+    output: @mutable [|smr|::RowEntry]
+) -> |smr|::PageWrite {
+    |smr|::merge_sorted_pages(existing, incoming, output)
+}
+
+public machine intersect_sorted_pages(
+    left: @[|smr|::RowEntry],
+    right: @[|smr|::RowEntry],
+    output: @mutable [|smr|::RowEntry]
+) -> |smr|::PageWrite {
+    |smr|::intersect_sorted_pages(left, right, output)
+}
+
+public machine roots_are_strictly_sorted(
+    roots: [u64; 8],
+    len: u64
+) -> bool
+    requires len <= 8u64
+{
+    |smr|::roots_are_strictly_sorted(roots, len)
+}

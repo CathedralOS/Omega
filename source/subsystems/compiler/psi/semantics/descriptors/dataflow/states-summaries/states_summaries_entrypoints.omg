@@ -1,0 +1,80 @@
+// Unified package facade wiring pending rank bitsets/edges and boolean/summary
+// substitution checks into one entrypoint.
+
+use pending_ranks_and_edges.omg as pre;
+use substitution_and_summaries.omg as ss;
+
+public machine mark_normal_exit(
+    words: @mutable [|pre|::RankWord],
+    rank: u64
+)
+    requires rank / 64u64 < words.length
+{
+    |pre|::mark_normal_exit(words, rank)
+}
+
+public machine pending_ranks_insert(
+    words: @mutable [|pre|::RankWord],
+    active_words: u64,
+    rank: u64
+) -> u64
+    requires active_words <= words.length
+    requires rank / 64u64 < words.length
+    ensures result <= words.length
+{
+    |pre|::pending_ranks_insert(words, active_words, rank)
+}
+
+public machine pending_ranks_pop_last(
+    words: @mutable [|pre|::RankWord],
+    active_words: u64
+) -> |pre|::PopRankResult
+    requires active_words <= words.length
+    requires words.length <= 18446744073709551615u64 / 64u64
+    ensures result.active_words <= active_words
+{
+    |pre|::pending_ranks_pop_last(words, active_words)
+}
+
+public machine edge_is_passthrough(
+    param_count: u64,
+    def_count: u64,
+    binding_count: u64
+) -> bool {
+    |pre|::edge_is_passthrough(param_count, def_count, binding_count)
+}
+
+public machine record_boolean_input(
+    words: @mutable [|ss|::BooleanWord],
+    position: u64,
+    value: bool
+)
+    requires position / 64u64 < words.length
+{
+    |ss|::record_boolean_input(words, position, value)
+}
+
+public machine call_boolean_input(
+    owner: u64,
+    machine_id: u64,
+    formals: @[u64],
+    words: @[|ss|::BooleanWord],
+    formal: u64
+) -> |ss|::BooleanInput {
+    |ss|::call_boolean_input(owner, machine_id, formals, words, formal)
+}
+
+public machine specialization_narrows_result(
+    checked_unknown_count: u64,
+    declared: @[|ss|::ResultSlotMask],
+    selected: @[|ss|::ResultSlotMask]
+) -> bool {
+    |ss|::specialization_narrows_result(checked_unknown_count, declared, selected)
+}
+
+public machine exported_argument_access_allowed(
+    access: u64,
+    has_external_backing: bool
+) -> bool {
+    |ss|::exported_argument_access_allowed(access, has_external_backing)
+}

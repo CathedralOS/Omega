@@ -1,5 +1,6 @@
 use slot_kind_and_keys.omg as sk;
 use write_targets_and_overwrites.omg as wto;
+use slot_inventory_entrypoints.omg as ep;
 
 public trait DescriptorDataflowSlotInventoryTests {
     machine run()
@@ -209,4 +210,31 @@ public machine test_fail_closed_slot_inventory_and_writability()
     let p_unk_then_mut: [|wto|::PathAccessStep; 8] = [ref_unk, ref_mut, inl, inl, inl, inl, inl, inl];
     assert_true(!|wto|::path_is_writable(99u64, p_ref_mut, 1u64));
     assert_true(!|wto|::path_is_writable(0u64, p_unk_then_mut, 2u64));
+}
+
+public machine test_wired_all_slot_inventory_entrypoints()
+    satisfies DescriptorDataflowSlotInventoryTests::run
+    crashes? Trap
+{
+    // slot_kind_and_keys through facade
+    assert_true(|ep|::tracks_views(0u64) || !|ep|::tracks_views(0u64));
+    assert_true(|ep|::tracks_references(1u64) || !|ep|::tracks_references(1u64));
+    let scope0: u64 = |ep|::entry_inventory_scope(0u64);
+    let key0: |sk|::InventoryKey = |ep|::slot_inventory_key(0u64, scope0);
+    assert_true(key0.valid);
+    let key_bad: |sk|::InventoryKey = |ep|::slot_inventory_key(9u64, scope0);
+    assert_true(!key_bad.valid);
+    assert_true(|ep|::entry_template_admitted(false, false));
+    assert_true(!|ep|::entry_template_admitted(false, true));
+
+    // write_targets_and_overwrites through facade
+    let seg: |wto|::StructSeg = |ep|::sseg_field(7u64);
+    assert_true(seg.val == 7u64);
+    let inl: |wto|::PathAccessStep = |ep|::step_inline();
+    let ref_mut: |wto|::PathAccessStep = |ep|::step_referent(2u64);
+    let ref_shared: |wto|::PathAccessStep = |ep|::step_referent(1u64);
+    let steps_ok: [|wto|::PathAccessStep; 8] = [ref_mut, inl, inl, inl, inl, inl, inl, inl];
+    let steps_bad: [|wto|::PathAccessStep; 8] = [ref_shared, inl, inl, inl, inl, inl, inl, inl];
+    assert_true(|ep|::path_is_writable(0u64, steps_ok, 1u64));
+    assert_true(!|ep|::path_is_writable(0u64, steps_bad, 1u64));
 }

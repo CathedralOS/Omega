@@ -1,0 +1,96 @@
+// Unified package facade wiring case-set/survival classification and
+// destination overlap indexing into one entrypoint.
+
+use case_set_and_survival.omg as cs;
+use destination_overlap_index.omg as doi;
+
+public machine case_set_empty(
+) -> |cs|::CaseSet8
+    ensures result.len == 0u64
+{
+    |cs|::case_set_empty()
+}
+
+public machine case_set_singleton(
+    id: u64
+) -> |cs|::CaseSet8
+    ensures result.len == 1u64
+{
+    |cs|::case_set_singleton(id)
+}
+
+public machine case_set_contains(
+    set: |cs|::CaseSet8,
+    target: u64
+) -> bool
+    requires set.len <= 8u64
+{
+    |cs|::case_set_contains(set, target)
+}
+
+public machine case_set_unique(
+    set: |cs|::CaseSet8
+) -> |cs|::UniqueCase
+    requires set.len <= 8u64
+{
+    |cs|::case_set_unique(set)
+}
+
+public machine classify_survival(
+    writes_known: bool,
+    writes_count: u64,
+    all_writes_owned: bool
+) -> u64 {
+    |cs|::classify_survival(writes_known, writes_count, all_writes_owned)
+}
+
+public machine survival_keeps_subject(
+    survival_mode: u64,
+    subject_owned: bool,
+    any_write_invalidates: bool
+) -> bool {
+    |cs|::survival_keeps_subject(survival_mode, subject_owned, any_write_invalidates)
+}
+
+public machine seg_field(
+    id: u64
+) -> |doi|::PathSeg {
+    |doi|::seg_field(id)
+}
+
+public machine loc_empty(
+    root: u64
+) -> |doi|::Loc4
+    ensures result.len == 0u64
+{
+    |doi|::loc_empty(root)
+}
+
+public machine loc_1(
+    root: u64,
+    s0: |doi|::PathSeg
+) -> |doi|::Loc4
+    ensures result.len == 1u64
+{
+    |doi|::loc_1(root, s0)
+}
+
+public machine loc_equal(
+    a: |doi|::Loc4,
+    b: |doi|::Loc4
+) -> bool
+    requires a.len <= 4u64
+    requires b.len <= 4u64
+{
+    |doi|::loc_equal(a, b)
+}
+
+public machine loc_overlaps(
+    a: |doi|::Loc4,
+    b: |doi|::Loc4
+) -> bool
+    requires a.len <= 4u64
+    requires b.len <= 4u64
+{
+    |doi|::loc_overlaps(a, b)
+}
