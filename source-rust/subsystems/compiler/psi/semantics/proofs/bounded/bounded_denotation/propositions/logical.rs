@@ -13,6 +13,7 @@ enum LogicalKind {
 
 #[derive(Clone, Copy)]
 struct LogicalEntry {
+    hash: u64,
     kind: LogicalKind,
     start: u32,
     len: u32,
@@ -30,7 +31,7 @@ pub(super) struct LogicalTable {
 
 impl LogicalTable {
     #[inline]
-    fn hash_logical(kind: LogicalKind, children: &[SyntaxKey]) -> usize {
+    fn hash_logical(kind: LogicalKind, children: &[SyntaxKey]) -> u64 {
         let mut h: u64 = match kind {
             LogicalKind::Conjunction => 0x9e37_79b9_7f4a_7c15,
             LogicalKind::Disjunction => 0xbf58_476d_1ce4_e5b9,
@@ -41,7 +42,7 @@ impl LogicalTable {
             h = h.rotate_left(5) ^ (child.0 as u64);
             h = h.wrapping_mul(0x517c_c1b7_2722_0a95);
         }
-        (h ^ (h >> 32)) as usize
+        h ^ (h >> 32)
     }
 
     fn alloc(&mut self) -> SyntaxKey {
@@ -61,14 +62,14 @@ impl LogicalTable {
         syntax_key
     }
 
+    #[cold]
+    #[inline(never)]
     fn grow_logical_buckets(&mut self, new_cap: usize) {
         self.logical_buckets.clear();
         self.logical_buckets.resize(new_cap, 0);
         let mask = new_cap - 1;
         for (entry_idx, entry) in self.logical_entries.iter().enumerate() {
-            let start = entry.start as usize;
-            let end = start + entry.len as usize;
-            let mut slot = Self::hash_logical(entry.kind, &self.key_pool[start..end]) & mask;
+            let mut slot = (entry.hash as usize) & mask;
             while self.logical_buckets[slot] != 0 {
                 slot = (slot + 1) & mask;
             }
@@ -77,39 +78,61 @@ impl LogicalTable {
     }
 
     fn intern_logical(&mut self, kind: LogicalKind, children: &[SyntaxKey]) -> SyntaxKey {
-        if self.logical_buckets.is_empty()
-            || (self.logical_entries.len() + 1) * 10 >= self.logical_buckets.len() * 7
-        {
-            let new_cap = (self.logical_buckets.len() * 2).max(8);
-            self.grow_logical_buckets(new_cap);
-        }
-        let mask = self.logical_buckets.len() - 1;
-        let mut slot = Self::hash_logical(kind, children) & mask;
-        loop {
-            let bucket = self.logical_buckets[slot];
-            if bucket == 0 {
-                let syntax_key = self.alloc();
-                let start = u32::try_from(self.key_pool.len()).expect("syntax pool count");
-                let len = u32::try_from(children.len()).expect("logical arity");
-                self.key_pool.extend_from_slice(children);
-                self.logical_entries.push(LogicalEntry {
-                    kind,
-                    start,
-                    len,
-                    key: syntax_key,
-                });
-                self.logical_buckets[slot] = self.logical_entries.len() as u32;
-                return syntax_key;
-            }
-            let entry = self.logical_entries[(bucket - 1) as usize];
-            if entry.kind == kind && entry.len as usize == children.len() {
-                let start = entry.start as usize;
-                if &self.key_pool[start..start + children.len()] == children {
-                    return entry.key;
+        let hash = Self::hash_logical(kind, children);
+        if !self.logical_buckets.is_empty() {
+            let mask = self.logical_buckets.len() - 1;
+            let mut slot = (hash as usize) & mask;
+            loop {
+                let bucket = self.logical_buckets[slot];
+                if bucket == 0 {
+                    if (self.logical_entries.len() + 1) * 10 < self.logical_buckets.len() * 7 {
+                        let syntax_key = self.alloc();
+                        let start = u32::try_from(self.key_pool.len()).expect("syntax pool count");
+                        let len = u32::try_from(children.len()).expect("logical arity");
+                        self.key_pool.extend_from_slice(children);
+                        self.logical_entries.push(LogicalEntry {
+                            hash,
+                            kind,
+                            start,
+                            len,
+                            key: syntax_key,
+                        });
+                        self.logical_buckets[slot] = self.logical_entries.len() as u32;
+                        return syntax_key;
+                    }
+                    break;
                 }
+                let entry = self.logical_entries[(bucket - 1) as usize];
+                if entry.hash == hash && entry.kind == kind && entry.len as usize == children.len()
+                {
+                    let start = entry.start as usize;
+                    if &self.key_pool[start..start + children.len()] == children {
+                        return entry.key;
+                    }
+                }
+                slot = (slot + 1) & mask;
             }
+        }
+        let new_cap = (self.logical_buckets.len() * 2).max(32);
+        self.grow_logical_buckets(new_cap);
+        let mask = self.logical_buckets.len() - 1;
+        let mut slot = (hash as usize) & mask;
+        while self.logical_buckets[slot] != 0 {
             slot = (slot + 1) & mask;
         }
+        let syntax_key = self.alloc();
+        let start = u32::try_from(self.key_pool.len()).expect("syntax pool count");
+        let len = u32::try_from(children.len()).expect("logical arity");
+        self.key_pool.extend_from_slice(children);
+        self.logical_entries.push(LogicalEntry {
+            hash,
+            kind,
+            start,
+            len,
+            key: syntax_key,
+        });
+        self.logical_buckets[slot] = self.logical_entries.len() as u32;
+        syntax_key
     }
 
     #[inline]

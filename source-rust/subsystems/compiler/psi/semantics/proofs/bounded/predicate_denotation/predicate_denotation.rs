@@ -279,8 +279,8 @@ fn checked_value_equalities<'input>(
     equations: impl IntoIterator<Item = &'input Proposition>,
     budget: &mut Budget,
 ) -> Result<value_equalities::ValueEqualities<'input>, PredicateDenotationError> {
-    let equations = equations.into_iter();
-    let mut checked_equations = Vec::with_capacity(equations.size_hint().0.min(1024));
+    let mut equalities = value_equalities::ValueEqualities::new();
+    let mut any = false;
     for equation in equations {
         budget.proposition(equation, 0)?;
         context
@@ -290,14 +290,14 @@ fn checked_value_equalities<'input>(
         {
             return Err(PredicateDenotationError::InvalidValueEquality);
         }
-        checked_equations.push(equation);
+        equalities.push_axiom(equation);
+        any = true;
     }
-    if checked_equations.is_empty() {
+    if !any {
         return Err(PredicateDenotationError::InvalidValueEquality);
     }
-    Ok(value_equalities::ValueEqualities::from_semantic_axioms(
-        checked_equations,
-    ))
+    equalities.finish();
+    Ok(equalities)
 }
 
 fn transport_denotation(
@@ -473,29 +473,57 @@ fn normalize(
     normalize_cow(proposition, budget, depth).map(|(p, _)| p.into_owned())
 }
 
-/// The denotation of a comparison between two integer literals on one closed carrier.
-pub fn closed_integer_relation(proposition: &Proposition) -> Option<Proposition> {
-    let (left, right) = match proposition {
-        semantic_vocabulary::ordered_comparison_operands!(left, right) => (left, right),
-        _ => return None,
-    };
+fn normalize_owned(
+    proposition: Proposition,
+    budget: &mut Budget,
+    depth: usize,
+) -> Result<Proposition, PredicateDenotationError> {
+    match normalize_cow(&proposition, budget, depth)? {
+        (Cow::Owned(p), _) => Ok(p),
+        (Cow::Borrowed(_), _) => Ok(proposition),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum OrderedComparisonKind {
+    Equal,
+    LessThan,
+    LessOrEqual,
+}
+
+#[inline]
+fn closed_integer_relation_parts(
+    kind: OrderedComparisonKind,
+    left: &ScalarTerm,
+    right: &ScalarTerm,
+) -> Option<Proposition> {
     let literal =
         |term: &ScalarTerm| matches!(term, semantic_vocabulary::scalar_integer_literal!());
     if !literal(left) || !literal(right) {
         return None;
     }
     let ordering = crate::kernel::compare_integer_literals(left, right)?;
-    let holds = match proposition {
-        Proposition::Equal(..) => ordering.is_eq(),
-        Proposition::LessThan(..) => ordering.is_lt(),
-        Proposition::LessOrEqual(..) => !ordering.is_gt(),
-        _ => return None,
+    let holds = match kind {
+        OrderedComparisonKind::Equal => ordering.is_eq(),
+        OrderedComparisonKind::LessThan => ordering.is_lt(),
+        OrderedComparisonKind::LessOrEqual => !ordering.is_gt(),
     };
     Some(if holds {
         Proposition::Truth
     } else {
         Proposition::Falsehood
     })
+}
+
+/// The denotation of a comparison between two integer literals on one closed carrier.
+pub fn closed_integer_relation(proposition: &Proposition) -> Option<Proposition> {
+    let (kind, left, right) = match proposition {
+        Proposition::Equal(left, right) => (OrderedComparisonKind::Equal, left, right),
+        Proposition::LessThan(left, right) => (OrderedComparisonKind::LessThan, left, right),
+        Proposition::LessOrEqual(left, right) => (OrderedComparisonKind::LessOrEqual, left, right),
+        _ => return None,
+    };
+    closed_integer_relation_parts(kind, left, right)
 }
 
 fn boolean_equality(
@@ -561,7 +589,7 @@ fn boolean(
         return boolean(&comparison, positive, budget, depth + 1);
     }
     if let Some(proposition) = term.mathematical_comparison(positive) {
-        return normalize(&proposition, budget, depth + 1);
+        return normalize_owned(proposition, budget, depth + 1);
     }
     match term {
         ScalarTerm::IntegerEqual { left, right, .. }
@@ -582,43 +610,82 @@ fn boolean(
         }
         ScalarTerm::IntegerEqual { left, right, .. } => {
             if positive {
-                normalize(&equality(*left.clone(), *right.clone()), budget, depth + 1)
+                budget.step(depth + 1)?;
+                if let Some(denotation) =
+                    closed_integer_relation_parts(OrderedComparisonKind::Equal, left, right)
+                {
+                    Ok(denotation)
+                } else {
+                    Ok(equality(left.as_ref().clone(), right.as_ref().clone()))
+                }
             } else {
-                Ok(connective(
-                    vec![
-                        normalize(
-                            &Proposition::LessThan(*left.clone(), *right.clone()),
-                            budget,
-                            depth + 1,
-                        )?,
-                        normalize(
-                            &Proposition::LessThan(*right.clone(), *left.clone()),
-                            budget,
-                            depth + 1,
-                        )?,
-                    ],
-                    false,
+                budget.step(depth + 1)?;
+                let lt = if let Some(denotation) =
+                    closed_integer_relation_parts(OrderedComparisonKind::LessThan, left, right)
+                {
+                    denotation
+                } else {
+                    Proposition::LessThan(left.as_ref().clone(), right.as_ref().clone())
+                };
+                budget.step(depth + 1)?;
+                let gt = if let Some(denotation) =
+                    closed_integer_relation_parts(OrderedComparisonKind::LessThan, right, left)
+                {
+                    denotation
+                } else {
+                    Proposition::LessThan(right.as_ref().clone(), left.as_ref().clone())
+                };
+                Ok(connective(vec![lt, gt], false))
+            }
+        }
+        ScalarTerm::IntegerLessThan { left, right, .. } => {
+            budget.step(depth + 1)?;
+            if positive {
+                if let Some(denotation) =
+                    closed_integer_relation_parts(OrderedComparisonKind::LessThan, left, right)
+                {
+                    Ok(denotation)
+                } else {
+                    Ok(Proposition::LessThan(
+                        left.as_ref().clone(),
+                        right.as_ref().clone(),
+                    ))
+                }
+            } else if let Some(denotation) =
+                closed_integer_relation_parts(OrderedComparisonKind::LessOrEqual, right, left)
+            {
+                Ok(denotation)
+            } else {
+                Ok(Proposition::LessOrEqual(
+                    right.as_ref().clone(),
+                    left.as_ref().clone(),
                 ))
             }
         }
-        ScalarTerm::IntegerLessThan { left, right, .. } => normalize(
-            &if positive {
-                Proposition::LessThan(*left.clone(), *right.clone())
+        ScalarTerm::IntegerLessOrEqual { left, right, .. } => {
+            budget.step(depth + 1)?;
+            if positive {
+                if let Some(denotation) =
+                    closed_integer_relation_parts(OrderedComparisonKind::LessOrEqual, left, right)
+                {
+                    Ok(denotation)
+                } else {
+                    Ok(Proposition::LessOrEqual(
+                        left.as_ref().clone(),
+                        right.as_ref().clone(),
+                    ))
+                }
+            } else if let Some(denotation) =
+                closed_integer_relation_parts(OrderedComparisonKind::LessThan, right, left)
+            {
+                Ok(denotation)
             } else {
-                Proposition::LessOrEqual(*right.clone(), *left.clone())
-            },
-            budget,
-            depth + 1,
-        ),
-        ScalarTerm::IntegerLessOrEqual { left, right, .. } => normalize(
-            &if positive {
-                Proposition::LessOrEqual(*left.clone(), *right.clone())
-            } else {
-                Proposition::LessThan(*right.clone(), *left.clone())
-            },
-            budget,
-            depth + 1,
-        ),
+                Ok(Proposition::LessThan(
+                    right.as_ref().clone(),
+                    left.as_ref().clone(),
+                ))
+            }
+        }
         _ => Ok(equality(term.clone(), ScalarTerm::Boolean(positive))),
     }
 }
@@ -631,22 +698,32 @@ fn equality(left: ScalarTerm, right: ScalarTerm) -> Proposition {
     }
 }
 
-fn connective(children: Vec<Proposition>, conjunction: bool) -> Proposition {
-    let mut flattened = Vec::new();
-    for mut child in children {
-        match &mut child {
-            Proposition::Falsehood if conjunction => return Proposition::Falsehood,
-            Proposition::Truth if !conjunction => return Proposition::Truth,
-            Proposition::Truth | Proposition::Falsehood => {}
-            Proposition::Conjunction(children) if conjunction => {
-                flattened.extend(std::mem::take(children));
+fn connective(mut children: Vec<Proposition>, conjunction: bool) -> Proposition {
+    let needs_flatten = children.iter().any(|child| {
+        matches!(child, Proposition::Truth | Proposition::Falsehood)
+            || (conjunction && matches!(child, Proposition::Conjunction(_)))
+            || (!conjunction && matches!(child, Proposition::Disjunction(_)))
+    });
+    let mut flattened = if !needs_flatten {
+        children
+    } else {
+        let mut out = Vec::with_capacity(children.len());
+        for mut child in children.drain(..) {
+            match &mut child {
+                Proposition::Falsehood if conjunction => return Proposition::Falsehood,
+                Proposition::Truth if !conjunction => return Proposition::Truth,
+                Proposition::Truth | Proposition::Falsehood => {}
+                Proposition::Conjunction(nested) if conjunction => {
+                    out.extend(std::mem::take(nested));
+                }
+                Proposition::Disjunction(nested) if !conjunction => {
+                    out.extend(std::mem::take(nested));
+                }
+                _ => out.push(child),
             }
-            Proposition::Disjunction(children) if !conjunction => {
-                flattened.extend(std::mem::take(children));
-            }
-            _ => flattened.push(child),
         }
-    }
+        out
+    };
     if flattened.len() > 1 && !flattened.is_sorted() {
         flattened.sort_unstable();
     }

@@ -100,9 +100,189 @@ impl Ord for Monomial<'_> {
     }
 }
 
-/// Sorted `(monomial, coefficient)` pairs with strictly increasing monomials
-/// and nonzero coefficients.
-type NormalForm<'a> = Vec<(Monomial<'a>, BigInt)>;
+const INLINE_MONOMIALS: usize = 4;
+
+/// Sorted non-constant `(monomial, coefficient)` pairs with strictly increasing
+/// monomials and nonzero coefficients, stored inline for up to four monomials
+/// so affine/linear proof obligations avoid heap allocation.
+#[derive(Debug, Clone)]
+enum TermStorage<'a> {
+    Inline {
+        len: usize,
+        slots: [Option<(Monomial<'a>, BigInt)>; INLINE_MONOMIALS],
+    },
+    Heap(Vec<(Monomial<'a>, BigInt)>),
+}
+
+impl<'a> TermStorage<'a> {
+    #[inline]
+    fn new() -> Self {
+        Self::Inline {
+            len: 0,
+            slots: [None, None, None, None],
+        }
+    }
+
+    #[inline]
+    fn with_capacity_hint(cap: usize) -> Self {
+        if cap <= INLINE_MONOMIALS {
+            Self::new()
+        } else {
+            Self::Heap(Vec::with_capacity(cap))
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        match self {
+            Self::Inline { len, .. } => *len,
+            Self::Heap(v) => v.len(),
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[inline]
+    fn get(&self, index: usize) -> Option<&(Monomial<'a>, BigInt)> {
+        match self {
+            Self::Inline { len, slots } => {
+                if index < *len {
+                    slots[index].as_ref()
+                } else {
+                    None
+                }
+            }
+            Self::Heap(v) => v.get(index),
+        }
+    }
+
+    #[inline]
+    fn push_sorted(&mut self, item: (Monomial<'a>, BigInt)) {
+        match self {
+            Self::Inline { len, slots } => {
+                if *len < INLINE_MONOMIALS {
+                    slots[*len] = Some(item);
+                    *len += 1;
+                } else {
+                    let mut vec = Vec::with_capacity(INLINE_MONOMIALS * 2);
+                    for slot in slots.iter_mut().take(*len) {
+                        vec.push(slot.take().expect("occupied inline slot"));
+                    }
+                    vec.push(item);
+                    *self = Self::Heap(vec);
+                }
+            }
+            Self::Heap(v) => v.push(item),
+        }
+    }
+
+    fn into_owned(self) -> TermStorage<'static> {
+        match self {
+            Self::Inline { len, mut slots } => {
+                let mut out: [Option<(Monomial<'static>, BigInt)>; INLINE_MONOMIALS] =
+                    [None, None, None, None];
+                for i in 0..len {
+                    let (m, c) = slots[i].take().expect("occupied inline slot");
+                    out[i] = Some((m.into_owned(), c));
+                }
+                TermStorage::Inline { len, slots: out }
+            }
+            Self::Heap(v) => {
+                TermStorage::Heap(v.into_iter().map(|(m, c)| (m.into_owned(), c)).collect())
+            }
+        }
+    }
+
+    fn into_iter_terms(self) -> TermStorageIntoIter<'a> {
+        match self {
+            Self::Inline { len, slots } => TermStorageIntoIter::Inline { pos: 0, len, slots },
+            Self::Heap(v) => TermStorageIntoIter::Heap(v.into_iter()),
+        }
+    }
+}
+
+enum TermStorageIntoIter<'a> {
+    Inline {
+        pos: usize,
+        len: usize,
+        slots: [Option<(Monomial<'a>, BigInt)>; INLINE_MONOMIALS],
+    },
+    Heap(std::vec::IntoIter<(Monomial<'a>, BigInt)>),
+}
+
+impl<'a> Iterator for TermStorageIntoIter<'a> {
+    type Item = (Monomial<'a>, BigInt);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Inline { pos, len, slots } => {
+                if *pos < *len {
+                    let item = slots[*pos].take();
+                    *pos += 1;
+                    item
+                } else {
+                    None
+                }
+            }
+            Self::Heap(iter) => iter.next(),
+        }
+    }
+}
+
+/// Canonical polynomial with its constant term kept separately from sorted
+/// non-constant monomials.
+#[derive(Debug, Clone)]
+struct NormalForm<'a> {
+    constant: BigInt,
+    terms: TermStorage<'a>,
+}
+
+impl<'a> NormalForm<'a> {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            constant: BigInt::zero(),
+            terms: TermStorage::new(),
+        }
+    }
+
+    #[inline]
+    fn nonzero_len(&self) -> usize {
+        usize::from(!self.constant.is_zero()) + self.terms.len()
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.constant.is_zero() && self.terms.is_empty()
+    }
+
+    fn into_owned(self) -> NormalForm<'static> {
+        NormalForm {
+            constant: self.constant,
+            terms: self.terms.into_owned(),
+        }
+    }
+}
+
+impl PartialEq for NormalForm<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        if self.constant != other.constant || self.terms.len() != other.terms.len() {
+            return false;
+        }
+        for i in 0..self.terms.len() {
+            if self.terms.get(i) != other.terms.get(i) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+impl Eq for NormalForm<'_> {}
 
 fn multiply_monomials<'a>(
     left: &Monomial<'a>,
@@ -187,10 +367,17 @@ struct Normalizer {
 }
 
 impl Normalizer {
+    #[inline]
     fn coefficient(&self, value: BigInt) -> BigInt {
         let Some(modulus) = &self.modulus else {
             return value;
         };
+        Self::reduce_modulus(value, modulus)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn reduce_modulus(value: BigInt, modulus: &BigInt) -> BigInt {
         if !value.is_negative() && &value < modulus {
             return value;
         }
@@ -202,6 +389,7 @@ impl Normalizer {
         }
     }
 
+    #[inline]
     fn charge(&mut self, monomials: usize) -> Result<(), ClosedIntegerEvaluationError> {
         self.monomials = self
             .monomials
@@ -211,10 +399,10 @@ impl Normalizer {
         Ok(())
     }
 
-    fn add_term<'a>(
+    #[inline]
+    fn add_constant(
         &mut self,
-        acc: &mut NormalForm<'a>,
-        monomial: Monomial<'a>,
+        acc: &mut NormalForm<'_>,
         raw_coeff: BigInt,
         negate: bool,
     ) -> Result<(), ClosedIntegerEvaluationError> {
@@ -227,17 +415,93 @@ impl Normalizer {
             return Ok(());
         }
         self.charge(1)?;
-        match acc.binary_search_by(|(existing, _)| existing.cmp(&monomial)) {
-            Ok(index) => {
-                let merged = self.coefficient(acc[index].1.add(&coeff));
-                if merged.is_zero() {
-                    acc.remove(index);
+        acc.constant = self.coefficient(acc.constant.add(&coeff));
+        Ok(())
+    }
+
+    fn add_term<'a>(
+        &mut self,
+        acc: &mut NormalForm<'a>,
+        monomial: Monomial<'a>,
+        raw_coeff: BigInt,
+        negate: bool,
+    ) -> Result<(), ClosedIntegerEvaluationError> {
+        if monomial.is_constant() {
+            return self.add_constant(acc, raw_coeff, negate);
+        }
+        let coeff = self.coefficient(if negate {
+            raw_coeff.negate()
+        } else {
+            raw_coeff
+        });
+        if coeff.is_zero() {
+            return Ok(());
+        }
+        self.charge(1)?;
+        match &mut acc.terms {
+            TermStorage::Inline { len, slots } => {
+                let mut insert_pos = *len;
+                for i in 0..*len {
+                    let (existing, _) = slots[i].as_ref().expect("occupied inline slot");
+                    match existing.cmp(&monomial) {
+                        Ordering::Equal => {
+                            let merged = self.coefficient(
+                                slots[i]
+                                    .as_ref()
+                                    .expect("occupied inline slot")
+                                    .1
+                                    .add(&coeff),
+                            );
+                            if merged.is_zero() {
+                                for j in i..(*len - 1) {
+                                    slots[j] = slots[j + 1].take();
+                                }
+                                slots[*len - 1] = None;
+                                *len -= 1;
+                            } else {
+                                slots[i].as_mut().expect("occupied inline slot").1 = merged;
+                            }
+                            return Ok(());
+                        }
+                        Ordering::Greater => {
+                            insert_pos = i;
+                            break;
+                        }
+                        Ordering::Less => {}
+                    }
+                }
+                if *len < INLINE_MONOMIALS {
+                    for j in (insert_pos..*len).rev() {
+                        slots[j + 1] = slots[j].take();
+                    }
+                    slots[insert_pos] = Some((monomial, coeff));
+                    *len += 1;
                 } else {
-                    acc[index].1 = merged;
+                    let mut vec = Vec::with_capacity(INLINE_MONOMIALS * 2);
+                    for slot in slots.iter_mut().take(insert_pos) {
+                        vec.push(slot.take().expect("occupied inline slot"));
+                    }
+                    vec.push((monomial, coeff));
+                    for slot in slots.iter_mut().take(*len).skip(insert_pos) {
+                        vec.push(slot.take().expect("occupied inline slot"));
+                    }
+                    acc.terms = TermStorage::Heap(vec);
                 }
             }
-            Err(index) => {
-                acc.insert(index, (monomial, coeff));
+            TermStorage::Heap(vec) => {
+                match vec.binary_search_by(|(existing, _)| existing.cmp(&monomial)) {
+                    Ok(index) => {
+                        let merged = self.coefficient(vec[index].1.add(&coeff));
+                        if merged.is_zero() {
+                            vec.remove(index);
+                        } else {
+                            vec[index].1 = merged;
+                        }
+                    }
+                    Err(index) => {
+                        vec.insert(index, (monomial, coeff));
+                    }
+                }
             }
         }
         Ok(())
@@ -249,28 +513,44 @@ impl Normalizer {
         added: NormalForm<'a>,
         negate: bool,
     ) -> Result<(), ClosedIntegerEvaluationError> {
-        if added.is_empty() {
+        let added_len = added.nonzero_len();
+        if added_len == 0 {
             return Ok(());
         }
-        self.charge(added.len())?;
+        self.charge(added_len)?;
         if difference.is_empty() && !negate && self.modulus.is_none() {
             *difference = added;
             return Ok(());
         }
-        let left = std::mem::take(difference);
-        let mut out = Vec::with_capacity(left.len() + added.len());
-        let mut left_iter = left.into_iter().peekable();
-        let mut right_iter = added.into_iter().peekable();
+        if !added.constant.is_zero() {
+            let rc = if negate {
+                added.constant.negate()
+            } else {
+                added.constant
+            };
+            difference.constant = self.coefficient(difference.constant.add(&rc));
+        }
+        if added.terms.is_empty() {
+            return Ok(());
+        }
+        if difference.terms.is_empty() && !negate && self.modulus.is_none() {
+            difference.terms = added.terms;
+            return Ok(());
+        }
+        let left_terms = std::mem::replace(&mut difference.terms, TermStorage::new());
+        let mut out = TermStorage::with_capacity_hint(left_terms.len() + added.terms.len());
+        let mut left_iter = left_terms.into_iter_terms().peekable();
+        let mut right_iter = added.terms.into_iter_terms().peekable();
         loop {
             match (left_iter.peek(), right_iter.peek()) {
                 (Some((lm, _)), Some((rm, _))) => match lm.cmp(rm) {
-                    Ordering::Less => out.push(left_iter.next().unwrap()),
+                    Ordering::Less => out.push_sorted(left_iter.next().unwrap()),
                     Ordering::Greater => {
                         let (rm, rc) = right_iter.next().unwrap();
                         let rc = if negate { rc.negate() } else { rc };
                         let merged = self.coefficient(rc);
                         if !merged.is_zero() {
-                            out.push((rm, merged));
+                            out.push_sorted((rm, merged));
                         }
                     }
                     Ordering::Equal => {
@@ -279,12 +559,14 @@ impl Normalizer {
                         let rc = if negate { rc.negate() } else { rc };
                         let merged = self.coefficient(lc.add(&rc));
                         if !merged.is_zero() {
-                            out.push((lm, merged));
+                            out.push_sorted((lm, merged));
                         }
                     }
                 },
                 (Some(_), None) => {
-                    out.extend(left_iter);
+                    for item in left_iter {
+                        out.push_sorted(item);
+                    }
                     break;
                 }
                 (None, Some(_)) => {
@@ -292,7 +574,7 @@ impl Normalizer {
                         let rc = if negate { rc.negate() } else { rc };
                         let merged = self.coefficient(rc);
                         if !merged.is_zero() {
-                            out.push((rm, merged));
+                            out.push_sorted((rm, merged));
                         }
                     }
                     break;
@@ -300,7 +582,7 @@ impl Normalizer {
                 (None, None) => break,
             }
         }
-        *difference = out;
+        difference.terms = out;
         Ok(())
     }
 
@@ -309,30 +591,73 @@ impl Normalizer {
         left: &NormalForm<'a>,
         right: &NormalForm<'a>,
     ) -> Result<NormalForm<'a>, ClosedIntegerEvaluationError> {
-        if left.is_empty() || right.is_empty() {
-            return Ok(Vec::new());
+        let left_len = left.nonzero_len();
+        let right_len = right.nonzero_len();
+        if left_len == 0 || right_len == 0 {
+            return Ok(NormalForm::new());
         }
-        let pairs = left
-            .len()
-            .checked_mul(right.len())
+        let pairs = left_len
+            .checked_mul(right_len)
             .ok_or(ClosedIntegerEvaluationError::ResourceLimitExceeded)?;
         self.charge(pairs)?;
+        if left.terms.is_empty() {
+            return Ok(self.scale_form(right, &left.constant));
+        }
+        if right.terms.is_empty() {
+            return Ok(self.scale_form(left, &right.constant));
+        }
+        let mut out_constant = if !left.constant.is_zero() && !right.constant.is_zero() {
+            self.coefficient(left.constant.mul(&right.constant))
+        } else {
+            BigInt::zero()
+        };
         let mut terms = Vec::with_capacity(pairs);
-        for (left_monomial, left_coefficient) in left {
-            for (right_monomial, right_coefficient) in right {
-                let coefficient = self.coefficient(left_coefficient.mul(right_coefficient));
-                if coefficient.is_zero() {
-                    continue;
+        if !left.constant.is_zero() {
+            for ri in 0..right.terms.len() {
+                let (rm, rc) = right.terms.get(ri).expect("right term");
+                let coeff = self.coefficient(left.constant.mul(rc));
+                if !coeff.is_zero() {
+                    terms.push((rm.clone(), coeff));
                 }
-                let monomial = multiply_monomials(left_monomial, right_monomial)?;
-                terms.push((monomial, coefficient));
             }
         }
-        if terms.len() <= 1 {
-            return Ok(terms);
+        if !right.constant.is_zero() {
+            for li in 0..left.terms.len() {
+                let (lm, lc) = left.terms.get(li).expect("left term");
+                let coeff = self.coefficient(lc.mul(&right.constant));
+                if !coeff.is_zero() {
+                    terms.push((lm.clone(), coeff));
+                }
+            }
+        }
+        for li in 0..left.terms.len() {
+            let (lm, lc) = left.terms.get(li).expect("left term");
+            for ri in 0..right.terms.len() {
+                let (rm, rc) = right.terms.get(ri).expect("right term");
+                let coeff = self.coefficient(lc.mul(rc));
+                if coeff.is_zero() {
+                    continue;
+                }
+                let monomial = multiply_monomials(lm, rm)?;
+                terms.push((monomial, coeff));
+            }
+        }
+        if terms.is_empty() {
+            return Ok(NormalForm {
+                constant: out_constant,
+                terms: TermStorage::new(),
+            });
+        }
+        if terms.len() == 1 {
+            let mut out = TermStorage::new();
+            out.push_sorted(terms.pop().unwrap());
+            return Ok(NormalForm {
+                constant: out_constant,
+                terms: out,
+            });
         }
         terms.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut result: NormalForm<'a> = Vec::with_capacity(terms.len());
+        let mut result = TermStorage::with_capacity_hint(terms.len());
         let mut iter = terms.into_iter();
         let (mut cur_m, mut cur_c) = iter.next().unwrap();
         for (m, c) in iter {
@@ -340,16 +665,44 @@ impl Normalizer {
                 cur_c = self.coefficient(cur_c.add(&c));
             } else {
                 if !cur_c.is_zero() {
-                    result.push((cur_m, cur_c));
+                    if cur_m.is_constant() {
+                        out_constant = self.coefficient(out_constant.add(&cur_c));
+                    } else {
+                        result.push_sorted((cur_m, cur_c));
+                    }
                 }
                 cur_m = m;
                 cur_c = c;
             }
         }
         if !cur_c.is_zero() {
-            result.push((cur_m, cur_c));
+            if cur_m.is_constant() {
+                out_constant = self.coefficient(out_constant.add(&cur_c));
+            } else {
+                result.push_sorted((cur_m, cur_c));
+            }
         }
-        Ok(result)
+        Ok(NormalForm {
+            constant: out_constant,
+            terms: result,
+        })
+    }
+
+    fn scale_form<'a>(&self, form: &NormalForm<'a>, factor: &BigInt) -> NormalForm<'a> {
+        let constant = if form.constant.is_zero() {
+            BigInt::zero()
+        } else {
+            self.coefficient(factor.mul(&form.constant))
+        };
+        let mut terms = TermStorage::with_capacity_hint(form.terms.len());
+        for i in 0..form.terms.len() {
+            let (m, c) = form.terms.get(i).expect("term");
+            let scaled = self.coefficient(factor.mul(c));
+            if !scaled.is_zero() {
+                terms.push_sorted((m.clone(), scaled));
+            }
+        }
+        NormalForm { constant, terms }
     }
 
     fn accumulate<'a>(
@@ -359,12 +712,9 @@ impl Normalizer {
         acc: &mut NormalForm<'a>,
     ) -> Result<(), ClosedIntegerEvaluationError> {
         match term {
-            IntegerMathTerm::IntegerLiteral(literal) => self.add_term(
-                acc,
-                Monomial::Constant,
-                big_integer_literal(*literal),
-                negate,
-            ),
+            IntegerMathTerm::IntegerLiteral(literal) => {
+                self.add_constant(acc, big_integer_literal(*literal), negate)
+            }
             IntegerMathTerm::MathValue { .. } => self.add_term(
                 acc,
                 Monomial::Single(Cow::Borrowed(term)),
@@ -394,14 +744,10 @@ impl Normalizer {
                     && &expanded != term
                 {
                     let expanded_form = self.normalize(&expanded)?;
-                    let owned_form: NormalForm<'a> = expanded_form
-                        .into_iter()
-                        .map(|(m, c)| (m.into_owned(), c))
-                        .collect();
-                    return self.merge(acc, owned_form, negate);
+                    return self.merge(acc, expanded_form.into_owned(), negate);
                 }
                 match ClosedIntegerEvaluator::default().evaluate_closed(term)? {
-                    Some(value) => self.add_term(acc, Monomial::Constant, value, negate),
+                    Some(value) => self.add_constant(acc, value, negate),
                     None => self.add_term(
                         acc,
                         Monomial::Single(Cow::Borrowed(term)),
@@ -417,7 +763,7 @@ impl Normalizer {
         &mut self,
         term: &'a IntegerMathTerm,
     ) -> Result<NormalForm<'a>, ClosedIntegerEvaluationError> {
-        let mut form = Vec::new();
+        let mut form = NormalForm::new();
         self.accumulate(term, false, &mut form)?;
         Ok(form)
     }
@@ -463,11 +809,10 @@ pub fn integer_subject_offset(
     }
     check_integer_math_term_size(term, term).ok()?;
     let form = Normalizer::default().normalize(term).ok()?;
-    let (offset_ref, (monomial, coefficient)) = match form.as_slice() {
-        [(m0, c0), (m1, c1)] if m0.is_constant() => (Some(c0), (m1, c1)),
-        [(m0, c0)] if !m0.is_constant() => (None, (m0, c0)),
-        _ => return None,
-    };
+    if form.terms.len() != 1 {
+        return None;
+    }
+    let (monomial, coefficient) = form.terms.get(0)?;
     if coefficient.to_u64() != Some(1) {
         return None;
     }
@@ -477,8 +822,7 @@ pub fn integer_subject_offset(
     let IntegerMathTerm::MathValue { value, source_type } = atom.as_ref() else {
         return None;
     };
-    let offset = offset_ref.cloned().unwrap_or_else(BigInt::zero);
-    Some((*value, *source_type, offset))
+    Some((*value, *source_type, form.constant))
 }
 
 /// The polynomial form `compare_integer_math_terms` reduces a term to, for a
@@ -491,9 +835,10 @@ pub struct IntegerMathNormalForm(NormalForm<'static>);
 /// `None` when the term alone exceeds the limits of the comparison.
 pub fn integer_math_normal_form(term: &IntegerMathTerm) -> Option<IntegerMathNormalForm> {
     check_integer_math_term_size(term, term).ok()?;
-    Normalizer::default().normalize(term).ok().map(|form| {
-        IntegerMathNormalForm(form.into_iter().map(|(m, c)| (m.into_owned(), c)).collect())
-    })
+    Normalizer::default()
+        .normalize(term)
+        .ok()
+        .map(|form| IntegerMathNormalForm(form.into_owned()))
 }
 
 pub(crate) fn constant_difference(
@@ -502,13 +847,13 @@ pub(crate) fn constant_difference(
 ) -> Result<Option<BigInt>, ClosedIntegerEvaluationError> {
     check_integer_math_term_size(left, right)?;
     let mut normalizer = Normalizer::default();
-    let mut difference = Vec::new();
+    let mut difference = NormalForm::new();
     normalizer.accumulate(left, false, &mut difference)?;
     normalizer.accumulate(right, true, &mut difference)?;
-    Ok(match difference.as_slice() {
-        [] => Some(BigInt::zero()),
-        [(monomial, coefficient)] if monomial.is_constant() => Some(coefficient.clone()),
-        _ => None,
+    Ok(if difference.terms.is_empty() {
+        Some(difference.constant)
+    } else {
+        None
     })
 }
 

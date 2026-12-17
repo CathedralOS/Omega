@@ -1,12 +1,20 @@
 use super::*;
 
+const INLINE_LOCAL_WORDS: usize = 16;
+const INLINE_PREFIX_CAP: usize = 16;
+
 /// Prefix-offset index set over `TermArena` handles: local delta handles
-/// (`index > base_len`) use a compact bitset starting at `base_len + 1`, while
-/// frozen-prefix handles (`index <= base_len`) stay in a small sparse table.
+/// (`index > base_len`) use a compact bitset starting at `base_len + 1` with
+/// inline stack words for the common small-term case, while frozen-prefix
+/// handles (`index <= base_len`) stay inline until spilling to a hash table.
 #[derive(Default)]
 pub(super) struct DenseIndexSet {
     base_len: u32,
-    local_words: Vec<u64>,
+    inline_local: [u64; INLINE_LOCAL_WORDS],
+    inline_local_dirty: usize,
+    local_overflow: Vec<u64>,
+    inline_prefix: [u32; INLINE_PREFIX_CAP],
+    inline_prefix_len: usize,
     prefix_entries: Vec<u32>,
     prefix_buckets: Vec<u32>,
 }
@@ -16,9 +24,7 @@ impl DenseIndexSet {
     pub(super) fn for_arena(arena: &TermArena) -> Self {
         Self {
             base_len: arena.base_len_u32(),
-            local_words: Vec::new(),
-            prefix_entries: Vec::new(),
-            prefix_buckets: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -33,22 +39,35 @@ impl DenseIndexSet {
         if index > self.base_len {
             let slot = (index - self.base_len - 1) as usize;
             let word = slot >> 6;
-            if word >= self.local_words.len() {
-                self.local_words.resize(word + 1, 0);
-            }
             let mask = 1u64 << (slot & 63);
-            let was_unset = (self.local_words[word] & mask) == 0;
-            self.local_words[word] |= mask;
+            if word < INLINE_LOCAL_WORDS {
+                let was_unset = (self.inline_local[word] & mask) == 0;
+                self.inline_local[word] |= mask;
+                if word + 1 > self.inline_local_dirty {
+                    self.inline_local_dirty = word + 1;
+                }
+                return was_unset;
+            }
+            let overflow_word = word - INLINE_LOCAL_WORDS;
+            if overflow_word >= self.local_overflow.len() {
+                self.local_overflow.resize(overflow_word + 1, 0);
+            }
+            let was_unset = (self.local_overflow[overflow_word] & mask) == 0;
+            self.local_overflow[overflow_word] |= mask;
             return was_unset;
         }
         if self.prefix_buckets.is_empty() {
-            if self.prefix_entries.contains(&index) {
+            if self.inline_prefix[..self.inline_prefix_len].contains(&index) {
                 return false;
             }
-            if self.prefix_entries.len() < 16 {
-                self.prefix_entries.push(index);
+            if self.inline_prefix_len < INLINE_PREFIX_CAP {
+                self.inline_prefix[self.inline_prefix_len] = index;
+                self.inline_prefix_len += 1;
                 return true;
             }
+            self.prefix_entries
+                .extend_from_slice(&self.inline_prefix[..self.inline_prefix_len]);
+            self.inline_prefix_len = 0;
             self.grow_prefix_buckets(64);
         }
         if (self.prefix_entries.len() + 1) * 2 > self.prefix_buckets.len() {
@@ -76,11 +95,16 @@ impl DenseIndexSet {
         if index > self.base_len {
             let slot = (index - self.base_len - 1) as usize;
             let word = slot >> 6;
-            return word < self.local_words.len()
-                && (self.local_words[word] & (1u64 << (slot & 63))) != 0;
+            let mask = 1u64 << (slot & 63);
+            if word < INLINE_LOCAL_WORDS {
+                return word < self.inline_local_dirty && (self.inline_local[word] & mask) != 0;
+            }
+            let overflow_word = word - INLINE_LOCAL_WORDS;
+            return overflow_word < self.local_overflow.len()
+                && (self.local_overflow[overflow_word] & mask) != 0;
         }
         if self.prefix_buckets.is_empty() {
-            return self.prefix_entries.contains(&index);
+            return self.inline_prefix[..self.inline_prefix_len].contains(&index);
         }
         let mask = self.prefix_buckets.len() - 1;
         let mut slot = Self::hash_prefix(index) & mask;
@@ -98,13 +122,22 @@ impl DenseIndexSet {
 
     #[inline]
     pub(super) fn clear(&mut self) {
-        self.local_words.fill(0);
+        if self.inline_local_dirty > 0 {
+            self.inline_local[..self.inline_local_dirty].fill(0);
+            self.inline_local_dirty = 0;
+        }
+        if !self.local_overflow.is_empty() {
+            self.local_overflow.fill(0);
+        }
+        self.inline_prefix_len = 0;
         if !self.prefix_buckets.is_empty() {
             self.prefix_buckets.fill(0);
         }
         self.prefix_entries.clear();
     }
 
+    #[cold]
+    #[inline(never)]
     fn grow_prefix_buckets(&mut self, new_len: usize) {
         self.prefix_buckets.clear();
         self.prefix_buckets.resize(new_len, 0);
