@@ -1,6 +1,7 @@
 // Entry conditions are matched against checked SSA, including the version
 // of each projected place. No algebraic reassociation across word operations.
 use proofs/bounds/branch_bounds.omg as bounds;
+use proofs/bounds/value_origins.omg;
 use proofs/bounds/projection_bounds.omg as projections;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -276,7 +277,84 @@ machine record_alternative(
     }
 }
 
+machine projected_argument(
+    program: @|ir|::LoweredProgram,
+    history: @|projections|::History,
+    block: u32,
+    call: |ir|::LoweredInst,
+    subject: |ir|::GuardSubject
+) -> u32 {
+    let value: u32 = actual(program, call, subject);
+    let argument: |ir|::LoweredInst = instruction(program, value);
+    transition {
+        subject.field == 0 -> value,
+        value == 0 -> 0,
+        _ -> {
+            let origin: u32 = match argument.op == |ir|::OP_BORROW {
+                true ->
+                    match history.latest == value {
+                        true -> |value_origins|::reaching_local_store_value(program, block, value, |bounds|::loaded_local(program, argument.arg_a)),
+                        false -> 0
+                    },
+                false -> |value_origins|::resolve_immutable_local_init(program, block, value)
+            };
+            let constructor: |ir|::LoweredInst = instruction(program, origin);
+            let slot: u64 = (constructor.arg_a as u64) + (subject.field as u64) -| 1;
+            match origin != 0 && origin <= value && constructor.op == |ir|::OP_STRUCT_INIT && subject.field <= constructor.arg_b && slot < program.args.length
+                    && slot < program.arg_count && program.args[slot] < origin {
+                true -> program.args[slot],
+                false -> 0
+            }
+        }
+    }
+}
+
+machine ordered_arguments(
+    program: @|ir|::LoweredProgram,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    block: u32,
+    call: |ir|::LoweredInst,
+    carrier: u32,
+    lower: |ir|::GuardSubject,
+    upper: |ir|::GuardSubject
+) -> bool {
+    let left: u32 = projected_argument(program, history, block, call, lower);
+    let right: u32 = projected_argument(program, history, block, call, upper);
+    let first: u64 = (left as u64) -| 1;
+    let second: u64 = (right as u64) -| 1;
+    left != 0 && right != 0 && first < verdict.ranges.length && second < verdict.ranges.length && instruction(program, left).type_id == carrier
+        && instruction(program, right).type_id == carrier && verdict.ranges[first].known && verdict.ranges[second].known && verdict.ranges[first].maximum <= verdict.ranges[second].minimum
+}
+
+machine entry_operand(
+    program: @|ir|::LoweredProgram,
+    history: @|projections|::History,
+    block: u32,
+    value: u32,
+    subject: |ir|::GuardSubject
+) -> bool {
+    let origin: u32 = |value_origins|::resolve_immutable_local_init(program, block, value);
+    let read: |ir|::LoweredInst = instruction(program, origin);
+    let slot: u64 = (origin as u64) -| 1;
+    match subject.field == 0 {
+        true -> subject.local != 0 && |bounds|::stable_local(program, origin) == subject.local,
+        false ->
+            origin != 0 && slot < history.previous.length && read.op == |ir|::OP_FIELD_READ && read.imm_u64 == 0 && read.arg_b == subject.field - 1
+                && subject.local != 0 && |bounds|::loaded_local(program, read.arg_a) == subject.local && |projections|::unchanged(
+                program,
+                history,
+                history.previous[slot],
+                0,
+                subject.local,
+                subject.field as u64,
+                |ir|::MAX_LOWERED_INSTS
+            )
+    }
+}
+
 public machine admits(
+    block: u32,
     program: @|ir|::LoweredProgram,
     typed: @|types|::TypedSyntaxSideTable,
     verdict: @|checks|::CheckedProgramVerdict,
@@ -294,6 +372,7 @@ public machine admits(
         _ -> {
             let guard: |ir|::EntryGuard = program.guards[remaining - 1];
             let proved: bool = guard.machine_id != call.arg_a || match guard.predicate {
+                |ir|::ScalarGuard::Ordered { lower, upper } -> ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper),
                 |ir|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
                     let left: u32 = actual(program, call, first);
                     let right: u32 = actual(program, call, second);
@@ -321,13 +400,14 @@ public machine admits(
             };
             transition proved {
                 false -> false,
-                true -> admits(program, typed, verdict, history, call, branches, positive, remaining - 1)
+                true -> admits(block, program, typed, verdict, history, call, branches, positive, remaining - 1)
             }
         }
     }
 }
 
 public machine ordered_difference(
+    block: u32,
     program: @|ir|::LoweredProgram,
     history: @|projections|::History,
     owner: u32,
@@ -340,16 +420,21 @@ public machine ordered_difference(
         false -> false,
         true -> {
             let guard: |ir|::EntryGuard = program.guards[remaining - 1];
-            transition guard.machine_id == owner && guard.carrier == subtraction.type_id && matches_length(
+            let ordered: bool = match guard.predicate {
+                |ir|::ScalarGuard::Ordered { lower, upper } ->
+                    entry_operand(program, history, block, subtraction.arg_b, lower) && entry_operand(program, history, block, subtraction.arg_a, upper),
+                _ -> false
+            };
+            transition guard.machine_id == owner && guard.carrier == subtraction.type_id && (ordered || matches_length(
                     program,
                     history,
                     |ir|::LoweredInst { .. },
                     guard,
                     subtraction.arg_b,
                     subtraction.arg_a
-                ) {
+                )) {
                 true -> true,
-                false -> ordered_difference(program, history, owner, subtraction, remaining - 1)
+                false -> ordered_difference(block, program, history, owner, subtraction, remaining - 1)
             }
         }
     }

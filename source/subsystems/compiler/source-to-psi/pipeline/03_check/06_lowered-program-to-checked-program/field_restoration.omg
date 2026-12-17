@@ -1,4 +1,6 @@
 use entry_guards.omg as guards;
+use proofs/bounds/value_origins.omg;
+use proofs/bounds/branch_bounds.omg as branches;
 // A partial update may temporarily violate a data predicate. Keep the
 // outstanding stores until the same place is repaired or custody is handed
 // back. The lowered receiver chain already names every enclosing record.
@@ -249,6 +251,7 @@ machine establishes_path(
 }
 
 public machine write(
+    block: u32,
     program: @|ir|::LoweredProgram,
     typed: @|types|::TypedSyntaxSideTable,
     store: |ir|::LoweredInst,
@@ -262,7 +265,7 @@ public machine write(
 {
     transition program.field_bound_count > 0 && |checks|::is_ok(verdict) {
         true -> {
-            let valid: bool = restored(program, @typed.pool, store, 0, masks, bits, verdict, 0);
+            let valid: bool = restored(program, @typed.pool, store, 0, masks, bits, verdict, 0) || restored_case(program, typed, block, store, id, verdict);
             let index: u64 = find_store(program, pending, store, 0);
             let count: u64 = pending.count;
             transition {
@@ -534,14 +537,17 @@ machine proves(
         bound.depth == 0 || bound.depth > bound.offsets.length || value == 0 || value > verdict.ranges.length -> false,
         bound.multiple != 0 ->
             !bound.upper && !bound.lower && !bound.strict && bound.sufficient_case == 0 && proves_multiple(bound.multiple, value, masks, bits),
-        !bound.upper && !bound.lower -> false,
-        _ -> {
-            let range: |checks|::Interval = verdict.ranges[value - 1];
-            let endpoint: i128 = bound.endpoint as i128;
-            range.known && range.minimum <= range.maximum && (!bound.lower || range.minimum > endpoint || (!bound.strict && range.minimum == endpoint))
-                && (!bound.upper || range.maximum < endpoint || (!bound.strict && range.maximum == endpoint))
-        }
+        _ -> proves_interval(bound, verdict.ranges[value - 1])
     }
+}
+
+machine proves_interval(
+    bound: |ir|::FieldBound,
+    range: |checks|::Interval
+) -> bool {
+    let endpoint: i128 = bound.endpoint as i128;
+    (bound.upper || bound.lower) && range.known && range.minimum <= range.maximum && (!bound.lower || range.minimum > endpoint || (!bound.strict
+        && range.minimum == endpoint)) && (!bound.upper || range.maximum < endpoint || (!bound.strict && range.maximum == endpoint))
 }
 
 machine affected(
@@ -567,6 +573,7 @@ machine affected(
             let owner: bool = (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && |types|::type_data_a(pool, ty) == bound.owner;
             transition {
                 owner && (bound.depth == 0 || bound.depth > bound.offsets.length) -> true,
+                owner && depth == 1 && bound.ordered_field != 0 && store.imm_u64 == bound.ordered_field -| 1 -> true,
                 owner && depth == 1 && bound.equal_field != 0 && store.imm_u64 == bound.equal_field -| 1 -> true,
                 owner && depth <= bound.depth && bound.depth <= |ir|::MAX_LOWERED_INSTS && path_matches(program, bound, bound.depth - depth, store.imm_u64, store.arg_a as u64) ->
                     true,
@@ -603,7 +610,7 @@ machine path_matches(
     }
 }
 
-// A case-specific equality can be used after a tag test only if each
+// A case-specific fact can be used after a tag test only if each
 // constructor of that case has established it on its own payload.
 public machine payload_established(
     program: @|ir|::LoweredProgram,
@@ -621,16 +628,149 @@ public machine payload_established(
         remaining > program.field_bounds.length || variant == 0 || variant > typed.variant_owner.length -> false,
         _ -> {
             let bound: |ir|::FieldBound = program.field_bounds[remaining - 1];
-            let required: bool = bound.owner == typed.variant_owner[variant - 1] && (bound.sufficient_case as u64) == variant && bound.equal_field != 0;
-            let start: u64 = inst.arg_a as u64;
-            let first: u64 = start + (bound.offsets[0] as u64);
-            let second: u64 = start +| (bound.equal_field -| 1);
+            let required: bool = bound.owner == typed.variant_owner[variant - 1] && (bound.sufficient_case as u64) == variant && bound.depth != 0;
+            transition required && !payload_proves(program, @typed.pool, inst, id, bound, |ir|::LoweredInst { .. }, verdict) {
+                true -> false,
+                false -> payload_established(program, typed, inst, id, verdict, remaining - 1)
+            }
+        }
+    }
+}
+
+// A write to a local case cannot change its tag. Recover its constructor
+// only across a clean storage history and recheck the resulting payload.
+public machine case_constructor(
+    program: @|ir|::LoweredProgram,
+    block: u32,
+    store: |ir|::LoweredInst,
+    id: u32
+) -> |ir|::LoweredInst {
+    let local: u32 = |branches|::loaded_local(program, store.arg_a);
+    let origin: u64 = |value_origins|::reaching_local_store_value(program, block, id, local) as u64;
+    let slot: u64 = (local as u64) -| 1;
+    transition origin > 0 && origin < (store.arg_a as u64) && origin <= program.insts.length && local > 0 && slot < program.locals.length {
+        false -> |ir|::LoweredInst { .. },
+        true -> {
+            let init: |ir|::LoweredInst = program.insts[origin - 1];
+            match init.op == |ir|::OP_CASE_INIT && init.type_id == program.locals[slot].type_id {
+                true -> init,
+                false -> |ir|::LoweredInst { .. }
+            }
+        }
+    }
+}
+
+machine restored_case(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    block: u32,
+    store: |ir|::LoweredInst,
+    id: u32,
+    verdict: @|checks|::CheckedProgramVerdict
+) -> bool {
+    let init: |ir|::LoweredInst = case_constructor(program, block, store, id);
+    transition init.op == |ir|::OP_CASE_INIT {
+        false -> false,
+        true -> {
+            let variant: u64 = init.imm_u64;
+            variant > 0 && variant <= typed.variant_owner.length && store.imm_u64 < (init.arg_b as u64) && verify(
+                program,
+                @typed.pool,
+                typed.variant_owner[variant - 1],
+                init,
+                store,
+                id,
+                verdict,
+                program.field_bound_count
+            )
+        }
+    }
+    machine verify(
+        program: @|ir|::LoweredProgram,
+        pool: @|types|::TypePool,
+        owner: u32,
+        init: |ir|::LoweredInst,
+        store: |ir|::LoweredInst,
+        id: u32,
+        verdict: @|checks|::CheckedProgramVerdict,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            owner == 0 || remaining > program.field_bounds.length -> false,
+            remaining == 0 -> true,
+            _ -> {
+                let bound: |ir|::FieldBound = program.field_bounds[remaining - 1];
+                let holds: bool = bound.owner != owner || (bound.sufficient_case != 0 && ((bound.sufficient_case as u64) != init.imm_u64 || bound.depth == 0
+                    || payload_proves(program, pool, init, id, bound, store, verdict)));
+                transition holds {
+                    true -> verify(program, pool, owner, init, store, id, verdict, remaining - 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine ordered_values(
+    program: @|ir|::LoweredProgram,
+    pool: @|types|::TypePool,
+    left: u64,
+    right: u64,
+    verdict: @|checks|::CheckedProgramVerdict
+) -> bool {
+    transition left > 0 && right > 0 && left <= program.insts.length && right <= program.insts.length && left <= verdict.ranges.length && right <= verdict.ranges.length {
+        false -> false,
+        true -> {
+            let first: |checks|::Interval = verdict.ranges[left - 1];
+            let second: |checks|::Interval = verdict.ranges[right - 1];
+            program.insts[left - 1].type_id == program.insts[right - 1].type_id && |types|::type_kind(pool, program.insts[left - 1].type_id) == |types|::TY_KIND_INT
+                && first.known && second.known && first.minimum <= first.maximum && second.minimum <= second.maximum && first.maximum <= second.minimum
+        }
+    }
+}
+
+machine payload_proves(
+    program: @|ir|::LoweredProgram,
+    pool: @|types|::TypePool,
+    inst: |ir|::LoweredInst,
+    id: u32,
+    bound: |ir|::FieldBound,
+    store: |ir|::LoweredInst,
+    verdict: @|checks|::CheckedProgramVerdict
+) -> bool {
+    let start: u64 = inst.arg_a as u64;
+    let end: u64 = start + (inst.arg_b as u64);
+    let first: u64 = start + (bound.offsets[0] as u64);
+    let sibling: u64 = match bound.ordered_field != 0 {
+        true -> bound.ordered_field,
+        false -> bound.equal_field
+    };
+    let second: u64 = start +| (sibling -| 1);
+    transition {
+        bound.depth != 1 || bound.alternative != 0 || bound.multiple != 0 -> false,
+        first >= end || first >= program.args.length || first >= program.arg_count -> false,
+        _ -> {
+            let value: u32 = match store.op == |ir|::OP_FIELD_WRITE && store.imm_u64 == (bound.offsets[0] as u64) {
+                true -> store.arg_b,
+                false -> program.args[first]
+            };
+            let slot: u64 = (value as u64) -| 1;
             transition {
-                required && (bound.depth != 1 || first >= start + (inst.arg_b as u64) || second >= start + (inst.arg_b as u64) || first >= program.args.length || second >= program.args.length || first >= program.arg_count || second >= program.arg_count) ->
-                    false,
-                required && first < program.args.length && second < program.args.length && (program.args[first] >= id || program.args[second] >= id || !equal_values(program, @typed.pool, program.args[first], program.args[second], verdict)) ->
-                    false,
-                _ -> payload_established(program, typed, inst, id, verdict, remaining - 1)
+                value == 0 || value >= id -> false,
+                sibling == 0 -> slot < verdict.ranges.length && proves_interval(bound, verdict.ranges[slot]),
+                bound.lower || bound.upper || second >= end || second >= program.args.length || second >= program.arg_count -> false,
+                _ -> {
+                    let other: u32 = match store.op == |ir|::OP_FIELD_WRITE && store.imm_u64 == sibling -| 1 {
+                        true -> store.arg_b,
+                        false -> program.args[second]
+                    };
+                    other < id && match bound.ordered_field != 0 {
+                        true -> bound.equal_field == 0 && ordered_values(program, pool, value as u64, other as u64, verdict),
+                        false -> equal_values(program, pool, value, other, verdict)
+                    }
+                }
             }
         }
     }

@@ -59,7 +59,7 @@ public machine unmodified(
     id > 0 && id <= history.previous.length && history.previous[id - 1] == history.latest
 }
 
-machine unchanged(
+public machine unchanged(
     program: @|ir|::LoweredProgram,
     history: @History,
     effect: u32,
@@ -79,6 +79,9 @@ machine unchanged(
             // A write to another ordinary field of the same record cannot
             // replace this descriptor. A possible alias or a call can.
             transition {
+                // Value construction and scalar conversion cannot mutate an existing projection.
+                write.op == |ir|::OP_STRUCT_INIT || write.op == |ir|::OP_CAST ->
+                    unchanged(program, history, history.previous[id - 1], prior, local, field, remaining - 1),
                 // Preparing an earlier shared argument only observes its
                 // source. The call itself remains an effect.
                 write.op == |ir|::OP_BORROW && write.arg_b == |types|::REF_ACCESS_SHARED ->
@@ -213,6 +216,44 @@ machine same_index(
                 program,
                 right
             )))
+        }
+    }
+}
+
+// A shared borrow inherits a dominating equality only for the exact
+// selected element, with both reads still on the same storage version.
+public machine selected_element(
+    program: @|ir|::LoweredProgram,
+    history: @History,
+    argument: u32,
+    selector: u32,
+    bound: |ir|::FieldBound,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let input: u64 = argument as u64;
+    transition remaining > 0 && remaining <= branches.length && input > 0 && input <= program.insts.length {
+        false -> false,
+        true -> {
+            let edge: |bounds|::Branch = branches[remaining - 1];
+            let borrow: |ir|::LoweredInst = program.insts[input - 1];
+            let read: u64 = edge.left_value as u64;
+            let endpoint: |checks|::Interval = edge.right.range;
+            transition borrow.op == |ir|::OP_BORROW && borrow.arg_b == |types|::REF_ACCESS_SHARED && edge.op == |ir|::OP_EQ && |bounds|::has_block(
+                    positive,
+                    remaining - 1
+                ) && read > 0 && read <= program.insts.length && program.insts[read - 1].op == |ir|::OP_INDEX_READ && same_index(
+                    program,
+                    program.insts[read - 1].arg_b,
+                    selector
+                ) && same_path(program, history, program.insts[read - 1].arg_a, borrow.arg_a, 0, history.previous.length) && endpoint.known && endpoint.minimum <= endpoint.maximum
+                    && |ir|::field_range_holds(bound, endpoint.minimum, endpoint.maximum) {
+                true -> true,
+                false -> selected_element(program, history, argument, selector, bound, branches, positive, remaining - 1)
+            }
         }
     }
 }

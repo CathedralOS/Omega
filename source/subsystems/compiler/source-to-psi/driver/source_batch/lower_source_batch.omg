@@ -121,10 +121,24 @@ machine emit(
                             let carrier: u32 = typed.sym_types[slot];
                             let carrier_kind: u8 = |tside|::type_kind(@typed.pool, carrier);
                             let predicate: |tside|::DomainPredicate = typed.domain_predicates[slot];
+                            let inherited: |lpir|::DomainBounds = match carrier_kind == |tside|::TY_KIND_INT && predicate.indices.count == 0 {
+                                true -> |parameter_bounds|::inherited_bounds(resolved, program, symbol, carrier),
+                                false -> |lpir|::DomainBounds { .. }
+                            };
+                            match inherited.complete {
+                                true -> {
+                                    program.domain_bounds[slot] = inherited;
+                                },
+                                false -> {}
+                            };
                             match (carrier_kind == |tside|::TY_KIND_INT || carrier_kind == |tside|::TY_KIND_DATA || carrier_kind == |tside|::TY_KIND_GENERIC_INSTANCE)
                                     && predicate.indices.count == 0 && declaration.requires_facts.count > 0 && predicate.subject != 0 {
                                 true -> {
-                                    program.domain_bounds[slot] = |lpir|::DomainBounds { carrier: carrier, complete: true, .. };
+                                    program.domain_bounds[slot] = |lpir|::DomainBounds {
+                                        carrier: carrier,
+                                        complete: true,
+                                        interval: inherited.interval
+                                    };
                                     |parameter_bounds|::lower_with_source(
                                         source,
                                         @roots.tables,
@@ -222,7 +236,18 @@ machine emit(
                         && id <= typed.sym_types.length && typed.boundary_owner[id - 1u64] == owner && roots.signatures.items[slot].clauses.count > 0u32 {
                     true -> {
                         let ret_ty: u32 = |tside|::type_data_c(@typed.pool, typed.sym_types[id - 1u64]);
-                        lower_boundary_clauses(roots, resolved, typed, prepared, member, ret_ty, roots.signatures.items[slot].clauses, 0u32, program);
+                        lower_boundary_clauses(
+                            roots,
+                            resolved,
+                            typed,
+                            prepared,
+                            member,
+                            ret_ty,
+                            roots.signatures.items[slot].parameters,
+                            roots.signatures.items[slot].clauses,
+                            0u32,
+                            program
+                        );
                         |parameter_bounds|::lower_boundary_requirement_clauses(
                             @roots.tables,
                             resolved,
@@ -247,6 +272,7 @@ machine emit(
             prepared: @|pside|::PreparedSyntaxSideTable,
             member: u32,
             ret_ty: u32,
+            parameters: |rel|::PageHandleSpan,
             clauses: |rel|::PageHandleSpan,
             idx: u32,
             program: @mutable |lpir|::LoweredProgram
@@ -260,8 +286,35 @@ machine emit(
                 clauses.start.arena_index == 0u32 || pos == 0u64 || pos >(roots.clauses.used as u64) -> {},
                 _ -> {
                     let cslot: u64 = pos - 1u64;
-                    match cslot < roots.clauses.items.length && roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Ensures && roots.clauses.items[cslot].facts.count > 0u32 {
-                        true ->
+                    match {
+                        cslot >= roots.clauses.items.length -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
+                        roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Crashes -> {
+                            let clause: |machine_decl|::OperationalClause = roots.clauses.items[cslot];
+                            let position: u64 = program.boundary_crash_count;
+                            match clause.kind {
+                                |machine_decl|::ClauseKind::Crashes { cause, modality } -> {
+                                    match position < program.boundary_crashes.length {
+                                        true -> {
+                                            let condition: |lpir|::CrashCondition = |parameter_bounds|::crash_condition(
+                                                @roots.tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                @roots.clauses,
+                                                clause.facts,
+                                                member,
+                                                parameters
+                                            );
+                                            program.boundary_crashes[position] = |lpir|::BoundaryCrash { member: member, cause: cause, condition: condition };
+                                            program.boundary_crash_count = position + 1;
+                                        },
+                                        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, member)
+                                    };
+                                },
+                                _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member)
+                            };
+                        },
+                        roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Ensures && roots.clauses.items[cslot].facts.count > 0u32 ->
                             |parameter_bounds|::lower(
                                 @roots.tables,
                                 resolved,
@@ -269,12 +322,12 @@ machine emit(
                                 prepared,
                                 @roots.clauses,
                                 roots.clauses.items[cslot].facts,
-                                |parameter_bounds|::Target::Boundary { member: member, return_type: ret_ty },
+                                |parameter_bounds|::Target::Boundary { member: member, return_type: ret_ty, parameters: parameters },
                                 program
                             ),
-                        false -> {}
+                        _ -> {}
                     };
-                    lower_boundary_clauses(roots, resolved, typed, prepared, member, ret_ty, clauses, idx + 1u32, program)
+                    lower_boundary_clauses(roots, resolved, typed, prepared, member, ret_ty, parameters, clauses, idx + 1u32, program)
                 }
             }
         }

@@ -87,7 +87,11 @@ public machine precondition_at(
                     let facts: |spans|::PageHandleSpan = clause.facts;
                     let start: u64 = facts.start.arena_index as u64;
                     transition {
-                        !(clause.kind in ClauseKind::Requires) && !(clause.kind in ClauseKind::Ensures) -> Precondition::Other,
+                        // Guard expressions share the entry scope for resolution, typing
+                        // and constant preparation. Lowering reads the original clause
+                        // kind so a crash predicate never becomes an entry assumption.
+                        !(clause.kind in ClauseKind::Requires) && !(clause.kind in ClauseKind::Ensures) && (!(clause.kind in ClauseKind::Crashes) || facts.count == 0) ->
+                            Precondition::Other,
                         facts.count == 0 || start == 0 || facts.start.generation != generation || (page.fact_count as u64) > page.facts.length || start - 1 + (facts.count as u64) >(page.fact_count as u64) ->
                             Precondition::Invalid,
                         clause.kind in ClauseKind::Ensures -> Precondition::Ensures { facts: facts },

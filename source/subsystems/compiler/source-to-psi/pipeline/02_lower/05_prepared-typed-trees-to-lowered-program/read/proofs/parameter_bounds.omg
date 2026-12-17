@@ -22,7 +22,7 @@ public data Target [copy] {
     case Machine(machine_index: u64, postcondition: bool);
     case Record(symbol: u32, subject: u32);
     case Domain(symbol: u32, subject: u32);
-    case Boundary(member: u32, return_type: u32);
+    case Boundary(member: u32, return_type: u32, parameters: |rel|::PageHandleSpan);
 }
 
 const F32_INF_KEY: i128 = 2139095040i128;
@@ -48,6 +48,107 @@ public machine lower(
     lower_with_source(@empty_source[..], tables, resolved, typed, prepared, page, facts, owner, program)
 }
 
+// Domain symbols use the canonical carrier-qualified name. Only an exact
+// parent in the same scope and on the same carrier can supply an interval.
+public machine inherited_bounds(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    symbol: u32,
+    carrier: u32
+) -> |ir|::DomainBounds {
+    let row: u64 = (symbol as u64) -| 1;
+    transition {
+        symbol == 0 || row >= resolved.symbol_name.length || row >= resolved.symbol_parent.length -> |ir|::DomainBounds { .. },
+        _ -> {
+            let name: u64 = resolved.symbol_name[row] as u64;
+            let name_slot: u64 = name -| 1;
+            transition name != 0 && name_slot < resolved.names.lengths.length && name_slot < resolved.names.starts.length {
+                false -> |ir|::DomainBounds { .. },
+                true -> {
+                    let start: u64 = resolved.names.starts[name_slot] as u64;
+                    let length: u64 = resolved.names.lengths[name_slot] as u64;
+                    let end: u64 = start +| length;
+                    transition start < end && end <= resolved.names.bytes.length {
+                        false -> |ir|::DomainBounds { .. },
+                        true -> {
+                            let prefix: u64 = parent_length(@resolved.names.bytes[start..end], length);
+                            let stop: u64 = start +| prefix;
+                            transition prefix > 0 && start < stop && stop < end && stop <= resolved.names.bytes.length {
+                                false -> |ir|::DomainBounds { .. },
+                                true -> {
+                                    let key: u32 = |rside|::lookup_name_id(@resolved.names, @resolved.names.bytes[start..stop]);
+                                    let parent: u64 = |rside|::find_child_by_name_and_kind(resolved, resolved.symbol_parent[row], key, |rside|::KIND_DOMAIN) as u64;
+                                    match key != 0 && parent > 0 && parent <= program.domain_bounds.length && program.domain_bounds[parent - 1].carrier == carrier
+                                            && program.domain_bounds[parent - 1].complete {
+                                        true -> program.domain_bounds[parent - 1],
+                                        false -> |ir|::DomainBounds { .. }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine parent_length(
+        name: @[u8],
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition {
+            remaining < 3 || remaining > name.length -> 0,
+            name[remaining - 1] == 58 && name[remaining - 2] == 58 -> remaining - 2,
+            _ -> parent_length(name, remaining - 1)
+        }
+    }
+}
+
+machine retain_membership_interval(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    symbol: u32,
+    subject: u32,
+    handle: |rel|::PageHandle,
+    target: u32,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    let value: u64 = handle.arena_index as u64;
+    let row: u64 = (symbol as u64) -| 1;
+    let parent: u64 = (target as u64) -| 1;
+    transition {
+        symbol == 0 || target == 0 || target == symbol || row >= program.domain_bounds.length || parent >= program.domain_bounds.length -> false,
+        handle.generation != tables.text.sources[0].generation || value == 0 || value > resolved.expr_syms.length || value > tables.expressions.nodes.length ->
+            false,
+        !(tables.expressions.nodes[value - 1] in |exprs|::ExpressionNode::Name) || resolved.expr_syms[value - 1] != subject -> false,
+        _ -> {
+            let current: |ir|::DomainBounds = program.domain_bounds[row];
+            let required: |ir|::DomainBounds = program.domain_bounds[parent];
+            transition !required.complete || required.carrier != current.carrier || |tside|::type_kind(@typed.pool, current.carrier) != |tside|::TY_KIND_INT {
+                true -> false,
+                false ->
+                    match required.interval {
+                        |ir|::EntryRange::Bounded { minimum, maximum } -> {
+                            let lower: |ir|::EntryRange = intersect(typed, current.carrier, current.interval, true, false, false, minimum);
+                            let both: |ir|::EntryRange = intersect(typed, current.carrier, lower, false, true, false, maximum);
+                            transition lower in |ir|::EntryRange::Bounded && both in |ir|::EntryRange::Bounded {
+                                true -> {
+                                    program.domain_bounds[row].interval = both;
+                                    true
+                                },
+                                false -> false
+                            }
+                        },
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
 public machine lower_with_source(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -63,7 +164,7 @@ public machine lower_with_source(
         Target::Machine { machine_index,.. } -> machine_index < (program.machine_count as u64) && machine_index < program.machines.length,
         Target::Domain { symbol, subject } -> symbol > 0 && (symbol as u64) <= program.domain_bounds.length && subject > 0 && subject <= resolved.symbol_count,
         Target::Record { symbol, subject } -> symbol != 0 && subject != 0 && subject <= resolved.symbol_count && symbol <= resolved.symbol_count,
-        Target::Boundary { member, return_type } -> member > 0u32 && member <= resolved.symbol_count && return_type != |tside|::TYPE_NONE
+        Target::Boundary { member, return_type,.. } -> member > 0u32 && member <= resolved.symbol_count && return_type != |tside|::TYPE_NONE
     };
     let first: u64 = facts.start.arena_index as u64;
     let count: u64 = facts.count as u64;
@@ -155,7 +256,18 @@ machine visit(
                 },
                 |machines|::ProofFact::Membership { test } ->
                     match owner {
-                        Target::Domain { .. } -> false,
+                        Target::Domain { symbol, subject } ->
+                            slot < typed.fact_targets.length && slot < resolved.fact_syms.length && typed.fact_targets[slot] == resolved.fact_syms[slot]
+                                && test.domain_arguments.count == 0 && retain_membership_interval(
+                                tables,
+                                resolved,
+                                typed,
+                                symbol,
+                                subject,
+                                test.value,
+                                typed.fact_targets[slot],
+                                program
+                            ),
                         Target::Boundary { .. } -> false,
                         Target::Machine { machine_index, postcondition } -> {
                             let value: |rel|::PageHandle = typed.fact_values[slot];
@@ -1827,6 +1939,29 @@ machine retain_result_param_equality(
     program: @mutable |ir|::LoweredProgram
 ) -> bool {
     transition target {
+        Target::Boundary { member, return_type, parameters } -> {
+            let count: u64 = program.boundary_result_range_count;
+            transition {
+                count >= program.boundary_result_ranges.length || member == 0 || variable >= resolved.result_owner.length || param_slot >= resolved.expr_syms.length || param_slot >= typed.expr_types.length ->
+                    false,
+                variable >= tables.expressions.nodes.length || param_slot >= tables.expressions.nodes.length || resolved.result_owner[variable] != member || typed.expr_types[param_slot] != return_type ->
+                    false,
+                !(tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Name) || !(tables.expressions.nodes[param_slot] in |exprs|::ExpressionNode::Name) || |tside|::type_kind(@typed.pool, return_type) != |tside|::TY_KIND_INT ->
+                    false,
+                _ -> {
+                    let index: u32 = param_index_of(resolved, member, parameters, resolved.expr_syms[param_slot]);
+                    transition index < parameters.count {
+                        true -> {
+                            let position: u32 = index + 1;
+                            program.boundary_result_ranges[count] = |ir|::BoundaryResultRange { member: member, parameter: position, .. };
+                            program.boundary_result_range_count = count + 1;
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            }
+        },
         Target::Machine { machine_index, postcondition } -> {
             transition {
                 !postcondition || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length || machine_index >= program.result_embeddings.length || machine_index >= program.guarantees.length ->
@@ -2062,7 +2197,8 @@ machine bind_multiple(
     }
 }
 
-machine retain_field_equality(
+machine retain_field_relation(
+    ordered: bool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -2084,7 +2220,14 @@ machine retain_field_equality(
         first.depth != 1 || second.depth != 1 || first.offsets[0] == second.offsets[0] -> false,
         _ -> {
             first.sufficient_case = variant;
-            first.equal_field = (second.offsets[0] as u64) + 1;
+            match ordered {
+                true -> {
+                    first.ordered_field = (second.offsets[0] as u64) + 1;
+                },
+                false -> {
+                    first.equal_field = (second.offsets[0] as u64) + 1;
+                }
+            };
             |data_bounds|::retain(program, first);
             true
         }
@@ -2115,9 +2258,16 @@ machine compare(
             false,
         sufficient_case == 0 && comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0 && operator in |exprs|::BinaryOperator::Equal && prepared.expr_const[constant].kind == |pside|::CONST_UINT && prepared.expr_const[constant].u64_val == 0 && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Binary ->
             retain_multiple(tables, resolved, typed, prepared, target, variable, program),
+        sufficient_case != 0 && !reversed && comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0 && operator in |exprs|::BinaryOperator::LessOrEqual && target in Target::Record && prepared.expr_const[constant].kind == |pside|::CONST_NONE ->
+            match target {
+                Target::Record { symbol, subject } ->
+                    retain_field_relation(true, tables, resolved, typed, prepared, symbol, subject, variable, constant, sufficient_case, program),
+                _ -> false
+            },
         sufficient_case == 0 && comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0 && operator in |exprs|::BinaryOperator::Equal && target in Target::Record && prepared.expr_const[constant].kind != |pside|::CONST_UINT && prepared.expr_const[constant].kind != |pside|::CONST_INT ->
             match target {
-                Target::Record { symbol, subject } -> retain_field_equality(tables, resolved, typed, prepared, symbol, subject, variable, constant, 0, program),
+                Target::Record { symbol, subject } ->
+                    retain_field_relation(false, tables, resolved, typed, prepared, symbol, subject, variable, constant, 0, program),
                 _ -> false
             },
         receiver == 0 && operator in |exprs|::BinaryOperator::Equal && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member && prepared.expr_const[constant].kind != |pside|::CONST_UINT ->
@@ -2230,7 +2380,7 @@ machine compare(
                                 _ -> false
                             }
                         },
-                        Target::Boundary { member, return_type } ->
+                        Target::Boundary { member, return_type,.. } ->
                             narrow_boundary_result(tables, resolved, typed, member, return_type, variable, scalar_ne, lower, upper, strict, endpoint, program),
                         Target::Machine { machine_index, postcondition } -> {
                             let unwrapped_var: u64 = unwrap_domain_removal(tables, variable);
@@ -2421,7 +2571,7 @@ machine narrow_boundary_result(
                                     true
                                 },
                                 count < |ir|::MAX_BOUNDARY_RESULT_RANGES -> {
-                                    program.boundary_result_ranges[count] = |ir|::BoundaryResultRange { member: member, range: range };
+                                    program.boundary_result_ranges[count] = |ir|::BoundaryResultRange { member: member, range: range, .. };
                                     program.boundary_result_range_count = count + 1u64;
                                     true
                                 },
@@ -2702,6 +2852,115 @@ data BoundaryFieldPath [copy] {
 // Lower every `requires` clause on a boundary trait requirement `member` into
 // `program.boundary_requires`. Any unsupported fact records
 // `BOUNDARY_REQ_UNPROVED` so Stage 06 fails closed at every `OP_BOUNDARY_CALL`.
+// Declaration indices address the file's parameter page. Calls address
+// the signature's own arguments, starting at zero.
+machine param_index_of(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    member: u32,
+    parameters: |rel|::PageHandleSpan,
+    symbol: u32
+) -> u32 {
+    let slot: u64 = (symbol as u64) -| 1;
+    let first: u32 = parameters.start.arena_index -| 1;
+    transition {
+        member == 0 || symbol == 0 || parameters.start.arena_index == 0 || slot >= resolved.symbol_decl_index.length || slot >= resolved.symbol_parent.length || slot >= resolved.symbol_kind.length ->
+            4294967295u32,
+        resolved.symbol_parent[slot] != member || resolved.symbol_kind[slot] != |rside|::KIND_PARAMETER -> 4294967295u32,
+        _ -> {
+            let declared: u32 = resolved.symbol_decl_index[slot];
+            let position: u32 = declared -| first;
+            match declared >= first && position < parameters.count {
+                true -> position,
+                false -> 4294967295u32
+            }
+        }
+    }
+}
+
+// Unknown predicates remain possible effects and confer no permission.
+public machine crash_condition(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    page: @|machines|::ClausePage,
+    facts: |rel|::PageHandleSpan,
+    owner: u32,
+    parameters: |rel|::PageHandleSpan
+) -> |ir|::CrashCondition {
+    let count: u32 = parameters.count;
+    let first: u64 = facts.start.arena_index as u64;
+    let generation: u32 = tables.text.sources[0].generation;
+    transition {
+        facts.count != 1 || first == 0 || first > page.facts.length || first >(page.fact_count as u64) || facts.start.generation != generation ->
+            |ir|::CrashCondition::Unknown,
+        _ ->
+            match page.facts[first - 1] {
+                |machines|::ProofFact::Expression { value } -> {
+                    let slot: u64 = value.arena_index as u64;
+                    let test: Pair = binary_pair(tables, typed, slot -| 1);
+                    transition {
+                        slot == 0 || value.generation != generation || !test.valid || !(test.operator in |exprs|::BinaryOperator::Equal) || test.left >= tables.expressions.nodes.length || test.left >= typed.expr_types.length ->
+                            |ir|::CrashCondition::Unknown,
+                        _ -> {
+                            let carrier: u32 = typed.expr_types[test.left];
+                            let endpoint: i128 = natural(prepared, test.right);
+                            let left: u32 = parameter(tables, resolved, owner, parameters, test.left);
+                            transition {
+                                (carrier == |tside|::TYPE_F32 || carrier == |tside|::TYPE_F64) && left < count && left == parameter(tables, resolved, owner, parameters, test.right) ->
+                                    |ir|::CrashCondition::Ordered { parameter: left },
+                                endpoint < 0 || endpoint > 18446744073709551615i128 || |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_b(@typed.pool, carrier) > 64 ->
+                                    |ir|::CrashCondition::Unknown,
+                                left < count -> |ir|::CrashCondition::Word { parameter: left, literal: endpoint as u64 },
+                                _ ->
+                                    match tables.expressions.nodes[test.left] {
+                                        |exprs|::ExpressionNode::Indexed { expression } -> {
+                                            let base: u64 = expression.collection.arena_index as u64;
+                                            let subscript: u64 = expression.index.arena_index as u64;
+                                            let collection: u32 = parameter(tables, resolved, owner, parameters, base -| 1);
+                                            let index: u32 = parameter(tables, resolved, owner, parameters, subscript -| 1);
+                                            match base > 0 && subscript > 0 && base <= test.left && subscript <= test.left && expression.collection.generation == generation
+                                                    && expression.index.generation == generation && collection < count && index < count {
+                                                true -> |ir|::CrashCondition::Element {
+                                                        collection: collection,
+                                                        index: index,
+                                                        literal: endpoint as u64
+                                                    },
+                                                false -> |ir|::CrashCondition::Unknown
+                                            }
+                                        },
+                                        _ -> |ir|::CrashCondition::Unknown
+                                    }
+                            }
+                        }
+                    }
+                },
+                _ -> |ir|::CrashCondition::Unknown
+            }
+    }
+    machine parameter(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        owner: u32,
+        parameters: |rel|::PageHandleSpan,
+        slot: u64
+    ) -> u32 {
+        let count: u32 = parameters.count;
+        transition slot < tables.expressions.nodes.length && slot < resolved.expr_syms.length {
+            false -> count,
+            true ->
+                match tables.expressions.nodes[slot] {
+                    |exprs|::ExpressionNode::Name { members, application,.. } ->
+                        match members.count == 1 && !|exprs|::has_application(application) && application.member.arena_index == 0 {
+                            true -> param_index_of(resolved, owner, parameters, resolved.expr_syms[slot]),
+                            false -> count
+                        },
+                    _ -> count
+                }
+        }
+    }
+}
+
 public machine lower_boundary_requirement_clauses(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -2771,6 +3030,7 @@ public machine lower_boundary_requirement_clauses(
             true -> {},
             false -> {
                 let clause: |machines|::OperationalClause = clauses.items[slot];
+
                 match clause.kind in |machines|::ClauseKind::Requires {
                     true -> {
                         let f_first: u64 = clause.facts.start.arena_index as u64;
@@ -2823,28 +3083,6 @@ public machine lower_boundary_requirement_clauses(
         }
     }
 
-    machine param_index_of(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        member: u32,
-        param_count: u32,
-        sym: u32,
-        index: u32
-    ) -> u32
-        requires index <= param_count
-        terminates by param_count - index
-    {
-        transition index == param_count {
-            true -> 4294967295u32,
-            false -> {
-                let candidate: u32 = |rside|::find_child_by_decl_and_kind(resolved, member, index, |rside|::KIND_PARAMETER);
-                transition candidate == sym && sym != 0u32 {
-                    true -> index,
-                    false -> param_index_of(resolved, member, param_count, sym, index + 1)
-                }
-            }
-        }
-    }
-
     machine read_const_i128(
         prepared: @|pside|::PreparedSyntaxSideTable,
         handle: |rel|::PageHandle
@@ -2882,7 +3120,7 @@ public machine lower_boundary_requirement_clauses(
                 let node: |exprs|::ExpressionNode = tables.expressions.nodes[idx - 1];
                 match node {
                     |exprs|::ExpressionNode::Name { .. } -> {
-                        let p_idx: u32 = param_index_of(resolved, member, signature.parameters.count, resolved.expr_syms[idx - 1], 0);
+                        let p_idx: u32 = param_index_of(resolved, member, signature.parameters, resolved.expr_syms[idx - 1]);
                         match p_idx != 4294967295u32 {
                             true -> BoundaryFieldPath {
                                     valid: true,
@@ -3311,6 +3549,16 @@ machine compound(
     };
     transition {
         !test.valid || comparison == 0 || test.left >= typed.expr_types.length || test.right >= typed.expr_types.length || !(target in Target::Machine) -> false,
+        comparison == |ir|::OP_LE && typed.expr_types[test.left] == typed.expr_types[test.right] && test.right < typed.member_fields.length && typed.member_fields[test.right] != 0 && |tside|::type_kind(@typed.pool, typed.expr_types[test.left]) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, typed.expr_types[test.left]) == 0 && |tside|::type_data_b(@typed.pool, typed.expr_types[test.left]) <= 64 -> {
+            let lower: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, test.left);
+            let upper: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, test.right);
+            lower.local != 0 && upper.local != 0 && upper.field != 0 && retain_guard(
+                program,
+                target,
+                typed.expr_types[test.left],
+                |ir|::ScalarGuard::Ordered { lower: lower, upper: upper }
+            )
+        },
         comparison == |ir|::OP_LE && typed.expr_types[test.left] == |tside|::TYPE_U64 && typed.expr_types[test.right] == |tside|::TYPE_U64 && test.right < typed.member_fields.length && typed.member_fields[test.right] == 0 && test.right < tables.expressions.nodes.length && tables.expressions.nodes[test.right] in |exprs|::ExpressionNode::Member -> {
             let receiver: u64 = match tables.expressions.nodes[test.right] {
                 |exprs|::ExpressionNode::Member { value } ->
@@ -3396,7 +3644,7 @@ machine case_equality(
             let equality: Pair = binary_pair(tables, typed, pair.right);
             transition {
                 variant == 0 || variant == other || !equality.valid || !(equality.operator in |exprs|::BinaryOperator::Equal) -> false,
-                !retain_field_equality(tables, resolved, typed, prepared, owner, self_symbol, equality.left, equality.right, variant, program) -> false,
+                !retain_field_relation(false, tables, resolved, typed, prepared, owner, self_symbol, equality.left, equality.right, variant, program) -> false,
                 _ -> {
                     |data_bounds|::retain(program, |ir|::FieldBound { owner: owner, sufficient_case: other,.. });
                     true

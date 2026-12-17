@@ -202,6 +202,7 @@ public data GuardSubject [copy] {
 }
 
 public data ScalarGuard [copy] {
+    case Ordered(lower: GuardSubject, upper: GuardSubject);
     case Alternative(first: GuardSubject, first_max: u64, second: GuardSubject, second_max: u64);
     case Affine(factor: GuardSubject, scale: u64, addend: GuardSubject, policy: u64, comparison: u8, endpoint: u64);
     case LengthBound(value: GuardSubject, collection: GuardSubject);
@@ -296,6 +297,21 @@ public const MAX_CRASH_ROUTES: u64 = 128;
 public const CRASH_TRAP: u32 = 1;
 public const CRASH_ABORT: u32 = 2;
 
+// Supported equalities name zero-based formal positions, so substitution
+// uses the same argument order for ordinary and boundary calls.
+public data CrashCondition [copy] {
+    case Unknown;
+    case Word(parameter: u32, literal: u64);
+    case Element(collection: u32, index: u32, literal: u64);
+    case Ordered(parameter: u32);
+}
+
+public data BoundaryCrash [copy] {
+    member: u32;
+    cause: u32;
+    condition: CrashCondition;
+}
+
 public data LoweredCrashRoute [copy] {
     machine_id: u32;
     cause: u32;
@@ -315,6 +331,8 @@ public data FieldBound [copy] {
     multiple: u64;
     // One-based sibling offset for equal integer fields. Zero means absent.
     equal_field: u64;
+    // One-based sibling upper endpoint for a case payload comparison.
+    ordered_field: u64;
     // A depth-zero obligation can hold on a particular case alone.
     // This evidence establishes a default. It never authorizes a write.
     sufficient_case: u32;
@@ -423,6 +441,8 @@ public data DerefPostcondition [copy] {
 // Scalar `ensures result <op> C` range declared on a boundary trait requirement.
 public const MAX_BOUNDARY_RESULT_RANGES: u64 = 64;
 public data BoundaryResultRange [copy] {
+    // One-based formal whose value is returned unchanged.
+    parameter: u32;
     member: u32;
     range: EntryRange;
 }
@@ -493,6 +513,9 @@ public data LoweredProgram {
     literal_bytes: [u8; MAX_LITERAL_BYTES];
     literal_count: u64;
     crash_routes: [LoweredCrashRoute; MAX_CRASH_ROUTES];
+    crash_conditions: [CrashCondition; MAX_CRASH_ROUTES];
+    boundary_crashes: [BoundaryCrash; MAX_CRASH_ROUTES];
+    boundary_crash_count: u64;
     crash_route_count: u64;
     // Epoch-stamped FIFO per-machine crash-route chain (`(epoch << 16) | (slot + 1)`).
     crash_route_first: [u32; MAX_LOWERED_MACHINES];
@@ -523,6 +546,8 @@ public data LoweredProgram {
     boundary_result_range_count: u64;
     // An empty result type or a false guarantee rules out normal return.
     // A residual guarantee alone provides no such evidence.
+    // Concrete machine supplied to a single const callback parameter.
+    callback_symbols: [u32; MAX_LOWERED_MACHINES];
     impossible_return: [bool; MAX_LOWERED_MACHINES];
     residual_ensures: [bool; MAX_LOWERED_MACHINES];
     residual_requires: [bool; MAX_LOWERED_MACHINES];
@@ -602,9 +627,9 @@ public machine requirement_id(
 public machine lookup_boundary_result_range(
     program: @LoweredProgram,
     member: u32
-) -> EntryRange {
+) -> BoundaryResultRange {
     transition member == 0u32 || program.boundary_result_range_count == 0u64 || program.boundary_result_range_count > MAX_BOUNDARY_RESULT_RANGES {
-        true -> EntryRange::Unrestricted,
+        true -> BoundaryResultRange { .. },
         false -> scan(program, member, program.boundary_result_range_count)
     }
 
@@ -612,16 +637,16 @@ public machine lookup_boundary_result_range(
         program: @LoweredProgram,
         member: u32,
         remaining: u64
-    ) -> EntryRange
+    ) -> BoundaryResultRange
         requires remaining <= MAX_BOUNDARY_RESULT_RANGES
         terminates by remaining
     {
         transition remaining == 0u64 {
-            true -> EntryRange::Unrestricted,
+            true -> BoundaryResultRange { .. },
             false -> {
                 let row: BoundaryResultRange = program.boundary_result_ranges[remaining - 1u64];
                 transition row.member == member {
-                    true -> row.range,
+                    true -> row,
                     false -> scan(program, member, remaining - 1u64)
                 }
             }
@@ -657,6 +682,7 @@ public machine init_lowered_program(
     program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
     program.deref_ensures = zero_value::<[DerefPostcondition; MAX_LOWERED_MACHINES]>();
     program.boundary_result_range_count = 0u64;
+    program.callback_symbols = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
     program.impossible_return = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.residual_ensures = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.field_bound_count = 0;
@@ -669,6 +695,7 @@ public machine init_lowered_program(
     program.residual_requires = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.progress = zero_value::<[MachineProgress; MAX_LOWERED_MACHINES]>();
     program.crash_route_count = 0;
+    program.boundary_crash_count = 0;
     bump_crash_route_epoch(program);
     program.crash_route_indexed_count = 0u64;
     program.crash_route_min_machine_id = 0u32;
@@ -1014,6 +1041,7 @@ public machine append_crash_route(
         },
         true -> {
             program.crash_routes[slot] = row;
+            program.crash_conditions[slot] = CrashCondition::Unknown;
             program.crash_route_count = slot + 1u64;
             index_appended_crash_route(program, slot, row);
             true
