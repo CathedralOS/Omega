@@ -1929,17 +1929,6 @@ public machine build_request_sites(
     @workspace.publication.boundaries.requests
 }
 
-// An interpreted successor with no host calls can run without a service
-// provider. Read the checked publication and its source companion together.
-public machine build_is_closed(
-    workspace: @ApplicationPublicationWorkspace
-) -> bool {
-    let sites: @|build_requests|::Companions = build_request_sites(workspace);
-    !sites.refused && sites.entry_id != 0 && sites.count == 0 && sites.roots.count == 0 && sites.providers.count == 0 && sites.groups.count == 0
-        && workspace.publication.input.boundary_machine_count == 0 && workspace.publication.input.external_exit_count == 0 && workspace.publication.input.service_count == 0
-        && workspace.publication.input.machine_service_id_count == 0 && workspace.publication.input.root_service_reach_concrete_count == 0 && workspace.publication.input.root_reach_dep_count == 0
-}
-
 public data ApplicationPublication [copy] {
     ok: bool;
     written: u64;
