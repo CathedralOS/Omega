@@ -7,6 +7,42 @@
 public const AGGREGATE_FIELD_SCALAR: u8 = 0u8;
 public const AGGREGATE_FIELD_READABLE_BYTES: u8 = 1u8;
 public const AGGREGATE_FIELD_STRUCTURAL: u8 = 2u8;
+public const AGGREGATE_FIELD_OTHER: u8 = 3u8;
+
+public const AGGREGATE_SHAPE_PRIMITIVE_SCALAR: u8 = 0u8;
+public const AGGREGATE_SHAPE_BYTE_SEQUENCE: u8 = 1u8;
+public const AGGREGATE_SHAPE_ELEMENT_VIEW: u8 = 2u8;
+public const AGGREGATE_SHAPE_RECORD: u8 = 3u8;
+public const AGGREGATE_SHAPE_FIXED_ARRAY: u8 = 4u8;
+public const AGGREGATE_SHAPE_SUM: u8 = 5u8;
+public const AGGREGATE_SHAPE_TARGET_SUM: u8 = 6u8;
+public const AGGREGATE_SHAPE_OTHER: u8 = 7u8;
+
+public const AGGREGATE_NODE_SCALAR: u8 = 0u8;
+public const AGGREGATE_NODE_BYTE_LEAF: u8 = 1u8;
+public const AGGREGATE_NODE_ELEMENT_VIEW_LEAF: u8 = 2u8;
+public const AGGREGATE_NODE_RECORD: u8 = 3u8;
+public const AGGREGATE_NODE_ARRAY: u8 = 4u8;
+public const AGGREGATE_NODE_SUM: u8 = 5u8;
+
+public const AGGREGATE_PATH_FIELD: u8 = 0u8;
+public const AGGREGATE_PATH_FIXED_INDEX: u8 = 1u8;
+
+public const SCALAR_RESTRICTION_NONE: u8 = 0u8;
+public const SCALAR_RESTRICTION_BOUNDED_UNSIGNED: u8 = 1u8;
+public const SCALAR_RESTRICTION_BOUNDED_SIGNED: u8 = 2u8;
+public const SCALAR_RESTRICTION_EXACT_UNSIGNED: u8 = 3u8;
+public const SCALAR_RESTRICTION_EXACT_SIGNED: u8 = 4u8;
+
+public const SCALAR_TAG_BOOL: u32 = 1u32;
+public const SCALAR_TAG_U8: u32 = 2u32;
+public const SCALAR_TAG_U16: u32 = 3u32;
+public const SCALAR_TAG_U32: u32 = 4u32;
+public const SCALAR_TAG_U64: u32 = 5u32;
+public const SCALAR_TAG_I8: u32 = 6u32;
+public const SCALAR_TAG_I16: u32 = 7u32;
+public const SCALAR_TAG_I32: u32 = 8u32;
+public const SCALAR_TAG_I64: u32 = 9u32;
 
 public data IndexedNodeSummary [copy] {
     structural_type_id: u64;
@@ -652,4 +688,2235 @@ public machine identity_node_table_insert(
             true
         }
     }
+}
+
+// Remaining aggregate plan construction, DFS scalar-field expansion, and
+// declared scalar validation/storage-binding rules
+// (mirrors `embedding/boundary_values/values/aggregates.rs`).
+
+public data AggregateFieldDecl [copy] {
+    field_id: u64;
+    is_erased: bool;
+    field_kind: u8;
+    is_shared_readable_bytes: bool;
+    child_structural_type_id: u64;
+    scalar_type_tag: u32;
+    has_stored_scalar: bool;
+    stored_scalar_type_tag: u32;
+    restriction_kind: u8;
+    restriction_min_unsigned: u64;
+    restriction_max_unsigned: u64;
+    restriction_min_signed: i64;
+    restriction_max_signed: i64;
+}
+
+public data AggregateCaseDecl [copy] {
+    case_id: u64;
+    field_start: u64;
+    field_count: u64;
+}
+
+public data AggregateTypeDecl [copy] {
+    structural_type_id: u64;
+    has_quotient_carrier: bool;
+    shape_kind: u8;
+    scalar_type_tag: u32;
+    has_scalar_restriction: bool;
+    restriction_scalar_type_tag: u32;
+    restriction_kind: u8;
+    restriction_min_unsigned: u64;
+    restriction_max_unsigned: u64;
+    restriction_min_signed: i64;
+    restriction_max_signed: i64;
+    is_shared_readable_bytes: bool;
+    element_type_id: u64;
+    element_view_access_allowed: bool;
+    record_storage_is_view_or_accessor: bool;
+    array_extent_is_literal: bool;
+    array_length: u64;
+    field_start: u64;
+    field_count: u64;
+    case_start: u64;
+    case_count: u64;
+}
+
+public data AggregatePlanNode [copy] {
+    decl_index: u64;
+    node_kind: u8;
+    has_count: bool;
+    leaf_count: u64;
+    requires_erased_establishment: bool;
+    is_scalar_only: bool;
+    element_node_index: u64;
+    array_length: u64;
+}
+
+public data AggregatePlanResult [copy] {
+    is_valid: bool;
+    node_count: u64;
+    root_index: u64;
+    leaf_count: u64;
+    requires_erased_establishment: bool;
+    is_scalar_only: bool;
+}
+
+public data CanonicalPathSegment [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public data ExpectedScalarLeaf [copy] {
+    path_start: u64;
+    path_len: u64;
+    logical_scalar_type_tag: u32;
+    stored_scalar_type_tag: u32;
+    restriction_kind: u8;
+    restriction_min_unsigned: u64;
+    restriction_max_unsigned: u64;
+    restriction_min_signed: i64;
+    restriction_max_signed: i64;
+}
+
+public data SuppliedScalarField [copy] {
+    path_start: u64;
+    path_len: u64;
+    is_scalar_contents: bool;
+    logical_scalar_type_tag: u32;
+    stored_scalar_type_tag: u32;
+    is_signed: bool;
+    unsigned_value: u64;
+    signed_value: i64;
+}
+
+public data ExpandScalarFieldsResult [copy] {
+    is_valid: bool;
+    leaf_count: u64;
+    segment_count: u64;
+}
+
+public machine result_cases_allowed(
+    shape_kind: u8,
+    common_field_count: u64
+) -> bool {
+    match shape_kind == AGGREGATE_SHAPE_SUM {
+        true -> true,
+        false -> shape_kind == AGGREGATE_SHAPE_TARGET_SUM && common_field_count == 0u64
+    }
+}
+
+public machine aggregate_field_is_plain_leaf(
+    field_kind: u8,
+    is_shared_readable_bytes: bool
+) -> bool {
+    match field_kind == AGGREGATE_FIELD_SCALAR {
+        true -> true,
+        false -> field_kind == AGGREGATE_FIELD_READABLE_BYTES && is_shared_readable_bytes
+    }
+}
+
+public machine scalar_value_satisfies_restriction(
+    restriction_kind: u8,
+    min_unsigned: u64,
+    max_unsigned: u64,
+    min_signed: i64,
+    max_signed: i64,
+    is_signed: bool,
+    unsigned_value: u64,
+    signed_value: i64
+) -> bool {
+    match restriction_kind == SCALAR_RESTRICTION_NONE {
+        true -> true,
+        false ->
+            match restriction_kind == SCALAR_RESTRICTION_BOUNDED_UNSIGNED {
+                true -> !is_signed && unsigned_value >= min_unsigned && unsigned_value <= max_unsigned,
+                false ->
+                    match restriction_kind == SCALAR_RESTRICTION_BOUNDED_SIGNED {
+                        true -> is_signed && signed_value >= min_signed && signed_value <= max_signed,
+                        false ->
+                            match restriction_kind == SCALAR_RESTRICTION_EXACT_UNSIGNED {
+                                true -> !is_signed && unsigned_value == min_unsigned,
+                                false ->
+                                    match restriction_kind == SCALAR_RESTRICTION_EXACT_SIGNED {
+                                        true -> is_signed && signed_value == min_signed,
+                                        false -> false
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine scalar_value_fits_storage(
+    stored_scalar_tag: u32,
+    is_signed: bool,
+    unsigned_value: u64,
+    signed_value: i64
+) -> bool {
+    match stored_scalar_tag == SCALAR_TAG_BOOL {
+        true -> !is_signed && unsigned_value <= 1u64,
+        false ->
+            match stored_scalar_tag == SCALAR_TAG_U8 {
+                true -> !is_signed && unsigned_value <= 255u64,
+                false ->
+                    match stored_scalar_tag == SCALAR_TAG_U16 {
+                        true -> !is_signed && unsigned_value <= 65535u64,
+                        false ->
+                            match stored_scalar_tag == SCALAR_TAG_U32 {
+                                true -> !is_signed && unsigned_value <= 4294967295u64,
+                                false ->
+                                    match stored_scalar_tag == SCALAR_TAG_U64 {
+                                        true -> !is_signed,
+                                        false ->
+                                            match stored_scalar_tag == SCALAR_TAG_I8 {
+                                                true -> is_signed && signed_value >= -128i64 && signed_value <= 127i64,
+                                                false ->
+                                                    match stored_scalar_tag == SCALAR_TAG_I16 {
+                                                        true -> is_signed && signed_value >= -32768i64 && signed_value <= 32767i64,
+                                                        false ->
+                                                            match stored_scalar_tag == SCALAR_TAG_I32 {
+                                                                true -> is_signed && signed_value >= -2147483648i64 && signed_value <= 2147483647i64,
+                                                                false ->
+                                                                    match stored_scalar_tag == SCALAR_TAG_I64 {
+                                                                        true -> is_signed,
+                                                                        false -> true
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+data DeclLookup [copy] {
+    found: bool;
+    decl_index: u64;
+}
+
+machine find_decl_by_id_loop(
+    declarations: @[AggregateTypeDecl],
+    decl_count: u64,
+    target_id: u64,
+    index: u64
+) -> DeclLookup
+    requires decl_count <= declarations.length
+    requires index <= decl_count
+    ensures !result.found || result.decl_index < decl_count
+    terminates by decl_count - index
+{
+    match index < decl_count {
+        false -> DeclLookup { found: false, decl_index: 0u64 },
+        true ->
+            match declarations[index].structural_type_id == target_id {
+                true -> DeclLookup { found: true, decl_index: index },
+                false -> find_decl_by_id_loop(declarations, decl_count, target_id, index + 1u64)
+            }
+    }
+}
+
+machine active_stack_contains(
+    active_ids: @[u64],
+    active_len: u64,
+    target_id: u64,
+    index: u64
+) -> bool
+    requires active_len <= active_ids.length
+    requires index <= active_len
+    terminates by active_len - index
+{
+    match index < active_len {
+        false -> false,
+        true ->
+            match active_ids[index] == target_id {
+                true -> true,
+                false -> active_stack_contains(active_ids, active_len, target_id, index + 1u64)
+            }
+    }
+}
+
+const PLAN_PENDING_CAPACITY: u64 = 128u64;
+const PLAN_ACTIVE_CAPACITY: u64 = 64u64;
+
+data PendingPushState [copy] {
+    ok: bool;
+    pending_len: u64;
+}
+
+machine push_child_decl_to_pending(
+    declarations: @[AggregateTypeDecl],
+    decl_count: u64,
+    child_id: u64,
+    identity_table: @IdentityNodeTable,
+    pending_decl: @mutable [u64],
+    pending_finish: @mutable [bool],
+    pending_len: u64
+) -> PendingPushState
+    requires decl_count <= declarations.length
+    requires pending_decl.length >= PLAN_PENDING_CAPACITY
+    requires pending_finish.length >= PLAN_PENDING_CAPACITY
+    requires pending_len <= PLAN_PENDING_CAPACITY
+    ensures result.pending_len <= PLAN_PENDING_CAPACITY
+{
+    let existing: IdentityNodeLookup = identity_node_table_get(identity_table, child_id);
+    match existing.found {
+        true -> PendingPushState { ok: true, pending_len: pending_len },
+        false -> {
+            let found: DeclLookup = find_decl_by_id_loop(declarations, decl_count, child_id, 0u64);
+            match found.found && pending_len < PLAN_PENDING_CAPACITY {
+                false -> PendingPushState { ok: false, pending_len: pending_len },
+                true -> {
+                    pending_decl[pending_len] = found.decl_index;
+                    pending_finish[pending_len] = false;
+                    PendingPushState { ok: true, pending_len: pending_len + 1u64 }
+                }
+            }
+        }
+    }
+}
+
+machine push_fields_reverse_to_pending(
+    declarations: @[AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[AggregateFieldDecl],
+    field_start: u64,
+    cursor: u64,
+    reject_erased: bool,
+    identity_table: @IdentityNodeTable,
+    pending_decl: @mutable [u64],
+    pending_finish: @mutable [bool],
+    pending_len: u64
+) -> PendingPushState
+    requires decl_count <= declarations.length
+    requires field_start <= cursor
+    requires cursor <= fields.length
+    requires pending_decl.length >= PLAN_PENDING_CAPACITY
+    requires pending_finish.length >= PLAN_PENDING_CAPACITY
+    requires pending_len <= PLAN_PENDING_CAPACITY
+    ensures result.pending_len <= PLAN_PENDING_CAPACITY
+    terminates by cursor - field_start
+{
+    match cursor == field_start {
+        true -> PendingPushState { ok: true, pending_len: pending_len },
+        false -> {
+            let field_index: u64 = cursor - 1u64;
+            let field: AggregateFieldDecl = fields[field_index];
+            match field.is_erased {
+                true ->
+                    match reject_erased {
+                        true -> PendingPushState { ok: false, pending_len: pending_len },
+                        false ->
+                            push_fields_reverse_to_pending(
+                                declarations,
+                                decl_count,
+                                fields,
+                                field_start,
+                                field_index,
+                                reject_erased,
+                                identity_table,
+                                pending_decl,
+                                pending_finish,
+                                pending_len
+                            )
+                    },
+                false ->
+                    match field.field_kind == AGGREGATE_FIELD_STRUCTURAL {
+                        true -> {
+                            let pushed: PendingPushState = push_child_decl_to_pending(
+                                declarations,
+                                decl_count,
+                                field.child_structural_type_id,
+                                identity_table,
+                                pending_decl,
+                                pending_finish,
+                                pending_len
+                            );
+                            match pushed.ok {
+                                false -> pushed,
+                                true ->
+                                    push_fields_reverse_to_pending(
+                                        declarations,
+                                        decl_count,
+                                        fields,
+                                        field_start,
+                                        field_index,
+                                        reject_erased,
+                                        identity_table,
+                                        pending_decl,
+                                        pending_finish,
+                                        pushed.pending_len
+                                    )
+                            }
+                        },
+                        false ->
+                            match aggregate_field_is_plain_leaf(field.field_kind, field.is_shared_readable_bytes) {
+                                false -> PendingPushState { ok: false, pending_len: pending_len },
+                                true ->
+                                    push_fields_reverse_to_pending(
+                                        declarations,
+                                        decl_count,
+                                        fields,
+                                        field_start,
+                                        field_index,
+                                        reject_erased,
+                                        identity_table,
+                                        pending_decl,
+                                        pending_finish,
+                                        pending_len
+                                    )
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine push_sum_cases_to_pending(
+    declarations: @[AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[AggregateFieldDecl],
+    cases: @[AggregateCaseDecl],
+    case_start: u64,
+    case_count: u64,
+    case_offset: u64,
+    identity_table: @IdentityNodeTable,
+    pending_decl: @mutable [u64],
+    pending_finish: @mutable [bool],
+    pending_len: u64
+) -> PendingPushState
+    requires decl_count <= declarations.length
+    requires case_start <= cases.length
+    requires case_count <= cases.length - case_start
+    requires case_offset <= case_count
+    requires pending_decl.length >= PLAN_PENDING_CAPACITY
+    requires pending_finish.length >= PLAN_PENDING_CAPACITY
+    requires pending_len <= PLAN_PENDING_CAPACITY
+    ensures result.pending_len <= PLAN_PENDING_CAPACITY
+    terminates by case_count - case_offset
+{
+    match case_offset < case_count {
+        false -> PendingPushState { ok: true, pending_len: pending_len },
+        true -> {
+            let case_decl: AggregateCaseDecl = cases[case_start + case_offset];
+            match case_decl.field_start <= fields.length && case_decl.field_count <= fields.length - case_decl.field_start {
+                false -> PendingPushState { ok: false, pending_len: pending_len },
+                true -> {
+                    let pushed: PendingPushState = push_fields_reverse_to_pending(
+                        declarations,
+                        decl_count,
+                        fields,
+                        case_decl.field_start,
+                        case_decl.field_start + case_decl.field_count,
+                        true,
+                        identity_table,
+                        pending_decl,
+                        pending_finish,
+                        pending_len
+                    );
+                    match pushed.ok {
+                        false -> pushed,
+                        true ->
+                            push_sum_cases_to_pending(
+                                declarations,
+                                decl_count,
+                                fields,
+                                cases,
+                                case_start,
+                                case_count,
+                                case_offset + 1u64,
+                                identity_table,
+                                pending_decl,
+                                pending_finish,
+                                pushed.pending_len
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finish_record_fields_loop(
+    fields: @[AggregateFieldDecl],
+    field_start: u64,
+    field_count: u64,
+    field_offset: u64,
+    nodes: @[AggregatePlanNode],
+    node_count: u64,
+    identity_table: @IdentityNodeTable,
+    has_count: bool,
+    leaf_count: u64,
+    requires_erased: bool,
+    is_scalar_only: bool
+) -> AggregateSummaryResult
+    requires field_start <= fields.length
+    requires field_count <= fields.length - field_start
+    requires field_offset <= field_count
+    requires node_count <= nodes.length
+    terminates by field_count - field_offset
+{
+    match field_offset < field_count {
+        false ->
+            AggregateSummaryResult {
+                is_valid: true,
+                has_count: has_count,
+                leaf_count: leaf_count,
+                requires_erased_establishment: requires_erased,
+                is_scalar_only: is_scalar_only
+            },
+        true -> {
+            let field: AggregateFieldDecl = fields[field_start + field_offset];
+            match field.is_erased {
+                true ->
+                    finish_record_fields_loop(
+                        fields,
+                        field_start,
+                        field_count,
+                        field_offset + 1u64,
+                        nodes,
+                        node_count,
+                        identity_table,
+                        has_count,
+                        leaf_count,
+                        true,
+                        is_scalar_only
+                    ),
+                false ->
+                    match field.field_kind == AGGREGATE_FIELD_STRUCTURAL {
+                        true -> {
+                            let child_lookup: IdentityNodeLookup = identity_node_table_get(identity_table, field.child_structural_type_id);
+                            match child_lookup.found && child_lookup.node_index < node_count {
+                                false ->
+                                    AggregateSummaryResult {
+                                        is_valid: false,
+                                        has_count: false,
+                                        leaf_count: 0u64,
+                                        requires_erased_establishment: false,
+                                        is_scalar_only: false
+                                    },
+                                true -> {
+                                    let child: AggregatePlanNode = nodes[child_lookup.node_index];
+                                    let summed: AggregateSummaryResult = checked_add_leaf_count(has_count, leaf_count, child.has_count, child.leaf_count);
+                                    finish_record_fields_loop(
+                                        fields,
+                                        field_start,
+                                        field_count,
+                                        field_offset + 1u64,
+                                        nodes,
+                                        node_count,
+                                        identity_table,
+                                        summed.has_count,
+                                        summed.leaf_count,
+                                        requires_erased || child.requires_erased_establishment,
+                                        is_scalar_only && child.is_scalar_only
+                                    )
+                                }
+                            }
+                        },
+                        false -> {
+                            let summed: AggregateSummaryResult = checked_add_leaf_count(has_count, leaf_count, true, 1u64);
+                            let field_is_scalar: bool = field.field_kind == AGGREGATE_FIELD_SCALAR;
+                            finish_record_fields_loop(
+                                fields,
+                                field_start,
+                                field_count,
+                                field_offset + 1u64,
+                                nodes,
+                                node_count,
+                                identity_table,
+                                summed.has_count,
+                                summed.leaf_count,
+                                requires_erased,
+                                is_scalar_only && field_is_scalar
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine finish_sum_case_fields_loop(
+    fields: @[AggregateFieldDecl],
+    field_start: u64,
+    field_count: u64,
+    field_offset: u64,
+    nodes: @[AggregatePlanNode],
+    node_count: u64,
+    identity_table: @IdentityNodeTable,
+    leaf_count: u64,
+    requires_erased: bool
+) -> AggregateSummaryResult
+    requires field_start <= fields.length
+    requires field_count <= fields.length - field_start
+    requires field_offset <= field_count
+    requires node_count <= nodes.length
+    terminates by field_count - field_offset
+{
+    match field_offset < field_count {
+        false ->
+            AggregateSummaryResult {
+                is_valid: true,
+                has_count: true,
+                leaf_count: leaf_count,
+                requires_erased_establishment: requires_erased,
+                is_scalar_only: false
+            },
+        true -> {
+            let field: AggregateFieldDecl = fields[field_start + field_offset];
+            match field.is_erased {
+                true ->
+                    AggregateSummaryResult {
+                        is_valid: false,
+                        has_count: false,
+                        leaf_count: 0u64,
+                        requires_erased_establishment: false,
+                        is_scalar_only: false
+                    },
+                false ->
+                    match field.field_kind == AGGREGATE_FIELD_STRUCTURAL {
+                        true -> {
+                            let child_lookup: IdentityNodeLookup = identity_node_table_get(identity_table, field.child_structural_type_id);
+                            match child_lookup.found && child_lookup.node_index < node_count {
+                                false ->
+                                    AggregateSummaryResult {
+                                        is_valid: false,
+                                        has_count: false,
+                                        leaf_count: 0u64,
+                                        requires_erased_establishment: false,
+                                        is_scalar_only: false
+                                    },
+                                true -> {
+                                    let child: AggregatePlanNode = nodes[child_lookup.node_index];
+                                    let summed: AggregateSummaryResult = checked_add_leaf_count(true, leaf_count, child.has_count, child.leaf_count);
+                                    match summed.has_count {
+                                        false ->
+                                            AggregateSummaryResult {
+                                                is_valid: false,
+                                                has_count: false,
+                                                leaf_count: 0u64,
+                                                requires_erased_establishment: false,
+                                                is_scalar_only: false
+                                            },
+                                        true ->
+                                            finish_sum_case_fields_loop(
+                                                fields,
+                                                field_start,
+                                                field_count,
+                                                field_offset + 1u64,
+                                                nodes,
+                                                node_count,
+                                                identity_table,
+                                                summed.leaf_count,
+                                                requires_erased || child.requires_erased_establishment
+                                            )
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let summed: AggregateSummaryResult = checked_add_leaf_count(true, leaf_count, true, 1u64);
+                            match summed.has_count {
+                                false ->
+                                    AggregateSummaryResult {
+                                        is_valid: false,
+                                        has_count: false,
+                                        leaf_count: 0u64,
+                                        requires_erased_establishment: false,
+                                        is_scalar_only: false
+                                    },
+                                true ->
+                                    finish_sum_case_fields_loop(
+                                        fields,
+                                        field_start,
+                                        field_count,
+                                        field_offset + 1u64,
+                                        nodes,
+                                        node_count,
+                                        identity_table,
+                                        summed.leaf_count,
+                                        requires_erased
+                                    )
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine finish_sum_cases_loop(
+    fields: @[AggregateFieldDecl],
+    cases: @[AggregateCaseDecl],
+    case_start: u64,
+    case_count: u64,
+    case_offset: u64,
+    nodes: @[AggregatePlanNode],
+    node_count: u64,
+    identity_table: @IdentityNodeTable,
+    max_leaves: u64,
+    requires_erased: bool
+) -> AggregateSummaryResult
+    requires case_start <= cases.length
+    requires case_count <= cases.length - case_start
+    requires case_offset <= case_count
+    requires node_count <= nodes.length
+    terminates by case_count - case_offset
+{
+    match case_offset < case_count {
+        false ->
+            AggregateSummaryResult {
+                is_valid: true,
+                has_count: true,
+                leaf_count: max_leaves,
+                requires_erased_establishment: requires_erased,
+                is_scalar_only: false
+            },
+        true -> {
+            let case_decl: AggregateCaseDecl = cases[case_start + case_offset];
+            match case_decl.field_start <= fields.length && case_decl.field_count <= fields.length - case_decl.field_start {
+                false ->
+                    AggregateSummaryResult {
+                        is_valid: false,
+                        has_count: false,
+                        leaf_count: 0u64,
+                        requires_erased_establishment: false,
+                        is_scalar_only: false
+                    },
+                true -> {
+                    let case_summary: AggregateSummaryResult = finish_sum_case_fields_loop(
+                        fields,
+                        case_decl.field_start,
+                        case_decl.field_count,
+                        0u64,
+                        nodes,
+                        node_count,
+                        identity_table,
+                        1u64,
+                        false
+                    );
+                    match case_summary.is_valid && case_summary.has_count {
+                        false ->
+                            AggregateSummaryResult {
+                                is_valid: false,
+                                has_count: false,
+                                leaf_count: 0u64,
+                                requires_erased_establishment: false,
+                                is_scalar_only: false
+                            },
+                        true -> {
+                            let next_max: u64 = match case_summary.leaf_count > max_leaves {
+                                true -> case_summary.leaf_count,
+                                false -> max_leaves
+                            };
+                            finish_sum_cases_loop(
+                                fields,
+                                cases,
+                                case_start,
+                                case_count,
+                                case_offset + 1u64,
+                                nodes,
+                                node_count,
+                                identity_table,
+                                next_max,
+                                requires_erased || case_summary.requires_erased_establishment
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine invalid_aggregate_plan_result(
+) -> AggregatePlanResult
+    ensures !result.is_valid
+{
+    AggregatePlanResult {
+        is_valid: false,
+        node_count: 0u64,
+        root_index: 0u64,
+        leaf_count: 0u64,
+        requires_erased_establishment: false,
+        is_scalar_only: false
+    }
+}
+
+machine build_aggregate_plan_loop(
+    declarations: @[AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[AggregateFieldDecl],
+    cases: @[AggregateCaseDecl],
+    allow_cases: bool,
+    out_nodes: @mutable [AggregatePlanNode],
+    out_identity_table: @mutable IdentityNodeTable,
+    pending_decl: @mutable [u64],
+    pending_finish: @mutable [bool],
+    pending_len: u64,
+    active_ids: @mutable [u64],
+    active_len: u64,
+    node_count: u64,
+    remaining_steps: u64
+) -> AggregatePlanResult
+    requires decl_count <= declarations.length
+    requires out_nodes.length >= IDENTITY_NODE_MAX_ENTRIES
+    requires pending_decl.length >= PLAN_PENDING_CAPACITY
+    requires pending_finish.length >= PLAN_PENDING_CAPACITY
+    requires pending_len <= PLAN_PENDING_CAPACITY
+    requires active_ids.length >= PLAN_ACTIVE_CAPACITY
+    requires active_len <= PLAN_ACTIVE_CAPACITY
+    requires node_count <= IDENTITY_NODE_MAX_ENTRIES
+    ensures !result.is_valid || (result.node_count > 0u64 && result.node_count <= IDENTITY_NODE_MAX_ENTRIES && result.root_index == result.node_count - 1u64)
+    terminates by remaining_steps
+{
+    match pending_len == 0u64 {
+        true ->
+            match node_count == 0u64 {
+                true -> invalid_aggregate_plan_result(),
+                false -> {
+                    let root_index: u64 = node_count - 1u64;
+                    let root_node: AggregatePlanNode = out_nodes[root_index];
+                    match root_node.has_count {
+                        false -> invalid_aggregate_plan_result(),
+                        true ->
+                            AggregatePlanResult {
+                                is_valid: true,
+                                node_count: node_count,
+                                root_index: root_index,
+                                leaf_count: root_node.leaf_count,
+                                requires_erased_establishment: root_node.requires_erased_establishment,
+                                is_scalar_only: aggregate_plan_is_scalar(out_nodes, node_count)
+                            }
+                    }
+                }
+            },
+        false ->
+            match remaining_steps == 0u64 {
+                true -> invalid_aggregate_plan_result(),
+                false -> {
+                    let top_index: u64 = pending_len - 1u64;
+                    let decl_index: u64 = pending_decl[top_index];
+                    let is_finish: bool = pending_finish[top_index];
+                    let popped_pending: u64 = top_index;
+                    match decl_index < decl_count {
+                        false -> invalid_aggregate_plan_result(),
+                        true -> {
+                            let decl: AggregateTypeDecl = declarations[decl_index];
+                            let existing: IdentityNodeLookup = identity_node_table_get(out_identity_table, decl.structural_type_id);
+                            match existing.found {
+                                true ->
+                                    build_aggregate_plan_loop(
+                                        declarations,
+                                        decl_count,
+                                        fields,
+                                        cases,
+                                        allow_cases,
+                                        out_nodes,
+                                        out_identity_table,
+                                        pending_decl,
+                                        pending_finish,
+                                        popped_pending,
+                                        active_ids,
+                                        active_len,
+                                        node_count,
+                                        remaining_steps - 1u64
+                                    ),
+                                false ->
+                                    match is_finish {
+                                        false ->
+                                            match decl.has_quotient_carrier || active_stack_contains(active_ids, active_len, decl.structural_type_id, 0u64)
+                                                    || active_len >= PLAN_ACTIVE_CAPACITY || popped_pending >= PLAN_PENDING_CAPACITY {
+                                                true -> invalid_aggregate_plan_result(),
+                                                false -> {
+                                                    active_ids[active_len] = decl.structural_type_id;
+                                                    let next_active_len: u64 = active_len + 1u64;
+                                                    pending_decl[popped_pending] = decl_index;
+                                                    pending_finish[popped_pending] = true;
+                                                    let after_finish_push: u64 = popped_pending + 1u64;
+                                                    let expanded: PendingPushState = match decl.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR {
+                                                        true -> PendingPushState { ok: true, pending_len: after_finish_push },
+                                                        false ->
+                                                            match decl.shape_kind == AGGREGATE_SHAPE_BYTE_SEQUENCE && decl.is_shared_readable_bytes {
+                                                                true -> PendingPushState { ok: true, pending_len: after_finish_push },
+                                                                false ->
+                                                                    match decl.shape_kind == AGGREGATE_SHAPE_ELEMENT_VIEW && decl.element_view_access_allowed {
+                                                                        true ->
+                                                                            push_child_decl_to_pending(
+                                                                                declarations,
+                                                                                decl_count,
+                                                                                decl.element_type_id,
+                                                                                out_identity_table,
+                                                                                pending_decl,
+                                                                                pending_finish,
+                                                                                after_finish_push
+                                                                            ),
+                                                                        false ->
+                                                                            match decl.shape_kind == AGGREGATE_SHAPE_RECORD {
+                                                                                true ->
+                                                                                    match decl.record_storage_is_view_or_accessor || decl.field_start > fields.length
+                                                                                            || decl.field_count > fields.length - decl.field_start {
+                                                                                        true -> PendingPushState { ok: false, pending_len: after_finish_push },
+                                                                                        false ->
+                                                                                            push_fields_reverse_to_pending(
+                                                                                                declarations,
+                                                                                                decl_count,
+                                                                                                fields,
+                                                                                                decl.field_start,
+                                                                                                decl.field_start + decl.field_count,
+                                                                                                false,
+                                                                                                out_identity_table,
+                                                                                                pending_decl,
+                                                                                                pending_finish,
+                                                                                                after_finish_push
+                                                                                            )
+                                                                                    },
+                                                                                false ->
+                                                                                    match decl.shape_kind == AGGREGATE_SHAPE_FIXED_ARRAY {
+                                                                                        true ->
+                                                                                            push_child_decl_to_pending(
+                                                                                                declarations,
+                                                                                                decl_count,
+                                                                                                decl.element_type_id,
+                                                                                                out_identity_table,
+                                                                                                pending_decl,
+                                                                                                pending_finish,
+                                                                                                after_finish_push
+                                                                                            ),
+                                                                                        false ->
+                                                                                            match allow_cases && result_cases_allowed(
+                                                                                                    decl.shape_kind,
+                                                                                                    decl.field_count
+                                                                                                ) && decl.case_start <= cases.length && decl.case_count <= cases.length - decl.case_start {
+                                                                                                false ->
+                                                                                                    PendingPushState {
+                                                                                                        ok: false,
+                                                                                                        pending_len: after_finish_push
+                                                                                                    },
+                                                                                                true ->
+                                                                                                    push_sum_cases_to_pending(
+                                                                                                        declarations,
+                                                                                                        decl_count,
+                                                                                                        fields,
+                                                                                                        cases,
+                                                                                                        decl.case_start,
+                                                                                                        decl.case_count,
+                                                                                                        0u64,
+                                                                                                        out_identity_table,
+                                                                                                        pending_decl,
+                                                                                                        pending_finish,
+                                                                                                        after_finish_push
+                                                                                                    )
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    };
+                                                    match expanded.ok {
+                                                        false -> invalid_aggregate_plan_result(),
+                                                        true ->
+                                                            build_aggregate_plan_loop(
+                                                                declarations,
+                                                                decl_count,
+                                                                fields,
+                                                                cases,
+                                                                allow_cases,
+                                                                out_nodes,
+                                                                out_identity_table,
+                                                                pending_decl,
+                                                                pending_finish,
+                                                                expanded.pending_len,
+                                                                active_ids,
+                                                                next_active_len,
+                                                                node_count,
+                                                                remaining_steps - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            },
+                                        true ->
+                                            match active_len == 0u64 || node_count >= IDENTITY_NODE_MAX_ENTRIES {
+                                                true -> invalid_aggregate_plan_result(),
+                                                false -> {
+                                                    let popped_active: u64 = active_len - 1u64;
+                                                    match active_ids[popped_active] == decl.structural_type_id {
+                                                        false -> invalid_aggregate_plan_result(),
+                                                        true -> {
+                                                            let built: AggregatePlanNodeResult = build_finished_node(
+                                                                decl,
+                                                                decl_index,
+                                                                fields,
+                                                                cases,
+                                                                allow_cases,
+                                                                out_nodes,
+                                                                node_count,
+                                                                out_identity_table
+                                                            );
+                                                            match built.is_valid {
+                                                                false -> invalid_aggregate_plan_result(),
+                                                                true -> {
+                                                                    out_nodes[node_count] = built.node;
+                                                                    let inserted: bool = identity_node_table_insert(
+                                                                        out_identity_table,
+                                                                        decl.structural_type_id,
+                                                                        node_count
+                                                                    );
+                                                                    match inserted {
+                                                                        false -> invalid_aggregate_plan_result(),
+                                                                        true ->
+                                                                            build_aggregate_plan_loop(
+                                                                                declarations,
+                                                                                decl_count,
+                                                                                fields,
+                                                                                cases,
+                                                                                allow_cases,
+                                                                                out_nodes,
+                                                                                out_identity_table,
+                                                                                pending_decl,
+                                                                                pending_finish,
+                                                                                popped_pending,
+                                                                                active_ids,
+                                                                                popped_active,
+                                                                                node_count + 1u64,
+                                                                                remaining_steps - 1u64
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+data AggregatePlanNodeResult [copy] {
+    is_valid: bool;
+    node: AggregatePlanNode;
+}
+
+machine invalid_plan_node_result(
+) -> AggregatePlanNodeResult {
+    AggregatePlanNodeResult { is_valid: false, node: zero_value::<AggregatePlanNode>() }
+}
+
+machine build_finished_node(
+    decl: AggregateTypeDecl,
+    decl_index: u64,
+    fields: @[AggregateFieldDecl],
+    cases: @[AggregateCaseDecl],
+    allow_cases: bool,
+    nodes: @[AggregatePlanNode],
+    node_count: u64,
+    identity_table: @IdentityNodeTable
+) -> AggregatePlanNodeResult
+    requires node_count <= nodes.length
+{
+    match decl.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR {
+        true ->
+            match decl.has_scalar_restriction && decl.restriction_scalar_type_tag != decl.scalar_type_tag {
+                true -> invalid_plan_node_result(),
+                false ->
+                    AggregatePlanNodeResult {
+                        is_valid: true,
+                        node: AggregatePlanNode {
+                            decl_index: decl_index,
+                            node_kind: AGGREGATE_NODE_SCALAR,
+                            has_count: true,
+                            leaf_count: 1u64,
+                            requires_erased_establishment: false,
+                            is_scalar_only: true,
+                            element_node_index: 0u64,
+                            array_length: 0u64
+                        }
+                    }
+            },
+        false ->
+            match decl.shape_kind == AGGREGATE_SHAPE_BYTE_SEQUENCE && decl.is_shared_readable_bytes {
+                true ->
+                    AggregatePlanNodeResult {
+                        is_valid: true,
+                        node: AggregatePlanNode {
+                            decl_index: decl_index,
+                            node_kind: AGGREGATE_NODE_BYTE_LEAF,
+                            has_count: true,
+                            leaf_count: 1u64,
+                            requires_erased_establishment: false,
+                            is_scalar_only: false,
+                            element_node_index: 0u64,
+                            array_length: 0u64
+                        }
+                    },
+                false ->
+                    match decl.shape_kind == AGGREGATE_SHAPE_ELEMENT_VIEW && decl.element_view_access_allowed {
+                        true ->
+                            AggregatePlanNodeResult {
+                                is_valid: true,
+                                node: AggregatePlanNode {
+                                    decl_index: decl_index,
+                                    node_kind: AGGREGATE_NODE_ELEMENT_VIEW_LEAF,
+                                    has_count: true,
+                                    leaf_count: 1u64,
+                                    requires_erased_establishment: false,
+                                    is_scalar_only: false,
+                                    element_node_index: 0u64,
+                                    array_length: 0u64
+                                }
+                            },
+                        false ->
+                            match decl.shape_kind == AGGREGATE_SHAPE_RECORD {
+                                true ->
+                                    match decl.field_start <= fields.length && decl.field_count <= fields.length - decl.field_start {
+                                        false -> invalid_plan_node_result(),
+                                        true -> {
+                                            let summary: AggregateSummaryResult = finish_record_fields_loop(
+                                                fields,
+                                                decl.field_start,
+                                                decl.field_count,
+                                                0u64,
+                                                nodes,
+                                                node_count,
+                                                identity_table,
+                                                true,
+                                                0u64,
+                                                false,
+                                                true
+                                            );
+                                            match summary.is_valid {
+                                                false -> invalid_plan_node_result(),
+                                                true ->
+                                                    AggregatePlanNodeResult {
+                                                        is_valid: true,
+                                                        node: AggregatePlanNode {
+                                                            decl_index: decl_index,
+                                                            node_kind: AGGREGATE_NODE_RECORD,
+                                                            has_count: summary.has_count,
+                                                            leaf_count: summary.leaf_count,
+                                                            requires_erased_establishment: summary.requires_erased_establishment,
+                                                            is_scalar_only: summary.is_scalar_only,
+                                                            element_node_index: 0u64,
+                                                            array_length: 0u64
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match decl.shape_kind == AGGREGATE_SHAPE_FIXED_ARRAY && decl.array_extent_is_literal {
+                                        true -> {
+                                            let child_lookup: IdentityNodeLookup = identity_node_table_get(identity_table, decl.element_type_id);
+                                            match child_lookup.found && child_lookup.node_index < node_count {
+                                                false -> invalid_plan_node_result(),
+                                                true -> {
+                                                    let element_node: AggregatePlanNode = nodes[child_lookup.node_index];
+                                                    let element_summary: IndexedNodeSummary = IndexedNodeSummary {
+                                                        structural_type_id: decl.element_type_id,
+                                                        has_count: element_node.has_count,
+                                                        leaf_count: element_node.leaf_count,
+                                                        requires_erased_establishment: element_node.requires_erased_establishment,
+                                                        is_scalar_only: element_node.is_scalar_only
+                                                    };
+                                                    let summary: AggregateSummaryResult = summarize_fixed_array_aggregate(element_summary, decl.array_length);
+                                                    AggregatePlanNodeResult {
+                                                        is_valid: true,
+                                                        node: AggregatePlanNode {
+                                                            decl_index: decl_index,
+                                                            node_kind: AGGREGATE_NODE_ARRAY,
+                                                            has_count: summary.has_count,
+                                                            leaf_count: summary.leaf_count,
+                                                            requires_erased_establishment: summary.requires_erased_establishment,
+                                                            is_scalar_only: element_node.is_scalar_only,
+                                                            element_node_index: child_lookup.node_index,
+                                                            array_length: decl.array_length
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false ->
+                                            match allow_cases && result_cases_allowed(decl.shape_kind, decl.field_count) && decl.case_start <= cases.length
+                                                    && decl.case_count <= cases.length - decl.case_start {
+                                                false -> invalid_plan_node_result(),
+                                                true -> {
+                                                    let summary: AggregateSummaryResult = finish_sum_cases_loop(
+                                                        fields,
+                                                        cases,
+                                                        decl.case_start,
+                                                        decl.case_count,
+                                                        0u64,
+                                                        nodes,
+                                                        node_count,
+                                                        identity_table,
+                                                        1u64,
+                                                        false
+                                                    );
+                                                    match summary.is_valid && summary.has_count {
+                                                        false -> invalid_plan_node_result(),
+                                                        true ->
+                                                            AggregatePlanNodeResult {
+                                                                is_valid: true,
+                                                                node: AggregatePlanNode {
+                                                                    decl_index: decl_index,
+                                                                    node_kind: AGGREGATE_NODE_SUM,
+                                                                    has_count: true,
+                                                                    leaf_count: summary.leaf_count,
+                                                                    requires_erased_establishment: summary.requires_erased_establishment,
+                                                                    is_scalar_only: false,
+                                                                    element_node_index: 0u64,
+                                                                    array_length: 0u64
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine aggregate_plan_is_scalar_loop(
+    nodes: @[AggregatePlanNode],
+    node_count: u64,
+    index: u64
+) -> bool
+    requires node_count <= nodes.length
+    requires index <= node_count
+    terminates by node_count - index
+{
+    match index < node_count {
+        false -> true,
+        true -> {
+            let node: AggregatePlanNode = nodes[index];
+            let ok: bool = match node.node_kind == AGGREGATE_NODE_SCALAR {
+                true -> true,
+                false ->
+                    match node.node_kind == AGGREGATE_NODE_RECORD {
+                        true -> node.is_scalar_only,
+                        false -> node.node_kind == AGGREGATE_NODE_ARRAY
+                    }
+            };
+            match ok {
+                false -> false,
+                true -> aggregate_plan_is_scalar_loop(nodes, node_count, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine aggregate_plan_is_scalar(
+    nodes: @[AggregatePlanNode],
+    node_count: u64
+) -> bool
+    requires node_count <= nodes.length
+{
+    aggregate_plan_is_scalar_loop(nodes, node_count, 0u64)
+}
+
+machine identity_node_clear_slots(
+    table: @mutable IdentityNodeTable,
+    slot_index: u64
+)
+    requires slot_index <= IDENTITY_NODE_SLOT_COUNT
+    terminates by IDENTITY_NODE_SLOT_COUNT - slot_index
+{
+    transition slot_index < IDENTITY_NODE_SLOT_COUNT {
+        false -> {},
+        true -> {
+            table.slots[slot_index] = 0u16;
+            identity_node_clear_slots(table, slot_index + 1u64)
+        }
+    }
+}
+
+public machine identity_node_table_clear(
+    table: @mutable IdentityNodeTable
+) {
+    table.entry_count = 0u64;
+    table.use_slots = false;
+    identity_node_clear_slots(table, 0u64);
+}
+
+public machine build_aggregate_plan(
+    declarations: @[AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[AggregateFieldDecl],
+    cases: @[AggregateCaseDecl],
+    root_decl_index: u64,
+    allow_cases: bool,
+    out_nodes: @mutable [AggregatePlanNode],
+    out_identity_table: @mutable IdentityNodeTable
+) -> AggregatePlanResult
+    requires decl_count <= declarations.length
+    requires root_decl_index < decl_count
+    requires out_nodes.length >= IDENTITY_NODE_MAX_ENTRIES
+    ensures !result.is_valid || (result.node_count > 0u64 && result.node_count <= IDENTITY_NODE_MAX_ENTRIES && result.root_index == result.node_count - 1u64)
+{
+    identity_node_table_clear(out_identity_table);
+    let root_decl: AggregateTypeDecl = declarations[root_decl_index];
+    match root_decl.has_quotient_carrier {
+        true -> invalid_aggregate_plan_result(),
+        false ->
+            match root_decl.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR {
+                true ->
+                    match root_decl.has_scalar_restriction && root_decl.restriction_scalar_type_tag != root_decl.scalar_type_tag {
+                        true -> invalid_aggregate_plan_result(),
+                        false -> {
+                            out_nodes[0u64] = AggregatePlanNode {
+                                decl_index: root_decl_index,
+                                node_kind: AGGREGATE_NODE_SCALAR,
+                                has_count: true,
+                                leaf_count: 1u64,
+                                requires_erased_establishment: false,
+                                is_scalar_only: true,
+                                element_node_index: 0u64,
+                                array_length: 0u64
+                            };
+                            _ = identity_node_table_insert(out_identity_table, root_decl.structural_type_id, 0u64);
+                            AggregatePlanResult {
+                                is_valid: true,
+                                node_count: 1u64,
+                                root_index: 0u64,
+                                leaf_count: 1u64,
+                                requires_erased_establishment: false,
+                                is_scalar_only: true
+                            }
+                        }
+                    },
+                false ->
+                    match root_decl.shape_kind == AGGREGATE_SHAPE_BYTE_SEQUENCE && root_decl.is_shared_readable_bytes {
+                        true -> {
+                            out_nodes[0u64] = AggregatePlanNode {
+                                decl_index: root_decl_index,
+                                node_kind: AGGREGATE_NODE_BYTE_LEAF,
+                                has_count: true,
+                                leaf_count: 1u64,
+                                requires_erased_establishment: false,
+                                is_scalar_only: false,
+                                element_node_index: 0u64,
+                                array_length: 0u64
+                            };
+                            _ = identity_node_table_insert(out_identity_table, root_decl.structural_type_id, 0u64);
+                            AggregatePlanResult {
+                                is_valid: true,
+                                node_count: 1u64,
+                                root_index: 0u64,
+                                leaf_count: 1u64,
+                                requires_erased_establishment: false,
+                                is_scalar_only: false
+                            }
+                        },
+                        false -> {
+                            mutable pending_decl: [u64; 128] = zero_value::<[u64; 128]>();
+                            mutable pending_finish: [bool; 128] = zero_value::<[bool; 128]>();
+                            mutable active_ids: [u64; 64] = zero_value::<[u64; 64]>();
+                            pending_decl[0u64] = root_decl_index;
+                            pending_finish[0u64] = false;
+                            build_aggregate_plan_loop(
+                                declarations,
+                                decl_count,
+                                fields,
+                                cases,
+                                allow_cases,
+                                out_nodes,
+                                out_identity_table,
+                                @mutable pending_decl[..],
+                                @mutable pending_finish[..],
+                                1u64,
+                                @mutable active_ids[..],
+                                0u64,
+                                0u64,
+                                1024u64
+                            )
+                        }
+                    }
+            }
+    }
+}
+
+public machine aggregate_supports_host_result(
+    declarations: @[AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[AggregateFieldDecl],
+    cases: @[AggregateCaseDecl],
+    root_decl_index: u64
+) -> bool
+    requires decl_count <= declarations.length
+    requires root_decl_index < decl_count
+{
+    mutable scratch_nodes: [AggregatePlanNode; 64] = zero_value::<[AggregatePlanNode; 64]>();
+    mutable scratch_table: IdentityNodeTable = identity_node_table_empty();
+    let plan: AggregatePlanResult = build_aggregate_plan(
+        declarations,
+        decl_count,
+        fields,
+        cases,
+        root_decl_index,
+        true,
+        @mutable scratch_nodes[..],
+        @mutable scratch_table
+    );
+    plan.is_valid
+}
+
+// Iterative DFS scalar-field expansion (mirrors `AggregatePlan::scalar_fields`).
+
+const VISIT_NODE: u8 = 0u8;
+const VISIT_FIELD: u8 = 1u8;
+const VISIT_ELEMENT: u8 = 2u8;
+const VISIT_POP: u8 = 3u8;
+const EXPAND_VISIT_CAPACITY: u64 = 128u64;
+const EXPAND_PATH_CAPACITY: u64 = 32u64;
+
+data ScalarVisitFrame [copy] {
+    kind: u8;
+    primary: u64;
+    secondary: u64;
+    length: u64;
+}
+
+machine copy_path_segments(
+    source: @[CanonicalPathSegment],
+    dest: @mutable [CanonicalPathSegment],
+    dest_start: u64,
+    count: u64,
+    index: u64
+)
+    requires count <= source.length
+    requires dest_start <= dest.length
+    requires count <= dest.length - dest_start
+    requires index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> {},
+        true -> {
+            dest[dest_start + index] = source[index];
+            copy_path_segments(source, dest, dest_start, count, index + 1u64)
+        }
+    }
+}
+
+data VisitPushResult [copy] {
+    ok: bool;
+    visit_len: u64;
+}
+
+machine push_record_fields_to_visit_reverse(
+    fields: @[AggregateFieldDecl],
+    field_start: u64,
+    cursor: u64,
+    visit_stack: @mutable [ScalarVisitFrame],
+    visit_len: u64
+) -> VisitPushResult
+    requires field_start <= cursor
+    requires cursor <= fields.length
+    requires visit_stack.length >= EXPAND_VISIT_CAPACITY
+    requires visit_len <= EXPAND_VISIT_CAPACITY
+    ensures result.visit_len <= EXPAND_VISIT_CAPACITY
+    terminates by cursor - field_start
+{
+    match cursor == field_start {
+        true -> VisitPushResult { ok: true, visit_len: visit_len },
+        false -> {
+            let field_index: u64 = cursor - 1u64;
+            let field: AggregateFieldDecl = fields[field_index];
+            match field.is_erased {
+                true -> push_record_fields_to_visit_reverse(fields, field_start, field_index, visit_stack, visit_len),
+                false ->
+                    match visit_len < EXPAND_VISIT_CAPACITY {
+                        false -> VisitPushResult { ok: false, visit_len: visit_len },
+                        true -> {
+                            visit_stack[visit_len] = ScalarVisitFrame {
+                                kind: VISIT_FIELD,
+                                primary: field_index,
+                                secondary: 0u64,
+                                length: 0u64
+                            };
+                            push_record_fields_to_visit_reverse(fields, field_start, field_index, visit_stack, visit_len + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine invalid_expand_result(
+) -> ExpandScalarFieldsResult
+    ensures !result.is_valid
+{
+    ExpandScalarFieldsResult { is_valid: false, leaf_count: 0u64, segment_count: 0u64 }
+}
+
+machine expand_scalar_fields_loop(
+    declarations: @[AggregateTypeDecl],
+    fields: @[AggregateFieldDecl],
+    nodes: @[AggregatePlanNode],
+    node_count: u64,
+    identity_table: @IdentityNodeTable,
+    visit_stack: @mutable [ScalarVisitFrame],
+    visit_len: u64,
+    path_stack: @mutable [CanonicalPathSegment],
+    path_len: u64,
+    out_leaves: @mutable [ExpectedScalarLeaf],
+    leaf_count: u64,
+    out_segments: @mutable [CanonicalPathSegment],
+    segment_count: u64,
+    remaining_steps: u64
+) -> ExpandScalarFieldsResult
+    requires node_count <= nodes.length
+    requires visit_stack.length >= EXPAND_VISIT_CAPACITY
+    requires visit_len <= EXPAND_VISIT_CAPACITY
+    requires path_stack.length >= EXPAND_PATH_CAPACITY
+    requires path_len <= EXPAND_PATH_CAPACITY
+    requires leaf_count <= out_leaves.length
+    requires segment_count <= out_segments.length
+    ensures !result.is_valid || (result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length)
+    terminates by remaining_steps
+{
+    match visit_len == 0u64 {
+        true -> ExpandScalarFieldsResult {
+                is_valid: true,
+                leaf_count: leaf_count,
+                segment_count: segment_count
+            },
+        false ->
+            match remaining_steps == 0u64 {
+                true -> invalid_expand_result(),
+                false -> {
+                    let next_visit_len: u64 = visit_len - 1u64;
+                    let frame: ScalarVisitFrame = visit_stack[next_visit_len];
+                    match frame.kind == VISIT_NODE {
+                        true ->
+                            match frame.primary < node_count {
+                                false -> invalid_expand_result(),
+                                true -> {
+                                    let node: AggregatePlanNode = nodes[frame.primary];
+                                    match node.has_count && node.leaf_count == 0u64 {
+                                        true ->
+                                            expand_scalar_fields_loop(
+                                                declarations,
+                                                fields,
+                                                nodes,
+                                                node_count,
+                                                identity_table,
+                                                visit_stack,
+                                                next_visit_len,
+                                                path_stack,
+                                                path_len,
+                                                out_leaves,
+                                                leaf_count,
+                                                out_segments,
+                                                segment_count,
+                                                remaining_steps - 1u64
+                                            ),
+                                        false ->
+                                            match node.node_kind == AGGREGATE_NODE_SCALAR {
+                                                true ->
+                                                    match node.decl_index < declarations.length && leaf_count < out_leaves.length && path_len <= out_segments.length - segment_count {
+                                                        false -> invalid_expand_result(),
+                                                        true -> {
+                                                            let decl: AggregateTypeDecl = declarations[node.decl_index];
+                                                            copy_path_segments(path_stack, out_segments, segment_count, path_len, 0u64);
+                                                            let restr_kind: u8 = match decl.has_scalar_restriction {
+                                                                true -> decl.restriction_kind,
+                                                                false -> SCALAR_RESTRICTION_NONE
+                                                            };
+                                                            out_leaves[leaf_count] = ExpectedScalarLeaf {
+                                                                path_start: segment_count,
+                                                                path_len: path_len,
+                                                                logical_scalar_type_tag: decl.scalar_type_tag,
+                                                                stored_scalar_type_tag: decl.scalar_type_tag,
+                                                                restriction_kind: restr_kind,
+                                                                restriction_min_unsigned: decl.restriction_min_unsigned,
+                                                                restriction_max_unsigned: decl.restriction_max_unsigned,
+                                                                restriction_min_signed: decl.restriction_min_signed,
+                                                                restriction_max_signed: decl.restriction_max_signed
+                                                            };
+                                                            expand_scalar_fields_loop(
+                                                                declarations,
+                                                                fields,
+                                                                nodes,
+                                                                node_count,
+                                                                identity_table,
+                                                                visit_stack,
+                                                                next_visit_len,
+                                                                path_stack,
+                                                                path_len,
+                                                                out_leaves,
+                                                                leaf_count + 1u64,
+                                                                out_segments,
+                                                                segment_count + path_len,
+                                                                remaining_steps - 1u64
+                                                            )
+                                                        }
+                                                    },
+                                                false ->
+                                                    match node.node_kind == AGGREGATE_NODE_RECORD {
+                                                        true ->
+                                                            match node.decl_index < declarations.length {
+                                                                false -> invalid_expand_result(),
+                                                                true -> {
+                                                                    let decl: AggregateTypeDecl = declarations[node.decl_index];
+                                                                    match decl.field_start <= fields.length && decl.field_count <= fields.length - decl.field_start {
+                                                                        false -> invalid_expand_result(),
+                                                                        true -> {
+                                                                            let pushed: VisitPushResult = push_record_fields_to_visit_reverse(
+                                                                                fields,
+                                                                                decl.field_start,
+                                                                                decl.field_start + decl.field_count,
+                                                                                visit_stack,
+                                                                                next_visit_len
+                                                                            );
+                                                                            match pushed.ok {
+                                                                                false -> invalid_expand_result(),
+                                                                                true ->
+                                                                                    expand_scalar_fields_loop(
+                                                                                        declarations,
+                                                                                        fields,
+                                                                                        nodes,
+                                                                                        node_count,
+                                                                                        identity_table,
+                                                                                        visit_stack,
+                                                                                        pushed.visit_len,
+                                                                                        path_stack,
+                                                                                        path_len,
+                                                                                        out_leaves,
+                                                                                        leaf_count,
+                                                                                        out_segments,
+                                                                                        segment_count,
+                                                                                        remaining_steps - 1u64
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                        false ->
+                                                            match node.node_kind == AGGREGATE_NODE_ARRAY && next_visit_len < EXPAND_VISIT_CAPACITY {
+                                                                false -> invalid_expand_result(),
+                                                                true -> {
+                                                                    visit_stack[next_visit_len] = ScalarVisitFrame {
+                                                                        kind: VISIT_ELEMENT,
+                                                                        primary: node.element_node_index,
+                                                                        secondary: 0u64,
+                                                                        length: node.array_length
+                                                                    };
+                                                                    expand_scalar_fields_loop(
+                                                                        declarations,
+                                                                        fields,
+                                                                        nodes,
+                                                                        node_count,
+                                                                        identity_table,
+                                                                        visit_stack,
+                                                                        next_visit_len + 1u64,
+                                                                        path_stack,
+                                                                        path_len,
+                                                                        out_leaves,
+                                                                        leaf_count,
+                                                                        out_segments,
+                                                                        segment_count,
+                                                                        remaining_steps - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            },
+                        false ->
+                            match frame.kind == VISIT_FIELD {
+                                true ->
+                                    match frame.primary < fields.length && path_len < EXPAND_PATH_CAPACITY && next_visit_len < EXPAND_VISIT_CAPACITY {
+                                        false -> invalid_expand_result(),
+                                        true -> {
+                                            let field: AggregateFieldDecl = fields[frame.primary];
+                                            path_stack[path_len] = CanonicalPathSegment { kind: AGGREGATE_PATH_FIELD, value: field.field_id };
+                                            let next_path_len: u64 = path_len + 1u64;
+                                            visit_stack[next_visit_len] = ScalarVisitFrame {
+                                                kind: VISIT_POP,
+                                                primary: 0u64,
+                                                secondary: 0u64,
+                                                length: 0u64
+                                            };
+                                            let after_pop_push: u64 = next_visit_len + 1u64;
+                                            match field.field_kind == AGGREGATE_FIELD_STRUCTURAL {
+                                                true -> {
+                                                    let child_lookup: IdentityNodeLookup = identity_node_table_get(
+                                                        identity_table,
+                                                        field.child_structural_type_id
+                                                    );
+                                                    match child_lookup.found && after_pop_push < EXPAND_VISIT_CAPACITY {
+                                                        false -> invalid_expand_result(),
+                                                        true -> {
+                                                            visit_stack[after_pop_push] = ScalarVisitFrame {
+                                                                kind: VISIT_NODE,
+                                                                primary: child_lookup.node_index,
+                                                                secondary: 0u64,
+                                                                length: 0u64
+                                                            };
+                                                            expand_scalar_fields_loop(
+                                                                declarations,
+                                                                fields,
+                                                                nodes,
+                                                                node_count,
+                                                                identity_table,
+                                                                visit_stack,
+                                                                after_pop_push + 1u64,
+                                                                path_stack,
+                                                                next_path_len,
+                                                                out_leaves,
+                                                                leaf_count,
+                                                                out_segments,
+                                                                segment_count,
+                                                                remaining_steps - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                false ->
+                                                    match field.field_kind == AGGREGATE_FIELD_SCALAR && leaf_count < out_leaves.length && next_path_len <= out_segments.length - segment_count {
+                                                        false -> invalid_expand_result(),
+                                                        true -> {
+                                                            copy_path_segments(path_stack, out_segments, segment_count, next_path_len, 0u64);
+                                                            let stored_tag: u32 = match field.has_stored_scalar {
+                                                                true -> field.stored_scalar_type_tag,
+                                                                false -> field.scalar_type_tag
+                                                            };
+                                                            out_leaves[leaf_count] = ExpectedScalarLeaf {
+                                                                path_start: segment_count,
+                                                                path_len: next_path_len,
+                                                                logical_scalar_type_tag: field.scalar_type_tag,
+                                                                stored_scalar_type_tag: stored_tag,
+                                                                restriction_kind: field.restriction_kind,
+                                                                restriction_min_unsigned: field.restriction_min_unsigned,
+                                                                restriction_max_unsigned: field.restriction_max_unsigned,
+                                                                restriction_min_signed: field.restriction_min_signed,
+                                                                restriction_max_signed: field.restriction_max_signed
+                                                            };
+                                                            expand_scalar_fields_loop(
+                                                                declarations,
+                                                                fields,
+                                                                nodes,
+                                                                node_count,
+                                                                identity_table,
+                                                                visit_stack,
+                                                                after_pop_push,
+                                                                path_stack,
+                                                                next_path_len,
+                                                                out_leaves,
+                                                                leaf_count + 1u64,
+                                                                out_segments,
+                                                                segment_count + next_path_len,
+                                                                remaining_steps - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match frame.kind == VISIT_ELEMENT {
+                                        true ->
+                                            match frame.secondary < frame.length {
+                                                false ->
+                                                    expand_scalar_fields_loop(
+                                                        declarations,
+                                                        fields,
+                                                        nodes,
+                                                        node_count,
+                                                        identity_table,
+                                                        visit_stack,
+                                                        next_visit_len,
+                                                        path_stack,
+                                                        path_len,
+                                                        out_leaves,
+                                                        leaf_count,
+                                                        out_segments,
+                                                        segment_count,
+                                                        remaining_steps - 1u64
+                                                    ),
+                                                true ->
+                                                    match path_len < EXPAND_PATH_CAPACITY && next_visit_len + 3u64 <= EXPAND_VISIT_CAPACITY {
+                                                        false -> invalid_expand_result(),
+                                                        true -> {
+                                                            visit_stack[next_visit_len] = ScalarVisitFrame {
+                                                                kind: VISIT_ELEMENT,
+                                                                primary: frame.primary,
+                                                                secondary: frame.secondary + 1u64,
+                                                                length: frame.length
+                                                            };
+                                                            path_stack[path_len] = CanonicalPathSegment {
+                                                                kind: AGGREGATE_PATH_FIXED_INDEX,
+                                                                value: frame.secondary
+                                                            };
+                                                            visit_stack[next_visit_len + 1u64] = ScalarVisitFrame {
+                                                                kind: VISIT_POP,
+                                                                primary: 0u64,
+                                                                secondary: 0u64,
+                                                                length: 0u64
+                                                            };
+                                                            visit_stack[next_visit_len + 2u64] = ScalarVisitFrame {
+                                                                kind: VISIT_NODE,
+                                                                primary: frame.primary,
+                                                                secondary: 0u64,
+                                                                length: 0u64
+                                                            };
+                                                            expand_scalar_fields_loop(
+                                                                declarations,
+                                                                fields,
+                                                                nodes,
+                                                                node_count,
+                                                                identity_table,
+                                                                visit_stack,
+                                                                next_visit_len + 3u64,
+                                                                path_stack,
+                                                                path_len + 1u64,
+                                                                out_leaves,
+                                                                leaf_count,
+                                                                out_segments,
+                                                                segment_count,
+                                                                remaining_steps - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            },
+                                        false ->
+                                            match frame.kind == VISIT_POP && path_len > 0u64 {
+                                                false -> invalid_expand_result(),
+                                                true ->
+                                                    expand_scalar_fields_loop(
+                                                        declarations,
+                                                        fields,
+                                                        nodes,
+                                                        node_count,
+                                                        identity_table,
+                                                        visit_stack,
+                                                        next_visit_len,
+                                                        path_stack,
+                                                        path_len - 1u64,
+                                                        out_leaves,
+                                                        leaf_count,
+                                                        out_segments,
+                                                        segment_count,
+                                                        remaining_steps - 1u64
+                                                    )
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine expand_aggregate_scalar_fields(
+    declarations: @[AggregateTypeDecl],
+    fields: @[AggregateFieldDecl],
+    nodes: @[AggregatePlanNode],
+    node_count: u64,
+    root_index: u64,
+    identity_table: @IdentityNodeTable,
+    out_leaves: @mutable [ExpectedScalarLeaf],
+    out_segments: @mutable [CanonicalPathSegment]
+) -> ExpandScalarFieldsResult
+    requires node_count <= nodes.length
+    requires root_index < node_count
+    ensures !result.is_valid || (result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length)
+{
+    mutable visit_stack: [ScalarVisitFrame; 128] = zero_value::<[ScalarVisitFrame; 128]>();
+    mutable path_stack: [CanonicalPathSegment; 32] = zero_value::<[CanonicalPathSegment; 32]>();
+    visit_stack[0u64] = ScalarVisitFrame {
+        kind: VISIT_NODE,
+        primary: root_index,
+        secondary: 0u64,
+        length: 0u64
+    };
+    expand_scalar_fields_loop(
+        declarations,
+        fields,
+        nodes,
+        node_count,
+        identity_table,
+        @mutable visit_stack[..],
+        1u64,
+        @mutable path_stack[..],
+        0u64,
+        out_leaves,
+        0u64,
+        out_segments,
+        0u64,
+        4096u64
+    )
+}
+
+// Declared scalar validation and storage-carrier binding
+// (mirrors `declared_scalar_fields`, `TerminalAggregateValue::validate_scalar_against`,
+//  and `TerminalAggregateValue::set_declared_scalar_storage`).
+
+machine canonical_paths_equal(
+    left_segments: @[CanonicalPathSegment],
+    left_start: u64,
+    right_segments: @[CanonicalPathSegment],
+    right_start: u64,
+    count: u64,
+    index: u64
+) -> bool
+    requires left_start <= left_segments.length
+    requires count <= left_segments.length - left_start
+    requires right_start <= right_segments.length
+    requires count <= right_segments.length - right_start
+    requires index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> true,
+        true -> {
+            let left_seg: CanonicalPathSegment = left_segments[left_start + index];
+            let right_seg: CanonicalPathSegment = right_segments[right_start + index];
+            match left_seg.kind == right_seg.kind && left_seg.value == right_seg.value {
+                false -> false,
+                true -> canonical_paths_equal(left_segments, left_start, right_segments, right_start, count, index + 1u64)
+            }
+        }
+    }
+}
+
+data CaseLookup [copy] {
+    found: bool;
+    case_index: u64;
+}
+
+machine find_case_by_id_loop(
+    cases: @[AggregateCaseDecl],
+    case_start: u64,
+    case_count: u64,
+    case_offset: u64,
+    target_case_id: u64
+) -> CaseLookup
+    requires case_start <= cases.length
+    requires case_count <= cases.length - case_start
+    requires case_offset <= case_count
+    ensures !result.found || result.case_index < cases.length
+    terminates by case_count - case_offset
+{
+    match case_offset < case_count {
+        false -> CaseLookup { found: false, case_index: 0u64 },
+        true -> {
+            let idx: u64 = case_start + case_offset;
+            match cases[idx].case_id == target_case_id {
+                true -> CaseLookup { found: true, case_index: idx },
+                false -> find_case_by_id_loop(cases, case_start, case_count, case_offset + 1u64, target_case_id)
+            }
+        }
+    }
+}
+
+machine check_and_apply_expected_leaves_loop(
+    expected_leaves: @[ExpectedScalarLeaf],
+    expected_segments: @[CanonicalPathSegment],
+    supplied_fields: @mutable [SuppliedScalarField],
+    supplied_segments: @[CanonicalPathSegment],
+    count: u64,
+    index: u64,
+    mutate_stored_scalar: bool
+) -> bool
+    requires count <= expected_leaves.length
+    requires count <= supplied_fields.length
+    requires index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> true,
+        true -> {
+            let expected: ExpectedScalarLeaf = expected_leaves[index];
+            let supplied: SuppliedScalarField = supplied_fields[index];
+            let path_ok: bool = match supplied.path_len == expected.path_len && expected.path_start <= expected_segments.length && expected.path_len <= expected_segments.length - expected.path_start
+                    && supplied.path_start <= supplied_segments.length && supplied.path_len <= supplied_segments.length - supplied.path_start {
+                false -> false,
+                true -> canonical_paths_equal(expected_segments, expected.path_start, supplied_segments, supplied.path_start, expected.path_len, 0u64)
+            };
+            let stored_ok: bool = match mutate_stored_scalar {
+                true -> true,
+                false -> supplied.stored_scalar_type_tag == expected.stored_scalar_type_tag
+            };
+            let scalar_ok: bool = supplied.is_scalar_contents && path_ok && stored_ok && supplied.logical_scalar_type_tag == expected.logical_scalar_type_tag
+                && scalar_value_satisfies_restriction(
+                expected.restriction_kind,
+                expected.restriction_min_unsigned,
+                expected.restriction_max_unsigned,
+                expected.restriction_min_signed,
+                expected.restriction_max_signed,
+                supplied.is_signed,
+                supplied.unsigned_value,
+                supplied.signed_value
+            ) && scalar_value_fits_storage(expected.stored_scalar_type_tag, supplied.is_signed, supplied.unsigned_value, supplied.signed_value);
+            match scalar_ok {
+                false -> false,
+                true -> {
+                    match mutate_stored_scalar {
+                        true -> {
+                            supplied_fields[index].stored_scalar_type_tag = expected.stored_scalar_type_tag;
+                        },
+                        false -> {}
+                    };
+                    check_and_apply_expected_leaves_loop(
+                        expected_leaves,
+                        expected_segments,
+                        supplied_fields,
+                        supplied_segments,
+                        count,
+                        index + 1u64,
+                        mutate_stored_scalar
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine check_and_apply_case_fields_loop(
+    fields: @[AggregateFieldDecl],
+    field_start: u64,
+    supplied_fields: @mutable [SuppliedScalarField],
+    supplied_segments: @[CanonicalPathSegment],
+    count: u64,
+    index: u64,
+    mutate_stored_scalar: bool
+) -> bool
+    requires field_start <= fields.length
+    requires count <= fields.length - field_start
+    requires count <= supplied_fields.length
+    requires index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> true,
+        true -> {
+            let field: AggregateFieldDecl = fields[field_start + index];
+            let supplied: SuppliedScalarField = supplied_fields[index];
+            match field.is_erased || field.field_kind != AGGREGATE_FIELD_SCALAR || !supplied.is_scalar_contents {
+                true -> false,
+                false -> {
+                    let stored_tag: u32 = match field.has_stored_scalar {
+                        true -> field.stored_scalar_type_tag,
+                        false -> field.scalar_type_tag
+                    };
+                    let path_ok: bool = match supplied.path_len == 1u64 && supplied.path_start < supplied_segments.length {
+                        false -> false,
+                        true -> {
+                            let seg: CanonicalPathSegment = supplied_segments[supplied.path_start];
+                            seg.kind == AGGREGATE_PATH_FIELD && seg.value == field.field_id
+                        }
+                    };
+                    let stored_ok: bool = match mutate_stored_scalar {
+                        true -> true,
+                        false -> supplied.stored_scalar_type_tag == stored_tag
+                    };
+                    let scalar_ok: bool = path_ok && stored_ok && supplied.logical_scalar_type_tag == field.scalar_type_tag && scalar_value_satisfies_restriction(
+                        field.restriction_kind,
+                        field.restriction_min_unsigned,
+                        field.restriction_max_unsigned,
+                        field.restriction_min_signed,
+                        field.restriction_max_signed,
+                        supplied.is_signed,
+                        supplied.unsigned_value,
+                        supplied.signed_value
+                    ) && scalar_value_fits_storage(stored_tag, supplied.is_signed, supplied.unsigned_value, supplied.signed_value);
+                    match scalar_ok {
+                        false -> false,
+                        true -> {
+                            match mutate_stored_scalar {
+                                true -> {
+                                    supplied_fields[index].stored_scalar_type_tag = stored_tag;
+                                },
+                                false -> {}
+                            };
+                            check_and_apply_case_fields_loop(fields, field_start, supplied_fields, supplied_segments, count, index + 1u64, mutate_stored_scalar)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_or_bind_declared_scalar_fields(
+    declarations: @[AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[AggregateFieldDecl],
+    cases: @[AggregateCaseDecl],
+    root_decl_index: u64,
+    value_structural_type_id: u64,
+    has_result_case: bool,
+    selected_case_id: u64,
+    supplied_fields: @mutable [SuppliedScalarField],
+    supplied_count: u64,
+    supplied_segments: @[CanonicalPathSegment],
+    mutate_stored_scalar: bool
+) -> bool
+    requires decl_count <= declarations.length
+    requires root_decl_index < decl_count
+    requires supplied_count <= supplied_fields.length
+{
+    let root_decl: AggregateTypeDecl = declarations[root_decl_index];
+    match root_decl.structural_type_id != value_structural_type_id || root_decl.has_quotient_carrier {
+        true -> false,
+        false ->
+            match has_result_case {
+                false -> {
+                    let is_scalar_carrier_shape: bool = root_decl.shape_kind == AGGREGATE_SHAPE_RECORD || root_decl.shape_kind == AGGREGATE_SHAPE_FIXED_ARRAY
+                        || root_decl.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR;
+                    match is_scalar_carrier_shape {
+                        false -> false,
+                        true -> {
+                            mutable scratch_nodes: [AggregatePlanNode; 64] = zero_value::<[AggregatePlanNode; 64]>();
+                            mutable scratch_table: IdentityNodeTable = identity_node_table_empty();
+                            let plan: AggregatePlanResult = build_aggregate_plan(
+                                declarations,
+                                decl_count,
+                                fields,
+                                cases,
+                                root_decl_index,
+                                false,
+                                @mutable scratch_nodes[..],
+                                @mutable scratch_table
+                            );
+                            match plan.is_valid && plan.is_scalar_only && plan.leaf_count == supplied_count {
+                                false -> false,
+                                true -> {
+                                    mutable expected_leaves: [ExpectedScalarLeaf; 64] = zero_value::<[ExpectedScalarLeaf; 64]>();
+                                    mutable expected_segments: [CanonicalPathSegment; 256] = zero_value::<[CanonicalPathSegment; 256]>();
+                                    let expanded: ExpandScalarFieldsResult = expand_aggregate_scalar_fields(
+                                        declarations,
+                                        fields,
+                                        @scratch_nodes[..],
+                                        plan.node_count,
+                                        plan.root_index,
+                                        @scratch_table,
+                                        @mutable expected_leaves[..],
+                                        @mutable expected_segments[..]
+                                    );
+                                    match expanded.is_valid && expanded.leaf_count == supplied_count {
+                                        false -> false,
+                                        true ->
+                                            check_and_apply_expected_leaves_loop(
+                                                @expected_leaves[..],
+                                                @expected_segments[..],
+                                                supplied_fields,
+                                                supplied_segments,
+                                                supplied_count,
+                                                0u64,
+                                                mutate_stored_scalar
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                true ->
+                    match result_cases_allowed(root_decl.shape_kind, root_decl.field_count) && root_decl.case_start <= cases.length && root_decl.case_count <= cases.length - root_decl.case_start {
+                        false -> false,
+                        true -> {
+                            let found_case: CaseLookup = find_case_by_id_loop(cases, root_decl.case_start, root_decl.case_count, 0u64, selected_case_id);
+                            match found_case.found {
+                                false -> false,
+                                true -> {
+                                    let case_decl: AggregateCaseDecl = cases[found_case.case_index];
+                                    match case_decl.field_count == supplied_count && case_decl.field_start <= fields.length && case_decl.field_count <= fields.length - case_decl.field_start {
+                                        false -> false,
+                                        true ->
+                                            check_and_apply_case_fields_loop(
+                                                fields,
+                                                case_decl.field_start,
+                                                supplied_fields,
+                                                supplied_segments,
+                                                supplied_count,
+                                                0u64,
+                                                mutate_stored_scalar
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine validate_aggregate_scalar_fields(
+    declarations: @[AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[AggregateFieldDecl],
+    cases: @[AggregateCaseDecl],
+    root_decl_index: u64,
+    value_structural_type_id: u64,
+    has_result_case: bool,
+    selected_case_id: u64,
+    supplied_fields: @mutable [SuppliedScalarField],
+    supplied_count: u64,
+    supplied_segments: @[CanonicalPathSegment]
+) -> bool
+    requires decl_count <= declarations.length
+    requires root_decl_index < decl_count
+    requires supplied_count <= supplied_fields.length
+{
+    check_or_bind_declared_scalar_fields(
+        declarations,
+        decl_count,
+        fields,
+        cases,
+        root_decl_index,
+        value_structural_type_id,
+        has_result_case,
+        selected_case_id,
+        supplied_fields,
+        supplied_count,
+        supplied_segments,
+        false
+    )
+}
+
+public machine set_aggregate_declared_scalar_storage(
+    declarations: @[AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[AggregateFieldDecl],
+    cases: @[AggregateCaseDecl],
+    root_decl_index: u64,
+    value_structural_type_id: u64,
+    has_result_case: bool,
+    selected_case_id: u64,
+    supplied_fields: @mutable [SuppliedScalarField],
+    supplied_count: u64,
+    supplied_segments: @[CanonicalPathSegment]
+) -> bool
+    requires decl_count <= declarations.length
+    requires root_decl_index < decl_count
+    requires supplied_count <= supplied_fields.length
+{
+    check_or_bind_declared_scalar_fields(
+        declarations,
+        decl_count,
+        fields,
+        cases,
+        root_decl_index,
+        value_structural_type_id,
+        has_result_case,
+        selected_case_id,
+        supplied_fields,
+        supplied_count,
+        supplied_segments,
+        true
+    )
 }
