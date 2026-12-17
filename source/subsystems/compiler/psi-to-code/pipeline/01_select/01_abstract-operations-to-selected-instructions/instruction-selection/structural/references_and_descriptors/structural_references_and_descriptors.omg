@@ -1,4 +1,4 @@
-public data DescriptorTableOpKind {
+public data DescriptorTableOpKind [copy] {
     case ActivateTaskRegister;
     case ReloadCodeSegment;
     case ReloadDataSegment;
@@ -6,7 +6,7 @@ public data DescriptorTableOpKind {
     case ReadTaskRegister;
 }
 
-public data DescriptorTablePlan {
+public data DescriptorTablePlan [copy] {
     valid: bool;
     gdt_byte_count: u64;
     tss_byte_count: u64;
@@ -16,7 +16,7 @@ public data DescriptorTablePlan {
     memory_access_count: u64;
 }
 
-public data IndexExtensionKind {
+public data IndexExtensionKind [copy] {
     case Identity64;
     case ZeroExtendU8;
     case ZeroExtendU16;
@@ -27,7 +27,7 @@ public data IndexExtensionKind {
     case Invalid;
 }
 
-public data AddressOriginKind {
+public data AddressOriginKind [copy] {
     case RootViewConsumeSlot;
     case RootViewNoSlot;
     case StoragePointerWithSlots;
@@ -35,26 +35,26 @@ public data AddressOriginKind {
     case InvalidFirstSlot;
 }
 
-public data PointerChaseSlot {
+public data PointerChaseSlot [copy] {
     byte_offset: u64;
     index_start: u64;
     index_end: u64;
     scalar_descriptor: bool;
 }
 
-public data PointerChaseResult {
+public data PointerChaseResult [copy] {
     valid: bool;
     leaf_index_start: u64;
     load_count: u64;
 }
 
-public data FootprintWriteKind {
+public data FootprintWriteKind [copy] {
     case None;
     case Scalar;
     case Structural;
 }
 
-public data MemoryAccessRoleKind {
+public data MemoryAccessRoleKind [copy] {
     case ReadStorage;
     case WriteStorage;
     case ReadIndexedPrimitive;
@@ -62,7 +62,7 @@ public data MemoryAccessRoleKind {
     case WriteIndexedStructural;
 }
 
-public data DescriptorBackingKind {
+public data DescriptorBackingKind [copy] {
     case CompletedViewFastPath;
     case LoadDescriptorPointer;
     case OwnedSequenceOffset;
@@ -71,13 +71,13 @@ public data DescriptorBackingKind {
     case Invalid;
 }
 
-public data DescriptorBackingPlan {
+public data DescriptorBackingPlan [copy] {
     kind: DescriptorBackingKind;
     address_width: u64;
     effective_offset: u64;
 }
 
-public data DescriptorWriteLayout {
+public data DescriptorWriteLayout [copy] {
     byte_size: u64;
     alignment: u64;
     store_count: u64;

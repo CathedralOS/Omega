@@ -1,4 +1,5 @@
 use structural_references_and_descriptors.omg as refs;
+use references_and_descriptors_lowering.omg as rdl;
 
 public trait StructuralReferencesAndDescriptorsTests {
     machine run()
@@ -291,4 +292,343 @@ public machine test_displaced_pointer_and_scaled_stride_planning()
             crash Trap;
         }
     };
+}
+
+machine default_rdl_keys(
+) -> |rdl|::RdConstraintKeys {
+    |rdl|::RdConstraintKeys {
+        materialize_i64: 1u32,
+        copy_i64: 2u32,
+        frame_address: 3u32,
+        address_offset: 4u32,
+        byte_view_address: 5u32,
+        add_shifted_left: 6u32,
+        word_binary: 7u32,
+        extend_integer_word: 8u32,
+        load64: 9u32,
+        store: 10u32,
+        compare_i64_zero: 11u32,
+        materialize_boolean: 12u32,
+        task_register_activate: 13u32,
+        has_task_register_activate: true,
+        code_segment_reload: 14u32,
+        has_code_segment_reload: true,
+        data_segment_reload: 15u32,
+        has_data_segment_reload: true,
+        segment_selector_read: 16u32,
+        has_segment_selector_read: true,
+        task_register_read: 17u32,
+        has_task_register_read: true
+    }
+}
+
+public machine test_descriptor_tables_and_runtime_address_lowering()
+    satisfies StructuralReferencesAndDescriptorsTests::run
+    crashes? Trap
+{
+    mutable st: |rdl|::RdEmitState = |rdl|::RdEmitState {
+        arch: |rdl|::RD_ARCH_X86_64,
+        max_add_shifted_left: 3u64,
+        keys: default_rdl_keys(),
+        next_vreg: 100u32,
+        inst_len: 0u64,
+        fp_len: 0u64,
+        slot_len: 0u64,
+        ptr_len: 0u64,
+        offset_cache_len: 0u64,
+        scaled_cache_len: 0u64
+    };
+    mutable insts: [|rdl|::RdEmittedInst; 64];
+    mutable fps: [|rdl|::RdEmittedFootprint; 32];
+    mutable off_cache: [|rdl|::RdOffsetCacheEntry; 16];
+    mutable sc_cache: [|rdl|::RdScaledCacheEntry; 16];
+
+    // 1. Descriptor table ops (`descriptor_tables.rs`):
+    // 1a. ActivateTaskRegister (entries=8 -> 64B GDT, 4 footprints, Mat(64) + RegisterAccess(6 ops) = insts 0..1).
+    let tr_spec: |rdl|::DescriptorTableOpSpec = |rdl|::DescriptorTableOpSpec {
+        op_kind: |refs|::DescriptorTableOpKind::ActivateTaskRegister,
+        entries: 8u16,
+        has_result: true,
+        gdt_place: 1u64,
+        gdt_vreg: 10u32,
+        gdt_offset: 0u32,
+        tss_place: 2u64,
+        tss_vreg: 11u32,
+        tss_offset: 0u32,
+        scratch_place: 3u64,
+        scratch_vreg: 12u32,
+        scratch_offset: 0u32,
+        selector_vreg: 13u32,
+        segment_register_tag: 0u8
+    };
+    assert_true(|rdl|::emit_descriptor_table_op(@mutable st, @mutable insts[..], @mutable fps[..], tr_spec).status == |rdl|::RD_OK);
+    assert_true(st.inst_len == 2u64 && insts[0u64].kind == |rdl|::RDIK_MATERIALIZE_I64 && insts[0u64].imm_u64 == 64u64);
+    assert_true(insts[1u64].kind == |rdl|::RDIK_REGISTER_ACCESS_TR_ACTIVATE && insts[1u64].op_count == 6u8);
+    assert_true(st.fp_len == 4u64 && fps[2u64].byte_count == 104u32 && fps[3u64].byte_count == 10u32);
+
+    // 1b. ReloadCodeSegment (3 footprints, Mat(64) + RegisterAccess(5 ops) = insts 2..3) & ReadTaskRegister (inst 4).
+    let cs_spec: |rdl|::DescriptorTableOpSpec = |rdl|::DescriptorTableOpSpec {
+        op_kind: |refs|::DescriptorTableOpKind::ReloadCodeSegment,
+        entries: 8u16,
+        has_result: true,
+        gdt_place: 1u64,
+        gdt_vreg: 10u32,
+        gdt_offset: 0u32,
+        tss_place: 0u64,
+        tss_vreg: 0u32,
+        tss_offset: 0u32,
+        scratch_place: 3u64,
+        scratch_vreg: 12u32,
+        scratch_offset: 0u32,
+        selector_vreg: 13u32,
+        segment_register_tag: 0u8
+    };
+    assert_true(|rdl|::emit_descriptor_table_op(@mutable st, @mutable insts[..], @mutable fps[..], cs_spec).status == |rdl|::RD_OK);
+    assert_true(st.inst_len == 4u64 && insts[3u64].kind == |rdl|::RDIK_REGISTER_ACCESS_SEG_RELOAD_CODE && insts[3u64].op_count == 5u8);
+    assert_true(st.fp_len == 7u64);
+
+    // Negative twin: missing x86 key returns RD_ERR_CUSTODY.
+    st.keys.has_task_register_read = false;
+    let rtr_spec: |rdl|::DescriptorTableOpSpec = |rdl|::DescriptorTableOpSpec {
+        op_kind: |refs|::DescriptorTableOpKind::ReadTaskRegister,
+        entries: 0u16,
+        has_result: true,
+        gdt_place: 0u64,
+        gdt_vreg: 0u32,
+        gdt_offset: 0u32,
+        tss_place: 0u64,
+        tss_vreg: 0u32,
+        tss_offset: 0u32,
+        scratch_place: 0u64,
+        scratch_vreg: 0u32,
+        scratch_offset: 0u32,
+        selector_vreg: 0u32,
+        segment_register_tag: 0u8
+    };
+    assert_true(|rdl|::emit_descriptor_table_op(@mutable st, @mutable insts[..], @mutable fps[..], rtr_spec).status == |rdl|::RD_ERR_CUSTODY);
+
+    // 2. Runtime address scaling & cache reuse (`runtime_address.rs`):
+    // u32 index (ZeroExtendU32) + stride=8 (AddShiftedLeft(3) on x86_64) = insts 4..5, cached in sc_cache[0].
+    let idxs: [|rdl|::RdRuntimeIndex; 1] = [|rdl|::RdRuntimeIndex { index_vreg: 30u32, index_value: 500u64, is_signed: false, bits: 32u64, type_matches_operand: true, stride: 8u32, extent: 16u64, obligation: 600u64, accepted_fact: 601u64 }];
+    let sc1: |rdl|::RdVregResult = |rdl|::emit_scale_indices(@mutable st, @mutable insts[..], @mutable sc_cache[..], @idxs[..], 0u64, 1u64, 40u32, true);
+    assert_true(sc1.status == |rdl|::RD_OK);
+    assert_true(st.inst_len == 6u64 && insts[4u64].kind == |rdl|::RDIK_ZERO_EXTEND_U32 && insts[5u64].kind == |rdl|::RDIK_ADD_SHIFTED_LEFT && insts[5u64].imm_u8 == 3u8);
+    assert_true(st.scaled_cache_len == 1u64);
+
+    // 3. Scalar reference loading (`runtime_address.rs::scalar_reference`) with trailing scalar_descriptor slot:
+    //    preceding slot (0..0, offset 16) -> Load64(16); trailing scalar_descriptor slot (0..1, offset 8) ->
+    //    ZeroExtendU32 + AddShiftedLeft(3) + Load64(8) + Load64(16) = insts 6..10.
+    let pslots: [|refs|::PointerChaseSlot; 2] = [
+        |refs|::PointerChaseSlot {
+            byte_offset: 16u64,
+            index_start: 0u64,
+            index_end: 0u64,
+            scalar_descriptor: false
+        },
+        |refs|::PointerChaseSlot {
+            byte_offset: 8u64,
+            index_start: 0u64,
+            index_end: 1u64,
+            scalar_descriptor: true
+        }
+    ];
+    let sr: |rdl|::RdPairVregResult = |rdl|::emit_scalar_reference(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable off_cache[..],
+        @mutable sc_cache[..],
+        5u64,
+        50u32,
+        false,
+        @idxs[..],
+        @pslots[..],
+        true
+    );
+    assert_true(sr.status == |rdl|::RD_OK && sr.has_value);
+    assert_true(st.inst_len == 11u64 && insts[6u64].kind == |rdl|::RDIK_LOAD64 && insts[9u64].kind == |rdl|::RDIK_LOAD64 && insts[10u64].kind == |rdl|::RDIK_LOAD64);
+}
+
+public machine test_reference_and_descriptor_operands_lowering()
+    satisfies StructuralReferencesAndDescriptorsTests::run
+    crashes? Trap
+{
+    mutable st: |rdl|::RdEmitState = |rdl|::RdEmitState {
+        arch: |rdl|::RD_ARCH_X86_64,
+        max_add_shifted_left: 3u64,
+        keys: default_rdl_keys(),
+        next_vreg: 200u32,
+        inst_len: 0u64,
+        fp_len: 0u64,
+        slot_len: 0u64,
+        ptr_len: 1u64,
+        offset_cache_len: 0u64,
+        scaled_cache_len: 0u64
+    };
+    mutable insts: [|rdl|::RdEmittedInst; 64];
+    mutable fps: [|rdl|::RdEmittedFootprint; 32];
+    mutable slots: [|rdl|::RdLocalSlot; 16];
+    mutable ptrs: [|rdl|::RdPlacePointer; 16];
+    mutable off_cache: [|rdl|::RdOffsetCacheEntry; 16];
+    mutable sc_cache: [|rdl|::RdScaledCacheEntry; 16];
+    ptrs[0u64] = |rdl|::RdPlacePointer { place: 10u64, vreg: 60u32 };
+
+    let no_idxs: [|rdl|::RdRuntimeIndex; 0] = [];
+    let no_slots: [|refs|::PointerChaseSlot; 0] = [];
+
+    // 1. Reference establishment (`reference.rs::establish`) with byte_offset=16 + encoded codec ->
+    //    AddrOffset(16), Mat(codec), FrameAddr, Store(8), Store(0) = insts 0..4, 16B slot, ptr registered.
+    let orig1: |rdl|::ProjectionOriginSpec = |rdl|::ProjectionOriginSpec {
+        place: 10u64,
+        is_byte_view: false,
+        is_element_view: false,
+        has_active_view_offset: false,
+        view_backing_vreg: 0u32,
+        view_offset_vreg: 0u32,
+        storage_pointer_vreg: 60u32
+    };
+    let est_spec: |rdl|::EstablishReferenceSpec = |rdl|::EstablishReferenceSpec {
+        operation: 1u64,
+        result_place: 11u64,
+        origin: orig1,
+        byte_offset: 16u32,
+        has_storage_offset: false,
+        storage_offset_is_u64: false,
+        storage_offset_vreg: 0u32,
+        load_pointer: false,
+        load_codec: false,
+        has_encoded_codec: true,
+        encoded_codec_bits: 777u64,
+        work_is_empty: true
+    };
+    assert_true(|rdl|::emit_reference_establish(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @mutable off_cache[..],
+        @mutable sc_cache[..],
+        est_spec,
+        @no_idxs[..],
+        @no_slots[..]
+    ) == |rdl|::RD_OK);
+    assert_true(st.inst_len == 5u64);
+    assert_true(insts[0u64].kind == |rdl|::RDIK_ADDRESS_OFFSET && insts[0u64].imm_u32 == 16u32);
+    assert_true(insts[1u64].kind == |rdl|::RDIK_MATERIALIZE_I64 && insts[1u64].imm_u64 == 777u64);
+    assert_true(insts[2u64].kind == |rdl|::RDIK_FRAME_ADDRESS);
+    assert_true(insts[3u64].kind == |rdl|::RDIK_STORE && insts[3u64].imm_u32 == 8u32);
+    assert_true(insts[4u64].kind == |rdl|::RDIK_STORE && insts[4u64].imm_u32 == 0u32);
+    assert_true(st.slot_len == 1u64 && slots[0u64].byte_size == 16u32 && st.ptr_len == 2u64);
+
+    // Negative twin: duplicate result_place=11 fails closed.
+    assert_true(|rdl|::emit_reference_establish(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @mutable off_cache[..],
+        @mutable sc_cache[..],
+        est_spec,
+        @no_idxs[..],
+        @no_slots[..]
+    ) == |rdl|::RD_ERR_INVALID);
+
+    // 2. Native borrow_at (`reference.rs::borrow_at`) with element_count -> 16B descriptor (insts 5..7).
+    let ba_spec: |rdl|::BorrowAtSpec = |rdl|::BorrowAtSpec {
+        operation: 2u64,
+        result_place: 12u64,
+        address_vreg: 70u32,
+        has_element_count: true,
+        count_vreg: 71u32,
+        addr_is_address: false,
+        addr_is_unsigned: true,
+        addr_bits: 64u64,
+        count_is_address: false,
+        count_is_unsigned: true,
+        count_bits: 64u64,
+        has_encoded_codec: false,
+        encoded_codec_bits: 0u64
+    };
+    assert_true(|rdl|::emit_borrow_at(@mutable st, @mutable insts[..], @mutable fps[..], @mutable slots[..], @mutable ptrs[..], ba_spec) == |rdl|::RD_OK);
+    assert_true(st.inst_len == 8u64 && slots[1u64].byte_size == 16u32);
+
+    // 3. Opened-package borrowed_argument (`reference.rs::{borrowed_argument, opened_argument}`):
+    //    slot(offset=8, opened_package=true) -> AddrOffset(8), Load64(0), Load64(8), Mat(0), CmpZero, MatBoolEq, WrapSub, Xor, And, Xor = insts 8..17.
+    let open_slots: [|refs|::PointerChaseSlot; 1] = [|refs|::PointerChaseSlot { byte_offset: 8u64, index_start: 0u64, index_end: 0u64, scalar_descriptor: false }];
+    let ba_arg: |rdl|::BorrowedArgumentSpec = |rdl|::BorrowedArgumentSpec {
+        place: 10u64,
+        place_pointer_vreg: 60u32,
+        referent_offset: 0u32,
+        opened_package: true,
+        work_is_empty: true
+    };
+    let opened: |rdl|::RdVregResult = |rdl|::emit_borrowed_argument(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable off_cache[..],
+        @mutable sc_cache[..],
+        ba_arg,
+        @no_idxs[..],
+        @open_slots[..]
+    );
+    assert_true(opened.status == |rdl|::RD_OK);
+    assert_true(st.inst_len == 18u64);
+    assert_true(insts[8u64].kind == |rdl|::RDIK_ADDRESS_OFFSET && insts[8u64].imm_u32 == 8u32);
+    assert_true(insts[12u64].kind == |rdl|::RDIK_COMPARE_I64_ZERO);
+    assert_true(insts[13u64].kind == |rdl|::RDIK_MATERIALIZE_BOOL_EQ);
+    assert_true(insts[14u64].kind == |rdl|::RDIK_WRAPPING_SUB_I64);
+    assert_true(insts[17u64].kind == |rdl|::RDIK_BITWISE_XOR_I64 && insts[17u64].op2 == opened.vreg);
+
+    // 4. Mutability upgrade (`descriptor_operands.rs::upgrade`):
+    //    dynamically sized borrowed byte view (reads backing+length words -> writes 16B descriptor) = insts 18..22.
+    let back_spec: |rdl|::DescriptorBackingSpec = |rdl|::DescriptorBackingSpec {
+        place: 10u64,
+        path_empty: true,
+        runtime_indices_match: true,
+        has_completed_view: false,
+        completed_backing_vreg: 0u32,
+        completed_length_vreg: 0u32,
+        is_element_descriptor: false,
+        is_borrowed_byte_carrier: true,
+        is_owned_element_view: false,
+        owned_elements_offset: 0u32,
+        is_bounded_owned_bytes: false,
+        is_fixed_byte_array: false,
+        byte_offset: 0u32,
+        origin: orig1,
+        work_is_empty: true
+    };
+    let up_spec: |rdl|::MutabilityUpgradeSpec = |rdl|::MutabilityUpgradeSpec {
+        operation: 3u64,
+        result_place: 13u64,
+        has_scalar_result: false,
+        source_is_shared_borrow: true,
+        result_is_affine: true,
+        has_claims_or_quals: false,
+        shapes_match_upgrade: true,
+        target_is_bounded_view: false,
+        backing_spec: back_spec
+    };
+    assert_true(|rdl|::emit_mutability_upgrade(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @mutable off_cache[..],
+        @mutable sc_cache[..],
+        up_spec,
+        @no_idxs[..],
+        @no_slots[..]
+    ) == |rdl|::RD_OK);
+    assert_true(st.inst_len == 23u64);
+    assert_true(insts[18u64].kind == |rdl|::RDIK_LOAD64 && insts[18u64].imm_u32 == 0u32);
+    assert_true(insts[19u64].kind == |rdl|::RDIK_LOAD64 && insts[19u64].imm_u32 == 8u32);
+    assert_true(insts[20u64].kind == |rdl|::RDIK_FRAME_ADDRESS);
+    assert_true(insts[21u64].kind == |rdl|::RDIK_STORE && insts[21u64].imm_u32 == 8u32);
+    assert_true(insts[22u64].kind == |rdl|::RDIK_STORE && insts[22u64].imm_u32 == 0u32);
+    assert_true(st.slot_len == 3u64 && slots[2u64].byte_size == 16u32);
 }
