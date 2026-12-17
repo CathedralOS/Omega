@@ -1,0 +1,45 @@
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use prepared_typed_trees_to_lowered_program.omg as stage05;
+use private_progress.omg;
+use service_ceilings.omg;
+use service_parents.omg;
+
+public machine validate_stage05_lowering_envelope(
+    extent_bits: u64,
+    rank_width_kind: u64,
+    rank_bits: u64
+) -> |stage05|::Stage05LoweringEnvelopeResult {
+    |stage05|::validate_stage05_lowering_envelope(extent_bits, rank_width_kind, rank_bits)
+}
+
+public machine stage05_prepared_typed_trees_to_lowered_program_ready(
+) -> bool {
+    |stage05|::stage05_prepared_typed_trees_to_lowered_program_ready()
+}
+
+public machine private_progress_needed(
+    progress: @[|ir|::MachineProgress],
+    n: u64
+) -> bool
+    terminates by n
+{
+    |private_progress|::needed(progress, n)
+}
+
+public machine finish_service_ceilings(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram
+) {
+    |service_ceilings|::finish(resolved, typed, program);
+}
+
+public machine close_service_parents(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    |service_parents|::close(resolved, typed, program)
+}

@@ -4,6 +4,7 @@
 
 use compile_time_invocations.omg as cti;
 use refusals.omg as ref;
+use compile_time_invocations_entrypoints.omg as entry;
 use demand_and_frontier.omg as demand_stage;
 use constants_orchestration.omg as constants_stage;
 use calls_orchestration.omg as calls_stage;
@@ -2079,4 +2080,14 @@ public machine test_fixed_layout_field_geometry_and_offsets()
     require_ok(tagged.kind == |layout_tagged_pkg|::ENTRY_AT && tagged.key == 7 && tagged.offset == 16);
     let record: |layout_validate_pkg|::ReturnedRecordEntry = |layout_validate_pkg|::returned_record_at(9, 24);
     require_ok(record.kind == |layout_validate_pkg|::ENTRY_AT && record.key == 9 && record.offset_or_container == 24);
+}
+
+public machine test_compile_time_invocations_entrypoints_wiring()
+    satisfies CompileTimeInvocationsTests::run
+    crashes? Trap
+{
+    require_ok(|entry|::compile_time_invocations_ready());
+    require_ok(|entry|::refusal_is_ok(|entry|::refusal_ok()));
+    require_ok(|entry|::is_power_of_two_u64(8u64));
+    require_ok(!|entry|::is_power_of_two_u64(6u64));
 }

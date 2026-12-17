@@ -1,0 +1,53 @@
+use demanded.omg;
+use domain_access_plans.omg;
+use reflection.omg;
+use returned_plan.omg;
+
+public machine unwrap_constrained(
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    root_type: u32
+) -> u32
+    reaches none
+{
+    |demanded|::unwrap_constrained(type_nodes, root_type)
+}
+
+public machine access_plans_waits_for_itself(
+) -> bool
+    reaches none
+{
+    |domain_access_plans|::access_plans_waits_for_itself()
+}
+
+public machine make_symbol_key(
+    arena_index: u32,
+    generation: u32
+) -> |reflection|::SymbolKey
+    reaches none
+{
+    |reflection|::make_symbol_key(arena_index, generation)
+}
+
+public machine symbol_key_equal(
+    left_symbol: |reflection|::SymbolKey,
+    right_symbol: |reflection|::SymbolKey
+) -> bool
+    reaches none
+{
+    |reflection|::symbol_key_equal(left_symbol, right_symbol)
+}
+
+public machine empty_observation_row(
+) -> |returned_plan|::ObservationRow
+    reaches none
+{
+    |returned_plan|::empty_observation_row()
+}
+
+public machine observation_row_has_active_operation(
+    row: |returned_plan|::ObservationRow
+) -> bool
+    reaches none
+{
+    |returned_plan|::observation_row_has_active_operation(row)
+}

@@ -1,0 +1,43 @@
+use compile_time_invocations.omg as cti;
+use fixed_layouts_orchestration.omg as layouts_stage;
+use refusals.omg as ref;
+
+public machine validate_envelope(
+    domain_scope: u8,
+    description_scope: u8
+) -> |cti|::EnvelopeResult
+    reaches none
+{
+    |cti|::validate_envelope(domain_scope, description_scope)
+}
+
+public machine compile_time_invocations_ready(
+) -> bool
+    reaches none
+{
+    |cti|::compile_time_invocations_ready()
+}
+
+public machine refusal_ok(
+) -> |ref|::CtiRefusal
+    reaches none
+{
+    |ref|::refusal_ok()
+}
+
+public machine refusal_is_ok(
+    refusal: |ref|::CtiRefusal
+) -> bool
+    reaches none
+{
+    |ref|::refusal_is_ok(refusal)
+}
+
+public machine is_power_of_two_u64(
+    alignment: u64
+) -> bool
+    ensures !result || alignment > 0u64
+    reaches none
+{
+    |layouts_stage|::is_power_of_two_u64(alignment)
+}
