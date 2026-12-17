@@ -1882,9 +1882,15 @@ fn compute_base_views(
         return base_view;
     }
     let vreg_count = base_view.len();
+    if vreg_count > u32::MAX as usize
+        || copy_edges.len() > u32::MAX as usize
+        || edge_bindings.len() > u32::MAX as usize
+    {
+        return base_view;
+    }
 
     // Outgoing CSR over SSA `CopyI64` edges keyed by `src`.
-    let mut copy_offsets = vec![0usize; vreg_count + 1];
+    let mut copy_offsets = vec![0u32; vreg_count + 1];
     for &(src, dst) in &copy_edges {
         let src_idx = src.0 as usize;
         let dst_idx = dst.0 as usize;
@@ -1896,14 +1902,14 @@ fn compute_base_views(
         copy_offsets[vreg_index + 1] += copy_offsets[vreg_index];
     }
     let mut copy_cursor = copy_offsets[..vreg_count].to_vec();
-    let mut copy_targets = vec![0usize; copy_offsets[vreg_count]];
+    let mut copy_targets = vec![0u32; copy_offsets[vreg_count] as usize];
     for &(src, dst) in &copy_edges {
         let src_idx = src.0 as usize;
         let dst_idx = dst.0 as usize;
         if src_idx < vreg_count && dst_idx < vreg_count {
-            let slot = copy_cursor[src_idx];
-            copy_targets[slot] = dst_idx;
-            copy_cursor[src_idx] = slot + 1;
+            let slot = copy_cursor[src_idx] as usize;
+            copy_targets[slot] = dst.0;
+            copy_cursor[src_idx] += 1;
         }
     }
 
@@ -1911,23 +1917,24 @@ fn compute_base_views(
     edge_bindings.retain(|&(param, arg)| param != arg);
     edge_bindings.sort_unstable();
     edge_bindings.dedup();
-    let mut param_vregs: Vec<usize> = Vec::new();
+    let mut param_vregs: Vec<u32> = Vec::new();
     let mut param_remaining: Vec<u32> = Vec::new();
-    let mut arg_offsets = vec![0usize; vreg_count + 1];
-    let mut arg_watch_pairs: Vec<(usize, usize)> = Vec::with_capacity(edge_bindings.len());
+    let mut arg_offsets = vec![0u32; vreg_count + 1];
+    let mut arg_watch_pairs: Vec<(u32, u32)> = Vec::with_capacity(edge_bindings.len());
     for chunk in edge_bindings.chunk_by(|a, b| a.0 == b.0) {
-        let param_idx = chunk[0].0.0 as usize;
+        let param_u32 = chunk[0].0.0;
+        let param_idx = param_u32 as usize;
         if param_idx >= vreg_count || base_view[param_idx].is_some() {
             continue;
         }
-        let param_slot = param_vregs.len();
-        param_vregs.push(param_idx);
+        let param_slot = param_vregs.len() as u32;
+        param_vregs.push(param_u32);
         param_remaining.push(chunk.len() as u32);
         for &(_, arg) in chunk {
             let arg_idx = arg.0 as usize;
             if arg_idx < vreg_count {
                 arg_offsets[arg_idx + 1] += 1;
-                arg_watch_pairs.push((arg_idx, param_slot));
+                arg_watch_pairs.push((arg.0, param_slot));
             }
         }
     }
@@ -1936,42 +1943,51 @@ fn compute_base_views(
         arg_offsets[vreg_index + 1] += arg_offsets[vreg_index];
     }
     let mut arg_cursor = arg_offsets[..vreg_count].to_vec();
-    let mut arg_watchers = vec![0usize; arg_offsets[vreg_count]];
-    for (arg_idx, param_slot) in arg_watch_pairs {
-        let slot = arg_cursor[arg_idx];
+    let mut arg_watchers = vec![0u32; arg_offsets[vreg_count] as usize];
+    for (arg_u32, param_slot) in arg_watch_pairs {
+        let arg_idx = arg_u32 as usize;
+        let slot = arg_cursor[arg_idx] as usize;
         arg_watchers[slot] = param_slot;
-        arg_cursor[arg_idx] = slot + 1;
+        arg_cursor[arg_idx] += 1;
     }
 
     // Propagate immutable view bases through SSA copies and uniform block parameters in O(V + C + B).
     let mut param_agreed: Vec<Option<(PlaceId, Option<LocalStorageSlotId>)>> =
         vec![None; param_count];
     let mut param_conflicted = vec![false; param_count];
-    let mut worklist = std::collections::VecDeque::new();
+    let mut worklist: std::collections::VecDeque<u32> = std::collections::VecDeque::new();
     for (vreg_index, entry) in base_view.iter().enumerate() {
         if entry.is_some()
             && (copy_offsets[vreg_index] < copy_offsets[vreg_index + 1]
                 || arg_offsets[vreg_index] < arg_offsets[vreg_index + 1])
         {
-            worklist.push_back(vreg_index);
+            worklist.push_back(vreg_index as u32);
         }
     }
-    while let Some(src_index) = worklist.pop_front() {
+    while let Some(src_u32) = worklist.pop_front() {
+        let src_index = src_u32 as usize;
         let Some(view) = base_view[src_index] else {
             continue;
         };
-        for &dst_index in &copy_targets[copy_offsets[src_index]..copy_offsets[src_index + 1]] {
+        let copy_start = copy_offsets[src_index] as usize;
+        let copy_end = copy_offsets[src_index + 1] as usize;
+        for &dst_u32 in &copy_targets[copy_start..copy_end] {
+            let dst_index = dst_u32 as usize;
             if base_view[dst_index].is_none() {
                 base_view[dst_index] = Some(view);
                 if copy_offsets[dst_index] < copy_offsets[dst_index + 1]
                     || arg_offsets[dst_index] < arg_offsets[dst_index + 1]
                 {
-                    worklist.push_back(dst_index);
+                    worklist.push_back(dst_u32);
                 }
             }
         }
-        for &param_slot in &arg_watchers[arg_offsets[src_index]..arg_offsets[src_index + 1]] {
-            let param_idx = param_vregs[param_slot];
+        let arg_start = arg_offsets[src_index] as usize;
+        let arg_end = arg_offsets[src_index + 1] as usize;
+        for &param_slot_u32 in &arg_watchers[arg_start..arg_end] {
+            let param_slot = param_slot_u32 as usize;
+            let param_u32 = param_vregs[param_slot];
+            let param_idx = param_u32 as usize;
             if param_conflicted[param_slot] || base_view[param_idx].is_some() {
                 continue;
             }
@@ -1989,7 +2005,7 @@ fn compute_base_views(
                 if copy_offsets[param_idx] < copy_offsets[param_idx + 1]
                     || arg_offsets[param_idx] < arg_offsets[param_idx + 1]
                 {
-                    worklist.push_back(param_idx);
+                    worklist.push_back(param_u32);
                 }
             }
         }
@@ -1997,14 +2013,16 @@ fn compute_base_views(
     base_view
 }
 
+const REG_USAGE_USE_DEF: u8 = 1 << 0;
+const REG_USAGE_TIED_USE: u8 = 1 << 1;
+const REG_USAGE_FIXED_OPERAND: u8 = 1 << 2;
+
 struct RegisterUsage {
     defs: Vec<u32>,
     inst_defs: Vec<u32>,
     edge_defs: Vec<u32>,
     uses: Vec<u32>,
-    use_def: Vec<bool>,
-    tied_use: Vec<bool>,
-    fixed_operand: Vec<bool>,
+    flags: Vec<u8>,
 }
 
 impl RegisterUsage {
@@ -2018,8 +2036,8 @@ impl RegisterUsage {
                     .or_else(|| operands.iter().find(|other| other.operand == tied_idx))
             {
                 let idx = target.virtual_register.0 as usize;
-                if idx < self.tied_use.len() {
-                    self.tied_use[idx] = true;
+                if idx < self.flags.len() {
+                    self.flags[idx] |= REG_USAGE_TIED_USE;
                 }
             }
         }
@@ -2031,7 +2049,7 @@ impl RegisterUsage {
             return;
         }
         if op.fixed_view.is_some() {
-            self.fixed_operand[idx] = true;
+            self.flags[idx] |= REG_USAGE_FIXED_OPERAND;
         }
         match op.access {
             RegisterOperandAccess::Use => {
@@ -2045,7 +2063,7 @@ impl RegisterUsage {
                 self.defs[idx] = self.defs[idx].saturating_add(1);
                 self.inst_defs[idx] = self.inst_defs[idx].saturating_add(1);
                 self.uses[idx] = self.uses[idx].saturating_add(1);
-                self.use_def[idx] = true;
+                self.flags[idx] |= REG_USAGE_USE_DEF;
             }
         }
     }
@@ -2057,9 +2075,7 @@ impl RegisterUsage {
             inst_defs: vec![0u32; n],
             edge_defs: vec![0u32; n],
             uses: vec![0u32; n],
-            use_def: vec![false; n],
-            tied_use: vec![false; n],
-            fixed_operand: vec![false; n],
+            flags: vec![0u8; n],
         };
         for vreg in &function.virtual_registers {
             let idx = vreg.id.0 as usize;
@@ -2165,7 +2181,7 @@ impl RegisterUsage {
 
     fn is_ssa_value(&self, reg: VirtualRegisterId) -> bool {
         let idx = reg.0 as usize;
-        idx < self.defs.len() && self.defs[idx] <= 1 && !self.use_def[idx]
+        idx < self.defs.len() && self.defs[idx] <= 1 && self.flags[idx] & REG_USAGE_USE_DEF == 0
     }
 
     fn is_edge_only_parameter(&self, reg: VirtualRegisterId) -> bool {
@@ -2174,22 +2190,25 @@ impl RegisterUsage {
             && self.inst_defs[idx] == 0
             && self.edge_defs[idx] > 0
             && self.edge_defs[idx] == self.defs[idx]
-            && !self.use_def[idx]
+            && self.flags[idx] & REG_USAGE_USE_DEF == 0
     }
 
     fn has_use_def(&self, reg: VirtualRegisterId) -> bool {
-        self.use_def.get(reg.0 as usize).copied().unwrap_or(true)
+        self.flags
+            .get(reg.0 as usize)
+            .is_none_or(|&f| f & REG_USAGE_USE_DEF != 0)
     }
 
     fn has_tied_use(&self, reg: VirtualRegisterId) -> bool {
-        self.tied_use.get(reg.0 as usize).copied().unwrap_or(false)
+        self.flags
+            .get(reg.0 as usize)
+            .is_some_and(|&f| f & REG_USAGE_TIED_USE != 0)
     }
 
     fn has_fixed_operand(&self, reg: VirtualRegisterId) -> bool {
-        self.fixed_operand
+        self.flags
             .get(reg.0 as usize)
-            .copied()
-            .unwrap_or(true)
+            .is_none_or(|&f| f & REG_USAGE_FIXED_OPERAND != 0)
     }
 
     fn uses_of(&self, reg: VirtualRegisterId) -> u32 {
