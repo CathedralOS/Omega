@@ -1,0 +1,28 @@
+// Canonical facade entrypoints for the psi_publication_records package.
+// Wires all 3 sibling modules (checked_program_entry, machine_provenance, published_entry).
+
+use checked_program_entry.omg as cpe;
+use machine_provenance.omg as mp;
+use published_entry.omg as pe;
+
+public machine publication_receipt_new(
+    source_signature_identity: [u8; 32],
+    source_machine_name: @[u8],
+    declaration: u32,
+    program_fingerprint: [u8; 32],
+    terminal_entry: u64,
+    out: @mutable |cpe|::CheckedProgramEntryTerminalReceipt
+) -> bool {
+    |cpe|::receipt_new(source_signature_identity, source_machine_name, declaration, program_fingerprint, terminal_entry, out)
+}
+
+public machine publication_text_span_empty(
+) -> |mp|::TextSpan {
+    |mp|::text_span_empty()
+}
+
+public machine publication_custody_simple(
+    kind: u8
+) -> |pe|::DeclarationCustody {
+    |pe|::custody_simple(kind)
+}

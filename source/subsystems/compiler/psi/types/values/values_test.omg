@@ -1,6 +1,7 @@
 use places.omg as pl;
 use signatures.omg as sig;
 use opaque_storage.omg as opq;
+use values_entrypoints.omg as entry;
 
 public trait PsiTypesValuesTests {
     machine run()
@@ -291,4 +292,21 @@ public machine signatures_and_opaque_storage_roundtrip_test()
         && bad_zero_types.status == |opq|::OPAQUE_ERR_REORDERED && hidden_again.status == |opq|::OPAQUE_OK && restore_bad_status == |opq|::OPAQUE_ERR_CHANGED_DURING_CHECK
         && restore_dup_idx == |opq|::OPAQUE_ERR_CHANGED_DURING_CHECK && restore_bad_shape == |opq|::OPAQUE_ERR_CHANGED_DURING_CHECK && still_hidden
         && clean_restore == |opq|::OPAQUE_OK);
+}
+
+public machine test_wired_all_values_entrypoints()
+    satisfies PsiTypesValuesTests::run
+    crashes? Trap
+{
+    mutable no_types: [|opq|::StructuralTypeRow; 0] = [];
+    let no_ids: [u64; 0] = [];
+    let saved: |opq|::SavedOpaqueShapes = |entry|::psi_types_values_take_opaque_storage_shapes(@mutable no_types[..], 0u64, @no_ids[..], 0u64);
+    require_true(saved.status == |opq|::OPAQUE_OK && saved.len == 0u64);
+
+    mutable seg: |pl|::ResolvedSegment;
+    require_true(|entry|::psi_types_values_resolved_segment_eq(seg, seg));
+
+    mutable param: |sig|::StructuralParamDecl;
+    param.multiplicity = |sig|::MULT_UNRESTRICTED;
+    require_true(|entry|::psi_types_values_param_is_unqualified_root(param));
 }

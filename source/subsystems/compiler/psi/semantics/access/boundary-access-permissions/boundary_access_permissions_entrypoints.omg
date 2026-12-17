@@ -1,0 +1,33 @@
+// Canonical facade entrypoints for the psi_semantics_boundary_access_permissions package.
+// Wires all 3 sibling modules (boundary_access_rules, isolated_exposure_and_tables,
+// operation_permission_checks).
+
+use boundary_access_rules.omg as bar;
+use isolated_exposure_and_tables.omg as iet;
+use operation_permission_checks.omg as opc;
+
+public machine boundary_access_non_address_scalar(
+    scalar_kind: u64
+) -> bool {
+    |bar|::non_address_scalar(scalar_kind)
+}
+
+public machine boundary_access_sorted_u64_contains(
+    xs: @[u64],
+    target: u64
+) -> bool
+    reaches none
+{
+    |iet|::sorted_u64_contains(xs, target)
+}
+
+public machine boundary_access_is_entry_machine(
+    module_has_entry: bool,
+    is_module_entry: bool,
+    is_callback_application: bool,
+    machine_id: u64,
+    sorted_private_helpers: @[u64],
+    uncalled_boundary: u64
+) -> bool {
+    |opc|::is_entry_machine(module_has_entry, is_module_entry, is_callback_application, machine_id, sorted_private_helpers, uncalled_boundary)
+}

@@ -1,0 +1,36 @@
+// Canonical facade entrypoints for the psi_machines_core package.
+// Wires all 3 sibling modules (machine, ranking, terminator).
+
+use machine.omg as mc;
+use ranking.omg as rk;
+use terminator.omg as tm;
+
+public machine machines_core_block_index(
+    blocks: @[|mc|::BlockSummary],
+    blocks_count: u64,
+    block_id: u32
+) -> u64
+    requires blocks_count <=
+    blocks.length
+{
+    |mc|::machine_block_index(blocks, blocks_count, block_id)
+}
+
+public machine machines_core_cycle_rank_values_valid(
+    rank_values: @[|rk|::TerminalIntegerRankValue],
+    block_ranks: @[|rk|::TerminalBlockNaturalRank],
+    block_ranks_count: u64,
+    values: |rk|::RankSpan
+) -> bool
+    requires block_ranks_count <= block_ranks.length
+{
+    |rk|::cycle_rank_values_valid(rank_values, block_ranks, block_ranks_count, values)
+}
+
+public machine machines_core_terminator_collect_edges(
+    terminator: |tm|::TerminatorData,
+    successors: @[|tm|::EdgeRow],
+    output_ids: @mutable [u32]
+) -> u64 {
+    |tm|::terminator_collect_edges(terminator, successors, output_ids)
+}

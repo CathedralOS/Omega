@@ -1,6 +1,7 @@
 use boundary_access_rules.omg as bar;
 use operation_permission_checks.omg as opc;
 use isolated_exposure_and_tables.omg as iet;
+use boundary_access_permissions_entrypoints.omg as entry;
 
 public trait BoundaryAccessPermissionsTests {
     machine run()
@@ -474,4 +475,19 @@ public machine test_inline_view_elements_and_provider_arg_origin_checks()
     elem_view_fallback.has_shared_byte_element_view = true;
     let fb_res: |opc|::ProviderArgCheckOutcome = |opc|::classify_provider_argument_origin_check(elem_view_fallback, @decls[..], @mutable scratch[..]);
     assert_true(fb_res.admitted && fb_res.route == |opc|::PROVIDER_ARG_SHARED_BYTE_ELEMENT_VIEW && !fb_res.may_write);
+}
+
+public machine test_wired_all_boundary_access_permissions_entrypoints()
+    satisfies BoundaryAccessPermissionsTests::run
+    crashes? Trap
+{
+    assert_true(|entry|::boundary_access_non_address_scalar(1u64));
+    assert_true(!|entry|::boundary_access_non_address_scalar(5u64));
+
+    let xs: [u64; 3] = [2u64, 5u64, 9u64];
+    assert_true(|entry|::boundary_access_sorted_u64_contains(@xs[..], 5u64));
+    assert_true(!|entry|::boundary_access_sorted_u64_contains(@xs[..], 6u64));
+
+    let helpers: [u64; 1] = [10u64];
+    assert_true(|entry|::boundary_access_is_entry_machine(true, true, false, 1u64, @helpers[..], 0u64));
 }

@@ -1,0 +1,32 @@
+// Canonical facade entrypoints for the psi_types_values package.
+// Wires all 3 sibling modules (opaque_storage, places, signatures).
+
+use opaque_storage.omg as opq;
+use places.omg as pl;
+use signatures.omg as sig;
+
+public machine psi_types_values_take_opaque_storage_shapes(
+    types: @mutable [|opq|::StructuralTypeRow],
+    types_len: u64,
+    opaque_ids: @[u64],
+    opaque_len: u64
+) -> |opq|::SavedOpaqueShapes
+    requires types_len <= types.length
+    requires opaque_len <= opaque_ids.length
+    requires opaque_len <= 16u64
+{
+    |opq|::take_opaque_storage_shapes(types, types_len, opaque_ids, opaque_len)
+}
+
+public machine psi_types_values_resolved_segment_eq(
+    l: |pl|::ResolvedSegment,
+    r: |pl|::ResolvedSegment
+) -> bool {
+    |pl|::resolved_segment_eq(l, r)
+}
+
+public machine psi_types_values_param_is_unqualified_root(
+    p: |sig|::StructuralParamDecl
+) -> bool {
+    |sig|::param_is_unqualified_root(p)
+}
