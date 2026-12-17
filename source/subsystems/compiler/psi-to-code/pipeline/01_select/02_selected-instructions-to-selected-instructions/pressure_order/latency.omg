@@ -1,0 +1,1021 @@
+// 1:1 Omega port of:
+// - source-rust/.../02_selected-instructions-to-selected-instructions/src/pressure_order/latency.rs
+//
+// Pre-allocation list scheduling over pure arithmetic windows, bounded by
+// work budgets and checked by an independent dependency-inversion verifier.
+
+use pressure_order.omg as po;
+
+public const LATENCY_WIDTH: u64 = 32u64;
+public const LATENCY_MAX_BLOCK_ROWS: u64 = 1024u64;
+public const KIND_WRAPPING_MULTIPLY_I64_IMM: u8 = 11u8;
+
+public const SCHEDULE_DISTANCE_ORIGINAL: u64 = 0u64;
+public const SCHEDULE_DISTANCE_NEAR: u64 = 4u64;
+public const SCHEDULE_DISTANCE_HEIGHT: u64 = 32u64;
+
+public const LATENCY_MAX_VISITS: u64 = 65536u64;
+public const LATENCY_MAX_CHECKS: u64 = 65536u64;
+public const LATENCY_MAX_CANDIDATES: u64 = 256u64;
+public const LATENCY_MAX_COMMITS: u64 = 64u64;
+
+public data LatencyRow [copy] {
+    instruction_id: u32;
+    kind: u8;
+    left_use: u32;
+    right_use: u32;
+    defined_register: u32;
+    output_is_def: bool;
+    inputs_are_uses: bool;
+    has_operand_constraint: bool;
+    implicit_use_mask: u64;
+    implicit_def_mask: u64;
+    provenance_clean: bool;
+    clobber_mask: u64;
+}
+
+public data LatencyTrial [copy] {
+    distance: u64;
+    has_machine_filter: bool;
+    machine_id: u64;
+}
+
+public data LatencyBudget [copy] {
+    remaining_visits: u64;
+    remaining_checks: u64;
+    remaining_candidates: u64;
+    remaining_commits: u64;
+}
+
+public data LatencyPlanOutcome [copy] {
+    changed: bool;
+    order_len: u64;
+}
+
+public data LatencyApplyOutcome [copy] {
+    windows_changed: u64;
+    next_budget: LatencyBudget;
+}
+
+public machine empty_latency_row(
+) -> LatencyRow {
+    LatencyRow {
+        instruction_id: 0u32,
+        kind: |po|::KIND_OTHER,
+        left_use: |po|::NO_REGISTER,
+        right_use: |po|::NO_REGISTER,
+        defined_register: |po|::NO_REGISTER,
+        output_is_def: false,
+        inputs_are_uses: false,
+        has_operand_constraint: false,
+        implicit_use_mask: 0u64,
+        implicit_def_mask: 0u64,
+        provenance_clean: false,
+        clobber_mask: 0u64
+    }
+}
+
+public machine clamp_latency_budget(
+    visits: u64,
+    checks: u64,
+    candidates: u64,
+    commits: u64
+) -> LatencyBudget {
+    LatencyBudget {
+        remaining_visits: match visits < LATENCY_MAX_VISITS {
+            true -> visits,
+            false -> LATENCY_MAX_VISITS
+        },
+        remaining_checks: match checks < LATENCY_MAX_CHECKS {
+            true -> checks,
+            false -> LATENCY_MAX_CHECKS
+        },
+        remaining_candidates: match candidates < LATENCY_MAX_CANDIDATES {
+            true -> candidates,
+            false -> LATENCY_MAX_CANDIDATES
+        },
+        remaining_commits: match commits < LATENCY_MAX_COMMITS {
+            true -> commits,
+            false -> LATENCY_MAX_COMMITS
+        }
+    }
+}
+
+public machine row_latency(
+    row: LatencyRow
+) -> u64
+    ensures result <= 3u64
+{
+    match row.kind == |po|::KIND_WRAPPING_MULTIPLY_I64 || row.kind == KIND_WRAPPING_MULTIPLY_I64_IMM {
+        true -> 3u64,
+        false -> 1u64
+    }
+}
+
+public machine row_is_pure(
+    row: LatencyRow
+) -> bool {
+    let kind_ok: bool = row.kind == |po|::KIND_WRAPPING_ADD_I64 || row.kind == |po|::KIND_WRAPPING_SUBTRACT_I64 || row.kind == |po|::KIND_WRAPPING_MULTIPLY_I64
+        || row.kind == KIND_WRAPPING_MULTIPLY_I64_IMM || row.kind == |po|::KIND_BITWISE_AND_I64 || row.kind == |po|::KIND_BITWISE_OR_I64 || row.kind == |po|::KIND_BITWISE_XOR_I64;
+    kind_ok && row.defined_register != |po|::NO_REGISTER && row.output_is_def && row.inputs_are_uses && !row.has_operand_constraint && row.implicit_use_mask == 0u64
+        && row.implicit_def_mask == 0u64 && row.provenance_clean
+}
+
+// True (RAW), anti (WAR), and output (WAW) dependencies. Every admitted row has one result.
+public machine rows_conflict(
+    first: LatencyRow,
+    second: LatencyRow
+) -> bool {
+    let first_writes_second: bool = first.defined_register != |po|::NO_REGISTER && (first.defined_register == second.left_use || first.defined_register == second.right_use
+        || first.defined_register == second.defined_register);
+    let second_writes_first: bool = second.defined_register != |po|::NO_REGISTER && (second.defined_register == first.left_use || second.defined_register == first.right_use);
+    first_writes_second || second_writes_first
+}
+
+// Preserve the last clobber of each flag/register unit even when intervening
+// instructions leave flags alone, and freeze at least one boundary row.
+public machine schedulable_prefix_len(
+    rows: @[LatencyRow],
+    row_start: u64,
+    row_count: u64
+) -> u64
+    requires row_start <= rows.length && row_count <= rows.length - row_start
+    ensures result <= row_count
+{
+    match row_count <= 1u64 {
+        true -> 0u64,
+        false -> scan_reverse(rows, row_start, row_count, row_count, 0u64, row_count - 1u64)
+    }
+
+    machine scan_reverse(
+        rows: @[LatencyRow],
+        row_start: u64,
+        row_count: u64,
+        remaining: u64,
+        later_clobbers: u64,
+        earliest_boundary: u64
+    ) -> u64
+        requires row_start <= rows.length && row_count <= rows.length - row_start && remaining <= row_count && earliest_boundary <= row_count
+        ensures result <= row_count
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> earliest_boundary,
+            false -> {
+                let pos: u64 = remaining - 1u64;
+                let row_idx: u64 = row_start + pos;
+                let mask: u64 = match row_idx < rows.length {
+                    true -> rows[row_idx].clobber_mask,
+                    false -> 0u64
+                };
+                let uncovered: u64 = mask & ~later_clobbers;
+                let next_boundary: u64 = match uncovered != 0u64 {
+                    true -> pos,
+                    false -> earliest_boundary
+                };
+                scan_reverse(rows, row_start, row_count, pos, later_clobbers | mask, next_boundary)
+            }
+        }
+    }
+}
+
+machine window_has_multicycle_op(
+    rows: @[LatencyRow],
+    row_start: u64,
+    row_count: u64,
+    index: u64
+) -> bool
+    requires row_start <= rows.length && row_count <= rows.length - row_start && index <= row_count
+    terminates by row_count - index
+{
+    transition index < row_count {
+        false -> false,
+        true ->
+            match row_latency(rows[row_start + index]) > 1u64 {
+                true -> true,
+                false -> window_has_multicycle_op(rows, row_start, row_count, index + 1u64)
+            }
+    }
+}
+
+public machine plan_latency_window(
+    rows: @[LatencyRow],
+    row_start: u64,
+    row_count: u64,
+    distance: u64,
+    out_order: @mutable [u64]
+) -> LatencyPlanOutcome
+    requires row_start <= rows.length && row_count <= rows.length - row_start && row_count <= out_order.length
+    ensures result.order_len <= row_count
+{
+    let unchanged: LatencyPlanOutcome = LatencyPlanOutcome { changed: false, order_len: 0u64 };
+    match row_count < 4u64 || row_count > LATENCY_WIDTH {
+        true -> unchanged,
+        false ->
+            match window_has_multicycle_op(rows, row_start, row_count, 0u64) {
+                false -> unchanged,
+                true -> {
+                    mutable predecessors: [u64; 32] = [
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    ];
+                    mutable successors: [u64; 32] = [
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    ];
+                    mutable heights: [u64; 32] = [
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    ];
+                    mutable ready: [u64; 32] = [
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    ];
+                    build_dag(rows, row_start, row_count, row_count, @mutable predecessors[..], @mutable successors[..], @mutable heights[..]);
+                    let initial_pending: u64 = (1u64 << row_count) - 1u64;
+                    let ok: bool = schedule_steps(
+                        rows,
+                        row_start,
+                        row_count,
+                        distance,
+                        @predecessors[..],
+                        @successors[..],
+                        @heights[..],
+                        @mutable ready[..],
+                        initial_pending,
+                        0u64,
+                        0u64,
+                        out_order
+                    );
+                    match ok && order_differs_from_identity(out_order, row_count, 0u64) {
+                        true -> LatencyPlanOutcome { changed: true, order_len: row_count },
+                        false -> unchanged
+                    }
+                }
+            }
+    }
+
+    machine build_dag(
+        rows: @[LatencyRow],
+        row_start: u64,
+        row_count: u64,
+        remaining: u64,
+        predecessors: @mutable [u64],
+        successors: @mutable [u64],
+        heights: @mutable [u64]
+    )
+        requires row_start <= rows.length
+            && row_count <= rows.length - row_start
+            && row_count <= LATENCY_WIDTH
+            && remaining <= row_count
+            && predecessors.length >= LATENCY_WIDTH
+            && successors.length >= LATENCY_WIDTH
+            && heights.length >= LATENCY_WIDTH
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let pos: u64 = remaining - 1u64;
+                let row_idx: u64 = row_start + pos;
+                let row: LatencyRow = match row_idx < rows.length {
+                    true -> rows[row_idx],
+                    false -> empty_latency_row()
+                };
+                let tail: u64 = scan_successors(rows, row_start, row_count, pos, row, pos + 1u64, 0u64, predecessors, successors, heights);
+                let lat: u64 = row_latency(row);
+                heights[pos] = match tail <= 1048576u64 {
+                    true -> lat + tail,
+                    false -> 1048576u64
+                };
+                build_dag(rows, row_start, row_count, pos, predecessors, successors, heights)
+            }
+        }
+    }
+
+    machine scan_successors(
+        rows: @[LatencyRow],
+        row_start: u64,
+        row_count: u64,
+        pos: u64,
+        row: LatencyRow,
+        succ: u64,
+        tail: u64,
+        predecessors: @mutable [u64],
+        successors: @mutable [u64],
+        heights: @mutable [u64]
+    ) -> u64
+        requires row_start <= rows.length
+            && row_count <= rows.length - row_start
+            && row_count <= LATENCY_WIDTH
+            && pos < row_count
+            && succ <= row_count
+            && predecessors.length >= LATENCY_WIDTH
+            && successors.length >= LATENCY_WIDTH
+            && heights.length >= LATENCY_WIDTH
+        terminates by row_count - succ
+    {
+        transition succ < row_count {
+            false -> tail,
+            true -> {
+                let next_tail: u64 = match rows_conflict(row, rows[row_start + succ]) {
+                    false -> tail,
+                    true -> {
+                        predecessors[succ] = predecessors[succ] | (1u64 << pos);
+                        successors[pos] = successors[pos] | (1u64 << succ);
+                        let h: u64 = heights[succ];
+                        match h > tail {
+                            true -> h,
+                            false -> tail
+                        }
+                    }
+                };
+                scan_successors(rows, row_start, row_count, pos, row, succ + 1u64, next_tail, predecessors, successors, heights)
+            }
+        }
+    }
+
+    machine find_first_pending(
+        pending: u64,
+        row_count: u64,
+        index: u64
+    ) -> u64
+        requires row_count <= LATENCY_WIDTH && index <= row_count
+        ensures result <= row_count
+        terminates by row_count - index
+    {
+        transition index < row_count {
+            false -> row_count,
+            true ->
+                match (pending & (1u64 << index)) != 0u64 {
+                    true -> index,
+                    false -> find_first_pending(pending, row_count, index + 1u64)
+                }
+        }
+    }
+
+    machine pick_best_candidate(
+        pending: u64,
+        predecessors: @[u64],
+        heights: @[u64],
+        ready: @[u64],
+        cycle: u64,
+        pos: u64,
+        limit: u64,
+        found: bool,
+        best_pos: u64,
+        best_ready: u64,
+        best_height: u64
+    ) -> u64
+        requires limit <= LATENCY_WIDTH
+            && pos <= limit
+            && predecessors.length >= LATENCY_WIDTH
+            && heights.length >= LATENCY_WIDTH
+            && ready.length >= LATENCY_WIDTH
+            && (!found || best_pos < limit)
+        ensures result <= limit
+        terminates by limit - pos
+    {
+        transition pos < limit {
+            false ->
+                match found {
+                    true -> best_pos,
+                    false -> limit
+                },
+            true -> {
+                let eligible: bool = (pending & (1u64 << pos)) != 0u64 && (predecessors[pos] & pending) == 0u64;
+                match eligible {
+                    false -> pick_best_candidate(pending, predecessors, heights, ready, cycle, pos + 1u64, limit, found, best_pos, best_ready, best_height),
+                    true -> {
+                        let eff_ready: u64 = match ready[pos] > cycle {
+                            true -> ready[pos],
+                            false -> cycle
+                        };
+                        let h: u64 = heights[pos];
+                        let better: bool = !found || eff_ready < best_ready || (eff_ready == best_ready && h > best_height);
+                        match better {
+                            true -> pick_best_candidate(pending, predecessors, heights, ready, cycle, pos + 1u64, limit, true, pos, eff_ready, h),
+                            false ->
+                                pick_best_candidate(pending, predecessors, heights, ready, cycle, pos + 1u64, limit, found, best_pos, best_ready, best_height)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine update_successor_ready(
+        succ_mask: u64,
+        row_count: u64,
+        succ: u64,
+        ready_at: u64,
+        ready: @mutable [u64]
+    )
+        requires row_count <= LATENCY_WIDTH && succ <= row_count && ready.length >= LATENCY_WIDTH
+        terminates by row_count - succ
+    {
+        transition succ < row_count {
+            false -> {},
+            true -> {
+                match (succ_mask & (1u64 << succ)) != 0u64 && ready_at > ready[succ] {
+                    true -> {
+                        ready[succ] = ready_at;
+                    },
+                    false -> {}
+                };
+                update_successor_ready(succ_mask, row_count, succ + 1u64, ready_at, ready)
+            }
+        }
+    }
+
+    machine schedule_steps(
+        rows: @[LatencyRow],
+        row_start: u64,
+        row_count: u64,
+        distance: u64,
+        predecessors: @[u64],
+        successors: @[u64],
+        heights: @[u64],
+        ready: @mutable [u64],
+        pending: u64,
+        cycle: u64,
+        step: u64,
+        out_order: @mutable [u64]
+    ) -> bool
+        requires row_start <= rows.length
+            && row_count <= rows.length - row_start
+            && row_count <= LATENCY_WIDTH
+            && row_count <= out_order.length
+            && step <= row_count
+            && cycle <= 1048576u64
+            && predecessors.length >= LATENCY_WIDTH
+            && successors.length >= LATENCY_WIDTH
+            && heights.length >= LATENCY_WIDTH
+            && ready.length >= LATENCY_WIDTH
+        terminates by row_count - step
+    {
+        transition step < row_count {
+            false -> pending == 0u64,
+            true -> {
+                let first: u64 = find_first_pending(pending, row_count, 0u64);
+                match first < row_count {
+                    false -> false,
+                    true -> {
+                        let span_limit: u64 = match distance < row_count - first {
+                            true -> first + distance + 1u64,
+                            false -> row_count
+                        };
+                        let limit: u64 = match span_limit < row_count {
+                            true -> span_limit,
+                            false -> row_count
+                        };
+                        let chosen: u64 = pick_best_candidate(pending, predecessors, heights, ready, cycle, first, limit, false, 0u64, 0u64, 0u64);
+                        match chosen < limit {
+                            false -> false,
+                            true -> {
+                                let eff_cycle: u64 = match ready[chosen] > cycle {
+                                    true ->
+                                        match ready[chosen] <= 1048570u64 {
+                                            true -> ready[chosen],
+                                            false -> 1048570u64
+                                        },
+                                    false ->
+                                        match cycle <= 1048570u64 {
+                                            true -> cycle,
+                                            false -> 1048570u64
+                                        }
+                                };
+                                let next_pending: u64 = pending & ~(1u64 << chosen);
+                                out_order[step] = chosen;
+                                let ready_at: u64 = eff_cycle + row_latency(rows[row_start + chosen]);
+                                update_successor_ready(successors[chosen], row_count, chosen + 1u64, ready_at, ready);
+                                schedule_steps(
+                                    rows,
+                                    row_start,
+                                    row_count,
+                                    distance,
+                                    predecessors,
+                                    successors,
+                                    heights,
+                                    ready,
+                                    next_pending,
+                                    eff_cycle + 1u64,
+                                    step + 1u64,
+                                    out_order
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine order_differs_from_identity(
+        order: @[u64],
+        row_count: u64,
+        index: u64
+    ) -> bool
+        requires row_count <= order.length && index <= row_count
+        terminates by row_count - index
+    {
+        transition index < row_count {
+            false -> false,
+            true ->
+                match order[index] != index {
+                    true -> true,
+                    false -> order_differs_from_identity(order, row_count, index + 1u64)
+                }
+        }
+    }
+}
+
+// Independently verify each inversion by walking register uses and definitions.
+public machine validate_latency_order(
+    rows: @[LatencyRow],
+    row_start: u64,
+    row_count: u64,
+    order: @[u64],
+    order_len: u64
+) -> bool
+    requires row_start <= rows.length && row_count <= rows.length - row_start && order_len <= order.length
+{
+    match row_count != order_len || row_count > LATENCY_WIDTH {
+        true -> false,
+        false -> walk_order(rows, row_start, row_count, order, 0u64, 0u64)
+    }
+
+    machine check_earlier_unseen(
+        rows: @[LatencyRow],
+        row_start: u64,
+        pos: u64,
+        row: LatencyRow,
+        seen: u64,
+        idx: u64
+    ) -> bool
+        requires row_start <= rows.length && pos <= rows.length - row_start && idx <= pos && pos < LATENCY_WIDTH
+        terminates by pos - idx
+    {
+        transition idx < pos {
+            false -> true,
+            true ->
+                match (seen & (1u64 << idx)) == 0u64 && rows_conflict(rows[row_start + idx], row) {
+                    true -> false,
+                    false -> check_earlier_unseen(rows, row_start, pos, row, seen, idx + 1u64)
+                }
+        }
+    }
+
+    machine walk_order(
+        rows: @[LatencyRow],
+        row_start: u64,
+        row_count: u64,
+        order: @[u64],
+        step: u64,
+        seen: u64
+    ) -> bool
+        requires row_start <= rows.length
+            && row_count <= rows.length - row_start
+            && row_count <= LATENCY_WIDTH
+            && row_count <= order.length
+            && step <= row_count
+        terminates by row_count - step
+    {
+        transition step < row_count {
+            false -> true,
+            true -> {
+                let pos: u64 = order[step];
+                match pos < row_count && pos < LATENCY_WIDTH && pos < rows.length - row_start {
+                    false -> false,
+                    true ->
+                        match (seen & (1u64 << pos)) != 0u64 {
+                            true -> false,
+                            false ->
+                                match pos <= 18446744073709551615u64 - row_start {
+                                    false -> false,
+                                    true -> {
+                                        let row_idx: u64 = row_start + pos;
+                                        match row_idx < rows.length {
+                                            false -> false,
+                                            true -> {
+                                                let row: LatencyRow = rows[row_idx];
+                                                match check_earlier_unseen(rows, row_start, pos, row, seen, 0u64) {
+                                                    false -> false,
+                                                    true -> walk_order(rows, row_start, row_count, order, step + 1u64, seen | (1u64 << pos))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine apply_latency_schedule_block(
+    machine_id: u64,
+    block_count: u64,
+    rows: @mutable [LatencyRow],
+    row_count: u64,
+    budget: LatencyBudget,
+    trial: LatencyTrial
+) -> LatencyApplyOutcome
+    requires row_count <= rows.length
+{
+    match budget.remaining_commits == 0u64 || budget.remaining_candidates == 0u64 || budget.remaining_visits == 0u64 {
+        true -> LatencyApplyOutcome { windows_changed: 0u64, next_budget: budget },
+        false -> {
+            let after_fn_visit: LatencyBudget = LatencyBudget {
+                remaining_visits: budget.remaining_visits - 1u64,
+                remaining_checks: budget.remaining_checks,
+                remaining_candidates: budget.remaining_candidates,
+                remaining_commits: budget.remaining_commits
+            };
+            match (trial.has_machine_filter && trial.machine_id != machine_id) || block_count != 1u64 || row_count > LATENCY_MAX_BLOCK_ROWS {
+                true -> LatencyApplyOutcome { windows_changed: 0u64, next_budget: after_fn_visit },
+                false ->
+                    match row_count > after_fn_visit.remaining_visits {
+                        true -> LatencyApplyOutcome { windows_changed: 0u64, next_budget: after_fn_visit },
+                        false -> {
+                            let start_budget: LatencyBudget = LatencyBudget {
+                                remaining_visits: after_fn_visit.remaining_visits - row_count,
+                                remaining_checks: after_fn_visit.remaining_checks,
+                                remaining_candidates: after_fn_visit.remaining_candidates,
+                                remaining_commits: after_fn_visit.remaining_commits
+                            };
+                            let scanned: LatencyApplyOutcome = scan_windows(rows, row_count, 0u64, start_budget, trial.distance, 0u64);
+                            match scanned.windows_changed > 0u64 {
+                                false -> scanned,
+                                true -> {
+                                    renumber_rows(rows, row_count, 0u64);
+                                    let final_commits: u64 = match scanned.next_budget.remaining_commits > 0u64 {
+                                        true -> scanned.next_budget.remaining_commits - 1u64,
+                                        false -> 0u64
+                                    };
+                                    LatencyApplyOutcome {
+                                        windows_changed: scanned.windows_changed,
+                                        next_budget: LatencyBudget {
+                                            remaining_visits: scanned.next_budget.remaining_visits,
+                                            remaining_checks: scanned.next_budget.remaining_checks,
+                                            remaining_candidates: scanned.next_budget.remaining_candidates,
+                                            remaining_commits: final_commits
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine find_pure_run_end(
+        rows: @[LatencyRow],
+        row_count: u64,
+        start: u64,
+        end: u64
+    ) -> u64
+        requires row_count <= rows.length && start <= end && end <= row_count
+        ensures result >= end && result <= row_count
+        terminates by row_count - end
+    {
+        transition end < row_count && end - start <= LATENCY_WIDTH {
+            false -> end,
+            true ->
+                match row_is_pure(rows[end]) {
+                    true -> find_pure_run_end(rows, row_count, start, end + 1u64),
+                    false -> end
+                }
+        }
+    }
+
+    machine copy_window_out(
+        rows: @[LatencyRow],
+        start: u64,
+        win_len: u64,
+        index: u64,
+        scratch: @mutable [LatencyRow]
+    )
+        requires start <= rows.length && win_len <= rows.length - start && win_len <= scratch.length && index <= win_len
+        terminates by win_len - index
+    {
+        transition index < win_len {
+            false -> {},
+            true -> {
+                scratch[index] = rows[start + index];
+                copy_window_out(rows, start, win_len, index + 1u64, scratch)
+            }
+        }
+    }
+
+    machine write_permuted_window(
+        scratch: @[LatencyRow],
+        order: @[u64],
+        start: u64,
+        win_len: u64,
+        index: u64,
+        rows: @mutable [LatencyRow]
+    )
+        requires start <= rows.length && win_len <= rows.length - start && win_len <= scratch.length && win_len <= order.length && index <= win_len
+        terminates by win_len - index
+    {
+        transition index < win_len {
+            false -> {},
+            true -> {
+                let src: u64 = order[index];
+                match src < win_len {
+                    true -> {
+                        rows[start + index] = scratch[src];
+                    },
+                    false -> {}
+                };
+                write_permuted_window(scratch, order, start, win_len, index + 1u64, rows)
+            }
+        }
+    }
+
+    machine renumber_rows(
+        rows: @mutable [LatencyRow],
+        row_count: u64,
+        index: u64
+    )
+        requires row_count <= rows.length && row_count <= LATENCY_MAX_BLOCK_ROWS && index <= row_count
+        terminates by row_count - index
+    {
+        transition index < row_count {
+            false -> {},
+            true -> {
+                rows[index].instruction_id = index as u32;
+                renumber_rows(rows, row_count, index + 1u64)
+            }
+        }
+    }
+
+    machine scan_windows(
+        rows: @mutable [LatencyRow],
+        row_count: u64,
+        start: u64,
+        budget: LatencyBudget,
+        distance: u64,
+        windows_changed: u64
+    ) -> LatencyApplyOutcome
+        requires row_count <= rows.length && row_count <= LATENCY_MAX_BLOCK_ROWS && start <= row_count && windows_changed <= start
+        terminates by row_count - start
+    {
+        transition start < row_count && budget.remaining_candidates > 0u64 {
+            false -> LatencyApplyOutcome { windows_changed: windows_changed, next_budget: budget },
+            true ->
+                match row_is_pure(rows[start]) {
+                    false -> scan_windows(rows, row_count, start + 1u64, budget, distance, windows_changed),
+                    true -> {
+                        let end: u64 = find_pure_run_end(rows, row_count, start, start + 1u64);
+                        match end > start && end <= row_count && row_count - end < row_count - start && start <= rows.length && end - start <= rows.length - start {
+                            false -> LatencyApplyOutcome { windows_changed: windows_changed, next_budget: budget },
+                            true -> {
+                                let run_len: u64 = end - start;
+                                let win_len: u64 = schedulable_prefix_len(rows, start, run_len);
+                                match win_len >= 4u64 && win_len <= LATENCY_WIDTH && win_len <= rows.length - start && window_has_multicycle_op(
+                                        rows,
+                                        start,
+                                        win_len,
+                                        0u64
+                                    ) {
+                                    false -> scan_windows(rows, row_count, end, budget, distance, windows_changed),
+                                    true -> {
+                                        let work: u64 = win_len * win_len;
+                                        match work > budget.remaining_visits || work > budget.remaining_checks {
+                                            true -> LatencyApplyOutcome { windows_changed: windows_changed, next_budget: budget },
+                                            false -> {
+                                                let visits_after: u64 = budget.remaining_visits - work;
+                                                let candidates_after: u64 = budget.remaining_candidates - 1u64;
+                                                mutable order: [u64; 32] = [
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64
+                                                ];
+                                                let planned: LatencyPlanOutcome = plan_latency_window(rows, start, win_len, distance, @mutable order[..]);
+                                                match planned.changed && planned.order_len <= LATENCY_WIDTH {
+                                                    false -> {
+                                                        let next_b: LatencyBudget = LatencyBudget {
+                                                            remaining_visits: visits_after,
+                                                            remaining_checks: budget.remaining_checks,
+                                                            remaining_candidates: candidates_after,
+                                                            remaining_commits: budget.remaining_commits
+                                                        };
+                                                        scan_windows(rows, row_count, end, next_b, distance, windows_changed)
+                                                    },
+                                                    true -> {
+                                                        let checks_after: u64 = budget.remaining_checks - work;
+                                                        let is_valid: bool = validate_latency_order(rows, start, win_len, @order[..], planned.order_len);
+                                                        let next_b: LatencyBudget = LatencyBudget {
+                                                            remaining_visits: visits_after,
+                                                            remaining_checks: checks_after,
+                                                            remaining_candidates: candidates_after,
+                                                            remaining_commits: budget.remaining_commits
+                                                        };
+                                                        match is_valid {
+                                                            false -> scan_windows(rows, row_count, end, next_b, distance, windows_changed),
+                                                            true -> {
+                                                                mutable scratch: [LatencyRow; 32] = [
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row(),
+                                                                    empty_latency_row()
+                                                                ];
+                                                                copy_window_out(rows, start, win_len, 0u64, @mutable scratch[..]);
+                                                                write_permuted_window(@scratch[..], @order[..], start, win_len, 0u64, rows);
+                                                                scan_windows(rows, row_count, end, next_b, distance, windows_changed + 1u64)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
