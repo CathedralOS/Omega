@@ -235,7 +235,7 @@ impl<'a> DescriptorDataflow<'a> {
             slots: Arc::new(super::state::Slots {
                 values: LocationMap::from_sorted_root_entries(root_entries),
                 alias_index: Some(AliasIndex {
-                    independent: independent.into(),
+                    independent: super::state::IndependentRoots::from_sorted(independent),
                     indirect: Arc::new(indirect),
                 }),
                 unknown_projected_roots: Arc::new(unknown_projected_roots),

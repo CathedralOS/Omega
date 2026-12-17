@@ -246,16 +246,86 @@ impl CurrentCases {
     }
 }
 
+/// Validated flow-graph postorder row indices and per-block row ranges.
+/// Sharing this table avoids rebuilding `block_offsets` or binary-searching
+/// `machine.flow` again when `RankTable` constructs its permutation.
+pub(crate) struct ValidatedGraph {
+    pub(crate) order_rows: Box<[u32]>,
+    pub(crate) block_offsets: Box<[u32]>,
+}
+
+impl ValidatedGraph {
+    #[cfg(test)]
+    pub(crate) fn positions(
+        &self,
+        rows: &[(DescriptorPosition, DescriptorFlowStep)],
+    ) -> Vec<DescriptorPosition> {
+        self.order_rows
+            .iter()
+            .map(|&row| rows[row as usize].0)
+            .collect()
+    }
+}
+
+pub(crate) fn build_block_offsets(rows: &[(DescriptorPosition, DescriptorFlowStep)]) -> Box<[u32]> {
+    let Some(&((last_block, _), _)) = rows.last() else {
+        return Box::new([]);
+    };
+    let Ok(max_slot) = usize::try_from(last_block.get() - 1) else {
+        return Box::new([]);
+    };
+    if max_slot >= rows.len().saturating_mul(4).max(64) || rows.len() > u32::MAX as usize {
+        return Box::new([]);
+    }
+    let mut offsets = vec![0u32; max_slot + 2];
+    for &((block, _), _) in rows {
+        let slot = (block.get() - 1) as usize;
+        offsets[slot + 1] += 1;
+    }
+    for slot in 0..=max_slot {
+        offsets[slot + 1] += offsets[slot];
+    }
+    offsets.into_boxed_slice()
+}
+
+#[inline]
+pub(crate) fn lookup_row(
+    rows: &[(DescriptorPosition, DescriptorFlowStep)],
+    block_offsets: &[u32],
+    position: &DescriptorPosition,
+) -> Option<usize> {
+    if !block_offsets.is_empty() {
+        let slot = usize::try_from(position.0.get() - 1).ok()?;
+        if slot + 1 >= block_offsets.len() {
+            return None;
+        }
+        let start = block_offsets[slot] as usize;
+        let end = block_offsets[slot + 1] as usize;
+        let direct = start.saturating_add(position.1 as usize);
+        if direct < end && rows[direct].0 == *position {
+            return Some(direct);
+        }
+        return rows[start..end]
+            .binary_search_by_key(&position.1, |&((_, ord), _)| ord)
+            .ok()
+            .map(|offset| start + offset);
+    }
+    rows.binary_search_by_key(position, |&(key, _)| key).ok()
+}
+
 pub(crate) fn validate_graph(
     dataflow: &DescriptorDataflow<'_>,
     machine: &DescriptorMachine,
-) -> Option<Vec<DescriptorPosition>> {
+) -> Option<ValidatedGraph> {
     machine.validate_invocation_owners()?;
     // The flow table already owns the sorted positions. A row index identifies
     // both the successor list and its bit in the traversal's visited set.
     let rows = machine.flow.as_slice();
-    let row_index = |position| rows.binary_search_by_key(&position, |(key, _)| *key).ok();
-    let entry = row_index(machine.entry)?;
+    if rows.len() > u32::MAX as usize {
+        return None;
+    }
+    let block_offsets = build_block_offsets(rows);
+    let entry = lookup_row(rows, &block_offsets, &machine.entry)?;
     let mut inline = 0u64;
     let mut words;
     let visited = if rows.len() <= 64 {
@@ -272,49 +342,54 @@ pub(crate) fn validate_graph(
         first_visit
     };
 
-    let mut order = Vec::with_capacity(rows.len());
+    let mut order_rows = Vec::with_capacity(rows.len());
     let mut pending = Vec::with_capacity(rows.len());
     enter(entry);
     pending.push((entry, 0usize));
     while let Some((index, next_successor)) = pending.last_mut() {
-        let (position, step) = &rows[*index];
+        let row = *index;
+        let (_, step) = &rows[row];
         let Some(edge) = step.successors.get(*next_successor) else {
-            order.push(*position);
+            order_rows.push(row as u32);
             pending.pop();
             continue;
         };
         *next_successor += 1;
-        let target = row_index(edge.target)?;
+        let target = lookup_row(rows, &block_offsets, &edge.target)?;
         if enter(target) {
             pending.push((target, 0));
         }
     }
-    if order.len() != rows.len() {
+    if order_rows.len() != rows.len() {
         return None;
     }
     for (position, predicates) in &machine.case_constructors {
-        machine.flow.get(position)?;
+        lookup_row(rows, &block_offsets, position)?;
         for predicate in predicates {
             valid_subject(dataflow, machine, predicate)?;
             predicate.subject.exact_location()?;
         }
     }
     for (position, (place, structural_type)) in &machine.zeroed_case_roots {
-        machine.flow.get(position)?;
+        lookup_row(rows, &block_offsets, position)?;
         if machine.place_types.get(place) != Some(structural_type) {
             return None;
         }
         dataflow.type_index.unique_position(*structural_type)?;
     }
     for (position, predicates) in &machine.case_successors {
-        if predicates.len() != machine.flow.get(position)?.successors.len() {
+        let row = lookup_row(rows, &block_offsets, position)?;
+        if predicates.len() != rows[row].1.successors.len() {
             return None;
         }
         for (predicate, _) in predicates {
             valid_subject(dataflow, machine, predicate)?;
         }
     }
-    Some(order)
+    Some(ValidatedGraph {
+        order_rows: order_rows.into_boxed_slice(),
+        block_offsets,
+    })
 }
 
 fn valid_subject(

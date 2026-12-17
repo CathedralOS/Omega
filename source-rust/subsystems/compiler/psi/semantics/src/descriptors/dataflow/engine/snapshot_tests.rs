@@ -21,7 +21,7 @@ fn multiple_writes_find_indirect_aliases_and_preserve_sibling_snapshots() {
     let written = vec![nested.clone(), field.clone(), location(3)];
     let mut slots = Slots {
         alias_index: Some(AliasIndex {
-            independent: Arc::from([
+            independent: super::state::IndependentRoots::from_sorted(vec![
                 (root.root, RootStorage::DirectFields),
                 (location(3).root, RootStorage::DirectFields),
             ]),
@@ -751,7 +751,10 @@ fn canonical_storage_borrows_direct_paths_and_owns_resolved_coordinates() {
         Some(std::borrow::Cow::Owned(resolved)) if resolved == root
     ));
     state.slots_mut().alias_index = Some(AliasIndex {
-        independent: Arc::from([(root.root, RootStorage::DirectFields)]),
+        independent: super::state::IndependentRoots::from_sorted(vec![(
+            root.root,
+            RootStorage::DirectFields,
+        )]),
         indirect: Arc::default(),
     });
     let mut child = root;
@@ -786,7 +789,10 @@ fn access_reads_stop_at_the_nearest_stored_slot_even_when_unknown() {
     leaf.path.push(DescriptorPathSegment::FixedIndex(3));
     let mut state = State::default();
     state.slots_mut().alias_index = Some(AliasIndex {
-        independent: Arc::from([(root.root, RootStorage::DirectFields)]),
+        independent: super::state::IndependentRoots::from_sorted(vec![(
+            root.root,
+            RootStorage::DirectFields,
+        )]),
         indirect: Arc::default(),
     });
     let incoming = |source| Some(OriginSet::singleton(Origin::Incoming(location(source))));
@@ -1344,7 +1350,12 @@ fn dataflow_graph_visits_sparse_cycles_in_postorder_and_rejects_incomplete_flow(
     };
     assert!(validate(&machine).is_none(), "the exit is missing");
     machine.flow.insert(exit, flow_step([]));
-    assert_eq!(validate(&machine).unwrap().as_ref(), &[exit, branch, entry]);
+    assert_eq!(
+        validate(&machine)
+            .unwrap()
+            .positions(machine.flow.as_slice()),
+        vec![exit, branch, entry]
+    );
     machine.flow.insert((block, 3), flow_step([]));
     assert!(validate(&machine).is_none(), "one row is unreachable");
     machine.flow.remove(&entry);
