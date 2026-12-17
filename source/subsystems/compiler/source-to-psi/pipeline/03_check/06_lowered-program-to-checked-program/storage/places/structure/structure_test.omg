@@ -2,6 +2,7 @@
 
 use shapes.omg as sh;
 use contents.omg as ct;
+use structure_entrypoints.omg as ep;
 
 public trait Stage06StorageStructureTests {
     machine run()
@@ -531,4 +532,18 @@ public machine test_entry_content_and_case_snapshot_authentication()
     mutable tiny_prefixes: [u64; 1] = [0u64];
     assert_true(|sh|::collect_backing_pointer_prefixes(@two_refs[..], 0u64, 5u64, @mutable tiny_prefixes[..]) == |sh|::NOT_FOUND);
     assert_true(|sh|::collect_backing_pointer_prefixes(@two_refs[..], 0u64, 2u64, @mutable tiny_prefixes[..]) == |sh|::NOT_FOUND);
+}
+
+public machine test_structure_entrypoints_wiring()
+    satisfies Stage06StorageStructureTests::run
+    crashes? Trap
+{
+    let types: [|sh|::StructuralTypeDecl; 1] = [|sh|::StructuralTypeDecl { type_id: 1u64, shape_kind: |sh|::TYPE_RECORD, target_id: 0u64, has_literal_length: false, literal_length: 0u64, fields_off: 0u64, fields_len: 0u64, cases_off: 0u64, cases_len: 0u64 }];
+    let hit: |sh|::TypeDeclLookup = |ep|::structure_lookup_declaration(@types[..], 1u64);
+    assert_true(hit.found && hit.decl.type_id == 1u64);
+    let miss: |sh|::TypeDeclLookup = |ep|::structure_lookup_declaration(@types[..], 99u64);
+    assert_true(!miss.found);
+
+    assert_true(|ep|::structure_access_covers_shared(|ct|::ACCESS_SHARED_BORROW));
+    assert_true(!|ep|::structure_access_covers_shared(|ct|::ACCESS_WRITE_ONLY_BORROW));
 }

@@ -3,6 +3,8 @@
 
 use cleanup.omg as cln;
 use effects.omg as eff;
+use owned_cleanup.omg as owned;
+use lifecycle_entrypoints.omg as ep;
 
 public trait StorageLifecycleTests {
     machine run()
@@ -329,4 +331,37 @@ public machine test_cleanup_fails_closed_on_unknown_asked_and_content_tags()
     mutable restored: [bool; 1] = [false];
     assert_true(|cln|::cleanup_arrival(@bad_writes[..], 1u64, |cln|::ASKED_CASE, root_place, @edges[..], 1u64, 99u64, @segs[..], @mutable restored[..]) == |cln|::REACHED_UNESTABLISHED);
     assert_true(|cln|::cleanup_arrival_indexed(@bad_writes[..], 1u64, |cln|::ASKED_CASE, root_place, @edges[..], 1u64, 99u64, @segs[..]) == |cln|::REACHED_UNESTABLISHED);
+}
+
+public machine test_lifecycle_entrypoints_wiring()
+    satisfies StorageLifecycleTests::run
+    crashes? Trap
+{
+    let segs: [|cln|::PathSeg; 1] = [|cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 }];
+    let root_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 0u64 };
+    let field0: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 1u64 };
+    assert_true(!|ep|::lifecycle_cleanup_write_ends(|cln|::ASKED_WINDOW, root_place, field0, @segs[..]));
+    assert_true(|ep|::lifecycle_cleanup_write_ends(99u64, root_place, field0, @segs[..]));
+
+    let flags: [bool; 2] = [false, true];
+    let touch_pos: |eff|::OperationTouchDecision = |ep|::lifecycle_classify_operation_touch(
+        |eff|::OperationTouchInput {
+            operation_id: 1u64,
+            used_count: 1u64,
+            named_has_case_segment: false,
+            is_read_leaf: true,
+            has_read_premises: true,
+            is_case_membership: false
+        },
+        @flags[..]
+    );
+    assert_true(touch_pos.emit_touch && touch_pos.releases && touch_pos.how == |eff|::TOUCH_LEAF);
+    let touch_neg: |eff|::OperationTouchDecision = |ep|::lifecycle_classify_cleanup_action_touch(|eff|::CleanupActionTouchInput {
+        is_invoke_owned: false,
+        has_mutable_omission_constructions: false
+    });
+    assert_true(!touch_neg.emit_touch && touch_neg.how == |eff|::TOUCH_NONE);
+
+    assert_true(|ep|::lifecycle_descriptor_graph_refusal_reason(|owned|::DESC_ERR_MISSING_OR_AMBIGUOUS_MACHINE, 0u64) == |owned|::REFUSAL_FOREIGN_IDENTITY);
+    assert_true(|ep|::lifecycle_storage_family_refusal_reason(999u64) == |owned|::REFUSAL_UNSUPPORTED);
 }

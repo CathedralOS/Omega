@@ -1,0 +1,24 @@
+// Unified package entrypoints for Stage 06 storage read selectors,
+// coordinates, and read observation classification.
+
+use selectors_and_extents.omg as sel;
+use observations.omg as obs;
+
+public machine reads_is_single_activation_leaf(
+    info: |sel|::ValueOriginInfo
+) -> bool {
+    |sel|::is_single_activation_leaf(info)
+}
+
+public machine reads_coordinate_eq(
+    a: |sel|::ReadCoordinate,
+    b: |sel|::ReadCoordinate
+) -> bool {
+    |sel|::read_coordinate_eq(a, b)
+}
+
+public machine reads_classify_recordable_read(
+    input: |obs|::ReadSourceInput
+) -> u64 {
+    |obs|::classify_recordable_read(input)
+}

@@ -1,5 +1,6 @@
 use finite_families.omg as ff;
 use dispatch_and_lowering.omg as dl;
+use finite_families_entrypoints.omg as ep;
 
 public trait Stage04FiniteFamiliesTests {
     machine run()
@@ -984,4 +985,21 @@ public machine test_identity_record_pool_accepts_many_repeated_contracts()
     let summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@pool[..], @identities[..], @mutable slots[..], @mutable record_indices[..]);
     assert_true(!summary.overflow && summary.unique_records == 2u64 && summary.reused_hits == 4095u64);
     assert_true(record_indices[4095] == 1u32 && record_indices[4096] == 0u32);
+}
+
+public machine test_finite_families_entrypoints_wiring()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    let a: [u8; 3] = [1u8, 2u8, 3u8];
+    let b: [u8; 3] = [1u8, 2u8, 4u8];
+    assert_true(|ep|::finite_families_identity_key_hash(@a[..]) == |ep|::finite_families_identity_key_hash(@a[..]));
+    assert_true(|ep|::finite_families_identity_key_hash(@a[..]) != |ep|::finite_families_identity_key_hash(@b[..]));
+
+    let plan_direct: |dl|::DispatchLifetimeMergePlan = |ep|::finite_families_plan_dispatch_lifetime_merge(0u64, 3u64);
+    assert_true(plan_direct.reuses_declared_directly && !plan_direct.needs_dedup_scan);
+    let plan_dedup: |dl|::DispatchLifetimeMergePlan = |ep|::finite_families_plan_dispatch_lifetime_merge(2u64, 3u64);
+    assert_true(!plan_dedup.reuses_declared_directly && plan_dedup.needs_dedup_scan);
+    assert_true(|ep|::finite_families_can_rewrite_machine_value_entry(true, true, true));
+    assert_true(!|ep|::finite_families_can_rewrite_machine_value_entry(true, true, false));
 }

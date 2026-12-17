@@ -3,6 +3,7 @@
 
 use lattice_and_solver.omg as lat;
 use provenance.omg as prov;
+use reaching_entrypoints.omg as ep;
 
 public trait StorageReachingTests {
     machine run()
@@ -797,4 +798,27 @@ public machine test_solved_initialization_table_and_unwritten_parameter_fast_pat
     assert_true(s_est.kind == |lat|::SUPPLY_DIRECT && s_est.reached.kind == |lat|::REACHED_ESTABLISHED && s_est.reached.primary == 3u64);
     let s_bnd: |lat|::Supply = |lat|::entry_parameter_fast_supply(|lat|::OBS_WHOLE_INPUT, 7u64, 2u64, false, 0u64, true, 88u64);
     assert_true(s_bnd.kind == |lat|::SUPPLY_BOUNDARY && s_bnd.value_id == 88u64 && s_bnd.depth == 2u64);
+}
+
+public machine test_reaching_entrypoints_wiring()
+    satisfies StorageReachingTests::run
+    crashes? Trap
+{
+    let r_eq: |lat|::Reached = |ep|::reaching_reached_merge(|lat|::reached_value(9u64), |lat|::reached_value(9u64));
+    assert_true(r_eq.kind == |lat|::REACHED_VALUE && r_eq.primary == 9u64);
+    let r_diff: |lat|::Reached = |ep|::reaching_reached_merge(|lat|::reached_value(9u64), |lat|::reached_value(10u64));
+    assert_true(r_diff.kind == |lat|::REACHED_UNKNOWN);
+
+    let b_same: |lat|::BoundaryDepth = |ep|::reaching_boundary_merge(|lat|::boundary_established(2u64), |lat|::boundary_established(2u64));
+    assert_true(b_same.kind == |lat|::BOUNDARY_ESTABLISHED && b_same.depth == 2u64);
+
+    let names: [|prov|::CaseNameEntry; 1] = [|prov|::CaseNameEntry { place_id: 5u64, case_id: 11u64 }];
+    let hit: |lat|::Reached = |ep|::reaching_named_case_lookup(@names[..], 5u64, 3u64);
+    assert_true(hit.kind == |lat|::REACHED_NAMED_CASE && hit.primary == 5u64 && hit.secondary == 3u64);
+    let miss: |lat|::Reached = |ep|::reaching_named_case_lookup(@names[..], 99u64, 3u64);
+    assert_true(miss.kind == |lat|::REACHED_UNKNOWN);
+
+    let crossed: [bool; 2] = [false, true];
+    assert_true(|ep|::reaching_current_extent(0u64, @crossed[..]));
+    assert_true(!|ep|::reaching_current_extent(1u64, @crossed[..]));
 }
