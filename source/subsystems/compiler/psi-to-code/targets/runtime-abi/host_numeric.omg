@@ -1,0 +1,347 @@
+// Host C numeric, parsing, and CoreGraphics affine-transform domain guards and
+// portable reference semantics consumed by Terminal execution.
+// 1:1 Omega port of `source-rust/subsystems/compiler/psi-to-code/targets/runtime-abi/src/host_numeric.rs`.
+
+public const HOST_AFFINE_TRANSFORM_BYTE_SIZE: u64 = 48u64;
+public const HOST_AFFINE_TRANSFORM_ALIGNMENT: u64 = 8u64;
+
+const I32_MIN_VALUE: i32 = -2147483648i32;
+const I64_MAX_U64: u64 = 9223372036854775807u64;
+const I64_MIN_MAG_U64: u64 = 9223372036854775808u64;
+
+public data HostAffineTransform [copy] {
+    a: f64;
+    b: f64;
+    c: f64;
+    d: f64;
+    tx: f64;
+    ty: f64;
+}
+
+public data HostAffineTransformResult [copy] {
+    available: bool;
+    transform: HostAffineTransform;
+}
+
+public data HostIntegerAbsoluteResult [copy] {
+    valid: bool;
+    value: i32;
+}
+
+public data HostIntegerDivision [copy] {
+    quotient: i64;
+    remainder: i64;
+}
+
+public data HostIntegerDivisionResult [copy] {
+    valid: bool;
+    division: HostIntegerDivision;
+}
+
+public data HostLongParseResult [copy] {
+    valid: bool;
+    value: i64;
+    end_offset: u64;
+}
+
+// Mirrors `host_numeric.rs::host_affine_transform`.
+public machine host_affine_transform(
+    target_is_macos: bool,
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    tx: f64,
+    ty: f64
+) -> HostAffineTransformResult {
+    match target_is_macos {
+        false ->
+            HostAffineTransformResult {
+                available: false,
+                transform: HostAffineTransform {
+                    a: 0.0f64,
+                    b: 0.0f64,
+                    c: 0.0f64,
+                    d: 0.0f64,
+                    tx: 0.0f64,
+                    ty: 0.0f64
+                }
+            },
+        true -> HostAffineTransformResult {
+                available: true,
+                transform: HostAffineTransform { a: a, b: b, c: c, d: d, tx: tx, ty: ty }
+            }
+    }
+}
+
+// Mirrors `host_numeric.rs::host_integer_absolute`.
+// Refuses `i32::MIN` (C `abs` undefined-behavior boundary).
+public machine host_integer_absolute(
+    value: i32
+) -> HostIntegerAbsoluteResult {
+    match value == I32_MIN_VALUE {
+        true -> HostIntegerAbsoluteResult { valid: false, value: 0i32 },
+        false ->
+            match value < 0i32 {
+                true -> HostIntegerAbsoluteResult { valid: true, value: 0i32 - value },
+                false -> HostIntegerAbsoluteResult { valid: true, value: value }
+            }
+    }
+}
+
+machine i64_magnitude_u64(
+    value: i64
+) -> u64 {
+    match value >= 0i64 {
+        true -> value as u64,
+        false ->
+            match value == -9223372036854775807i64 - 1i64 {
+                true -> I64_MIN_MAG_U64,
+                false -> (0i64 - value) as u64
+            }
+    }
+}
+
+machine signed_from_mag(
+    mag: u64,
+    negative: bool
+) -> i64
+    requires (!negative && mag <= I64_MAX_U64) || (negative && mag <= I64_MIN_MAG_U64)
+{
+    match negative {
+        false -> mag as i64,
+        true ->
+            match mag == I64_MIN_MAG_U64 {
+                true -> -9223372036854775807i64 - 1i64,
+                false -> 0i64 - (mag as i64)
+            }
+    }
+}
+
+// Mirrors `host_numeric.rs::host_integer_division`.
+// Refuses zero divisor and `i64::MIN / -1` (C `lldiv` undefined-behavior boundaries).
+public machine host_integer_division(
+    numerator: i64,
+    denominator: i64
+) -> HostIntegerDivisionResult {
+    let i64_min: i64 = -9223372036854775807i64 - 1i64;
+    match denominator == 0i64 || (numerator == i64_min && denominator == -1i64) {
+        true -> HostIntegerDivisionResult {
+                valid: false,
+                division: HostIntegerDivision { quotient: 0i64, remainder: 0i64 }
+            },
+        false -> {
+            let num_neg: bool = numerator < 0i64;
+            let den_neg: bool = denominator < 0i64;
+            let num_mag: u64 = i64_magnitude_u64(numerator);
+            let den_mag: u64 = i64_magnitude_u64(denominator);
+            match den_mag == 0u64 {
+                true -> HostIntegerDivisionResult {
+                        valid: false,
+                        division: HostIntegerDivision { quotient: 0i64, remainder: 0i64 }
+                    },
+                false -> {
+                    let q_mag: u64 = num_mag / den_mag;
+                    let r_mag: u64 = num_mag % den_mag;
+                    let q_neg: bool = num_neg != den_neg;
+                    match (!q_neg && q_mag <= I64_MAX_U64) || (q_neg && q_mag <= I64_MIN_MAG_U64) {
+                        false -> HostIntegerDivisionResult {
+                                valid: false,
+                                division: HostIntegerDivision { quotient: 0i64, remainder: 0i64 }
+                            },
+                        true ->
+                            match (!num_neg && r_mag <= I64_MAX_U64) || (num_neg && r_mag <= I64_MIN_MAG_U64) {
+                                false -> HostIntegerDivisionResult {
+                                        valid: false,
+                                        division: HostIntegerDivision { quotient: 0i64, remainder: 0i64 }
+                                    },
+                                true ->
+                                    HostIntegerDivisionResult {
+                                        valid: true,
+                                        division: HostIntegerDivision {
+                                            quotient: signed_from_mag(q_mag, q_neg),
+                                            remainder: signed_from_mag(r_mag, num_neg)
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_c_space(
+    byte: u8
+) -> bool {
+    byte == 32u8 || (byte >= 9u8 && byte <= 13u8)
+}
+
+machine digit_value(
+    byte: u8,
+    radix: u64
+) -> u64 {
+    let raw: u64 = match byte >= 48u8 && byte <= 57u8 {
+        true -> (byte - 48u8) as u64,
+        false ->
+            match byte >= 65u8 && byte <= 90u8 {
+                true -> ((byte - 65u8) as u64) + 10u64,
+                false ->
+                    match byte >= 97u8 && byte <= 122u8 {
+                        true -> ((byte - 97u8) as u64) + 10u64,
+                        false -> 255u64
+                    }
+            }
+    };
+    match raw < radix {
+        true -> raw,
+        false -> 255u64
+    }
+}
+
+machine skip_spaces(
+    bytes: @[u8],
+    pos: u64
+) -> u64
+    requires pos <= bytes.length
+    ensures result <= bytes.length
+    terminates by bytes.length - pos
+{
+    match pos == bytes.length {
+        true -> pos,
+        false ->
+            match is_c_space(bytes[pos]) {
+                true -> skip_spaces(bytes, pos + 1u64),
+                false -> pos
+            }
+    }
+}
+
+data DigitAccum [copy] {
+    mag: u64;
+    overflowed: bool;
+    consumed_any: bool;
+    end_pos: u64;
+}
+
+machine scan_digits(
+    bytes: @[u8],
+    pos: u64,
+    radix: u64,
+    limit: u64,
+    mag: u64,
+    overflowed: bool,
+    consumed_any: bool
+) -> DigitAccum
+    requires pos <= bytes.length
+    requires radix >= 2u64 && radix <= 36u64
+    requires limit <= I64_MIN_MAG_U64
+    requires mag <= limit
+    ensures result.end_pos <= bytes.length
+    ensures result.mag <= limit
+    terminates by bytes.length - pos
+{
+    match pos == bytes.length {
+        true -> DigitAccum {
+                mag: mag,
+                overflowed: overflowed,
+                consumed_any: consumed_any,
+                end_pos: pos
+            },
+        false -> {
+            let d: u64 = digit_value(bytes[pos], radix);
+            match d >= radix {
+                true -> DigitAccum {
+                        mag: mag,
+                        overflowed: overflowed,
+                        consumed_any: consumed_any,
+                        end_pos: pos
+                    },
+                false ->
+                    match overflowed {
+                        true -> scan_digits(bytes, pos + 1u64, radix, limit, limit, true, true),
+                        false -> {
+                            let next_mag_128: u128 = ((mag as u128) * (radix as u128)) + (d as u128);
+                            match next_mag_128 <= (limit as u128) {
+                                true -> scan_digits(bytes, pos + 1u64, radix, limit, next_mag_128 as u64, false, true),
+                                false -> scan_digits(bytes, pos + 1u64, radix, limit, limit, true, true)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `host_numeric.rs::parse_host_long`.
+// Rejects non-NUL-terminated buffers and out-of-range radices before parsing.
+public machine parse_host_long(
+    bytes: @[u8],
+    base: i32
+) -> HostLongParseResult {
+    let base_ok: bool = base == 0i32 || (base >= 2i32 && base <= 36i32);
+    match bytes.length == 0u64 || !base_ok {
+        true -> HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
+        false ->
+            match bytes[bytes.length - 1u64] != 0u8 {
+                true -> HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
+                false -> {
+                    let after_ws: u64 = skip_spaces(bytes, 0u64);
+                    let negative: bool = after_ws < bytes.length && bytes[after_ws] == 45u8;
+                    let has_sign: bool = after_ws < bytes.length && (bytes[after_ws] == 45u8 || bytes[after_ws] == 43u8);
+                    let after_sign: u64 = match has_sign {
+                        true -> after_ws + 1u64,
+                        false -> after_ws
+                    };
+                    let has_0x_prefix: bool = bytes.length >= 3u64 && after_sign < bytes.length - 2u64 && bytes[after_sign] == 48u8 && (bytes[after_sign + 1u64] == 120u8
+                        || bytes[after_sign + 1u64] == 88u8) && digit_value(bytes[after_sign + 2u64], 16u64) < 16u64;
+                    let eff_radix: u64 = match base == 0i32 {
+                        true ->
+                            match has_0x_prefix {
+                                true -> 16u64,
+                                false ->
+                                    match after_sign < bytes.length && bytes[after_sign] == 48u8 {
+                                        true -> 8u64,
+                                        false -> 10u64
+                                    }
+                            },
+                        false -> base as u64
+                    };
+                    let digit_start: u64 = match (base == 0i32 || base == 16i32) && has_0x_prefix {
+                        true -> after_sign + 2u64,
+                        false -> after_sign
+                    };
+                    let limit: u64 = match negative {
+                        true -> I64_MIN_MAG_U64,
+                        false -> I64_MAX_U64
+                    };
+                    match digit_start <= bytes.length && eff_radix >= 2u64 && eff_radix <= 36u64 {
+                        false -> HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
+                        true -> {
+                            let acc: DigitAccum = scan_digits(bytes, digit_start, eff_radix, limit, 0u64, false, false);
+                            let end_offset: u64 = match acc.consumed_any {
+                                true -> acc.end_pos,
+                                false -> 0u64
+                            };
+                            match end_offset >= bytes.length {
+                                true -> HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
+                                false ->
+                                    match (!negative && acc.mag <= I64_MAX_U64) || (negative && acc.mag <= I64_MIN_MAG_U64) {
+                                        false -> HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
+                                        true ->
+                                            HostLongParseResult {
+                                                valid: true,
+                                                value: match acc.consumed_any {
+                                                    true -> signed_from_mag(acc.mag, negative),
+                                                    false -> 0i64
+                                                },
+                                                end_offset: end_offset
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
