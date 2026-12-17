@@ -159,3 +159,13 @@ public machine test_wired_bounded_proof_admission_entrypoints()
     require_ok(!|pf|::verify_bounded_proof_admission_facade(|pa_ac|::RULE_ASSUMPTION, 0x3f800000u32, 7u64, 4u32, 5u32));
     require_ok(!|pf|::verify_bounded_proof_admission_facade(|pa_ac|::RULE_ASSUMPTION, 0u32, 7u64, 4u32, 4u32));
 }
+
+public machine test_wired_all_proofs_submodules()
+    satisfies PsiSemanticsProofsTests::run
+    crashes? Trap
+{
+    require_ok(|pf|::verify_all_proofs_submodules_wired(3i64, 0x3f800000u32));
+    // Negative twins: divisor=0 fails quot_const_bound_route; -0.0 fails non-negative finite check.
+    require_ok(!|pf|::verify_all_proofs_submodules_wired(0i64, 0x3f800000u32));
+    require_ok(!|pf|::verify_all_proofs_submodules_wired(3i64, 0x80000000u32));
+}

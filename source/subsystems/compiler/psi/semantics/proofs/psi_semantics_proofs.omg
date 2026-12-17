@@ -47,6 +47,22 @@ use {psi_mathematical_ieee_and_bitwise_arithmetic}/ieee_and_bitwise_laws.omg as 
 use {psi_mathematical_ieee_order_div_sqrt_and_narrow}/ieee_div_sqrt_and_bitlist_eval.omg as pf_43;
 use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as pf_44;
 use {psi_mathematical_quotient_and_levels}/quotient_family_laws.omg as pf_45;
+use {psi_mathematical_kernel}/mathematical_entrypoints.omg as pf_math_ep;
+use {proof_admission_bounded_denotation_core}/bounds_and_multiple_remainder.omg as pf_bdc_bmr;
+use {proof_admission_bounded_denotation_core}/ieee_and_numerals.omg as pf_bdc_ian;
+use {proof_admission_bounded_denotation_core}/logical_and_boolean_denotation.omg as pf_bdc_lbd;
+use {proof_admission_bounded_denotation_core}/transport_rewrite.omg as pf_bdc_tr;
+use {proof_admission_bounded_denotation_core}/vocabulary_and_data_subjects.omg as pf_bdc_vds;
+use {bounded_forbidden_root_chains}/inline_forbidden_roots.omg as pf_ifr;
+use {proof_admission_shift_and_forbidden_root}/shift_chain.omg as pf_shc;
+use {proof_admission_traversal_and_denotation}/denotation_canonical.omg as pf_dcan;
+use {proof_admission_float_rules_and_admission}/ieee_order_chains.omg as pf_ioc;
+use {proof_admission_float_rules_and_admission}/meaning_union_and_admission.omg as pf_mua;
+use {proof_admission_affine_and_quotient_bounds}/quotient_remainder_bounds.omg as pf_qrb;
+use {proof_admission_integer_bounds_and_open_terms}/affine_truth_bounds.omg as pf_atb;
+use {proof_admission_integer_order_rules}/transitivity_and_substitution.omg as pf_tas;
+use {proof_admission_kernel_word_deciders}/bitwise_decider.omg as pf_bwd;
+use {proof_admission_equality_and_normalization}/math_relation_normalization.omg as pf_mrn;
 use claims_and_membership_entrypoints.omg as claims_mem;
 
 public const PROOFS_OK: u64 = 0u64;
@@ -348,4 +364,130 @@ public machine verify_bounded_proof_admission_facade(
         right: right_id
     };
     found_ok && f32_ok && img.ok && |pf_14|::pa_check_reflexive_equality(rel) == |pf_14_eo|::RULE_CHECK_OK
+}
+
+public machine verify_all_proofs_submodules_wired(
+    test_divisor: i64,
+    f32_bits: u32
+) -> bool {
+    // 1. Mathematical kernel facade (covers all nested arithmetic & internal kernel modules).
+    let ok_math: bool = |pf_math_ep|::math_whnf_has_focus(3u8, 1u32, 2u32, 0u32, 0u32) && |pf_math_ep|::math_plain_field_is_recursive(0u8, 0u32, 0u32);
+
+    // 2. bounded_denotation_core sibling modules (bounds_and_multiple_remainder, ieee_and_numerals,
+    //    logical_and_boolean_denotation, transport_rewrite, vocabulary_and_data_subjects).
+    let q_plan: |pf_bdc_bmr|::QuotConstBoundPlan = |pf_bdc_bmr|::quot_const_bound_route(7i64, true, test_divisor);
+    let ok_bmr: bool = q_plan.ok && |pf_bdc_bmr|::u64_naf_weight(7u64) == 2u64;
+    let f_parts: |pf_bdc_ian|::IeeeFloatParts = |pf_bdc_ian|::classify_f32_parts(f32_bits);
+    let ok_ian: bool = match f_parts.kind {
+        |pf_bdc_ian|::IeeeMeaningKind::Finite -> !f_parts.finite_negative,
+        _ -> false
+    };
+    let h_pair: [u32; 2] = [1u32, 2u32];
+    let ok_lbd: bool = |pf_bdc_lbd|::hash_logical(|pf_bdc_lbd|::LogicalKind::Conjunction, @h_pair[..]) != |pf_bdc_lbd|::hash_logical(
+        |pf_bdc_lbd|::LogicalKind::Disjunction,
+        @h_pair[..]
+    );
+    let ctx_eqs: [|pf_bdc_tr|::CtxBoolEq; 1] = [|pf_bdc_tr|::CtxBoolEq { is_two_carrier: true, lhs_is_lit: false, rhs_is_lit: true, lhs_atom: 7u64, rhs_atom: 0u64 }];
+    let split_r: |pf_bdc_tr|::SplitAtomResult = |pf_bdc_tr|::pick_two_split_atom(@ctx_eqs[..], 9u64, true);
+    let ok_tr: bool = split_r.found && split_r.atom == 9u64;
+    let ok_vds: bool = |pf_bdc_vds|::core_law_schema_spec(2u32).valid && !|pf_bdc_vds|::core_law_schema_spec(33u32).valid;
+
+    // 3. Remaining bounded submodules: inline_forbidden_roots, shift_chain, denotation_canonical,
+    //    ieee_order_chains, meaning_union_and_admission, quotient_remainder_bounds,
+    //    affine_truth_bounds, transitivity_and_substitution, bitwise_decider, math_relation_normalization.
+    let ifr_empty: |pf_ifr|::InlineForbiddenRoots = |pf_ifr|::InlineForbiddenRoots { roots: [0i64, 0i64], count: 0u8 };
+    let ifr_one: |pf_ifr|::InlineForbiddenRoots = |pf_ifr|::insert_forbidden_root(ifr_empty, 0i64);
+    let ok_ifr: bool = ifr_one.count == 1u8;
+    let ok_shc: bool = |pf_shc|::is_fixed_native_bits(64u16) && !|pf_shc|::is_fixed_native_bits(48u16);
+    let ok_dcan: bool = match |pf_dcan|::negate_ieee_cmp(|pf_dcan|::IeeeCmpKind::Equal) {
+        |pf_dcan|::IeeeCmpKind::NotEqual -> true,
+        _ -> false
+    };
+    let ie_goal: |pf_ioc|::IeeeOrderEdge = |pf_ioc|::IeeeOrderEdge {
+        kind: |pf_ioc|::IeeeOrderKind::LessThan,
+        format: |pf_ioc|::IeeeFormat::Binary32,
+        left: 1u64,
+        right: 2u64
+    };
+    let ie_prems: [|pf_ioc|::IeeeOrderEdge; 1] = [ie_goal];
+    let ok_ioc: bool = match |pf_ioc|::check_ieee_order_chain(ie_goal, @ie_prems[..], 1u64) {
+        |pf_ioc|::ChainVerdict::Valid -> true,
+        _ -> false
+    };
+    let adm_site: |pf_mua|::AdmissionSite = |pf_mua|::AdmissionSite { site_id: 1u64, kind_id: 1u32, authority_id: 1u64 };
+    let ok_mua: bool = match |pf_mua|::decide_admission_route(
+            |pf_mua|::ObligationClass::Derivable,
+            adm_site,
+            true,
+            |pf_mua|::EvidenceRouteKind::KernelDerived,
+            adm_site
+        ) {
+        |pf_mua|::RouteVerdict::AcceptedKernel -> true,
+        _ -> false
+    };
+    let ok_qrb: bool = |pf_qrb|::unconditional_remainder_bound_holds(4i64, 4i64, true, true);
+    let atb_steps: [|pf_atb|::AffineStep; 1] = [|pf_atb|::AffineStep { kind: |pf_atb|::AffineStepKind::BitwiseAndMask, operand: 15i64 }];
+    let atb_res: |pf_atb|::TruthBoundsResult = |pf_atb|::evaluate_truth_bounds(false, 0i64, 255i64, @atb_steps[..], 1u64);
+    let ok_atb: bool = match atb_res.status {
+        |pf_atb|::TruthBoundsStatus::Valid -> atb_res.minimum == 0i64 && atb_res.maximum == 15i64,
+        _ -> false
+    };
+    let ot_a: |pf_27|::OrderTerm = |pf_27|::OrderTerm {
+        is_literal: true,
+        carrier_id: 1u16,
+        carrier_min: 0i64,
+        carrier_max: 255i64,
+        lit_val: 1i64,
+        sym_id: 0u64
+    };
+    let ot_b: |pf_27|::OrderTerm = |pf_27|::OrderTerm {
+        is_literal: true,
+        carrier_id: 1u16,
+        carrier_min: 0i64,
+        carrier_max: 255i64,
+        lit_val: 2i64,
+        sym_id: 0u64
+    };
+    let ot_c: |pf_27|::OrderTerm = |pf_27|::OrderTerm {
+        is_literal: true,
+        carrier_id: 1u16,
+        carrier_min: 0i64,
+        carrier_max: 255i64,
+        lit_val: 3i64,
+        sym_id: 0u64
+    };
+    let or1: |pf_27|::OrderRel = |pf_27|::OrderRel {
+        kind: |pf_27|::OrderRelKind::LessThan,
+        left: ot_a,
+        right: ot_b
+    };
+    let or2: |pf_27|::OrderRel = |pf_27|::OrderRel {
+        kind: |pf_27|::OrderRelKind::LessOrEqual,
+        left: ot_b,
+        right: ot_c
+    };
+    let orc: |pf_27|::OrderRel = |pf_27|::OrderRel {
+        kind: |pf_27|::OrderRelKind::LessThan,
+        left: ot_a,
+        right: ot_c
+    };
+    let ok_tas: bool = match |pf_tas|::check_strict_order_transitivity(or1, or2, orc) {
+        |pf_27|::OrderRuleVerdict::Valid -> true,
+        _ -> false
+    };
+    let bw_tape: [|pf_bwd|::BitwiseTapeNode; 1] = [|pf_bwd|::BitwiseTapeNode { kind: |pf_bwd|::BitwiseOpKind::Constant, arg_a: 0u64, arg_b: 0u64, constant_val: 5u64 }];
+    mutable bw_vals: [u64; 1] = [0u64];
+    let ok_bwd: bool = |pf_bwd|::decide_bitwise_relation(@bw_tape[..], @mutable bw_vals[..], 0u64, 0u64, 0u8, 8u8, false, |pf_bwd|::BitwiseGoalKind::Equal).holds;
+    let rel_row: |pf_mrn|::RelationRow = |pf_mrn|::RelationRow {
+        domain: |pf_mrn|::RelationDomain::Fixed,
+        op: |pf_mrn|::RelationOp::Equal,
+        carrier_id: 1u16,
+        is_computational: true,
+        left_id: 10i64,
+        right_id: 10i64
+    };
+    let ok_mrn: bool = |pf_mrn|::propositions_match_normalized(rel_row, rel_row);
+
+    ok_math && ok_bmr && ok_ian && ok_lbd && ok_tr && ok_vds && ok_ifr && ok_shc && ok_dcan && ok_ioc && ok_mua && ok_qrb && ok_atb && ok_tas
+        && ok_bwd && ok_mrn
 }
