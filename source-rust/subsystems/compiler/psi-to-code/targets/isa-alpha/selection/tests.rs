@@ -4973,3 +4973,426 @@ fn activation_claims_execute_on_alpha_vm() {
             .is_err()
     );
 }
+
+#[test]
+fn storage_and_access_references_execute_on_alpha_vm() {
+    use abstract_operations::{
+        AccessReferenceBacking, BorrowedExtentBacking, ResidentReferenceBacking,
+    };
+    use semantic_vocabulary::{
+        ScalarType, StructuralDomainId, StructuralFieldId, StructuralTypeId,
+    };
+    use terminal_psi::{
+        ArrayExtent, BindingRelevance, ReferenceStorageView, ResidentReferenceSource,
+        StructuralAccess, StructuralArgument, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralMultiplicity, StructuralPathSegment, StructuralRecordStorage,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    let v = |n| ValueId::new(n).unwrap();
+    let p = |n| PlaceId::new(n).unwrap();
+    let f = |n| StructuralFieldId::new(n).unwrap();
+    let d = |n| StructuralDomainId::new(n).unwrap();
+
+    let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let i8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 8).unwrap());
+    let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+    let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let i64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+    let u8_closed = ClosedScalarType::try_from(u8_scalar).unwrap();
+    let u32_closed = ClosedScalarType::try_from(u32_scalar).unwrap();
+    let u64_closed = ClosedScalarType::try_from(u64_scalar).unwrap();
+    let i64_closed = ClosedScalarType::try_from(i64_scalar).unwrap();
+
+    let u8_ty = StructuralTypeId::new(1).unwrap();
+    let i8_ty = StructuralTypeId::new(2).unwrap();
+    let u32_ty = StructuralTypeId::new(3).unwrap();
+    let bytes8_ty = StructuralTypeId::new(4).unwrap();
+    let ref_u8_shared = StructuralTypeId::new(5).unwrap();
+    let ref_i8_shared = StructuralTypeId::new(6).unwrap();
+    let ref_u32_shared = StructuralTypeId::new(7).unwrap();
+    let ref_u32_mut = StructuralTypeId::new(8).unwrap();
+    let rec_ty = StructuralTypeId::new(9).unwrap();
+    let ref_rec_shared = StructuralTypeId::new(10).unwrap();
+    let ref_rec_mut = StructuralTypeId::new(11).unwrap();
+    let owner_ty = StructuralTypeId::new(12).unwrap();
+
+    let decl =
+        |id: StructuralTypeId, raw: u32, shape: StructuralTypeShape| StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex(raw),
+            quotient_carrier: None,
+            id,
+            identity: TerminalIdentityIndex(raw),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: vec![],
+        };
+    let field = |raw: u32, scalar: ScalarType| StructuralFieldDeclaration {
+        declaration_identity: TerminalIdentityIndex(raw),
+        inline_carrier: None,
+        id: f(u64::from(raw)),
+        identity: TerminalIdentityIndex(raw),
+        relevance: BindingRelevance::Relevant,
+        field_type: StructuralFieldType::Scalar(scalar),
+        storage: None,
+    };
+    let rows = vec![
+        decl(u8_ty, 1, StructuralTypeShape::PrimitiveScalar(u8_scalar)),
+        decl(i8_ty, 2, StructuralTypeShape::PrimitiveScalar(i8_scalar)),
+        decl(u32_ty, 3, StructuralTypeShape::PrimitiveScalar(u32_scalar)),
+        decl(
+            bytes8_ty,
+            4,
+            StructuralTypeShape::FixedArray {
+                element: u8_ty,
+                length: ArrayExtent::Literal(8),
+            },
+        ),
+        decl(
+            ref_u8_shared,
+            5,
+            StructuralTypeShape::Reference {
+                referent: u8_ty,
+                access: StructuralAccess::SharedBorrow,
+            },
+        ),
+        decl(
+            ref_i8_shared,
+            6,
+            StructuralTypeShape::Reference {
+                referent: i8_ty,
+                access: StructuralAccess::SharedBorrow,
+            },
+        ),
+        decl(
+            ref_u32_shared,
+            7,
+            StructuralTypeShape::Reference {
+                referent: u32_ty,
+                access: StructuralAccess::SharedBorrow,
+            },
+        ),
+        decl(
+            ref_u32_mut,
+            8,
+            StructuralTypeShape::Reference {
+                referent: u32_ty,
+                access: StructuralAccess::MutableBorrow,
+            },
+        ),
+        decl(
+            rec_ty,
+            9,
+            StructuralTypeShape::Record {
+                fields: vec![field(70, u32_scalar), field(71, u32_scalar)],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+        decl(
+            ref_rec_shared,
+            10,
+            StructuralTypeShape::Reference {
+                referent: rec_ty,
+                access: StructuralAccess::SharedBorrow,
+            },
+        ),
+        decl(
+            ref_rec_mut,
+            11,
+            StructuralTypeShape::Reference {
+                referent: rec_ty,
+                access: StructuralAccess::MutableBorrow,
+            },
+        ),
+        decl(
+            owner_ty,
+            12,
+            StructuralTypeShape::Record {
+                fields: vec![field(80, u64_scalar), field(81, u64_scalar)],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+    ];
+
+    // 1. Storage-backed EstablishReference: byte-window @u32 at offset 4,
+    // same-width @u8 -> @i8 reinterpretation (0xFE -> -2), and byte-window @Record.
+    let mut ssel = selector();
+    ssel.resolver = Some(StructuralLayoutResolver::new(&rows).unwrap());
+    ssel.locals = vec![
+        (p(1), 0), // [u8; 8] = 1 word (0x1234_5678_0000_00FE)
+        (p(2), 1), // @u32 (2 words)
+        (p(3), 3), // @u8 (2 words)
+        (p(4), 5), // @i8 reinterpreted from @u8 (2 words)
+        (p(5), 7), // @Record byte-window at offset 0 (1 word)
+        (p(6), 8), // @mutable u32 for readonly fail-closed check (2 words)
+    ];
+    ssel.place_types = vec![
+        (p(1), bytes8_ty),
+        (p(2), ref_u32_shared),
+        (p(3), ref_u8_shared),
+        (p(4), ref_i8_shared),
+        (p(5), ref_rec_shared),
+        (p(6), ref_u32_mut),
+    ];
+    ssel.scalar_ref_descriptors = vec![p(2), p(3), p(4), p(6)];
+    ssel.value_types = vec![
+        (v(1), u64_closed),
+        (v(2), u64_closed),
+        (v(3), i64_closed),
+        (v(10), u32_closed),
+        (v(11), u8_closed),
+        (v(12), u32_closed),
+    ];
+
+    // Seed p(1) with 0x1234_5678_0000_00FE (low byte 0xFE = -2 as i8, upper u32 = 0x1234_5678).
+    ssel.code
+        .push(Instruction::Imm(TEMP1, 0x1234_5678_0000_00FEu64));
+    ssel.store_place_u64(p(1), 0, TEMP1).unwrap();
+
+    // Byte-window recast @u32 at offset v(1) = 4.
+    ssel.establish_storage_reference(
+        p(2),
+        p(1),
+        &[],
+        ReferenceStorageView {
+            byte_offset: v(1),
+            window_end: None,
+            stored_scalar: None,
+        },
+        &[],
+    )
+    .unwrap();
+    ssel.local_address(p(2)).unwrap();
+    ssel.emit_load_encoded_scalar(v(10));
+
+    // Local @u8 at offset 0 -> reinterpret via storage view as @i8 (same-width sign extension).
+    ssel.establish_storage_reference(
+        p(3),
+        p(1),
+        &[],
+        ReferenceStorageView {
+            byte_offset: v(2),
+            window_end: None,
+            stored_scalar: Some(u8_scalar),
+        },
+        &[],
+    )
+    .unwrap();
+    ssel.establish_storage_reference(
+        p(4),
+        p(3),
+        &[],
+        ReferenceStorageView {
+            byte_offset: v(2),
+            window_end: None,
+            stored_scalar: Some(u8_scalar),
+        },
+        &[],
+    )
+    .unwrap();
+    ssel.local_address(p(4)).unwrap();
+    ssel.emit_load_encoded_scalar(v(11));
+
+    // Structural byte-window @Record at offset 0 -> read field 71 (+4) via Referent.
+    ssel.establish_storage_reference(
+        p(5),
+        p(1),
+        &[],
+        ReferenceStorageView {
+            byte_offset: v(2),
+            window_end: None,
+            stored_scalar: None,
+        },
+        &[],
+    )
+    .unwrap();
+    ssel.read_local_projected_scalar(
+        p(5),
+        &[
+            StructuralPathSegment::Referent,
+            StructuralPathSegment::Field(TerminalIdentityIndex(71)),
+        ],
+        &[],
+        u32_scalar,
+        v(12),
+    )
+    .unwrap();
+
+    let s_inputs = [
+        (v(1), 4u64),
+        (v(2), 0u64),
+        (v(3), 0u64),
+        (v(10), 0),
+        (v(11), 0),
+        (v(12), 0),
+    ];
+    assert_eq!(
+        eval_selected_with_locals(&ssel.code, &s_inputs, v(10), 10).unwrap(),
+        0x1234_5678
+    );
+    assert_eq!(
+        eval_selected_with_locals(&ssel.code, &s_inputs, v(11), 10).unwrap(),
+        (-2i64) as u64
+    );
+    assert_eq!(
+        eval_selected_with_locals(&ssel.code, &s_inputs, v(12), 10).unwrap(),
+        0x1234_5678
+    );
+
+    // Fail-closed: non-u64 byte_offset and readonly borrow escalation.
+    assert!(
+        ssel.establish_storage_reference(
+            p(2),
+            p(1),
+            &[],
+            ReferenceStorageView {
+                byte_offset: v(3),
+                window_end: None,
+                stored_scalar: None,
+            },
+            &[],
+        )
+        .is_err()
+    );
+    ssel.readonly_param_places = vec![p(1)];
+    assert!(
+        ssel.establish_storage_reference(
+            p(6),
+            p(1),
+            &[],
+            ReferenceStorageView {
+                byte_offset: v(1),
+                window_end: None,
+                stored_scalar: None,
+            },
+            &[],
+        )
+        .is_err()
+    );
+
+    // 2. EstablishAccessReference: Resident structural (@mutable Record) and scalar (@u32),
+    // plus BorrowedExtent / Owned / Shared->Mutable fail-closed checks.
+    let mut asel = selector();
+    asel.resolver = Some(StructuralLayoutResolver::new(&rows).unwrap());
+    asel.locals = vec![
+        (p(1), 0), // backing Record (1 word)
+        (p(2), 1), // Resident owner { base @ +0, len @ +8 } (2 words)
+        (p(3), 3), // @mutable Record from Resident (1 word)
+        (p(4), 4), // @u32 from Resident (2 words)
+    ];
+    asel.place_types = vec![
+        (p(1), rec_ty),
+        (p(2), owner_ty),
+        (p(3), ref_rec_mut),
+        (p(4), ref_u32_shared),
+    ];
+    asel.scalar_ref_descriptors = vec![p(4)];
+    asel.value_types = vec![(v(1), u32_closed), (v(2), u32_closed), (v(3), u32_closed)];
+
+    // Populate owner.base = &p(1), owner.len = 8.
+    asel.local_address(p(1)).unwrap();
+    asel.code.push(Instruction::Mov(TEMP1, SCRATCH));
+    asel.store_place_u64(p(2), 0, TEMP1).unwrap();
+    asel.code.push(Instruction::Imm(TEMP1, 8));
+    asel.store_place_u64(p(2), 8, TEMP1).unwrap();
+
+    let resident_backing = AccessReferenceBacking::Resident(ResidentReferenceBacking {
+        owner: owner_ty,
+        schema: rec_ty,
+        carrier: rec_ty,
+        roles: ResidentReferenceSource {
+            base: f(80),
+            length: f(81),
+            granted: d(1),
+            resident: d(2),
+        },
+        placement_commitment: [0; 32],
+    });
+    let mut_owner_arg = StructuralArgument {
+        place: p(2),
+        access: StructuralAccess::MutableBorrow,
+        path: vec![],
+    };
+    let shared_owner_arg = StructuralArgument {
+        place: p(2),
+        access: StructuralAccess::SharedBorrow,
+        path: vec![],
+    };
+
+    asel.establish_access_reference(p(3), &mut_owner_arg, &resident_backing, &[])
+        .unwrap();
+    // Write field 70 (+0) = 0xBEEF_4321 through the resident @mutable Record, then read
+    // via resident @u32 (which points to +0) and directly via p(1).field(70)!
+    asel.store_local_projected_scalar(
+        p(3),
+        &[
+            StructuralPathSegment::Referent,
+            StructuralPathSegment::Field(TerminalIdentityIndex(70)),
+        ],
+        &[],
+        v(1),
+        0,
+        4,
+    )
+    .unwrap();
+    asel.establish_access_reference(p(4), &shared_owner_arg, &resident_backing, &[])
+        .unwrap();
+    asel.local_address(p(4)).unwrap();
+    asel.emit_load_encoded_scalar(v(2));
+    asel.read_local_projected_scalar(
+        p(1),
+        &[StructuralPathSegment::Field(TerminalIdentityIndex(70))],
+        &[],
+        u32_scalar,
+        v(3),
+    )
+    .unwrap();
+
+    let a_inputs = [(v(1), 0xBEEF_4321u64), (v(2), 0), (v(3), 0)];
+    assert_eq!(
+        eval_selected_with_locals(&asel.code, &a_inputs, v(2), 6).unwrap(),
+        0xBEEF_4321
+    );
+    assert_eq!(
+        eval_selected_with_locals(&asel.code, &a_inputs, v(3), 6).unwrap(),
+        0xBEEF_4321
+    );
+
+    // Fail-closed: BorrowedExtent, Owned source, and Shared->Mutable escalation.
+    let borrowed_extent = AccessReferenceBacking::BorrowedExtent(BorrowedExtentBacking {
+        owner: owner_ty,
+        schema: rec_ty,
+        carrier: rec_ty,
+        base: f(80),
+        length: f(81),
+        granted: d(1),
+        placement_commitment: [0; 32],
+    });
+    assert!(
+        asel.establish_access_reference(p(3), &mut_owner_arg, &borrowed_extent, &[])
+            .is_err()
+    );
+    assert!(
+        asel.establish_access_reference(
+            p(3),
+            &StructuralArgument {
+                place: p(2),
+                access: StructuralAccess::Owned,
+                path: vec![],
+            },
+            &resident_backing,
+            &[],
+        )
+        .is_err()
+    );
+    assert!(
+        asel.establish_access_reference(p(3), &shared_owner_arg, &resident_backing, &[])
+            .is_err()
+    );
+}
