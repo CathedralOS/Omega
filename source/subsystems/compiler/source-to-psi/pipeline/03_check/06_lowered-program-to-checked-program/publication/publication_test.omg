@@ -1,4 +1,5 @@
 use publication.omg;
+use publication_entrypoints.omg as entrypoints;
 
 public trait Stage06PublicationTests {
     machine run()
@@ -200,4 +201,26 @@ machine test_mathematical_carrier_publication_and_sort_guard()
     assert_true(!r_oob_in.ok);
     let r_oob_rows: |publication|::MathPublishResult = |publication|::publish_mathematical_carriers(@mutable rows[..], 7u64, @incoming[..], 1u64);
     assert_true(!r_oob_rows.ok);
+}
+
+public machine test_wired_verdict_publication_entrypoints()
+    satisfies Stage06PublicationTests::run
+    crashes? Trap
+{
+    // Goal form provision classification positive + negative twins
+    assert_true(|entrypoints|::verdict_classify_goal_form_provision(1u64, true) != 0u64);
+    assert_true(|entrypoints|::verdict_classify_goal_form_provision(1u64, false) == 0u64);
+    assert_true(|entrypoints|::verdict_classify_goal_form_provision(99u64, true) == 0u64);
+
+    // Optimization recheck defect reclassification positive + negative twins (SEV_ERROR=0, SEV_WARNING=1)
+    assert_true(|entrypoints|::verdict_reclassifies_optimization_defect(0u64, 0u64, false));
+    assert_true(!|entrypoints|::verdict_reclassifies_optimization_defect(0u64, 0u64, true));
+    assert_true(!|entrypoints|::verdict_reclassifies_optimization_defect(1u64, 0u64, false));
+    assert_true(!|entrypoints|::verdict_reclassifies_optimization_defect(0u64, 1u64, false));
+
+    // UniformArg lattice transitions positive + negative twins (0=UNSEEN, 1=SINGLE, 2=NON_UNIFORM)
+    assert_true(|entrypoints|::verdict_merge_uniform_arg_state(0u8, 0u64, true, 7u64) == 1u8);
+    assert_true(|entrypoints|::verdict_merge_uniform_arg_state(1u8, 7u64, true, 7u64) == 1u8);
+    assert_true(|entrypoints|::verdict_merge_uniform_arg_state(1u8, 7u64, true, 8u64) == 2u8);
+    assert_true(|entrypoints|::verdict_merge_uniform_arg_state(1u8, 7u64, false, 7u64) == 2u8);
 }

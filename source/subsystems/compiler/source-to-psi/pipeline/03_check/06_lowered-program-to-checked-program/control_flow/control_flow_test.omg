@@ -1,6 +1,7 @@
 use graph.omg as g;
 use arrivals.omg as a;
 use rankings.omg as r;
+use control_flow_entrypoints.omg as entrypoints;
 
 public trait ControlFlowTests {
     machine run()
@@ -811,4 +812,44 @@ public machine test_block_dominated_by_entry()
     assert_eq_u8(|g|::block_dominated_by_entry(1u64, 0u64, 3u64, @doms[..]), |g|::DOM_ERR_FOREIGN);
     assert_eq_u8(|g|::block_dominated_by_entry(1u64, 4u64, 3u64, @doms[..]), |g|::DOM_ERR_FOREIGN);
     assert_eq_u8(|g|::block_dominated_by_entry(0u64, 1u64, 3u64, @doms[..]), |g|::DOM_ERR_FOREIGN);
+}
+
+public machine test_wired_joins_scope_entrypoints()
+    satisfies ControlFlowTests::run
+    crashes? Trap
+{
+    // scope::dom_dominates positive + negative twins
+    assert_eq_u8(
+        match |entrypoints|::joins_dom_dominates(1u64, 10u64, 3u64, 7u64) {
+            true -> 1u8,
+            false -> 0u8
+        },
+        1u8
+    );
+    assert_eq_u8(
+        match |entrypoints|::joins_dom_dominates(1u64, 5u64, 6u64, 9u64) {
+            true -> 1u8,
+            false -> 0u8
+        },
+        0u8
+    );
+
+    // inference::propagate_edge_view_root & merge_view_root positive + negative twins
+    assert_eq_u8(
+        match |entrypoints|::joins_propagate_formal_view_root_exact(4u64, true, true) {
+            true -> 1u8,
+            false -> 0u8
+        },
+        1u8
+    );
+    assert_eq_u8(
+        match |entrypoints|::joins_propagate_formal_view_root_exact(4u64, true, false) {
+            true -> 1u8,
+            false -> 0u8
+        },
+        0u8
+    );
+    // Same formal root stays VIEW_ROOT_FORMAL (1); differing formals drop to VIEW_ROOT_NONE (2).
+    assert_eq_u8(|entrypoints|::joins_merge_formal_view_roots_kind(4u64, 4u64), 1u8);
+    assert_eq_u8(|entrypoints|::joins_merge_formal_view_roots_kind(4u64, 5u64), 2u8);
 }

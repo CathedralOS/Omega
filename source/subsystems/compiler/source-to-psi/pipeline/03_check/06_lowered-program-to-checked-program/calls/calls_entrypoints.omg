@@ -1,0 +1,45 @@
+// Parent facade wiring `stage06_arrivals_and_captured_contracts`
+// (`arrivals`, `callable_arrivals`, `captured`) into
+// `stage06_calls_and_storage_check`.
+
+use {stage06_arrivals_and_captured_contracts}/arrivals.omg as c_arrivals;
+use {stage06_arrivals_and_captured_contracts}/callable_arrivals.omg as c_callable;
+use {stage06_arrivals_and_captured_contracts}/captured.omg as c_captured;
+
+public machine arrival_block_exists_in_dense_table(
+    block_count: u64,
+    query_block_id: u64
+) -> bool {
+    mutable spec: |c_arrivals|::InvariantSpec;
+    spec.block_count = block_count;
+    spec.block_ids[0u64] = 1u64;
+    spec.block_ids[1u64] = 2u64;
+    spec.block_ids[2u64] = 3u64;
+    |c_arrivals|::block_exists(@spec, query_block_id)
+}
+
+public machine callable_witness_status(
+    input_err: bool,
+    discharge_err: bool
+) -> u64 {
+    mutable witness: |c_callable|::ArrivalWitnessSpec = |c_callable|::empty_witness();
+    witness.input_err = input_err;
+    witness.discharge_err = discharge_err;
+    let outcome: |c_callable|::WitnessCheckOutcome = |c_callable|::check_witness(@witness);
+    outcome.status
+}
+
+public machine captured_header_status(
+    has_provider_boundary: bool,
+    result_place: u64,
+    captured_count: u64,
+    is_machine_impl: bool
+) -> u64 {
+    mutable spec: |c_captured|::CapturedHeaderSpec;
+    spec.has_provider_boundary = has_provider_boundary;
+    spec.result_place = result_place;
+    spec.captured_count = captured_count;
+    spec.is_machine_impl = is_machine_impl;
+    let outcome: |c_captured|::CheckingHeaderResult = |c_captured|::checking_header(@spec);
+    outcome.status
+}
