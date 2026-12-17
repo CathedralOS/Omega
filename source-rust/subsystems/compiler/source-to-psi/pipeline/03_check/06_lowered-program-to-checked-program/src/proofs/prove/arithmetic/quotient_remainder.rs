@@ -39,6 +39,9 @@ impl Prover<'_> {
         &mut self,
         goal: &Proposition,
     ) -> Option<ProofNode> {
+        if let Some(proof) = self.bounded_remainder_order(goal) {
+            return Some(proof);
+        }
         let math_goal = proof_admission::lift_fixed_integer_relation(goal)?;
         // A fixed-width comparison has the same order in mathematical integers.
         // In floor-only mode carry its bounds across without opening a second
@@ -53,6 +56,35 @@ impl Prover<'_> {
             goal.clone(),
             math_proof,
             self.assumptions.len(),
+        ))
+    }
+
+    /// The ordinary fixed-width lift embeds a compound scalar as a single
+    /// term. Expose the remainder to the kernel's dividend-bound rule while
+    /// retaining the original scalar goal and its formation obligations.
+    fn bounded_remainder_order(&mut self, goal: &Proposition) -> Option<ProofNode> {
+        let (_, left, right) = order(goal)?;
+        if left.integer_remainder_operands().is_none()
+            && right.integer_remainder_operands().is_none()
+        {
+            return None;
+        }
+        let lifted = lift_exact_integer_order(goal)?;
+        let relation = self.quotient_or_remainder_order(&lifted)?;
+        // Substituting an unchanged endpoint lets the kernel check that
+        // the scalar conclusion lifts to precisely the proved order.
+        let (_, endpoint, _) = ordering::premise_order::math_order(&lifted)?;
+        let unchanged = self.reflexive(Proposition::IntegerMathEqual(
+            endpoint.clone(),
+            endpoint.clone(),
+        ))?;
+        Some(node(
+            goal.clone(),
+            ProofRule::IntegerOrderSubstitution {
+                relation: Arc::new(relation),
+                equality: Arc::new(unchanged),
+                endpoint: 0,
+            },
         ))
     }
 

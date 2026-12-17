@@ -52,6 +52,34 @@ machine main() {}
 }
 
 #[test]
+fn bounded_remainder_proves_ranges_only_with_sufficient_dividend_bounds() {
+    for (carrier, contract, expected) in [
+        ("u64", "ensures value % 2 in 0..=1", true),
+        ("u64", "ensures value % 3 in 0..=1", false),
+        ("u64", "ensures value % 2u64 < 2u64", true),
+        ("u64", "ensures value % 2u64 < 1u64", false),
+        (
+            "i64",
+            "requires value >= 0i64 ensures value % 2i64 in 0i64..=1i64",
+            true,
+        ),
+        ("i64", "ensures value % 2i64 in 0i64..=1i64", false),
+    ] {
+        let source =
+            format!("machine bounded(value: {carrier}) {contract} {{}}\nmachine main() {{}}");
+        let (accepted, report) = project::check(
+            "remainder-bounds",
+            &[("main.omg", &source)],
+            &["--check", "main.omg"],
+        );
+        assert_eq!(accepted, expected, "{contract}: {report}");
+        if !expected {
+            assert!(report.contains("cannot prove ensures"), "{report}");
+        }
+    }
+}
+
+#[test]
 fn bounded_remainder_requires_a_defined_quotient_under_the_selected_policy() {
     for (condition, defined) in [
         ("width % 0i32 == 0i32", false),
