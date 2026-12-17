@@ -1,0 +1,535 @@
+// Admit complete C records of ordinary 64-bit scalar words by validating
+// their semantic codecs, ordered native formals, 8-byte field geometry, and
+// evaluated calling applications before offering register or indirect results.
+// Mirrors `source-rust/subsystems/interpreter/host/src/execution/host_imports/numerics/scalar_record.rs` 1:1.
+
+public const SCALAR_KIND_BOOL: u8 = 0u8;
+public const SCALAR_KIND_INTEGER: u8 = 1u8;
+public const SCALAR_KIND_F32: u8 = 2u8;
+public const SCALAR_KIND_F64: u8 = 3u8;
+
+public const WORD_CLASS_INVALID: u8 = 0u8;
+public const WORD_CLASS_INTEGER: u8 = 1u8;
+public const WORD_CLASS_FLOAT: u8 = 2u8;
+
+public const BOUNDARY_VALUE_INTEGER: u8 = 1u8;
+public const BOUNDARY_VALUE_FLOAT: u8 = 2u8;
+public const BOUNDARY_VALUE_RECORD: u8 = 3u8;
+public const BOUNDARY_VALUE_OTHER: u8 = 4u8;
+
+public const MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
+public const MULTIPLICITY_AFFINE: u8 = 1u8;
+public const MULTIPLICITY_LINEAR: u8 = 2u8;
+
+public const RECORD_STORAGE_ORDINARY: u8 = 0u8;
+public const RECORD_STORAGE_TARGET_LAYOUT: u8 = 1u8;
+public const RECORD_STORAGE_ACCESS_VIEW: u8 = 2u8;
+public const RECORD_STORAGE_ACCESSOR: u8 = 3u8;
+
+public const FIELD_STORAGE_NONE: u8 = 0u8;
+public const FIELD_STORAGE_SCALAR: u8 = 1u8;
+public const FIELD_STORAGE_DIRECT: u8 = 2u8;
+public const FIELD_STORAGE_REPEATED: u8 = 3u8;
+public const FIELD_STORAGE_FRAGMENTED: u8 = 4u8;
+
+public const SCALAR_REC_STATUS_OK: u8 = 0u8;
+public const SCALAR_REC_ERR_NOT_STRUCTURAL_RESULT: u8 = 1u8;
+public const SCALAR_REC_ERR_SIGNATURE_CONTRACT: u8 = 2u8;
+public const SCALAR_REC_ERR_RESULT_TYPE_ABSENT: u8 = 3u8;
+public const SCALAR_REC_ERR_RESULT_NOT_RECORD: u8 = 4u8;
+public const SCALAR_REC_ERR_UNRESOLVED_TARGET_LAYOUT: u8 = 5u8;
+public const SCALAR_REC_ERR_FIELDS_OR_STORAGE: u8 = 6u8;
+public const SCALAR_REC_ERR_MISSING_APPLICATION: u8 = 7u8;
+public const SCALAR_REC_ERR_APPLICATION_MISMATCH: u8 = 8u8;
+public const SCALAR_REC_ERR_NATIVE_PARAMS_ABSENT: u8 = 9u8;
+public const SCALAR_REC_ERR_NATIVE_PARAM_ORDER: u8 = 10u8;
+public const SCALAR_REC_ERR_INPUT_SHAPE_ABSENT: u8 = 11u8;
+public const SCALAR_REC_ERR_INVALID_WORD_SCALAR: u8 = 12u8;
+public const SCALAR_REC_ERR_INPUT_GEOMETRY: u8 = 13u8;
+public const SCALAR_REC_ERR_RESULT_ABSENT: u8 = 14u8;
+public const SCALAR_REC_ERR_RESULT_SHAPE_ABSENT: u8 = 15u8;
+public const SCALAR_REC_ERR_RESULT_NOT_RECORD_SHAPE: u8 = 16u8;
+public const SCALAR_REC_ERR_RESULT_EXTENT_OVERFLOW: u8 = 17u8;
+public const SCALAR_REC_ERR_RESULT_GEOMETRY: u8 = 18u8;
+public const SCALAR_REC_ERR_NATIVE_FIELDS_ABSENT: u8 = 19u8;
+public const SCALAR_REC_ERR_NATIVE_LEAF_ABSENT: u8 = 20u8;
+public const SCALAR_REC_ERR_NATIVE_FIELD_GEOMETRY: u8 = 21u8;
+public const SCALAR_REC_ERR_ABI_CLASSIFICATION: u8 = 22u8;
+public const SCALAR_REC_ERR_EXACT_CALL_MISMATCH: u8 = 23u8;
+public const SCALAR_REC_ERR_OUTPUT_BUFFER_CAPACITY: u8 = 24u8;
+
+public data WordScalarSpec [copy] {
+    kind: u8;
+    has_known_width: bool;
+    bit_width: u16;
+    is_signed: bool;
+    is_address: bool;
+}
+
+public data AuthoredScalarFieldStorage [copy] {
+    kind: u8;
+    byte_offset: u64;
+    has_stored_scalar: bool;
+    stored_scalar: WordScalarSpec;
+}
+
+public data RecordFieldDecl [copy] {
+    field_id: u64;
+    is_erased: bool;
+    is_scalar_or_ieee_float: bool;
+    field_scalar: WordScalarSpec;
+    storage: AuthoredScalarFieldStorage;
+}
+
+public data NativeParamEntry [copy] {
+    native_ordinal: u32;
+    origin_is_semantic_formal: bool;
+    formal_ordinal: u32;
+    shape_is_semantic: bool;
+    semantic_shape_root: u16;
+}
+
+public data ValueGraphShape [copy] {
+    value_class: u8;
+    byte_size: u16;
+    alignment: u16;
+    first_field: u16;
+    field_count: u16;
+}
+
+public data ValueGraphField [copy] {
+    byte_offset: u16;
+    shape_index: u16;
+}
+
+public data ScalarRecordAdmissionInput [copy] {
+    result_is_structural: bool;
+    result_structural_type_id: u64;
+    result_multiplicity: u8;
+    result_qualification_count: u64;
+    result_projected_qualification_count: u64;
+    decl_structural_parameter_count: u64;
+    parameter_order_all_scalar_matching_count: bool;
+    result_type_found: bool;
+    result_shape_is_record: bool;
+    result_has_quotient_carrier: bool;
+    record_storage_kind: u8;
+    has_application: bool;
+    application_plan_matches_binding: bool;
+    application_commitment_nonzero: bool;
+    binding_has_locator: bool;
+    application_target_matches_locator: bool;
+    application_opaque_count: u64;
+    native_parameters_present: bool;
+    application_has_result: bool;
+    application_result_root: u16;
+    abi_classification_succeeded: bool;
+    exact_foreign_call_admitted: bool;
+}
+
+public data ScalarRecordAdmissionOutcome [copy] {
+    status: u8;
+    structural_type_id: u64;
+    field_count: u64;
+}
+
+public machine word_scalars_equal(
+    left: WordScalarSpec,
+    right: WordScalarSpec
+) -> bool
+    reaches none
+{
+    left.kind == right.kind && left.has_known_width == right.has_known_width && left.bit_width == right.bit_width && left.is_signed == right.is_signed
+        && left.is_address == right.is_address
+}
+
+// Mirrors `scalar_record.rs::word_class`.
+public machine c_word_class(
+    scalar: WordScalarSpec
+) -> u8
+    reaches none
+{
+    match scalar.kind == SCALAR_KIND_INTEGER {
+        true ->
+            match scalar.has_known_width && scalar.bit_width == 64u16 && !scalar.is_address {
+                true -> WORD_CLASS_INTEGER,
+                false -> WORD_CLASS_INVALID
+            },
+        false ->
+            match scalar.kind == SCALAR_KIND_F64 {
+                true -> WORD_CLASS_FLOAT,
+                false -> WORD_CLASS_INVALID
+            }
+    }
+}
+
+// Mirrors `scalar_record.rs::has_c_scalar_storage`.
+public machine has_authored_c_scalar_storage(
+    storage: AuthoredScalarFieldStorage,
+    expected_offset: u64,
+    expected_scalar: WordScalarSpec
+) -> bool
+    reaches none
+{
+    match storage.kind == FIELD_STORAGE_NONE {
+        true -> true,
+        false ->
+            match storage.kind == FIELD_STORAGE_SCALAR {
+                true -> storage.byte_offset == expected_offset && (!storage.has_stored_scalar || word_scalars_equal(storage.stored_scalar, expected_scalar)),
+                false ->
+                    match storage.kind == FIELD_STORAGE_DIRECT {
+                        true -> storage.byte_offset == expected_offset,
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine fail_admission(
+    status: u8
+) -> ScalarRecordAdmissionOutcome
+    reaches none
+{
+    ScalarRecordAdmissionOutcome { status: status, structural_type_id: 0u64, field_count: 0u64 }
+}
+
+machine scalar_params_equal_loop(
+    decl_params: @[WordScalarSpec],
+    expected_params: @[WordScalarSpec],
+    index: u64
+) -> bool
+    requires decl_params.length == expected_params.length
+    requires index <= decl_params.length
+    terminates by decl_params.length - index
+    reaches none
+{
+    match index < decl_params.length {
+        false -> true,
+        true ->
+            match word_scalars_equal(decl_params[index], expected_params[index]) {
+                false -> false,
+                true -> scalar_params_equal_loop(decl_params, expected_params, index + 1u64)
+            }
+    }
+}
+
+machine validate_record_fields_loop(
+    fields: @[RecordFieldDecl],
+    expected_field_types: @[WordScalarSpec],
+    ordinal: u64
+) -> bool
+    requires fields.length == expected_field_types.length
+    requires ordinal <= fields.length
+    terminates by fields.length - ordinal
+    reaches none
+{
+    match ordinal < fields.length {
+        false -> true,
+        true ->
+            match ordinal <= 8191u64 {
+                false -> false,
+                true -> {
+                    let field: RecordFieldDecl = fields[ordinal];
+                    let expected: WordScalarSpec = expected_field_types[ordinal];
+                    let expected_offset: u64 = ordinal * 8u64;
+                    let field_ok: bool = !field.is_erased && field.is_scalar_or_ieee_float && word_scalars_equal(field.field_scalar, expected)
+                        && has_authored_c_scalar_storage(field.storage, expected_offset, expected);
+                    match field_ok {
+                        false -> false,
+                        true -> validate_record_fields_loop(fields, expected_field_types, ordinal + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+machine validate_native_parameters_loop(
+    native_parameters: @[NativeParamEntry],
+    app_param_roots: @[u16],
+    ordinal: u64
+) -> bool
+    requires native_parameters.length == app_param_roots.length
+    requires ordinal <= native_parameters.length
+    terminates by native_parameters.length - ordinal
+    reaches none
+{
+    match ordinal < native_parameters.length {
+        false -> true,
+        true ->
+            match ordinal <= 4294967295u64 {
+                false -> false,
+                true -> {
+                    let param: NativeParamEntry = native_parameters[ordinal];
+                    let ord32: u32 = ordinal as u32;
+                    let ok: bool = param.native_ordinal == ord32 && param.origin_is_semantic_formal && param.formal_ordinal == ord32 && param.shape_is_semantic
+                        && param.semantic_shape_root == app_param_roots[ordinal];
+                    match ok {
+                        false -> false,
+                        true -> validate_native_parameters_loop(native_parameters, app_param_roots, ordinal + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+machine validate_input_shapes_loop(
+    graph_shapes: @[ValueGraphShape],
+    app_param_roots: @[u16],
+    expected_scalar_params: @[WordScalarSpec],
+    index: u64
+) -> u8
+    requires app_param_roots.length == expected_scalar_params.length
+    requires index <= app_param_roots.length
+    terminates by app_param_roots.length - index
+    reaches none
+{
+    match index < app_param_roots.length {
+        false -> SCALAR_REC_STATUS_OK,
+        true -> {
+            let root: u64 = app_param_roots[index] as u64;
+            match root < graph_shapes.length {
+                false -> SCALAR_REC_ERR_INPUT_SHAPE_ABSENT,
+                true -> {
+                    let expected_class: u8 = c_word_class(expected_scalar_params[index]);
+                    match expected_class == WORD_CLASS_INVALID {
+                        true -> SCALAR_REC_ERR_INVALID_WORD_SCALAR,
+                        false -> {
+                            let shape: ValueGraphShape = graph_shapes[root];
+                            match shape.value_class != expected_class || shape.byte_size != 8u16 || shape.alignment != 8u16 {
+                                true -> SCALAR_REC_ERR_INPUT_GEOMETRY,
+                                false -> validate_input_shapes_loop(graph_shapes, app_param_roots, expected_scalar_params, index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_native_field_leaves_loop(
+    graph_shapes: @[ValueGraphShape],
+    graph_fields: @[ValueGraphField],
+    first_field: u64,
+    expected_field_types: @[WordScalarSpec],
+    ordinal: u64
+) -> u8
+    requires first_field <= graph_fields.length
+    requires expected_field_types.length <= graph_fields.length - first_field
+    requires expected_field_types.length <= 8191u64
+    requires ordinal <= expected_field_types.length
+    terminates by expected_field_types.length - ordinal
+    reaches none
+{
+    match ordinal < expected_field_types.length {
+        false -> SCALAR_REC_STATUS_OK,
+        true -> {
+            let member: ValueGraphField = graph_fields[first_field + ordinal];
+            let leaf_index: u64 = member.shape_index as u64;
+            match leaf_index < graph_shapes.length {
+                false -> SCALAR_REC_ERR_NATIVE_LEAF_ABSENT,
+                true -> {
+                    let expected_class: u8 = c_word_class(expected_field_types[ordinal]);
+                    match expected_class == WORD_CLASS_INVALID {
+                        true -> SCALAR_REC_ERR_INVALID_WORD_SCALAR,
+                        false -> {
+                            let leaf: ValueGraphShape = graph_shapes[leaf_index];
+                            let expected_offset: u64 = ordinal * 8u64;
+                            match (member.byte_offset as u64) != expected_offset || leaf.value_class != expected_class || leaf.byte_size != 8u16
+                                    || leaf.alignment != 8u16 {
+                                true -> SCALAR_REC_ERR_NATIVE_FIELD_GEOMETRY,
+                                false -> validate_native_field_leaves_loop(graph_shapes, graph_fields, first_field, expected_field_types, ordinal + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_field_ids_loop(
+    fields: @[RecordFieldDecl],
+    out_field_ids: @mutable [u64],
+    index: u64
+)
+    requires fields.length <= out_field_ids.length
+    requires index <= fields.length
+    terminates by fields.length - index
+    reaches none
+{
+    transition index < fields.length {
+        false -> {},
+        true -> {
+            out_field_ids[index] = fields[index].field_id;
+            copy_field_ids_loop(fields, out_field_ids, index + 1u64)
+        }
+    }
+}
+
+// Mirrors `scalar_record.rs::admit_c_word_record`.
+public machine admit_c_word_record(
+    input: ScalarRecordAdmissionInput,
+    decl_scalar_params: @[WordScalarSpec],
+    expected_scalar_params: @[WordScalarSpec],
+    record_fields: @[RecordFieldDecl],
+    expected_field_types: @[WordScalarSpec],
+    app_param_roots: @[u16],
+    native_parameters: @[NativeParamEntry],
+    graph_shapes: @[ValueGraphShape],
+    graph_fields: @[ValueGraphField],
+    out_field_ids: @mutable [u64]
+) -> ScalarRecordAdmissionOutcome
+    reaches none
+{
+    match !input.result_is_structural {
+        true -> fail_admission(SCALAR_REC_ERR_NOT_STRUCTURAL_RESULT),
+        false -> {
+            let params_match: bool = decl_scalar_params.length == expected_scalar_params.length && scalar_params_equal_loop(
+                decl_scalar_params,
+                expected_scalar_params,
+                0u64
+            );
+            let mult_ok: bool = input.result_multiplicity == MULTIPLICITY_UNRESTRICTED || input.result_multiplicity == MULTIPLICITY_AFFINE;
+            let sig_ok: bool = params_match && input.decl_structural_parameter_count == 0u64 && input.parameter_order_all_scalar_matching_count
+                && mult_ok && input.result_qualification_count == 0u64 && input.result_projected_qualification_count == 0u64;
+            match !sig_ok {
+                true -> fail_admission(SCALAR_REC_ERR_SIGNATURE_CONTRACT),
+                false ->
+                    match !input.result_type_found {
+                        true -> fail_admission(SCALAR_REC_ERR_RESULT_TYPE_ABSENT),
+                        false ->
+                            match !input.result_shape_is_record {
+                                true -> fail_admission(SCALAR_REC_ERR_RESULT_NOT_RECORD),
+                                false ->
+                                    match input.record_storage_kind == RECORD_STORAGE_TARGET_LAYOUT {
+                                        true -> fail_admission(SCALAR_REC_ERR_UNRESOLVED_TARGET_LAYOUT),
+                                        false -> {
+                                            let forbidden_storage: bool = input.record_storage_kind == RECORD_STORAGE_ACCESS_VIEW || input.record_storage_kind == RECORD_STORAGE_ACCESSOR;
+                                            let fields_ok: bool = !input.result_has_quotient_carrier && !forbidden_storage && record_fields.length == expected_field_types.length
+                                                && validate_record_fields_loop(record_fields, expected_field_types, 0u64);
+                                            match !fields_ok {
+                                                true -> fail_admission(SCALAR_REC_ERR_FIELDS_OR_STORAGE),
+                                                false ->
+                                                    match !input.has_application {
+                                                        true -> fail_admission(SCALAR_REC_ERR_MISSING_APPLICATION),
+                                                        false -> {
+                                                            let app_ok: bool = app_param_roots.length == expected_scalar_params.length && input.application_plan_matches_binding
+                                                                && input.application_commitment_nonzero && input.binding_has_locator && input.application_target_matches_locator
+                                                                && input.application_opaque_count == 0u64;
+                                                            match !app_ok {
+                                                                true -> fail_admission(SCALAR_REC_ERR_APPLICATION_MISMATCH),
+                                                                false ->
+                                                                    match !input.native_parameters_present {
+                                                                        true -> fail_admission(SCALAR_REC_ERR_NATIVE_PARAMS_ABSENT),
+                                                                        false -> {
+                                                                            let native_params_ok: bool = native_parameters.length == expected_scalar_params.length
+                                                                                && validate_native_parameters_loop(native_parameters, app_param_roots, 0u64);
+                                                                            match !native_params_ok {
+                                                                                true -> fail_admission(SCALAR_REC_ERR_NATIVE_PARAM_ORDER),
+                                                                                false -> {
+                                                                                    let inputs_status: u8 = validate_input_shapes_loop(
+                                                                                        graph_shapes,
+                                                                                        app_param_roots,
+                                                                                        expected_scalar_params,
+                                                                                        0u64
+                                                                                    );
+                                                                                    match inputs_status != SCALAR_REC_STATUS_OK {
+                                                                                        true -> fail_admission(inputs_status),
+                                                                                        false ->
+                                                                                            match !input.application_has_result {
+                                                                                                true -> fail_admission(SCALAR_REC_ERR_RESULT_ABSENT),
+                                                                                                false -> {
+                                                                                                    let res_root: u64 = input.application_result_root as u64;
+                                                                                                    match res_root < graph_shapes.length {
+                                                                                                        false ->
+                                                                                                            fail_admission(SCALAR_REC_ERR_RESULT_SHAPE_ABSENT),
+                                                                                                        true -> {
+                                                                                                            let native_res: ValueGraphShape = graph_shapes[res_root];
+                                                                                                            match native_res.value_class != BOUNDARY_VALUE_RECORD {
+                                                                                                                true ->
+                                                                                                                    fail_admission(SCALAR_REC_ERR_RESULT_NOT_RECORD_SHAPE),
+                                                                                                                false ->
+                                                                                                                    match expected_field_types.length > 8191u64 {
+                                                                                                                        true ->
+                                                                                                                            fail_admission(SCALAR_REC_ERR_RESULT_EXTENT_OVERFLOW),
+                                                                                                                        false -> {
+                                                                                                                            let expected_bytes: u16 = (expected_field_types.length * 8u64) as u16;
+                                                                                                                            match (native_res.field_count as u64) != expected_field_types.length
+                                                                                                                                    || native_res.byte_size != expected_bytes
+                                                                                                                                    || native_res.alignment != 8u16 {
+                                                                                                                                true ->
+                                                                                                                                    fail_admission(SCALAR_REC_ERR_RESULT_GEOMETRY),
+                                                                                                                                false -> {
+                                                                                                                                    let first_field: u64 = native_res.first_field as u64;
+                                                                                                                                    match first_field <= graph_fields.length
+                                                                                                                                            && expected_field_types.length <= graph_fields.length - first_field {
+                                                                                                                                        false ->
+                                                                                                                                            fail_admission(SCALAR_REC_ERR_NATIVE_FIELDS_ABSENT),
+                                                                                                                                        true -> {
+                                                                                                                                            let leaves_status: u8 = validate_native_field_leaves_loop(
+                                                                                                                                                graph_shapes,
+                                                                                                                                                graph_fields,
+                                                                                                                                                first_field,
+                                                                                                                                                expected_field_types,
+                                                                                                                                                0u64
+                                                                                                                                            );
+                                                                                                                                            match leaves_status != SCALAR_REC_STATUS_OK {
+                                                                                                                                                true ->
+                                                                                                                                                    fail_admission(leaves_status),
+                                                                                                                                                false ->
+                                                                                                                                                    match !input.abi_classification_succeeded {
+                                                                                                                                                        true ->
+                                                                                                                                                            fail_admission(SCALAR_REC_ERR_ABI_CLASSIFICATION),
+                                                                                                                                                        false ->
+                                                                                                                                                            match !input.exact_foreign_call_admitted {
+                                                                                                                                                                true ->
+                                                                                                                                                                    fail_admission(SCALAR_REC_ERR_EXACT_CALL_MISMATCH),
+                                                                                                                                                                false ->
+                                                                                                                                                                    match record_fields.length <= out_field_ids.length {
+                                                                                                                                                                        false ->
+                                                                                                                                                                            fail_admission(SCALAR_REC_ERR_OUTPUT_BUFFER_CAPACITY),
+                                                                                                                                                                        true -> {
+                                                                                                                                                                            copy_field_ids_loop(
+                                                                                                                                                                                record_fields,
+                                                                                                                                                                                out_field_ids,
+                                                                                                                                                                                0u64
+                                                                                                                                                                            );
+                                                                                                                                                                            ScalarRecordAdmissionOutcome {
+                                                                                                                                                                                status: SCALAR_REC_STATUS_OK,
+                                                                                                                                                                                structural_type_id: input.result_structural_type_id,
+                                                                                                                                                                                field_count: record_fields.length
+                                                                                                                                                                            }
+                                                                                                                                                                        }
+                                                                                                                                                                    }
+                                                                                                                                                            }
+                                                                                                                                                    }
+                                                                                                                                            }
+                                                                                                                                        }
+                                                                                                                                    }
+                                                                                                                                }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
