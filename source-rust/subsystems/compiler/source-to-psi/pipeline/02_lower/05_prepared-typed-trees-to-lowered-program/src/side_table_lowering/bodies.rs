@@ -696,9 +696,21 @@ fn lower_single_machine(
 
     let statement_count = scratch.statement_handles.len();
     let mut lowered_statements = Vec::with_capacity(statement_count);
+    lowerer.names.fall_off = statement_count;
     for (index, &statement_handle) in scratch.statement_handles.iter().enumerate() {
         let is_tail = index + 1 == statement_count;
+        let first = lowered_statements.len();
         lowerer.lower_statement(statement_handle, is_tail, &mut lowered_statements)?;
+        // A single written statement can emit several arms and temporaries.
+        // Keep its ordinal before partitioning changes the lowered sequence.
+        for statement in &lowered_statements[first..] {
+            if let Statement::Arm { source, target, .. } = statement
+                && !matches!(target, Target::Crash(_))
+                && let Some(span) = source.span()
+            {
+                lowerer.names.exits.push((span, index));
+            }
+        }
     }
     let expected = lowerer.context.implementation_regions(state.return_type);
     if !expected.is_empty() {

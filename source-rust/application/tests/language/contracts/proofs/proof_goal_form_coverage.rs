@@ -42,7 +42,7 @@ fn an_unproved_goal_with_rules_rejects_without_a_provision() {
         let (output, report) = program::invoke(&source, &["--check"]);
         assert_eq!(output.status.code(), Some(1), "{report}");
         assert!(
-            report.contains("cannot prove requires contract for call gated"),
+            report.contains("cannot prove requires contract for call gated from relay"),
             "{report}"
         );
         assert!(!report.contains("coverage_proof_goal_forms"), "{report}");
@@ -84,4 +84,21 @@ fn a_negated_float_order_allows_an_unordered_operand() {
             );
         }
     }
+}
+
+#[test]
+fn unproved_exit_names_the_written_statement_after_an_assignment() {
+    let source = "machine check_bound(b: bool) -> u64 ensures result < 69u64 {
+    mutable x: u64 = match b { true -> 2u64, false -> 1u64 };
+    x = 69u64;
+    x
+}
+machine main() {}";
+    let (output, report) = program::invoke(source, &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("cannot prove ensures contract for exit from check_bound at statement 2"),
+        "{report}"
+    );
+    assert!(report.contains(":4:5"), "{report}");
 }
