@@ -1,11 +1,31 @@
-// Parent facade wiring all 4 direct `package-manager/source-acquisition` child subpackages
-// (`captured-tree-and-snapshot`, `identity`, `local`, `snapshot-construction-and-modes`)
-// into `source_acquisition_selection`.
+// Parent facade wiring all 24 `package-manager/source-acquisition` child
+// subpackages (4 direct + 15 nested `git/*` + 5 nested `storage/*`) into
+// `source_acquisition_selection`.
 
 use {package_manager_captured_tree_and_snapshot}/captured_source_tree.omg as acq_tree;
 use {package_manager_source_acquisition_identity}/immutable_resolution.omg as acq_id;
 use {package_manager_source_acquisition_local}/local_entrypoints.omg as acq_local;
 use {package_manager_snapshot_construction_and_modes}/snapshot_construction_and_modes.omg as acq_snap;
+use {package_manager_git_batch_protocol}/git_batch_protocol.omg as git_batch;
+use {package_manager_git_cache_lifecycle_and_custody}/git_cache_lifecycle_and_custody.omg as git_cache;
+use {package_manager_git_commit_and_tree_auth}/git_commit_and_tree_auth.omg as git_auth;
+use {package_manager_git_executable_and_budget}/git_executable_and_budget.omg as git_exec;
+use {package_manager_git_execution_and_exact_revision}/git_execution_and_exact_revision.omg as git_rev;
+use {package_manager_git_object_and_cache_identity}/git_object_and_cache_identity.omg as git_oid;
+use {package_manager_git_objects_auth_and_tree}/git_objects_auth_and_tree.omg as git_obj_auth;
+use {package_manager_git_objects_projection_and_rows}/git_objects_projection_and_rows.omg as git_obj_proj;
+use {package_manager_git_tree_objects}/git_tree_parser_and_paths.omg as git_tree_obj;
+use {package_manager_git_request_and_command_policy}/git_request_and_command_policy.omg as git_req;
+use {package_manager_git_resolution_acquisition}/git_resolution_acquisition.omg as git_res_acq;
+use {package_manager_git_resolution_issuance_and_pins}/git_resolution_issuance_and_pins.omg as git_res_pin;
+use {package_manager_git_resolution_selection_and_exact_objects}/git_resolution_selection_and_exact_objects.omg as git_res_sel;
+use {package_manager_git_snapshot_and_member_materialization}/git_snapshot_and_member_materialization.omg as git_snap;
+use {package_manager_git_workspace_session_and_declarations}/git_workspace_session_and_declarations.omg as git_ws;
+use {package_manager_bundled_artifact_store_and_storage}/bundled_artifact_store_and_storage.omg as sto_art;
+use {package_manager_cache_custody_and_snapshot_address}/cache_custody_and_snapshot_address.omg as sto_addr;
+use {package_manager_cache_custody_locks_and_platform}/cache_custody_locks_and_platform.omg as sto_lock;
+use {package_manager_local_recovery_and_staging}/local_recovery_and_staging.omg as sto_rec;
+use {package_manager_local_snapshot_publication}/local_snapshot_publication.omg as sto_pub;
 
 public machine acq_validate_single_char_entry_path(
     ch: u8,
@@ -38,4 +58,190 @@ public machine acq_verify_snapshot_directory_mode(
     unix_mode: u64
 ) -> bool {
     |acq_snap|::verify_snapshot_directory_mode(is_unix, unix_mode)
+}
+
+public machine acq_git_batch_validate_oid(
+    oid: @[u8; 64],
+    oid_len: u64
+) -> bool {
+    |git_batch|::validate_requested_oid(oid, oid_len)
+}
+
+public machine acq_git_cache_init_arg_count(
+    algorithm: u64
+) -> u64 {
+    |git_cache|::git_init_arg_count(algorithm)
+}
+
+public machine acq_git_verify_exact_revision_ok(
+    requested_rev: @[u8; 64],
+    requested_len: u64,
+    selected_commit: @[u8; 64],
+    selected_len: u64
+) -> bool {
+    |git_auth|::verify_exact_git_revision(requested_rev, requested_len, selected_commit, selected_len) == 0u64
+}
+
+public machine acq_git_deadline_timeout_ms(
+    remaining_ms: u64,
+    resolution_timeout_ms: u64
+) -> u64 {
+    |git_exec|::git_command_deadline_new(remaining_ms, resolution_timeout_ms).timeout_ms
+}
+
+public machine acq_git_phase_root_kind(
+    phase: u64
+) -> u64 {
+    |git_rev|::phase_root_kind(phase)
+}
+
+public machine acq_git_format_decimal_len(
+    value: u64
+) -> u64 {
+    |git_oid|::format_decimal_u64(value).len
+}
+
+public machine acq_git_tree_mode_supported(
+    mode_code: u64,
+    is_whole_tree: bool
+) -> bool {
+    |git_obj_auth|::classify_git_tree_mode(mode_code, is_whole_tree) != |git_obj_auth|::CLASS_UNSUPPORTED
+}
+
+public machine acq_git_entry_carries_blob(
+    kind: u64
+) -> bool {
+    |git_obj_proj|::carries_blob(kind)
+}
+
+public machine acq_git_is_dot_gitmodules(
+    src: @[u8; 32],
+    start: u64,
+    end: u64
+) -> bool {
+    |git_tree_obj|::is_dot_gitmodules(src, start, end)
+}
+
+public machine acq_git_revision_valid(
+    buf: @[u8; 64],
+    len: u64,
+    max_len: u64
+) -> bool {
+    |git_req|::validate_git_revision(buf, len, max_len).err == 0u64
+}
+
+public machine acq_git_permits_new_acquisition(
+    selection_kind: u64
+) -> bool {
+    |git_res_acq|::permits_new_acquisition(selection_kind)
+}
+
+public machine acq_git_select_rev_parse_target(
+    has_expected_commit: bool,
+    fetched_remote: bool
+) -> u64 {
+    |git_res_pin|::select_rev_parse_target(has_expected_commit, fetched_remote)
+}
+
+public machine acq_git_validate_selection_request_ok(
+    selection_kind: u64,
+    pin_matches_request: bool
+) -> bool {
+    |git_res_sel|::validate_selection_request(selection_kind, pin_matches_request) == 0u64
+}
+
+public machine acq_git_snapshot_metadata_matches(
+    left_files: u64,
+    left_bytes: u64,
+    left_digest: u64,
+    right_files: u64,
+    right_bytes: u64,
+    right_digest: u64
+) -> bool {
+    let expected: |git_snap|::SnapshotIdentity = |git_snap|::SnapshotIdentity {
+        file_count: left_files,
+        byte_count: left_bytes,
+        content_digest: left_digest
+    };
+    let actual: |git_snap|::SnapshotIdentity = |git_snap|::SnapshotIdentity {
+        file_count: right_files,
+        byte_count: right_bytes,
+        content_digest: right_digest
+    };
+    |git_snap|::snapshot_metadata_matches(expected, actual)
+}
+
+public machine acq_git_workspace_limits_ok(
+    max_entries: u64,
+    max_bytes: u64,
+    max_members: u64,
+    max_decl_bytes: u64
+) -> bool {
+    let source_limits: |git_ws|::LocalSourceLimits = |git_ws|::LocalSourceLimits {
+        max_entries: max_entries,
+        max_bytes: max_bytes,
+        max_depth: 16u64
+    };
+    let decl_limits: |git_ws|::GitWorkspaceDeclarationLimits = |git_ws|::GitWorkspaceDeclarationLimits {
+        maximum_members: max_members,
+        maximum_declaration_bytes: max_decl_bytes,
+        maximum_total_declaration_bytes: max_decl_bytes
+    };
+    |git_ws|::validate_workspace_declaration_limits(source_limits, decl_limits) == 0u64
+}
+
+public machine acq_storage_saturating_add_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    |sto_art|::saturating_add_u64(left, right)
+}
+
+public machine acq_storage_snapshot_publication_name_len(
+    custody_id: @[u8; 64],
+    id_len: u64
+) -> u64 {
+    |sto_addr|::snapshot_publication_name(custody_id, id_len).len
+}
+
+public machine acq_storage_same_file_identity(
+    left_valid: bool,
+    left_volume: u64,
+    left_inode: u64,
+    right_valid: bool,
+    right_volume: u64,
+    right_inode: u64
+) -> bool {
+    let left: |sto_lock|::FileIdentity = |sto_lock|::FileIdentity { volume: left_volume, inode: left_inode, valid: left_valid };
+    let right: |sto_lock|::FileIdentity = |sto_lock|::FileIdentity { volume: right_volume, inode: right_inode, valid: right_valid };
+    |sto_lock|::same_file_identity(left, right)
+}
+
+public machine acq_storage_validate_canonical_origin(
+    is_absolute: bool,
+    has_cur_dir: bool,
+    has_parent_dir: bool
+) -> bool {
+    |sto_rec|::validate_canonical_origin(is_absolute, has_cur_dir, has_parent_dir)
+}
+
+public machine acq_storage_same_source_identity(
+    left_files: u64,
+    left_bytes: u64,
+    left_digest: u64,
+    right_files: u64,
+    right_bytes: u64,
+    right_digest: u64
+) -> bool {
+    let left: |sto_pub|::SourceIdentitySummary = |sto_pub|::SourceIdentitySummary {
+        file_count: left_files,
+        byte_count: left_bytes,
+        content_digest: left_digest
+    };
+    let right: |sto_pub|::SourceIdentitySummary = |sto_pub|::SourceIdentitySummary {
+        file_count: right_files,
+        byte_count: right_bytes,
+        content_digest: right_digest
+    };
+    |sto_pub|::same_source_identity(left, right)
 }

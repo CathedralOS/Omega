@@ -408,4 +408,117 @@ public machine test_wired_source_acquisition_subpackages()
     // 4. snapshot-construction-and-modes
     require_true(|ae|::acq_verify_snapshot_directory_mode(true, 365u64));
     require_true(!|ae|::acq_verify_snapshot_directory_mode(true, 493u64));
+
+    // 5. git/batch-protocol
+    require_true(|ae|::acq_git_batch_validate_oid(@all_zero_ascii, 40u64));
+    require_true(!|ae|::acq_git_batch_validate_oid(@all_zero_ascii, 39u64));
+
+    // 6. git/cache-lifecycle-and-custody (ALGO_SHA1=1, ALGO_SHA256=2)
+    require_true(|ae|::acq_git_cache_init_arg_count(2u64) == 7u64);
+    require_true(|ae|::acq_git_cache_init_arg_count(1u64) != 7u64);
+
+    // 7. git/commit-and-tree-auth
+    require_true(|ae|::acq_git_verify_exact_revision_ok(@all_zero_ascii, 40u64, @all_zero_ascii, 40u64));
+    require_true(!|ae|::acq_git_verify_exact_revision_ok(@all_zero_ascii, 40u64, @all_zero_ascii, 64u64));
+
+    // 8. git/executable-and-budget (GIT_COMMAND_TIMEOUT_MS=120000)
+    require_true(|ae|::acq_git_deadline_timeout_ms(5000u64, 600000u64) == 5000u64);
+    require_true(|ae|::acq_git_deadline_timeout_ms(200000u64, 600000u64) == 120000u64);
+
+    // 9. git/execution-and-exact-revision (PHASE_REPO_INIT=2, PHASE_REPO_INSPECTION=4)
+    require_true(|ae|::acq_git_phase_root_kind(2u64) != |ae|::acq_git_phase_root_kind(4u64));
+
+    // 10. git/object-and-cache-identity
+    require_true(|ae|::acq_git_format_decimal_len(0u64) == 1u64);
+    require_true(|ae|::acq_git_format_decimal_len(12345u64) == 5u64);
+
+    // 11. git/objects/objects-auth-and-tree (GIT_MODE_FILE_RO=100644, 0=unsupported)
+    require_true(|ae|::acq_git_tree_mode_supported(100644u64, true));
+    require_true(!|ae|::acq_git_tree_mode_supported(0u64, true));
+
+    // 12. git/objects/objects-projection-and-rows (KIND_FILE=2)
+    require_true(|ae|::acq_git_entry_carries_blob(2u64));
+    require_true(!|ae|::acq_git_entry_carries_blob(99u64));
+
+    // 13. git/objects/tree-objects
+    let gm_buf: [u8; 32] = [
+        46u8,
+        103u8,
+        105u8,
+        116u8,
+        109u8,
+        111u8,
+        100u8,
+        117u8,
+        108u8,
+        101u8,
+        115u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    require_true(|ae|::acq_git_is_dot_gitmodules(@gm_buf, 0u64, 11u64));
+    require_true(!|ae|::acq_git_is_dot_gitmodules(@gm_buf, 0u64, 4u64));
+
+    // 14. git/request-and-command-policy
+    require_true(|ae|::acq_git_revision_valid(@all_zero_ascii, 40u64, 64u64));
+    require_true(!|ae|::acq_git_revision_valid(@all_zero_ascii, 0u64, 64u64));
+
+    // 15. git/resolution/acquisition (SEL_ORDINARY_FLOATING=0, SEL_EXACT_OFFLINE=2)
+    require_true(|ae|::acq_git_permits_new_acquisition(0u64));
+    require_true(!|ae|::acq_git_permits_new_acquisition(2u64));
+
+    // 16. git/resolution/issuance-and-pins
+    require_true(|ae|::acq_git_select_rev_parse_target(true, false) != |ae|::acq_git_select_rev_parse_target(false, true));
+
+    // 17. git/resolution/selection-and-exact-objects (SEL_ORDINARY_PINNED=1)
+    require_true(|ae|::acq_git_validate_selection_request_ok(1u64, true));
+    require_true(!|ae|::acq_git_validate_selection_request_ok(1u64, false));
+
+    // 18. git/snapshot-and-member-materialization
+    require_true(|ae|::acq_git_snapshot_metadata_matches(3u64, 100u64, 77u64, 3u64, 100u64, 77u64));
+    require_true(!|ae|::acq_git_snapshot_metadata_matches(3u64, 100u64, 77u64, 3u64, 100u64, 78u64));
+
+    // 19. git/workspace-session-and-declarations
+    require_true(|ae|::acq_git_workspace_limits_ok(16u64, 1024u64, 8u64, 512u64));
+    require_true(!|ae|::acq_git_workspace_limits_ok(0u64, 1024u64, 8u64, 512u64));
+
+    // 20. storage/bundled-artifact-store-and-storage
+    require_true(|ae|::acq_storage_saturating_add_u64(10u64, 20u64) == 30u64);
+    require_true(|ae|::acq_storage_saturating_add_u64(18446744073709551615u64, 1u64) == 18446744073709551615u64);
+
+    // 21. storage/cache-custody-and-snapshot-address
+    require_true(|ae|::acq_storage_snapshot_publication_name_len(@all_zero_ascii, 8u64) > 8u64);
+    require_true(|ae|::acq_storage_snapshot_publication_name_len(@all_zero_ascii, 0u64) == 0u64);
+
+    // 22. storage/cache-custody-locks-and-platform
+    require_true(|ae|::acq_storage_same_file_identity(true, 1u64, 99u64, true, 1u64, 99u64));
+    require_true(!|ae|::acq_storage_same_file_identity(false, 1u64, 99u64, true, 1u64, 99u64));
+
+    // 23. storage/recovery-and-staging
+    require_true(|ae|::acq_storage_validate_canonical_origin(true, false, false));
+    require_true(!|ae|::acq_storage_validate_canonical_origin(false, false, false));
+    require_true(!|ae|::acq_storage_validate_canonical_origin(true, true, false));
+
+    // 24. storage/snapshot-publication
+    require_true(|ae|::acq_storage_same_source_identity(4u64, 256u64, 55u64, 4u64, 256u64, 55u64));
+    require_true(!|ae|::acq_storage_same_source_identity(4u64, 256u64, 55u64, 4u64, 256u64, 56u64));
 }

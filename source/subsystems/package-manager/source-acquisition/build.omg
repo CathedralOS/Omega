@@ -6,8 +6,28 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "source_acquisition_selection" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "captured-tree-and-snapshot" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "git/batch-protocol" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "git/cache-lifecycle-and-custody" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "git/commit-and-tree-auth" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "git/executable-and-budget" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "git/execution-and-exact-revision" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "git/object-and-cache-identity" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "git/objects/objects-auth-and-tree" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "git/objects/objects-projection-and-rows" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "git/objects/tree-objects" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "git/request-and-command-policy" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "git/resolution/acquisition" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "git/resolution/issuance-and-pins" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "git/resolution/selection-and-exact-objects" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "git/snapshot-and-member-materialization" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "git/workspace-session-and-declarations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "identity" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "local" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "snapshot-construction-and-modes" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/bundled-artifact-store-and-storage" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/cache-custody-and-snapshot-address" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/cache-custody-locks-and-platform" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/recovery-and-staging" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/snapshot-publication" }));
     _ = builder.tests.group::<|test|::SourceSelectionTests::run>();
 }
