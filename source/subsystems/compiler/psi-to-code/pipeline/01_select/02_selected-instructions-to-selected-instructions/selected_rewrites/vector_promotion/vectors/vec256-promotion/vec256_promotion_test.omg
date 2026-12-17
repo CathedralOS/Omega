@@ -1,5 +1,6 @@
 use vec256_promotion.omg as vp;
 use splat_and_block_params.omg as sbp;
+use vec256_promotion_entrypoints.omg as entry;
 
 public trait Vec256PromotionTests {
     machine run()
@@ -1403,4 +1404,16 @@ public machine test_boundary_settlements_gate_for_wide_vector_promotion()
     require_true(|sbp|::can_promote_wide_vectors_in_function(0u64, true));
     require_true(!|sbp|::can_promote_wide_vectors_in_function(1u64, true));
     require_true(!|sbp|::can_promote_wide_vectors_in_function(0u64, false));
+}
+
+public machine test_vec256_promotion_entrypoints_wiring()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap
+{
+    require_true(|entry|::can_promote_wide_vectors_in_function(0u64, true));
+    require_true(|entry|::splat_lane_mask(1u8) == 255u64);
+
+    let entries: [|vp|::SortedSlotVectorEntry; 1] = [|vp|::SortedSlotVectorEntry { slot_id: 1u32, chunk_offset: 0u32, vector_vreg: 9u32 }];
+    let hit: |vp|::CoveringVectorQwordMatch = |entry|::find_covering_slot_vector_qword(@entries[..], 1u64, 1u32, 8u32, 32u32);
+    require_true(hit.matched && (hit.vector_vreg == 9u32) && (hit.qword_index == 1u8));
 }

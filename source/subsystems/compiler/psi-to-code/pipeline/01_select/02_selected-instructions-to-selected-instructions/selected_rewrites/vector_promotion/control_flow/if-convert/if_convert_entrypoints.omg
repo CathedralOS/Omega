@@ -1,0 +1,33 @@
+use arm_lowering_and_branch_extract.omg as al;
+use if_convert.omg as ic;
+
+public machine record_origin_vreg(
+    current: |al|::InstOriginVregs,
+    vreg: u32
+) -> |al|::InstOriginVregs {
+    |al|::record_origin_vreg(current, vreg)
+}
+
+public machine materialize_boolean_for_select(
+    select_condition: u8
+) -> u8 {
+    |al|::materialize_boolean_for_select(select_condition)
+}
+
+public machine invert_select_condition(
+    cond: u8
+) -> u8 {
+    |ic|::invert_select_condition(cond)
+}
+
+public machine direct_local_ranges_disjoint(
+    sunk_slot: u32,
+    sunk_off: u32,
+    sunk_width: u8,
+    write_is_local: bool,
+    write_slot: u32,
+    write_off: u32,
+    write_width: u64
+) -> bool {
+    |ic|::direct_local_ranges_disjoint(sunk_slot, sunk_off, sunk_width, write_is_local, write_slot, write_off, write_width)
+}

@@ -2,6 +2,7 @@ use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
 use scalar_immediates.omg as si;
 use bitwise_and_shift_folds.omg as bsf;
+use scalar_immediates_entrypoints.omg as entry;
 
 public trait ScalarImmediatesTests {
     machine run()
@@ -367,4 +368,14 @@ public machine test_scalar_immediates_invalidation_and_tags_fail_closed()
     // Positive twin: SHIFT_KIND_RIGHT_SIGNED folds to BIT_OP_SHR_I64_IMM.
     let ok_shr: |bsf|::RewriteDecision = |bsf|::fold_shift_with_constant(|bsf|::SHIFT_KIND_RIGHT_SIGNED, 1u32, 4u64);
     require_true(ok_shr.rewritten && ok_shr.target_op == |bsf|::BIT_OP_SHR_I64_IMM && ok_shr.shift_or_width == 4u8);
+}
+
+public machine test_scalar_immediates_entrypoints_wiring()
+    satisfies ScalarImmediatesTests::run
+    crashes? Trap
+{
+    require_true(|entry|::is_power_of_two_u64(16u64) && !|entry|::is_power_of_two_u64(15u64));
+    require_true(|entry|::bit_width_u64(255u64) == 8u8);
+    let sh: |bsf|::RewriteDecision = |entry|::fold_shift_with_constant(|bsf|::SHIFT_KIND_LEFT, 2u32, 3u64);
+    require_true(sh.rewritten && (sh.target_op == |bsf|::BIT_OP_SHL_IMM) && (sh.shift_or_width == 3u8));
 }
