@@ -1222,6 +1222,87 @@ pub(super) fn needs_static_arguments(
         })
 }
 
+/// The selected syntax declaration supplies the file. Two imported machines
+/// can have the same name, even when their packages also share a filename.
+pub(super) struct NominalSource {
+    pub(super) package: Option<semantic_vocabulary::PackageKeyIdentity>,
+    owner: String,
+    pub(super) path: String,
+}
+
+impl NominalSource {
+    pub(super) fn identity(&self, state: Option<&str>) -> String {
+        use application_identity::type_identity::{
+            encoding::{atom, compound},
+            vocabulary::{Label, NameForm},
+        };
+        let path = match state {
+            Some(state) => format!("{}::{state}", self.path),
+            None => self.path.clone(),
+        };
+        compound(
+            NameForm::Nominal,
+            [self.owner.clone(), atom(Label::Path, &path)],
+        )
+    }
+}
+
+pub(super) fn nominal_source(
+    sources: &source_symbol_table::source_inputs::SourceMap,
+    source: source_text::SourceId,
+    name: &str,
+    machine: MachineId,
+) -> Checked<NominalSource> {
+    use application_identity::type_identity::{encoding::byte_atom, vocabulary::OwnerForm};
+    let missing = || {
+        refuse(
+            machine,
+            Construct::Machine,
+            Unserved::Type("missing nominal declaration source owner"),
+        )
+    };
+    let file = sources.get(source).ok_or_else(missing)?;
+    let package = match file.package_identity {
+        None if !file.origin.is_toolchain() => Some(
+            semantic_vocabulary::PackageKeyIdentity::from_digest(
+                sources.content_digest(source).ok_or_else(missing)?,
+            )
+            .ok_or_else(missing)?,
+        ),
+        other => other,
+    };
+    let (owner, filename) = match package {
+        Some(key) => (
+            byte_atom(OwnerForm::Package, &key.digest()),
+            file.logical_filename().map_err(|_| missing())?,
+        ),
+        None => {
+            // Virtual toolchain entries are their own roots. Their canonical
+            // consumed path still names the unit even when strip_prefix
+            // would leave an empty filename.
+            let unit = source_admission::source_identity::consumed_source_unit_with_digest(
+                file,
+                false,
+                sources.content_digest(source).ok_or_else(missing)?,
+            )
+            .map_err(|_| missing())?;
+            let digest = sources
+                .toolchain_source_identity_digest(source)
+                .map_err(|_| missing())?;
+            (
+                byte_atom(OwnerForm::ToolchainSource, &digest),
+                unit.relative_path().join("/"),
+            )
+        }
+    };
+    let path = format!("{filename}::{name}");
+    Ok(NominalSource {
+        package,
+        owner,
+        path,
+    })
+}
+
 /// Retain the declaring source of a nominal cleanup. A standalone file has no
 /// admitted package graph, so use its own captured revision and logical path.
 pub(super) fn qualify_cleanup_owners(
@@ -1229,17 +1310,6 @@ pub(super) fn qualify_cleanup_owners(
     sources: &source_symbol_table::source_inputs::SourceMap,
     machine: MachineId,
 ) -> Checked<()> {
-    use application_identity::type_identity::{
-        encoding::{atom, byte_atom, compound},
-        vocabulary::{Label, NameForm, OwnerForm},
-    };
-    let missing = || {
-        refuse(
-            machine,
-            Construct::Machine,
-            Unserved::Type("missing nominal cleanup source owner"),
-        )
-    };
     for &handle in &context.syntax.roots.items {
         let Item::Data(definition) = context.syntax.items.item(handle) else {
             continue;
@@ -1260,28 +1330,13 @@ pub(super) fn qualify_cleanup_owners(
             continue;
         };
         let source = definition.name.source_span().source_id;
-        let file = sources.get(source).ok_or_else(missing)?;
-        let owner = if let Some(package) = file.package_identity {
-            byte_atom(OwnerForm::Package, &package.digest())
-        } else if file.origin.is_toolchain() {
-            byte_atom(
-                OwnerForm::ToolchainSource,
-                &sources
-                    .toolchain_source_identity_digest(source)
-                    .map_err(|_| missing())?,
-            )
-        } else {
-            byte_atom(
-                OwnerForm::Package,
-                &sources.content_digest(source).ok_or_else(missing)?,
-            )
-        };
-        let path = format!(
-            "{}::{}",
-            file.logical_filename().map_err(|_| missing())?,
-            definition.name.as_str(context.syntax)
-        );
-        let identity = compound(NameForm::Nominal, [owner, atom(Label::Path, &path)]);
+        let identity = nominal_source(
+            sources,
+            source,
+            definition.name.as_str(context.syntax),
+            machine,
+        )?
+        .identity(None);
         cleanup.declaration_identity = identity.clone();
         record.identity = identity;
     }

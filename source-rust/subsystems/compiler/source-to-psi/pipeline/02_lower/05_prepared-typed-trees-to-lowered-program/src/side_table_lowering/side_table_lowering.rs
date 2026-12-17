@@ -1071,6 +1071,7 @@ impl SideTableLoweredRoots {
 /// extra roots and lowered conformance member machines for provider-selection publication.
 pub fn lower_from_side_tables_with_extra_roots_and_conformances(
     input: SideTableLoweringInput<'_>,
+    sources: &source_symbol_table::source_inputs::SourceMap,
     extra_root_symbols: &[u32],
     provider_conformance_symbols: &[(u32, bool)],
     target: SideTableTarget<'_>,
@@ -1083,7 +1084,7 @@ pub fn lower_from_side_tables_with_extra_roots_and_conformances(
     let (elaboration, _, _, extra_roots, conformance_members, requirements) =
         lower_from_side_tables_internal(
             input,
-            None,
+            Some(sources),
             target,
             extra_root_symbols,
             provider_conformance_symbols,
@@ -1875,15 +1876,93 @@ fn lower_from_side_tables_internal(
                 .machine_state(plan.source, plan.state_index)
                 .map(|state| state.name.as_str(context.syntax))
                 .unwrap_or("entry");
-            Some((machine_name, state_name))
+            let source = sources
+                .map(|files| {
+                    declarations::nominal_source(
+                        files,
+                        machine_decl.name.source_span().source_id,
+                        machine_name,
+                        machine_id,
+                    )
+                })
+                .transpose()?;
+            // Only a free, closed state can use its own path directly.
+            // An applied member also needs the identity of its application.
+            let scalar = source.as_ref().and_then(|source| {
+                let context::MachineSource::Item(item) = plan.source else {
+                    return None;
+                };
+                if !machine_decl.type_parameters.is_empty()
+                    || machine_decl.attached_data.is_some()
+                    || !machine_decl.lifetime_parameters.is_empty()
+                    || machine_decl.states.len() != 1
+                    || !machine_decl.service_reaches.is_empty()
+                    || !machine_decl.invokes.is_empty()
+                    || !context.syntax.root_item_handles().contains(&item)
+                {
+                    return None;
+                }
+                let state = context.machine_state(plan.source, plan.state_index)?;
+                let modes = context
+                    .syntax
+                    .items
+                    .state_parameters(state.parameters)
+                    .iter()
+                    .map(|&handle| {
+                        let formal = context.syntax.items.state_parameter(handle);
+                        (formal.is_mutable, formal.is_const, formal.relevance)
+                    })
+                    .collect();
+                crate::declare::BoundaryDeclarationSource::scalar_body(
+                    source.package?,
+                    &source.path,
+                    source.identity(None),
+                    source.identity(Some(state_name)),
+                    modes,
+                    signature,
+                )
+            });
+            Some((machine_name, state_name, source, scalar))
         } else {
             initializer_name
                 .filter(|_| machine_id == entry)
-                .map(|name| (name, "initializer"))
+                .map(|name| (name, "initializer", None, None))
         };
-        if let Some((machine_name, state_name)) = declaration {
-            let machine_identity = identities.intern(machine_name);
-            let state_identity = identities.intern(&format!("{machine_name}::{state_name}"));
+        if let Some((_, _, _, Some(source))) = &declaration
+            && let Some(machine) = elaboration
+                .module
+                .machines
+                .iter_mut()
+                .find(|machine| machine.id == machine_id)
+            && machine.published_service_ceiling.is_empty()
+            && machine.published_synchronous_entries.is_empty()
+            && pending_service_invocations.is_empty()
+            && invocations.is_empty()
+        {
+            machine.declaration = Some(
+                crate::declare::boundary_sources::checked_declaration(
+                    source,
+                    signature,
+                    &machine.contract,
+                    &elaboration.module.types.structural_types,
+                    &mut identities,
+                    true,
+                )
+                .map_err(|detail| {
+                    refuse(machine_id, Construct::Machine, Unserved::Contract(detail))
+                })?,
+            );
+        } else if let Some((machine_name, state_name, source, _)) = declaration {
+            let (machine_identity, state_identity) = match source {
+                Some(source) => (
+                    identities.intern(&source.identity(None)),
+                    identities.intern(&source.identity(Some(state_name))),
+                ),
+                None => (
+                    identities.intern(machine_name),
+                    identities.intern(&format!("{machine_name}::{state_name}")),
+                ),
+            };
             // The proof roster names a concrete callable. Distinct methods,
             // states and specializations can all share the written name.
             let path = format!("side_table::{machine_name}#{}", machine_id.get());
