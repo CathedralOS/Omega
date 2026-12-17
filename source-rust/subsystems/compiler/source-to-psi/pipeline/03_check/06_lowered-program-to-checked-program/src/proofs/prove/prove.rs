@@ -880,8 +880,11 @@ pub(crate) struct Prover<'a> {
     /// repeated goals and case splits never re-test the same disjunction.
     unit_disjunction_state: Vec<u8>,
     /// Rollback buckets indexed by the deepest `active_goals` depth an entry in
-    /// `failed_goals` depends on; drained when that `active_goals` frame pops.
-    scoped_failed_goals: Vec<Vec<(u8, Proposition)>>,
+    /// `failed_goals` depends on; stored as a lazy intrusive `u32` list into
+    /// `scoped_failed_nodes` and drained when that `active_goals` frame pops.
+    scoped_failed_head: Vec<u32>,
+    scoped_failed_nodes: Vec<(u8, Proposition, u32)>,
+    scoped_failed_live: usize,
     /// A direct Falsehood or unreachable query already searches these premises
     /// for a contradiction. Repeating that search for another conclusion adds
     /// no information and multiplies work by the order facts at each level.
@@ -1071,21 +1074,28 @@ fn collect_proposition_values(proposition: &Proposition, out: &mut Vec<ValueId>)
     proposition.visit_scalar_terms(|term| collect_term_values(term, out));
 }
 
-fn distinct_positive_boolean_choice(parts: &[Proposition]) -> Option<Vec<ValueId>> {
+fn append_distinct_positive_boolean_choice(parts: &[Proposition], out: &mut Vec<ValueId>) -> bool {
     if parts.is_empty() {
-        return None;
+        return false;
     }
-    let mut ids = Vec::with_capacity(parts.len());
+    let start = out.len();
     for part in parts {
-        let (id, true) = boolean_value_literal(part)? else {
-            return None;
+        let Some((id, true)) = boolean_value_literal(part) else {
+            out.truncate(start);
+            return false;
         };
-        if ids.contains(&id) {
-            return None;
+        if out[start..].contains(&id) {
+            out.truncate(start);
+            return false;
         }
-        ids.push(id);
+        out.push(id);
     }
-    Some(ids)
+    true
+}
+
+fn distinct_positive_boolean_choice(parts: &[Proposition]) -> Option<Vec<ValueId>> {
+    let mut ids = Vec::new();
+    append_distinct_positive_boolean_choice(parts, &mut ids).then_some(ids)
 }
 
 fn mutual_exclusion_members(proposition: &Proposition) -> Option<(ValueId, Vec<ValueId>)> {
@@ -1501,7 +1511,9 @@ impl<'a> Prover<'a> {
             active_goal_hit_overflow: false,
             failed_goals: std::array::from_fn(|_| CandidateMap::default()),
             unit_disjunction_state: Vec::new(),
-            scoped_failed_goals: Vec::new(),
+            scoped_failed_head: Vec::new(),
+            scoped_failed_nodes: Vec::new(),
+            scoped_failed_live: 0,
             refuting: false,
             slack_search: false,
             interior_sum_search: false,
@@ -1889,9 +1901,16 @@ impl<'a> Prover<'a> {
         } else if result.is_ok() {
             self.found_scalar_counterexample = false;
         }
-        if let Some(bucket) = self.scoped_failed_goals.get_mut(depth) {
-            for (slot, key) in bucket.drain(..) {
-                self.failed_goals[usize::from(slot)].remove(&key);
+        if let Some(head) = self.scoped_failed_head.get_mut(depth) {
+            let mut cursor = std::mem::replace(head, u32::MAX);
+            while cursor != u32::MAX {
+                let (slot, ref key, next) = self.scoped_failed_nodes[cursor as usize];
+                self.failed_goals[usize::from(slot)].remove(key);
+                self.scoped_failed_live -= 1;
+                cursor = next;
+            }
+            if self.scoped_failed_live == 0 {
+                self.scoped_failed_nodes.clear();
             }
         }
         let inner_hit_mask = self.active_goal_hit_mask;
@@ -1921,11 +1940,17 @@ impl<'a> Prover<'a> {
                 | u8::from(self.interior_sum_search);
             if dep_mask != 0 {
                 let owner_depth = 127 - dep_mask.leading_zeros() as usize;
-                if self.scoped_failed_goals.len() <= owner_depth {
-                    self.scoped_failed_goals
-                        .resize_with(owner_depth + 1, Vec::new);
+                if self.scoped_failed_head.len() <= owner_depth {
+                    self.scoped_failed_head.resize(owner_depth + 1, u32::MAX);
                 }
-                self.scoped_failed_goals[owner_depth].push((slot, key.clone()));
+                let node_id = u32::try_from(self.scoped_failed_nodes.len())
+                    .expect("scoped failed goal count fits in u32");
+                assert!(node_id != u32::MAX, "scoped failed goal sentinel overflow");
+                let prev_head = self.scoped_failed_head[owner_depth];
+                self.scoped_failed_nodes
+                    .push((slot, key.clone(), prev_head));
+                self.scoped_failed_head[owner_depth] = node_id;
+                self.scoped_failed_live += 1;
             }
             self.failed_goals[usize::from(slot)].insert(key, (reason, dep_mask));
         }

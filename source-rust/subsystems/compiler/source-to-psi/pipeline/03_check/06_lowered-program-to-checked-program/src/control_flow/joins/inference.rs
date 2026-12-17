@@ -104,7 +104,7 @@ fn infer<'a>(
     let monotone_inputs = MonotoneInputBounds::compute(lowered, tables, graph, &view_roots)?;
     for candidate in &plan.candidates {
         let join = &lowered.blocks[candidate.position];
-        let snapshots = &candidate.snapshots;
+        let snapshots = &plan.snapshots[candidate.snapshots.clone()];
         let byte_predicates = storage.byte_arrival_predicates(join)?;
         let view_extents = if candidate.all_arrivals_bound {
             view_roots.extents_for(lowered, tables, join, snapshots)
