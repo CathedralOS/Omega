@@ -755,3 +755,40 @@ public machine test_compiler_sized_direct_dependency_set()
         }
     }
 }
+
+public machine test_graph_across_manifest_capacity_boundaries()
+    satisfies ManifestPlannerTests::run
+    crashes? Trap
+{
+    mutable packages: [|dep_graph|::PackageKeyDigest; 66];
+    mutable edges: [|planner|::GraphEdgeInput; 65];
+    fill(@mutable packages, @mutable edges, 0);
+    let chain: |planner|::GraphPlanOutcome = |planner|::plan_package_graph(|build_decls|::BUILD_DECL_APPLICATION, @packages[..], 0, @edges[..], "child");
+    require_true(chain.status == |planner|::PLAN_OK && chain.package_count == 66 && chain.edge_count == 65);
+    edges[64].target_index = 0;
+    let cycle: |planner|::GraphPlanOutcome = |planner|::plan_package_graph(|build_decls|::BUILD_DECL_APPLICATION, @packages[..65], 0, @edges[..], "child");
+    require_true(cycle.status == |planner|::PLAN_ERR_DEPENDENCY_CYCLE);
+
+    machine fill(
+        packages: @mutable [|dep_graph|::PackageKeyDigest; 66],
+        edges: @mutable [|planner|::GraphEdgeInput; 65],
+        index: u64
+    )
+        requires index <= 65
+        terminates by 65 - index
+    {
+        packages[index].bytes[0] = (index + 1) as u8;
+        transition index < 65 {
+            true -> {
+                edges[index] = |planner|::GraphEdgeInput {
+                    requester_index: index,
+                    target_index: index + 1,
+                    alias_offset: 0,
+                    alias_length: 5
+                };
+                fill(packages, edges, index + 1)
+            },
+            false -> {}
+        }
+    }
+}

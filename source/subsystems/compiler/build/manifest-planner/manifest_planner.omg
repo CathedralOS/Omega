@@ -44,8 +44,8 @@ public const MAX_MANIFEST_SERVICES: u64 = 1024u64;
 const MAX_DIRECT_PACKAGES: u64 = MAX_MANIFEST_DEPS + 1u64;
 public const MAX_DIRECT_OFFSETS: u64 = MAX_DIRECT_PACKAGES + 1u64;
 public const MAX_AUTHORED_BINDINGS: u64 = 128u64;
-public const MAX_GRAPH_PACKAGES: u64 = 16u64;
-public const MAX_GRAPH_EDGES: u64 = 64u64;
+public const MAX_GRAPH_PACKAGES: u64 = MAX_DIRECT_PACKAGES;
+public const MAX_GRAPH_EDGES: u64 = MAX_MANIFEST_DEPS;
 const MAX_PATH_COMPONENTS: u64 = 64u64;
 
 // Product declaration tags parsed from `builder.product = BuildProduct::...`.
@@ -1106,6 +1106,12 @@ machine derive_package_identity(
 
 // The requester owns a separate alias scope for each purpose. The graph
 // coalesces package nodes below, keeping one edge per Product alias.
+// A bucket hit is only a reason to compare the full spelling and purpose.
+// Keep this scratch local to one manifest so a reused plan starts clean.
+data AliasBuckets {
+    occupied: [bool; 4096];
+}
+
 machine duplicate_alias(
     resolved: @[ResolvedDependencyPlan],
     normalized_pool: @[u8],
@@ -1139,6 +1145,7 @@ machine resolve_manifest_dependencies(
     extra_base_depth: u64,
     plan: @mutable ValidatedBuildPlan,
     dependency_index: u64,
+    buckets: @mutable AliasBuckets,
     first_service: u64
 ) -> u8
     requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES
@@ -1148,7 +1155,7 @@ machine resolve_manifest_dependencies(
     transition {
         first_service > manifest.service_count || manifest.service_count > manifest.services.length -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
         dependency_index == manifest.dependency_count && first_service != manifest.service_count -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
-        dependency_index == manifest.dependency_count -> PLAN_OK,
+        dependency_index == manifest.dependency_count -> derive_dependency_identities(plan, 0, dependency_index),
         _ -> {
             let row: ManifestDependencyRow = manifest.dependencies[dependency_index];
             let end: u64 = row.service_end;
@@ -1164,6 +1171,7 @@ machine resolve_manifest_dependencies(
                         false -> locator
                     };
                     let status: u8 = resolve_source(
+                        buckets,
                         plan,
                         row,
                         base_dir,
@@ -1175,7 +1183,7 @@ machine resolve_manifest_dependencies(
                     );
                     transition status == PLAN_OK {
                         false -> status,
-                        true -> resolve_manifest_dependencies(manifest, base_dir, extra_base_depth, plan, dependency_index + 1, end)
+                        true -> resolve_manifest_dependencies(manifest, base_dir, extra_base_depth, plan, dependency_index + 1, buckets, end)
                     }
                 }
             }
@@ -1183,7 +1191,39 @@ machine resolve_manifest_dependencies(
     }
 }
 
+// Only hash a complete, validated set of locators. An invalid registration
+// invalidates the entire plan, including every preceding dependency.
+machine derive_dependency_identities(
+    plan: @mutable ValidatedBuildPlan,
+    index: u64,
+    count: u64
+) -> u8
+    requires index <= count && count <= MAX_MANIFEST_DEPS
+    terminates by count - index
+{
+    transition index < count {
+        false -> PLAN_OK,
+        true -> {
+            let row: ResolvedDependencyPlan = plan.resolved_dependencies[index];
+            let span: ManifestTextSpan = row.normalized_locator;
+            transition span_is_valid(plan.normalized_pool.length, span) {
+                false -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
+                true -> {
+                    let locator: @[u8] = @plan.normalized_pool[span.offset..span.offset + span.length];
+                    let digest: |dep_graph|::PackageKeyDigest = match row.source_kind == DEP_SOURCE_PATH {
+                        true -> derive_package_identity("OMEGA-PATH-PACKAGE-V1\0", locator),
+                        false -> derive_package_identity("OMEGA-BUNDLED-PACKAGE-V1\0", locator)
+                    };
+                    plan.resolved_dependencies[index].package_digest = digest;
+                    derive_dependency_identities(plan, index + 1, count)
+                }
+            }
+        }
+    }
+}
+
 machine resolve_source(
+    buckets: @mutable AliasBuckets,
     plan: @mutable ValidatedBuildPlan,
     row: ManifestDependencyRow,
     base_dir: @[u8],
@@ -1197,7 +1237,7 @@ machine resolve_source(
         row.source_kind == DEP_SOURCE_BUNDLED -> {
             transition |build_decls|::project_name_is_valid(locator) {
                 false -> PLAN_ERR_INVALID_BUNDLED_NAME,
-                true -> store_dependency(plan, row, locator, alias, pool, services)
+                true -> store_dependency(buckets, plan, row, locator, alias, pool, services)
             }
         },
         row.source_kind != DEP_SOURCE_PATH -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
@@ -1213,12 +1253,12 @@ machine resolve_source(
                     mutable fallback: [u8; 256];
                     transition {
                         row.has_explicit_alias && alias.length > fallback.length -> PLAN_ERR_CLOSURE_INVALID,
-                        row.has_explicit_alias -> store_dependency(plan, row, source, alias, pool, services),
+                        row.has_explicit_alias -> store_dependency(buckets, plan, row, source, alias, pool, services),
                         _ -> {
                             let size: u64 = sanitize_default_alias(source, @mutable fallback[..]);
                             transition size <= fallback.length {
                                 false -> PLAN_ERR_CLOSURE_INVALID,
-                                true -> store_dependency(plan, row, source, @fallback[..size], pool, services)
+                                true -> store_dependency(buckets, plan, row, source, @fallback[..size], pool, services)
                             }
                         }
                     }
@@ -1229,6 +1269,7 @@ machine resolve_source(
 }
 
 machine store_dependency(
+    buckets: @mutable AliasBuckets,
     plan: @mutable ValidatedBuildPlan,
     row: ManifestDependencyRow,
     locator: @[u8],
@@ -1238,16 +1279,18 @@ machine store_dependency(
 ) -> u8 {
     let index: u64 = plan.dependency_count;
     let start: u64 = plan.service_count;
-    let digest: |dep_graph|::PackageKeyDigest = match row.source_kind == DEP_SOURCE_PATH {
-        true -> derive_package_identity("OMEGA-PATH-PACKAGE-V1\0", locator),
-        false -> derive_package_identity("OMEGA-BUNDLED-PACKAGE-V1\0", locator)
+    let bucket: u64 = match alias.length >= 2 {
+        true -> ((alias[alias.length - 2] as u64 % 64u64) * 64u64) + (alias[alias.length - 1] as u64 % 64u64),
+        false -> 0
     };
     transition {
+        bucket >= buckets.occupied.length -> PLAN_ERR_CAPACITY_EXCEEDED,
         !|dep_graph|::is_snake_case(alias) -> PLAN_ERR_CLOSURE_INVALID,
         index >= plan.resolved_dependencies.length || plan.normalized_pool_len > plan.normalized_pool.length -> PLAN_ERR_CAPACITY_EXCEEDED,
-        duplicate_alias(@plan.resolved_dependencies[..], @plan.normalized_pool[..plan.normalized_pool_len], index, row.purpose, alias, 0) ->
+        buckets.occupied[bucket] && duplicate_alias(@plan.resolved_dependencies[..], @plan.normalized_pool[..plan.normalized_pool_len], index, row.purpose, alias, 0) ->
             PLAN_ERR_DUPLICATE_DEPENDENCY,
         _ -> {
+            buckets.occupied[bucket] = true;
             let source: TextAppendResult = append_plan_text(plan, locator);
             let name: TextAppendResult = append_plan_text(plan, alias);
             mutable checked: |reach|::DependencyReachTable;
@@ -1267,7 +1310,7 @@ machine store_dependency(
                                 purpose: row.purpose,
                                 normalized_locator: source.span,
                                 alias: name.span,
-                                package_digest: digest,
+                                package_digest: |dep_graph|::PackageKeyDigest { .. },
                                 service_start: start,
                                 service_count: checked.entry_count
                             };
@@ -1331,7 +1374,7 @@ machine insert_sorted_digest(
     requires count < packages.length
     ensures result <= count + 1u64
 {
-    let pos: u64 = find_insert_pos(packages, count, @candidate, 0u64);
+    let pos: u64 = find_insert_pos(packages, count, @candidate, 0u64, count);
     transition pos < count && |dep_graph|::digest_eq(@packages[pos], @candidate) {
         true -> count,
         false -> {
@@ -1345,19 +1388,36 @@ machine insert_sorted_digest(
         items: @[|dep_graph|::PackageKeyDigest],
         limit: u64,
         key: @|dep_graph|::PackageKeyDigest,
-        scan_index: u64
+        scan_index: u64,
+        span: u64
     ) -> u64
         requires limit <= items.length && scan_index <= limit
         ensures result <= limit
-        terminates by limit - scan_index
+        terminates by span
     {
-        transition scan_index < limit {
-            false -> limit,
-            true ->
-                match |dep_graph|::digest_cmp(@items[scan_index], key) >= 0i8 {
-                    true -> scan_index,
-                    false -> find_insert_pos(items, limit, key, scan_index + 1u64)
+        transition span > 0u64 {
+            false -> scan_index,
+            true -> {
+                let half: u64 = span / 2u64;
+                let middle: u64 = scan_index +| half;
+                transition {
+                    half >= span -> scan_index,
+                    middle >= limit -> scan_index,
+                    _ -> {
+                        let next_index: u64 = middle +| 1u64;
+                        let remaining: u64 = span - half - 1u64;
+                        transition next_index <= limit {
+                            false -> scan_index,
+                            true -> {
+                                transition {
+                                    |dep_graph|::digest_cmp(@items[middle], key) >= 0i8 -> find_insert_pos(items, limit, key, scan_index, half),
+                                    _ -> find_insert_pos(items, limit, key, next_index, remaining)
+                                }
+                            }
+                        }
+                    }
                 }
+            }
         }
     }
 
@@ -1404,7 +1464,7 @@ machine insert_sorted_edge(
     requires count < edges.length
     ensures result == count + 1u64
 {
-    let pos: u64 = find_edge_pos(edges, pool, count, candidate, 0u64);
+    let pos: u64 = find_edge_pos(edges, pool, count, candidate, 0u64, count);
     shift_edges_right(edges, pos, count);
     edges[pos] = candidate;
     count + 1u64
@@ -1414,19 +1474,36 @@ machine insert_sorted_edge(
         pool: @[u8],
         limit: u64,
         key: |dep_graph|::PackageDependencyEdge,
-        scan_index: u64
+        scan_index: u64,
+        span: u64
     ) -> u64
         requires limit <= items.length && scan_index <= limit
         ensures result <= limit
-        terminates by limit - scan_index
+        terminates by span
     {
-        transition scan_index < limit {
-            false -> limit,
-            true ->
-                match edge_less_than(pool, key, items[scan_index]) {
-                    true -> scan_index,
-                    false -> find_edge_pos(items, pool, limit, key, scan_index + 1u64)
+        transition span > 0u64 {
+            false -> scan_index,
+            true -> {
+                let half: u64 = span / 2u64;
+                let middle: u64 = scan_index +| half;
+                transition {
+                    half >= span -> scan_index,
+                    middle >= limit -> scan_index,
+                    _ -> {
+                        let next_index: u64 = middle +| 1u64;
+                        let remaining: u64 = span - half - 1u64;
+                        transition next_index <= limit {
+                            false -> scan_index,
+                            true -> {
+                                transition {
+                                    edge_less_than(pool, key, items[middle]) -> find_edge_pos(items, pool, limit, key, scan_index, half),
+                                    _ -> find_edge_pos(items, pool, limit, key, next_index, remaining)
+                                }
+                            }
+                        }
+                    }
                 }
+            }
         }
     }
 
@@ -1589,7 +1666,7 @@ public machine plan_package_graph(
                         edge_count: 0u64
                     },
                 false -> {
-                    mutable offsets: [u64; 17];
+                    mutable offsets: [u64; MAX_GRAPH_PACKAGES + 1u64];
                     mutable targets: [u64; MAX_GRAPH_EDGES];
                     mutable inbound: [u64; MAX_GRAPH_PACKAGES];
                     mutable visited: [bool; MAX_GRAPH_PACKAGES];
@@ -2100,7 +2177,8 @@ public machine plan_build_manifest(
         // 6. Derive root identity & anonymous owner digest, normalize dependencies, and check closure.
         let base_dir: @[u8] = manifest_directory_slice(manifest_relative_path);
         out_plan.root_package_digest = derive_package_identity("OMEGA-ROOT-PACKAGE-V1\0", manifest_relative_path);
-        let dep_status: u8 = resolve_manifest_dependencies(manifest, base_dir, request.base_directory_depth, out_plan, 0, 0);
+        mutable buckets: AliasBuckets;
+        let dep_status: u8 = resolve_manifest_dependencies(manifest, base_dir, request.base_directory_depth, out_plan, 0, @mutable buckets, 0);
         transition dep_status != PLAN_OK {
             true -> fail_plan(out_plan, dep_status),
             false -> {
