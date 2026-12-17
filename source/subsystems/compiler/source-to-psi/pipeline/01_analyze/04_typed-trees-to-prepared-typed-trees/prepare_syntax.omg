@@ -2531,14 +2531,15 @@ machine permits_forwarded_wait(
         member == 0 || member > prepared.forwarded_callback.length || member > typed.waiting.length || arguments.count != 1 || first == 0 || first > resolved.static_syms.length || first > tables.expressions.static_arguments.length || arguments.start.generation != tables.text.sources[0].generation ->
             false,
         _ -> {
-            let binder: u64 = prepared.forwarded_callback[member - 1] as u64;
+            let binder: u32 = prepared.forwarded_callback[member - 1];
+            let signature: u32 = signature_of(typed, binder);
             let actual: u32 = concrete_type_symbol(resolved, resolved.static_syms[first - 1]);
             let supplied: u64 = actual as u64;
             let contract: |tside|::WaitingContract = typed.waiting[member - 1];
             transition {
                 contract.suspend_modality == |semantics|::MODALITY_MUST || contract.block_modality == |semantics|::MODALITY_MUST || |semantics|::ack_has_waiting_acknowledgement(acknowledgement) ->
                     false,
-                binder > 0 && binder <= typed.sym_types.length && supplied > 0 && supplied <= typed.sym_types.length && supplied <= resolved.symbol_kind.length && resolved.symbol_kind[supplied - 1] == |rside|::KIND_MACHINE && typed.sym_types[binder - 1] != 0 && typed.sym_types[binder - 1] == typed.sym_types[supplied - 1] ->
+                supplied > 0 && supplied <= resolved.symbol_kind.length && resolved.symbol_kind[supplied - 1] == |rside|::KIND_MACHINE && signature != 0 && signature == signature_of(typed, actual) ->
                     match tables.expressions.static_arguments[first - 1] {
                         |exprs|::StaticMachineArgument::Name { application,.. } ->
                             application.member.arena_index == 0 && !|exprs|::has_application(application) && permits_call_wait(
@@ -2552,6 +2553,17 @@ machine permits_forwarded_wait(
                     },
                 _ -> false
             }
+        }
+    }
+
+    machine signature_of(
+        typed: @|tside|::TypedSyntaxSideTable,
+        symbol: u32
+    ) -> u32 {
+        let index: u64 = (symbol as u64) -| 1;
+        match symbol != 0 && index < typed.sym_types.length {
+            true -> typed.sym_types[index],
+            false -> 0
         }
     }
 }

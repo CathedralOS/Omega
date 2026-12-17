@@ -563,32 +563,16 @@ machine covers_memberships(
             remaining == 0 -> true,
             slot >= roots.clauses.facts.length || slot >= resolved.fact_syms.length -> false,
             _ -> {
-                let covered: bool = match roots.clauses.facts[slot] {
-                    |machine_decl|::ProofFact::Expression { .. } -> true,
-                    |machine_decl|::ProofFact::Membership { test } -> {
-                        let subject: u32 = direct_name(roots, resolved, test.value);
-                        let index: u64 = (subject as u64) -| 1;
-                        let domain: u32 = resolved.fact_syms[slot];
-                        transition {
-                            test.domain_arguments.count != 0 || domain == 0 || subject == 0 || index >= resolved.symbol_parent.length || resolved.symbol_parent[index] != requirement || resolved.symbol_kind[index] != |rside|::KIND_PARAMETER ->
-                                false,
-                            _ -> {
-                                let formal: u64 = (resolved.symbol_decl_index[index] as u64) + 1;
-                                let first: u64 = parameters.start.arena_index as u64;
-                                let offset: u64 = formal -| first;
-                                let actual: u64 = ((arguments.start.arena_index as u64) -| 1) + offset;
-                                transition {
-                                    first == 0 || formal < first || offset >= (parameters.count as u64) || offset >= (arguments.count as u64) || arguments.start.arena_index == 0 || arguments.start.generation != test.value.generation || actual >= roots.tables.expressions.expression_handles.length || actual >= (roots.tables.expressions.handle_count as u64) ->
-                                        false,
-                                    _ -> {
-                                        let symbol: u32 = direct_name(roots, resolved, roots.tables.expressions.expression_handles[actual]);
-                                        symbol != 0 && declares_membership(roots, resolved, caller, caller.count, domain, symbol)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                };
+                let covered: bool = covers_fact(
+                    roots,
+                    resolved,
+                    requirement,
+                    parameters,
+                    arguments,
+                    caller,
+                    resolved.fact_syms[slot],
+                    roots.clauses.facts[slot]
+                );
                 transition covered {
                     true -> check_facts(roots, resolved, requirement, parameters, arguments, caller, facts, remaining - 1),
                     false -> false
@@ -597,6 +581,55 @@ machine covers_memberships(
         }
     }
 
+    machine covers_fact(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        requirement: u32,
+        parameters: |rel|::PageHandleSpan,
+        arguments: |rel|::PageHandleSpan,
+        caller: |rel|::PageHandleSpan,
+        domain: u32,
+        fact: |machine_decl|::ProofFact
+    ) -> bool {
+        match fact {
+            |machine_decl|::ProofFact::Expression { .. } -> true,
+            |machine_decl|::ProofFact::Membership { test } -> {
+                let subject: u32 = direct_name(roots, resolved, test.value);
+                let index: u64 = (subject as u64) -| 1;
+
+                transition {
+                    test.domain_arguments.count != 0 || domain == 0 || subject == 0 || index >= resolved.symbol_parent.length || resolved.symbol_parent[index] != requirement || resolved.symbol_kind[index] != |rside|::KIND_PARAMETER ->
+                        false,
+                    _ -> {
+                        let formal: u64 = (resolved.symbol_decl_index[index] as u64) + 1;
+                        let first: u64 = parameters.start.arena_index as u64;
+                        let offset: u64 = formal -| first;
+                        let actual: u64 = ((arguments.start.arena_index as u64) -| 1) + offset;
+                        transition {
+                            first == 0 || formal < first || offset >= (parameters.count as u64) || offset >= (arguments.count as u64) || arguments.start.arena_index == 0 || arguments.start.generation != test.value.generation || actual >= roots.tables.expressions.expression_handles.length || actual >= (roots.tables.expressions.handle_count as u64) ->
+                                false,
+                            _ -> {
+                                let symbol: u32 = direct_name(roots, resolved, roots.tables.expressions.expression_handles[actual]);
+                                symbol != 0 && declares_membership(roots, resolved, caller, caller.count, domain, symbol)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine same_subject(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        fact: |machine_decl|::ProofFact,
+        symbol: u32
+    ) -> bool {
+        match fact {
+            |machine_decl|::ProofFact::Membership { test } -> test.domain_arguments.count == 0 && direct_name(roots, resolved, test.value) == symbol,
+            _ -> false
+        }
+    }
     machine direct_name(
         roots: @|parser|::ParsedRootItems,
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -651,11 +684,7 @@ machine covers_memberships(
         transition {
             remaining == 0 || index >= roots.clauses.facts.length || index >= resolved.fact_syms.length -> false,
             _ -> {
-                let found: bool = match roots.clauses.facts[index] {
-                    |machine_decl|::ProofFact::Membership { test } ->
-                        resolved.fact_syms[index] == domain && test.domain_arguments.count == 0 && direct_name(roots, resolved, test.value) == symbol,
-                    _ -> false
-                };
+                let found: bool = resolved.fact_syms[index] == domain && same_subject(roots, resolved, roots.clauses.facts[index], symbol);
                 transition found {
                     true -> true,
                     false -> matches_fact(roots, resolved, facts, remaining - 1, domain, symbol)
