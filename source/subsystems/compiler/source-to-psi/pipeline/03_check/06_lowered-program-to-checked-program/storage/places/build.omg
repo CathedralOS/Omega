@@ -1,10 +1,22 @@
 // Build plan for Stage 06 storage lineage, overlap partitioning, CSR boundaries, and leaf traversal.
 
+use {omega}/build/dependency.omg;
 use storage_test.omg as test_mod;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_storage_places" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "backing" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bindings" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "establishment" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lifecycle" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "loans" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "log" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "omission" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "reaching" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "reads" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "structure" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "views" }));
     _ = builder.tests.group::<|test_mod|::StorageTests::run>();
 }
