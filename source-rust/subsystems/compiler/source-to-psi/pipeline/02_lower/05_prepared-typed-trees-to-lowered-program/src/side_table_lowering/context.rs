@@ -2113,6 +2113,34 @@ impl<'a> SideTableContext<'a> {
             .flatten()
     }
 
+    /// The sealed query has no waiting effects. Check the authored claim
+    /// before replacing the call with a pure expression or proposition.
+    pub(super) fn cpu_feature_query(
+        &self,
+        machine: MachineId,
+        handle: ExpressionHandle,
+        call: &syntax_trees::expression::TableCallExpression,
+    ) -> Checked<Option<language_core::cpu_features::CpuFeature>> {
+        let Some(symbol_resolved_trees::side_table::CallRouteKind::CpuSupports(feature)) = self
+            .resolved
+            .call_route_for_expression(self.dense_index, handle)
+            .map(|route| route.kind)
+        else {
+            return Ok(None);
+        };
+        let acknowledgement = call.operational_acknowledgement;
+        if acknowledgement.suspend_modality.is_guaranteed()
+            || acknowledgement.block_modality.is_guaranteed()
+        {
+            return Err(refuse(
+                machine,
+                Construct::Machine,
+                Unserved::Expression("CPU feature queries never suspend or block"),
+            ));
+        }
+        Ok(Some(feature))
+    }
+
     pub(crate) fn resolve_call_target(
         &self,
         current_source: MachineSource,

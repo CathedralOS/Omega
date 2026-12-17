@@ -3365,6 +3365,11 @@ fn lower_proposition(
             ))
         }
         ExpressionNode::Call(call) => {
+            if let Some(feature) =
+                context.cpu_feature_query(scope.machine_id, expr_handle, &call)?
+            {
+                return Ok(Proposition::CpuSupports(feature));
+            }
             if let Some(prop) = try_eval_compile_time_contract_call(context, scope, &call) {
                 return Ok(prop);
             }

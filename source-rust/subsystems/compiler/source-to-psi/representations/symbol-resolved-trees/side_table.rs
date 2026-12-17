@@ -73,6 +73,8 @@ pub enum CallRouteKind {
     Product = 4,
     /// The installed Build operation selected by an authenticated declaration.
     InstalledBuild(BuildOperation),
+    /// A sealed CPU query with a resolved case of the corresponding hardware module.
+    CpuSupports(language_core::cpu_features::CpuFeature),
 }
 
 /// Call dispatch route recorded for a call expression on a frozen syntax page.

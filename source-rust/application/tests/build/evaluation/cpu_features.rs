@@ -11,6 +11,72 @@ fn check(name: &str, build: &str) -> (bool, String) {
     )
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn arm_feature_guard_proves_only_its_true_edge_and_runs_on_the_host_stack() {
+    let build = include_str!("../../fixtures/cpu_features/positive/hosted_arm/build.omg");
+    let source = r#"use {omega}/language/core/hardware/aarch64.omg as chip;
+machine guarded() requires |chip|::cpu_supports(|chip|::Feature::DotProd) {}
+machine main() {
+    transition |chip|::cpu_supports(|chip|::Feature::DotProd) {
+        true -> guarded(),
+        false -> done()
+    }
+    machine done() {}
+}"#;
+    let project = project::stage(
+        "hosted-feature-guard",
+        &[("main.omg", source), ("build.omg", build)],
+    );
+    let psi = project::omega(project.path(), &["run", "main.omg"]);
+    assert!(psi.status.success(), "{psi:?}");
+    let native = project::build_and_run(project.path(), &["--offline", "build.omg"]);
+    assert!(native.status.success(), "{native:?}");
+
+    for marker in ["suspends", "blocks", "suspends?", "blocks?"] {
+        let marked = format!(
+            r#"use {{omega}}/language/core/hardware/aarch64.omg as chip;
+machine main() {{ let observed: bool = {marker} |chip|::cpu_supports(|chip|::Feature::DotProd); }}"#
+        );
+        let (ok, report) = project::check(
+            "feature-waiting",
+            &[("build.omg", build), ("main.omg", &marked)],
+            &["--check", "build.omg"],
+        );
+        assert_eq!(ok, marker.ends_with('?'), "{marker}: {report}");
+        if !ok {
+            assert!(
+                report.contains("CPU feature queries never suspend or block"),
+                "{report}"
+            );
+        }
+    }
+
+    let reversed = source
+        .replace("true -> guarded()", "true -> done()")
+        .replace("false -> done()", "false -> guarded()");
+    let imitation = source.replace("{omega}/language/core/hardware/aarch64.omg", "other.omg");
+    for invalid in [reversed, imitation] {
+        let (ok, report) = project::check(
+            "unproved-feature",
+            &[
+                ("build.omg", build),
+                ("main.omg", &invalid),
+                (
+                    "other.omg",
+                    "public data Feature [copy] { case DotProd; }
+public machine cpu_supports(feature: Feature) -> bool { false }",
+                ),
+            ],
+            &["--check", "build.omg"],
+        );
+        assert!(
+            !ok && report.contains("cannot prove requires clause"),
+            "{report}"
+        );
+    }
+}
+
 #[test]
 fn cpu_feature_policies_are_typed_and_evaluated_per_target_row() {
     let (compiled, stderr) = check("cpu-feature-policies", BUILD);

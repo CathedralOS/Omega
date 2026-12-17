@@ -54,6 +54,24 @@ fn an_independent_worker_needs_a_call_graph_resolved_for_its_own_entry() {
 }
 
 #[test]
+fn reachable_hosted_instructions_keep_their_frame_and_require_the_loader_stack() {
+    let mut program = program();
+    program.target = NativeTarget::macos_arm64();
+    program.functions[1].local = LocalStackExtent::HostedInstruction { known_bytes: 688 };
+    let reachable = derive_physical_stack_demand(&program, machine(1), vec![]).unwrap();
+    assert_eq!(reachable.known_stack_bytes(), 48 + 688);
+    assert_eq!(reachable.ceiling_bytes(), None);
+    assert!(reachable.requires_host_stack());
+    assert!(reachable.same_stack_supply().is_none());
+    assert!(reachable.hosted_native_bindings().is_empty());
+
+    program.functions[0].calls.clear();
+    let unrelated = derive_physical_stack_demand(&program, machine(1), vec![]).unwrap();
+    assert_eq!(unrelated.ceiling_bytes(), Some(32));
+    assert!(!unrelated.requires_host_stack());
+}
+
+#[test]
 fn physical_frames_compose_before_bytes_exist_and_hosted_demand_remains_unbounded() {
     let mut program = program();
     let demand = derive_physical_stack_demand(&program, machine(1), vec![]).unwrap();

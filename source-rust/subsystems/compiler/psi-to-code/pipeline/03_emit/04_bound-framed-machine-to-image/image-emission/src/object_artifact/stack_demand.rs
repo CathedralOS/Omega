@@ -159,6 +159,20 @@ fn physical_stack_facts(artifact: &ObjectArtifact) -> PhysicalStackProgram {
             .map(|callback| callback.target.callback_function)
             .collect(),
     };
+    // The object can omit machines or reorder them, so use the placed
+    // instruction identities to avoid searching the roster for each machine.
+    let mut hosted_probes = Vec::new();
+    if artifact.target.architecture == target::Architecture::Aarch64 {
+        for placed in &artifact.publication().text().functions {
+            if placed.instructions().any(|span| {
+                span.alternative.family
+                    == selected_instructions::MachineAlternativeFamily::CpuFeatureProbe
+            }) {
+                hosted_probes.push(placed.machine);
+            }
+        }
+        hosted_probes.sort_unstable();
+    }
     PhysicalStackProgram {
         psi: artifact.psi,
         target: artifact.target,
@@ -199,6 +213,14 @@ fn physical_stack_facts(artifact: &ObjectArtifact) -> PhysicalStackProgram {
                             }
                         }
                     }
+                };
+                let local = match local {
+                    LocalStackExtent::Finite(known_bytes)
+                        if hosted_probes.binary_search(&function.machine).is_ok() =>
+                    {
+                        LocalStackExtent::HostedInstruction { known_bytes }
+                    }
+                    other => other,
                 };
                 let mut calls = Vec::with_capacity(
                     function.unit_call_stacks.len() + function.scalar_call_stacks.len(),

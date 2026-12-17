@@ -56,6 +56,7 @@ struct Composition {
     commitments: Vec<provider_stack_contribution::SameStackContributionCommitment>,
     hosted: Vec<[u8; 32]>,
     compiler_imports: Vec<target_vocabulary::CompilerImport>,
+    hosted_instruction: bool,
 }
 
 pub fn derive_physical_stack_demand(
@@ -107,6 +108,7 @@ fn derive_physical_stack_demand_unchecked_entry(
         commitments: Vec::new(),
         hosted: Vec::new(),
         compiler_imports: Vec::new(),
+        hosted_instruction: false,
     };
     let private_index: Option<Vec<([u8; function_identity::ENCODED_LEN], usize)>> =
         if private_demands.len() > 8 {
@@ -191,6 +193,7 @@ fn derive_physical_stack_demand_unchecked_entry(
         admitted_contribution_commitments: composition.commitments,
         hosted_native_bindings: composition.hosted,
         compiler_imports: composition.compiler_imports,
+        hosted_instruction: composition.hosted_instruction,
         peak_path,
         private_demands,
     })
@@ -227,6 +230,10 @@ fn push_unvisited(
     composition.visited_count += 1;
     let local_peak = match function.local {
         LocalStackExtent::Finite(bytes) => bytes,
+        LocalStackExtent::HostedInstruction { known_bytes } => {
+            composition.hosted_instruction = true;
+            known_bytes
+        }
         LocalStackExtent::Conflicting => {
             return Err(Error::ConflictingTerminalStackEvidence(machine));
         }
@@ -338,6 +345,7 @@ fn visit_iterative(
                 composition
                     .compiler_imports
                     .extend_from_slice(&demand.compiler_imports);
+                composition.hosted_instruction |= demand.hosted_instruction;
                 callback_peak = callback_peak.max(demand.ceiling_bytes);
             }
             let composed = u64::from(call.caller_live_bytes)
@@ -380,6 +388,7 @@ pub struct StackDemand {
         Vec<provider_stack_contribution::SameStackContributionCommitment>,
     hosted_native_bindings: Vec<[u8; 32]>,
     compiler_imports: Vec<target_vocabulary::CompilerImport>,
+    hosted_instruction: bool,
     peak_path: Vec<MachineId>,
     private_demands: Vec<(function_identity::MachineFunctionIdentity, StackDemand)>,
 }
@@ -417,15 +426,16 @@ impl StackDemand {
     /// The bytes an opaque same-stack caller provisions for this entry, with
     /// the hosted bindings whose unbounded frames run above them. Hosted
     /// frames pass to the caller, which must run on a hosted loader stack;
-    /// a compiler import has no published receipt to pass, so it still refuses.
+    /// compiler imports and hosted instructions lack transferable receipts.
     pub fn same_stack_supply(&self) -> Option<(u64, &[[u8; 32]])> {
-        self.compiler_imports
-            .is_empty()
+        (self.compiler_imports.is_empty() && !self.hosted_instruction)
             .then_some((self.ceiling_bytes, &self.hosted_native_bindings))
     }
 
     pub fn requires_host_stack(&self) -> bool {
-        !self.hosted_native_bindings.is_empty() || !self.compiler_imports.is_empty()
+        self.hosted_instruction
+            || !self.hosted_native_bindings.is_empty()
+            || !self.compiler_imports.is_empty()
     }
 
     pub fn hosted_native_bindings(&self) -> &[[u8; 32]] {

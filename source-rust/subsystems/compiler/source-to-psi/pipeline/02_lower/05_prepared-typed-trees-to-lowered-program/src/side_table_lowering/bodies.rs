@@ -4999,6 +4999,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Call(call) => {
+                if let Some(feature) =
+                    self.context
+                        .cpu_feature_query(self.machine_id, handle, &call)?
+                {
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::CpuSupports(feature),
+                        result: result_type,
+                        source,
+                    });
+                }
                 if let Some(expression) = self.access_operation(&call, expected, source)? {
                     return Ok(expression);
                 }

@@ -80,16 +80,20 @@ pub fn plan_physical_stack_program_for_entry(
             .ok_or("physical stack function has no allocated instructions")?;
         let frame_bytes =
             u32::try_from(layout.frame_size_bytes).map_err(|_| "physical frame exceeds u32")?;
-        let temporary = machine
-            .instructions()
-            .filter_map(|instruction| match instruction.alternative.encoded.stack {
-                MachineEncodedStackEffect::TemporaryBytesV1 { byte_count, .. } => {
-                    Some(u32::from(byte_count))
-                }
-                _ => None,
-            })
-            .max()
-            .unwrap_or(0);
+        let mut temporary = 0;
+        let mut hosted_instruction = false;
+        for instruction in machine.instructions() {
+            // AArch64 probes call a host routine with the save area still live.
+            // Their import is part of the encoding, outside normalized foreign calls.
+            hosted_instruction |= program.target.architecture == Architecture::Aarch64
+                && instruction.alternative.key.family
+                    == selected_instructions::MachineAlternativeFamily::CpuFeatureProbe;
+            if let MachineEncodedStackEffect::TemporaryBytesV1 { byte_count, .. } =
+                instruction.alternative.encoded.stack
+            {
+                temporary = temporary.max(u32::from(byte_count));
+            }
+        }
         let mut local = frame_bytes
             .checked_add(temporary)
             .ok_or("physical stack peak overflows")?;
@@ -238,7 +242,13 @@ pub fn plan_physical_stack_program_for_entry(
         }
         functions.push(PhysicalStackFunction {
             machine: function.machine,
-            local: LocalStackExtent::Finite(u64::from(local)),
+            local: if hosted_instruction {
+                LocalStackExtent::HostedInstruction {
+                    known_bytes: u64::from(local),
+                }
+            } else {
+                LocalStackExtent::Finite(u64::from(local))
+            },
             calls,
             foreign_calls,
         });
