@@ -445,7 +445,7 @@ machine copy_bytes_at(
     i: u64
 ) -> u64
     requires pos <= dst.length && src.length <= dst.length - pos && i <= src.length
-    ensures result == pos + src.length
+    ensures pos <= dst.length && src.length <= dst.length - pos && result == pos + src.length
     terminates by src.length - i
 {
     transition i < src.length {

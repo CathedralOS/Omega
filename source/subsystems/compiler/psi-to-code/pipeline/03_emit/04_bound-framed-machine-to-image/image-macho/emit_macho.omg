@@ -80,7 +80,7 @@ machine copy_slice_at(
     pos: u64
 ) -> u64
     requires src.length <= dst.length && pos <= dst.length - src.length
-    ensures result == pos + src.length
+    ensures src.length <= dst.length && pos <= dst.length - src.length && result == pos + src.length
     reaches none
 {
     loop (src, dst, pos, 0u64);
