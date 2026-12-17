@@ -1228,7 +1228,7 @@ impl SelectedInstructionKind {
             Self::Store64Pair { byte_offset } => Some((true, byte_offset, 16)),
             Self::PackedStore512 { byte_offset } => Some((true, byte_offset, 64)),
             Self::PackedStore256 { byte_offset } => Some((true, byte_offset, 32)),
-            Self::PackedStore128Pair { byte_offset } => Some((true, byte_offset, 32)),
+            Self::PackedStore128Pair { byte_offset, .. } => Some((true, byte_offset, 32)),
             Self::PackedStore128 { byte_offset } => Some((true, byte_offset, 16)),
             Self::PackedStore64 { byte_offset } => Some((true, byte_offset, 8)),
             Self::PackedStore32 { byte_offset } => Some((true, byte_offset, 4)),

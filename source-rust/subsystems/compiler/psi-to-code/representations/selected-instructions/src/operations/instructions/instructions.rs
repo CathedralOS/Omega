@@ -610,6 +610,7 @@ pub enum SelectedInstructionKind {
     },
     PackedStore128Pair {
         byte_offset: u32,
+        streaming: bool,
     },
     PackedMaterializeZero,
     PackedFromGpr64ZeroExtend,

@@ -1001,6 +1001,7 @@ pub(super) fn pair_aarch64_loads_and_stores(
                     },
                     PairKind::PackedStore128 => SelectedInstructionKind::PackedStore128Pair {
                         byte_offset: low_off,
+                        streaming: false,
                     },
                 };
                 if c1.kind.is_load() {

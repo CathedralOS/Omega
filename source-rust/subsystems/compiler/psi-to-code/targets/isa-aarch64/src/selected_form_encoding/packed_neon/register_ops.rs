@@ -285,7 +285,7 @@ pub(super) fn encode(
                 Trap::MayArchitecturalFaultV1,
             ))
         }
-        Kind::PackedLoad128Pair { byte_offset } | Kind::PackedStore128Pair { byte_offset } => {
+        Kind::PackedLoad128Pair { byte_offset } | Kind::PackedStore128Pair { byte_offset, .. } => {
             if byte_offset % 16 != 0 || byte_offset > 1008 {
                 return Err(Error::EncodedFormMismatch);
             }
@@ -308,10 +308,13 @@ pub(super) fn encode(
             let imm7 = byte_offset / 16;
             // LDP Qt1, Qt2, [Xn, #imm] = 0xad40_0000 | (imm7 << 15) | (rt2 << 10) | (rn << 5) | rt1
             // STP Qt1, Qt2, [Xn, #imm] = 0xad00_0000 | (imm7 << 15) | (rt2 << 10) | (rn << 5) | rt1
-            let base_op = if is_load {
-                0xad40_0000_u32
-            } else {
-                0xad00_0000_u32
+            // STNP has the same operands, scaled offset and memory footprint as STP.
+            let base_op = match kind {
+                Kind::PackedLoad128Pair { .. } => 0xad40_0000_u32,
+                Kind::PackedStore128Pair {
+                    streaming: true, ..
+                } => 0xac00_0000_u32,
+                _ => 0xad00_0000_u32,
             };
             let word = base_op
                 | (imm7 << 15)

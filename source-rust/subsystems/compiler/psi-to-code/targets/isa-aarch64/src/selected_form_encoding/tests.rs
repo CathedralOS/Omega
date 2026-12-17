@@ -5165,12 +5165,34 @@ fn load_and_store_pair_forms_encode_and_reject_invalid_operands() {
     let vec_store_ops = vs(p, &["x6", "q4", "q5"]);
     let enc_vstp = encode_aarch64_selected_form(
         p,
-        Kind::PackedStore128Pair { byte_offset: 1008 },
+        Kind::PackedStore128Pair {
+            byte_offset: 1008,
+            streaming: false,
+        },
         key(Fam::PackedStore128Pair),
         &vec_store_ops,
     )
     .unwrap();
     assert_eq!(enc_vstp.bytes(), &0xad1f_94c4_u32.to_le_bytes());
+    let streaming_pair = Kind::PackedStore128Pair {
+        byte_offset: 1008,
+        streaming: true,
+    };
+    let non_temporal = encode_aarch64_selected_form(
+        p,
+        streaming_pair,
+        key(Fam::PackedStore128Pair),
+        &vec_store_ops,
+    )
+    .unwrap();
+    assert_eq!(non_temporal.bytes(), &0xac1f_94c4_u32.to_le_bytes());
+    rejects_every_bit_flip(
+        p,
+        streaming_pair,
+        key(Fam::PackedStore128Pair),
+        &vec_store_ops,
+        non_temporal.bytes(),
+    );
 
     // ldp q1, q1, [x3, #0], misaligned offset, and >1008 must be rejected
     let dup_vec = vs(p, &["x3", "q1", "q1"]);
@@ -5195,7 +5217,10 @@ fn load_and_store_pair_forms_encode_and_reject_invalid_operands() {
     assert!(
         encode_aarch64_selected_form(
             p,
-            Kind::PackedStore128Pair { byte_offset: 1024 },
+            Kind::PackedStore128Pair {
+                byte_offset: 1024,
+                streaming: false
+            },
             key(Fam::PackedStore128Pair),
             &vec_store_ops,
         )
@@ -5252,7 +5277,10 @@ fn aarch64_paired_128_loads_stores_and_dot_add_encode_validate_and_reject_invali
     let ops_stp_same = vs(p, &["x2", "q0", "q0"]);
     let enc_stp_same = encode_aarch64_selected_form(
         p,
-        Kind::PackedStore128Pair { byte_offset: 32 },
+        Kind::PackedStore128Pair {
+            byte_offset: 32,
+            streaming: false,
+        },
         key(Fam::PackedStore128Pair),
         &ops_stp_same,
     )
@@ -5260,7 +5288,10 @@ fn aarch64_paired_128_loads_stores_and_dot_add_encode_validate_and_reject_invali
     assert_eq!(enc_stp_same.bytes(), &0xad01_0040_u32.to_le_bytes());
     rejects_every_bit_flip(
         p,
-        Kind::PackedStore128Pair { byte_offset: 32 },
+        Kind::PackedStore128Pair {
+            byte_offset: 32,
+            streaming: false,
+        },
         key(Fam::PackedStore128Pair),
         &ops_stp_same,
         enc_stp_same.bytes(),

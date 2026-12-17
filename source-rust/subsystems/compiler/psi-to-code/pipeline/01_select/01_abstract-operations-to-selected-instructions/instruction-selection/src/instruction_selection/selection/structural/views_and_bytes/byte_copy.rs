@@ -248,6 +248,47 @@ pub(crate) fn bulk(
     } else {
         address(builder, &to, provenance.clone())?
     };
+    // A streaming replacement of two vectors already has an exact extent. Keep the
+    // source loads visible to vector promotion so a preceding producer can supply
+    // both registers without writing them out and reloading them as integers.
+    if streaming
+        && byte_size == 32
+        && builder.allow_vector128_copy
+        && let (Some(load), Some(store)) = (
+            builder.constraints.keys.packed_load_128,
+            builder.constraints.keys.packed_store128_pair,
+        )
+    {
+        let mut load_half = |offset: u32| {
+            let input_offset = from
+                .byte_offset
+                .checked_add(offset)
+                .ok_or_else(SelectedInstructionError::custody)?;
+            let value = vector128_transport_register(builder, load, from.place, input_offset)?;
+            access(builder, origin, &from, offset, 16, Written::None)?;
+            builder.emit(
+                SelectedInstructionKind::PackedLoad128 {
+                    byte_offset: offset,
+                },
+                load,
+                &[source, value],
+                provenance.clone(),
+            )?;
+            Ok::<_, SelectedInstructionError>(value)
+        };
+        let lower = load_half(0)?;
+        let upper = load_half(16)?;
+        access(builder, origin, &to, 0, byte_size, Written::Structural)?;
+        return builder.emit(
+            SelectedInstructionKind::PackedStore128Pair {
+                byte_offset: 0,
+                streaming: true,
+            },
+            store,
+            &[destination, lower, upper],
+            provenance,
+        );
+    }
     let count = transport_register(builder, to.place, 0)?;
     builder.emit_materialize_i64(
         IntegerValue::Unsigned(u128::from(byte_size)),
@@ -393,4 +434,74 @@ fn access(
         end.elements,
         written,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::instruction_selection::selection::structural::access_lifecycles::tests::with_builder;
+    use target::NativeTarget;
+
+    #[test]
+    fn streaming_pair_needs_exact_extent_vector_permission_and_target_support() {
+        for (bytes, vectors, target, paired) in [
+            (32, true, NativeTarget::macos_arm64(), true),
+            (32, true, NativeTarget::linux_arm64(), true),
+            (16, true, NativeTarget::macos_arm64(), false),
+            (32, false, NativeTarget::macos_arm64(), false),
+        ] {
+            with_builder(target, |builder, row| {
+                builder.allow_vector128_copy = vectors;
+                let mut endpoint = |index| {
+                    let place = PlaceId::new(index).unwrap();
+                    CopyEnd {
+                        place,
+                        pointer: transport_register(builder, place, 0).unwrap(),
+                        byte_offset: 0,
+                        elements: &[],
+                    }
+                };
+                let source = endpoint(1);
+                let destination = endpoint(2);
+                bulk(
+                    builder,
+                    SelectedMemoryAccessOrigin::Operation(row.operation),
+                    Default::default(),
+                    source,
+                    destination,
+                    bytes,
+                    true,
+                )
+                .unwrap();
+                let instructions = &builder.instructions;
+                if paired {
+                    assert_eq!(instructions.len(), 3);
+                    for (index, offset) in [0, 16].into_iter().enumerate() {
+                        assert_eq!(
+                            instructions[index].kind,
+                            SelectedInstructionKind::PackedLoad128 {
+                                byte_offset: offset
+                            }
+                        );
+                        assert_eq!(
+                            instructions[index].operands[1].virtual_register,
+                            instructions[2].operands[index + 1].virtual_register
+                        );
+                    }
+                    assert_eq!(
+                        instructions[2].kind,
+                        SelectedInstructionKind::PackedStore128Pair {
+                            byte_offset: 0,
+                            streaming: true
+                        }
+                    );
+                } else {
+                    assert_eq!(
+                        instructions.last().unwrap().kind,
+                        SelectedInstructionKind::StreamingCopy
+                    );
+                }
+            });
+        }
+    }
 }
