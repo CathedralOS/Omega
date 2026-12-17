@@ -4,6 +4,7 @@ use storage_and_writes.omg as storage_writes;
 use terminators.omg as term_flow;
 use calls.omg as call_flow;
 use operations.omg as operation_flow;
+use terminal_flow_entrypoints.omg as tfe;
 
 public trait PsiSemanticsDescriptorTerminalFlowTests {
     machine run()
@@ -787,4 +788,35 @@ public machine test_shifted_dense_block_lookup_and_provider_slot_coverage()
     require_true(|flow_core|::sorted_outputs_cover_unique_slots_u64(@required_slots[..], @valid_outputs[..]));
     require_true(!|flow_core|::sorted_outputs_cover_unique_slots_u64(@required_slots[..], @duplicate_outputs[..]));
     require_true(!|flow_core|::sorted_outputs_cover_unique_slots_u64(@required_slots[..], @missing_outputs[..]));
+}
+
+public machine test_wired_terminal_flow_entrypoints()
+    satisfies PsiSemanticsDescriptorTerminalFlowTests::run
+    crashes? Trap
+{
+    let bids: [u64; 2] = [0u64, 1u64];
+    require_true(|tfe|::tf_classify_block_lookup_mode(@bids[..]) <= 2u32);
+    let empty_sel: [|call_flow|::BoundarySelectionRow; 0] = [];
+    let sel_res: |call_flow|::BoundarySelectionOutcome = |tfe|::tf_resolve_boundary_call_selection(@empty_sel[..], 1u32);
+    require_true(sel_res.status == |call_flow|::BOUNDARY_SELECTION_NONE);
+    let empty_u32: [u32; 0] = [];
+    let pfx_z: |borrows|::PrefixShapeFacts = zero_value::<|borrows|::PrefixShapeFacts>();
+    let cap_res: |borrows|::CaptureClassification = |tfe|::tf_classify_captured_storage_source(@empty_u32[..], pfx_z);
+    require_true(cap_res.prefix_length == 0u64);
+    require_true(|tfe|::tf_operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_GENERAL) && !|tfe|::tf_operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_ESTABLISH_REFERENCE));
+    let spec_own: |storage_writes|::CallArgumentConsumeSpec = |storage_writes|::CallArgumentConsumeSpec {
+        argument_access: |storage_writes|::ACCESS_OWNED,
+        parameter_access: |storage_writes|::ACCESS_OWNED,
+        parameter_multiplicity: |storage_writes|::MULTIPLICITY_AFFINE,
+        parameter_contains_reference: false
+    };
+    let spec_shr: |storage_writes|::CallArgumentConsumeSpec = |storage_writes|::CallArgumentConsumeSpec {
+        argument_access: |storage_writes|::ACCESS_SHARED_BORROW,
+        parameter_access: |storage_writes|::ACCESS_SHARED_BORROW,
+        parameter_multiplicity: |storage_writes|::MULTIPLICITY_UNRESTRICTED,
+        parameter_contains_reference: false
+    };
+    require_true(|tfe|::tf_call_argument_consumes_carrier(spec_own) && !|tfe|::tf_call_argument_consumes_carrier(spec_shr));
+    let empty_exit: [|term_flow|::ScalarExitOperandSpec; 0] = [];
+    require_true(!|tfe|::tf_is_scalar_process_exit_valid(1u64, false, false, 0u64, false, 0u64, @empty_exit[..]));
 }

@@ -1,6 +1,7 @@
 use structural_store.omg as ss;
 use structural_claims.omg as sc;
 use atomic_cell.omg as ac;
+use structural_store_entrypoints.omg as sse;
 
 public trait PsiSemanticsStructuralStoreTests {
     machine run()
@@ -303,4 +304,20 @@ public machine atomic_cell_projection_resolution_test()
     // Direct root AtomicCell(T2) with empty path.
     let r4: |ac|::AtomicCellResolution = |ac|::atomic_cell_type(@types[..], 2u64, @fields[..], 2u32, @p1[..], 0u64);
     expect(r4.found && r4.bit_width == 64u8 && r4.is_signed);
+}
+
+public machine test_wired_structural_store_entrypoints()
+    satisfies PsiSemanticsStructuralStoreTests::run
+    crashes? Trap
+{
+    let empty_at: [|ac|::AtomicCellTypeRow; 0] = [];
+    let empty_af: [|ac|::AtomicCellFieldRow; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    expect(!|sse|::st_atomic_cell_type(@empty_at[..], 0u64, @empty_af[..], 1u32, @empty_u32[..], 0u64).found);
+    let empty_segs: [|sc|::ClaimPathSeg; 0] = [];
+    let cpr: |sc|::ClaimPathRange = zero_value::<|sc|::ClaimPathRange>();
+    expect(|sse|::st_claim_paths_equal(@empty_segs[..], cpr, cpr));
+    let empty_st: [|ss|::StructuralTypeRow; 0] = [];
+    let empty_sf: [|ss|::StructuralFieldRow; 0] = [];
+    expect(!|sse|::st_discardable_store_value(@empty_st[..], 0u64, @empty_sf[..], 1u32, 0u8, true));
 }

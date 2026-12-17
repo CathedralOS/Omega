@@ -1,0 +1,41 @@
+// Unified entrypoints for all 4 `psi_semantics_structural_projections` modules:
+// `static_path`, `primitive_place`, `record_field_and_storage`, and `structural_window`.
+
+use static_path.omg as sp;
+use primitive_place.omg as place;
+use record_field_and_storage.omg as rfs;
+use structural_window.omg as sw;
+
+// 1. static_path.omg
+public machine proj_runtime_index_selects(
+    value: |sp|::IntegerBits,
+    extent: u64
+) -> |sp|::RuntimeIndex {
+    |sp|::runtime_index_selects(value, extent)
+}
+
+// 2. primitive_place.omg
+public machine proj_fixed_index_checks(
+    index: u64,
+    signed: bool,
+    width: u16,
+    extent: u64
+) -> |place|::FixedIndexChecks {
+    |place|::fixed_index_checks(index, signed, width, extent)
+}
+
+// 3. record_field_and_storage.omg
+public machine proj_byte_carrier_geometry_matches(
+    field: |rfs|::ByteCarrierSpec,
+    declared: |rfs|::ByteCarrierSpec
+) -> bool {
+    |rfs|::byte_carrier_geometry_matches(field, declared)
+}
+
+// 4. structural_window.omg
+public machine proj_structural_window_selects_child(
+    path: @[|sp|::PathSegment],
+    has_extra_field: bool
+) -> bool {
+    |sw|::structural_window_selects_child(path, has_extra_field)
+}

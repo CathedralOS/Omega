@@ -1,6 +1,7 @@
 use partition_exchange_and_laws.omg as part;
 use partition_measurements_and_returns.omg as ret;
 use partition_casts_and_bounds.omg as pcb;
+use partition_returns_entrypoints.omg as pre;
 
 public trait ContentPartitionReturnsTests {
     machine run()
@@ -477,4 +478,17 @@ public machine test_partition_visited_block_bitset_cycle_detection()
     assert_true(!|ret|::partition_visited_insert(@mutable visited, 64u64));
     assert_true(!|ret|::partition_visited_insert(@mutable visited, 195u64));
     assert_true(visited.visited_count == 3u64);
+}
+
+public machine test_wired_partition_returns_entrypoints()
+    satisfies ContentPartitionReturnsTests::run
+    crashes? Trap
+{
+    let ce_z: |pcb|::CastEntry = zero_value::<|pcb|::CastEntry>();
+    assert_true(|pre|::pr_cast_cmp(ce_z, ce_z) == 0i8);
+    let dd_z: |part|::DomainDecompInfo = zero_value::<|part|::DomainDecompInfo>();
+    assert_true(!|pre|::pr_domain_supports_conserved_decomposition(dd_z, 1u64));
+    let bud_ok: |ret|::BudgetResult = |pre|::pr_observe_interval_set_budget(10u64, 2u64);
+    let bud_bad: |ret|::BudgetResult = |pre|::pr_observe_interval_set_budget(0u64, 2u64);
+    assert_true(bud_ok.ok && !bud_bad.ok);
 }

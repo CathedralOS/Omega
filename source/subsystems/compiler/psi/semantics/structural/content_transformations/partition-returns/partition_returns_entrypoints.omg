@@ -1,0 +1,30 @@
+// Unified entrypoints for all 3 `psi_semantics_content_partition_returns` modules:
+// `partition_casts_and_bounds`, `partition_exchange_and_laws`, and `partition_measurements_and_returns`.
+
+use partition_casts_and_bounds.omg as pcb;
+use partition_exchange_and_laws.omg as part;
+use partition_measurements_and_returns.omg as ret;
+
+// 1. partition_casts_and_bounds.omg
+public machine pr_cast_cmp(
+    a: |pcb|::CastEntry,
+    b: |pcb|::CastEntry
+) -> i8 {
+    |pcb|::cast_cmp(a, b)
+}
+
+// 2. partition_exchange_and_laws.omg
+public machine pr_domain_supports_conserved_decomposition(
+    d: |part|::DomainDecompInfo,
+    expected_carrier: u64
+) -> bool {
+    |part|::domain_supports_conserved_decomposition(d, expected_carrier)
+}
+
+// 3. partition_measurements_and_returns.omg
+public machine pr_observe_interval_set_budget(
+    remaining: u64,
+    member_count: u64
+) -> |ret|::BudgetResult {
+    |ret|::observe_interval_set_budget(remaining, member_count)
+}

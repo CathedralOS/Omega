@@ -1,6 +1,7 @@
 use flat_payload_targets_and_replacements.omg as fptr;
 use range_and_address.omg as ra;
 use target_replacement_policy.omg as trp;
+use contents_queries_entrypoints.omg as cqe;
 
 public trait DescriptorDataflowContentsQueriesTests {
     machine run()
@@ -972,4 +973,24 @@ public machine test_installation_keeps_last_live_and_incoming_writes()
     assert_true(has_origins(|fptr|::replacement_map_get(@rows[..2u64], other), 2u64));
     assert_true(has_origins(|fptr|::replacement_map_get(@rows[2u64..3u64], incoming), 0u64));
     assert_true(prepared(|fptr|::prepare_contents_installation(@mutable rows[..3u64]), 2u64, 3u64, false));
+}
+
+public machine test_wired_contents_queries_entrypoints()
+    satisfies DescriptorDataflowContentsQueriesTests::run
+    crashes? Trap
+{
+    let lk: |fptr|::PayloadTargetKey = |cqe|::cq_live_storage_key(5u64);
+    let fk: |fptr|::PayloadTargetKey = |cqe|::cq_frozen_storage_key(5u64, 1u64);
+    assert_true(lk.location_id == 5u64 && fk.location_id == 5u64 && lk.completed_cut == 0u64 && fk.completed_cut == 1u64);
+    let empty_segs: [|ra|::PathSegment; 0] = [];
+    let bound_z: |ra|::ProjectionBound = zero_value::<|ra|::ProjectionBound>();
+    let orig: |ra|::DescriptorPrefix = |cqe|::cq_original_descriptor(bound_z, @empty_segs[..], @empty_segs[..]);
+    assert_true(orig == |ra|::DescriptorPrefix::Unknown);
+    let empty_t: [|fptr|::PayloadTargetKey; 0] = [];
+    let dec: |trp|::ReplacementDecision = |cqe|::cq_evaluate_replacement_targets(@empty_t[..], false);
+    let dec_invalid: bool = match dec {
+        |trp|::ReplacementDecision::Invalid -> true,
+        _ -> false
+    };
+    assert_true(dec_invalid);
 }

@@ -1,0 +1,42 @@
+// Unified entrypoints for all 4 `psi_semantics_plain_affine_regions_and_access` modules:
+// `access_and_erased`, `region_tree_and_meet`, `residence_and_decomposition`, and `resident_contents`.
+
+use access_and_erased.omg as acc;
+use region_tree_and_meet.omg as reg;
+use residence_and_decomposition.omg as rd;
+use resident_contents.omg as rc;
+
+// 1. access_and_erased.omg
+public machine raa_classify_unavailable_at(
+    tracked: bool,
+    has_region: bool,
+    initializing: bool,
+    available: bool
+) -> u64 {
+    |acc|::classify_unavailable_at(tracked, has_region, initializing, available)
+}
+
+// 2. region_tree_and_meet.omg
+public machine raa_region_new(
+    available: bool
+) -> |reg|::RegionFlat
+    ensures result.child_len <= 8u64
+{
+    |reg|::region_new(available)
+}
+
+// 3. residence_and_decomposition.omg
+public machine raa_compare_descriptor_position(
+    left: |rd|::DescriptorPosition,
+    right: |rd|::DescriptorPosition
+) -> i8 {
+    |rd|::compare_descriptor_position(left, right)
+}
+
+// 4. resident_contents.omg
+public machine raa_slot_same_location(
+    a: |rc|::ResidentSlot,
+    b: |rc|::ResidentSlot
+) -> bool {
+    |rc|::slot_same_location(a, b)
+}

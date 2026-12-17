@@ -1,0 +1,37 @@
+// Unified entrypoints for all 3 `psi_descriptor_dataflow_contents_queries` modules:
+// `flat_payload_targets_and_replacements`, `range_and_address`, and `target_replacement_policy`.
+
+use flat_payload_targets_and_replacements.omg as fptr;
+use range_and_address.omg as ra;
+use target_replacement_policy.omg as trp;
+
+// 1. flat_payload_targets_and_replacements.omg
+public machine cq_live_storage_key(
+    location_id: u64
+) -> |fptr|::PayloadTargetKey {
+    |fptr|::live_storage_key(location_id)
+}
+
+public machine cq_frozen_storage_key(
+    location_id: u64,
+    cut: u64
+) -> |fptr|::PayloadTargetKey {
+    |fptr|::frozen_storage_key(location_id, cut)
+}
+
+// 2. range_and_address.omg
+public machine cq_original_descriptor(
+    bound: |ra|::ProjectionBound,
+    path: @[|ra|::PathSegment],
+    saved: @[|ra|::PathSegment]
+) -> |ra|::DescriptorPrefix {
+    |ra|::original_descriptor(bound, path, saved)
+}
+
+// 3. target_replacement_policy.omg
+public machine cq_evaluate_replacement_targets(
+    targets: @[|fptr|::PayloadTargetKey],
+    incoming_is_symbolic: bool
+) -> |trp|::ReplacementDecision {
+    |trp|::evaluate_replacement_targets(targets, incoming_is_symbolic)
+}

@@ -2,6 +2,7 @@ use region_tree_and_meet.omg as reg;
 use access_and_erased.omg as acc;
 use resident_contents.omg as rc;
 use residence_and_decomposition.omg as residence_decomposition;
+use regions_and_access_entrypoints.omg as raae;
 
 public trait PlainAffineRegionsAndAccessTests {
     machine run()
@@ -731,4 +732,18 @@ public machine test_inline_borrowed_component_cleanup_requires_declared_carrier(
         inline_carrier_type_id: 0u64
     };
     assert_true(|residence_decomposition|::resolve_component_disposition_child(@types[..], owned_bs_field).status == |residence_decomposition|::DISPOSE_CHILD_NONE);
+}
+
+public machine test_wired_regions_and_access_entrypoints()
+    satisfies PlainAffineRegionsAndAccessTests::run
+    crashes? Trap
+{
+    assert_true(|raae|::raa_classify_unavailable_at(false, false, false, true) == 0u64);
+    let r_avail: |reg|::RegionFlat = |raae|::raa_region_new(true);
+    let r_unavail: |reg|::RegionFlat = |raae|::raa_region_new(false);
+    assert_true(r_avail.base && !r_unavail.base);
+    let dp_z: |residence_decomposition|::DescriptorPosition = zero_value::<|residence_decomposition|::DescriptorPosition>();
+    assert_true(|raae|::raa_compare_descriptor_position(dp_z, dp_z) == 0i8);
+    let sl_z: |rc|::ResidentSlot = zero_value::<|rc|::ResidentSlot>();
+    assert_true(|raae|::raa_slot_same_location(sl_z, sl_z));
 }
