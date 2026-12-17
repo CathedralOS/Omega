@@ -178,6 +178,68 @@ machine build(plan: @mutable BuildPlan) {
 }
 
 #[test]
+fn nested_native_callbacks_resolve_aliases_in_the_authoring_build() {
+    let kit = r#"use {omega}/language/core/process/external_binding.omg as native;
+use workers.omg as workers;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "kit" };
+    Build::bind_native::<|workers|::Host::register < |workers|::Cleanup::run >>(
+        plan, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_atexit"
+        } });
+}"#;
+    let scratch = project::stage(
+        "nested-native-callback",
+        &[
+            (
+                "build.omg",
+                r#"use {omega}/build/dependency.omg;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "consumer" };
+    _ = Build::dependency(plan, |dependency|::from_source(Source::Path { location: "kit" }));
+}"#,
+            ),
+            (
+                "main.omg",
+                r#"use {kit}/value.omg;
+public machine read() -> u64 { |value|::number() }"#,
+            ),
+            ("kit/build.omg", kit),
+            (
+                "kit/workers.omg",
+                r#"public boundary trait Entry { machine run() reaches none; }
+public Cleanup satisfies Entry { machine run() {} }
+public boundary trait Host { machine register<const Callback: Entry::run>() -> i32 reaches none; }"#,
+            ),
+            ("kit/value.omg", r#"public machine number() -> u64 { 7 }"#),
+        ],
+    );
+    let check = || {
+        project::status(&project::omega(
+            scratch.path(),
+            &[
+                "--check",
+                "--offline",
+                "--target",
+                "macos_arm64",
+                "build.omg",
+            ],
+        ))
+    };
+    let (accepted, report) = check();
+    assert!(accepted, "{report}");
+
+    let missing = kit.replace("::Cleanup::run", "::Missing::run");
+    project::write(scratch.path(), &[("kit/build.omg", &missing)]);
+    let (accepted, report) = check();
+    assert!(
+        !accepted && report.contains("missing native callback"),
+        "{report}"
+    );
+}
+
+#[test]
 fn nested_dependency_ceilings_require_the_requesters_boundary_declaration() {
     // Only kit describes a service. A valid ceiling can name a boundary
     // with no calls in the final product. A data type cannot grant reach.

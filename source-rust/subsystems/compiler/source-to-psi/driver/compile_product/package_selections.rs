@@ -106,7 +106,10 @@ impl PackageHandoffDeclarations {
                             .is_some()
                 })
                 .ok_or_else(|| invalid("Build selection lost its package author"))?;
+            // Retention erases assembly-local numbers. Keep this admitted file's
+            // ID for callback alias resolution while the source map is live.
             RetainedDeclaration::from_retained_parts(file.clone(), span.span, SymbolKind::Machine)
+                .map(|declaration| (declaration, file.source_id))
                 .map_err(invalid)
         };
         let mut result = Self {
@@ -211,9 +214,10 @@ impl PackageHandoffDeclarations {
                 .selecting_machine
                 .ok_or_else(|| invalid("provider selection lost its author"))?;
             let occurrence = event.request.source_span;
+            let (producer, _) = author(selecting, occurrence)?;
             let origin = BuildSelectionOrigin::from_retained_parts(
                 activation.clone(),
-                author(selecting, occurrence)?,
+                producer,
                 occurrence.span,
                 Some(ordinal as u64),
             )
@@ -276,7 +280,7 @@ impl PackageHandoffDeclarations {
                 SymbolKind::State,
             )
             .map_err(invalid)?;
-            let producer = author(event.selecting_machine, request.source_span)?;
+            let (producer, author_source) = author(event.selecting_machine, request.source_span)?;
             let formation = formations
                 .iter()
                 .find(|row| {
@@ -287,7 +291,7 @@ impl PackageHandoffDeclarations {
                 .ok_or_else(|| invalid("native binding has no checked author and occurrence"))?;
             let application = if let Some(graph) = &operand.application {
                 services
-                    .apply_arguments(&mut selected, graph, producer.source().source_id)
+                    .apply_arguments(&mut selected, graph, author_source)
                     .map_err(invalid)?;
                 Some(
                     retained_application::capture_from_side_tables(
