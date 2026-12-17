@@ -10,7 +10,8 @@ use {syntax_trees_text}/names/identifiers.omg as ids;
 use {build_inputs}/package_construction.omg as bytes;
 
 public const PRELUDE_COUNT: u64 = |installed|::UNIT_COUNT + |core|::FILE_COUNT;
-public const FILE_COUNT: u64 = PRELUDE_COUNT + |optional_files|::FILE_COUNT;
+public const CATALOG_FILE_COUNT: u64 = PRELUDE_COUNT + |optional_files|::FILE_COUNT;
+public const FILE_COUNT: u64 = CATALOG_FILE_COUNT;
 public const IMPORT_CAPACITY: u64 = 128;
 
 public data Target [copy] {
@@ -107,7 +108,6 @@ machine request_in_scope(
                     let name: @[u8] = @text.owned_bytes[..length];
                     transition {
                         root.kind == |ids|::IDENT_KIND_MISSING -> local_path(name, source_id, ordinal, imports),
-                        start >= end || end > source.length -> false,
                         !|bytes|::bytes_equal(@source[start..end], "omega") ->
                             scope == |files|::SCOPE_BUILD && pending_package(@source[start..end], name, source_id, generation, ordinal, imports),
                         at >= imports.edges.length -> false,
@@ -420,7 +420,7 @@ public machine unit_source(
 // select the same page.
 public data Selection {
     product: bool;
-    active: [bool; FILE_COUNT];
+    active: [bool; CATALOG_FILE_COUNT];
     additional: u64;
     edges: [Occurrence; IMPORT_CAPACITY];
     count: u64;
@@ -441,7 +441,7 @@ machine closure(
     product: bool
 ) -> bool {
     selection.product = product;
-    mutable expanded: [bool; FILE_COUNT];
+    mutable expanded: [bool; CATALOG_FILE_COUNT];
     (product || entry.entry_length == 0) && (!product || entry.package_count == 0) && entry.package_count <= entry.packages.length && entry.count <= entry.edges.length
         && add_entry(entry, selection, 0) && expand(selection, @mutable expanded[..], 0) && (product || add_core(selection, FILE_COUNT, 0))
 
