@@ -1,5 +1,6 @@
 use opaque_representations.omg as opaque;
 use root_grants.omg as grants;
+use opaque_representations_and_root_grants_entrypoints.omg as ep;
 
 public trait CompilerDriverOpaqueRepresentationsAndRootGrantsTests {
     machine run()
@@ -168,4 +169,23 @@ public machine test_root_grant_classification_and_target_narrowing()
         @mutable universal_out
     );
     require_true(u_count == 0u64 && universal_out.count == 0u64);
+}
+
+public machine test_wired_all_opaque_representations_and_root_grants_entrypoints()
+    satisfies CompilerDriverOpaqueRepresentationsAndRootGrantsTests::run
+    crashes? Trap
+{
+    // opaque_representations.omg through facade
+    require_true(|ep|::copy_disposition_for_opaque(|opaque|::MULTIPLICITY_UNRESTRICTED) == |opaque|::COPY_CHECKED_SEMANTIC);
+    require_true(|ep|::copy_disposition_for_opaque(|opaque|::MULTIPLICITY_AFFINE) == |opaque|::COPY_PLACEMENT_ONLY);
+    let empty_nodes: [|opaque|::CarrierTypeNode; 0] = [];
+    require_true(|ep|::validate_inert_carrier(@empty_nodes[..], 0u64, |opaque|::COPY_CHECKED_SEMANTIC) == |opaque|::CARRIER_UNRESOLVED);
+
+    // root_grants.omg through facade
+    let sels: [|grants|::ProviderSelectionTargetRow; 1] = [|grants|::ProviderSelectionTargetRow { provider_symbol_id: 7u64, has_target: true, target_id: 4u64 }];
+    mutable out: |grants|::GrantSelectedTargets;
+    let cnt: u64 = |ep|::collect_grant_selected_targets(|grants|::GRANT_SUBJECT_PROVIDER, 7u64, @sels[..], @mutable out);
+    require_true(cnt == 1u64 && out.target_ids[0u64] == 4u64);
+    let miss_cnt: u64 = |ep|::collect_grant_selected_targets(|grants|::GRANT_SUBJECT_PROVIDER, 99u64, @sels[..], @mutable out);
+    require_true(miss_cnt == 0u64);
 }

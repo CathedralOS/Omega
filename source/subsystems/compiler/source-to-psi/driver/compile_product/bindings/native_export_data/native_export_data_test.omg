@@ -1,5 +1,6 @@
 use layout_byte_encoder.omg as encoder_mod;
 use native_export_contracts.omg as contracts_mod;
+use native_export_data_entrypoints.omg as ep;
 
 public trait CompilerDriverNativeExportDataTests {
     machine run()
@@ -168,4 +169,21 @@ public machine test_layout_byte_encoder_endianness_and_bitfields()
 
     // Out-of-bounds write refused
     require_true(|encoder_mod|::write_unsigned_bytes(@mutable buffer, 14u64, 4u64, true, 1u64) == |encoder_mod|::ENCODE_OUT_OF_BOUNDS);
+}
+
+public machine test_wired_all_native_export_data_entrypoints()
+    satisfies CompilerDriverNativeExportDataTests::run
+    crashes? Trap
+{
+    // layout_byte_encoder.omg through facade
+    mutable buf: |encoder_mod|::ExportedByteBuffer;
+    buf.length = 4u64;
+    require_true(|ep|::write_unsigned_bytes(@mutable buf, 0u64, 2u64, true, 513u64) == |encoder_mod|::ENCODE_OK);
+    require_true(buf.bytes[0u64] == 1u8 && buf.bytes[1u64] == 2u8);
+    require_true(|ep|::write_unsigned_bytes(@mutable buf, 3u64, 2u64, true, 1u64) == |encoder_mod|::ENCODE_OUT_OF_BOUNDS);
+
+    // native_export_contracts.omg through facade
+    require_true(|ep|::needs_data_only_shared_library_anchor(true, 1u64, 0u64));
+    require_true(!|ep|::needs_data_only_shared_library_anchor(false, 1u64, 0u64));
+    require_true(!|ep|::needs_data_only_shared_library_anchor(true, 0u64, 0u64));
 }

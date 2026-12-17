@@ -1,5 +1,6 @@
 use deferred_build_imports.omg as imports;
 use source_activation.omg as activation;
+use build_imports_and_source_activation_entrypoints.omg as ep;
 
 public trait CompilerDriverBuildImportsAndSourceActivationTests {
     machine run()
@@ -138,4 +139,57 @@ public machine test_source_activation_compatibility_and_best_overlap_selection()
         candidates[0u64..4u64]
     );
     require_true(selected.found && selected.selected_snapshot_id == 3u64 && selected.selected_overlap_count == 12u64);
+}
+
+public machine test_wired_all_build_imports_and_source_activation_entrypoints()
+    satisfies CompilerDriverBuildImportsAndSourceActivationTests::run
+    crashes? Trap
+{
+    // deferred_build_imports.omg through facade
+    let k1: |imports|::DeclarationSpanKey = |imports|::DeclarationSpanKey { source_id: 1u64, span_start: 10u64, span_end: 20u64 };
+    let k2: |imports|::DeclarationSpanKey = |imports|::DeclarationSpanKey { source_id: 1u64, span_start: 30u64, span_end: 40u64 };
+    require_true(|ep|::span_key_equal(k1, k1));
+    require_true(!|ep|::span_key_equal(k1, k2));
+    require_true(|ep|::span_key_less(k1, k2));
+    require_true(!|ep|::span_key_less(k2, k1));
+    let good_counts: [u64; 2] = [1u64, 2u64];
+    let bad_counts: [u64; 2] = [1u64, 0u64];
+    require_true(|ep|::check_pending_imports_have_declarations(@good_counts[..]) == |imports|::IMPORT_STATUS_OK);
+    require_true(|ep|::check_pending_imports_have_declarations(@bad_counts[..]) == |imports|::IMPORT_STATUS_EMPTY_DECLARATIONS);
+
+    // source_activation.omg through facade
+    let cand_ok: |activation|::RetainedSnapshotCandidate = |activation|::RetainedSnapshotCandidate {
+        snapshot_id: 7u64,
+        purpose: |activation|::PURPOSE_PRODUCT,
+        build_helper_identity_id: 10u64,
+        retains_source_storage: true,
+        overlapping_non_root_count: 5u64,
+        added_file_shares_checked_instance: false,
+        bindings_identical: true,
+        per_file_bindings_match: true,
+        product_aliases_match: true,
+        declaration_authority_current: true,
+        prechecks_rejoin_ok: true,
+        has_deferred_body: false,
+        has_unselected_reference: false
+    };
+    let cand_bad: |activation|::RetainedSnapshotCandidate = |activation|::RetainedSnapshotCandidate {
+        snapshot_id: 8u64,
+        purpose: |activation|::PURPOSE_PRODUCT,
+        build_helper_identity_id: 99u64,
+        retains_source_storage: true,
+        overlapping_non_root_count: 50u64,
+        added_file_shares_checked_instance: false,
+        bindings_identical: true,
+        per_file_bindings_match: true,
+        product_aliases_match: true,
+        declaration_authority_current: true,
+        prechecks_rejoin_ok: true,
+        has_deferred_body: false,
+        has_unselected_reference: false
+    };
+    let cands: [|activation|::RetainedSnapshotCandidate; 2] = [cand_bad, cand_ok];
+    require_true(|ep|::check_snapshot_compatibility(|activation|::PURPOSE_PRODUCT, 10u64, cand_bad) == |activation|::COMPAT_BUILD_HELPER_SELECTION);
+    let sel: |activation|::SourceActivationSelection = |ep|::select_best_retained_snapshot(|activation|::PURPOSE_PRODUCT, 10u64, @cands[..]);
+    require_true(sel.found && sel.selected_snapshot_id == 7u64);
 }

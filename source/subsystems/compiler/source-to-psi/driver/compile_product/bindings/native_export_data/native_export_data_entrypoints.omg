@@ -1,0 +1,71 @@
+// Unified package entrypoints for `source-to-psi/driver/compile_product/bindings/native_export_data`.
+// Wires `layout_byte_encoder.omg` and `native_export_contracts.omg` behind a single package facade.
+
+use layout_byte_encoder.omg as encoder_mod;
+use native_export_contracts.omg as contracts_mod;
+
+// --- layout_byte_encoder.omg ---
+
+public machine write_unsigned_bytes(
+    buffer: @mutable |encoder_mod|::ExportedByteBuffer,
+    offset: u64,
+    byte_width: u64,
+    little_endian: bool,
+    value: u64
+) -> u8
+    reaches none
+{
+    |encoder_mod|::write_unsigned_bytes(buffer, offset, byte_width, little_endian, value)
+}
+
+public machine write_bitfield_value(
+    buffer: @mutable |encoder_mod|::ExportedByteBuffer,
+    container_offset: u64,
+    container_width: u64,
+    little_endian: bool,
+    destination_lsb: u64,
+    source_lsb: u64,
+    width: u64,
+    raw_bits: u64
+) -> u8
+    reaches none
+{
+    |encoder_mod|::write_bitfield_value(buffer, container_offset, container_width, little_endian, destination_lsb, source_lsb, width, raw_bits)
+}
+
+// --- native_export_contracts.omg ---
+
+public machine validate_exported_data_const(
+    check: |contracts_mod|::ExportedDataConstCheck
+) -> u8
+    reaches none
+{
+    |contracts_mod|::validate_exported_data_const(check)
+}
+
+public machine needs_data_only_shared_library_anchor(
+    export_machines_empty: bool,
+    export_constant_count: u64,
+    callback_binding_count: u64
+) -> bool
+    reaches none
+{
+    |contracts_mod|::needs_data_only_shared_library_anchor(export_machines_empty, export_constant_count, callback_binding_count)
+}
+
+public machine check_foreign_callable_contract(
+    check: |contracts_mod|::ForeignCallableCheck,
+    crash_causes: @[u8]
+) -> u8
+    reaches none
+{
+    |contracts_mod|::check_foreign_callable_contract(check, crash_causes)
+}
+
+public machine resolve_private_callback_target(
+    demand: |contracts_mod|::PrivateCallbackDemandCheck
+) -> |contracts_mod|::PrivateCallbackTargetOutcome
+    reaches none
+{
+    |contracts_mod|::resolve_private_callback_target(demand)
+}

@@ -1,5 +1,6 @@
 use provider_requests.omg as reqs_mod;
 use stage_and_preparation.omg as prep_mod;
+use provider_requests_and_preparation_entrypoints.omg as ep;
 
 public trait CompilerDriverProviderRequestsAndPreparationTests {
     machine run()
@@ -108,4 +109,32 @@ public machine test_stage_roots_and_settled_selection_batch()
     require_true(batch.demanded_providers[0u64] == 50u64);
     require_true(batch.demanded_providers[1u64] == 51u64);
     require_true(batch.selected[3u64].kind == |prep_mod|::SELECTED_KIND_MACHINE_APP && batch.selected[3u64].application_id == 700u64);
+}
+
+public machine test_wired_all_provider_requests_and_preparation_entrypoints()
+    satisfies CompilerDriverProviderRequestsAndPreparationTests::run
+    crashes? Trap
+{
+    // provider_requests.omg through facade
+    let req_app: |reqs_mod|::DeclaredRequestSummary = |reqs_mod|::DeclaredRequestSummary {
+        operation: |reqs_mod|::OP_PROVIDER_SELECTION,
+        span_key: |reqs_mod|::RequestSpanKey { source_id: 1u64, span_start: 0u64, span_end: 5u64 },
+        request_fingerprint: 11u64,
+        has_applied_operand: true
+    };
+    let req_no_app: |reqs_mod|::DeclaredRequestSummary = |reqs_mod|::DeclaredRequestSummary {
+        operation: |reqs_mod|::OP_PROVIDER_SELECTION,
+        span_key: |reqs_mod|::RequestSpanKey { source_id: 1u64, span_start: 6u64, span_end: 9u64 },
+        request_fingerprint: 12u64,
+        has_applied_operand: false
+    };
+    require_true(|ep|::has_product_application(req_app));
+    require_true(!|ep|::has_product_application(req_no_app));
+
+    // stage_and_preparation.omg through facade
+    let roots: [u64; 1] = [10u64];
+    let selected_ok: [u64; 1] = [10u64];
+    let selected_miss: [u64; 1] = [99u64];
+    require_true(|ep|::validate_stage_roots(@roots[..], @selected_ok[..], 10u64) == |prep_mod|::STAGE_ROOTS_OK);
+    require_true(|ep|::validate_stage_roots(@roots[..], @selected_miss[..], 10u64) != |prep_mod|::STAGE_ROOTS_OK);
 }

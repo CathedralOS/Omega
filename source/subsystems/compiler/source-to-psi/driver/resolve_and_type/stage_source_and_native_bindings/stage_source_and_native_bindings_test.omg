@@ -2,6 +2,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use native_bindings.omg as native_mod;
 use stage_source_and_completions.omg as stage_mod;
+use stage_source_and_native_bindings_entrypoints.omg as ep;
 
 public trait CompilerDriverStageSourceAndNativeBindingsTests {
     machine run()
@@ -171,4 +172,28 @@ public machine test_stage_source_demand_preserves_the_selection_page()
             }
         }
     }
+}
+
+public machine test_wired_all_stage_source_and_native_bindings_entrypoints()
+    satisfies CompilerDriverStageSourceAndNativeBindingsTests::run
+    crashes? Trap
+{
+    // native_bindings.omg through facade
+    let sel_ids: [u64; 1] = [42u64];
+    mutable supply_tbl: |native_mod|::NativeBuildSupplyTable;
+    supply_tbl.count = 0u64;
+    require_true(|ep|::attach_native_bindings(@sel_ids[..], true, 700u64, @mutable supply_tbl) == |native_mod|::NATIVE_ATTACH_OK);
+    require_true(supply_tbl.count == 1u64 && supply_tbl.rows[0u64].selection_id == 42u64);
+    require_true(|ep|::attach_native_bindings(@sel_ids[..], false, 0u64, @mutable supply_tbl) == |native_mod|::NATIVE_ATTACH_MISSING_EVALUATION);
+
+    // stage_source_and_completions.omg through facade
+    let empty_files: [|stage_mod|::SelectedSourceFileDescriptor; 0] = [];
+    let roots: [u64; 2] = [3u64, 5u64];
+    mutable demand: |stage_mod|::SourceIdSet;
+    |ep|::collect_product_subject_files(@roots[..], @empty_files[..], false, 0u64, @mutable demand);
+    require_true(!demand.overflowed && demand.count == 2u64);
+    mutable comp_tbl: |stage_mod|::AuthoredCompletionTable;
+    comp_tbl.count = 0u64;
+    let miss: |stage_mod|::CompletionFindResult = |ep|::find_authored_completion(@comp_tbl, 999u64);
+    require_true(miss.status == |stage_mod|::COMPLETION_NOT_FOUND);
 }

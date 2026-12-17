@@ -1,0 +1,46 @@
+// Unified package entrypoints for `source-to-psi/driver/compile_product/policy/opaque_representations_and_root_grants`.
+// Wires `opaque_representations.omg` and `root_grants.omg` behind a single package facade.
+
+use opaque_representations.omg as opaque;
+use root_grants.omg as grants;
+
+// --- opaque_representations.omg ---
+
+public machine copy_disposition_for_opaque(
+    opaque_multiplicity: u8
+) -> u8
+    reaches none
+{
+    |opaque|::copy_disposition_for_opaque(opaque_multiplicity)
+}
+
+public machine validate_inert_carrier(
+    nodes: @[|opaque|::CarrierTypeNode],
+    root_node_index: u64,
+    copy_disposition: u8
+) -> u8
+    reaches none
+{
+    |opaque|::validate_inert_carrier(nodes, root_node_index, copy_disposition)
+}
+
+// --- root_grants.omg ---
+
+public machine classify_root_grant_subject(
+    input: |grants|::RootGrantSubjectInput
+) -> u8
+    reaches none
+{
+    |grants|::classify_root_grant_subject(input)
+}
+
+public machine collect_grant_selected_targets(
+    grant_subject_kind: u8,
+    provider_declaration_id: u64,
+    selections: @[|grants|::ProviderSelectionTargetRow],
+    output: @mutable |grants|::GrantSelectedTargets
+) -> u64
+    reaches none
+{
+    |grants|::collect_grant_selected_targets(grant_subject_kind, provider_declaration_id, selections, output)
+}
