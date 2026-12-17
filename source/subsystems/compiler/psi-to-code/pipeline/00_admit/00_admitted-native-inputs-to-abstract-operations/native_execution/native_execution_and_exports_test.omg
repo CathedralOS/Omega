@@ -18,7 +18,7 @@ machine assert_true(
     }
 }
 
-machine test_direct_external_binding_merge()
+public machine test_direct_external_binding_merge()
     satisfies AdmitNativeExecutionAndExportsTests::run
     crashes? Trap
 {
@@ -47,7 +47,7 @@ machine test_direct_external_binding_merge()
     assert_true(|native_execution_and_exports|::classify_direct_external_binding_merge(binding_a, @duplicate_existing[..]) == |native_execution_and_exports|::EXTERNAL_MERGE_REFUSE_COMPETING);
 }
 
-machine test_shared_library_export_resolution()
+public machine test_shared_library_export_resolution()
     satisfies AdmitNativeExecutionAndExportsTests::run
     crashes? Trap
 {
@@ -131,7 +131,7 @@ machine test_shared_library_export_resolution()
     assert_true(bad_res.verdict == |native_execution_and_exports|::EXPORT_TARGET_REFUSE_UNRESOLVED_OR_AMBIGUOUS);
 }
 
-machine test_data_only_library_anchor_selection()
+public machine test_data_only_library_anchor_selection()
     satisfies AdmitNativeExecutionAndExportsTests::run
     crashes? Trap
 {
@@ -183,7 +183,7 @@ machine test_data_only_library_anchor_selection()
     assert_true(z_unit_sel.found && z_unit_sel.machine_id == 0u64);
 }
 
-machine test_selected_intrinsic_provenance()
+public machine test_selected_intrinsic_provenance()
     satisfies AdmitNativeExecutionAndExportsTests::run
     crashes? Trap
 {
@@ -307,7 +307,7 @@ machine test_selected_intrinsic_provenance()
     assert_true(unowned.verdict == |native_execution_and_exports|::PROVENANCE_REFUSE_UNOWNED_DIRECT_PLAN);
 }
 
-machine test_progress_scope_and_reachable_provider_candidates()
+public machine test_progress_scope_and_reachable_provider_candidates()
     satisfies AdmitNativeExecutionAndExportsTests::run
     crashes? Trap
 {
@@ -345,7 +345,7 @@ machine test_progress_scope_and_reachable_provider_candidates()
     assert_true(!unreachable_miss.found);
 }
 
-machine test_reachable_boundary_demand_admission()
+public machine test_reachable_boundary_demand_admission()
     satisfies AdmitNativeExecutionAndExportsTests::run
     crashes? Trap
 {

@@ -18,7 +18,7 @@ machine assert_true(
     }
 }
 
-machine test_executable_entry_receiver_and_bridge_custody()
+public machine test_executable_entry_receiver_and_bridge_custody()
     satisfies AdmitSelectedInputAndLoopLengthsTests::run
     crashes? Trap
 {
@@ -84,7 +84,7 @@ machine test_executable_entry_receiver_and_bridge_custody()
     assert_true(|selected_input_and_loop_lengths|::admit_executable_entry_boundary(unknown_schema_entry) == |selected_input_and_loop_lengths|::ENTRY_REJECT_RECEIVER_MISMATCH);
 }
 
-machine test_private_entry_ram_and_geometry_overlay_slots()
+public machine test_private_entry_ram_and_geometry_overlay_slots()
     satisfies AdmitSelectedInputAndLoopLengthsTests::run
     crashes? Trap
 {
@@ -150,7 +150,7 @@ machine test_private_entry_ram_and_geometry_overlay_slots()
     assert_true(|selected_input_and_loop_lengths|::resolve_geometry_overlay_slot(@nine_geometry[..], 9u64) == 8u64);
 }
 
-machine test_loop_length_hoisting_preheader_dominance()
+public machine test_loop_length_hoisting_preheader_dominance()
     satisfies AdmitSelectedInputAndLoopLengthsTests::run
     crashes? Trap
 {
@@ -318,7 +318,7 @@ machine test_loop_length_hoisting_preheader_dominance()
     assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(@nine_block_loop[..], 1u64, 2u64) == 0u64);
 }
 
-machine test_native_scalar_closure_and_scope_evidence_admission()
+public machine test_native_scalar_closure_and_scope_evidence_admission()
     satisfies AdmitSelectedInputAndLoopLengthsTests::run
     crashes? Trap
 {

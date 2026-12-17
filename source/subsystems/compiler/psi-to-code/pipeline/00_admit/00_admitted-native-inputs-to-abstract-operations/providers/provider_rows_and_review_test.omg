@@ -18,7 +18,7 @@ machine assert_true(
     }
 }
 
-machine test_direct_compiler_primitive_projection()
+public machine test_direct_compiler_primitive_projection()
     satisfies AdmitProviderRowsAndReviewTests::run
     crashes? Trap
 {
@@ -200,7 +200,7 @@ machine test_direct_compiler_primitive_projection()
     assert_true(custody_result.detail_identifier == 1000u64);
 }
 
-machine test_package_numeric_review_resolution()
+public machine test_package_numeric_review_resolution()
     satisfies AdmitProviderRowsAndReviewTests::run
     crashes? Trap
 {
@@ -245,7 +245,7 @@ machine test_package_numeric_review_resolution()
     assert_true(wrong_target.detail_identifier == 1u64);
 }
 
-machine test_provider_execution_input_validation()
+public machine test_provider_execution_input_validation()
     satisfies AdmitProviderRowsAndReviewTests::run
     crashes? Trap
 {
@@ -370,7 +370,7 @@ machine test_provider_execution_input_validation()
     assert_true(bad_exec_res.status_code == |provider_rows_and_review|::PROJECTION_UNSUPPORTED_HOSTED_PRIMITIVE);
 }
 
-machine test_provider_selection_trust_and_review_native_bindings()
+public machine test_provider_selection_trust_and_review_native_bindings()
     satisfies AdmitProviderRowsAndReviewTests::run
     crashes? Trap
 {

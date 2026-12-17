@@ -19,7 +19,7 @@ machine assert_true(
     }
 }
 
-machine test_boundary_leaf_key_selection()
+public machine test_boundary_leaf_key_selection()
     satisfies AdmitTargetSupplyTests::run
     crashes? Trap
 {
@@ -52,7 +52,7 @@ machine test_boundary_leaf_key_selection()
     assert_true(catalog_machine_key.declaration_identity_hash == 100u64);
 }
 
-machine test_calling_application_single_pass_admission()
+public machine test_calling_application_single_pass_admission()
     satisfies AdmitTargetSupplyTests::run
     crashes? Trap
 {
@@ -137,7 +137,7 @@ machine test_calling_application_single_pass_admission()
     assert_true(|target_supply_rules|::classify_calling_application_admission(row_alpha, 1u64, false, 0u64, @nine_rows[..]) == |target_supply_rules|::CALLING_ADMIT_ALREADY_PRESENT);
 }
 
-machine test_plain_external_binding_single_pass_validation()
+public machine test_plain_external_binding_single_pass_validation()
     satisfies AdmitTargetSupplyTests::run
     crashes? Trap
 {
@@ -185,7 +185,7 @@ machine test_plain_external_binding_single_pass_validation()
     assert_true(|target_supply_rules|::validate_plain_external_binding(expected, @thirteen_rows[..]) == |target_supply_rules|::EXTERNAL_BINDING_VALID);
 }
 
-machine test_composition_mode_and_primitive_dedup()
+public machine test_composition_mode_and_primitive_dedup()
     satisfies AdmitTargetSupplyTests::run
     crashes? Trap
 {
@@ -247,7 +247,7 @@ machine test_composition_mode_and_primitive_dedup()
     assert_true(|target_supply_rules|::count_newly_joined_primitive_leaves(@direct_keys[..], @nine_primitives[..]) == 8u64);
 }
 
-machine test_flat_direct_leaf_set_and_calling_commitment_index()
+public machine test_flat_direct_leaf_set_and_calling_commitment_index()
     satisfies AdmitTargetSupplyTests::run
     crashes? Trap
 {
@@ -316,7 +316,7 @@ machine test_flat_direct_leaf_set_and_calling_commitment_index()
     assert_true(index[2u64].commitment_hash == 500u64);
 }
 
-machine test_target_supply_fail_closed_guards()
+public machine test_target_supply_fail_closed_guards()
     satisfies AdmitTargetSupplyTests::run
     crashes? Trap
 {
@@ -371,7 +371,7 @@ machine test_target_supply_fail_closed_guards()
     assert_true(row_count == 2u64);
 }
 
-machine test_installation_reach_resolution_and_ceiling()
+public machine test_installation_reach_resolution_and_ceiling()
     satisfies AdmitTargetSupplyTests::run
     crashes? Trap
 {
@@ -419,7 +419,7 @@ machine test_installation_reach_resolution_and_ceiling()
     assert_true(|target_supply_rules|::validate_installation_reach_ceiling(@ok_concrete[..], @unsorted_services[..]) == |target_supply_rules|::INSTALLATION_REACH_REFUSE_UNSORTED_INPUT);
 }
 
-machine test_incomplete_row_validation_and_diagnostics()
+public machine test_incomplete_row_validation_and_diagnostics()
     satisfies AdmitTargetSupplyTests::run
     crashes? Trap
 {
@@ -438,7 +438,7 @@ machine test_incomplete_row_validation_and_diagnostics()
     assert_true(|target_supply_rules|::classify_missing_supply_diagnostic(false, false) == |target_supply_rules|::MISSING_DIAG_ANONYMOUS_BOUNDARY);
 }
 
-machine test_runtime_boundaries_shared_receivers_and_folded_entry()
+public machine test_runtime_boundaries_shared_receivers_and_folded_entry()
     satisfies AdmitTargetSupplyTests::run
     crashes? Trap
 {

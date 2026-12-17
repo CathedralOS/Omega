@@ -18,7 +18,7 @@ machine assert_true(
     }
 }
 
-machine test_borrowed_window_root_and_store_loan()
+public machine test_borrowed_window_root_and_store_loan()
     satisfies AdmitStorageLoweringTests::run
     crashes? Trap
 {
@@ -91,7 +91,7 @@ machine test_borrowed_window_root_and_store_loan()
     assert_true(|storage_lowering|::admit_borrowed_window_root(shared_op_result, |storage_lowering|::ACCESS_SHARED_BORROW) == |storage_lowering|::WINDOW_ROOT_REJECTED);
 }
 
-machine test_scalar_store_destination_opened_contracts_and_readability()
+public machine test_scalar_store_destination_opened_contracts_and_readability()
     satisfies AdmitStorageLoweringTests::run
     crashes? Trap
 {
@@ -269,7 +269,7 @@ machine test_scalar_store_destination_opened_contracts_and_readability()
     assert_true(!|storage_lowering|::admit_readable_source_access(unknown_mult_place, false, false, |storage_lowering|::ACCESS_SHARED_BORROW));
 }
 
-machine test_leaf_copy_runtime_selector_and_trivial_affine_establishment()
+public machine test_leaf_copy_runtime_selector_and_trivial_affine_establishment()
     satisfies AdmitStorageLoweringTests::run
     crashes? Trap
 {
@@ -334,7 +334,7 @@ machine test_leaf_copy_runtime_selector_and_trivial_affine_establishment()
     assert_true(!|storage_lowering|::admit_trivial_affine_local_ordinal(2u64, 2u64, 1u64));
 }
 
-machine test_atomic_events_dedup_predecessor_csr()
+public machine test_atomic_events_dedup_predecessor_csr()
     satisfies AdmitStorageLoweringTests::run
     crashes? Trap
 {
@@ -390,7 +390,7 @@ machine test_atomic_events_dedup_predecessor_csr()
     assert_true(preds[0u64] == 0u32 && preds[1u64] == 2u32);
 }
 
-machine test_primitive_storage_establishment_and_effects_admission()
+public machine test_primitive_storage_establishment_and_effects_admission()
     satisfies AdmitStorageLoweringTests::run
     crashes? Trap
 {

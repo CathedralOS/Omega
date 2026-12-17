@@ -19,7 +19,7 @@ machine assert_true(
     }
 }
 
-machine test_scalar_arithmetic_shift_and_float_rules()
+public machine test_scalar_arithmetic_shift_and_float_rules()
     satisfies AdmitMachineAndScalarLoweringTests::run
     crashes? Trap
 {
@@ -37,7 +37,7 @@ machine test_scalar_arithmetic_shift_and_float_rules()
     assert_true(!|machine_and_scalar_lowering|::admit_ieee_float_compare(true, true, true, 32u32, 64u32));
 }
 
-machine test_terminator_arity_and_return_agreement()
+public machine test_terminator_arity_and_return_agreement()
     satisfies AdmitMachineAndScalarLoweringTests::run
     crashes? Trap
 {
@@ -59,7 +59,7 @@ machine test_terminator_arity_and_return_agreement()
     ) == |machine_and_scalar_lowering|::TERMINATOR_RETURN_MISMATCH);
 }
 
-machine test_dense_table_direct_and_fallback_lookup_and_claim_merge()
+public machine test_dense_table_direct_and_fallback_lookup_and_claim_merge()
     satisfies AdmitMachineAndScalarLoweringTests::run
     crashes? Trap
 {
@@ -108,7 +108,7 @@ machine test_dense_table_direct_and_fallback_lookup_and_claim_merge()
     assert_true(|machine_and_scalar_lowering|::merged_completion_claim_count(@nine_entry_claims[..], @extra_content_claims[..]) == 10u64);
 }
 
-machine test_machine_and_scalar_lowering_fail_closed_guards()
+public machine test_machine_and_scalar_lowering_fail_closed_guards()
     satisfies AdmitMachineAndScalarLoweringTests::run
     crashes? Trap
 {
@@ -140,7 +140,7 @@ machine test_machine_and_scalar_lowering_fail_closed_guards()
     assert_true(|machine_and_scalar_lowering|::merged_completion_claim_count(@dup_entry[..], @dup_content[..]) == 3u64);
 }
 
-machine test_ported_scalar_lowering_admission_rules()
+public machine test_ported_scalar_lowering_admission_rules()
     satisfies AdmitMachineAndScalarLoweringTests::run
     crashes? Trap
 {
@@ -287,7 +287,7 @@ machine test_ported_scalar_lowering_admission_rules()
     assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(true, true, 8u32, 8u32, 99u8) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_INVALID_VALUE_KIND);
 }
 
-machine test_calls_and_routing_operation_admission()
+public machine test_calls_and_routing_operation_admission()
     satisfies AdmitMachineAndScalarLoweringTests::run
     crashes? Trap
 {

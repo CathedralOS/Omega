@@ -18,7 +18,7 @@ machine assert_true(
     }
 }
 
-machine test_product_scalar_extend_custody()
+public machine test_product_scalar_extend_custody()
     satisfies AdmitScalarCompletionAndCustodyTests::run
     crashes? Trap
 {
@@ -115,7 +115,7 @@ machine test_product_scalar_extend_custody()
     assert_true(refused.status_code == |scalar_completion_and_custody|::SCALAR_EXTEND_PROPOSAL_CHANGED);
 }
 
-machine test_native_scalar_closure_binding()
+public machine test_native_scalar_closure_binding()
     satisfies AdmitScalarCompletionAndCustodyTests::run
     crashes? Trap
 {
@@ -163,7 +163,7 @@ machine test_native_scalar_closure_binding()
     ) == |scalar_completion_and_custody|::SCALAR_BIND_UNCOMPLETED_APPLICATION);
 }
 
-machine test_program_entry_calling_plan_single_pass_rules()
+public machine test_program_entry_calling_plan_single_pass_rules()
     satisfies AdmitScalarCompletionAndCustodyTests::run
     crashes? Trap
 {

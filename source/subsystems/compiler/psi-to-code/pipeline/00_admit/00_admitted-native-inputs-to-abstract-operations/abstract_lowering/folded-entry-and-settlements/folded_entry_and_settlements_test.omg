@@ -23,7 +23,7 @@ machine assert_true(
     }
 }
 
-machine test_folded_entry_capture_and_closure()
+public machine test_folded_entry_capture_and_closure()
     satisfies AdmitFoldedEntryAndSettlementsTests::run
     crashes? Trap
 {
@@ -296,7 +296,7 @@ machine test_folded_entry_capture_and_closure()
     ).status == |fe|::FOLD_ERR_WRONG_PLAN_TARGET);
 }
 
-machine test_selected_logical_body_agreement()
+public machine test_selected_logical_body_agreement()
     satisfies AdmitFoldedEntryAndSettlementsTests::run
     crashes? Trap
 {
@@ -332,7 +332,7 @@ machine test_selected_logical_body_agreement()
     assert_true(zero_id_result.status_code == |ep|::EXEC_ERR_CHANGED_LOGICAL_BODY);
 }
 
-machine test_prepared_provider_settlement_and_callback_scoping()
+public machine test_prepared_provider_settlement_and_callback_scoping()
     satisfies AdmitFoldedEntryAndSettlementsTests::run
     crashes? Trap
 {
