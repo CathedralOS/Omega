@@ -3850,6 +3850,69 @@ fn close_specializations(
                     &mut call_type_args,
                 );
 
+                // An applied machine argument must carry its own specialization.
+                // Its enclosing call can have no type arguments at all, or a
+                // different ordering, so reconstructing the target there loses information.
+                for (argument, encoded) in explicit_static_args.iter().zip(&mut call_type_args) {
+                    let Some(application) = argument.application.as_ref() else {
+                        continue;
+                    };
+                    let [identifier] = argument.path.as_ref() else {
+                        continue;
+                    };
+                    let name = identifier.as_str(syntax);
+                    let mut matches = index.machines.iter().filter(|template| {
+                        !template.is_bodyless
+                            && matches!(template.body_source, MachineBodySource::RootItem(_))
+                            && template.generic_param_count == application.arguments.len()
+                            && index
+                                .machine_syntax(syntax, **template)
+                                .is_some_and(|candidate| {
+                                    candidate.name.as_str(syntax) == name
+                                        && candidate.name.source_span().source_id
+                                            == identifier.source_span().source_id
+                                })
+                    });
+                    let Some(template) = matches.next() else {
+                        continue;
+                    };
+                    if matches.next().is_some() || application.arguments.is_empty() {
+                        continue;
+                    }
+                    let mut applied = Vec::new();
+                    collect_static_call_args(
+                        &application.arguments,
+                        syntax,
+                        dense_index,
+                        resolved,
+                        typed,
+                        index,
+                        prepared,
+                        caller_type_params,
+                        &active_spec_args,
+                        &spec_const_env,
+                        spec_header.declaration_symbol_id,
+                        &mut applied,
+                    );
+                    if applied.len() != template.generic_param_count {
+                        continue;
+                    }
+                    let before = prepared.specialization_count();
+                    if let Some(target) = prepared.register_specialization(
+                        template.symbol_id,
+                        template.declaration_index,
+                        template.is_nested,
+                        &applied,
+                        template.body_expression_base,
+                        template.body_expression_count,
+                    ) {
+                        if prepared.specialization_count() > before {
+                            worklist.push(target);
+                        }
+                        *encoded = prepared_source::side_table::encode_spec_callable(target);
+                    }
+                }
+
                 let receiver_specialized_type = call
                     .receiver
                     .is_valid()

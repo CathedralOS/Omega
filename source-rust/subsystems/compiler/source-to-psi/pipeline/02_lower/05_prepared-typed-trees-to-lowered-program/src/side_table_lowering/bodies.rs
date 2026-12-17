@@ -5923,6 +5923,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let param_names = self.effective_type_parameter_names();
         let ordinal = param_names.iter().position(|&name| name == param_name)?;
         let raw_arg = *self.spec_type_args.get(ordinal)?;
+        if let Some(target) = prepared_source::side_table::decode_spec_callable(raw_arg) {
+            return self.context.machine_for_spec(target);
+        }
         if (raw_arg & 0x4000_0000) == 0 {
             return None;
         }
