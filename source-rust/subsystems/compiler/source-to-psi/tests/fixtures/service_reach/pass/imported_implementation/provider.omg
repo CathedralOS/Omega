@@ -1,0 +1,7 @@
+public trait Service {
+    machine read() -> u64 reaches none;
+}
+
+public Device satisfies Service {
+    machine read() -> u64 reaches none { 3 }
+}

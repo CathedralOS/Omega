@@ -738,6 +738,43 @@ fn named_issuer_and_raw_identity_contract_twins() {
 }
 
 #[test]
+fn finite_service_ceiling_accepts_forwarded_imported_implementation() {
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/service_reach");
+    let artifact = publish_sample_entry_with_imports(
+        &fixtures,
+        "pass/imported_implementation/main.omg",
+        &repo_root().join("source/library"),
+    )
+    .expect("a forwarded implementation retains its concrete service reach");
+    assert_sealed_psi_artifact(&artifact);
+}
+
+#[test]
+fn layout_storage_preserves_nested_copy_permission() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/layout_storage");
+    let artifact = publish_sample_entry_with_imports(&fixtures, "pass/copy/main.omg", &library)
+        .expect("a copyable timestamp stays copyable under a fixed layout");
+    assert_sealed_psi_artifact(&artifact);
+
+    for case in ["affine", "lookalike"] {
+        let path = format!("refuse/{case}/main.omg");
+        let Err(errors) = publish_sample_entry_with_imports(&fixtures, &path, &library) else {
+            panic!("a copyable parent must not erase {case} ownership");
+        };
+        assert!(
+            errors.iter().any(|error| error
+                .message
+                .contains("parent type permissions erase a nested ownership obligation")),
+            "{case}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn access_policy_contract_publication() {
     let root = repo_root();
     let library = root.join("source/library");

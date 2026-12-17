@@ -347,6 +347,8 @@ pub(crate) struct SideTableSymbolIndex {
     core_service_modules: Vec<SymbolId>,
     /// Selected modules whose complete source matches the installed core reflection library.
     pub(super) build_reflection_modules: Vec<SymbolId>,
+    /// Selected modules authenticated against the installed core layout library.
+    pub(super) layout_modules: Vec<SymbolId>,
     /// Selected hardware modules authenticated against the installed core sources.
     pub(super) cpu_feature_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
 }
@@ -445,6 +447,7 @@ impl SideTableSymbolIndex {
             build_package_product_modules: Vec::new(),
             core_service_modules: Vec::new(),
             build_reflection_modules: Vec::new(),
+            layout_modules: Vec::new(),
             cpu_feature_modules: Vec::new(),
         };
         let root = index.insert_symbol(

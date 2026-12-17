@@ -473,6 +473,50 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
+    /// A file-qualified implementation travels as its typed descriptor, including
+    /// through forwarding. Bare static names still use a unique name tag.
+    pub(super) fn service_implementation(
+        &self,
+        argument: u32,
+        bound: TypeReferenceHandle,
+    ) -> Option<ItemHandle> {
+        if argument & 0xc000_0000 == 0x4000_0000 {
+            let mut matches = self
+                .syntax
+                .root_item_handles()
+                .iter()
+                .copied()
+                .filter(|&item| {
+                    let Item::Conformance(record) = self.syntax.root_item(item) else {
+                        return false;
+                    };
+                    record.alias.as_ref().is_some_and(|alias| {
+                        super::contracts::fnv1a_static_tag(alias.as_str(self.syntax)) == argument
+                    })
+                });
+            let selected = matches.next()?;
+            return matches.next().is_none().then_some(selected);
+        }
+        let descriptor = TypeId::new(argument)?;
+        let row = self.typed.type_pool.row(descriptor)?;
+        if row.kind != TypeKind::Data {
+            return None;
+        }
+        let implementation = SymbolId::new(row.data_first)?;
+        let required = self.resolved.type_symbol(self.dense_index, bound)?;
+        if self
+            .typed
+            .symbol_type(implementation.zero_based_index() as u32)
+            != Some(descriptor)
+            || !self
+                .resolved
+                .has_static_conformance(implementation, required)
+        {
+            return None;
+        }
+        self.item_for_symbol(implementation.raw())
+    }
+
     pub(crate) fn plan_const_overrides(&self, plan: &LoweredMachinePlan) -> &[(usize, u64)] {
         if let Some(synth_idx) = plan.synthetic_spec {
             self.synthetic_conformance_specs
@@ -4868,6 +4912,44 @@ impl<'a> SideTableContext<'a> {
         Ok(Some(ValueType::record(record_id)))
     }
 
+    // LayoutStorage<Value, Policy> preserves the ownership of Value. Keep
+    // the application's own identity and obtain permissions from its value.
+    fn layout_storage_multiplicity(
+        &mut self,
+        machine: MachineId,
+        arguments: &[u32],
+    ) -> Checked<StructuralMultiplicity> {
+        let unknown = || {
+            refuse(
+                machine,
+                Construct::Machine,
+                Unserved::Type("layout storage without a concrete value type"),
+            )
+        };
+        let &[value, _policy] = arguments else {
+            return Err(unknown());
+        };
+        let value = TypeId::new(value).ok_or_else(unknown)?;
+        // Ordinary reference lowering returns the referent for a borrowed
+        // parameter. Here the stored value is the permission itself.
+        if let Some(access) = self.reference_access(value) {
+            return Ok(match access {
+                language_core::ReferenceAccess::Shared => StructuralMultiplicity::Unrestricted,
+                language_core::ReferenceAccess::Mutable
+                | language_core::ReferenceAccess::WriteOnly => StructuralMultiplicity::Affine,
+            });
+        }
+        match self.lower_type(machine, value, &[])? {
+            Some(ValueType::Scalar(..)) => Ok(StructuralMultiplicity::Unrestricted),
+            Some(ValueType::Record(record, ..)) => self
+                .records
+                .get(record)
+                .map(|declaration| declaration.multiplicity)
+                .ok_or_else(unknown),
+            Some(ValueType::Rigid(_)) | None => Err(unknown()),
+        }
+    }
+
     /// Both eager declarations and on-demand instantiations use the resolved
     /// owner. The spelling alone can denote unrelated data in different files.
     pub(crate) fn declare_data_record(
@@ -4878,6 +4960,16 @@ impl<'a> SideTableContext<'a> {
         type_args: &[u32],
     ) -> Checked<StructuralTypeId> {
         let base_name = format!("{}@{owner_symbol}", definition.name.as_str(self.syntax));
+        let multiplicity = if self
+            .resolved
+            .layout_storage_symbols
+            .iter()
+            .any(|symbol| symbol.raw() == owner_symbol)
+        {
+            self.layout_storage_multiplicity(machine_id, type_args)?
+        } else {
+            source_multiplicity(definition.properties.multiplicity)
+        };
         let record_name = if type_args.is_empty() {
             base_name
         } else {
@@ -4956,7 +5048,7 @@ impl<'a> SideTableContext<'a> {
             }
         }
         let record_id = self.records.push(RecordType {
-            multiplicity: source_multiplicity(definition.properties.multiplicity),
+            multiplicity,
             cleanup: None,
             identity: record_name,
             shape,

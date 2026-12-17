@@ -1,0 +1,13 @@
+use provider.omg as provider;
+
+machine apply<const Input: |provider|::Service>() -> u64 reaches none {
+    Input::read()
+}
+
+machine forward<const Input: |provider|::Service>() -> u64 reaches none {
+    apply::<Input>()
+}
+
+public machine main() -> u64 {
+    forward::<|provider|::Device>()
+}
