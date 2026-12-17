@@ -11,6 +11,33 @@ const WORD_PRODUCT: &str = include_str!("fixtures/registered_entries/run/byte_wo
 const STORE_BUILD: &str = include_str!("fixtures/registered_entries/run/streaming_store/build.omg");
 const STORE_PRODUCT: &str =
     include_str!("fixtures/registered_entries/run/streaming_store/main.omg");
+const VIEW_BUILD: &str =
+    include_str!("fixtures/registered_entries/run/mutable_view_field/build.omg");
+const VIEW_PRODUCT: &str =
+    include_str!("fixtures/registered_entries/run/mutable_view_field/main.omg");
+
+#[test]
+fn storing_a_mutable_byte_parameter_reborrows_its_exact_window() {
+    let rows = interpret(VIEW_BUILD, VIEW_PRODUCT).unwrap();
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("check_mutable_view_field")
+                && row.contains("passed on Psi interpreter")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn a_stored_mutable_view_requires_matching_access_and_element_type() {
+    for source in [
+        VIEW_PRODUCT.replace("output: output", "output: source"),
+        VIEW_PRODUCT.replacen("mutable [u8]", "mutable [u16]", 1),
+    ] {
+        let error = interpret(VIEW_BUILD, &source).unwrap_err();
+        assert!(error.contains("TypeMismatch"), "{error}");
+    }
+}
+
 const FLOAT_BUILD: &str =
     include_str!("fixtures/registered_entries/run/float_conversions/build.omg");
 const FLOAT_PRODUCT: &str =

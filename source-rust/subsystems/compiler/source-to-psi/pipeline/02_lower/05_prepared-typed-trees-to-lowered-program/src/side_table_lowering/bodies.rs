@@ -869,8 +869,48 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         )
     }
 
+    fn byte_element_record(&mut self) -> semantic_vocabulary::StructuralTypeId {
+        self.context.intern_scalar_element_record(
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).expect("u8")),
+            crate::body::Qualification::NONE,
+        )
+    }
+
+    fn mutable_slice_element(
+        &mut self,
+        parameter: semantic_vocabulary::StructuralTypeId,
+        descriptor: semantic_vocabulary::StructuralTypeId,
+    ) -> Option<semantic_vocabulary::StructuralTypeId> {
+        use terminal_psi::{ByteSequenceCarrier, StructuralAccess};
+
+        match (
+            &self.context.records.get(parameter)?.shape,
+            &self.context.records.get(descriptor)?.shape,
+        ) {
+            (
+                StorageShape::ElementView {
+                    element,
+                    qualification: held,
+                    access: None,
+                },
+                StorageShape::ElementView {
+                    element: wanted,
+                    qualification: requested,
+                    access: Some(StructuralAccess::MutableBorrow),
+                },
+            ) if element == wanted && held == requested => Some(*element),
+            (
+                StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access: None }),
+                StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                    access: Some(StructuralAccess::MutableBorrow),
+                }),
+            ) => Some(self.byte_element_record()),
+            _ => None,
+        }
+    }
+
     fn coerce_reference_field_value(
-        &self,
+        &mut self,
         value: &mut Expression,
         expected_ty: ValueType,
         source: SourceOrigin,
@@ -885,26 +925,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             && self.scope.borrowed_access(slot) == Some(language_core::ReferenceAccess::Mutable)
             && let Some(ValueType::Record(actual, qualification, regions)) = value.result
             && qualification == expected_ty.qualification()
-            && let (
-                Some(StorageShape::ElementView {
-                    element,
-                    qualification: held,
-                    access: None,
-                }),
-                Some(StorageShape::ElementView {
-                    element: wanted,
-                    qualification: requested,
-                    access: Some(terminal_psi::StructuralAccess::MutableBorrow),
-                }),
-            ) = (
-                self.context.records.get(actual).map(|record| &record.shape),
-                self.context
-                    .records
-                    .get(ref_rec_id)
-                    .map(|record| &record.shape),
-            )
-            && element == wanted
-            && held == requested
+            && let Some(element) = self.mutable_slice_element(actual, ref_rec_id)
         {
             let base = Expression {
                 kind: ExpressionKind::Slot(slot),
@@ -915,7 +936,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             value.kind = ExpressionKind::CollectionView {
                 base: Box::new(base),
                 access: language_core::ReferenceAccess::Mutable,
-                element: *element,
+                element,
                 contract: None,
             };
             value.result = Some(ValueType::Record(ref_rec_id, qualification, regions));
@@ -3545,13 +3566,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             ..
                         } if is_place_expression(&base) => Some((element, qualification)),
                         StorageShape::ByteSequence(_) if is_place_expression(&base) => {
-                            let u8_elem = self.context.intern_scalar_element_record(
-                                ScalarType::Integer(
-                                    IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
-                                ),
-                                crate::body::Qualification::NONE,
-                            );
-                            Some((u8_elem, crate::body::Qualification::NONE))
+                            Some((self.byte_element_record(), crate::body::Qualification::NONE))
                         }
                         _ => None,
                     };

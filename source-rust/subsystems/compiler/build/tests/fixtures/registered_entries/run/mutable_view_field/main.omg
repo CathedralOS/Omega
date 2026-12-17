@@ -1,0 +1,44 @@
+public trait Checks {
+    machine run()
+        crashes? Trap;
+}
+
+data Transfer<'read, 'write> {
+    source: @'read[u8];
+    output: @'write mutable [u8];
+}
+
+machine move_byte<'read, 'write>(
+    source: @'read[u8],
+    output: @'write mutable [u8]
+) {
+    mutable transfer: Transfer<'read, 'write> = Transfer { source: source, output: output };
+    match transfer.source.length > 0u64 && transfer.output.length > 0u64 {
+        true -> {
+            transfer.output[0u64] = transfer.source[0u64];
+        },
+        false -> {}
+    }
+}
+
+public machine check_mutable_view_field()
+    satisfies Checks::run
+    crashes? Trap
+{
+    let source: [u8; 1] = [42u8];
+    mutable bytes: [u8; 4] = [11u8, 12u8, 13u8, 14u8];
+    move_byte(@source[..], @mutable bytes[1u64..3u64]);
+    bytes[2u64] = 19u8;
+    match bytes[0] == 11u8 && bytes[1] == 42u8 && bytes[2] == 19u8 && bytes[3] == 14u8 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    check_mutable_view_field();
+}
