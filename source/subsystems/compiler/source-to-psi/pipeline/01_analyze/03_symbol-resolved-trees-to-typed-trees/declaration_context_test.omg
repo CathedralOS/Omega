@@ -2,6 +2,7 @@ use expressions/const_implementation_arguments.omg as static_values;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use type_syntax.omg as typer;
+use type_syntax_entrypoints.omg as tsep;
 use types/type_declarations.omg as declarations;
 use types/input_indices.omg;
 use {syntax_trees_text}/declarations.omg as decl;
@@ -317,4 +318,22 @@ public machine test_open_values_distinguish_operands_and_operators()
     supplied.operator = |expressions|::BinaryOperator::Subtract;
     tables.expressions.nodes[5] = |expressions|::ExpressionNode::Binary { expression: supplied };
     check(!|static_values|::same_value("", @tables, @resolved, handle(5), handle(6), |types|::TYPE_U64, @typed));
+}
+
+public machine test_type_syntax_entrypoints()
+    satisfies DeclarationContextTests::run
+    crashes? Trap
+{
+    // build_root_operands: empty application with zero member succeeds; non-zero member without application fails closed
+    mutable expr_table: |expressions|::ExpressionTable;
+    mutable app: |expressions|::StaticSymbolApplication;
+    check(|tsep|::test_requirement(@expr_table, app, 1u32, 0u64));
+    app.member.arena_index = 1u32;
+    check(!|tsep|::test_requirement(@expr_table, app, 1u32, 0u64));
+
+    // type_syntax: complete_stored_fields runs cleanly on empty resolved/typed tables
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |tsep|::complete_stored_fields(@resolved, @mutable typed);
+    check(typed.field_application_count == 0u64);
 }
