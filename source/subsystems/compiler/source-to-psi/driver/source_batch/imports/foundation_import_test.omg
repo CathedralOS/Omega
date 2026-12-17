@@ -526,6 +526,36 @@ machine resolve_foundation(
     ) in |resolve_batch|::ModuleResult::Complete);
 }
 
+public machine test_negated_identity_forms_a_domain_fact()
+    satisfies FoundationImportTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "use {omega}/language/core/proof/foundation.omg as proof; data Pair { pos: u64; neg: u64; } domain Pair::NonZero requires !|proof|::Identity::<u64>(self.pos, self.neg);language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n";
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_side|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(type_foundation(bytes, 167, @mutable symbols, @mutable typed, @mutable output[..]) in |type_batch|::ModuleResult::Complete);
+    let root: u64 = output[0].fact_values[0].arena_index as u64;
+    match root > 0 && root <= output[0].expr_types.length && root <= output[0].call_targets.length {
+        true -> {
+            let sort: u32 = output[0].expr_types[root - 1];
+            check(|typed_side|::type_kind(@typed.pool, sort) == |typed_side|::TY_KIND_MATHEMATICAL_SORT);
+            check(|typed_side|::type_data_a(@typed.pool, sort) == symbols.first_fixed_core +| (|builtin|::CORE_STRICT as u32));
+            check(output[0].call_targets[root - 1] == 0);
+            check(output[0].static_types[0] == |typed_side|::TYPE_U64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    identity_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; data Pair { pos: u64; neg: bool; } domain Pair::NonZero requires !|proof|::Identity::<u64>(self.pos, self.neg);language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        168,
+        |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH,
+        |typed_side|::TY_KIND_INT
+    );
+}
+
 public machine test_identity_keeps_the_written_carrier_and_proof_sort()
     satisfies FoundationImportTests::run
     crashes? Trap
@@ -763,11 +793,29 @@ machine check_call(
     };
     mutable lowered: |lpir|::LoweredProgram;
     |lower_batch|::lower_prepared_file(entry, @pages[0].parsed, @symbols, @typed, @prepared, @mutable lowered);
-    check(|lpir|::is_ok(@lowered) && lowered.identity_count == identities && lowered.residual_requires[0] == residual);
+    check(|lpir|::is_ok(@lowered) && lowered.comparison_count == identities && lowered.residual_requires[0] == residual);
+    check(identities <= lowered.comparisons.length);
+    check_equalities(@lowered, identities);
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |stage06_check|::check_lowered_program(@lowered, @typed, @mutable verdict);
     match accepted {
         true -> check(|stage06_check|::is_admitted(@verdict)),
         false -> check(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION)
     };
+
+    machine check_equalities(
+        program: @|lpir|::LoweredProgram,
+        count: u64
+    )
+        crashes? Trap
+        terminates by count
+    {
+        match count > 0 && count <= program.comparisons.length {
+            true -> {
+                check(program.comparisons[count - 1].relation in |lpir|::ParameterRelation::Equal);
+                check_equalities(program, count - 1)
+            },
+            false -> {}
+        }
+    }
 }
