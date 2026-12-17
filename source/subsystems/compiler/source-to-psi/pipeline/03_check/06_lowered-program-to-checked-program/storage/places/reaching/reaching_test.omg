@@ -628,3 +628,173 @@ public machine test_build_transfer_csr_and_seed_retirement_fail_closed()
     assert_true(bad_fb_out.reached.kind == |lat|::REACHED_UNKNOWN);
     assert_true(bad_fb_out.boundary.kind == |lat|::BOUNDARY_LOCAL);
 }
+
+public machine test_solved_initialization_table_and_unwritten_parameter_fast_path()
+    satisfies StorageReachingTests::run
+    crashes? Trap
+{
+    let empty: |lat|::SolvedInitEntry = |lat|::empty_solved_init_entry();
+    mutable slots: [|lat|::SolvedInitEntry; 8] = [empty, empty, empty, empty, empty, empty, empty, empty];
+
+    let k_leaf: |lat|::SolvedInitKey = |lat|::SolvedInitKey {
+        init_mode: |lat|::INIT_LEAF,
+        block_id: 3u64,
+        position: 5u64,
+        location_hash: 101u64,
+        query_kind: |lat|::ASKED_CONTENTS
+    };
+    let k_disc: |lat|::SolvedInitKey = |lat|::SolvedInitKey {
+        init_mode: |lat|::INIT_DISCRIMINANT,
+        block_id: 3u64,
+        position: 5u64,
+        location_hash: 101u64,
+        query_kind: |lat|::ASKED_CONTENTS
+    };
+
+    // Record (INIT_LEAF -> REACHED_ESTABLISHED, max_depth=4) and (INIT_DISCRIMINANT -> REACHED_UNESTABLISHED, max_depth=2).
+    assert_true(|lat|::solved_init_record(@mutable slots[..], k_leaf, |lat|::reached_established(1u64), 4u64));
+    assert_true(|lat|::solved_init_record(@mutable slots[..], k_disc, |lat|::reached_unestablished(), 2u64));
+
+    // Mode isolation: INIT_LEAF and INIT_DISCRIMINANT resolve independently.
+    let hit_leaf: |lat|::SolvedInitLookup = |lat|::solved_init_lookup(@slots[..], k_leaf, 5u64);
+    assert_true(hit_leaf.hit && hit_leaf.reached.kind == |lat|::REACHED_ESTABLISHED && hit_leaf.max_depth == 4u64);
+    let hit_disc: |lat|::SolvedInitLookup = |lat|::solved_init_lookup(@slots[..], k_disc, 5u64);
+    assert_true(hit_disc.hit && hit_disc.reached.kind == |lat|::REACHED_UNESTABLISHED && hit_disc.max_depth == 2u64);
+
+    // Depth-budget isolation (negative twin): remaining_budget == max_depth MUST miss!
+    let miss_equal: |lat|::SolvedInitLookup = |lat|::solved_init_lookup(@slots[..], k_leaf, 4u64);
+    assert_true(!miss_equal.hit && miss_equal.max_depth == 4u64);
+    let miss_tight: |lat|::SolvedInitLookup = |lat|::solved_init_lookup(@slots[..], k_leaf, 3u64);
+    assert_true(!miss_tight.hit);
+
+    // Re-recording tighter max_depth=2 allows lookup at remaining_budget=3.
+    assert_true(|lat|::solved_init_record(@mutable slots[..], k_leaf, |lat|::reached_established(1u64), 2u64));
+    let hit_tighter: |lat|::SolvedInitLookup = |lat|::solved_init_lookup(@slots[..], k_leaf, 3u64);
+    assert_true(hit_tighter.hit && hit_tighter.max_depth == 2u64);
+
+    // Negative twin: full table refuses new key cleanly.
+    mutable tiny: [|lat|::SolvedInitEntry; 1] = [empty];
+    assert_true(|lat|::solved_init_record(@mutable tiny[..], k_leaf, |lat|::reached_cycle(), 1u64));
+    assert_true(!|lat|::solved_init_record(@mutable tiny[..], k_disc, |lat|::reached_cycle(), 1u64));
+
+    // Context-independent reuse & recording eligibility guards (`#20018`).
+    assert_true(|lat|::can_reuse_solved_initialization(|lat|::INIT_LEAF, |lat|::ASKED_CONTENTS, false, false, false, false, false, 0u64));
+    assert_true(!|lat|::can_reuse_solved_initialization(|lat|::INIT_NOT_ASKED, |lat|::ASKED_CONTENTS, false, false, false, false, false, 0u64));
+    assert_true(!|lat|::can_reuse_solved_initialization(|lat|::INIT_LEAF, |lat|::ASKED_CONTENTS, true, false, false, false, false, 0u64));
+    assert_true(!|lat|::can_reuse_solved_initialization(|lat|::INIT_LEAF, |lat|::ASKED_CONTENTS, false, true, false, false, false, 0u64));
+    assert_true(!|lat|::can_reuse_solved_initialization(|lat|::INIT_LEAF, |lat|::ASKED_CONTENTS, false, false, true, false, false, 0u64));
+    assert_true(!|lat|::can_reuse_solved_initialization(|lat|::INIT_LEAF, |lat|::ASKED_CONTENTS, false, false, false, true, false, 0u64));
+    assert_true(!|lat|::can_reuse_solved_initialization(|lat|::INIT_LEAF, |lat|::ASKED_CONTENTS, false, false, false, false, true, 0u64));
+    assert_true(!|lat|::can_reuse_solved_initialization(|lat|::INIT_LEAF, |lat|::ASKED_CONTENTS, false, false, false, false, false, 1u64));
+
+    assert_true(|lat|::can_record_solved_initialization(|lat|::INIT_LEAF, |lat|::ASKED_CONTENTS, false, false, |lat|::OBS_NONE, 0u64, false));
+    assert_true(!|lat|::can_record_solved_initialization(|lat|::INIT_LEAF, |lat|::ASKED_CONTENTS, false, false, |lat|::OBS_WHOLE_INPUT, 0u64, false));
+    assert_true(!|lat|::can_record_solved_initialization(|lat|::INIT_LEAF, |lat|::ASKED_CONTENTS, false, false, |lat|::OBS_NONE, 0u64, true));
+
+    // Dominance interval check + unwritten-parameter direct entry fast path.
+    assert_true(|lat|::block_dominated_by_entry(1u64, 10u64, 3u64, 6u64));
+    assert_true(!|lat|::block_dominated_by_entry(1u64, 10u64, 11u64, 12u64));
+
+    assert_true(|lat|::can_fast_path_unwritten_parameter(
+        |lat|::INIT_LEAF,
+        |lat|::ASKED_CONTENTS,
+        |lat|::OBS_NONE,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true
+    ));
+    assert_true(|lat|::can_fast_path_unwritten_parameter(
+        |lat|::INIT_NOT_ASKED,
+        |lat|::ASKED_CONTENTS,
+        |lat|::OBS_WHOLE_INPUT,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        false
+    ));
+    // Negative twins: written parameter, non-parameter local, entry backedge under Observations, OBS_ALL, or undominated block.
+    assert_true(!|lat|::can_fast_path_unwritten_parameter(
+        |lat|::INIT_LEAF,
+        |lat|::ASKED_CONTENTS,
+        |lat|::OBS_NONE,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        false
+    ));
+    assert_true(!|lat|::can_fast_path_unwritten_parameter(
+        |lat|::INIT_LEAF,
+        |lat|::ASKED_CONTENTS,
+        |lat|::OBS_NONE,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false
+    ));
+    assert_true(!|lat|::can_fast_path_unwritten_parameter(
+        |lat|::INIT_NOT_ASKED,
+        |lat|::ASKED_CONTENTS,
+        |lat|::OBS_WHOLE_INPUT,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true
+    ));
+    assert_true(!|lat|::can_fast_path_unwritten_parameter(
+        |lat|::INIT_LEAF,
+        |lat|::ASKED_CONTENTS,
+        |lat|::OBS_ALL,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        false
+    ));
+    assert_true(!|lat|::can_fast_path_unwritten_parameter(
+        |lat|::INIT_LEAF,
+        |lat|::ASKED_CONTENTS,
+        |lat|::OBS_NONE,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false
+    ));
+
+    // `entry_parameter_fast_supply` variants.
+    let s_in: |lat|::Supply = |lat|::entry_parameter_fast_supply(|lat|::OBS_WHOLE_INPUT, 7u64, 0u64, false, 0u64, false, 0u64);
+    assert_true(s_in.kind == |lat|::SUPPLY_DIRECT && s_in.reached.kind == |lat|::REACHED_INPUT && s_in.reached.primary == 7u64);
+    let s_proj: |lat|::Supply = |lat|::entry_parameter_fast_supply(|lat|::OBS_WHOLE_INPUT, 7u64, 2u64, true, 55u64, false, 0u64);
+    assert_true(s_proj.kind == |lat|::SUPPLY_DIRECT && s_proj.reached.kind == |lat|::REACHED_INPUT_PROJECTION && s_proj.reached.primary == 55u64);
+    let s_est: |lat|::Supply = |lat|::entry_parameter_fast_supply(|lat|::OBS_NONE, 7u64, 3u64, false, 0u64, true, 88u64);
+    assert_true(s_est.kind == |lat|::SUPPLY_DIRECT && s_est.reached.kind == |lat|::REACHED_ESTABLISHED && s_est.reached.primary == 3u64);
+    let s_bnd: |lat|::Supply = |lat|::entry_parameter_fast_supply(|lat|::OBS_WHOLE_INPUT, 7u64, 2u64, false, 0u64, true, 88u64);
+    assert_true(s_bnd.kind == |lat|::SUPPLY_BOUNDARY && s_bnd.value_id == 88u64 && s_bnd.depth == 2u64);
+}
