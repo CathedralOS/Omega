@@ -1,6 +1,7 @@
 use structural_storage_and_activation.omg as ss;
 use activation_and_local_storage_lowering.omg as als;
 use run_partition_lowering.omg as rpl;
+use primitive_locals_lowering.omg as pl;
 
 public trait StructuralStorageAndActivationTests {
     machine run()
@@ -686,4 +687,399 @@ public machine test_run_partition_initialize_byte_run_and_slice_lowering()
     // Negative twin: missing source pointer.
     rs.source_place = 999u64;
     assert_true(|rpl|::emit_establish_run_slice(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], rs) == |als|::ST_ERR_INVALID);
+}
+
+machine mk_pl_state(
+    scaled_loads: bool
+) -> |pl|::PrimLocalState {
+    |pl|::PrimLocalState {
+        keys: |pl|::PrimLocalKeys {
+            frame_address: 10u32,
+            store_scalar: 11u32,
+            store_wide: 12u32,
+            load8: 13u32,
+            load16: 14u32,
+            load32: 15u32,
+            load64: 16u32,
+            load8_indexed: 17u32,
+            scaled_indexed_load: 18u32,
+            encoded_read: 19u32,
+            fragmented_read: 20u32,
+            packed_to_gpr64: 21u32,
+            packed_high_to_gpr64: 22u32,
+            word_binary: 23u32,
+            copy_i64: 24u32,
+            extend_integer_word: 25u32,
+            address_offset: 26u32,
+            materialize_i64: 27u32,
+            global_descriptor_table: 28u32,
+            fx_state_save: 29u32,
+            fx_state_restore: 30u32
+        },
+        scaled_loads: scaled_loads,
+        next_vreg: 300u32,
+        slot_len: 0u64,
+        inst_len: 0u64,
+        fp_len: 0u64,
+        ptr_len: 0u64,
+        pending_len: 0u64
+    }
+}
+
+public machine test_primitive_locals_write_and_fragment_reads()
+    satisfies StructuralStorageAndActivationTests::run
+    crashes? Trap
+{
+    mutable slots: [|als|::SelectedLocalSlot; 16];
+    mutable insts: [|pl|::PrimLocalInst; 64];
+    mutable fps: [|als|::StorageFootprint; 32];
+    mutable ptrs: [|als|::StoragePointerEntry; 16];
+    mutable pending: [|als|::PendingProvenanceEntry; 16];
+
+    // 1. EstablishPrimitiveLocal (GPR) + subsequent PrimitiveLocalStore (reuses ptr) + wide local + negative twins.
+    mutable st: |pl|::PrimLocalState = mk_pl_state(true);
+    mutable ws: |pl|::PrimLocalWriteSpec = |pl|::PrimLocalWriteSpec {
+        establishing: true,
+        operation: 50u64,
+        producer_operation: 50u64,
+        place: 7u64,
+        local_found: true,
+        row_has_result: false,
+        local_scalar_tag: 100u64,
+        value_scalar_tag: 100u64,
+        byte_size: 4u32,
+        alignment: 4u16,
+        is_wide: false,
+        wide_src_slot_id: 0u64,
+        wide_scalar_tag: 0u64,
+        gpr_resolved: true,
+        gpr_vreg: 801u32,
+        gpr_scalar_tag: 100u64
+    };
+    assert_true(|pl|::emit_primitive_local_write(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], ws) == |als|::ST_OK);
+    assert_true(st.slot_len == 1u64 && st.inst_len == 2u64 && st.ptr_len == 1u64 && ptrs[0u64].place == 7u64);
+    assert_true(insts[1u64].byte_width == 4u8 && insts[1u64].op1 == 801u32);
+
+    // Duplicate establish on same place refused.
+    assert_true(|pl|::emit_primitive_local_write(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], ws) == |als|::ST_ERR_INVALID);
+
+    // Non-establishing store reuses existing pointer (0 new slots, 1 new StoreScalarToPlace).
+    ws.establishing = false;
+    ws.gpr_vreg = 802u32;
+    assert_true(|pl|::emit_primitive_local_write(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], ws) == |als|::ST_OK);
+    assert_true(st.slot_len == 1u64 && st.inst_len == 3u64 && insts[2u64].op0 == ptrs[0u64].vreg && insts[2u64].op1 == 802u32);
+
+    // Wide integer establish emits FrameAddress + StoreWideToMemory.
+    mutable ws_wide: |pl|::PrimLocalWriteSpec = ws;
+    ws_wide.establishing = true;
+    ws_wide.operation = 51u64;
+    ws_wide.producer_operation = 51u64;
+    ws_wide.place = 8u64;
+    ws_wide.byte_size = 16u32;
+    ws_wide.alignment = 16u16;
+    ws_wide.is_wide = true;
+    ws_wide.wide_src_slot_id = 44u64;
+    ws_wide.wide_scalar_tag = 100u64;
+    assert_true(|pl|::emit_primitive_local_write(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], ws_wide) == |als|::ST_OK);
+    assert_true(st.slot_len == 2u64 && st.inst_len == 5u64 && insts[4u64].imm_u64 == 44u64);
+
+    // Negative twin: scalar tag mismatch -> ST_ERR_INVALID.
+    ws.value_scalar_tag = 999u64;
+    assert_true(|pl|::emit_primitive_local_write(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], ws) == |als|::ST_ERR_INVALID);
+
+    // 2. Fragment reads: Vec128 high-half extraction + shift + mask + signed i16 normalization (eliding CopyI64 when ownership_empty).
+    st = mk_pl_state(true);
+    mutable frags: [|pl|::PrimTransportFragment; 2];
+    frags[0u64] = |pl|::PrimTransportFragment {
+        place: 10u64,
+        byte_offset: 0u32,
+        byte_size: 16u32,
+        vreg: 900u32,
+        is_vec128: true
+    };
+    frags[1u64] = |pl|::PrimTransportFragment {
+        place: 11u64,
+        byte_offset: 0u32,
+        byte_size: 8u32,
+        vreg: 901u32,
+        is_vec128: false
+    };
+    mutable fspec: |pl|::FragmentReadSpec = |pl|::FragmentReadSpec {
+        operation: 60u64,
+        place: 10u64,
+        byte_offset: 10u32,
+        pointer_slots_empty: true,
+        eligible_read: true,
+        has_result: true,
+        has_storage_fragments: false,
+        codec_valid: true,
+        codec_matches_canonical: true,
+        codec_bytes: 2u32,
+        ownership_empty: true,
+        bits_is_gpr_unfixed: true,
+        same_carrier_type: true,
+        can_alias_same_type: true,
+        can_alias: false,
+        work_count: 1u32,
+        def: |pl|::PrimScalarDef {
+            value_id: 1u64,
+            is_integer: true,
+            bits: 16u16,
+            is_signed: true,
+            shape_bytes: 2u32
+        }
+    };
+    let fr1: |als|::VregEmitResult = |pl|::emit_read_from_fragments(@mutable st, @mutable insts[..], @mutable pending[..], @frags[..], fspec);
+    // Expect PackedHighToGpr64 + ShiftRightU64Imm(16) + MaskLowBits(16) + ExtendIntegerCarrier (no CopyI64!) = 4 insts, 1 pending.
+    assert_true(fr1.status == |als|::ST_OK && st.inst_len == 4u64 && st.pending_len == 1u64);
+    match insts[0u64].kind {
+        |pl|::PrimLocalInstKind::PackedHighToGpr64 -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(insts[1u64].imm_u64 == 16u64 && insts[2u64].imm_u64 == 16u64);
+    match insts[3u64].kind {
+        |pl|::PrimLocalInstKind::ExtendIntegerCarrier -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Alias elision on full 8B unsigned fragment: zero insts emitted, returns fragment vreg 901 directly, records pending!
+    st = mk_pl_state(true);
+    let fspec_alias: |pl|::FragmentReadSpec = |pl|::FragmentReadSpec {
+        operation: 61u64,
+        place: 11u64,
+        byte_offset: 0u32,
+        pointer_slots_empty: true,
+        eligible_read: true,
+        has_result: true,
+        has_storage_fragments: false,
+        codec_valid: true,
+        codec_matches_canonical: true,
+        codec_bytes: 8u32,
+        ownership_empty: true,
+        bits_is_gpr_unfixed: true,
+        same_carrier_type: true,
+        can_alias_same_type: true,
+        can_alias: false,
+        work_count: 2u32,
+        def: |pl|::PrimScalarDef {
+            value_id: 2u64,
+            is_integer: true,
+            bits: 64u16,
+            is_signed: false,
+            shape_bytes: 8u32
+        }
+    };
+    let fr_alias: |als|::VregEmitResult = |pl|::emit_read_from_fragments(@mutable st, @mutable insts[..], @mutable pending[..], @frags[..], fspec_alias);
+    assert_true(fr_alias.status == |als|::ST_OK && fr_alias.vreg == 901u32 && st.inst_len == 0u64 && st.pending_len == 1u64);
+
+    // Negative twin: odd width 3B refused in fragment read.
+    fspec.codec_bytes = 3u32;
+    fspec.def.shape_bytes = 3u32;
+    assert_true(|pl|::emit_read_from_fragments(@mutable st, @mutable insts[..], @mutable pending[..], @frags[..], fspec).status == |als|::ST_ERR_INVALID);
+}
+
+public machine test_primitive_locals_read_routes_observe_location_and_gdt_fx()
+    satisfies StructuralStorageAndActivationTests::run
+    crashes? Trap
+{
+    mutable insts: [|pl|::PrimLocalInst; 64];
+    mutable fps: [|als|::StorageFootprint; 32];
+    mutable ptrs: [|als|::StoragePointerEntry; 16];
+    mutable pending: [|als|::PendingProvenanceEntry; 16];
+    mutable frags: [|pl|::PrimTransportFragment; 1];
+    frags[0u64] = |pl|::PrimTransportFragment {
+        place: 10u64,
+        byte_offset: 0u32,
+        byte_size: 8u32,
+        vreg: 900u32,
+        is_vec128: false
+    };
+
+    // 1. Uniform block-param fast load (4B signed i32 -> Load32 + ExtendIntegerCarrier).
+    mutable st: |pl|::PrimLocalState = mk_pl_state(true);
+    mutable rspec: |pl|::PrimLocalReadSpec = |pl|::PrimLocalReadSpec {
+        operation: 70u64,
+        place: 10u64,
+        byte_offset: 0u32,
+        geometry_valid: true,
+        has_result: true,
+        observes_descriptor_home: false,
+        has_projection_pointer: true,
+        projection_pointer: 500u32,
+        path_starts_with_referent: false,
+        pointer_slots_empty: true,
+        last_slot_is_scalar_descriptor: false,
+        has_uniform_block_param_codec: true,
+        uniform_codec_bytes: 4u32,
+        uniform_codec_matches_canonical: true,
+        is_scalar_reference: false,
+        scalar_ref_address: 0u32,
+        has_storage_fragments: false,
+        codec_valid: true,
+        codec_matches_canonical: true,
+        codec_bytes: 4u32,
+        index_count: 0u32,
+        last_index_stride: 0u32,
+        last_index_vreg: 0u32,
+        eligible_fragment_read: false,
+        ownership_empty: false,
+        bits_is_gpr_unfixed: true,
+        same_carrier_type: true,
+        can_alias_same_type: false,
+        can_alias: false,
+        work_count: 0u32,
+        def: |pl|::PrimScalarDef {
+            value_id: 1u64,
+            is_integer: true,
+            bits: 32u16,
+            is_signed: true,
+            shape_bytes: 4u32
+        }
+    };
+    let r_uni: |als|::VregEmitResult = |pl|::emit_primitive_local_read(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable pending[..],
+        @ptrs[..],
+        @frags[..],
+        rspec
+    );
+    assert_true(r_uni.status == |als|::ST_OK && st.inst_len == 2u64);
+    match insts[0u64].kind {
+        |pl|::PrimLocalInstKind::Load32 -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match insts[1u64].kind {
+        |pl|::PrimLocalInstKind::ExtendIntegerCarrier -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // 2. Referent dereference + odd-width (3B) encoded read -> Load64 + EncodedScalarRead.
+    st = mk_pl_state(true);
+    rspec.has_uniform_block_param_codec = false;
+    rspec.path_starts_with_referent = true;
+    rspec.codec_bytes = 3u32;
+    let r_enc: |als|::VregEmitResult = |pl|::emit_primitive_local_read(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable pending[..],
+        @ptrs[..],
+        @frags[..],
+        rspec
+    );
+    assert_true(r_enc.status == |als|::ST_OK && st.inst_len == 2u64);
+    match insts[0u64].kind {
+        |pl|::PrimLocalInstKind::Load64 -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match insts[1u64].kind {
+        |pl|::PrimLocalInstKind::EncodedScalarRead -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // 3. Scaled indexed load (stride == shape_bytes == 4 -> Load32Indexed + ReadIndexedPlace footprint + signed normalize).
+    st = mk_pl_state(true);
+    rspec.path_starts_with_referent = false;
+    rspec.codec_bytes = 4u32;
+    rspec.index_count = 1u32;
+    rspec.last_index_stride = 4u32;
+    rspec.last_index_vreg = 600u32;
+    let r_idx: |als|::VregEmitResult = |pl|::emit_primitive_local_read(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable pending[..],
+        @ptrs[..],
+        @frags[..],
+        rspec
+    );
+    assert_true(r_idx.status == |als|::ST_OK && st.inst_len == 2u64 && st.fp_len == 1u64 && fps[0u64].has_runtime_indices);
+    match insts[0u64].kind {
+        |pl|::PrimLocalInstKind::Load32Indexed -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(insts[0u64].op1 == 600u32);
+
+    // Negative twin: scalar reference with nonzero byte_offset refused.
+    rspec.is_scalar_reference = true;
+    rspec.byte_offset = 4u32;
+    assert_true(|pl|::emit_primitive_local_read(@mutable st, @mutable insts[..], @mutable fps[..], @mutable pending[..], @ptrs[..], @frags[..], rspec).status == |als|::ST_ERR_INVALID);
+
+    // 4. ObserveStorageLocation: Address with offset 16 (AddressOffset + CopyI64) and Alignment with cap 64 (6 insts).
+    st = mk_pl_state(true);
+    ptrs[0u64] = |als|::StoragePointerEntry { place: 20u64, vreg: 700u32 };
+    st.ptr_len = 1u64;
+    mutable obs: |pl|::ObserveStorageLocationSpec = |pl|::ObserveStorageLocationSpec {
+        operation: 80u64,
+        place: 20u64,
+        query: |pl|::StorageLocationQueryKind::Address,
+        has_result: true,
+        geometry_valid: true,
+        byte_offset: 16u32,
+        is_scalar_reference: false,
+        scalar_ref_address: 0u32,
+        has_base_pointer: false,
+        base_pointer: 0u32,
+        has_alignment_limit: true,
+        alignment_limit: 64u64
+    };
+    let r_addr: |als|::VregEmitResult = |pl|::emit_observe_storage_location(@mutable st, @mutable insts[..], @ptrs[..], obs);
+    assert_true(r_addr.status == |als|::ST_OK && st.inst_len == 2u64 && insts[0u64].byte_offset == 16u32);
+
+    st = mk_pl_state(true);
+    st.ptr_len = 1u64;
+    obs.query = |pl|::StorageLocationQueryKind::Alignment;
+    obs.byte_offset = 0u32;
+    let r_aln: |als|::VregEmitResult = |pl|::emit_observe_storage_location(@mutable st, @mutable insts[..], @ptrs[..], obs);
+    assert_true(r_aln.status == |als|::ST_OK && st.inst_len == 6u64 && insts[0u64].imm_u64 == 64u64);
+
+    obs.has_alignment_limit = false;
+    assert_true(|pl|::emit_observe_storage_location(@mutable st, @mutable insts[..], @ptrs[..], obs).status == |als|::ST_ERR_INVALID);
+
+    // 5. GlobalDescriptorTable (10B) & FxState (512B) + None non-match + row_has_result refusal.
+    st = mk_pl_state(true);
+    st.ptr_len = 1u64;
+    mutable gdt: |pl|::GdtFxSpec = |pl|::GdtFxSpec {
+        op: |pl|::GdtFxOpKind::GdtStore,
+        operation: 90u64,
+        place: 20u64,
+        row_has_result: false,
+        geometry_valid: true,
+        byte_offset: 0u32,
+        is_scalar_reference: false,
+        scalar_ref_address: 0u32,
+        has_base_pointer: false,
+        base_pointer: 0u32
+    };
+    let r_gdt: |pl|::GdtFxResult = |pl|::emit_global_descriptor_table_or_fx_state(@mutable st, @mutable insts[..], @mutable fps[..], @ptrs[..], gdt);
+    assert_true(r_gdt.status == |als|::ST_OK && r_gdt.matched && st.inst_len == 1u64 && fps[0u64].byte_count == 10u32);
+
+    gdt.op = |pl|::GdtFxOpKind::FxRestore;
+    let r_fx: |pl|::GdtFxResult = |pl|::emit_global_descriptor_table_or_fx_state(@mutable st, @mutable insts[..], @mutable fps[..], @ptrs[..], gdt);
+    assert_true(r_fx.status == |als|::ST_OK && r_fx.matched && st.inst_len == 2u64 && fps[1u64].byte_count == 512u32);
+
+    gdt.op = |pl|::GdtFxOpKind::None;
+    let r_none: |pl|::GdtFxResult = |pl|::emit_global_descriptor_table_or_fx_state(@mutable st, @mutable insts[..], @mutable fps[..], @ptrs[..], gdt);
+    assert_true(r_none.status == |als|::ST_OK && !r_none.matched);
+
+    gdt.op = |pl|::GdtFxOpKind::GdtLoad;
+    gdt.row_has_result = true;
+    let r_bad: |pl|::GdtFxResult = |pl|::emit_global_descriptor_table_or_fx_state(@mutable st, @mutable insts[..], @mutable fps[..], @ptrs[..], gdt);
+    assert_true(r_bad.status == |als|::ST_ERR_INVALID && !r_bad.matched);
 }
