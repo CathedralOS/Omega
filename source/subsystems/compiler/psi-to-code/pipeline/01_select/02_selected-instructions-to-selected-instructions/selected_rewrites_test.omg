@@ -300,6 +300,35 @@ public machine test_stage02_rewrite_envelope()
     require_ok(bad_codec.status == |sr|::STAGE02_ERR_INLINE_CODEC);
 }
 
+public machine test_stage02_rewrite_closure_phases()
+    satisfies SelectedRewritesTests::run
+    crashes? Trap
+{
+    // Positive path: all 5 phases pass (31 subpackage checks).
+    let ok_closure: |sr|::Stage02RewriteClosureResult = |sr|::admit_stage02_rewrite_closure(0u8, 0u64, 4u8, 1u32, 1024u64, 3u64);
+    require_ok(ok_closure.status == |sr|::STAGE02_OK && ok_closure.checked_subpackages == 31u64);
+
+    // Phase 1 negative twin: MODE_ALTERNATIVE (2) with 0 sites fails address/aegraph phase.
+    let fail_p1: |sr|::Stage02RewriteClosureResult = |sr|::admit_stage02_rewrite_closure(2u8, 0u64, 4u8, 1u32, 1024u64, 3u64);
+    require_ok(fail_p1.status == |sr|::STAGE02_ERR_PHASE_ADDRESS_AEGRAPH && fail_p1.checked_subpackages == 0u64);
+
+    // Phase 2 negative twin: non-boolean consumer kind (0) fails cleanup/rewrites phase.
+    let fail_p2: |sr|::Stage02RewriteClosureResult = |sr|::admit_stage02_rewrite_closure(0u8, 0u64, 0u8, 1u32, 1024u64, 3u64);
+    require_ok(fail_p2.status == |sr|::STAGE02_ERR_PHASE_CLEANUP_REWRITES && fail_p2.checked_subpackages == 9u64);
+
+    // Phase 3 negative twin: mismatched compare shadow left_reg (2) fails promotions phase.
+    let fail_p3: |sr|::Stage02RewriteClosureResult = |sr|::admit_stage02_rewrite_closure(0u8, 0u64, 4u8, 2u32, 1024u64, 3u64);
+    require_ok(fail_p3.status == |sr|::STAGE02_ERR_PHASE_PROMOTIONS && fail_p3.checked_subpackages == 17u64);
+
+    // Phase 4 negative twin: 0 discovery extent budget hits extent limit in pressure-order phase.
+    let fail_p4: |sr|::Stage02RewriteClosureResult = |sr|::admit_stage02_rewrite_closure(0u8, 0u64, 4u8, 1u32, 0u64, 3u64);
+    require_ok(fail_p4.status == |sr|::STAGE02_ERR_PHASE_PRESSURE_ORDER && fail_p4.checked_subpackages == 23u64);
+
+    // Phase 5 negative twin: non-decomposable mul constant (13) fails strength/structural phase.
+    let fail_p5: |sr|::Stage02RewriteClosureResult = |sr|::admit_stage02_rewrite_closure(0u8, 0u64, 4u8, 1u32, 1024u64, 13u64);
+    require_ok(fail_p5.status == |sr|::STAGE02_ERR_PHASE_STRENGTH_STRUCTURAL && fail_p5.checked_subpackages == 27u64);
+}
+
 public data Stage02RewriteTestBufs {
     selected_program: |selected_ir|::SelectedInstructionProgram;
 }
