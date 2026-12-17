@@ -2,6 +2,7 @@
 // encoding, and name coordinate validation.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/src/imports.rs` 1:1.
 
+use {wire}/codec_bytes.omg as cb;
 use sections.omg as sec;
 
 public const IMAGE_ORDINAL_FLAG64: u64 = 9223372036854775808u64; // 1 << 63
@@ -479,5 +480,613 @@ public machine group_pe_imports_by_library(
                     }
                 }
             }
+    }
+}
+
+public const IMPORT_TABLE_OK: u8 = 0u8;
+public const IMPORT_TABLE_ERR_INVALID_NAME: u8 = 1u8;
+public const IMPORT_TABLE_ERR_GROUP_CAPACITY: u8 = 2u8;
+public const IMPORT_TABLE_ERR_SCRATCH_CAPACITY: u8 = 3u8;
+public const IMPORT_TABLE_ERR_BUFFER_TOO_SMALL: u8 = 4u8;
+public const IMPORT_TABLE_ERR_RVA_OVERFLOW: u8 = 5u8;
+public const IMPORT_TABLE_ERR_LAYOUT: u8 = 6u8;
+
+public const PE_LOCATOR_NONE: u8 = 0u8;
+public const PE_LOCATOR_FOREIGN_BY_NAME: u8 = 1u8;
+public const PE_LOCATOR_FOREIGN_BY_ORDINAL: u8 = 2u8;
+public const PE_LOCATOR_COMPONENT: u8 = 3u8;
+public const PE_LOCATOR_OTHER_FOREIGN: u8 = 4u8;
+
+public const PE_IMPORT_PLAN_OK: u8 = 0u8;
+public const PE_IMPORT_PLAN_ERR_TARGET: u8 = 1u8;
+public const PE_IMPORT_PLAN_ERR_SUBSYSTEM: u8 = 2u8;
+public const PE_IMPORT_PLAN_ERR_LOCATOR_KIND: u8 = 3u8;
+public const PE_IMPORT_PLAN_ERR_LIBRARY_NAME: u8 = 4u8;
+public const PE_IMPORT_PLAN_ERR_EXPORT_NAME: u8 = 5u8;
+public const PE_IMPORT_PLAN_ERR_NONE: u8 = 6u8;
+
+public data PeImportSpec [copy] {
+    library: PeImportNameSpan;
+    is_ordinal: bool;
+    ordinal: u16;
+    export_name: PeImportNameSpan;
+}
+
+public data PeImportTableResult [copy] {
+    status: u8;
+    bytes_written: u64;
+    library_count: u64;
+    import_directory_rva: u32;
+    import_directory_size: u64;
+    iat_rva: u32;
+    iat_size: u64;
+}
+
+// Mirrors `imports.rs::install_import_thunks` locator, target, subsystem, and
+// library/export byte coordinate validation.
+public machine validate_pe_import_plan(
+    is_coff_pe_target: bool,
+    locator_target_matches_image: bool,
+    locator_imports_through_pe: bool,
+    subsystem: u16,
+    locator_kind: u8,
+    pool: @[u8],
+    spec: PeImportSpec
+) -> u8 {
+    match !is_coff_pe_target {
+        true -> PE_IMPORT_PLAN_ERR_TARGET,
+        false ->
+            match locator_kind == PE_LOCATOR_NONE {
+                true -> PE_IMPORT_PLAN_ERR_NONE,
+                false ->
+                    match locator_kind == PE_LOCATOR_OTHER_FOREIGN {
+                        true -> PE_IMPORT_PLAN_ERR_LOCATOR_KIND,
+                        false -> {
+                            let is_foreign: bool = locator_kind == PE_LOCATOR_FOREIGN_BY_NAME || locator_kind == PE_LOCATOR_FOREIGN_BY_ORDINAL;
+                            let is_component: bool = locator_kind == PE_LOCATOR_COMPONENT;
+                            match !is_foreign && !is_component {
+                                true -> PE_IMPORT_PLAN_ERR_LOCATOR_KIND,
+                                false ->
+                                    match !locator_imports_through_pe || !locator_target_matches_image {
+                                        true -> PE_IMPORT_PLAN_ERR_TARGET,
+                                        false ->
+                                            match is_foreign && subsystem >= 10u16 && subsystem <= 12u16 {
+                                                true -> PE_IMPORT_PLAN_ERR_SUBSYSTEM,
+                                                false ->
+                                                    match !span_name_valid(pool, spec.library) {
+                                                        true -> PE_IMPORT_PLAN_ERR_LIBRARY_NAME,
+                                                        false -> {
+                                                            let needs_export_name: bool = locator_kind == PE_LOCATOR_FOREIGN_BY_NAME || locator_kind == PE_LOCATOR_COMPONENT;
+                                                            match needs_export_name && (spec.is_ordinal || !span_name_valid(pool, spec.export_name)) {
+                                                                true -> PE_IMPORT_PLAN_ERR_EXPORT_NAME,
+                                                                false ->
+                                                                    match locator_kind == PE_LOCATOR_FOREIGN_BY_ORDINAL && !spec.is_ordinal {
+                                                                        true -> PE_IMPORT_PLAN_ERR_LOCATOR_KIND,
+                                                                        false -> PE_IMPORT_PLAN_OK
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine zero_u8_range(
+    buf: @mutable [u8],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = 0u8;
+            zero_u8_range(buf, count, idx + 1u64)
+        }
+    }
+}
+
+machine zero_u64_range(
+    buf: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = 0u64;
+            zero_u64_range(buf, count, idx + 1u64)
+        }
+    }
+}
+
+machine copy_pool_span(
+    pool: @[u8],
+    src_off: u64,
+    len: u64,
+    dst: @mutable [u8],
+    dst_off: u64,
+    idx: u64
+) -> bool
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> true,
+        true -> {
+            match src_off > pool.length || len > pool.length - src_off || dst_off > dst.length || len > dst.length - dst_off {
+                true -> false,
+                false -> {
+                    dst[dst_off + idx] = pool[src_off + idx];
+                    copy_pool_span(pool, src_off, len, dst, dst_off, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine group_import_specs_loop(
+    pool: @[u8],
+    imports: @[PeImportSpec],
+    groups: @mutable [PeLibraryGroup],
+    next_in_library: @mutable [u64],
+    idx: u64,
+    group_count: u64
+) -> |sec|::OptU64
+    requires imports.length <= next_in_library.length && idx <= imports.length && group_count <= groups.length
+    terminates by imports.length - idx
+{
+    transition idx < imports.length {
+        false -> |sec|::OptU64 { some: true, value: group_count },
+        true -> {
+            let spec: PeImportSpec = imports[idx];
+            let lib: PeImportNameSpan = spec.library;
+            let export_ok: bool = match spec.is_ordinal {
+                true -> true,
+                false -> span_name_valid(pool, spec.export_name)
+            };
+            match !span_name_valid(pool, lib) || !export_ok {
+                true -> |sec|::OptU64 { some: false, value: 1u64 },
+                false -> {
+                    let found: u64 = match group_count > 0u64 && span_eq(pool, groups[group_count - 1u64].name, lib) {
+                        true -> group_count - 1u64,
+                        false -> find_library_group_loop(pool, @groups[..], group_count, lib, 0u64)
+                    };
+                    match found < group_count {
+                        true -> {
+                            let prev_last: u64 = groups[found].last_import;
+                            let prev_members: u64 = groups[found].member_count;
+                            match prev_last < next_in_library.length && prev_members < 100000000u64 {
+                                false -> |sec|::OptU64 { some: false, value: 2u64 },
+                                true -> {
+                                    next_in_library[prev_last] = idx;
+                                    groups[found].last_import = idx;
+                                    groups[found].member_count = prev_members + 1u64;
+                                    group_import_specs_loop(pool, imports, groups, next_in_library, idx + 1u64, group_count)
+                                }
+                            }
+                        },
+                        false ->
+                            match group_count < groups.length {
+                                false -> |sec|::OptU64 { some: false, value: 2u64 },
+                                true -> {
+                                    groups[group_count] = PeLibraryGroup {
+                                        name: lib,
+                                        first_import: idx,
+                                        last_import: idx,
+                                        member_count: 1u64,
+                                        ilt_offset: 0u64,
+                                        dll_name_offset: 0u64
+                                    };
+                                    group_import_specs_loop(pool, imports, groups, next_in_library, idx + 1u64, group_count + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine assign_hint_name_offsets_loop(
+    imports: @[PeImportSpec],
+    hint_name_offsets: @mutable [u64],
+    idx: u64,
+    cursor: u64
+) -> |sec|::OptU64
+    requires imports.length == hint_name_offsets.length && idx <= imports.length
+    terminates by imports.length - idx
+{
+    transition idx < imports.length {
+        false -> |sec|::OptU64 { some: true, value: cursor },
+        true -> {
+            let spec: PeImportSpec = imports[idx];
+            match spec.is_ordinal {
+                true -> {
+                    hint_name_offsets[idx] = NO_NEXT_IMPORT;
+                    assign_hint_name_offsets_loop(imports, hint_name_offsets, idx + 1u64, cursor)
+                },
+                false -> {
+                    let exp_len: u64 = spec.export_name.length;
+                    match exp_len > 100000000u64 || cursor > 4294967295u64 {
+                        true -> |sec|::OptU64 { some: false, value: 0u64 },
+                        false -> {
+                            hint_name_offsets[idx] = cursor;
+                            let next_raw: u64 = cursor + 2u64 + exp_len + 1u64;
+                            let aligned: |sec|::OptU64 = |sec|::align_to_u64(next_raw, 2u64);
+                            match !aligned.some {
+                                true -> |sec|::OptU64 { some: false, value: 0u64 },
+                                false -> assign_hint_name_offsets_loop(imports, hint_name_offsets, idx + 1u64, aligned.value)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_library_chain_loop(
+    imports: @[PeImportSpec],
+    next_in_library: @[u64],
+    hint_name_offsets: @[u64],
+    rdata_rva: u32,
+    ilt_base: u64,
+    iat_base: u64,
+    out_iat_table_offsets: @mutable [u64],
+    out_buf: @mutable [u8],
+    cur_import: u64,
+    slot: u64,
+    remaining: u64
+) -> u8
+    requires next_in_library.length == imports.length && hint_name_offsets.length == imports.length && out_iat_table_offsets.length == imports.length
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true ->
+            match cur_import == NO_NEXT_IMPORT {
+                true -> IMPORT_TABLE_OK,
+                false -> IMPORT_TABLE_ERR_LAYOUT
+            },
+        false ->
+            match cur_import >= imports.length || slot > 100000000u64 || ilt_base > 4294967295u64 || iat_base > 4294967295u64 {
+                true -> IMPORT_TABLE_ERR_LAYOUT,
+                false -> {
+                    let spec: PeImportSpec = imports[cur_import];
+                    let hint_off: u64 = hint_name_offsets[cur_import];
+                    let lookup_ok: bool = match spec.is_ordinal {
+                        true -> hint_off == NO_NEXT_IMPORT,
+                        false -> hint_off != NO_NEXT_IMPORT && hint_off <= 4294967295u64 - (rdata_rva as u64)
+                    };
+                    match !lookup_ok {
+                        true -> IMPORT_TABLE_ERR_RVA_OVERFLOW,
+                        false -> {
+                            let hint_u32: u32 = match spec.is_ordinal {
+                                true -> 0u32,
+                                false -> hint_off as u32
+                            };
+                            let lookup_word: u64 = pe_import_lookup_word(spec.is_ordinal, spec.ordinal, rdata_rva, hint_u32);
+                            let slot_delta: u64 = slot * 8u64;
+                            let ilt_slot_off: u64 = ilt_base + slot_delta;
+                            let iat_slot_off: u64 = iat_base + slot_delta;
+                            out_iat_table_offsets[cur_import] = iat_slot_off;
+                            let w_ilt: |cb|::WriteResult = |cb|::write_u64(out_buf, ilt_slot_off, lookup_word);
+                            let w_iat: |cb|::WriteResult = |cb|::write_u64(out_buf, iat_slot_off, lookup_word);
+                            match !w_ilt.ok || !w_iat.ok {
+                                true -> IMPORT_TABLE_ERR_BUFFER_TOO_SMALL,
+                                false ->
+                                    emit_library_chain_loop(
+                                        imports,
+                                        next_in_library,
+                                        hint_name_offsets,
+                                        rdata_rva,
+                                        ilt_base,
+                                        iat_base,
+                                        out_iat_table_offsets,
+                                        out_buf,
+                                        next_in_library[cur_import],
+                                        slot + 1u64,
+                                        remaining - 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine emit_library_descriptors_loop(
+    pool: @[u8],
+    imports: @[PeImportSpec],
+    groups: @[PeLibraryGroup],
+    lib_count: u64,
+    next_in_library: @[u64],
+    hint_name_offsets: @[u64],
+    rdata_rva: u32,
+    iat_region_size: u64,
+    out_iat_table_offsets: @mutable [u64],
+    out_buf: @mutable [u8],
+    lib_idx: u64
+) -> u8
+    requires lib_count <= groups.length
+        && lib_idx <= lib_count
+        && next_in_library.length == imports.length
+        && hint_name_offsets.length == imports.length
+        && out_iat_table_offsets.length == imports.length
+    terminates by lib_count - lib_idx
+{
+    transition lib_idx < lib_count {
+        false -> IMPORT_TABLE_OK,
+        true -> {
+            let grp: PeLibraryGroup = groups[lib_idx];
+            match lib_idx > 1000000u64 || grp.ilt_offset > 4294967295u64 || iat_region_size > 4294967295u64 || grp.dll_name_offset > 4294967295u64 {
+                true -> IMPORT_TABLE_ERR_RVA_OVERFLOW,
+                false -> {
+                    let desc_off: u64 = lib_idx * 20u64;
+                    let ilt_base: u64 = grp.ilt_offset;
+                    let iat_base: u64 = ilt_base + iat_region_size;
+                    let rva64: u64 = rdata_rva as u64;
+                    match ilt_base > 4294967295u64 - rva64 || iat_base > 4294967295u64 - rva64 || grp.dll_name_offset > 4294967295u64 - rva64 {
+                        true -> IMPORT_TABLE_ERR_RVA_OVERFLOW,
+                        false -> {
+                            let ilt_rva: u32 = (rva64 + ilt_base) as u32;
+                            let iat_rva: u32 = (rva64 + iat_base) as u32;
+                            let dll_rva: u32 = (rva64 + grp.dll_name_offset) as u32;
+                            let w0: |cb|::WriteResult = |cb|::write_u32(out_buf, desc_off, ilt_rva);
+                            let w12: |cb|::WriteResult = |cb|::write_u32(out_buf, desc_off + 12u64, dll_rva);
+                            let w16: |cb|::WriteResult = |cb|::write_u32(out_buf, desc_off + 16u64, iat_rva);
+                            let cp_dll: bool = copy_pool_span(pool, grp.name.offset, grp.name.length, out_buf, grp.dll_name_offset, 0u64);
+                            match !w0.ok || !w12.ok || !w16.ok || !cp_dll {
+                                true -> IMPORT_TABLE_ERR_BUFFER_TOO_SMALL,
+                                false -> {
+                                    let chain_st: u8 = emit_library_chain_loop(
+                                        imports,
+                                        next_in_library,
+                                        hint_name_offsets,
+                                        rdata_rva,
+                                        ilt_base,
+                                        iat_base,
+                                        out_iat_table_offsets,
+                                        out_buf,
+                                        grp.first_import,
+                                        0u64,
+                                        grp.member_count
+                                    );
+                                    match chain_st != IMPORT_TABLE_OK {
+                                        true -> chain_st,
+                                        false ->
+                                            emit_library_descriptors_loop(
+                                                pool,
+                                                imports,
+                                                groups,
+                                                lib_count,
+                                                next_in_library,
+                                                hint_name_offsets,
+                                                rdata_rva,
+                                                iat_region_size,
+                                                out_iat_table_offsets,
+                                                out_buf,
+                                                lib_idx + 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_hint_names_loop(
+    pool: @[u8],
+    imports: @[PeImportSpec],
+    hint_name_offsets: @[u64],
+    out_buf: @mutable [u8],
+    idx: u64
+) -> u8
+    requires hint_name_offsets.length == imports.length && idx <= imports.length
+    terminates by imports.length - idx
+{
+    transition idx < imports.length {
+        false -> IMPORT_TABLE_OK,
+        true -> {
+            let spec: PeImportSpec = imports[idx];
+            let hint_off: u64 = hint_name_offsets[idx];
+            match spec.is_ordinal || hint_off == NO_NEXT_IMPORT {
+                true -> emit_hint_names_loop(pool, imports, hint_name_offsets, out_buf, idx + 1u64),
+                false -> {
+                    match hint_off > 4294967295u64 {
+                        true -> IMPORT_TABLE_ERR_LAYOUT,
+                        false -> {
+                            let w_hint: |cb|::WriteResult = |cb|::write_u16(out_buf, hint_off, 0u16);
+                            let cp_sym: bool = copy_pool_span(pool, spec.export_name.offset, spec.export_name.length, out_buf, hint_off + 2u64, 0u64);
+                            match !w_hint.ok || !cp_sym {
+                                true -> IMPORT_TABLE_ERR_BUFFER_TOO_SMALL,
+                                false -> emit_hint_names_loop(pool, imports, hint_name_offsets, out_buf, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `imports.rs::build_import_table`: emits deterministic `.rdata`
+// PE32+ import directory descriptors, 8-byte aligned ILT and IAT tables,
+// NUL-terminated DLL names, and 2-byte aligned Hint/Name entries for both
+// by-name and by-ordinal imports.
+public machine emit_pe_import_table(
+    pool: @[u8],
+    imports: @[PeImportSpec],
+    rdata_rva: u32,
+    scratch_groups: @mutable [PeLibraryGroup],
+    scratch_next_in_library: @mutable [u64],
+    scratch_hint_name_offsets: @mutable [u64],
+    out_iat_table_offsets: @mutable [u64],
+    out_buf: @mutable [u8]
+) -> PeImportTableResult {
+    transition imports.length == 0u64 {
+        true ->
+            PeImportTableResult {
+                status: IMPORT_TABLE_OK,
+                bytes_written: 0u64,
+                library_count: 0u64,
+                import_directory_rva: 0u32,
+                import_directory_size: 0u64,
+                iat_rva: 0u32,
+                iat_size: 0u64
+            },
+        false -> {
+            transition scratch_next_in_library.length != imports.length || scratch_hint_name_offsets.length != imports.length || out_iat_table_offsets.length != imports.length {
+                true -> fail_table(IMPORT_TABLE_ERR_SCRATCH_CAPACITY),
+                false -> {
+                    init_next_links(scratch_next_in_library, imports.length, 0u64);
+                    let grouped: |sec|::OptU64 = group_import_specs_loop(pool, imports, scratch_groups, scratch_next_in_library, 0u64, 0u64);
+                    transition !grouped.some {
+                        true ->
+                            match grouped.value == 1u64 {
+                                true -> fail_table(IMPORT_TABLE_ERR_INVALID_NAME),
+                                false -> fail_table(IMPORT_TABLE_ERR_GROUP_CAPACITY)
+                            },
+                        false -> {
+                            transition grouped.value > scratch_groups.length || grouped.value > 1000000u64 {
+                                true -> fail_table(IMPORT_TABLE_ERR_GROUP_CAPACITY),
+                                false -> {
+                                    let lib_count: u64 = grouped.value;
+                                    let desc_size: u64 = (lib_count + 1u64) * 20u64;
+                                    let ilt_off: |sec|::OptU64 = |sec|::align_to_u64(desc_size, 8u64);
+                                    transition !ilt_off.some {
+                                        true -> fail_table(IMPORT_TABLE_ERR_LAYOUT),
+                                        false -> {
+                                            let iat_off: |sec|::OptU64 = assign_ilt_offsets_loop(scratch_groups, lib_count, 0u64, ilt_off.value);
+                                            transition !iat_off.some || iat_off.value < ilt_off.value {
+                                                true -> fail_table(IMPORT_TABLE_ERR_LAYOUT),
+                                                false -> {
+                                                    let iat_size: u64 = iat_off.value - ilt_off.value;
+                                                    transition iat_size > 18446744073709551615u64 - iat_off.value {
+                                                        true -> fail_table(IMPORT_TABLE_ERR_LAYOUT),
+                                                        false -> {
+                                                            let names_start: u64 = iat_off.value + iat_size;
+                                                            let names_end: |sec|::OptU64 = assign_dll_name_offsets_loop(
+                                                                scratch_groups,
+                                                                lib_count,
+                                                                0u64,
+                                                                names_start
+                                                            );
+                                                            transition !names_end.some {
+                                                                true -> fail_table(IMPORT_TABLE_ERR_LAYOUT),
+                                                                false -> {
+                                                                    let hints_start: |sec|::OptU64 = |sec|::align_to_u64(names_end.value, 2u64);
+                                                                    transition !hints_start.some {
+                                                                        true -> fail_table(IMPORT_TABLE_ERR_LAYOUT),
+                                                                        false -> {
+                                                                            let total_opt: |sec|::OptU64 = assign_hint_name_offsets_loop(
+                                                                                imports,
+                                                                                scratch_hint_name_offsets,
+                                                                                0u64,
+                                                                                hints_start.value
+                                                                            );
+                                                                            transition !total_opt.some {
+                                                                                true -> fail_table(IMPORT_TABLE_ERR_LAYOUT),
+                                                                                false -> {
+                                                                                    let total_len: u64 = total_opt.value;
+                                                                                    let rva64: u64 = rdata_rva as u64;
+                                                                                    transition total_len > out_buf.length {
+                                                                                        true -> fail_table(IMPORT_TABLE_ERR_BUFFER_TOO_SMALL),
+                                                                                        false -> {
+                                                                                            transition total_len > 4294967295u64 - rva64 || iat_off.value > 4294967295u64 - rva64 {
+                                                                                                true -> fail_table(IMPORT_TABLE_ERR_RVA_OVERFLOW),
+                                                                                                false -> {
+                                                                                                    zero_u8_range(out_buf, total_len, 0u64);
+                                                                                                    zero_u64_range(out_iat_table_offsets, imports.length, 0u64);
+                                                                                                    let desc_st: u8 = emit_library_descriptors_loop(
+                                                                                                        pool,
+                                                                                                        imports,
+                                                                                                        @scratch_groups[..],
+                                                                                                        lib_count,
+                                                                                                        @scratch_next_in_library[..],
+                                                                                                        @scratch_hint_name_offsets[..],
+                                                                                                        rdata_rva,
+                                                                                                        iat_size,
+                                                                                                        out_iat_table_offsets,
+                                                                                                        out_buf,
+                                                                                                        0u64
+                                                                                                    );
+                                                                                                    transition desc_st != IMPORT_TABLE_OK {
+                                                                                                        true -> fail_table(desc_st),
+                                                                                                        false -> {
+                                                                                                            let hint_st: u8 = emit_hint_names_loop(
+                                                                                                                pool,
+                                                                                                                imports,
+                                                                                                                @scratch_hint_name_offsets[..],
+                                                                                                                out_buf,
+                                                                                                                0u64
+                                                                                                            );
+                                                                                                            transition hint_st != IMPORT_TABLE_OK {
+                                                                                                                true -> fail_table(hint_st),
+                                                                                                                false ->
+                                                                                                                    PeImportTableResult {
+                                                                                                                        status: IMPORT_TABLE_OK,
+                                                                                                                        bytes_written: total_len,
+                                                                                                                        library_count: lib_count,
+                                                                                                                        import_directory_rva: rdata_rva,
+                                                                                                                        import_directory_size: desc_size,
+                                                                                                                        iat_rva: (rva64 + iat_off.value) as u32,
+                                                                                                                        iat_size: iat_size
+                                                                                                                    }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fail_table(
+        code: u8
+    ) -> PeImportTableResult {
+        PeImportTableResult {
+            status: code,
+            bytes_written: 0u64,
+            library_count: 0u64,
+            import_directory_rva: 0u32,
+            import_directory_size: 0u64,
+            iat_rva: 0u32,
+            iat_size: 0u64
+        }
     }
 }
