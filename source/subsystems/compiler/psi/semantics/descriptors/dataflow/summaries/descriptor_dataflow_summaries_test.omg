@@ -1,5 +1,6 @@
 use module_summaries.omg as ms;
 use input_debts_and_provider.omg as idp;
+use descriptor_dataflow_summaries_entrypoints.omg as ep;
 
 public trait DescriptorDataflowSummariesTests {
     machine run()
@@ -223,4 +224,29 @@ public machine test_fail_closed_rosters_masks_orders_and_tags()
     assert_true(unknown_debt.add_direct_parameter_debt && unknown_debt.collect_borrowed_contents);
     assert_true(|idp|::symbolic_array_unknown_check(99u64, |idp|::ACCESS_SHARED, true, true) == |idp|::SYM_REJECT);
     assert_true(|idp|::symbolic_array_unknown_check(|idp|::UNKNOWN_OTHER, 99u64, false, false) == |idp|::SYM_REJECT);
+}
+
+public machine test_wired_all_descriptor_dataflow_summaries_entrypoints()
+    satisfies DescriptorDataflowSummariesTests::run
+    crashes? Trap
+{
+    // input_debts_and_provider.omg through facade
+    let debt_unk: |idp|::InputDebtFlags = |ep|::retained_input_debt_flags(99u64, true);
+    assert_true(debt_unk.add_direct_parameter_debt && debt_unk.collect_borrowed_contents);
+    assert_true(|ep|::symbolic_array_unknown_check(99u64, |idp|::ACCESS_SHARED, true, true) == |idp|::SYM_REJECT);
+
+    // module_summaries.omg through facade
+    let roster: |ms|::MachineRoster = |ms|::MachineRoster {
+        len: 2u64,
+        ids: [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    assert_true(|ep|::lookup_machine_rank(roster, 20u64) == 1u64);
+    assert_true(|ep|::lookup_machine_rank(roster, 99u64) == 8u64);
+    let graph: |ms|::SummaryGraph = |ms|::SummaryGraph {
+        len: 2u64,
+        published_mask: 3u64,
+        callee_masks: [2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    assert_true(|ep|::surviving_summaries_after_mutation(graph, 0u64) == 3u64);
+    assert_true(|ep|::surviving_summaries_after_mutation(graph, 2u64) == 0u64);
 }

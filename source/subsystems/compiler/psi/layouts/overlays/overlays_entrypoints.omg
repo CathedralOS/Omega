@@ -1,0 +1,98 @@
+// Unified package entrypoints for `psi/layouts/overlays`.
+// Wires `overlay.omg` and `target_layouts.omg` behind a single package facade.
+
+use overlay.omg as ov;
+use target_layouts.omg as tl;
+
+// --- overlay.omg ---
+
+public machine direct_bit_address(
+    byte_offset: u64,
+    width_bits: u64,
+    little_endian: bool,
+    bit: u64
+) -> u64
+    requires byte_offset <= 1000000u64
+    requires width_bits >= 1u64
+    requires width_bits <= 128u64
+    requires bit < width_bits
+{
+    |ov|::direct_bit_address(byte_offset, width_bits, little_endian, bit)
+}
+
+public machine fragmented_bit_address(
+    frags: @[|ov|::FragmentSpec],
+    len: u64,
+    bit: u64
+) -> u64
+    requires len <= frags.length
+{
+    |ov|::fragmented_bit_address(frags, len, bit)
+}
+
+public machine overlay_check_group_values(
+    fields: @[|ov|::OverlayFieldSpec],
+    fields_len: u64,
+    values: @[|ov|::FieldValueEntry],
+    values_len: u64
+) -> u8
+    requires fields_len <= fields.length
+    requires values_len <= values.length
+{
+    |ov|::overlay_check_group_values(fields, fields_len, values, values_len)
+}
+
+public machine overlay_member_group_lookup(
+    rows: @[|ov|::OverlayMemberRow],
+    len: u64,
+    record: u32,
+    field: u32
+) -> u64
+    requires len <= rows.length
+{
+    |ov|::overlay_member_group_lookup(rows, len, record, field)
+}
+
+// --- target_layouts.omg ---
+
+public machine overlapping_fields_from_sorted_intervals(
+    intervals: @[|tl|::BitInterval],
+    len: u64,
+    out: @mutable [|tl|::OverlapPair]
+) -> |tl|::OverlapSweepResult
+    requires len <= intervals.length
+    ensures result.count <= out.length
+{
+    |tl|::overlapping_fields_from_sorted_intervals(intervals, len, out)
+}
+
+public machine overlapping_fields_intersects(
+    pairs: @[|tl|::OverlapPair],
+    len: u64,
+    a: u32,
+    b: u32
+) -> bool
+    requires len <= pairs.length
+{
+    |tl|::overlapping_fields_intersects(pairs, len, a, b)
+}
+
+public machine overlapping_fields_siblings_count(
+    pairs: @[|tl|::OverlapPair],
+    len: u64,
+    field: u32
+) -> u64
+    requires len <= pairs.length
+{
+    |tl|::overlapping_fields_siblings_count(pairs, len, field)
+}
+
+public machine realization_overlay_group(
+    members: @[|tl|::TargetOverlayMember],
+    len: u64,
+    field: u32
+) -> u64
+    requires len <= members.length
+{
+    |tl|::realization_overlay_group(members, len, field)
+}

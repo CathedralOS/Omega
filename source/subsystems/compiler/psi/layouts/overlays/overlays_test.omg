@@ -2,6 +2,7 @@
 
 use overlay.omg as ov;
 use target_layouts.omg as tl;
+use overlays_entrypoints.omg as ep;
 
 public data TestBufs {
     frags: [|ov|::FragmentSpec; 4];
@@ -161,4 +162,30 @@ public machine group_lookup_test(
     require_true(|tl|::realization_overlay_group(@bufs.target_members[..], 2u64, 4u32) == |tl|::TARGET_GROUP_NOT_FOUND);
     require_true(|tl|::realization_overlay_group(@bufs.target_members[..], 2u64, 9u32) == |tl|::TARGET_GROUP_NOT_FOUND);
     require_true(|tl|::realization_overlay_group(@bufs.target_members[..], 0u64, 2u32) == |tl|::TARGET_GROUP_NOT_FOUND);
+}
+
+public machine test_wired_all_overlays_entrypoints(
+    bufs: @mutable TestBufs
+)
+    satisfies OverlaysTests::run
+    crashes? Trap
+{
+    // overlay.omg through facade
+    require_true(|ep|::direct_bit_address(2u64, 16u64, true, 0u64) == 16u64);
+    require_true(|ep|::direct_bit_address(2u64, 16u64, false, 0u64) == 24u64);
+    bufs.ov_members[0u64] = |ov|::OverlayMemberRow { record: 4u32, field: 1u32, group_idx: 3u64 };
+    require_true(|ep|::overlay_member_group_lookup(@bufs.ov_members[..], 1u64, 4u32, 1u32) == 3u64);
+    require_true(|ep|::overlay_member_group_lookup(@bufs.ov_members[..], 1u64, 4u32, 9u32) == |ov|::GROUP_NOT_FOUND);
+
+    // target_layouts.omg through facade
+    bufs.intervals[0u64] = |tl|::BitInterval { start: 0u64, end: 8u64, field_id: 1u32 };
+    bufs.intervals[1u64] = |tl|::BitInterval { start: 4u64, end: 12u64, field_id: 2u32 };
+    let sweep: |tl|::OverlapSweepResult = |ep|::overlapping_fields_from_sorted_intervals(@bufs.intervals[..], 2u64, @mutable bufs.pairs[..]);
+    require_true(sweep.ok && sweep.count == 2u64);
+    require_true(|ep|::overlapping_fields_intersects(@bufs.pairs[..], sweep.count, 1u32, 2u32));
+    require_true(!|ep|::overlapping_fields_intersects(@bufs.pairs[..], sweep.count, 1u32, 9u32));
+    require_true(|ep|::overlapping_fields_siblings_count(@bufs.pairs[..], sweep.count, 1u32) == 1u64);
+    bufs.target_members[0u64] = |tl|::TargetOverlayMember { field: 5u32, group: 11u64 };
+    require_true(|ep|::realization_overlay_group(@bufs.target_members[..], 1u64, 5u32) == 11u64);
+    require_true(|ep|::realization_overlay_group(@bufs.target_members[..], 1u64, 6u32) == |tl|::TARGET_GROUP_NOT_FOUND);
 }

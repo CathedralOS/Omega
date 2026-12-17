@@ -2,6 +2,7 @@
 
 use arrivals.omg;
 use residences.omg;
+use descriptor_residences_entrypoints.omg as ep;
 
 public trait PsiSemanticsDescriptorResidencesTests {
     machine run()
@@ -319,4 +320,36 @@ public machine compact_reachable_flow_subgraph_test()
     let empty_derivs: [|residences|::ResidenceDerivRow; 0] = [];
     let empty_edges: [|residences|::ResidenceEdgeRow; 0] = [];
     assert_true(|residences|::compute_residence_live_mask(@bad_steps[..], @empty_derivs[..], @empty_edges[..], 0u64, 0u64, true) == 255u64);
+}
+
+public machine test_wired_all_descriptor_residences_entrypoints()
+    satisfies PsiSemanticsDescriptorResidencesTests::run
+    crashes? Trap
+{
+    // arrivals.omg through facade
+    assert_true(|ep|::flow_source_has_exact_location(|arrivals|::SRC_LOCATION));
+    assert_true(!|ep|::flow_source_has_exact_location(99u8));
+    assert_true(|ep|::flow_binding_accepts(|arrivals|::ACCESS_SHARED_BORROW, |arrivals|::ACCESS_SHARED_BORROW));
+    assert_true(!|ep|::flow_binding_accepts(|arrivals|::ACCESS_SHARED_BORROW, |arrivals|::ACCESS_MUTABLE_BORROW));
+
+    // residences.omg through facade
+    let bad_steps: [|residences|::ResidenceStepRow; 1] = [|residences|::ResidenceStepRow { observed_loc_mask: 0u64, defined_loc_mask: 0u64, may_escape: false, derivs_start: 0u64, derivs_len: 0u64, edges_start: 5u64, edges_len: 2u64 }];
+    let empty_derivs: [|residences|::ResidenceDerivRow; 0] = [];
+    let empty_edges: [|residences|::ResidenceEdgeRow; 0] = [];
+    assert_true(|ep|::compute_residence_live_mask(@bad_steps[..], @empty_derivs[..], @empty_edges[..], 0u64, 0u64, true) == 255u64);
+
+    let offsets: [u64; 3] = [0u64, 1u64, 1u64];
+    let targets: [u64; 1] = [1u64];
+    mutable pred_offsets: [u64; 3];
+    mutable write_cursors: [u64; 2];
+    mutable pred_sources: [u64; 2];
+    let written: u64 = |ep|::build_flow_predecessors_csr(
+        @offsets[..],
+        @targets[..],
+        2u64,
+        @mutable pred_offsets[..],
+        @mutable write_cursors[..],
+        @mutable pred_sources[..]
+    );
+    assert_true(written == 1u64 && pred_sources[0u64] == 0u64);
 }

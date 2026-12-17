@@ -1,0 +1,140 @@
+// Unified package entrypoints for `psi/semantics/descriptors/dataflow/transfer`.
+// Wires `overlap_tracker.omg` and `transfer_policy.omg` behind a single package facade.
+
+use overlap_tracker.omg as ot;
+use transfer_policy.omg as tp;
+
+// --- overlap_tracker.omg ---
+
+public machine loc_whole(
+    root: u64
+) -> |ot|::Location4
+    ensures result.len == 0u64
+{
+    |ot|::loc_whole(root)
+}
+
+public machine loc_1(
+    root: u64,
+    s0: u64
+) -> |ot|::Location4
+    ensures result.len == 1u64
+{
+    |ot|::loc_1(root, s0)
+}
+
+public machine loc_2(
+    root: u64,
+    s0: u64,
+    s1: u64
+) -> |ot|::Location4
+    ensures result.len == 2u64
+{
+    |ot|::loc_2(root, s0, s1)
+}
+
+public machine loc_3(
+    root: u64,
+    s0: u64,
+    s1: u64,
+    s2: u64
+) -> |ot|::Location4
+    ensures result.len == 3u64
+{
+    |ot|::loc_3(root, s0, s1, s2)
+}
+
+public machine loc_contains(
+    outer: |ot|::Location4,
+    inner: |ot|::Location4
+) -> bool
+    requires outer.len <= 4u64
+    requires inner.len <= 4u64
+{
+    |ot|::loc_contains(outer, inner)
+}
+
+public machine loc_equal(
+    a: |ot|::Location4,
+    b: |ot|::Location4
+) -> bool
+    requires a.len <= 4u64
+    requires b.len <= 4u64
+{
+    |ot|::loc_equal(a, b)
+}
+
+public machine overlap_tracker_check_and_insert(
+    entries: @mutable [|ot|::WriteDestination],
+    count: u64,
+    location: |ot|::Location4,
+    strong: bool,
+    parameter: u64
+) -> |ot|::InsertOutcome
+    requires count <= entries.length
+    ensures result.count <= entries.length
+{
+    |ot|::overlap_tracker_check_and_insert(entries, count, location, strong, parameter)
+}
+
+public machine compact_sorted_locations_in_place(
+    locations: @mutable [|ot|::Location4],
+    item_count: u64
+) -> u64
+    requires item_count <= locations.length
+    ensures result <= item_count
+{
+    |ot|::compact_sorted_locations_in_place(locations, item_count)
+}
+
+public machine sort_and_dedup_last_wins(
+    updates: @mutable [|ot|::KeyedUpdateRow]
+) -> |ot|::UpdateBatch {
+    |ot|::sort_and_dedup_last_wins(updates)
+}
+
+public machine retain_changed_assignments(
+    slots: @[|ot|::KeyedUpdateRow],
+    assigned: @mutable [|ot|::KeyedUpdateRow]
+) -> |ot|::UpdateBatch {
+    |ot|::retain_changed_assignments(slots, assigned)
+}
+
+// --- transfer_policy.omg ---
+
+public machine can_keep_exact_storage(
+    flags: |tp|::ProjectionFlags
+) -> bool {
+    |tp|::can_keep_exact_storage(flags)
+}
+
+public machine is_initialized_parameter(
+    is_parameter: bool,
+    is_write_only_borrow: bool,
+    is_descriptor: bool
+) -> bool {
+    |tp|::is_initialized_parameter(is_parameter, is_write_only_borrow, is_descriptor)
+}
+
+public machine substitution_key_kind(
+    origin_kind: u64
+) -> u64 {
+    |tp|::substitution_key_kind(origin_kind)
+}
+
+public machine should_invalidate_unknown_contents(
+    value_is_known: bool,
+    ends_with_unknown_contents: bool,
+    actual_contains_location: bool
+) -> bool {
+    |tp|::should_invalidate_unknown_contents(value_is_known, ends_with_unknown_contents, actual_contains_location)
+}
+
+public machine validate_cleanup_sequence(
+    calls: @[|tp|::CleanupCallMeta],
+    target_edge: u64
+) -> |tp|::CleanupValidationResult
+    requires target_edge != 0u64
+{
+    |tp|::validate_cleanup_sequence(calls, target_edge)
+}
