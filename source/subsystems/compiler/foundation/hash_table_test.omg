@@ -1,0 +1,143 @@
+// Positive and fail-closed negative twin tests for `compiler_foundation`'s
+// wired `hash_table.omg` facade over `compiler_hash_table`.
+
+use hash_table.omg as ht;
+use {compiler_hash_table}/fnv_table.omg as fnv_ht;
+
+public data FoundationHashTableTestBufs {
+    small_buckets: [|fnv_ht|::FnvBucketEntry; 8];
+    small_dirty: [u32; 8];
+    grown_buckets: [|fnv_ht|::FnvBucketEntry; 16];
+    grown_dirty: [u32; 16];
+    odd_buckets: [|fnv_ht|::FnvBucketEntry; 6];
+    odd_dirty: [u32; 6];
+}
+
+public data FoundationHashTableTestFn = machine(bufs: @mutable FoundationHashTableTestBufs) crashes? Trap;
+
+public machine with_foundation_hash_table_bufs<const Test: FoundationHashTableTestFn>()
+    crashes? Trap
+{
+    mutable bufs: FoundationHashTableTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait FoundationHashTableTests {
+    machine run(
+        bufs: @mutable FoundationHashTableTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_wired_foundation_hash_table_insert_rehash_reset_and_refusals(
+    bufs: @mutable FoundationHashTableTestBufs
+)
+    satisfies FoundationHashTableTests::run
+    crashes? Trap
+{
+    let pool: @[u8] = "k0k1k2k3k4k5k0";
+    mutable state: |fnv_ht|::FnvTableState = |ht|::init_span_hash_table();
+
+    // Positive: insert 5 distinct keys into 8-slot table (70% ceiling: 5*10 <= 8*7).
+    require_ok(|ht|::insert_span_key(@mutable state, @mutable bufs.small_buckets[..], @mutable bufs.small_dirty[..], pool, 0u64, 2u64, 1u32, 11u32).status == |fnv_ht|::FNV_STATUS_INSERTED);
+    require_ok(|ht|::insert_span_key(@mutable state, @mutable bufs.small_buckets[..], @mutable bufs.small_dirty[..], pool, 2u64, 2u64, 1u32, 12u32).status == |fnv_ht|::FNV_STATUS_INSERTED);
+    require_ok(|ht|::insert_span_key(@mutable state, @mutable bufs.small_buckets[..], @mutable bufs.small_dirty[..], pool, 4u64, 2u64, 1u32, 13u32).status == |fnv_ht|::FNV_STATUS_INSERTED);
+    require_ok(|ht|::insert_span_key(@mutable state, @mutable bufs.small_buckets[..], @mutable bufs.small_dirty[..], pool, 6u64, 2u64, 1u32, 14u32).status == |fnv_ht|::FNV_STATUS_INSERTED);
+    require_ok(|ht|::insert_span_key(@mutable state, @mutable bufs.small_buckets[..], @mutable bufs.small_dirty[..], pool, 8u64, 2u64, 1u32, 15u32).status == |fnv_ht|::FNV_STATUS_INSERTED);
+
+    // Duplicate text at a distinct offset ("k0" at 12..14) deduplicates cleanly to 11u32.
+    let dup: |fnv_ht|::FnvInsertResult = |ht|::insert_span_key(
+        @mutable state,
+        @mutable bufs.small_buckets[..],
+        @mutable bufs.small_dirty[..],
+        pool,
+        12u64,
+        2u64,
+        1u32,
+        99u32
+    );
+    require_ok(dup.status == |fnv_ht|::FNV_STATUS_EXISTING && dup.value_id == 11u32 && state.entry_count == 5u64);
+
+    // 6th distinct key hits >70% load and requests grow (`FNV_STATUS_NEED_GROW`).
+    let need_grow: |fnv_ht|::FnvInsertResult = |ht|::insert_span_key(
+        @mutable state,
+        @mutable bufs.small_buckets[..],
+        @mutable bufs.small_dirty[..],
+        pool,
+        10u64,
+        2u64,
+        1u32,
+        16u32
+    );
+    require_ok(need_grow.status == |fnv_ht|::FNV_STATUS_NEED_GROW);
+
+    // Rehash into 16-slot table in O(dirty) and insert the 6th key.
+    let rehashed: |fnv_ht|::FnvRehashResult = |ht|::rehash_span_table_into(
+        state,
+        @bufs.small_buckets[..],
+        @bufs.small_dirty[..],
+        pool,
+        @mutable bufs.grown_buckets[..],
+        @mutable bufs.grown_dirty[..]
+    );
+    require_ok(rehashed.ok && rehashed.state.entry_count == 5u64);
+    mutable grown_state: |fnv_ht|::FnvTableState = rehashed.state;
+    let ins6: |fnv_ht|::FnvInsertResult = |ht|::insert_span_key(
+        @mutable grown_state,
+        @mutable bufs.grown_buckets[..],
+        @mutable bufs.grown_dirty[..],
+        pool,
+        10u64,
+        2u64,
+        1u32,
+        16u32
+    );
+    require_ok(ins6.status == |fnv_ht|::FNV_STATUS_INSERTED && grown_state.entry_count == 6u64);
+    let lk6: |fnv_ht|::FnvLookupResult = |ht|::lookup_span_key(@bufs.grown_buckets[..], pool, 10u64, 2u64, 1u32);
+    require_ok(lk6.found && lk6.value_id == 16u32);
+    require_ok(|ht|::hash_span_key(pool, 0u64, 2u64, 1u32) == |ht|::hash_span_key(pool, 12u64, 2u64, 1u32));
+
+    // O(dirty) reset clears strictly the 6 dirty entries.
+    require_ok(|ht|::reset_span_table(@mutable grown_state, @mutable bufs.grown_buckets[..], @bufs.grown_dirty[..]) == 6u64);
+    require_ok(grown_state.entry_count == 0u64 && !|ht|::lookup_span_key(@bufs.grown_buckets[..], pool, 10u64, 2u64, 1u32).found);
+
+    // Negative 1: empty sentinel value_id (0u32) fails closed (`FNV_STATUS_INVALID`).
+    require_ok(|ht|::insert_span_key(
+        @mutable grown_state,
+        @mutable bufs.grown_buckets[..],
+        @mutable bufs.grown_dirty[..],
+        pool,
+        0u64,
+        2u64,
+        1u32,
+        |fnv_ht|::FNV_EMPTY_VALUE
+    ).status == |fnv_ht|::FNV_STATUS_INVALID);
+
+    // Negative 2: non-power-of-two capacity (6) fails closed on insert and rehash.
+    mutable odd_state: |fnv_ht|::FnvTableState = |ht|::init_span_hash_table();
+    require_ok(|ht|::insert_span_key(@mutable odd_state, @mutable bufs.odd_buckets[..], @mutable bufs.odd_dirty[..], pool, 0u64, 2u64, 1u32, 21u32).status == |fnv_ht|::FNV_STATUS_INVALID);
+    require_ok(!|ht|::rehash_span_table_into(
+        state,
+        @bufs.small_buckets[..],
+        @bufs.small_dirty[..],
+        pool,
+        @mutable bufs.odd_buckets[..],
+        @mutable bufs.odd_dirty[..]
+    ).ok);
+
+    // Negative 3: out-of-bounds span fails closed (`FNV_STATUS_INVALID`).
+    require_ok(|ht|::insert_span_key(@mutable grown_state, @mutable bufs.grown_buckets[..], @mutable bufs.grown_dirty[..], pool, 13u64, 4u64, 1u32, 22u32).status == |fnv_ht|::FNV_STATUS_INVALID);
+}
