@@ -67,8 +67,15 @@ public data SavedRegEntry [copy] {
     offset: u64;
 }
 
+public const LABEL_NONE: u8 = 0u8;
+public const LABEL_FUNCTION: u8 = 1u8;
+public const LABEL_BLOCK: u8 = 2u8;
+public const LABEL_LOCAL: u8 = 3u8;
+public const LABEL_INDIRECT_DISPATCH: u8 = 4u8;
+
 public data AlphaInst [copy] {
     kind: u8;
+    label_kind: u8;
     dst: AlphaReg;
     src: AlphaReg;
     imm: u64;
@@ -108,6 +115,7 @@ public machine inst_op0(
 ) -> AlphaInst {
     AlphaInst {
         kind: kind,
+        label_kind: LABEL_NONE,
         dst: reg_fixed(0u8),
         src: reg_fixed(0u8),
         imm: 0u64
@@ -120,9 +128,23 @@ public machine inst_imm_only(
 ) -> AlphaInst {
     AlphaInst {
         kind: kind,
+        label_kind: LABEL_NONE,
         dst: reg_fixed(0u8),
         src: reg_fixed(0u8),
         imm: imm
+    }
+}
+
+public machine inst_jump_label(
+    label_kind: u8,
+    target: u64
+) -> AlphaInst {
+    AlphaInst {
+        kind: INST_JUMP,
+        label_kind: label_kind,
+        dst: reg_fixed(0u8),
+        src: reg_fixed(0u8),
+        imm: target
     }
 }
 
@@ -130,7 +152,13 @@ public machine inst_reg1(
     kind: u8,
     dst: AlphaReg
 ) -> AlphaInst {
-    AlphaInst { kind: kind, dst: dst, src: reg_fixed(0u8), imm: 0u64 }
+    AlphaInst {
+        kind: kind,
+        label_kind: LABEL_NONE,
+        dst: dst,
+        src: reg_fixed(0u8),
+        imm: 0u64
+    }
 }
 
 public machine inst_reg_imm(
@@ -138,7 +166,13 @@ public machine inst_reg_imm(
     dst: AlphaReg,
     imm: u64
 ) -> AlphaInst {
-    AlphaInst { kind: kind, dst: dst, src: reg_fixed(0u8), imm: imm }
+    AlphaInst {
+        kind: kind,
+        label_kind: LABEL_NONE,
+        dst: dst,
+        src: reg_fixed(0u8),
+        imm: imm
+    }
 }
 
 public machine inst_reg2(
@@ -146,7 +180,13 @@ public machine inst_reg2(
     dst: AlphaReg,
     src: AlphaReg
 ) -> AlphaInst {
-    AlphaInst { kind: kind, dst: dst, src: src, imm: 0u64 }
+    AlphaInst {
+        kind: kind,
+        label_kind: LABEL_NONE,
+        dst: dst,
+        src: src,
+        imm: 0u64
+    }
 }
 
 public machine inst_reg2_imm(
@@ -155,7 +195,13 @@ public machine inst_reg2_imm(
     src: AlphaReg,
     imm: u64
 ) -> AlphaInst {
-    AlphaInst { kind: kind, dst: dst, src: src, imm: imm }
+    AlphaInst {
+        kind: kind,
+        label_kind: LABEL_NONE,
+        dst: dst,
+        src: src,
+        imm: imm
+    }
 }
 
 public machine is_allocatable_alpha_reg(

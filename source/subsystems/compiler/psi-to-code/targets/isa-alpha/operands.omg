@@ -1,0 +1,283 @@
+// Describe selected Alpha instructions to shared register placement.
+// Fixed scratch and staging registers live outside the allocation window.
+// A parallel move into another block binds its parameters there, never in the sender.
+// 1:1 Omega port of `source-rust/subsystems/compiler/psi-to-code/targets/isa-alpha/selection/operands.rs`.
+
+use binding.omg as ab;
+
+public const FIRST_STAGING_REG: u8 = 128u8;
+
+public const OPERANDS_OK: u8 = 0u8;
+public const OPERANDS_ERR_INST_OVERFLOW: u8 = 1u8;
+public const OPERANDS_ERR_SUCC_OVERFLOW: u8 = 2u8;
+
+public data AlphaScalarInstruction [copy] {
+    read_count: u8;
+    read0: u64;
+    read1: u64;
+    has_write: bool;
+    write_value: u64;
+    is_call: bool;
+}
+
+public data AlphaBlockDescription [copy] {
+    status: u8;
+    source_block: u64;
+    instruction_count: u64;
+    successor_count: u64;
+}
+
+data OperandSummary [copy] {
+    inst: AlphaScalarInstruction;
+    has_successor: bool;
+    successor_block: u64;
+}
+
+machine summarize_instruction(
+    inst: |ab|::AlphaInst
+) -> OperandSummary {
+    let k: u8 = inst.kind;
+    let dst_v: bool = inst.dst.is_value;
+    let src_v: bool = inst.src.is_value;
+    let empty_inst: AlphaScalarInstruction = AlphaScalarInstruction {
+        read_count: 0u8,
+        read0: 0u64,
+        read1: 0u64,
+        has_write: false,
+        write_value: 0u64,
+        is_call: false
+    };
+    transition {
+        k == |ab|::INST_IMM ->
+            OperandSummary {
+                inst: AlphaScalarInstruction {
+                    read_count: 0u8,
+                    read0: 0u64,
+                    read1: 0u64,
+                    has_write: dst_v,
+                    write_value: match dst_v {
+                        true -> inst.dst.value_id,
+                        false -> 0u64
+                    },
+                    is_call: false
+                },
+                has_successor: false,
+                successor_block: 0u64
+            },
+        k == |ab|::INST_MOV && dst_v && !src_v && inst.src.reg_num >= FIRST_STAGING_REG ->
+            // Parallel move from staging bank binds in receiver block, never in sender.
+            OperandSummary {
+                inst: empty_inst,
+                has_successor: false,
+                successor_block: 0u64
+            },
+        k == |ab|::INST_MOV || k == |ab|::INST_LOAD_BYTE || k == |ab|::INST_LOAD ->
+            OperandSummary {
+                inst: AlphaScalarInstruction {
+                    read_count: match src_v {
+                        true -> 1u8,
+                        false -> 0u8
+                    },
+                    read0: match src_v {
+                        true -> inst.src.value_id,
+                        false -> 0u64
+                    },
+                    read1: 0u64,
+                    has_write: dst_v,
+                    write_value: match dst_v {
+                        true -> inst.dst.value_id,
+                        false -> 0u64
+                    },
+                    is_call: false
+                },
+                has_successor: false,
+                successor_block: 0u64
+            },
+        k == |ab|::INST_ADD || k == |ab|::INST_SUB || k == |ab|::INST_MUL || k == |ab|::INST_DIV || k == |ab|::INST_MOD -> {
+            let r_count: u8 = match dst_v && src_v {
+                true -> 2u8,
+                false ->
+                    match dst_v || src_v {
+                        true -> 1u8,
+                        false -> 0u8
+                    }
+            };
+            let r0: u64 = match dst_v {
+                true -> inst.dst.value_id,
+                false ->
+                    match src_v {
+                        true -> inst.src.value_id,
+                        false -> 0u64
+                    }
+            };
+            let r1: u64 = match dst_v && src_v {
+                true -> inst.src.value_id,
+                false -> 0u64
+            };
+            OperandSummary {
+                inst: AlphaScalarInstruction {
+                    read_count: r_count,
+                    read0: r0,
+                    read1: r1,
+                    has_write: dst_v,
+                    write_value: match dst_v {
+                        true -> inst.dst.value_id,
+                        false -> 0u64
+                    },
+                    is_call: false
+                },
+                has_successor: false,
+                successor_block: 0u64
+            }
+        },
+        k == |ab|::INST_STORE_BYTE || k == |ab|::INST_STORE || k == |ab|::INST_JUMP_LESS || k == |ab|::INST_JUMP_EQUAL -> {
+            let r_count: u8 = match dst_v && src_v {
+                true -> 2u8,
+                false ->
+                    match dst_v || src_v {
+                        true -> 1u8,
+                        false -> 0u8
+                    }
+            };
+            let r0: u64 = match dst_v {
+                true -> inst.dst.value_id,
+                false ->
+                    match src_v {
+                        true -> inst.src.value_id,
+                        false -> 0u64
+                    }
+            };
+            let r1: u64 = match dst_v && src_v {
+                true -> inst.src.value_id,
+                false -> 0u64
+            };
+            OperandSummary {
+                inst: AlphaScalarInstruction {
+                    read_count: r_count,
+                    read0: r0,
+                    read1: r1,
+                    has_write: false,
+                    write_value: 0u64,
+                    is_call: false
+                },
+                has_successor: false,
+                successor_block: 0u64
+            }
+        },
+        k == |ab|::INST_JUMP_ZERO || k == |ab|::INST_WRITE || k == |ab|::INST_HALT ->
+            OperandSummary {
+                inst: AlphaScalarInstruction {
+                    read_count: match dst_v {
+                        true -> 1u8,
+                        false -> 0u8
+                    },
+                    read0: match dst_v {
+                        true -> inst.dst.value_id,
+                        false -> 0u64
+                    },
+                    read1: 0u64,
+                    has_write: false,
+                    write_value: 0u64,
+                    is_call: false
+                },
+                has_successor: false,
+                successor_block: 0u64
+            },
+        k == |ab|::INST_JUMP && inst.label_kind == |ab|::LABEL_BLOCK -> OperandSummary {
+                inst: empty_inst,
+                has_successor: true,
+                successor_block: inst.imm
+            },
+        k == |ab|::INST_CALL ->
+            OperandSummary {
+                inst: AlphaScalarInstruction {
+                    read_count: 0u8,
+                    read0: 0u64,
+                    read1: 0u64,
+                    has_write: false,
+                    write_value: 0u64,
+                    is_call: true
+                },
+                has_successor: false,
+                successor_block: 0u64
+            },
+        _ -> OperandSummary {
+                inst: empty_inst,
+                has_successor: false,
+                successor_block: 0u64
+            }
+    }
+}
+
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-alpha/selection/operands.rs::block`.
+public machine describe_alpha_block(
+    source_block: u64,
+    code: @[|ab|::AlphaInst],
+    out_instructions: @mutable [AlphaScalarInstruction],
+    out_successors: @mutable [u64]
+) -> AlphaBlockDescription {
+    scan_code(source_block, code, out_instructions, out_successors, 0u64, 0u64, 0u64)
+
+    machine scan_code(
+        src_block: u64,
+        items: @[|ab|::AlphaInst],
+        out_insts: @mutable [AlphaScalarInstruction],
+        out_succs: @mutable [u64],
+        idx: u64,
+        inst_written: u64,
+        succ_written: u64
+    ) -> AlphaBlockDescription
+        requires idx <= items.length
+        requires inst_written <= out_insts.length
+        requires succ_written <= out_succs.length
+        terminates by items.length - idx
+    {
+        match idx == items.length {
+            true -> AlphaBlockDescription {
+                    status: OPERANDS_OK,
+                    source_block: src_block,
+                    instruction_count: inst_written,
+                    successor_count: succ_written
+                },
+            false -> {
+                let summary: OperandSummary = summarize_instruction(items[idx]);
+                match summary.has_successor {
+                    true ->
+                        match succ_written >= out_succs.length {
+                            true ->
+                                AlphaBlockDescription {
+                                    status: OPERANDS_ERR_SUCC_OVERFLOW,
+                                    source_block: src_block,
+                                    instruction_count: inst_written,
+                                    successor_count: succ_written
+                                },
+                            false -> {
+                                out_succs[succ_written] = summary.successor_block;
+                                scan_code(src_block, items, out_insts, out_succs, idx + 1u64, inst_written, succ_written + 1u64)
+                            }
+                        },
+                    false -> {
+                        let keep: bool = summary.inst.is_call || summary.inst.read_count > 0u8 || summary.inst.has_write;
+                        match keep {
+                            false -> scan_code(src_block, items, out_insts, out_succs, idx + 1u64, inst_written, succ_written),
+                            true ->
+                                match inst_written >= out_insts.length {
+                                    true ->
+                                        AlphaBlockDescription {
+                                            status: OPERANDS_ERR_INST_OVERFLOW,
+                                            source_block: src_block,
+                                            instruction_count: inst_written,
+                                            successor_count: succ_written
+                                        },
+                                    false -> {
+                                        out_insts[inst_written] = summary.inst;
+                                        scan_code(src_block, items, out_insts, out_succs, idx + 1u64, inst_written + 1u64, succ_written)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
