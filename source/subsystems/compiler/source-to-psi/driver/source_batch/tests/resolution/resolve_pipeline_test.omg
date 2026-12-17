@@ -3369,6 +3369,20 @@ public machine test_application_publishes_lossless_integer_casts()
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
     check(
+        "machine number(flag: bool) -> i8 { flag as i8 } machine main() { let n: i8 = number(true); }",
+        true,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(
+        "machine number(a: bool, b: bool) -> u1 { (a && b) as u1 } machine main() { let n: u1 = number(true, false); }",
+        true,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(
         "machine plus(x: u8) -> u16 { (x as u16) + 1u16 } machine main() { let n: u16 = plus(255u8); }",
         true,
         @mutable workspace,
