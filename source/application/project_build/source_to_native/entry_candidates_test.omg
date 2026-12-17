@@ -141,6 +141,21 @@ public machine physical_slot_and_storage_parent(
                 @mutable storage.workspace,
                 @mutable storage.shapes
             ));
+            // The projected machine is required even though the enclosing
+            // conformance has no root binding on this page.
+            wrong.root_syms[root] = |symbols|::SYMBOL_NONE;
+            require_true(!|plans|::prepare_policy(
+                @storage.names.records_page,
+                source,
+                helpers,
+                @storage.calling_page.roots,
+                storage.names.source_id,
+                6,
+                wrong,
+                @mutable surface.types,
+                @mutable storage.workspace,
+                @mutable storage.shapes
+            ));
             wrong = storage.names.plan;
             wrong.vocabulary_id = 99;
             require_true(!|plans|::prepare_policy(

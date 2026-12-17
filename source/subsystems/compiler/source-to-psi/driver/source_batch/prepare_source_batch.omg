@@ -17,6 +17,17 @@ data Pass [copy] {
     case Bodies;
     case Requested;
     case Records;
+    case Machines(declarations: bool);
+}
+
+machine declares(
+    phase: Pass
+) -> bool {
+    match phase {
+        Pass::Declarations -> true,
+        Pass::Machines { declarations } -> declarations,
+        _ -> false
+    }
 }
 
 // Prepare whole-program declarations, constants, data layouts, predicates,
@@ -161,9 +172,10 @@ machine prepare_roots(
     transition index < roots.count && |pside|::is_ok(prepared) {
         false -> {},
         true -> {
-            let declarations: bool = phase in Pass::Declarations;
+            let declarations: bool = declares(phase);
             let root: |parser|::Root = roots.items[index];
             match root {
+                _ if phase in Pass::Machines && !(root in |parser|::Root::Machine) -> {},
                 _ if phase in Pass::Records && !(root in |parser|::Root::Data) -> {},
                 |parser|::Root::Machine { declaration } -> {
                     let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_MACHINE, prepared);
@@ -219,17 +231,6 @@ machine prepare_roots(
                         true -> {
                             let symbol: u32 = lookup(resolved, symbols, index, |rside|::KIND_CONSTANT, prepared);
                             |stage04_prepare|::prepare_constant(@roots.tables, resolved, typed, declaration.initializer, symbol, initializers, prepared);
-                        },
-                        false -> {}
-                    },
-                |parser|::Root::Trait { declaration } ->
-                    match !declarations && declaration.is_boundary {
-                        true -> {
-                            let owner: u32 = lookup(resolved, symbols, index, |rside|::KIND_TRAIT, prepared);
-                            match owner != |rside|::SYMBOL_NONE && |pside|::is_ok(prepared) {
-                                true -> prepare_boundary_requirement_clauses(roots, resolved, typed, declaration.machines, owner, 0, prepared),
-                                false -> {}
-                            };
                         },
                         false -> {}
                     },
@@ -410,7 +411,7 @@ machine take_body(
 ) -> bool {
     let id: u64 = symbol as u64;
     transition {
-        !|pside|::needs_call(resolved, symbol) -> phase in Pass::Bodies,
+        !|pside|::needs_call(resolved, symbol) -> phase in Pass::Bodies || phase in Pass::Machines,
         id == 0 || id > prepared.bodies.length || !(prepared.bodies[id - 1] in |pside|::BodyDemand::Pending) -> false,
         prepared.pending_bodies == 0 || prepared.prepared_bodies >= prepared.bodies.length -> {
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol);
@@ -493,7 +494,7 @@ machine visit(
             ModuleResult::InvalidPage { source_id: id },
         _ -> {
             match phase {
-                _ if phase in Pass::Declarations || phase in Pass::Records -> {
+                _ if declares(phase) || phase in Pass::Records -> {
                     page.source_id = id;
                     page.generation = binding.generation;
                     page.module_scope = binding.module_scope;
@@ -585,20 +586,25 @@ public machine prepare_forwarding_call(
             // and restore the provider's occurrences on refusal as well.
             |stage04_prepare|::init_prepared_side_table(prepared);
             let layouts: ModuleResult = visit(vocabulary, records, record_types, Pass::Records, resolved, typed, prepared, @mutable output[2]);
+            // The provider and helper bindings contain only machine roots.
+            // The inline provider already has a qualified root. Its enclosing
+            // conformance is not a second declaration in this projection.
+            let headers: Pass = Pass::Machines { declarations: true };
+            let bodies: Pass = Pass::Machines { declarations: false };
             let first: ModuleResult = match layouts in ModuleResult::Complete {
-                true -> visit(roots, entry, entry_types, Pass::Declarations, resolved, typed, prepared, @mutable output[0]),
+                true -> visit(roots, entry, entry_types, headers, resolved, typed, prepared, @mutable output[0]),
                 false -> layouts
             };
             let declarations: ModuleResult = match first in ModuleResult::Complete {
-                true -> visit(helpers, imported, helper_types, Pass::Declarations, resolved, typed, prepared, @mutable output[1]),
+                true -> visit(helpers, imported, helper_types, headers, resolved, typed, prepared, @mutable output[1]),
                 false -> first
             };
             let body: ModuleResult = match declarations in ModuleResult::Complete {
-                true -> visit(roots, entry, entry_types, Pass::Bodies, resolved, typed, prepared, @mutable output[0]),
+                true -> visit(roots, entry, entry_types, bodies, resolved, typed, prepared, @mutable output[0]),
                 false -> declarations
             };
             let result: ModuleResult = match body in ModuleResult::Complete {
-                true -> visit(helpers, imported, helper_types, Pass::Bodies, resolved, typed, prepared, @mutable output[1]),
+                true -> visit(helpers, imported, helper_types, bodies, resolved, typed, prepared, @mutable output[1]),
                 false -> body
             };
             match finish(result, entry.source_id, entry, entry_types, resolved, typed, prepared) {
