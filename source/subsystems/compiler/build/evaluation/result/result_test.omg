@@ -1,9 +1,11 @@
 use {omega_record_storage}/limits.omg as lim;
 use {omega_record_storage}/writer.omg as rw;
 use {omega_record_storage}/reader.omg as rr;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use compile_failure.omg as cf;
 use evaluation_config.omg as cfg;
 use bundled_record_codec.omg as br;
+use result_entrypoints.omg as rep;
 
 public trait BuildEvaluationResultTests {
     machine run()
@@ -542,6 +544,45 @@ public machine test_source_free_executed_build_entry_rejoin()
     mutable non_machine_entry: |cfg|::ExecutedEntryDescriptor = anon_entry;
     non_machine_entry.is_machine_symbol = false;
     match |cfg|::rejoin_executed_build_entry(non_machine_entry, @owned_candidate[..]).status == |cfg|::REJOIN_ERR_ABSENT_OR_CHANGED {
+        true -> {},
+        false -> fail()
+    };
+}
+
+public machine test_wired_all_evaluation_result_entrypoints()
+    satisfies BuildEvaluationResultTests::run
+    crashes? Trap
+{
+    // 1. bundled_record_codec.omg (positive tag <= max_tag vs fail-closed tag > max_tag)
+    mutable w: |rw|::RecordWriter;
+    |rw|::rw_init(@mutable w, |lim|::record_limits_default());
+    mutable out: [u8; 16];
+    let st_ok: |lim|::RecordStatus = |rep|::eval_result_write_bounded_tag(@mutable w, @mutable out[..], 2u8, 3u8);
+    let st_bad: |lim|::RecordStatus = |rep|::eval_result_write_bounded_tag(@mutable w, @mutable out[..], 5u8, 3u8);
+    match st_ok.code == |lim|::REC_OK && st_bad.code != |lim|::REC_OK {
+        true -> {},
+        false -> fail()
+    };
+
+    // 2. compile_failure.omg
+    let fsum: |cf|::CompileFailureSummary = |rep|::eval_result_failure_from_diagnostics(3u64);
+    match fsum.diagnostic_count == 3u64 {
+        true -> {},
+        false -> fail()
+    };
+
+    // 3. evaluation_config.omg
+    mutable ca: |cfg|::ComputedBuildConfigSummary;
+    mutable cb: |cfg|::ComputedBuildConfigSummary;
+    match |rep|::eval_result_computed_config_eq(ca, cb) {
+        true -> {},
+        false -> fail()
+    };
+
+    // 4. executed_bindings.omg (fail-closed id == 0 returns empty slice)
+    mutable names: |symbols|::NamePool;
+    let p_empty: @[u8] = |rep|::eval_result_executed_binding_path(@names, 0u32);
+    match p_empty.length == 0u64 {
         true -> {},
         false -> fail()
     };

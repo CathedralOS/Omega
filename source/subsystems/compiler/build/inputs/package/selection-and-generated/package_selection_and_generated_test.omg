@@ -1,6 +1,9 @@
 use {backend_target}/target_profile.omg as targets;
+use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
+use entry_contract_seed.omg as ecs;
 use package_selection_and_contracts.omg as sel;
 use generated_files_mount.omg as gen;
+use selection_and_generated_entrypoints.omg as sge;
 
 public trait PackageSelectionAndGeneratedTests {
     machine run()
@@ -429,4 +432,30 @@ public machine test_generated_files_mount_and_build_libraries()
         0u64
     );
     require_true(bad_span_res.status == |gen|::GEN_ERR_INVALID_UTF8);
+}
+
+public machine test_wired_all_selection_and_generated_entrypoints()
+    satisfies PackageSelectionAndGeneratedTests::run
+    crashes? Trap
+{
+    // 1. entry_contract_seed.omg (fail-closed zeroed seeds with unknown profile)
+    mutable seeds: |ecs|::EntryContractSeeds;
+    mutable profile_out: |driver|::SourceTargetProfile;
+    require_true(!|sge|::pkg_sel_project_installed_contract(@seeds, 255u8, @mutable profile_out));
+
+    // 2. generated_files_mount.omg (0 == equal, 1 == less)
+    let pool: [u8; 4] = "abbc";
+    let sa: |gen|::TextSpan = |gen|::TextSpan { offset: 0u64, len: 2u64 };
+    let sb: |gen|::TextSpan = |gen|::TextSpan { offset: 2u64, len: 2u64 };
+    require_true(|sge|::pkg_sel_compare_spans(@pool[..], sa, sa) == 0u8);
+    require_true(|sge|::pkg_sel_compare_spans(@pool[..], sa, sb) == 1u8);
+
+    // 3. installed_contracts.omg (index 0 non-empty vs fail-closed out-of-range index)
+    let src0: @[u8] = |sge|::pkg_sel_installed_source(0u64);
+    let src_bad: @[u8] = |sge|::pkg_sel_installed_source(999u64);
+    require_true(src0.length > 0u64 && src_bad.length == 0u64);
+
+    // 4. package_selection_and_contracts.omg (positive bit vs fail-closed out-of-range)
+    require_true(|sge|::pkg_sel_contract_bit(0u8) == 1u16);
+    require_true(|sge|::pkg_sel_contract_bit(255u8) == 0u16);
 }

@@ -1,0 +1,45 @@
+// Unified entrypoints for all 4 `build_host_requests` modules:
+// `activation_handles`, `dependency_options`, `registrations`, and
+// `workspace_catalogs`.
+
+use activation_handles.omg as ah;
+use dependency_options.omg as opts;
+use registrations.omg as reg;
+use workspace_catalogs.omg as wc;
+
+// 1. activation_handles.omg
+public machine host_req_activation_prefix(
+    handles: |ah|::ActivationHandles,
+    kind: u8
+) -> u64 {
+    |ah|::activation_prefix(handles, kind)
+}
+
+// 2. dependency_options.omg
+public machine host_req_lookup_service_slot(
+    services: @[|opts|::ServiceNode],
+    service_count: u64,
+    identity_index: u32
+) -> u64 {
+    |opts|::lookup_service_slot(services, service_count, identity_index)
+}
+
+// 3. registrations.omg
+public machine host_req_lookup_registration(
+    state: @|reg|::Registrations,
+    issued: @[|reg|::Registration],
+    identity: u64,
+    structural_type: u64
+) -> |reg|::Lookup {
+    |reg|::lookup(state, issued, identity, structural_type)
+}
+
+// 4. workspace_catalogs.omg
+public machine host_req_lookup_snapshot_index(
+    members: @[|wc|::WorkspaceMemberEntry],
+    member_count: u64,
+    opaque_identity: u64,
+    structural_type: u64
+) -> u64 {
+    |wc|::lookup_snapshot_index(members, member_count, opaque_identity, structural_type)
+}
