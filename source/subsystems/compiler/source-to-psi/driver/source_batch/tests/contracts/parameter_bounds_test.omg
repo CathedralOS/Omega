@@ -2,6 +2,8 @@ use {prepared_typed_trees_to_lowered_program}/read/proofs/numeric_policy.omg;
 use {wire}/hashes/blake3.omg;
 use source_to_psi_envelope.omg as pipeline;
 use driver/source_batch/lower_source_batch.omg as lower_batch;
+use driver/source_batch/prepare_source_batch.omg as prepare_batch;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/bundled_files.omg as files;
@@ -97,8 +99,12 @@ public machine test_integer_predicates_require_the_installed_target_and_the_writ
         check(call > 0 && call <= workspace.typed.call_targets.length);
         let symbol: u64 = workspace.typed.call_targets[call - 1] as u64;
         check(symbol > 0 && symbol <= workspace.resolved.core_vocabulary.length);
-        // Install the checked declaration identity on the prepared fixture.
+        check(call <= workspace.prepared.calls.length && |prepared|::machine_spec(workspace.prepared.calls[call - 1]) != |prepared|::SPEC_NONE);
+        // Re-prepare with the installed declaration. Only the proof remains.
         workspace.resolved.core_vocabulary[symbol - 1] = |vocabulary|::core_vocabulary_classify_bundled(|files|::BF_CORE_INTEGER, "is_fixed_width_integer");
+        |prepare_batch|::prepare_typed_file(@workspace.parsed.roots, @workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared);
+        check(|prepared|::is_ok(@workspace.prepared));
+        check(call <= workspace.prepared.calls.length && workspace.prepared.calls[call - 1].target in |prepared|::CallTarget::Missing);
         |lower_batch|::lower_prepared_file(source, @workspace.parsed, @workspace.resolved, @workspace.typed, @workspace.prepared, @mutable workspace.lowered);
         check(|ir|::is_ok(@workspace.lowered));
         |checker|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
