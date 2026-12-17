@@ -434,7 +434,9 @@ fn collect_record_fields(
     };
     if !matches!(
         storage,
-        StructuralRecordStorage::Packed | StructuralRecordStorage::Authored(_)
+        StructuralRecordStorage::Packed
+            | StructuralRecordStorage::Authored(_)
+            | StructuralRecordStorage::AccessView(_)
     ) {
         return Err(format!(
             "unsupported Alpha local record storage {storage:?}"
@@ -593,7 +595,9 @@ fn resolve_record_field(
     };
     if !matches!(
         storage,
-        StructuralRecordStorage::Packed | StructuralRecordStorage::Authored(_)
+        StructuralRecordStorage::Packed
+            | StructuralRecordStorage::Authored(_)
+            | StructuralRecordStorage::AccessView(_)
     ) {
         return Err(format!("unsupported Alpha record storage {storage:?}"));
     }
@@ -620,7 +624,14 @@ fn resolve_record_field(
             let scalar_type = plain_scalar_type(field)
                 .filter(|_| matches!(placement.shape.byte_size, 1 | 2 | 4 | 8));
             let structural_type = match field.field_type {
-                StructuralFieldType::Structural(ty) if field.storage.is_none() => Some(ty),
+                StructuralFieldType::Structural(ty)
+                    if matches!(
+                        field.storage,
+                        None | Some(semantic_vocabulary::AuthoredFieldStorage::Direct { .. })
+                    ) =>
+                {
+                    Some(ty)
+                }
                 _ => None,
             };
             let byte_carrier = match field.field_type {
@@ -1643,6 +1654,32 @@ pub(crate) fn select_with_descriptors(
                 }
                 max_call_descriptors = max_call_descriptors.max(count_call_descriptors(call));
                 max_call_copy_words = max_call_copy_words.max(count_call_copy_words(call)?);
+            }
+            Operation::AccessorScalarAccess {
+                transfer:
+                    target_vocabulary::storage::AccessorTransfer::Structural {
+                        displaced: Some(result),
+                        shape,
+                        ..
+                    },
+                ..
+            } => {
+                let byte_size = usize::try_from(shape.byte_size)
+                    .map_err(|_| "Alpha accessor displaced value exceeds frame geometry")?;
+                reserve_words(result.place, byte_size)?;
+                place_types.push((result.place, result.structural_type));
+                register_local_structural_metadata(
+                    result.place,
+                    result.structural_type,
+                    None,
+                    structural_geometry.as_ref(),
+                    &mut array_locals,
+                    &mut structural_arrays,
+                    &mut element_views,
+                    &mut record_fields,
+                    &mut sum_cases,
+                    &mut byte_locals,
+                )?;
             }
             _ => {}
         }
@@ -2866,6 +2903,21 @@ impl<'a> Selector<'a> {
                     instruction.result.as_ref().map(|r| r.value),
                 )?;
             }
+            Operation::AccessorScalarAccess {
+                realization,
+                location,
+                indices,
+                transfer,
+                ..
+            } => {
+                self.accessor_scalar_access(
+                    realization,
+                    location,
+                    indices,
+                    transfer,
+                    instruction.result.map(|r| (r.value, r.scalar_type)),
+                )?;
+            }
             op => {
                 let (operator, wrapping, left, right) = match op {
                     Operation::ExactBinary {
@@ -3149,6 +3201,226 @@ impl<'a> Selector<'a> {
             }
         }
         Ok(())
+    }
+
+    fn emit_reference_geometry_address(
+        &mut self,
+        place: PlaceId,
+        geometry: &legalized_operations::structural_inputs::structural_reference_input::ReferenceSourceGeometry,
+        indices: &[LegalizedRuntimeIndexOperand],
+    ) -> Result<(), String> {
+        if !legalized_operations::structural_inputs::runtime_indices_match(
+            indices,
+            &geometry.elements,
+        ) {
+            return Err("Alpha accessor runtime indices do not match reference geometry".into());
+        }
+        self.local_address(place)?;
+        let mut consumed = 0usize;
+        for slot in &geometry.pointer_slots {
+            if slot.scalar_descriptor {
+                return Err("Alpha accessor cannot dereference a scalar descriptor".into());
+            }
+            if slot.indices.start != consumed
+                || slot.indices.start > slot.indices.end
+                || slot.indices.end > indices.len()
+            {
+                return Err("Alpha accessor pointer slot index range is invalid".into());
+            }
+            for index in &indices[slot.indices.clone()] {
+                self.emit_scale_runtime_index_into_scratch(index);
+            }
+            if slot.byte_offset != 0 {
+                self.code.extend([
+                    Instruction::Imm(RIGHT_SCRATCH, u64::from(slot.byte_offset)),
+                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                ]);
+            }
+            self.code.push(Instruction::Load(SCRATCH, SCRATCH));
+            consumed = slot.indices.end;
+        }
+        for index in &indices[consumed..] {
+            self.emit_scale_runtime_index_into_scratch(index);
+        }
+        if geometry.byte_offset != 0 {
+            self.code.extend([
+                Instruction::Imm(RIGHT_SCRATCH, u64::from(geometry.byte_offset)),
+                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+            ]);
+        }
+        Ok(())
+    }
+
+    fn accessor_scalar_access(
+        &mut self,
+        realization: &target_vocabulary::AccessorScalarAccessRealization,
+        location: &terminal_psi::StructuralArgument,
+        indices: &[LegalizedRuntimeIndexOperand],
+        transfer: &target_vocabulary::storage::AccessorTransfer<
+            ValueId,
+            LegalizedRuntimeIndexOperand,
+            terminal_psi::StructuralOperationResult,
+        >,
+        result: Option<(ValueId, ClosedScalarType)>,
+    ) -> Result<(), String> {
+        let demand = realization.demand;
+        self.emit_accessor_access(
+            location,
+            indices,
+            demand.accessor,
+            demand.operation,
+            demand.value,
+            demand.transfer_width_bits,
+            demand.uses_stable_observation(),
+            transfer,
+            result,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_accessor_access(
+        &mut self,
+        location: &terminal_psi::StructuralArgument,
+        indices: &[LegalizedRuntimeIndexOperand],
+        expected_accessor: StructuralTypeId,
+        operation: terminal_psi::TerminalAccessorKind,
+        value: terminal_psi::AccessorValue,
+        transfer_width_bits: u16,
+        stable_observation: bool,
+        transfer: &target_vocabulary::storage::AccessorTransfer<
+            ValueId,
+            LegalizedRuntimeIndexOperand,
+            terminal_psi::StructuralOperationResult,
+        >,
+        result: Option<(ValueId, ClosedScalarType)>,
+    ) -> Result<(), String> {
+        use legalized_operations::structural_inputs::structural_reference_input::{
+            leaf_copy_geometry, reference_source_geometry,
+        };
+        use target_vocabulary::storage::AccessorTransfer;
+
+        let root = self.place_type(location.place)?;
+        let geometry = {
+            let native_geometry = self
+                .native_geometry
+                .as_ref()
+                .ok_or("missing native geometry for Alpha AccessorScalarAccess")?;
+            reference_source_geometry(root, &location.path, native_geometry)
+                .ok_or("invalid Alpha AccessorScalarAccess location geometry")?
+        };
+        if geometry.selected != expected_accessor || !geometry.readable {
+            return Err("Alpha AccessorScalarAccess location does not match demand".into());
+        }
+        let returns_old = operation != terminal_psi::TerminalAccessorKind::Write;
+        let writes = matches!(
+            operation,
+            terminal_psi::TerminalAccessorKind::Write | terminal_psi::TerminalAccessorKind::Swap
+        );
+        if writes
+            && location.path.is_empty()
+            && self
+                .readonly_param_places
+                .binary_search(&location.place)
+                .is_ok()
+        {
+            return Err("Alpha AccessorScalarAccess cannot write through a shared borrow".into());
+        }
+
+        // Compute the resolved accessor field byte address once and preserve it in TEMP5.
+        self.emit_reference_geometry_address(location.place, &geometry, indices)?;
+        self.code.push(Instruction::Mov(TEMP5, SCRATCH));
+
+        match transfer {
+            AccessorTransfer::Structural {
+                replacement,
+                displaced,
+                shape,
+            } => {
+                let terminal_psi::AccessorValue::Structural(ty) = value else {
+                    return Err(
+                        "Alpha structural AccessorScalarAccess requires structural value".into(),
+                    );
+                };
+                let expected_shape = self
+                    .native_geometry
+                    .as_ref()
+                    .ok_or("missing native geometry for Alpha AccessorScalarAccess")?
+                    .shape(ty)
+                    .map_err(|err| format!("invalid Alpha accessor structural shape: {err:?}"))?;
+                if !stable_observation
+                    || expected_shape != *shape
+                    || result.is_some()
+                    || replacement.is_some() != writes
+                    || displaced.is_some() != returns_old
+                    || displaced
+                        .as_ref()
+                        .is_some_and(|res| res.structural_type != ty)
+                {
+                    return Err("Alpha structural AccessorScalarAccess contract mismatch".into());
+                }
+                if let Some(displaced_result) = displaced {
+                    self.local_address(displaced_result.place)?;
+                    self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+                    self.code.push(Instruction::Mov(TEMP2, TEMP5));
+                    self.emit_copy_ptr_bytes(shape.byte_size);
+                }
+                if let Some((argument, selectors)) = replacement {
+                    let arg_root = self.place_type(argument.place)?;
+                    let arg_geometry = {
+                        let native_geometry = self
+                            .native_geometry
+                            .as_ref()
+                            .ok_or("missing native geometry for Alpha AccessorScalarAccess")?;
+                        leaf_copy_geometry(arg_root, None, &argument.path, ty, native_geometry)
+                            .ok_or("invalid Alpha accessor structural replacement geometry")?
+                    };
+                    self.emit_reference_geometry_address(argument.place, &arg_geometry, selectors)?;
+                    self.code.push(Instruction::Mov(TEMP2, SCRATCH));
+                    self.code.push(Instruction::Mov(TEMP1, TEMP5));
+                    self.emit_copy_ptr_bytes(shape.byte_size);
+                }
+                Ok(())
+            }
+            AccessorTransfer::Scalar { replacement } => {
+                let terminal_psi::AccessorValue::Scalar(scalar) = value else {
+                    return Err("Alpha scalar AccessorScalarAccess requires scalar value".into());
+                };
+                let bytes = u8::try_from(transfer_width_bits / 8)
+                    .map_err(|_| "Alpha accessor scalar width overflow")?;
+                if !matches!(bytes, 1 | 2 | 4 | 8)
+                    || transfer_width_bits != u16::from(bytes) * 8
+                    || replacement.is_some() != writes
+                    || result.is_some() != returns_old
+                {
+                    return Err("Alpha scalar AccessorScalarAccess contract mismatch".into());
+                }
+                if let Some(rep) = replacement {
+                    let rep_type = self
+                        .value_types
+                        .binary_search_by_key(rep, |&(id, _)| id)
+                        .ok()
+                        .map(|pos| self.value_types[pos].1)
+                        .ok_or("missing Alpha accessor replacement value type")?;
+                    if rep_type.as_checking() != scalar {
+                        return Err("Alpha accessor replacement type mismatch".into());
+                    }
+                }
+                if let Some((_, scalar_type)) = result
+                    && scalar_type.as_checking() != scalar
+                {
+                    return Err("Alpha accessor result type mismatch".into());
+                }
+                if let Some((value, scalar_type)) = result {
+                    self.code.push(Instruction::Mov(SCRATCH, TEMP5));
+                    self.load_le_bytes(value, bytes, scalar_type)?;
+                }
+                if let Some(rep) = replacement {
+                    self.code.push(Instruction::Mov(SCRATCH, TEMP5));
+                    self.store_le_bytes(Value(*rep), bytes)?;
+                }
+                Ok(())
+            }
+        }
     }
 
     fn scalar_representation_view(
@@ -7674,7 +7946,6 @@ impl<'a> Selector<'a> {
         if call.suspension_crossing.is_some()
             || (result.is_some() && call.structural_result.is_some())
             || !call.claim_transfers.is_empty()
-            || !call.access_bindings.is_empty()
             || call
                 .crash_continuations
                 .iter()

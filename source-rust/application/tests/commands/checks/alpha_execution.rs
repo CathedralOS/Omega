@@ -233,6 +233,37 @@ fn alpha_matches_psi_and_native_for_projected_cases_and_initializers() {
 }
 
 #[test]
+fn alpha_matches_psi_and_native_for_accessor_scalar_access() {
+    let Some(host) = TargetProfile::host_if_supported() else {
+        return;
+    };
+    // Scalar accessor transfers (u64, signed i16, u8, computed receiver) across all 4 engines.
+    let scalar_case = "alpha-accessor-scalar";
+    let scalar_dir = project::stage(scalar_case, &[("main.omg", ACCESSOR_SCALAR_TRANSFERS)]);
+    let scalar_root = scalar_dir.path();
+    let psi = project::omega(
+        scalar_root,
+        &[
+            "run",
+            "--target",
+            "alpha_bootstrap",
+            "--psi-work-budget",
+            "100000",
+            "main.omg",
+        ],
+    );
+    assert_eq!(psi.status.code(), Some(0), "{scalar_case}: {psi:?}");
+    assert!(
+        psi.stdout.is_empty() && psi.stderr.is_empty(),
+        "{scalar_case}: {psi:?}"
+    );
+    let build = build_pair(scalar_root, host);
+    assert!(build.status.success(), "{scalar_case}: {build:?}");
+    check_native(scalar_case, scalar_root, host, false);
+    check_tape(scalar_case, scalar_root, false);
+}
+
+#[test]
 fn alpha_matches_psi_for_ieee_float_fma() {
     let case = "alpha-ieee-float-fma";
     let directory = project::stage(case, &[("main.omg", IEEE_FLOAT_FMA)]);
@@ -628,6 +659,93 @@ machine main() crashes? Trap {
 
     let pairs: [Pair; 2] = [e0.pair, e1.pair];
     expect(pairs[0].left +% pairs[1].right == 3u64);
+}
+"#;
+
+const ACCESSOR_SCALAR_TRANSFERS: &str = r#"
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data Metrics {
+    big: u64;
+    delta: i16;
+    tag: u8;
+}
+
+public domain Metrics::Placed access MetricsAccess;
+public data MetricsStorage = |layout|::LayoutStorage<Metrics, MetricsLayout>;
+
+public MetricsLayout satisfies |layout|::FixedLayout<Metrics> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
+        entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 10 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 3, size_fixed: 16, size_is_dynamic: false, align: 8 }
+    }
+}
+
+public MetricsAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(
+            @mutable plan,
+            |reflect|::field(Metrics::big),
+            |layout|::FieldAccess::Stable { read: true, take: true, write: true, swap: true, exposure: |layout|::Exposure::Exported }
+        );
+        |access|::observe(
+            @mutable plan,
+            |reflect|::field(Metrics::delta),
+            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: true, exposure: |layout|::Exposure::Exported }
+        );
+        |access|::observe(
+            @mutable plan,
+            |reflect|::field(Metrics::tag),
+            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: true, exposure: |layout|::Exposure::Exported }
+        );
+        plan
+    }
+}
+
+machine expect(value: bool) crashes? Trap {
+    transition value {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+
+machine choose<'storage>(
+    first: @'storage mutable MetricsStorage in Metrics::Placed,
+    second: @'storage mutable MetricsStorage in Metrics::Placed,
+    pick_first: bool
+) -> @'storage mutable MetricsStorage in Metrics::Placed {
+    transition pick_first {
+        true -> first,
+        false -> second
+    }
+}
+
+machine main() crashes? Trap {
+    mutable m0: Metrics = Metrics { big: 1000u64, delta: -12i16, tag: 7u8 };
+    mutable m1: Metrics = Metrics { big: 5000u64, delta: 42i16, tag: 3u8 };
+    let v0: @mutable MetricsStorage in Metrics::Placed =
+        |access|::view_mut::<Metrics, MetricsStorage in Metrics::Placed>(@mutable m0);
+    let v1: @mutable MetricsStorage in Metrics::Placed =
+        |access|::view_mut::<Metrics, MetricsStorage in Metrics::Placed>(@mutable m1);
+
+    |layout|::write::<|layout|::Accessor<u64>, u64>(@mutable v0.big, 3000u64);
+    |layout|::write::<|layout|::Accessor<i16>, i16>(@mutable v0.delta, -321i16);
+    |layout|::write::<|layout|::Accessor<u8>, u8>(@mutable v0.tag, 99u8);
+
+    let chosen: @mutable MetricsStorage in Metrics::Placed = choose(v0, v1, false);
+    |layout|::write::<|layout|::Accessor<u64>, u64>(@mutable chosen.big, 7777u64);
+    |layout|::write::<|layout|::Accessor<i16>, i16>(@mutable chosen.delta, -99i16);
+
+    expect(m0.big == 3000u64 && m0.delta == -321i16 && m0.tag == 99u8);
+    expect(m1.big == 7777u64 && m1.delta == -99i16 && m1.tag == 3u8);
 }
 "#;
 
