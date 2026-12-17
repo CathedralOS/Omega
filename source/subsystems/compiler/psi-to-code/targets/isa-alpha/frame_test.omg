@@ -5614,3 +5614,254 @@ machine test_ieee_float_add_and_subtract_on_alpha_vm()
         }
     }
 }
+
+machine test_ieee_float_mul_div_sqrt_and_multiply_then_add_on_alpha_vm()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable code_buf: [u8; 8192];
+    check_fail_closed(@mutable code_buf[..]);
+    check_f32_ops(@mutable code_buf[..]);
+    check_f64_ops(@mutable code_buf[..]);
+
+    machine check_fail_closed(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        require_true(!|operations|::emit_ieee_float_multiply(@mutable tape_state, code_buf, 32u8, 16u8, 17u8, |operations|::ALPHA_FLOAT_F32));
+        require_true(!|operations|::emit_ieee_float_multiply(@mutable tape_state, code_buf, 16u8, 17u8, 18u8, 2u8));
+        require_true(!|operations|::emit_ieee_float_divide(@mutable tape_state, code_buf, 16u8, 32u8, 17u8, |operations|::ALPHA_FLOAT_F64));
+        require_true(!|operations|::emit_ieee_float_divide(@mutable tape_state, code_buf, 16u8, 17u8, 18u8, 2u8));
+        require_true(!|operations|::emit_ieee_float_square_root(@mutable tape_state, code_buf, 32u8, 16u8, |operations|::ALPHA_FLOAT_F32));
+        require_true(!|operations|::emit_ieee_float_square_root(@mutable tape_state, code_buf, 16u8, 17u8, 2u8));
+        require_true(!|operations|::emit_ieee_float_multiply_then_add(@mutable tape_state, code_buf, 16u8, 17u8, 18u8, 32u8, |operations|::ALPHA_FLOAT_F64));
+        require_true(!|operations|::emit_ieee_float_multiply_then_add(@mutable tape_state, code_buf, 16u8, 17u8, 18u8, 19u8, 2u8));
+    }
+
+    machine check_f32_ops(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        let neg0_dirty: u64 = 18446744071562067968u64; // 0xFFFF_FFFF_8000_0000
+        let neg0: u64 = 2147483648u64;
+        let min_sub: u64 = 1u64;
+        let max_sub: u64 = 8388607u64;
+        let max_sub_x2: u64 = 16777214u64;
+        let p_2m75: u64 = 436207616u64; // 2^-75
+        let p_2m75_p1: u64 = 436207617u64; // 2^-75 * (1 + 2^-23)
+        let one: u64 = 1065353216u64;
+        let neg1: u64 = 3212836864u64;
+        let one_p1: u64 = 1065353217u64; // 1.0 + 2^-23
+        let one_m2: u64 = 1065353214u64; // 1.0 - 2^-23
+        let f1_5: u64 = 1069547520u64;
+        let f2_0: u64 = 1073741824u64;
+        let f2_m1: u64 = 1073741823u64;
+        let f2_5: u64 = 1075838976u64;
+        let f3_0: u64 = 1077936128u64;
+        let fneg3_75: u64 = 3228565504u64;
+        let f1div3: u64 = 1051372203u64;
+        let fsqrt2: u64 = 1068827891u64;
+        let fsqrt_minsub: u64 = 439682291u64;
+        let fsqrt_maxsub: u64 = 536870911u64;
+        let fmax: u64 = 2139095039u64;
+        let neg_fmax: u64 = 4286578687u64;
+        let pinf: u64 = 2139095040u64;
+        let ninf: u64 = 4286578688u64;
+        let qnan: u64 = 2143289344u64;
+
+        // Multiply: signed zeros, Inf*0=qNaN, exact 2^-150 tie, subnormal carry, overflow.
+        check_mul(code_buf, |operations|::ALPHA_FLOAT_F32, neg0_dirty, one, neg0);
+        check_mul(code_buf, |operations|::ALPHA_FLOAT_F32, neg0_dirty, neg1, 0u64);
+        check_mul(code_buf, |operations|::ALPHA_FLOAT_F32, pinf, neg0_dirty, qnan);
+        check_mul(code_buf, |operations|::ALPHA_FLOAT_F32, p_2m75, p_2m75, 0u64);
+        check_mul(code_buf, |operations|::ALPHA_FLOAT_F32, p_2m75_p1, p_2m75, min_sub);
+        check_mul(code_buf, |operations|::ALPHA_FLOAT_F32, max_sub, f2_0, max_sub_x2);
+        check_mul(code_buf, |operations|::ALPHA_FLOAT_F32, fmax, f2_0, pinf);
+
+        // Divide: 1/3, subnormal tie vs round-up, 0/0, Inf/Inf, 1/(-0.0), finite/Inf.
+        check_div(code_buf, |operations|::ALPHA_FLOAT_F32, one, f3_0, f1div3);
+        check_div(code_buf, |operations|::ALPHA_FLOAT_F32, min_sub, f2_0, 0u64);
+        check_div(code_buf, |operations|::ALPHA_FLOAT_F32, min_sub, f2_m1, min_sub);
+        check_div(code_buf, |operations|::ALPHA_FLOAT_F32, 0u64, neg0_dirty, qnan);
+        check_div(code_buf, |operations|::ALPHA_FLOAT_F32, pinf, ninf, qnan);
+        check_div(code_buf, |operations|::ALPHA_FLOAT_F32, one, neg0_dirty, ninf);
+        check_div(code_buf, |operations|::ALPHA_FLOAT_F32, neg1, pinf, neg0);
+
+        // SquareRoot: +0, -0 (preserves sign!), -1 -> qNaN, +Inf, sqrt(2), subnormals.
+        check_sqrt(code_buf, |operations|::ALPHA_FLOAT_F32, 0u64, 0u64);
+        check_sqrt(code_buf, |operations|::ALPHA_FLOAT_F32, neg0_dirty, neg0);
+        check_sqrt(code_buf, |operations|::ALPHA_FLOAT_F32, neg1, qnan);
+        check_sqrt(code_buf, |operations|::ALPHA_FLOAT_F32, pinf, pinf);
+        check_sqrt(code_buf, |operations|::ALPHA_FLOAT_F32, f2_0, fsqrt2);
+        check_sqrt(code_buf, |operations|::ALPHA_FLOAT_F32, min_sub, fsqrt_minsub);
+        check_sqrt(code_buf, |operations|::ALPHA_FLOAT_F32, max_sub, fsqrt_maxsub);
+
+        // MultiplyThenAdd: double-rounding distinction vs FMA, overflow, exact cancellation.
+        check_madd(code_buf, |operations|::ALPHA_FLOAT_F32, one_p1, one_m2, neg1, 0u64);
+        check_madd(code_buf, |operations|::ALPHA_FLOAT_F32, fmax, f2_0, neg_fmax, pinf);
+        check_madd(code_buf, |operations|::ALPHA_FLOAT_F32, f1_5, f2_5, fneg3_75, 0u64);
+        check_madd(code_buf, |operations|::ALPHA_FLOAT_F32, 0u64, neg1, neg0_dirty, neg0);
+    }
+
+    machine check_f64_ops(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        let neg0: u64 = 9223372036854775808u64;
+        let min_sub: u64 = 1u64;
+        let max_sub: u64 = 4503599627370495u64;
+        let max_sub_x2: u64 = 9007199254740990u64;
+        let p_2m538: u64 = 2184245819274690560u64; // 2^-538
+        let p_2m537: u64 = 2188749418902061056u64; // 2^-537
+        let p_2m537_p1: u64 = 2188749418902061057u64; // 2^-537 * (1 + 2^-52)
+        let one: u64 = 4607182418800017408u64;
+        let neg1: u64 = 13830554455654793216u64;
+        let one_p1: u64 = 4607182418800017409u64;
+        let one_m2: u64 = 4607182418800017406u64;
+        let split26: u64 = 4607182418867126271u64;
+        let split26_sq: u64 = 4607182418934235135u64;
+        let d1_5: u64 = 4609434218613702656u64;
+        let d2_0: u64 = 4611686018427387904u64;
+        let d2_5: u64 = 4612811918334230528u64;
+        let d3_0: u64 = 4613937818241073152u64;
+        let dneg3_75: u64 = 13838998704956112896u64;
+        let d1div3: u64 = 4599676419421066581u64;
+        let dsqrt2: u64 = 4609047870845172685u64;
+        let dmax: u64 = 9218868437227405311u64;
+        let neg_dmax: u64 = 18442240474082181119u64;
+        let pinf: u64 = 9218868437227405312u64;
+        let ninf: u64 = 18442240474082181120u64;
+        let qnan: u64 = 9221120237041090560u64;
+
+        // Multiply: 26-bit limb split carry, 2^-1075 exact tie vs sticky, subnormal*2, overflow.
+        check_mul(code_buf, |operations|::ALPHA_FLOAT_F64, split26, split26, split26_sq);
+        check_mul(code_buf, |operations|::ALPHA_FLOAT_F64, p_2m538, p_2m537, 0u64);
+        check_mul(code_buf, |operations|::ALPHA_FLOAT_F64, p_2m538, p_2m537_p1, min_sub);
+        check_mul(code_buf, |operations|::ALPHA_FLOAT_F64, max_sub, d2_0, max_sub_x2);
+        check_mul(code_buf, |operations|::ALPHA_FLOAT_F64, dmax, d2_0, pinf);
+        check_mul(code_buf, |operations|::ALPHA_FLOAT_F64, pinf, 0u64, qnan);
+
+        // Divide: 1/3, min_sub/2, 0/0, Inf/Inf, 1/(-0.0), -1/+Inf.
+        check_div(code_buf, |operations|::ALPHA_FLOAT_F64, one, d3_0, d1div3);
+        check_div(code_buf, |operations|::ALPHA_FLOAT_F64, min_sub, d2_0, 0u64);
+        check_div(code_buf, |operations|::ALPHA_FLOAT_F64, 0u64, 0u64, qnan);
+        check_div(code_buf, |operations|::ALPHA_FLOAT_F64, pinf, pinf, qnan);
+        check_div(code_buf, |operations|::ALPHA_FLOAT_F64, one, neg0, ninf);
+        check_div(code_buf, |operations|::ALPHA_FLOAT_F64, neg1, pinf, neg0);
+
+        // SquareRoot: -0.0, -1.0, +Inf, sqrt(2), sqrt(min_sub) = 2^-537.
+        check_sqrt(code_buf, |operations|::ALPHA_FLOAT_F64, neg0, neg0);
+        check_sqrt(code_buf, |operations|::ALPHA_FLOAT_F64, neg1, qnan);
+        check_sqrt(code_buf, |operations|::ALPHA_FLOAT_F64, pinf, pinf);
+        check_sqrt(code_buf, |operations|::ALPHA_FLOAT_F64, d2_0, dsqrt2);
+        check_sqrt(code_buf, |operations|::ALPHA_FLOAT_F64, min_sub, p_2m537);
+
+        // MultiplyThenAdd: double-rounding distinction vs FMA, overflow, cancellation, signed zero.
+        check_madd(code_buf, |operations|::ALPHA_FLOAT_F64, one_p1, one_m2, neg1, 0u64);
+        check_madd(code_buf, |operations|::ALPHA_FLOAT_F64, dmax, d2_0, neg_dmax, pinf);
+        check_madd(code_buf, |operations|::ALPHA_FLOAT_F64, d1_5, d2_5, dneg3_75, 0u64);
+        check_madd(code_buf, |operations|::ALPHA_FLOAT_F64, 0u64, neg1, neg0, neg0);
+    }
+
+    machine check_mul(
+        code_buf: @mutable [u8],
+        format: u8,
+        a: u64,
+        b: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        require_true(|operations|::emit_ieee_float_multiply(@mutable tape_state, code_buf, 16u8, 16u8, 17u8, format));
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, 16u8);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, a, b, 16u8);
+                require_true(res.ok && res.value == expected);
+            }
+        }
+    }
+
+    machine check_div(
+        code_buf: @mutable [u8],
+        format: u8,
+        a: u64,
+        b: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        require_true(|operations|::emit_ieee_float_divide(@mutable tape_state, code_buf, 16u8, 16u8, 17u8, format));
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, 16u8);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, a, b, 16u8);
+                require_true(res.ok && res.value == expected);
+            }
+        }
+    }
+
+    machine check_sqrt(
+        code_buf: @mutable [u8],
+        format: u8,
+        a: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        require_true(|operations|::emit_ieee_float_square_root(@mutable tape_state, code_buf, 16u8, 16u8, format));
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, 16u8);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, a, 0u64, 16u8);
+                require_true(res.ok && res.value == expected);
+            }
+        }
+    }
+
+    machine check_madd(
+        code_buf: @mutable [u8],
+        format: u8,
+        a: u64,
+        b: u64,
+        c: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        |tape|::immediate(@mutable tape_state, code_buf, 18u8, c);
+        require_true(|operations|::emit_ieee_float_multiply_then_add(@mutable tape_state, code_buf, 18u8, 16u8, 17u8, 18u8, format));
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, 18u8);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, a, b, 18u8);
+                require_true(res.ok && res.value == expected);
+            }
+        }
+    }
+}
