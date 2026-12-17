@@ -151,15 +151,16 @@ public machine inspect_artifact_manifest_with_slots(
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     workspace: @mutable VerificationState
 ) -> ManifestInspection {
-    match |module_inspection|::read_indexed(
-            artifact_bytes,
-            limits,
-            ids,
-            @mutable workspace.inspection.declaration_scratch[..],
-            @mutable workspace.inspection.metadata,
-            @mutable workspace.inspection.tables,
-            @mutable workspace.inspection.goals[..]
-        ) {
+    let inspection: |module_inspection|::ModuleInspection = |module_inspection|::read_indexed(
+        artifact_bytes,
+        limits,
+        ids,
+        @mutable workspace.inspection.declaration_scratch[..],
+        @mutable workspace.inspection.metadata,
+        @mutable workspace.inspection.tables,
+        @mutable workspace.inspection.goals[..]
+    );
+    match inspection {
         |module_inspection|::ModuleInspection::Module { summary } -> {
             mutable manifest: |wire_loading|::TerminalArtifactManifest;
             match |module_inspection|::derive_manifest(artifact_bytes, @summary, @mutable workspace.digest, @mutable manifest) {
@@ -170,7 +171,7 @@ public machine inspect_artifact_manifest_with_slots(
                     }
             }
         },
-        reason -> ManifestInspection::Failed { reason: reason }
+        _ -> ManifestInspection::Failed { reason: inspection }
     }
 }
 
