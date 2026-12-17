@@ -1819,3 +1819,181 @@ public machine test_wired_all_strength_reduce_entrypoints(
     let wf: |swf|::WordFoldResult = |sre|::sr_empty_word_fold();
     require_true(!wf.matched);
 }
+
+machine build_128_flag_blocks_loop(
+    idx: u64,
+    blocks: @mutable [|swf|::FlagBlockSummary]
+)
+    requires idx <= 128u64 && 128u64 <=
+    blocks.length
+    terminates by 128u64 - idx
+{
+    transition idx < 128u64 {
+        false -> {},
+        true -> {
+            let id_u32: u32 = idx as u32;
+            blocks[idx] = match idx == 32u64 {
+                true ->
+                    // Block 32 overwrites flags: blocks 0..=32 must not see downstream readers.
+                    |swf|::FlagBlockSummary {
+                        block_id: id_u32,
+                        local_readers: 0u8,
+                        passes_through: false,
+                        successor_count: 1u8,
+                        successor_0: 33u32,
+                        successor_1: 0u32
+                    },
+                false ->
+                    match idx == 64u64 {
+                        true ->
+                            // Diamond fork: reaches both block 65 (chain -> 127 SIGNED) and block 126 (UNSIGNED).
+                            |swf|::FlagBlockSummary {
+                                block_id: id_u32,
+                                local_readers: 0u8,
+                                passes_through: true,
+                                successor_count: 2u8,
+                                successor_0: 65u32,
+                                successor_1: 126u32
+                            },
+                        false ->
+                            match idx == 126u64 {
+                                true ->
+                                    |swf|::FlagBlockSummary {
+                                        block_id: id_u32,
+                                        local_readers: |swf|::FLAG_READ_UNSIGNED,
+                                        passes_through: false,
+                                        successor_count: 0u8,
+                                        successor_0: 0u32,
+                                        successor_1: 0u32
+                                    },
+                                false ->
+                                    match idx == 127u64 {
+                                        true ->
+                                            |swf|::FlagBlockSummary {
+                                                block_id: id_u32,
+                                                local_readers: |swf|::FLAG_READ_SIGNED,
+                                                passes_through: false,
+                                                successor_count: 0u8,
+                                                successor_0: 0u32,
+                                                successor_1: 0u32
+                                            },
+                                        false ->
+                                            match idx == 125u64 {
+                                                true ->
+                                                    |swf|::FlagBlockSummary {
+                                                        block_id: id_u32,
+                                                        local_readers: 0u8,
+                                                        passes_through: true,
+                                                        successor_count: 1u8,
+                                                        successor_0: 127u32,
+                                                        successor_1: 0u32
+                                                    },
+                                                false ->
+                                                    |swf|::FlagBlockSummary {
+                                                        block_id: id_u32,
+                                                        local_readers: 0u8,
+                                                        passes_through: true,
+                                                        successor_count: 1u8,
+                                                        successor_0: (idx + 1u64) as u32,
+                                                        successor_1: 0u32
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            };
+            build_128_flag_blocks_loop(idx + 1u64, blocks)
+        }
+    }
+}
+
+machine verify_128_flag_entries_loop(
+    idx: u64,
+    worklist_entries: @[u8],
+    reference_entries: @[u8]
+) -> bool
+    requires idx <= 128u64 && 128u64 <= worklist_entries.length && 128u64 <= reference_entries.length
+    terminates by 128u64 - idx
+{
+    transition idx < 128u64 {
+        false -> true,
+        true -> {
+            let expected: u8 = match idx <= 32u64 {
+                true -> 0u8,
+                false ->
+                    match idx <= 64u64 {
+                        true -> |swf|::FLAG_READ_SIGNED | |swf|::FLAG_READ_UNSIGNED,
+                        false ->
+                            match idx == 126u64 {
+                                true -> |swf|::FLAG_READ_UNSIGNED,
+                                false -> |swf|::FLAG_READ_SIGNED
+                            }
+                    }
+            };
+            match worklist_entries[idx] == expected && reference_entries[idx] == expected {
+                false -> false,
+                true -> verify_128_flag_entries_loop(idx + 1u64, worklist_entries, reference_entries)
+            }
+        }
+    }
+}
+
+public machine test_flag_users_worklist_u32_128_block_chain_and_fail_closed(
+    _bufs: @mutable TestBufs
+)
+    satisfies StrengthReduceTests::run
+    crashes? Trap
+{
+    mutable blocks: [|swf|::FlagBlockSummary; 128];
+    build_128_flag_blocks_loop(0u64, @mutable blocks[..]);
+
+    mutable worklist_entries: [u8; 128];
+    mutable ref_entries: [u8; 128];
+    mutable pred_head: [u32; 128];
+    mutable pred_nodes: [|swf|::FlagPredNode; 256];
+    mutable pending: [u32; 384];
+
+    // 1. Positive twin: 128-block chain + diamond + killer block agrees bit-for-bit with O(V^2) reference.
+    let ok: bool = |sre|::sr_compute_flag_users_worklist_u32(
+        @blocks[..],
+        @mutable worklist_entries[..],
+        @mutable pred_head[..],
+        @mutable pred_nodes[..],
+        @mutable pending[..]
+    );
+    |swf|::compute_flag_users(@blocks[..], @mutable ref_entries[..]);
+    require_true(ok && verify_128_flag_entries_loop(0u64, @worklist_entries[..], @ref_entries[..]));
+
+    // 2. Negative twin: undersized pred_nodes arena fails closed to FLAG_READ_UNKNOWN.
+    mutable tiny_nodes: [|swf|::FlagPredNode; 4];
+    let bad_nodes: bool = |sre|::sr_compute_flag_users_worklist_u32(
+        @blocks[..],
+        @mutable worklist_entries[..],
+        @mutable pred_head[..],
+        @mutable tiny_nodes[..],
+        @mutable pending[..]
+    );
+    require_true(!bad_nodes && worklist_entries[0u64] == |swf|::FLAG_READ_UNKNOWN && worklist_entries[127u64] == |swf|::FLAG_READ_UNKNOWN);
+
+    // 3. Negative twin: undersized pending queue fails closed to FLAG_READ_UNKNOWN.
+    mutable tiny_pending: [u32; 1];
+    let bad_pending: bool = |sre|::sr_compute_flag_users_worklist_u32(
+        @blocks[..],
+        @mutable worklist_entries[..],
+        @mutable pred_head[..],
+        @mutable pred_nodes[..],
+        @mutable tiny_pending[..]
+    );
+    require_true(!bad_pending && worklist_entries[0u64] == |swf|::FLAG_READ_UNKNOWN && worklist_entries[64u64] == |swf|::FLAG_READ_UNKNOWN);
+
+    // 4. Negative twin: sparse block ID fails closed to FLAG_READ_UNKNOWN.
+    blocks[127u64].block_id = 999u32;
+    let bad_sparse: bool = |sre|::sr_compute_flag_users_worklist_u32(
+        @blocks[..],
+        @mutable worklist_entries[..],
+        @mutable pred_head[..],
+        @mutable pred_nodes[..],
+        @mutable pending[..]
+    );
+    require_true(!bad_sparse && worklist_entries[0u64] == |swf|::FLAG_READ_UNKNOWN && worklist_entries[127u64] == |swf|::FLAG_READ_UNKNOWN);
+}

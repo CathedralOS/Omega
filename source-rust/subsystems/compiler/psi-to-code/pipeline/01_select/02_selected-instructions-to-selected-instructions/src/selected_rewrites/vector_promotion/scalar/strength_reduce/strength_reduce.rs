@@ -2282,7 +2282,7 @@ pub(super) fn compute_flags_live_on_entry(
     }
     let mut live_in = vec![false; n];
     let mut passes = vec![false; n];
-    let mut pending = Vec::new();
+    let mut pending: Vec<u32> = Vec::new();
     for (idx, block) in blocks.iter().enumerate() {
         let mut reads_before_write = false;
         let mut block_passes = true;
@@ -2313,11 +2313,13 @@ pub(super) fn compute_flags_live_on_entry(
         live_in[idx] = reads_before_write;
         passes[idx] = block_passes;
         if reads_before_write {
-            pending.push(idx);
+            pending.push(idx as u32);
         }
     }
     if !pending.is_empty() {
-        let mut preds = vec![Vec::new(); n];
+        const NONE_PRED: u32 = u32::MAX;
+        let mut pred_head = vec![NONE_PRED; n];
+        let mut pred_nodes: Vec<(u32, u32)> = Vec::new();
         for (idx, block) in blocks.iter().enumerate() {
             if !passes[idx] {
                 continue;
@@ -2325,16 +2327,22 @@ pub(super) fn compute_flags_live_on_entry(
             for succ in terminator_successors(&block.terminator) {
                 let target = succ.block.0 as usize;
                 if target < n {
-                    preds[target].push(idx);
+                    let node_idx = pred_nodes.len() as u32;
+                    pred_nodes.push((idx as u32, pred_head[target]));
+                    pred_head[target] = node_idx;
                 }
             }
         }
         while let Some(idx) = pending.pop() {
-            for &pred in &preds[idx] {
+            let mut cur = pred_head[idx as usize];
+            while cur != NONE_PRED {
+                let (pred_u32, next) = pred_nodes[cur as usize];
+                let pred = pred_u32 as usize;
                 if !live_in[pred] {
                     live_in[pred] = true;
-                    pending.push(pred);
+                    pending.push(pred_u32);
                 }
+                cur = next;
             }
         }
     }

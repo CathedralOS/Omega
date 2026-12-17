@@ -55,7 +55,7 @@ impl FlagUsers {
         }
         let mut entries = vec![0u8; block_count];
         let mut passes_flags = vec![false; block_count];
-        let mut pending = Vec::new();
+        let mut pending: Vec<u32> = Vec::new();
         let mut total_pass_edges = 0usize;
         for (idx, block) in blocks.iter().enumerate() {
             let (readers, passes) = observations(
@@ -78,11 +78,11 @@ impl FlagUsers {
                 }
             }
             if entries[idx] != 0 {
-                pending.push(idx);
+                pending.push(idx as u32);
             }
         }
         if total_pass_edges > 0 && !pending.is_empty() {
-            let mut pred_counts = vec![0usize; block_count];
+            let mut pred_counts = vec![0u32; block_count];
             for (idx, block) in blocks.iter().enumerate() {
                 if !passes_flags[idx] {
                     continue;
@@ -95,13 +95,13 @@ impl FlagUsers {
                 }
             }
             let mut pred_offsets = Vec::with_capacity(block_count + 1);
-            let mut running = 0usize;
+            let mut running = 0u32;
             for &count in &pred_counts {
                 pred_offsets.push(running);
                 running += count;
             }
             pred_offsets.push(running);
-            let mut pred_data = vec![0usize; total_pass_edges];
+            let mut pred_data = vec![0u32; total_pass_edges];
             pred_counts.copy_from_slice(&pred_offsets[..block_count]);
             for (idx, block) in blocks.iter().enumerate() {
                 if !passes_flags[idx] {
@@ -110,19 +110,23 @@ impl FlagUsers {
                 for edge in terminator_successors(&block.terminator) {
                     let target = edge.block.0 as usize;
                     if target < block_count {
-                        let write_pos = pred_counts[target];
-                        pred_data[write_pos] = idx;
-                        pred_counts[target] = write_pos + 1;
+                        let write_pos = pred_counts[target] as usize;
+                        pred_data[write_pos] = idx as u32;
+                        pred_counts[target] += 1;
                     }
                 }
             }
-            while let Some(idx) = pending.pop() {
+            while let Some(idx_u32) = pending.pop() {
+                let idx = idx_u32 as usize;
                 let bits = entries[idx];
-                for &pred in &pred_data[pred_offsets[idx]..pred_offsets[idx + 1]] {
+                let start = pred_offsets[idx] as usize;
+                let end = pred_offsets[idx + 1] as usize;
+                for &pred_u32 in &pred_data[start..end] {
+                    let pred = pred_u32 as usize;
                     let next = entries[pred] | bits;
                     if next != entries[pred] {
                         entries[pred] = next;
-                        pending.push(pred);
+                        pending.push(pred_u32);
                     }
                 }
             }

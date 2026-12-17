@@ -967,3 +967,301 @@ public machine match_word_alu_fold(
         }
     }
 }
+
+// =========================================================================
+// O(V + E) flat intrusive-u32 worklist backward flag-user propagation
+// Mirrors `shifted_flags.rs::FlagUsers::new` and
+// `strength_reduce.rs::compute_flags_live_on_entry` 1:1.
+// =========================================================================
+
+public data FlagPredNode [copy] {
+    pred: u32;
+    next: u32;
+}
+
+machine init_pred_head_loop(
+    pred_head: @mutable [u32],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= pred_head.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> {},
+        true -> {
+            pred_head[idx] = NO_POS;
+            init_pred_head_loop(pred_head, limit, idx + 1u64)
+        }
+    }
+}
+
+machine push_flag_pred_edge(
+    pred_u32: u32,
+    target_u32: u32,
+    block_count: u64,
+    pred_head: @mutable [u32],
+    pred_nodes: @mutable [FlagPredNode],
+    node_count: @mutable u64
+) -> bool
+    requires block_count <= pred_head.length
+{
+    let target: u64 = target_u32 as u64;
+    match target >= block_count {
+        true -> true,
+        false -> {
+            let npos: u64 = $node_count;
+            match npos >= pred_nodes.length || npos >= 4294967294u64 {
+                true -> false,
+                false -> {
+                    pred_nodes[npos] = FlagPredNode { pred: pred_u32, next: pred_head[target] };
+                    pred_head[target] = npos as u32;
+                    $node_count = npos + 1u64;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine build_flag_worklist_and_preds_loop(
+    blocks: @[FlagBlockSummary],
+    entries: @mutable [u8],
+    pred_head: @mutable [u32],
+    pred_nodes: @mutable [FlagPredNode],
+    node_count: @mutable u64,
+    pending: @mutable [u32],
+    pending_len: @mutable u64,
+    block_index: u64
+) -> bool
+    requires
+    blocks.length <= 4294967294u64 &&
+    blocks.length <= entries.length &&
+    blocks.length <= pred_head.length
+    requires block_index <=
+    blocks.length
+    terminates by
+    blocks.length - block_index
+{
+    transition block_index < blocks.length {
+        false -> true,
+        true -> {
+            let block: FlagBlockSummary = blocks[block_index];
+            mutable seed_bits: u8 = block.local_readers;
+            mutable edges_ok: bool = true;
+            match block.passes_through {
+                true -> {
+                    match block.successor_count > 2u8 {
+                        true -> {
+                            seed_bits = seed_bits | FLAG_READ_UNKNOWN;
+                        },
+                        false -> {}
+                    };
+                    match block.successor_count >= 1u8 {
+                        true ->
+                            match (block.successor_0 as u64) >= blocks.length {
+                                true -> {
+                                    seed_bits = seed_bits | FLAG_READ_UNKNOWN;
+                                },
+                                false -> {
+                                    edges_ok = push_flag_pred_edge(block_index as u32, block.successor_0, blocks.length, pred_head, pred_nodes, node_count);
+                                }
+                            },
+                        false -> {}
+                    };
+                    match edges_ok && block.successor_count >= 2u8 {
+                        true ->
+                            match (block.successor_1 as u64) >= blocks.length {
+                                true -> {
+                                    seed_bits = seed_bits | FLAG_READ_UNKNOWN;
+                                },
+                                false -> {
+                                    edges_ok = push_flag_pred_edge(block_index as u32, block.successor_1, blocks.length, pred_head, pred_nodes, node_count);
+                                }
+                            },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            match !edges_ok {
+                true -> false,
+                false -> {
+                    entries[block_index] = seed_bits;
+                    match seed_bits != 0u8 {
+                        true ->
+                            match $pending_len >= pending.length {
+                                true -> false,
+                                false -> {
+                                    pending[$pending_len] = block_index as u32;
+                                    $pending_len = $pending_len + 1u64;
+                                    build_flag_worklist_and_preds_loop(
+                                        blocks,
+                                        entries,
+                                        pred_head,
+                                        pred_nodes,
+                                        node_count,
+                                        pending,
+                                        pending_len,
+                                        block_index + 1u64
+                                    )
+                                }
+                            },
+                        false ->
+                            build_flag_worklist_and_preds_loop(blocks, entries, pred_head, pred_nodes, node_count, pending, pending_len, block_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine relax_flag_preds_chain_loop(
+    cur_u32: u32,
+    bits: u8,
+    block_count: u64,
+    entries: @mutable [u8],
+    pred_nodes: @[FlagPredNode],
+    node_count: u64,
+    pending: @mutable [u32],
+    pending_len: @mutable u64,
+    steps_left: u64
+) -> bool
+    requires block_count <= entries.length && node_count <= pred_nodes.length
+    terminates by steps_left
+{
+    let cur: u64 = cur_u32 as u64;
+    transition steps_left > 0u64 && cur_u32 != NO_POS && cur < node_count {
+        false -> cur_u32 == NO_POS,
+        true -> {
+            let node: FlagPredNode = pred_nodes[cur];
+            let pred_u32: u32 = node.pred;
+            let pred: u64 = pred_u32 as u64;
+            match pred >= block_count {
+                true -> false,
+                false -> {
+                    let prev_bits: u8 = entries[pred];
+                    let next_bits: u8 = prev_bits | bits;
+                    match next_bits != prev_bits {
+                        true ->
+                            match $pending_len >= pending.length {
+                                true -> false,
+                                false -> {
+                                    entries[pred] = next_bits;
+                                    pending[$pending_len] = pred_u32;
+                                    $pending_len = $pending_len + 1u64;
+                                    relax_flag_preds_chain_loop(
+                                        node.next,
+                                        bits,
+                                        block_count,
+                                        entries,
+                                        pred_nodes,
+                                        node_count,
+                                        pending,
+                                        pending_len,
+                                        steps_left - 1u64
+                                    )
+                                }
+                            },
+                        false ->
+                            relax_flag_preds_chain_loop(node.next, bits, block_count, entries, pred_nodes, node_count, pending, pending_len, steps_left - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine drain_flag_worklist_u32_loop(
+    block_count: u64,
+    entries: @mutable [u8],
+    pred_head: @[u32],
+    pred_nodes: @[FlagPredNode],
+    node_count: u64,
+    pending: @mutable [u32],
+    pending_len: @mutable u64,
+    steps_left: u64
+) -> bool
+    requires block_count <= entries.length && block_count <= pred_head.length && node_count <= pred_nodes.length
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= pending.length {
+        false -> $pending_len == 0u64,
+        true -> {
+            let pop_pos: u64 = $pending_len - 1u64;
+            $pending_len = pop_pos;
+            let idx: u64 = pending[pop_pos] as u64;
+            match idx >= block_count {
+                true -> false,
+                false -> {
+                    let bits: u8 = entries[idx];
+                    let head: u32 = pred_head[idx];
+                    match !relax_flag_preds_chain_loop(head, bits, block_count, entries, pred_nodes, node_count, pending, pending_len, node_count) {
+                        true -> false,
+                        false -> drain_flag_worklist_u32_loop(block_count, entries, pred_head, pred_nodes, node_count, pending, pending_len, steps_left - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(V + E) flat intrusive-u32 worklist backward propagation matching `FlagUsers::new`.
+// Fails closed by filling `entries` with `FLAG_READ_UNKNOWN` and returning `false`
+// if block IDs are sparse or caller scratch slices are undersized.
+public machine compute_flag_users_worklist_u32(
+    blocks: @[FlagBlockSummary],
+    entries: @mutable [u8],
+    pred_head: @mutable [u32],
+    pred_nodes: @mutable [FlagPredNode],
+    pending: @mutable [u32]
+) -> bool {
+    let n: u64 = blocks.length;
+    match n > 4294967294u64 || entries.length < n || pred_head.length < n || !blocks_are_dense_indexed(blocks, 0u64) {
+        true -> {
+            fill_u8_entries(entries, 0u64, FLAG_READ_UNKNOWN);
+            false
+        },
+        false -> {
+            init_pred_head_loop(pred_head, n, 0u64);
+            mutable node_count: u64 = 0u64;
+            mutable pending_len: u64 = 0u64;
+            let built: bool = build_flag_worklist_and_preds_loop(
+                blocks,
+                entries,
+                pred_head,
+                pred_nodes,
+                @mutable node_count,
+                pending,
+                @mutable pending_len,
+                0u64
+            );
+            match !built || node_count > pred_nodes.length {
+                true -> {
+                    fill_u8_entries(entries, 0u64, FLAG_READ_UNKNOWN);
+                    false
+                },
+                false -> {
+                    let max_steps: u64 = n * 4u64 + 1u64;
+                    let drained: bool = drain_flag_worklist_u32_loop(
+                        n,
+                        entries,
+                        @pred_head[..],
+                        @pred_nodes[..],
+                        node_count,
+                        pending,
+                        @mutable pending_len,
+                        max_steps
+                    );
+                    match !drained {
+                        true -> {
+                            fill_u8_entries(entries, 0u64, FLAG_READ_UNKNOWN);
+                            false
+                        },
+                        false -> true
+                    }
+                }
+            }
+        }
+    }
+}

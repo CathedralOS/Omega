@@ -45,3 +45,13 @@ public machine sr_empty_word_fold(
 ) -> |swf|::WordFoldResult {
     |swf|::empty_word_fold()
 }
+
+public machine sr_compute_flag_users_worklist_u32(
+    blocks: @[|swf|::FlagBlockSummary],
+    entries: @mutable [u8],
+    pred_head: @mutable [u32],
+    pred_nodes: @mutable [|swf|::FlagPredNode],
+    pending: @mutable [u32]
+) -> bool {
+    |swf|::compute_flag_users_worklist_u32(blocks, entries, pred_head, pred_nodes, pending)
+}
