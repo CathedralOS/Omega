@@ -182,12 +182,12 @@ public machine test_positive_package_and_application_manifests()
     require_true(validated_plan.services[0].length == 4 && validated_plan.services[1].length == 5);
     let pending: |reach|::ServiceByteSpan = validated_plan.services[2];
     match pending.offset <= validated_plan.normalized_pool.length && pending.length <= validated_plan.normalized_pool.length - pending.offset {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let inner: |reach|::DeferredPathSlice = |reach|::extract_deferred_service_path(@validated_plan.normalized_pool[pending.offset..pending.offset + pending.length]);
             require_true(inner.is_deferred && inner.length == 11);
+        },
+        false -> {
+            crash Trap;
         }
     };
     parsed_manifest.dependencies[1].service_end = 3;

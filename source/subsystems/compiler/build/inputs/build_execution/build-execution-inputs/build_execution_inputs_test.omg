@@ -295,9 +295,6 @@ public machine test_typed_build_candidates_require_selected_machine_signatures()
     mutable selection: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable output: [|es|::TypedMachineCandidate; |symbols|::MAX_SYMBOLS];
     match sym > 0 && (sym as u64) <= |symbols|::MAX_SYMBOLS && (sym as u64) <= |types|::MAX_TYPED_SYMBOLS {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let slot: u64 = (sym - 1u32) as u64;
             let signature: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, 0, 0, |types|::TYPE_UNIT);
@@ -326,6 +323,9 @@ public machine test_typed_build_candidates_require_selected_machine_signatures()
             require_true(|es|::select_unique_build_machine(@output[..], low, 9, 8, 13).status == |es|::ADMIT_OK);
             typed.refusal.kind = |types|::TYPE_REFUSAL_TYPE_MISMATCH;
             require_true(|es|::typed_machine_candidates(@resolved, @typed, @selection, @mutable output[..]) == 0);
+        },
+        false -> {
+            crash Trap;
         }
     };
 }
@@ -347,9 +347,6 @@ public machine test_select_build_machine_from_side_table_interval()
     mutable selection: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
 
     match helper_sym > 0 && build_sym > 0 && (helper_sym as u64) <= |symbols|::MAX_SYMBOLS && (build_sym as u64) <= |symbols|::MAX_SYMBOLS && (build_sym as u64) <= |types|::MAX_TYPED_SYMBOLS {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let helper_slot: u64 = (helper_sym - 1u32) as u64;
             let build_slot: u64 = (build_sym - 1u32) as u64;
@@ -389,6 +386,9 @@ public machine test_select_build_machine_from_side_table_interval()
             resolved.machine_name_spans[helper_slot].span = |rel|::SyntaxSpan { start: 8, end: 14 };
             typed.refusal.kind = |types|::TYPE_REFUSAL_TYPE_MISMATCH;
             require_true(|es|::select_build_machine_from_side_table_interval(@resolved, @typed, @selection, 3u64, 41u64, 46u64).status == |es|::ADMIT_ERR_NO_MATCH);
+        },
+        false -> {
+            crash Trap;
         }
     };
 }
