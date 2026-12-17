@@ -1837,3 +1837,814 @@ public machine test_inlined_callee_inventory_requires_verified_stage04_evidence(
     require_true(cycle_verified == 2u64 && cycle_report.silent_substitution_violations == 0u64 && cycle_report.unexplained_loss_violations == 2u64
         && cycle_vcount == 2u64);
 }
+
+machine fill32(
+    byte_value: u8
+) -> [u8; 32] {
+    [
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value
+    ]
+}
+
+machine make_constant_record(
+    machine_id: u64,
+    value_id: u64,
+    value_hi: i64,
+    value_lo: u64
+) -> |ft|::IntegerConstantRecord {
+    |ft|::IntegerConstantRecord {
+        machine_id: machine_id,
+        value_id: value_id,
+        value_hi: value_hi,
+        value_lo: value_lo
+    }
+}
+
+machine run_single_reconcile(
+    upstream_token: |ft|::ExactOperationTokenRecord,
+    has_upstream: bool,
+    backed_facts: @[|ft|::BackedNonExactFact],
+    backed_count: u64,
+    constants: @[|ft|::IntegerConstantRecord],
+    constant_count: u64,
+    selected_token: |ft|::SelectedExactTokenRecord,
+    strict: bool
+) -> |ft|::FactTransportAuditReport
+    requires backed_count <= 4u64 && backed_count <= backed_facts.length
+    requires constant_count <= 4u64 && constant_count <= constants.length
+{
+    mutable up_buf: [|ft|::ExactOperationTokenRecord; 1] = [upstream_token];
+    let up_count: u64 = match has_upstream {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let zero_backed: |ft|::BackedNonExactFact = |ft|::BackedNonExactFact {
+        machine_id: 0u64,
+        obligation_id: 0u64,
+        accepted_fact: fill32(0u8),
+        kind: 0u8,
+        left_value_id: 0u64,
+        right_value_id: 0u64
+    };
+    mutable backed_buf: [|ft|::BackedNonExactFact; 4] = [zero_backed, zero_backed, zero_backed, zero_backed];
+    copy_backed(backed_facts, backed_count, 0u64, @mutable backed_buf[..]);
+    let zero_const: |ft|::IntegerConstantRecord = make_constant_record(0u64, 0u64, 0i64, 0u64);
+    mutable const_buf: [|ft|::IntegerConstantRecord; 4] = [zero_const, zero_const, zero_const, zero_const];
+    copy_consts(constants, constant_count, 0u64, @mutable const_buf[..]);
+    let sel_buf: [|ft|::SelectedExactTokenRecord; 1] = [selected_token];
+    mutable remaining_scratch: [|ft|::ExactOperationTokenRecord; 1] = [upstream_token];
+    mutable retained_flags: [bool; 1] = [false];
+    mutable invalid_flags: [bool; 1] = [false];
+    |ft|::reconcile_selected_exact_tokens(
+        @mutable up_buf[..],
+        up_count,
+        @mutable backed_buf[..],
+        backed_count,
+        @mutable const_buf[..],
+        constant_count,
+        @sel_buf[..],
+        1u64,
+        @mutable remaining_scratch[..],
+        @mutable retained_flags[..],
+        @mutable invalid_flags[..],
+        strict
+    )
+
+    machine copy_backed(
+        src: @[|ft|::BackedNonExactFact],
+        count: u64,
+        idx: u64,
+        dst: @mutable [|ft|::BackedNonExactFact]
+    )
+        requires count <= src.length && count <= dst.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                dst[idx] = src[idx];
+                copy_backed(src, count, idx + 1u64, dst)
+            }
+        }
+    }
+
+    machine copy_consts(
+        src: @[|ft|::IntegerConstantRecord],
+        count: u64,
+        idx: u64,
+        dst: @mutable [|ft|::IntegerConstantRecord]
+    )
+        requires count <= src.length && count <= dst.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                dst[idx] = src[idx];
+                copy_consts(src, count, idx + 1u64, dst)
+            }
+        }
+    }
+}
+
+public machine test_fact_transport_unambiguous_constants_and_reconciliation()
+    satisfies PublishedObjectsTests::run
+    crashes? Trap
+{
+    let empty_backed: [|ft|::BackedNonExactFact; 1] = [|ft|::BackedNonExactFact { machine_id: 0u64, obligation_id: 0u64, accepted_fact: fill32(0u8), kind: 0u8, left_value_id: 0u64, right_value_id: 0u64 }];
+    let empty_consts: [|ft|::IntegerConstantRecord; 1] = [make_constant_record(0u64, 0u64, 0i64, 0u64)];
+
+    // 1. Division & remainder require unambiguous constant operands (`#18824`).
+    let machine_id: u64 = 1u64;
+    let other_machine_id: u64 = 2u64;
+    let dividend_id: u64 = 1u64;
+    let divisor_id: u64 = 2u64;
+    let valid_consts: [|ft|::IntegerConstantRecord; 3] = [
+        make_constant_record(machine_id, dividend_id, 0i64, 0u64),
+        make_constant_record(machine_id, divisor_id, 0i64, 1u64),
+        make_constant_record(other_machine_id, divisor_id, 0i64, 0u64)
+    ];
+    let dup_valid_consts: [|ft|::IntegerConstantRecord; 2] = [
+        make_constant_record(machine_id, divisor_id, 0i64, 1u64),
+        make_constant_record(machine_id, divisor_id, 0i64, 1u64)
+    ];
+    let conflicting_consts: [|ft|::IntegerConstantRecord; 2] = [
+        make_constant_record(machine_id, divisor_id, 0i64, 1u64),
+        make_constant_record(machine_id, divisor_id, 0i64, 0u64)
+    ];
+    let other_machine_only: [|ft|::IntegerConstantRecord; 1] = [make_constant_record(other_machine_id, divisor_id, 0i64, 0u64)];
+
+    let div_ops: [u8; 2] = [|ft|::EXACT_DIVIDE, |ft|::EXACT_REMAINDER];
+    check_div_rem_constants(@div_ops[..], 0u64, @empty_backed[..], @valid_consts[..], @dup_valid_consts[..], @conflicting_consts[..], @other_machine_only[..]);
+
+    // 2. Single-bit mutations to `accepted_fact` MUST be rejected (`#18819` / `#18824`).
+    let base_digest: [u8; 32] = fill32(165u8);
+    let div_orig: |ft|::ExactOperationTokenRecord = |ft|::ExactOperationTokenRecord {
+        machine_id: 7u64,
+        operator_kind: |ft|::EXACT_DIVIDE,
+        obligation_id: 3u64,
+        accepted_fact: base_digest,
+        has_left_value: true,
+        left_value_id: 1u64,
+        has_right_value: true,
+        right_value_id: 2u64
+    };
+    mutable bit0_digest: [u8; 32] = base_digest;
+    bit0_digest[0u64] = 164u8;
+    mutable bitmid_digest: [u8; 32] = base_digest;
+    bitmid_digest[15u64] = 181u8;
+    mutable bitend_digest: [u8; 32] = base_digest;
+    bitend_digest[31u64] = 37u8;
+
+    let clean_div_sel: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
+        record: div_orig,
+        has_left_literal: false,
+        left_literal_hi: 0i64,
+        left_literal_lo: 0u64,
+        has_right_literal: false,
+        right_literal_hi: 0i64,
+        right_literal_lo: 0u64
+    };
+    let clean_div_rep: |ft|::FactTransportAuditReport = run_single_reconcile(
+        div_orig,
+        true,
+        @empty_backed[..],
+        0u64,
+        @empty_consts[..],
+        0u64,
+        clean_div_sel,
+        true
+    );
+    require_true(|ft|::report_is_clean(@clean_div_rep, true) && clean_div_rep.exact_tokens_retained == 1u64);
+
+    let mut0_sel: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
+        record: |ft|::ExactOperationTokenRecord {
+            machine_id: 7u64,
+            operator_kind: |ft|::EXACT_DIVIDE,
+            obligation_id: 3u64,
+            accepted_fact: bit0_digest,
+            has_left_value: true,
+            left_value_id: 1u64,
+            has_right_value: true,
+            right_value_id: 2u64
+        },
+        has_left_literal: false,
+        left_literal_hi: 0i64,
+        left_literal_lo: 0u64,
+        has_right_literal: false,
+        right_literal_hi: 0i64,
+        right_literal_lo: 0u64
+    };
+    let mut0_rep: |ft|::FactTransportAuditReport = run_single_reconcile(div_orig, true, @empty_backed[..], 0u64, @empty_consts[..], 0u64, mut0_sel, true);
+    require_true(!|ft|::report_is_clean(@mut0_rep, true) && |ft|::report_denominators_conserved(@mut0_rep) && mut0_rep.silent_substitution_violations == 1u64);
+
+    let mutmid_sel: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
+        record: |ft|::ExactOperationTokenRecord {
+            machine_id: 7u64,
+            operator_kind: |ft|::EXACT_DIVIDE,
+            obligation_id: 3u64,
+            accepted_fact: bitmid_digest,
+            has_left_value: true,
+            left_value_id: 1u64,
+            has_right_value: true,
+            right_value_id: 2u64
+        },
+        has_left_literal: false,
+        left_literal_hi: 0i64,
+        left_literal_lo: 0u64,
+        has_right_literal: false,
+        right_literal_hi: 0i64,
+        right_literal_lo: 0u64
+    };
+    let mutmid_rep: |ft|::FactTransportAuditReport = run_single_reconcile(div_orig, true, @empty_backed[..], 0u64, @empty_consts[..], 0u64, mutmid_sel, true);
+    require_true(!|ft|::report_is_clean(@mutmid_rep, true) && |ft|::report_denominators_conserved(@mutmid_rep) && mutmid_rep.silent_substitution_violations == 1u64);
+
+    let mutend_sel: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
+        record: |ft|::ExactOperationTokenRecord {
+            machine_id: 7u64,
+            operator_kind: |ft|::EXACT_DIVIDE,
+            obligation_id: 3u64,
+            accepted_fact: bitend_digest,
+            has_left_value: true,
+            left_value_id: 1u64,
+            has_right_value: true,
+            right_value_id: 2u64
+        },
+        has_left_literal: false,
+        left_literal_hi: 0i64,
+        left_literal_lo: 0u64,
+        has_right_literal: false,
+        right_literal_hi: 0i64,
+        right_literal_lo: 0u64
+    };
+    let mutend_rep: |ft|::FactTransportAuditReport = run_single_reconcile(div_orig, true, @empty_backed[..], 0u64, @empty_consts[..], 0u64, mutend_sel, true);
+    require_true(!|ft|::report_is_clean(@mutend_rep, true) && |ft|::report_denominators_conserved(@mutend_rep) && mutend_rep.silent_substitution_violations == 1u64);
+
+    // 3. Add <-> Subtract positive-immediate sign flip (`#18819`):
+    //    -5 in signed 128-bit two's complement is hi = -1i64, lo = 18446744073709551611u64.
+    let neg5_consts: [|ft|::IntegerConstantRecord; 1] = [make_constant_record(1u64, 20u64, -1i64, 18446744073709551611u64)];
+    let add_digest: [u8; 32] = fill32(51u8);
+    let sub_digest: [u8; 32] = fill32(52u8);
+    let up_add: |ft|::ExactOperationTokenRecord = |ft|::ExactOperationTokenRecord {
+        machine_id: 1u64,
+        operator_kind: |ft|::EXACT_ADD,
+        obligation_id: 11u64,
+        accepted_fact: add_digest,
+        has_left_value: true,
+        left_value_id: 10u64,
+        has_right_value: true,
+        right_value_id: 20u64
+    };
+    let up_sub: |ft|::ExactOperationTokenRecord = |ft|::ExactOperationTokenRecord {
+        machine_id: 1u64,
+        operator_kind: |ft|::EXACT_SUBTRACT,
+        obligation_id: 12u64,
+        accepted_fact: sub_digest,
+        has_left_value: true,
+        left_value_id: 10u64,
+        has_right_value: true,
+        right_value_id: 20u64
+    };
+    let flip_to_sub: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
+        record: |ft|::ExactOperationTokenRecord {
+            machine_id: 1u64,
+            operator_kind: |ft|::EXACT_SUBTRACT,
+            obligation_id: 11u64,
+            accepted_fact: add_digest,
+            has_left_value: true,
+            left_value_id: 10u64,
+            has_right_value: false,
+            right_value_id: 0u64
+        },
+        has_left_literal: false,
+        left_literal_hi: 0i64,
+        left_literal_lo: 0u64,
+        has_right_literal: true,
+        right_literal_hi: 0i64,
+        right_literal_lo: 5u64
+    };
+    let flip_sub_rep: |ft|::FactTransportAuditReport = run_single_reconcile(up_add, true, @empty_backed[..], 0u64, @neg5_consts[..], 1u64, flip_to_sub, true);
+    require_true(|ft|::report_is_clean(@flip_sub_rep, true) && flip_sub_rep.exact_tokens_retained == 1u64);
+
+    let flip_to_add: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
+        record: |ft|::ExactOperationTokenRecord {
+            machine_id: 1u64,
+            operator_kind: |ft|::EXACT_ADD,
+            obligation_id: 12u64,
+            accepted_fact: sub_digest,
+            has_left_value: true,
+            left_value_id: 10u64,
+            has_right_value: false,
+            right_value_id: 0u64
+        },
+        has_left_literal: false,
+        left_literal_hi: 0i64,
+        left_literal_lo: 0u64,
+        has_right_literal: true,
+        right_literal_hi: 0i64,
+        right_literal_lo: 5u64
+    };
+    let flip_add_rep: |ft|::FactTransportAuditReport = run_single_reconcile(up_sub, true, @empty_backed[..], 0u64, @neg5_consts[..], 1u64, flip_to_add, true);
+    require_true(|ft|::report_is_clean(@flip_add_rep, true) && flip_add_rep.exact_tokens_retained == 1u64);
+
+    // Negative: unnegated ExactSubtract(x, -5) must be rejected.
+    let unnegated_sub: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
+        record: flip_to_sub.record,
+        has_left_literal: false,
+        left_literal_hi: 0i64,
+        left_literal_lo: 0u64,
+        has_right_literal: true,
+        right_literal_hi: -1i64,
+        right_literal_lo: 18446744073709551611u64
+    };
+    let unnegated_rep: |ft|::FactTransportAuditReport = run_single_reconcile(
+        up_add,
+        true,
+        @empty_backed[..],
+        0u64,
+        @neg5_consts[..],
+        1u64,
+        unnegated_sub,
+        false
+    );
+    require_true(!|ft|::report_is_clean(@unnegated_rep, false) && |ft|::report_denominators_conserved(@unnegated_rep) && unnegated_rep.silent_substitution_violations == 1u64);
+
+    // Negative: wrong immediate ExactSubtract(x, +999) must be rejected.
+    let wrong_imm_sub: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
+        record: flip_to_sub.record,
+        has_left_literal: false,
+        left_literal_hi: 0i64,
+        left_literal_lo: 0u64,
+        has_right_literal: true,
+        right_literal_hi: 0i64,
+        right_literal_lo: 999u64
+    };
+    let wrong_imm_rep: |ft|::FactTransportAuditReport = run_single_reconcile(
+        up_add,
+        true,
+        @empty_backed[..],
+        0u64,
+        @neg5_consts[..],
+        1u64,
+        wrong_imm_sub,
+        false
+    );
+    require_true(!|ft|::report_is_clean(@wrong_imm_rep, false) && |ft|::report_denominators_conserved(@wrong_imm_rep) && wrong_imm_rep.silent_substitution_violations == 1u64);
+
+    // Negative: binary scratch with missing right value and no literal must be rejected.
+    let scratch_sub: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
+        record: flip_to_sub.record,
+        has_left_literal: false,
+        left_literal_hi: 0i64,
+        left_literal_lo: 0u64,
+        has_right_literal: false,
+        right_literal_hi: 0i64,
+        right_literal_lo: 0u64
+    };
+    let scratch_rep: |ft|::FactTransportAuditReport = run_single_reconcile(up_add, true, @empty_backed[..], 0u64, @neg5_consts[..], 1u64, scratch_sub, false);
+    require_true(!|ft|::report_is_clean(@scratch_rep, false) && |ft|::report_denominators_conserved(@scratch_rep) && scratch_rep.silent_substitution_violations == 1u64);
+
+    // Commutative literal restoration: original `const_left + x` lowered as `x + imm`.
+    let pos5_consts: [|ft|::IntegerConstantRecord; 1] = [make_constant_record(1u64, 20u64, 0i64, 5u64)];
+    let up_comm_add: |ft|::ExactOperationTokenRecord = |ft|::ExactOperationTokenRecord {
+        machine_id: 1u64,
+        operator_kind: |ft|::EXACT_ADD,
+        obligation_id: 13u64,
+        accepted_fact: fill32(53u8),
+        has_left_value: true,
+        left_value_id: 20u64,
+        has_right_value: true,
+        right_value_id: 10u64
+    };
+    let sel_comm_add: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
+        record: |ft|::ExactOperationTokenRecord {
+            machine_id: 1u64,
+            operator_kind: |ft|::EXACT_ADD,
+            obligation_id: 13u64,
+            accepted_fact: fill32(53u8),
+            has_left_value: true,
+            left_value_id: 10u64,
+            has_right_value: false,
+            right_value_id: 0u64
+        },
+        has_left_literal: false,
+        left_literal_hi: 0i64,
+        left_literal_lo: 0u64,
+        has_right_literal: true,
+        right_literal_hi: 0i64,
+        right_literal_lo: 5u64
+    };
+    let comm_rep: |ft|::FactTransportAuditReport = run_single_reconcile(up_comm_add, true, @empty_backed[..], 0u64, @pos5_consts[..], 1u64, sel_comm_add, true);
+    require_true(|ft|::report_is_clean(@comm_rep, true) && comm_rep.exact_tokens_retained == 1u64 && comm_rep.exact_tokens_commuted == 1u64);
+
+    // 4. Backed non-exact facts verification (`#18819`).
+    let backed_list: [|ft|::BackedNonExactFact; 4] = [
+        |ft|::BackedNonExactFact {
+            machine_id: 3u64,
+            obligation_id: 100u64,
+            accepted_fact: fill32(71u8),
+            kind: |ft|::BACKED_NON_EXACT_WRAPPING_DIVIDE,
+            left_value_id: 1u64,
+            right_value_id: 2u64
+        },
+        |ft|::BackedNonExactFact {
+            machine_id: 3u64,
+            obligation_id: 101u64,
+            accepted_fact: fill32(72u8),
+            kind: |ft|::BACKED_NON_EXACT_WRAPPING_REMAINDER,
+            left_value_id: 1u64,
+            right_value_id: 2u64
+        },
+        |ft|::BackedNonExactFact {
+            machine_id: 3u64,
+            obligation_id: 102u64,
+            accepted_fact: fill32(73u8),
+            kind: |ft|::BACKED_NON_EXACT_STRUCTURAL_ADD_ONLY,
+            left_value_id: 0u64,
+            right_value_id: 0u64
+        },
+        |ft|::BackedNonExactFact {
+            machine_id: 3u64,
+            obligation_id: 103u64,
+            accepted_fact: fill32(74u8),
+            kind: |ft|::BACKED_NON_EXACT_STRUCTURAL_SUBTRACT_OR_DIVIDE,
+            left_value_id: 0u64,
+            right_value_id: 0u64
+        }
+    ];
+    let valid_backed_div: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
+        record: |ft|::ExactOperationTokenRecord {
+            machine_id: 3u64,
+            operator_kind: |ft|::EXACT_DIVIDE,
+            obligation_id: 100u64,
+            accepted_fact: fill32(71u8),
+            has_left_value: true,
+            left_value_id: 1u64,
+            has_right_value: true,
+            right_value_id: 2u64
+        },
+        has_left_literal: false,
+        left_literal_hi: 0i64,
+        left_literal_lo: 0u64,
+        has_right_literal: false,
+        right_literal_hi: 0i64,
+        right_literal_lo: 0u64
+    };
+    let bdiv_ok: |ft|::FactTransportAuditReport = run_single_reconcile(div_orig, false, @backed_list[..], 4u64, @empty_consts[..], 0u64, valid_backed_div, true);
+    require_true(|ft|::report_is_clean(@bdiv_ok, true) && bdiv_ok.exact_tokens_retained == 1u64);
+
+    let swapped_backed_div: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
+        record: |ft|::ExactOperationTokenRecord {
+            machine_id: 3u64,
+            operator_kind: |ft|::EXACT_DIVIDE,
+            obligation_id: 100u64,
+            accepted_fact: fill32(71u8),
+            has_left_value: true,
+            left_value_id: 2u64,
+            has_right_value: true,
+            right_value_id: 1u64
+        },
+        has_left_literal: false,
+        left_literal_hi: 0i64,
+        left_literal_lo: 0u64,
+        has_right_literal: false,
+        right_literal_hi: 0i64,
+        right_literal_lo: 0u64
+    };
+    let bdiv_swap: |ft|::FactTransportAuditReport = run_single_reconcile(
+        div_orig,
+        false,
+        @backed_list[..],
+        4u64,
+        @empty_consts[..],
+        0u64,
+        swapped_backed_div,
+        false
+    );
+    require_true(!|ft|::report_is_clean(@bdiv_swap, false) && |ft|::report_denominators_conserved(@bdiv_swap) && bdiv_swap.silent_substitution_violations == 1u64);
+
+    let bad_struct_sub: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
+        record: |ft|::ExactOperationTokenRecord {
+            machine_id: 3u64,
+            operator_kind: |ft|::EXACT_SUBTRACT,
+            obligation_id: 102u64,
+            accepted_fact: fill32(73u8),
+            has_left_value: false,
+            left_value_id: 0u64,
+            has_right_value: false,
+            right_value_id: 0u64
+        },
+        has_left_literal: false,
+        left_literal_hi: 0i64,
+        left_literal_lo: 0u64,
+        has_right_literal: false,
+        right_literal_hi: 0i64,
+        right_literal_lo: 0u64
+    };
+    let bstruct_bad: |ft|::FactTransportAuditReport = run_single_reconcile(
+        div_orig,
+        false,
+        @backed_list[..],
+        4u64,
+        @empty_consts[..],
+        0u64,
+        bad_struct_sub,
+        false
+    );
+    require_true(!|ft|::report_is_clean(@bstruct_bad, false) && |ft|::report_denominators_conserved(@bstruct_bad) && bstruct_bad.silent_substitution_violations == 1u64);
+
+    let ok_elem_div: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
+        record: |ft|::ExactOperationTokenRecord {
+            machine_id: 3u64,
+            operator_kind: |ft|::EXACT_DIVIDE,
+            obligation_id: 103u64,
+            accepted_fact: fill32(74u8),
+            has_left_value: false,
+            left_value_id: 0u64,
+            has_right_value: false,
+            right_value_id: 0u64
+        },
+        has_left_literal: false,
+        left_literal_hi: 0i64,
+        left_literal_lo: 0u64,
+        has_right_literal: false,
+        right_literal_hi: 0i64,
+        right_literal_lo: 0u64
+    };
+    let belem_ok: |ft|::FactTransportAuditReport = run_single_reconcile(div_orig, false, @backed_list[..], 4u64, @empty_consts[..], 0u64, ok_elem_div, true);
+    require_true(|ft|::report_is_clean(@belem_ok, true) && belem_ok.exact_tokens_retained == 1u64);
+
+    // 5. Shifted-product recovery (`#18824`).
+    let prod_defs: [|ft|::ShiftedProductDefinitionRecord; 2] = [
+        |ft|::ShiftedProductDefinitionRecord {
+            machine_id: 1u64,
+            operator_kind: |ft|::EXACT_MULTIPLY,
+            scalar_type_id: 7u32,
+            value_id: 30u64,
+            operation_id: 300u64,
+            has_left_value: true,
+            left_value_id: 10u64,
+            has_right_value: true,
+            right_value_id: 20u64
+        },
+        |ft|::ShiftedProductDefinitionRecord {
+            machine_id: 1u64,
+            operator_kind: |ft|::EXACT_MULTIPLY,
+            scalar_type_id: 7u32,
+            value_id: 31u64,
+            operation_id: 301u64,
+            has_left_value: true,
+            left_value_id: 20u64,
+            has_right_value: true,
+            right_value_id: 10u64
+        }
+    ];
+    let prov_vals_one: [u64; 1] = [30u64];
+    let prov_ops_one: [u64; 1] = [300u64];
+    let prov_vals_both: [u64; 2] = [30u64, 31u64];
+    let prov_ops_both: [u64; 2] = [300u64, 301u64];
+    mutable sp_consts: [|ft|::IntegerConstantRecord; 2] = [
+        make_constant_record(1u64, 20u64, 0i64, 5u64),
+        make_constant_record(1u64, 20u64, 0i64, 5u64)
+    ];
+    let sp_const_len: u64 = |ft|::sort_and_dedup_integer_constants(@mutable sp_consts[..], 2u64);
+    require_true(sp_const_len == 1u64);
+
+    // Positive: shift=2 => multiplier 1 + (1<<2) = 5, uniquely matches value 30.
+    let sp_ok: |ft|::TemporaryExactResult = |ft|::recover_shifted_product(
+        @prod_defs[..],
+        2u64,
+        @sp_consts[..],
+        sp_const_len,
+        1u64,
+        @prov_vals_one[..],
+        1u64,
+        @prov_ops_one[..],
+        1u64,
+        7u32,
+        true,
+        10u64,
+        2u8
+    );
+    require_true(sp_ok.found && sp_ok.value_id == 30u64);
+
+    // Negative: two matching products in provenance => ambiguous => rejected.
+    let sp_ambig: |ft|::TemporaryExactResult = |ft|::recover_shifted_product(
+        @prod_defs[..],
+        2u64,
+        @sp_consts[..],
+        sp_const_len,
+        1u64,
+        @prov_vals_both[..],
+        2u64,
+        @prov_ops_both[..],
+        2u64,
+        7u32,
+        true,
+        10u64,
+        2u8
+    );
+    require_true(!sp_ambig.found);
+
+    // Negative: non-64-bit integer or shift >= 64 rejected.
+    let sp_narrow: |ft|::TemporaryExactResult = |ft|::recover_shifted_product(
+        @prod_defs[..],
+        2u64,
+        @sp_consts[..],
+        sp_const_len,
+        1u64,
+        @prov_vals_one[..],
+        1u64,
+        @prov_ops_one[..],
+        1u64,
+        7u32,
+        false,
+        10u64,
+        2u8
+    );
+    require_true(!sp_narrow.found);
+
+    let sp_oob: |ft|::TemporaryExactResult = |ft|::recover_shifted_product(
+        @prod_defs[..],
+        2u64,
+        @sp_consts[..],
+        sp_const_len,
+        1u64,
+        @prov_vals_one[..],
+        1u64,
+        @prov_ops_one[..],
+        1u64,
+        7u32,
+        true,
+        10u64,
+        64u8
+    );
+    require_true(!sp_oob.found);
+
+    // Negative: conflicting constant evidence for multiplier rejects shifted product.
+    mutable sp_conflict: [|ft|::IntegerConstantRecord; 2] = [
+        make_constant_record(1u64, 20u64, 0i64, 5u64),
+        make_constant_record(1u64, 20u64, 0i64, 9u64)
+    ];
+    let sp_conflict_len: u64 = |ft|::sort_and_dedup_integer_constants(@mutable sp_conflict[..], 2u64);
+    require_true(sp_conflict_len == 2u64);
+    let sp_conflict_res: |ft|::TemporaryExactResult = |ft|::recover_shifted_product(
+        @prod_defs[..],
+        2u64,
+        @sp_conflict[..],
+        sp_conflict_len,
+        1u64,
+        @prov_vals_one[..],
+        1u64,
+        @prov_ops_one[..],
+        1u64,
+        7u32,
+        true,
+        10u64,
+        2u8
+    );
+    require_true(!sp_conflict_res.found);
+
+    machine check_div_rem_constants(
+        ops: @[u8],
+        idx: u64,
+        empty_backed: @[|ft|::BackedNonExactFact],
+        valid_consts: @[|ft|::IntegerConstantRecord],
+        dup_valid_consts: @[|ft|::IntegerConstantRecord],
+        conflicting_consts: @[|ft|::IntegerConstantRecord],
+        other_machine_only: @[|ft|::IntegerConstantRecord]
+    )
+        requires idx <= ops.length
+        requires empty_backed.length >= 1u64
+        requires valid_consts.length == 3u64
+        requires dup_valid_consts.length == 2u64
+        requires conflicting_consts.length == 2u64
+        requires other_machine_only.length == 1u64
+        terminates by ops.length - idx
+        crashes? Trap
+    {
+        transition idx < ops.length {
+            false -> {},
+            true -> {
+                let op: u8 = ops[idx];
+                let original: |ft|::ExactOperationTokenRecord = |ft|::ExactOperationTokenRecord {
+                    machine_id: 1u64,
+                    operator_kind: op,
+                    obligation_id: 7u64,
+                    accepted_fact: fill32(37u8),
+                    has_left_value: true,
+                    left_value_id: 1u64,
+                    has_right_value: true,
+                    right_value_id: 2u64
+                };
+                let sel_one: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
+                    record: |ft|::ExactOperationTokenRecord {
+                        machine_id: 1u64,
+                        operator_kind: op,
+                        obligation_id: 7u64,
+                        accepted_fact: fill32(37u8),
+                        has_left_value: true,
+                        left_value_id: 1u64,
+                        has_right_value: false,
+                        right_value_id: 0u64
+                    },
+                    has_left_literal: false,
+                    left_literal_hi: 0i64,
+                    left_literal_lo: 0u64,
+                    has_right_literal: true,
+                    right_literal_hi: 0i64,
+                    right_literal_lo: 1u64
+                };
+                let sel_zero: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
+                    record: sel_one.record,
+                    has_left_literal: false,
+                    left_literal_hi: 0i64,
+                    left_literal_lo: 0u64,
+                    has_right_literal: true,
+                    right_literal_hi: 0i64,
+                    right_literal_lo: 0u64
+                };
+
+                let rep_ok: |ft|::FactTransportAuditReport = run_single_reconcile(original, true, empty_backed, 0u64, valid_consts, 3u64, sel_one, true);
+                require_true(|ft|::report_is_clean(@rep_ok, true) && |ft|::report_denominators_conserved(@rep_ok) && rep_ok.exact_tokens_retained == 1u64);
+
+                let rep_dup_ok: |ft|::FactTransportAuditReport = run_single_reconcile(original, true, empty_backed, 0u64, dup_valid_consts, 2u64, sel_one, true);
+                require_true(|ft|::report_is_clean(@rep_dup_ok, true) && |ft|::report_denominators_conserved(@rep_dup_ok));
+
+                // Neither another operand nor another machine can justify a zero divisor.
+                let rep_other_op: |ft|::FactTransportAuditReport = run_single_reconcile(original, true, empty_backed, 0u64, valid_consts, 3u64, sel_zero, true);
+                require_true(!|ft|::report_is_clean(@rep_other_op, true) && |ft|::report_denominators_conserved(@rep_other_op) && rep_other_op.exact_tokens_substituted == 1u64);
+
+                let rep_other_mach: |ft|::FactTransportAuditReport = run_single_reconcile(
+                    original,
+                    true,
+                    empty_backed,
+                    0u64,
+                    other_machine_only,
+                    1u64,
+                    sel_zero,
+                    true
+                );
+                require_true(!|ft|::report_is_clean(@rep_other_mach, true) && |ft|::report_denominators_conserved(@rep_other_mach) && rep_other_mach.exact_tokens_substituted == 1u64);
+
+                // Conflicting (machine, divisor, 0) vs (machine, divisor, 1) rejects BOTH 0 and 1.
+                let rep_conf0: |ft|::FactTransportAuditReport = run_single_reconcile(
+                    original,
+                    true,
+                    empty_backed,
+                    0u64,
+                    conflicting_consts,
+                    2u64,
+                    sel_zero,
+                    true
+                );
+                require_true(!|ft|::report_is_clean(@rep_conf0, true) && |ft|::report_denominators_conserved(@rep_conf0) && rep_conf0.exact_tokens_substituted == 1u64);
+
+                let rep_conf1: |ft|::FactTransportAuditReport = run_single_reconcile(
+                    original,
+                    true,
+                    empty_backed,
+                    0u64,
+                    conflicting_consts,
+                    2u64,
+                    sel_one,
+                    true
+                );
+                require_true(!|ft|::report_is_clean(@rep_conf1, true) && |ft|::report_denominators_conserved(@rep_conf1) && rep_conf1.exact_tokens_substituted == 1u64);
+
+                check_div_rem_constants(ops, idx + 1u64, empty_backed, valid_consts, dup_valid_consts, conflicting_consts, other_machine_only)
+            }
+        }
+    }
+}
