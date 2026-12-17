@@ -6591,6 +6591,33 @@ machine check_boundary_crash(
     }
 }
 
+// Boundary predicates currently describe first-order arguments only.
+// A scalar interval for one argument cannot certify the invocation
+// contract of a callback carried by another argument.
+machine first_order_arguments(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    call: |lpir|::LoweredInst,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let slot: u64 = (call.arg_b as u64) +| (remaining -| 1);
+    transition {
+        remaining == 0 -> true,
+        slot >= program.arg_count || slot >= program.args.length -> false,
+        _ -> {
+            let value: u64 = program.args[slot] as u64;
+            let source: u64 = value -| 1;
+            transition {
+                value == 0 || source >= program.insts.length -> false,
+                resolve_indirect_signature(typed, program.insts[source].type_id) != |tside|::TYPE_NONE -> false,
+                _ -> first_order_arguments(program, typed, call, remaining - 1)
+            }
+        }
+    }
+}
+
 machine check_boundary_preconditions(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -6643,6 +6670,7 @@ machine check_boundary_preconditions(
                         let has_arg: bool = (row.param_index as u64) < inst.imm_u64 && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length;
                         let holds: bool = match {
                             row.kind == |lpir|::BOUNDARY_REQ_UNPROVED -> false,
+                            !first_order_arguments(program, typed, inst, inst.imm_u64) -> false,
                             !has_arg -> false,
                             row.kind == |lpir|::BOUNDARY_REQ_SCALAR_BOUND -> {
                                 let actual: u32 = program.args[arg_idx];

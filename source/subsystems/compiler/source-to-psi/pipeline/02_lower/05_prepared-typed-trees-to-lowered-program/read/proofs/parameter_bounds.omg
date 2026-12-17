@@ -3030,29 +3030,7 @@ public machine lower_boundary_requirement_clauses(
             true -> {},
             false -> {
                 let clause: |machines|::OperationalClause = clauses.items[slot];
-                match clause.kind {
-                    |machines|::ClauseKind::Crashes { cause,.. } -> {
-                        let position: u64 = program.boundary_crash_count;
-                        match position < program.boundary_crashes.length {
-                            true -> {
-                                let condition: |ir|::CrashCondition = crash_condition(
-                                    tables,
-                                    resolved,
-                                    typed,
-                                    prepared,
-                                    clauses,
-                                    clause.facts,
-                                    member,
-                                    signature.parameters
-                                );
-                                program.boundary_crashes[position] = |ir|::BoundaryCrash { member: member, cause: cause, condition: condition };
-                                program.boundary_crash_count = position + 1;
-                            },
-                            false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, member)
-                        };
-                    },
-                    _ -> {}
-                };
+
                 match clause.kind in |machines|::ClauseKind::Requires {
                     true -> {
                         let f_first: u64 = clause.facts.start.arena_index as u64;

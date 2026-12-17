@@ -286,8 +286,35 @@ machine emit(
                 clauses.start.arena_index == 0u32 || pos == 0u64 || pos >(roots.clauses.used as u64) -> {},
                 _ -> {
                     let cslot: u64 = pos - 1u64;
-                    match cslot < roots.clauses.items.length && roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Ensures && roots.clauses.items[cslot].facts.count > 0u32 {
-                        true ->
+                    match {
+                        cslot >= roots.clauses.items.length -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
+                        roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Crashes -> {
+                            let clause: |machine_decl|::OperationalClause = roots.clauses.items[cslot];
+                            let position: u64 = program.boundary_crash_count;
+                            match clause.kind {
+                                |machine_decl|::ClauseKind::Crashes { cause, modality } -> {
+                                    match position < program.boundary_crashes.length {
+                                        true -> {
+                                            let condition: |lpir|::CrashCondition = |parameter_bounds|::crash_condition(
+                                                @roots.tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                @roots.clauses,
+                                                clause.facts,
+                                                member,
+                                                parameters
+                                            );
+                                            program.boundary_crashes[position] = |lpir|::BoundaryCrash { member: member, cause: cause, condition: condition };
+                                            program.boundary_crash_count = position + 1;
+                                        },
+                                        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, member)
+                                    };
+                                },
+                                _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member)
+                            };
+                        },
+                        roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Ensures && roots.clauses.items[cslot].facts.count > 0u32 ->
                             |parameter_bounds|::lower(
                                 @roots.tables,
                                 resolved,
@@ -298,7 +325,7 @@ machine emit(
                                 |parameter_bounds|::Target::Boundary { member: member, return_type: ret_ty, parameters: parameters },
                                 program
                             ),
-                        false -> {}
+                        _ -> {}
                     };
                     lower_boundary_clauses(roots, resolved, typed, prepared, member, ret_ty, parameters, clauses, idx + 1u32, program)
                 }
