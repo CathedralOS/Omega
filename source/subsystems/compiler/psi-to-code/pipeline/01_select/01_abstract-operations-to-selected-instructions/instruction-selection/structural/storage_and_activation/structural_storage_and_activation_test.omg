@@ -1,4 +1,5 @@
 use structural_storage_and_activation.omg as ss;
+use activation_and_local_storage_lowering.omg as als;
 
 public trait StructuralStorageAndActivationTests {
     machine run()
@@ -83,4 +84,411 @@ public machine test_local_storage_native_layout_and_structural_local()
     assert_true(|ss|::plan_structural_local_establish(true, true) == |ss|::LOCAL_INIT_DEFERRED);
     assert_true(|ss|::plan_structural_local_establish(false, true) == |ss|::LOCAL_INIT_COVERED);
     assert_true(|ss|::plan_structural_local_establish(false, false) == |ss|::LOCAL_INIT_FULL);
+}
+
+machine mk_storage_state(
+    simd_zero: bool
+) -> |als|::StorageEmitState {
+    |als|::StorageEmitState {
+        keys: |als|::StorageConstraintKeys {
+            frame_address: 10u32,
+            store64_local: 11u32,
+            store_mem: 12u32,
+            load64: 13u32,
+            address_offset: 14u32,
+            materialize_i64: 15u32,
+            compare_i64: 16u32,
+            materialize_boolean: 17u32,
+            zero_bytes: 18u32,
+            byte_literal_image_address: 19u32
+        },
+        supports_simd_inline_zero: simd_zero,
+        next_vreg: 100u32,
+        slot_len: 0u64,
+        inst_len: 0u64,
+        fp_len: 0u64,
+        ptr_len: 0u64,
+        pending_len: 0u64
+    }
+}
+
+public machine test_local_storage_lowering_slots_descriptors_and_arguments()
+    satisfies StructuralStorageAndActivationTests::run
+    crashes? Trap
+{
+    mutable arg_places: [u64; 3] = [70u64, 71u64, 72u64];
+
+    // 1. storage_origin_place positive & negative twins.
+    let sl_local: |als|::SelectedLocalSlotId = |als|::SelectedLocalSlotId {
+        kind: |als|::LocalSlotKind::StructuralLocal,
+        site_id: 5u64,
+        place_or_arg: 42u64
+    };
+    let o_loc: |als|::PlaceOriginLookup = |als|::storage_origin_place(sl_local, |als|::InvocationSiteKind::Operation, 5u64, @arg_places[..]);
+    assert_true(o_loc.found && o_loc.place == 42u64);
+
+    let sl_call_arg: |als|::SelectedLocalSlotId = |als|::argument_slot_id(|als|::InvocationSiteKind::Operation, 9u64, 1u32);
+    let o_ca_ok: |als|::PlaceOriginLookup = |als|::storage_origin_place(sl_call_arg, |als|::InvocationSiteKind::Operation, 9u64, @arg_places[..]);
+    assert_true(o_ca_ok.found && o_ca_ok.place == 71u64);
+    assert_true(!|als|::storage_origin_place(sl_call_arg, |als|::InvocationSiteKind::Operation, 8u64, @arg_places[..]).found);
+    assert_true(!|als|::storage_origin_place(sl_call_arg, |als|::InvocationSiteKind::InvokeNoNormal, 9u64, @arg_places[..]).found);
+
+    let sl_inv_arg: |als|::SelectedLocalSlotId = |als|::argument_slot_id(|als|::InvocationSiteKind::InvokeNoNormal, 12u64, 2u32);
+    let o_ia_ok: |als|::PlaceOriginLookup = |als|::storage_origin_place(sl_inv_arg, |als|::InvocationSiteKind::InvokeNoNormal, 12u64, @arg_places[..]);
+    assert_true(o_ia_ok.found && o_ia_ok.place == 72u64);
+    assert_true(!|als|::storage_origin_place(sl_inv_arg, |als|::InvocationSiteKind::Operation, 12u64, @arg_places[..]).found);
+
+    let sl_bnd: |als|::SelectedLocalSlotId = |als|::SelectedLocalSlotId {
+        kind: |als|::LocalSlotKind::Boundary,
+        site_id: 5u64,
+        place_or_arg: 0u64
+    };
+    assert_true(!|als|::storage_origin_place(sl_bnd, |als|::InvocationSiteKind::Operation, 5u64, @arg_places[..]).found);
+
+    // 2. emit_boundary_scratch: reserve once, then refuse duplicate operation or zero size.
+    mutable st: |als|::StorageEmitState = mk_storage_state(false);
+    mutable slots: [|als|::SelectedLocalSlot; 16];
+    mutable insts: [|als|::StorageEmittedInst; 64];
+    mutable fps: [|als|::StorageFootprint; 64];
+
+    let b1: |als|::BoundaryScratchResult = |als|::emit_boundary_scratch(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        10u64,
+        55u64,
+        32u32,
+        8u16
+    );
+    assert_true(b1.status == |als|::ST_OK && st.slot_len == 1u64 && st.inst_len == 1u64 && st.fp_len == 1u64);
+    assert_true(slots[0u64].byte_size == 32u32 && fps[0u64].place == 55u64 && insts[0u64].op0 == b1.pointer_vreg);
+
+    let b_dup: |als|::BoundaryScratchResult = |als|::emit_boundary_scratch(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        10u64,
+        55u64,
+        32u32,
+        8u16
+    );
+    assert_true(b_dup.status == |als|::ST_ERR_DUPLICATE_BOUNDARY);
+
+    let b_zero: |als|::BoundaryScratchResult = |als|::emit_boundary_scratch(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        11u64,
+        55u64,
+        0u32,
+        8u16
+    );
+    assert_true(b_zero.status == |als|::ST_ERR_DUPLICATE_BOUNDARY);
+
+    // 3. emit_local_descriptor: 16B align-8 slot + 2 Store64Local (0, 8) + FrameAddress.
+    st = mk_storage_state(false);
+    let desc: |als|::VregEmitResult = |als|::emit_local_descriptor(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        sl_call_arg,
+        |als|::InvocationSiteKind::Operation,
+        9u64,
+        @arg_places[..],
+        501u32,
+        502u32
+    );
+    assert_true(desc.status == |als|::ST_OK && st.slot_len == 1u64 && st.inst_len == 3u64 && st.fp_len == 3u64);
+    assert_true(slots[0u64].byte_size == 16u32 && slots[0u64].alignment == 8u16);
+    assert_true(insts[0u64].byte_offset == 0u32 && insts[0u64].op0 == 501u32);
+    assert_true(insts[1u64].byte_offset == 8u32 && insts[1u64].op0 == 502u32);
+    assert_true(insts[2u64].op0 == desc.vreg && fps[2u64].place == 71u64);
+
+    // 4. emit_fixed_array_argument: 16B Words vs 8B Address vs invalid 4B.
+    st = mk_storage_state(false);
+    let fa16: |als|::PresentedDescriptorResult = |als|::emit_fixed_array_argument(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        |als|::InvocationSiteKind::Operation,
+        9u64,
+        @arg_places[..],
+        0u32,
+        600u32,
+        64u64,
+        16u32
+    );
+    assert_true(fa16.status == |als|::ST_OK && st.slot_len == 0u64 && st.inst_len == 1u64 && fa16.vreg0 == 600u32);
+    match fa16.kind {
+        |als|::PresentedDescriptorKind::Words -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(insts[0u64].imm_u64 == 64u64 && insts[0u64].op0 == fa16.vreg1);
+
+    let fa8: |als|::PresentedDescriptorResult = |als|::emit_fixed_array_argument(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        |als|::InvocationSiteKind::Operation,
+        9u64,
+        @arg_places[..],
+        1u32,
+        601u32,
+        64u64,
+        8u32
+    );
+    assert_true(fa8.status == |als|::ST_OK && st.slot_len == 1u64 && slots[0u64].byte_size == 8u32);
+    match fa8.kind {
+        |als|::PresentedDescriptorKind::Address -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    let fa4: |als|::PresentedDescriptorResult = |als|::emit_fixed_array_argument(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        |als|::InvocationSiteKind::Operation,
+        9u64,
+        @arg_places[..],
+        1u32,
+        601u32,
+        64u64,
+        4u32
+    );
+    assert_true(fa4.status == |als|::ST_ERR_INVALID);
+
+    // 5. emit_byte_field_argument: Load64(0) + AddressOffset(8) + indexed footprint vs overflow refusal.
+    st = mk_storage_state(false);
+    let bf: |als|::PresentedDescriptorResult = |als|::emit_byte_field_argument(@mutable st, @mutable insts[..], @mutable fps[..], 88u64, 700u32, 24u32, true);
+    assert_true(bf.status == |als|::ST_OK && st.inst_len == 2u64 && st.fp_len == 1u64);
+    assert_true(fps[0u64].has_runtime_indices && fps[0u64].byte_offset == 24u32 && fps[0u64].byte_count == 8u32);
+    assert_true(insts[0u64].op0 == 700u32 && insts[0u64].op1 == bf.vreg1);
+    assert_true(insts[1u64].byte_offset == 8u32 && insts[1u64].op1 == bf.vreg0);
+
+    let bf_ovf: |als|::PresentedDescriptorResult = |als|::emit_byte_field_argument(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        88u64,
+        700u32,
+        4294967288u32,
+        false
+    );
+    assert_true(bf_ovf.status == |als|::ST_ERR_INVALID);
+}
+
+public machine test_activation_native_code_layout_and_structural_local_lowering()
+    satisfies StructuralStorageAndActivationTests::run
+    crashes? Trap
+{
+    mutable slots: [|als|::SelectedLocalSlot; 16];
+    mutable insts: [|als|::StorageEmittedInst; 64];
+    mutable fps: [|als|::StorageFootprint; 64];
+    mutable ptrs: [|als|::StoragePointerEntry; 16];
+    mutable pending: [|als|::PendingProvenanceEntry; 16];
+
+    // 1. ReleaseActivationClaim emits MaterializeI64(0) with settles_work.
+    mutable st: |als|::StorageEmitState = mk_storage_state(false);
+    assert_true(|als|::emit_release_activation_claim(@mutable st, @mutable insts[..], true) == |als|::ST_OK);
+    assert_true(st.inst_len == 1u64 && insts[0u64].imm_u64 == 0u64 && insts[0u64].settles_work);
+
+    // 2. EstablishActivationClaim: 20B align-4 + 128B bound -> 160B align-8 slot, ZeroBytes, CompareI64, 3 Store64Local, pointer.
+    st = mk_storage_state(false);
+    mutable est_spec: |als|::EstablishActivationClaimSpec = |als|::EstablishActivationClaimSpec {
+        operation: 20u64,
+        has_structural: true,
+        is_sum: true,
+        case_count: 2u64,
+        established_pos: 0u64,
+        rejected_pos: 1u64,
+        case0_field_count: 1u64,
+        case1_field_count: 0u64,
+        layout_case_count: 2u64,
+        layout_case0_field_count: 1u64,
+        layout_byte_size: 20u32,
+        layout_alignment: 4u16,
+        tag_byte_offset: 0u32,
+        descriptor_offset: 8u32,
+        bound: 128u64,
+        result_place: 40u64,
+        committed_resolved: true,
+        committed_vreg: 901u32,
+        committed_is_fixed_u64: true,
+        has_work: true
+    };
+    let s_est: u8 = |als|::emit_establish_activation_claim(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], est_spec);
+    // Insts: FrameAddress + MaterializeI64(160) + ZeroBytes + MaterializeI64(128) + CompareI64 + MaterializeBooleanU64LessThan + StoreMem(4B) + AddressOffset(32) + 3 Store64Local = 11.
+    assert_true(s_est == |als|::ST_OK && st.slot_len == 1u64 && st.inst_len == 11u64 && st.ptr_len == 1u64);
+    assert_true(slots[0u64].byte_size == 160u32 && slots[0u64].alignment == 8u16);
+    assert_true(insts[0u64].settles_work && insts[1u64].imm_u64 == 160u64 && insts[3u64].imm_u64 == 128u64);
+    assert_true(insts[7u64].byte_offset == 32u32);
+    assert_true(insts[8u64].byte_offset == 8u32 && insts[9u64].byte_offset == 16u32 && insts[10u64].byte_offset == 24u32);
+    assert_true(ptrs[0u64].place == 40u64 && ptrs[0u64].vreg == insts[0u64].op0);
+
+    // Negative twin: non-u64 committed refused.
+    est_spec.committed_is_fixed_u64 = false;
+    assert_true(|als|::emit_establish_activation_claim(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], est_spec) == |als|::ST_ERR_INVALID);
+
+    // 3. SplitActivationClaim (2 fields -> 4 stores) vs MergeActivationClaim (1 field -> 2 stores) vs missing source pointer.
+    st = mk_storage_state(false);
+    ptrs[0u64] = |als|::StoragePointerEntry { place: 40u64, vreg: 800u32 };
+    st.ptr_len = 1u64;
+    mutable div_offsets: [u32; 2] = [8u32, 24u32];
+    let split_spec: |als|::ActivationDivisionSpec = |als|::ActivationDivisionSpec {
+        kind: |als|::ActivationDivisionKind::Split,
+        operation: 21u64,
+        result_place: 41u64,
+        source_place: 40u64,
+        tag_byte_size: 4u32,
+        has_ordinal_case_tags: true,
+        layout_case_count: 2u64,
+        layout_byte_size: 40u32,
+        layout_alignment: 8u16,
+        tag_byte_offset: 0u32,
+        has_work: true
+    };
+    let s_sp: u8 = |als|::emit_activation_division(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable ptrs[..],
+        split_spec,
+        @div_offsets[..]
+    );
+    // FrameAddress + Mat(40) + ZeroBytes + Mat(0) + StoreMem(4) + Load64(0) + Load64(8) + 4 Store64Local = 11.
+    assert_true(s_sp == |als|::ST_OK && st.inst_len == 11u64 && st.ptr_len == 2u64);
+    assert_true(insts[7u64].byte_offset == 8u32 && insts[8u64].byte_offset == 16u32 && insts[9u64].byte_offset == 24u32 && insts[10u64].byte_offset == 32u32);
+
+    st = mk_storage_state(false);
+    ptrs[0u64] = |als|::StoragePointerEntry { place: 40u64, vreg: 800u32 };
+    st.ptr_len = 1u64;
+    mutable merge_spec: |als|::ActivationDivisionSpec = split_spec;
+    merge_spec.kind = |als|::ActivationDivisionKind::Merge;
+    merge_spec.result_place = 42u64;
+    let s_mg: u8 = |als|::emit_activation_division(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable ptrs[..],
+        merge_spec,
+        @div_offsets[..]
+    );
+    // Merge stores only first field (2 Store64Local -> 9 insts total).
+    assert_true(s_mg == |als|::ST_OK && st.inst_len == 9u64);
+
+    merge_spec.source_place = 999u64;
+    assert_true(|als|::emit_activation_division(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable ptrs[..],
+        merge_spec,
+        @div_offsets[..]
+    ) == |als|::ST_ERR_INVALID);
+
+    // 4. EstablishNativeCodeLayout: 24B slot + ImageAddress + 3*(Load64 + Store64Local) + FrameAddress + ptr; scalar result refused.
+    st = mk_storage_state(false);
+    mutable ncl_spec: |als|::NativeCodeLayoutSpec = |als|::NativeCodeLayoutSpec {
+        operation: 30u64,
+        result_place: 50u64,
+        machine_id: 777u64,
+        input_valid: true,
+        has_scalar_result: false,
+        has_work: true
+    };
+    let s_ncl: u8 = |als|::emit_establish_native_code_layout(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], ncl_spec);
+    assert_true(s_ncl == |als|::ST_OK && st.slot_len == 1u64 && st.inst_len == 8u64 && st.ptr_len == 1u64);
+    assert_true(slots[0u64].byte_size == 24u32 && slots[0u64].alignment == 8u16);
+    assert_true(insts[0u64].imm_u64 == 777u64 && insts[7u64].settles_work && ptrs[0u64].place == 50u64);
+
+    ncl_spec.has_scalar_result = true;
+    assert_true(|als|::emit_establish_native_code_layout(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], ncl_spec) == |als|::ST_ERR_INVALID);
+
+    // 5. EstablishStructuralLocal: deferred vs overwritten_before_read vs full inline zero-fill vs invalid.
+    st = mk_storage_state(false);
+    let sl_def: |als|::StructuralLocalSpec = |als|::StructuralLocalSpec {
+        operation: 40u64,
+        place: 60u64,
+        storage_valid: true,
+        byte_size: 24u32,
+        alignment: 8u16,
+        is_deferred_establish: true,
+        is_overwritten_before_read: false,
+        work_count: 3u32
+    };
+    assert_true(|als|::emit_establish_structural_local(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable ptrs[..],
+        @mutable pending[..],
+        sl_def
+    ) == |als|::ST_OK);
+    assert_true(st.pending_len == 1u64 && pending[0u64].operation == 40u64 && pending[0u64].work_count == 3u32);
+    assert_true(st.slot_len == 0u64 && st.inst_len == 0u64 && st.ptr_len == 0u64);
+
+    st = mk_storage_state(false);
+    let sl_cov: |als|::StructuralLocalSpec = |als|::StructuralLocalSpec {
+        operation: 41u64,
+        place: 61u64,
+        storage_valid: true,
+        byte_size: 24u32,
+        alignment: 8u16,
+        is_deferred_establish: false,
+        is_overwritten_before_read: true,
+        work_count: 0u32
+    };
+    assert_true(|als|::emit_establish_structural_local(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable ptrs[..],
+        @mutable pending[..],
+        sl_cov
+    ) == |als|::ST_OK);
+    // Overwritten before read -> only FrameAddress (1 inst, 0 zero-fill stores).
+    assert_true(st.slot_len == 1u64 && st.inst_len == 1u64 && st.ptr_len == 1u64 && ptrs[0u64].place == 61u64);
+
+    st = mk_storage_state(false);
+    mutable sl_full: |als|::StructuralLocalSpec = sl_cov;
+    sl_full.is_overwritten_before_read = false;
+    assert_true(|als|::emit_establish_structural_local(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable ptrs[..],
+        @mutable pending[..],
+        sl_full
+    ) == |als|::ST_OK);
+    // Full 24B zero-fill -> FrameAddress + MaterializeI64(0) + 3x8B StoreMem = 5 insts.
+    assert_true(st.slot_len == 1u64 && st.inst_len == 5u64 && st.ptr_len == 1u64);
+    assert_true(insts[2u64].byte_offset == 0u32 && insts[3u64].byte_offset == 8u32 && insts[4u64].byte_offset == 16u32);
+
+    sl_full.storage_valid = false;
+    assert_true(|als|::emit_establish_structural_local(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable ptrs[..],
+        @mutable pending[..],
+        sl_full
+    ) == |als|::ST_ERR_INVALID);
 }
