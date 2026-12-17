@@ -32,6 +32,9 @@ use {post_allocation_opt}/optimization.omg as s3_pao;
 use {preservation_compute}/preservation_compute.omg as s3_pc;
 use {runtime_spill_spans}/runtime_spill_spans.omg as s3_rssp;
 use {runtime_spill_uses}/dominance.omg as s3_rsu;
+use {runtime_spill_uses}/structural_uses.omg as s3_rsu_su;
+use {runtime_spill_uses}/unit_effects_and_constraints.omg as s3_rsu_uec;
+use {runtime_spill_uses}/victim_uses.omg as s3_rsu_vu;
 use {stage03_runtime_split}/admission.omg as s3_rsplit;
 
 public trait AllocateRegistersTests {
@@ -1461,4 +1464,32 @@ public machine test_wired_stage03_home_assignment_facade()
     ];
     require_ok(|ar|::stage03_home_same_home_leader(@regs[..], 2u64, @roots[..], 4u32) == 2u32);
     require_ok(|ar|::stage03_home_same_home_leader(@regs[..], 2u64, @roots[..], 3u32) == 3u32);
+}
+
+public machine test_wired_stage03_runtime_spill_uses_facade()
+    satisfies AllocateRegistersTests::run
+    crashes? Trap
+{
+    require_ok(|ar|::stage03_spill_is_call_or_heavy_clobber(true, false, 0u64));
+    require_ok(!|ar|::stage03_spill_is_call_or_heavy_clobber(false, false, 2u64));
+
+    require_ok(|ar|::stage03_spill_can_run_call_boundary_split(
+        |s3_rsu_su|::SU_SPAN_POLICY_UNIT_WRITE_BOUNDED,
+        false,
+        false,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true
+    ));
+    require_ok(!|ar|::stage03_spill_can_run_call_boundary_split(|s3_rsu_su|::SU_SPAN_POLICY_PER_USE, false, false, true, true, false, true, true, true));
+
+    let desc: |s3_rsu_uec|::SpillSlotDescriptor = |ar|::stage03_spill_slot_descriptor(|s3_rsu_uec|::SPILL_TRANSFER_GPR_WORD_DIRECT_FRAME);
+    require_ok(desc.byte_size == 8u32 && desc.direct_frame_load && desc.direct_frame_store);
+
+    require_ok(|ar|::stage03_spill_width_for_scalar_type(|s3_rsu_vu|::SCALAR_KIND_SIGNED_INT, 64u16) == |s3_rsu_vu|::WIDTH_WORD);
+    require_ok(|ar|::stage03_spill_width_for_scalar_type(|s3_rsu_vu|::SCALAR_KIND_SIGNED_INT, 256u16) == |s3_rsu_vu|::WIDTH_PACKED256);
+    require_ok(|ar|::stage03_spill_width_for_scalar_type(|s3_rsu_vu|::SCALAR_KIND_SIGNED_INT, 0u16) == |s3_rsu_vu|::WIDTH_INVALID);
 }

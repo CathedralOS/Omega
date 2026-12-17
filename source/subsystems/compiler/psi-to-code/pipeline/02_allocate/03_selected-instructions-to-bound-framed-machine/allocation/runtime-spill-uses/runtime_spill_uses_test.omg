@@ -5,6 +5,7 @@ use victim_uses.omg as vu;
 use dominance.omg as dom;
 use snapshot_and_case_payload.omg as scp;
 use unit_effects_and_constraints.omg as uec;
+use runtime_spill_uses_entrypoints.omg as rsue;
 
 public trait RuntimeSpillUsesTests {
     machine run()
@@ -2118,4 +2119,65 @@ public machine test_victim_uses_self_copy_chain_and_spill_reload_unwrap()
     mutable blocked: [|vu|::SpillUnwrapInstRow; 6] = insts;
     blocked[1u64].kind = |vu|::INST_OTHER;
     require_ok(|vu|::unwrap_local_spill_reload(@blocked[..], 22u32) == 21u32);
+}
+
+public machine test_wired_all_runtime_spill_uses_entrypoints()
+    satisfies RuntimeSpillUsesTests::run
+    crashes? Trap
+{
+    // 1. call_boundary: heavy clobber and spill-slot reload detection positive/negative twins.
+    require_ok(|rsue|::rsu_is_call_or_heavy_clobber(true, false, 0u64));
+    require_ok(|rsue|::rsu_is_call_or_heavy_clobber(false, false, 4u64));
+    require_ok(!|rsue|::rsu_is_call_or_heavy_clobber(false, false, 3u64));
+    require_ok(|rsue|::rsu_is_spill_slot_reload_def(|cb|::CB_ORIGIN_INST_RESULT, |cb|::CB_INST_LOAD64_FRAME, true));
+    require_ok(!|rsue|::rsu_is_spill_slot_reload_def(|cb|::CB_ORIGIN_INST_RESULT, |cb|::CB_INST_LOAD64_FRAME, false));
+
+    // 2. dominance: self-dominance on reachable block; out-of-range block fails closed.
+    mutable dom_ws: |dom|::BlockDominanceWorkspace;
+    dom_ws.block_count = 1u64;
+    dom_ws.enter[0u64] = 1u32;
+    dom_ws.exit[0u64] = 2u32;
+    require_ok(|rsue|::rsu_dominance_is_reachable(@dom_ws, 0u64));
+    require_ok(!|rsue|::rsu_dominance_is_reachable(@dom_ws, 1u64));
+    require_ok(|rsue|::rsu_dominance_dominates(@dom_ws, 0u64, 0u64));
+    require_ok(!|rsue|::rsu_dominance_dominates(@dom_ws, 0u64, 1u64));
+
+    // 3. runtime_spill_uses: post-def retention retains fixed first use and skips unretainable use.
+    let no_unpinned: [|u|::RetainableUseRow; 0] = [];
+    let no_u64: [u64; 0] = [];
+    let ret_ok: |u|::PostDefRetainResult = |rsue|::rsu_plan_post_def_retention(0u64, true, 1u64, true, false, @no_unpinned[..], @no_u64[..], @no_u64[..], 3u64);
+    require_ok(ret_ok.retained_inst_count == 1u64 && ret_ok.remaining_reloaded == 2u64);
+    let ret_no: |u|::PostDefRetainResult = |rsue|::rsu_plan_post_def_retention(0u64, false, 1u64, true, false, @no_unpinned[..], @no_u64[..], @no_u64[..], 3u64);
+    require_ok(ret_no.retained_inst_count == 0u64 && ret_no.remaining_reloaded == 3u64);
+
+    // 4. snapshot_and_case_payload: out-of-range copy_index fails closed with unsupported use.
+    let no_insts: [|scp|::SpillBlockInst; 0] = [];
+    let no_ops: [|scp|::SpillInstOperand; 0] = [];
+    mutable steps: u64 = 0u64;
+    let snap_bad: |scp|::SnapshotSourceUseResult = |rsue|::rsu_snapshot_copy_source_use(
+        @no_insts[..],
+        @no_ops[..],
+        0u64,
+        1u32,
+        0u32,
+        8u32,
+        @mutable steps,
+        16u64
+    );
+    require_ok(snap_bad.status == |scp|::SNAP_STATUS_UNSUPPORTED_USE);
+
+    // 5. structural_uses: call-boundary split admission positive and negative twins.
+    require_ok(|rsue|::rsu_can_run_call_boundary_split(|su|::SU_SPAN_POLICY_UNIT_WRITE_BOUNDED, false, false, true, true, false, true, true, true));
+    require_ok(!|rsue|::rsu_can_run_call_boundary_split(|su|::SU_SPAN_POLICY_PER_USE, false, false, true, true, false, true, true, true));
+
+    // 6. unit_effects_and_constraints: direct frame vs indirect load spill slot descriptors.
+    let desc_direct: |uec|::SpillSlotDescriptor = |rsue|::rsu_spill_slot_descriptor(|uec|::SPILL_TRANSFER_GPR_WORD_DIRECT_FRAME);
+    let desc_indirect: |uec|::SpillSlotDescriptor = |rsue|::rsu_spill_slot_descriptor(|uec|::SPILL_TRANSFER_GPR_WORD_INDIRECT_LOAD);
+    require_ok(desc_direct.byte_size == 8u32 && desc_direct.direct_frame_load && desc_direct.direct_frame_store);
+    require_ok(desc_indirect.byte_size == 8u32 && !desc_indirect.direct_frame_load && desc_indirect.direct_frame_store);
+
+    // 7. victim_uses: scalar spill width mapping positive and fail-closed negative twins.
+    require_ok(|rsue|::rsu_spill_width_for_scalar_type(|vu|::SCALAR_KIND_UNSIGNED_INT, 64u16) == |vu|::WIDTH_WORD);
+    require_ok(|rsue|::rsu_spill_width_for_scalar_type(|vu|::SCALAR_KIND_UNSIGNED_INT, 128u16) == |vu|::WIDTH_PACKED128);
+    require_ok(|rsue|::rsu_spill_width_for_scalar_type(|vu|::SCALAR_KIND_UNSIGNED_INT, 0u16) == |vu|::WIDTH_INVALID);
 }
