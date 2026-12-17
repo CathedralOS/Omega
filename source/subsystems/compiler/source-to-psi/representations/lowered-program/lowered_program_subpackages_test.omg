@@ -1,0 +1,41 @@
+use lowered_program_subpackages.omg as sub;
+use {lowered_program_width_inventory}/width_inventory.omg as lp_wi;
+
+public trait LoweredProgramSubpackagesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_lowered_program_wired_subpackages()
+    satisfies LoweredProgramSubpackagesTests::run
+    crashes? Trap
+{
+    // 1. control_flow/call_closure_and_providers: plain modules are analyzable; callbacks/interrupts/tasks refuse.
+    assert_true(|sub|::lp_call_closure_is_analyzable(false, false, false));
+    assert_true(!|sub|::lp_call_closure_is_analyzable(true, false, false));
+    assert_true(!|sub|::lp_call_closure_is_analyzable(false, true, false));
+    assert_true(!|sub|::lp_call_closure_is_analyzable(false, false, true));
+
+    // 2. values/width_inventory: dense 1-based catalog lookup, referent fallback, and missing refusal.
+    let catalog: [u64; 3] = [1u64, 2u64, 3u64];
+    let referents: [u64; 2] = [10u64, 20u64];
+    let hit_cat: |lp_wi|::CatalogLookup = |sub|::lp_lookup_width_type(2u64, @catalog[..], @referents[..]);
+    assert_true(hit_cat.kind == |lp_wi|::LOOKUP_CATALOG && hit_cat.index == 1u64);
+    let hit_ref: |lp_wi|::CatalogLookup = |sub|::lp_lookup_width_type(20u64, @catalog[..], @referents[..]);
+    assert_true(hit_ref.kind == |lp_wi|::LOOKUP_REFERENT && hit_ref.index == 1u64);
+    let miss: |lp_wi|::CatalogLookup = |sub|::lp_lookup_width_type(99u64, @catalog[..], @referents[..]);
+    assert_true(miss.kind == |lp_wi|::LOOKUP_MISSING);
+}

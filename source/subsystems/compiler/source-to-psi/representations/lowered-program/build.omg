@@ -5,16 +5,20 @@ use tables_test.omg as ttest;
 use proofs/propositions_edges_test.omg as petest;
 use proofs/obligations_values_test.omg as ovtest;
 use proofs/propositions_arena_test.omg as patest;
+use lowered_program_subpackages_test.omg as lpsub_test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "lowered_program_names" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "proofs/contracts_and_math" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "control_flow/call_closure_and_providers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "values/width_inventory" }));
     _ = builder.tests.group::<|ntest|::NamesTests::run, |ntest|::with_names_bufs>();
     _ = builder.tests.group::<|mvtest|::MachineValuesTests::run, |mvtest|::with_machine_values_bufs>();
     _ = builder.tests.group::<|ttest|::TablesTests::run, |ttest|::with_tables_bufs>();
     _ = builder.tests.group::<|petest|::PropositionsEdgesTests::run, |petest|::with_prop_edge_bufs>();
     _ = builder.tests.group::<|ovtest|::ObligationsValuesTests::run, |ovtest|::with_obligations_values_bufs>();
     _ = builder.tests.group::<|patest|::PropositionsArenaTests::run, |patest|::with_propositions_arena_bufs>();
+    _ = builder.tests.group::<|lpsub_test|::LoweredProgramSubpackagesTests::run>();
 }

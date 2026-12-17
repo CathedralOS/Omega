@@ -1,0 +1,26 @@
+// Parent-package facade wiring the remaining 2 nested subpackages of
+// `lowered_program_names`: `control_flow/call_closure_and_providers` and
+// `values/width_inventory`.
+
+use {lowered_program_call_closure_and_providers}/call_closure_and_providers.omg as lp_cc;
+use {lowered_program_width_inventory}/width_inventory.omg as lp_wi;
+
+public machine lp_call_closure_is_analyzable(
+    has_callbacks: bool,
+    has_interrupts: bool,
+    has_task_activations: bool
+) -> bool {
+    |lp_cc|::call_closure_is_analyzable(|lp_cc|::ModuleReachFlags {
+        has_callbacks: has_callbacks,
+        has_interrupts: has_interrupts,
+        has_task_activations: has_task_activations
+    })
+}
+
+public machine lp_lookup_width_type(
+    identity: u64,
+    catalog_ids: @[u64],
+    referent_ids: @[u64]
+) -> |lp_wi|::CatalogLookup {
+    |lp_wi|::lookup_width_type(identity, catalog_ids, referent_ids)
+}
