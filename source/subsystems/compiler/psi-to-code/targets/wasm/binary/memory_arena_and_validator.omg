@@ -3,6 +3,10 @@
 // `wasm/src/memory/arena.rs`, `wasm/src/validate/validator.rs`, and
 // `wasm/src/validate/component_validator.rs`.
 
+use binary/module_codec.omg;
+use binary/leb128.omg as leb;
+use lowering/atomics_and_memory64.omg as atomics;
+
 public const NULL_GUARD_END: u64 = 1024u64;
 public const WASM_PAGE_BYTES: u64 = 65536u64;
 public const SHADOW_STACK_ALIGN: u64 = 16u64;
@@ -362,5 +366,64 @@ public machine validate_component_imports(
                         _ -> COMP_IMP_OK
                     }
             }
+    }
+}
+
+// Shared memories require an additional initialization flag and a start
+// function. A private arena has exactly the stack and heap globals.
+machine encode_private_memory(
+    layout: WasmMemoryLayout,
+    bytes: @mutable [u8],
+    cursor: u64,
+    scratch: @mutable [u8]
+) -> |leb|::EncodeResult {
+    let memory64: bool = layout.is_memory64;
+    transition {
+        layout.is_shared || (!memory64 && (layout.stack_base > 0xFFFFFFFFu64 || layout.heap_base > 0xFFFFFFFFu64)) ->
+            |leb|::EncodeResult {
+                status: |module_codec|::CODEC_ERR_INVALID_ENCODING,
+                next_cursor: cursor
+            },
+        _ -> {
+            let memories: [|module_codec|::WasmLimits; 1] = [|module_codec|::WasmLimits { min: layout.initial_pages, max: layout.max_pages, has_max: layout.has_max_pages, is_memory64: layout.is_memory64, is_shared: layout.is_shared }];
+            let memory: |leb|::EncodeResult = |module_codec|::encode_memory_section(bytes, cursor, scratch, @memories[..], 1);
+            transition memory.status == |leb|::CODEC_OK {
+                false -> memory,
+                true -> {
+                    let globals: [|module_codec|::WasmGlobal; 2] = [
+                        address_global(memory64, layout.stack_base),
+                        address_global(memory64, layout.heap_base)
+                    ];
+                    |module_codec|::encode_global_section(bytes, memory.next_cursor, scratch, @globals[..])
+                }
+            }
+        }
+    }
+
+    // Mirror MemoryArena::globals. The two mutable addresses must have
+    // the same carrier as the module's linear memory.
+    machine address_global(
+        memory64: bool,
+        address: u64
+    ) -> |module_codec|::WasmGlobal
+        requires memory64 || address <= 0xFFFFFFFFu64
+    {
+        let value_type: u8 = |atomics|::memory64_addr_val_type(|atomics|::Memory64Config { is_memory64: memory64,.. });
+        let init: |module_codec|::WasmConstOp = match memory64 {
+            true -> |module_codec|::WasmConstOp {
+                    opcode: |module_codec|::CONST_OP_I64_CONST,
+                    imm_u64: address,
+                    ..
+                },
+            false -> |module_codec|::WasmConstOp {
+                    opcode: |module_codec|::CONST_OP_I32_CONST,
+                    imm_u32: address as u32,
+                    ..
+                }
+        };
+        |module_codec|::WasmGlobal {
+            global_type: |module_codec|::WasmGlobalType { val_type: value_type, is_mutable: true },
+            init: init
+        }
     }
 }

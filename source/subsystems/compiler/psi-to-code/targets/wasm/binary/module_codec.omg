@@ -1187,6 +1187,60 @@ public machine encode_memory_section(
     }
 }
 
+public data WasmGlobal [copy] {
+    global_type: WasmGlobalType;
+    init: WasmConstOp;
+}
+
+public machine encode_global_section(
+    out_bytes: @mutable [u8],
+    out_cursor: u64,
+    scratch: @mutable [u8],
+    globals: @[WasmGlobal]
+) -> |leb|::EncodeResult {
+    transition {
+        globals.length == 0 -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
+        globals.length > 0xFFFFFFFFu64 -> |leb|::EncodeResult {
+                status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
+                next_cursor: out_cursor
+            },
+        _ -> {
+            let count: |leb|::EncodeResult = |leb|::encode_u32(scratch, 0, globals.length as u32);
+            let body: |leb|::EncodeResult = step(scratch, count, globals, 0);
+            match body.status == |leb|::CODEC_OK {
+                true -> wrap_scratch_section(out_bytes, out_cursor, SECTION_ID_GLOBAL, @scratch[..], body.next_cursor),
+                false -> body
+            }
+        }
+    }
+
+    machine step(
+        bytes: @mutable [u8],
+        cursor: |leb|::EncodeResult,
+        rows: @[WasmGlobal],
+        index: u64
+    ) -> |leb|::EncodeResult
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition index < rows.length && cursor.status == |leb|::CODEC_OK {
+            false -> cursor,
+            true -> {
+                let row: WasmGlobal = rows[index];
+                let ty: |leb|::EncodeResult = encode_wasm_global_type(bytes, cursor.next_cursor, row.global_type);
+                transition ty.status == |leb|::CODEC_OK {
+                    false -> ty,
+                    true -> {
+                        let init: [WasmConstOp; 1] = [row.init];
+                        let end: |leb|::EncodeResult = encode_wasm_const_expr(bytes, ty.next_cursor, @init[..], 1);
+                        step(bytes, end, rows, index + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine encode_export_section(
     out_bytes: @mutable [u8],
     out_cursor: u64,

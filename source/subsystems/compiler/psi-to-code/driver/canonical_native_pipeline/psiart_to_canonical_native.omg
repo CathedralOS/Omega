@@ -59,7 +59,7 @@ machine arch_for_profile(
     let unresolved: |target_profile_mod|::NativeTarget = |target_profile_mod|::native_target(255, 255, 0, 0);
     let target: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(selected_profile, unresolved);
     match {
-        selected_profile == |target_profile_mod|::PROFILE_WASM32_FREESTANDING -> |abstract_ir|::TARGET_ARCH_WASM,
+        |target_profile_mod|::profile_is_core_wasm(selected_profile) -> |abstract_ir|::TARGET_ARCH_WASM,
         |target_profile_mod|::machine_model(target) == |target_profile_mod|::MACHINE_MODEL_REGISTER ->
             match target.architecture {
                 |target_profile_mod|::ARCH_X86_64 -> |abstract_ir|::TARGET_ARCH_X86_64,
@@ -974,7 +974,7 @@ public machine compile_with_inspection(
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> |driver|::CanonicalNativeResult {
-    let stack_target: bool = selected_profile == |target_profile_mod|::PROFILE_WASM32_FREESTANDING;
+    let stack_target: bool = |target_profile_mod|::profile_is_core_wasm(selected_profile);
     transition {
         arch_for_profile(selected_profile) == 255 -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_PROFILE, selected_profile as u64, selected_profile),
         _ ->

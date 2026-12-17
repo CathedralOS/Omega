@@ -61,11 +61,16 @@ before each transfer and uses a `br_table` over reachable blocks when the scopes
 See [module and component layout](targets/wasm/components/emit_and_component_wrap/emit_and_component_wrap.omg)
 for the binary format.
 
-For `wasm32_freestanding`, the hosted CLI and saved-program driver both
-use the [stack driver](driver/canonical_native_pipeline/stack.omg).
-It exports `_start`, which calls the selected entry and traps on a nonzero result.
-Component output wraps a core module and derives its WIT interface from the same signature.
-The [Rust stack driver](../../../../source-rust/subsystems/compiler/psi-to-code/driver/stack.rs)
-also handles WASI, components and shared libraries.
+The hosted CLI and saved-program driver use the same
+[stack driver](driver/canonical_native_pipeline/stack.omg) for scalar programs
+on `wasm32_freestanding`, `wasm64_freestanding`, `wasm32_wasi` and `wasm64_wasi`.
+The target sets the address width for [linear memory](targets/wasm/binary/memory_arena_and_validator.omg)
+and the stack and heap pointers. The core module exports `memory` and `_start`.
+The wrapper calls the selected entry and traps on a nonzero result.
+
+This path handles programs without host imports. For WASI providers, components
+and shared libraries, see the [Rust stack driver](../../../../source-rust/subsystems/compiler/psi-to-code/driver/stack.rs).
+The Omega component emitter wraps an explicit function export and derives its
+WIT interface from the same signature.
 
 [Compiler map](../README.md) · [Rust driver](../../../../source-rust/subsystems/compiler/psi-to-code/driver/driver.rs)

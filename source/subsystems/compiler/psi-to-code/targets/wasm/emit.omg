@@ -12,6 +12,7 @@ use binary/leb128.omg as leb;
 use lowering/lower_storage_and_scalar.omg as lower_scalar;
 use lowering/memory_layout.omg;
 use binary/module_codec.omg;
+use binary/memory_arena_and_validator.omg as arena;
 use binary/validator_binary.omg as validator;
 use components/wit_and_wasi_p2.omg as wit_p2;
 use components/wit_kebab_and_render.omg as wit_render;
@@ -69,7 +70,7 @@ public data WasmWorkspace {
 
 public data CoreEntry [copy] {
     case Function;
-    case Freestanding;
+    case Process(memory64: bool);
 }
 
 public data CompiledWasmModule [copy] {
@@ -1996,7 +1997,7 @@ public machine emit_program(
                     failed_module(WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE, |validator|::VALIDATE_OK),
                 _ -> {
                     let lower_all: LowerFunctionResult = lower_all_machines_loop(summary, summary.function_count, 0, 0, 0, workspace);
-                    let process_entry: bool = mode in CoreEntry::Freestanding;
+                    let process_entry: bool = mode in CoreEntry::Process;
                     let lowered: LowerFunctionResult = match lower_all.status == WASM_COMPILE_OK && process_entry && index < summary.function_count {
                         true -> lower_start(index, summary.function_count, lower_all.next_ops_cursor, workspace),
                         false -> lower_all
@@ -2008,26 +2009,16 @@ public machine emit_program(
                     transition lowered.status != WASM_COMPILE_OK {
                         true -> failed_module(lowered.status, lowered.validator_status),
                         false -> {
-                            let name_copy: |leb|::EncodeResult = copy_bytes_bounded(
-                                @mutable workspace.name_pool[..],
-                                0u64,
-                                export_name_bytes,
-                                export_name_bytes.length
-                            );
-                            transition name_copy.status != |leb|::CODEC_OK {
+                            let entry_func_index: u32 = index as u32;
+                            let entry_export: u32 = match process_entry {
+                                true -> summary.function_count as u32,
+                                false -> entry_func_index
+                            };
+                            let exports: u64 = plan_exports(mode, entry_export, export_name_bytes, workspace);
+                            transition exports == 0 {
                                 true -> failed_module(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |validator|::VALIDATE_OK),
                                 false -> {
-                                    let entry_func_index: u32 = index as u32;
-                                    workspace.exports[0u64] = |module_codec|::WasmExportDesc {
-                                        name_start: 0u64,
-                                        name_len: export_name_bytes.length,
-                                        kind: |module_codec|::EXPORT_KIND_FUNC,
-                                        item_index: match process_entry {
-                                            true -> summary.function_count as u32,
-                                            false -> entry_func_index
-                                        }
-                                    };
-                                    let encode_res: |leb|::EncodeResult = encode_core_module_sections(emitted_count, workspace, wasm_output);
+                                    let encode_res: |leb|::EncodeResult = encode_core_module_sections(mode, emitted_count, exports, workspace, wasm_output);
                                     transition encode_res.status != |leb|::CODEC_OK {
                                         true ->
                                             match encode_res.status == |leb|::CODEC_ERR_BUFFER_TOO_SMALL {
@@ -2124,63 +2115,130 @@ public machine emit_program(
         }
     }
 
+    machine plan_exports(
+        mode: CoreEntry,
+        function_index: u32,
+        name: @[u8],
+        state: @mutable WasmWorkspace
+    ) -> u64 {
+        let process: bool = mode in CoreEntry::Process;
+        let memory: @[u8] = "memory";
+        let start: u64 = match process {
+            true -> memory.length,
+            false -> 0
+        };
+        let slot: u64 = match process {
+            true -> 1,
+            false -> 0
+        };
+        transition {
+            process && copy_bytes_bounded(@mutable state.name_pool[..], 0, memory, memory.length).status != |leb|::CODEC_OK -> 0,
+            copy_bytes_bounded(@mutable state.name_pool[..], start, name, name.length).status != |leb|::CODEC_OK -> 0,
+            slot >= state.exports.length -> 0,
+            _ -> {
+                match process {
+                    true -> {
+                        state.exports[0] = |module_codec|::WasmExportDesc {
+                            name_start: 0,
+                            name_len: memory.length,
+                            kind: |module_codec|::EXPORT_KIND_MEMORY,
+                            item_index: 0
+                        };
+                    },
+                    false -> {}
+                };
+                state.exports[slot] = |module_codec|::WasmExportDesc {
+                    name_start: start,
+                    name_len: name.length,
+                    kind: |module_codec|::EXPORT_KIND_FUNC,
+                    item_index: function_index
+                };
+                slot + 1
+            }
+        }
+    }
+
+    machine encode_process_memory(
+        mode: CoreEntry,
+        bytes: @mutable [u8],
+        cursor: |leb|::EncodeResult,
+        scratch: @mutable [u8]
+    ) -> |leb|::EncodeResult {
+        match mode {
+            CoreEntry::Function -> cursor,
+            CoreEntry::Process { memory64 } -> {
+                // Scalar programs have neither static blobs nor shared segments.
+                let layout: |arena|::WasmMemoryLayout = |arena|::finalize_memory_layout(memory64, false, false, 0, 0);
+                |arena|::encode_private_memory(layout, bytes, cursor.next_cursor, scratch)
+            }
+        }
+    }
+
     machine encode_core_module_sections(
+        mode: CoreEntry,
         function_count: u64,
+        export_count: u64,
         state: @mutable WasmWorkspace,
         out_bytes: @mutable [u8]
     ) -> |leb|::EncodeResult {
-        let header_res: |leb|::EncodeResult = |module_codec|::encode_wasm_header(out_bytes, 0u64);
-        transition header_res.status != |leb|::CODEC_OK {
-            true -> header_res,
-            false -> {
-                let type_res: |leb|::EncodeResult = |module_codec|::encode_type_section(
+        mutable cursor: |leb|::EncodeResult = |module_codec|::encode_wasm_header(out_bytes, 0);
+        match cursor.status == |leb|::CODEC_OK {
+            true -> {
+                cursor = |module_codec|::encode_type_section(
                     out_bytes,
-                    header_res.next_cursor,
+                    cursor.next_cursor,
                     @mutable state.section_scratch[..],
                     @state.func_types[..],
                     function_count,
                     @state.val_type_pool[..]
                 );
-                transition type_res.status != |leb|::CODEC_OK {
-                    true -> type_res,
-                    false -> {
-                        let func_res: |leb|::EncodeResult = |module_codec|::encode_function_section(
-                            out_bytes,
-                            type_res.next_cursor,
-                            @mutable state.section_scratch[..],
-                            @state.functions[..],
-                            function_count
-                        );
-                        transition func_res.status != |leb|::CODEC_OK {
-                            true -> func_res,
-                            false -> {
-                                let export_res: |leb|::EncodeResult = |module_codec|::encode_export_section(
-                                    out_bytes,
-                                    func_res.next_cursor,
-                                    @mutable state.section_scratch[..],
-                                    @state.exports[..],
-                                    1u64,
-                                    @state.name_pool[..]
-                                );
-                                transition export_res.status != |leb|::CODEC_OK {
-                                    true -> export_res,
-                                    false ->
-                                        |module_codec|::encode_code_section(
-                                            out_bytes,
-                                            export_res.next_cursor,
-                                            @mutable state.section_scratch[..],
-                                            @mutable state.body_scratch[..],
-                                            @state.functions[..],
-                                            function_count,
-                                            @state.locals_pool[..],
-                                            @state.ops_pool[..]
-                                        )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            },
+            false -> {}
+        };
+        match cursor.status == |leb|::CODEC_OK {
+            true -> {
+                cursor = |module_codec|::encode_function_section(
+                    out_bytes,
+                    cursor.next_cursor,
+                    @mutable state.section_scratch[..],
+                    @state.functions[..],
+                    function_count
+                );
+            },
+            false -> {}
+        };
+        match cursor.status == |leb|::CODEC_OK {
+            true -> {
+                cursor = encode_process_memory(mode, out_bytes, cursor, @mutable state.section_scratch[..]);
+            },
+            false -> {}
+        };
+        match cursor.status == |leb|::CODEC_OK {
+            true -> {
+                cursor = |module_codec|::encode_export_section(
+                    out_bytes,
+                    cursor.next_cursor,
+                    @mutable state.section_scratch[..],
+                    @state.exports[..],
+                    export_count,
+                    @state.name_pool[..]
+                );
+            },
+            false -> {}
+        };
+        transition cursor.status == |leb|::CODEC_OK {
+            true ->
+                |module_codec|::encode_code_section(
+                    out_bytes,
+                    cursor.next_cursor,
+                    @mutable state.section_scratch[..],
+                    @mutable state.body_scratch[..],
+                    @state.functions[..],
+                    function_count,
+                    @state.locals_pool[..],
+                    @state.ops_pool[..]
+                ),
+            false -> cursor
         }
     }
 }

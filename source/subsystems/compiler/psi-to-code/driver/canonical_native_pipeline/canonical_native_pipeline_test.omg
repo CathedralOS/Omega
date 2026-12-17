@@ -722,6 +722,10 @@ public machine test_emit_from_the_selected_program_after_releasing_the_artifact(
     // The stack target must not report the previous register allocation.
     check_selected_program(bufs, published.written, |target_profile_mod|::PROFILE_LINUX_X64, |target_profile_mod|::FMT_ELF);
     check_selected_program(bufs, published.written, |target_profile_mod|::PROFILE_WASM32_FREESTANDING, |target_profile_mod|::FMT_WASM_MODULE);
+    check_selected_program(bufs, published.written, |target_profile_mod|::PROFILE_WASM32_WASI, |target_profile_mod|::FMT_WASM_MODULE);
+    check_selected_program(bufs, published.written, |target_profile_mod|::PROFILE_WASM64_FREESTANDING, |target_profile_mod|::FMT_WASM_MODULE);
+    check_selected_program(bufs, published.written, |target_profile_mod|::PROFILE_WASM64_WASI, |target_profile_mod|::FMT_WASM_MODULE);
+    require_ok(|psiart_bridge|::arch_for_profile(|target_profile_mod|::PROFILE_WASM32_WASI_P2) == 255);
 }
 
 machine check_selected_program(
@@ -777,6 +781,8 @@ machine check_selected_program(
     bufs.psiart_bytes[0] = header;
     let allocation: |driver|::AllocationSummary = |driver|::allocation_summary(@bufs.bridge_workspace.pipeline_workspace);
     require_ok(allocation.admitted == (target == |target_profile_mod|::PROFILE_LINUX_X64));
+    let native: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(target, |target_profile_mod|::target_linux_x64());
+    require_ok(emitted.target_profile == target && emitted.architecture == native.architecture);
     require_ok(emitted.admitted && emitted.object_format == format && emitted.image_byte_length != 0 && |closed_module|::digest32_eq(
         @expected,
         @emitted.program_fingerprint
@@ -1191,8 +1197,6 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
     crashes? Trap
 {
     require_ok(|psiart_bridge|::arch_for_profile(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP) == |abstract_ir|::TARGET_ARCH_ALPHA);
-    require_ok(|psiart_bridge|::arch_for_profile(|target_profile_mod|::PROFILE_WASM32_WASI) == 255u8);
-    require_ok(|psiart_bridge|::arch_for_profile(|target_profile_mod|::PROFILE_WASM64_FREESTANDING) == 255u8);
     seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, |abstract_ir|::TARGET_ARCH_ALPHA);
     bufs.bridge_workspace.input_program.block_count = 3;
     bufs.bridge_workspace.input_program.functions[0].blocks_len = 3;

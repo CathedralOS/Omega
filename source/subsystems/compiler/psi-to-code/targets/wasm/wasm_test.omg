@@ -2024,3 +2024,26 @@ public machine test_wasm_codec_validator_wit_and_storage_soundness(
     require_ok(|mlay|::scalar_size_align(cfg32, |mlay|::SCALAR_KIND_INT, 96u32).byte_size == 0u64);
     require_ok(|mlay|::byte_sequence_size_align(cfg32, 99u8, 16u64).byte_size == 0u64);
 }
+
+public machine test_private_arena_address_carriers(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    mutable layout: |mav|::WasmMemoryLayout = |mav|::finalize_memory_layout(false, false, false, 0, 0);
+    let core32: |leb|::EncodeResult = |mav|::encode_private_memory(layout, @mutable bufs.module_bytes[..], 0, @mutable bufs.bytes_buf[..]);
+    require_ok(core32.status == |leb|::CODEC_OK && core32.next_cursor == 24);
+    require_ok(bufs.module_bytes[3] == 0 && bufs.module_bytes[4] == 18 && bufs.module_bytes[8] == |am|::VALTYPE_I32 && bufs.module_bytes[10] == |mc|::CONST_OP_I32_CONST);
+    layout.heap_base = 4294967296;
+    bufs.module_bytes[0] = 199;
+    let refused: |leb|::EncodeResult = |mav|::encode_private_memory(layout, @mutable bufs.module_bytes[..], 0, @mutable bufs.bytes_buf[..]);
+    require_ok(refused.status == |mc|::CODEC_ERR_INVALID_ENCODING && refused.next_cursor == 0 && bufs.module_bytes[0] == 199);
+    layout.is_memory64 = true;
+    layout.initial_pages = 65537;
+    let core64: |leb|::EncodeResult = |mav|::encode_private_memory(layout, @mutable bufs.module_bytes[..], 0, @mutable bufs.bytes_buf[..]);
+    require_ok(core64.status == |leb|::CODEC_OK && bufs.module_bytes[3] == 4);
+    require_ok(bufs.module_bytes[10] == |am|::VALTYPE_I64 && bufs.module_bytes[12] == |mc|::CONST_OP_I64_CONST);
+    let heap: |leb|::DecodeU64Result = |leb|::decode_i64_bits(@bufs.module_bytes[..], 21);
+    require_ok(heap.status == |leb|::CODEC_OK && heap.value == layout.heap_base);
+}

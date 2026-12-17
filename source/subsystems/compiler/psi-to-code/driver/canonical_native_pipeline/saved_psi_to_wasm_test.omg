@@ -1069,7 +1069,7 @@ public machine test_fallthrough_uses_the_admitted_block_and_local_ranges(
     let compiled: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
         @buffers.artifact_bytes[..published.written],
         |closed_module|::default_load_limits(),
-        |wasm_compiler|::CoreEntry::Freestanding,
+        |wasm_compiler|::CoreEntry::Process { memory64: false },
         @mutable buffers.ids[..],
         @mutable buffers.inspection,
         backend,
@@ -1243,7 +1243,7 @@ public machine test_freestanding_entry_wraps_the_selected_function(
     let short: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
         @buffers.artifact_bytes[..published.written],
         |closed_module|::default_load_limits(),
-        |wasm_compiler|::CoreEntry::Freestanding,
+        |wasm_compiler|::CoreEntry::Process { memory64: false },
         @mutable buffers.ids[..1],
         @mutable buffers.inspection,
         backend,
@@ -1253,7 +1253,7 @@ public machine test_freestanding_entry_wraps_the_selected_function(
     let module_result: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
         @buffers.artifact_bytes[..published.written],
         |closed_module|::default_load_limits(),
-        |wasm_compiler|::CoreEntry::Freestanding,
+        |wasm_compiler|::CoreEntry::Process { memory64: false },
         @mutable buffers.ids[..],
         @mutable buffers.inspection,
         backend,
@@ -1261,7 +1261,8 @@ public machine test_freestanding_entry_wraps_the_selected_function(
     );
     require_true(module_result.status == |wasm_compiler|::WASM_COMPILE_OK && module_result.validator_status == |validator|::VALIDATE_OK);
     require_true(module_result.entry_func_index == 0 && module_result.function_count == 3);
-    require_true(backend.target.exports[0].item_index == 2 && backend.target.exports[0].name_len == 6);
+    require_true(module_result.section_count == 6 && backend.target.exports[0].kind == |module_codec|::EXPORT_KIND_MEMORY);
+    require_true(backend.target.exports[1].item_index == 2 && backend.target.exports[1].name_len == 6);
     require_true(backend.target.func_types[2].param_count == 0 && backend.target.func_types[2].result_count == 0);
     require_true(backend.target.functions[2].ops_count == 6);
     let start: u64 = backend.target.functions[2].ops_start;
@@ -1280,7 +1281,7 @@ public machine test_freestanding_entry_wraps_the_selected_function(
     let invalid: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
         @buffers.artifact_bytes[..parameterized.written],
         |closed_module|::default_load_limits(),
-        |wasm_compiler|::CoreEntry::Freestanding,
+        |wasm_compiler|::CoreEntry::Process { memory64: false },
         @mutable buffers.ids[..],
         @mutable buffers.inspection,
         backend,
