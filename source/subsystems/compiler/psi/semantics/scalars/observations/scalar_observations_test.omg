@@ -445,4 +445,8 @@ public machine test_wired_scalar_observations_subpackages()
     // 8. target-ranges (`psi_semantics_scalar_target_ranges`)
     assert_true(|oe|::obs_prop_is_reflexive_tautology(2u8, 4u64, 4u64));
     assert_true(!|oe|::obs_prop_is_reflexive_tautology(2u8, 4u64, 5u64));
+
+    // 9. direct module `scalar_observations`
+    assert_true(|oe|::obs_is_u64_count(|oe|::obs_u64_scalar()));
+    assert_true(!|oe|::obs_is_u64_count(|oe|::obs_u8_scalar()));
 }

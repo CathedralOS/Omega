@@ -1,6 +1,7 @@
-// Parent facade wiring all 8 `psi/semantics/supply/packages` child subpackages
-// (`construction`, `field-paths`, `opening`, `restoration`, `returned`,
-// `subjects-and-owned`, `substitution`, `witnesses`) into `packages`.
+// Parent facade wiring direct module `packages` and all 8
+// `psi/semantics/supply/packages` child subpackages (`construction`,
+// `field-paths`, `opening`, `restoration`, `returned`, `subjects-and-owned`,
+// `substitution`, `witnesses`) into `packages`.
 
 use {psi_semantics_package_construction}/store.omg as p_store;
 use {package_field_paths}/package_field_paths.omg as p_fp;
@@ -10,6 +11,7 @@ use {package_returned}/package_returned.omg as p_ret;
 use {psi_semantics_package_subjects_and_owned}/package_subjects_and_owned.omg as p_so;
 use {package_substitution}/package_substitution.omg as p_sub;
 use {package_witnesses}/package_witnesses.omg as p_wit;
+use packages.omg as pkg;
 
 public machine pkg_validate_checked_store_basic(
     op_kind: u8,
@@ -120,4 +122,23 @@ public machine pkg_require_single_copy_evidence(
 ) -> bool {
     let states: [|p_wit|::OpeningWitnessState; 1] = [|p_wit|::OpeningWitnessState { is_shared: is_shared, group: 1u64, observed: observed }];
     |p_wit|::require_copy_evidence(@states[..], 1u64)
+}
+
+// Wires direct module `packages`.
+public machine pkg_validate_package_catalog(
+    types: @[|pkg|::TypeMeta],
+    schemas: @[|pkg|::PackageSchemaRow],
+    openings: @[|pkg|::PackageOpeningRow],
+    sites: @[|pkg|::PackageSiteRow],
+    witness_ids: @[u64]
+) -> u8 {
+    |pkg|::validate_package_catalog(types, schemas, openings, sites, witness_ids)
+}
+
+public machine pkg_bind_witness_substitution(
+    types: @[|pkg|::TypeMeta],
+    opened_witnesses: @[u64],
+    pairs: @[|pkg|::TypePair]
+) -> bool {
+    |pkg|::bind_witness_substitution(types, opened_witnesses, pairs)
 }

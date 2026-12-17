@@ -285,4 +285,16 @@ public machine test_wired_plain_affine_subpackages()
     // 6. walk-and-frontiers
     require_true(|pae|::pa_structural_access_covers(1u64, 0u64));
     require_true(!|pae|::pa_structural_access_covers(0u64, 1u64));
+
+    // 7. direct modules `fences`, `liveness`, `permissions`
+    require_true(|pae|::pa_requirement_fence(false, false, false, false, false, false, false, false) == |fn_|::FENCE_UNKNOWN_ACCESS);
+    require_true(|pae|::pa_requirement_fence(true, true, false, false, false, false, false, false) == |fn_|::FENCE_CALLBACK);
+    require_true(|pae|::pa_requirement_fence(true, false, false, false, false, false, false, false) == |fn_|::FENCE_NONE);
+    require_true(|pae|::pa_borrowed_address_is_live(10u32, true, 7u32, 5u32) == 2u32);
+    require_true(|pae|::pa_borrowed_address_is_live(10u32, true, 5u32, 7u32) == 1u32);
+    require_true(|pae|::pa_borrowed_address_is_live(10u32, true, 5u32, 11u32) == 0u32);
+    require_true(|pae|::pa_declared_multiplicity(|pm|::MULT_AFFINE, |pm|::ACCESS_OWNED) == |pm|::MULT_AFFINE);
+    require_true(|pae|::pa_declared_multiplicity(|pm|::MULT_AFFINE, |pm|::ACCESS_SHARED_BORROW) == |pm|::MULT_UNRESTRICTED);
+    require_true(|pae|::pa_requires_carried_affine_multiplicity(true, |pm|::ACCESS_OWNED, |pm|::MULT_AFFINE, true, |pm|::SHAPE_SHARED_REF));
+    require_true(!|pae|::pa_requires_carried_affine_multiplicity(false, |pm|::ACCESS_OWNED, |pm|::MULT_AFFINE, true, |pm|::SHAPE_SHARED_REF));
 }

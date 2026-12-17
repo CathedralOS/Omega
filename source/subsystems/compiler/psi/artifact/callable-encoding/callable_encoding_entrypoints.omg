@@ -1,10 +1,15 @@
-// Parent facade wiring `catalogs`, `evidence_and_signatures`, and
-// `reach_and_proof_declarations` into `psi_callable_encoding`.
+// Parent facade wiring all 3 direct modules (`contracts`, `machine_declarations`,
+// `result_and_proof_evidence`) and child subpackages (`catalogs`,
+// `evidence_and_signatures`, `reach_and_proof_declarations`) into
+// `psi_callable_encoding`.
 
 use {psi_callable_encoding_catalogs}/catalogs.omg as cat;
 use {psi_callable_encoding_evidence_signatures}/evidence.omg as ev;
 use {psi_callable_encoding_evidence_signatures}/signatures.omg as sig;
 use {psi_callable_encoding_reach_and_proof_declarations}/reach_wire_codec.omg as reach;
+use contracts.omg as ct;
+use machine_declarations.omg as md;
+use result_and_proof_evidence.omg as rpe;
 
 public machine catalog_bounded_count_valid(
     bytes: @[u8],
@@ -33,4 +38,33 @@ public machine reach_call_site_decode_ok(
 ) -> bool {
     let decoded: |reach|::CallSite = |reach|::decode_call_site(bytes, 0u64);
     decoded.ok
+}
+
+// Wires direct module `contracts`.
+public machine callable_encode_static_dispatch(
+    buf: @mutable [u8],
+    start_offset: u64,
+    d: @|ct|::StaticRequirementDispatch
+) -> |md|::EncodeResult {
+    |ct|::encode_static_dispatch(buf, start_offset, d)
+}
+
+// Wires direct module `machine_declarations`.
+public machine callable_is_zero_digest(
+    d: @[u8; 32]
+) -> bool {
+    |md|::is_zero_digest(d)
+}
+
+// Wires direct module `result_and_proof_evidence`.
+public machine callable_is_valid_primitive_judgment_tag(
+    tag: u8
+) -> bool {
+    |rpe|::is_valid_primitive_judgment_tag(tag)
+}
+
+public machine callable_proof_rule_layout(
+    tag: u8
+) -> |rpe|::ProofRuleLayout {
+    |rpe|::proof_rule_layout(tag)
 }

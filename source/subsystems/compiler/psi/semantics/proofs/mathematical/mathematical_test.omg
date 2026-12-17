@@ -6,6 +6,7 @@ use term/batch_and_abstraction.omg as ba;
 use typing/typing_and_conversion.omg as tc;
 use proof_evidence/signature_and_proof_evidence.omg as evidence;
 use typing/plain_and_indexed_data.omg as plain_idx;
+use typing/inferred_types.omg as it;
 use mathematical_entrypoints.omg as math_ep;
 
 public trait PsiMathematicalKernelTests {
@@ -3144,4 +3145,14 @@ public machine test_indexed_data_layout_sigma_and_builders()
         @c_args[..]
     );
     require_true(c_val.status == |tw|::KERNEL_OK && node_at_local(@arena[..], c_val.handle).tag == |tw|::TERM_APPLY);
+}
+
+public machine test_wired_remap_memo_entrypoint()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+{
+    let term_ok: |it|::GenHandle = |it|::GenHandle { index: 3u32, generation: 1u32 };
+    let mapped_ok: |it|::GenHandle = |it|::GenHandle { index: 9u32, generation: 2u32 };
+    require_true(|math_ep|::math_remap_memo_roundtrip_ok(term_ok, 1u32, 1u32, mapped_ok));
+    require_true(!|math_ep|::math_remap_memo_roundtrip_ok(term_ok, 1u32, 2u32, mapped_ok));
 }

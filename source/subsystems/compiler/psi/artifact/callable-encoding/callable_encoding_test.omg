@@ -423,3 +423,48 @@ public machine test_wired_callable_encoding_subpackages()
     require_true(!|cee|::reach_call_site_decode_ok(@call_site_bad_tag[..]));
     require_true(!|cee|::reach_call_site_decode_ok(@call_site_zero_id[..]));
 }
+
+public machine test_wired_callable_encoding_direct_modules_entrypoints()
+    satisfies PsiCallableEncodingTests::run
+    crashes? Trap
+{
+    // 1. contracts via facade: static dispatch encode positive + zero-realization fail-closed.
+    mutable buf: [u8; 128];
+    mutable zero_d: [u8; 32];
+    mutable nonzero_d: [u8; 32];
+    nonzero_d[0u64] = 7u8;
+    let disp_ok: |ct|::StaticRequirementDispatch = |ct|::StaticRequirementDispatch {
+        conformance_application_report_fingerprint: 11u64,
+        conformance_application_commitment: nonzero_d,
+        public_requirement_identity: 1u32,
+        declaring_trait_identity: 2u32,
+        requirement_identity: 3u32,
+        realization_identity: 4u32,
+        realization_callable_identity: 5u32,
+        realization: 5u64
+    };
+    let disp_zero: |ct|::StaticRequirementDispatch = |ct|::StaticRequirementDispatch {
+        conformance_application_report_fingerprint: 11u64,
+        conformance_application_commitment: nonzero_d,
+        public_requirement_identity: 1u32,
+        declaring_trait_identity: 2u32,
+        requirement_identity: 3u32,
+        realization_identity: 4u32,
+        realization_callable_identity: 5u32,
+        realization: 0u64
+    };
+    let enc_ok: |md|::EncodeResult = |cee|::callable_encode_static_dispatch(@mutable buf[..], 0u64, @disp_ok);
+    let enc_bad: |md|::EncodeResult = |cee|::callable_encode_static_dispatch(@mutable buf[..], 0u64, @disp_zero);
+    require_true(enc_ok.status == |md|::CALLABLE_OK && enc_ok.next_offset > 0u64);
+    require_true(enc_bad.status == |md|::CALLABLE_ERR_ZERO_IDENTITY);
+
+    // 2. machine_declarations via facade: zero digest detection.
+    require_true(|cee|::callable_is_zero_digest(@zero_d));
+    require_true(!|cee|::callable_is_zero_digest(@nonzero_d));
+
+    // 3. result_and_proof_evidence via facade: primitive judgment tag + rule layout.
+    require_true(|cee|::callable_is_valid_primitive_judgment_tag(|ec|::PRIM_JUDGMENT_CLOSED_FLOAT_INT_REL));
+    require_true(!|cee|::callable_is_valid_primitive_judgment_tag(255u8));
+    let lay: |ec|::ProofRuleLayout = |cee|::callable_proof_rule_layout(|ec|::RULE_PRIMITIVE);
+    require_true(lay.payload == |ec|::PAYLOAD_JUDGMENT);
+}

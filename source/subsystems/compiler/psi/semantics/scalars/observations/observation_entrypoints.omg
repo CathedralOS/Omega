@@ -1,7 +1,7 @@
-// Parent facade wiring all 8 `psi/semantics/scalars/observations` child subpackages
-// (`arrays`, `evaluation-roots`, `ordering`, `origins`, `producers`,
-// `qualifications`, `requirements`, `target-ranges`) into
-// `psi_semantics_scalar_observations`.
+// Parent facade wiring direct module `scalar_observations` and all 8
+// `psi/semantics/scalars/observations` child subpackages (`arrays`,
+// `evaluation-roots`, `ordering`, `origins`, `producers`, `qualifications`,
+// `requirements`, `target-ranges`) into `psi_semantics_scalar_observations`.
 
 use {psi_semantics_scalar_arrays}/scalar_array.omg as s_arr;
 use {scalar_evaluation_roots}/scalar_evaluation_roots.omg as s_roots;
@@ -11,6 +11,7 @@ use {psi_semantics_scalar_producers}/float_meaning_sources.omg as s_prod;
 use {psi_semantics_scalar_qualifications}/scalar_observations.omg as s_qual;
 use {psi_semantics_scalar_requirements}/scalar_field_requirements.omg as s_req;
 use {psi_semantics_scalar_target_ranges}/calls.omg as s_tr;
+use scalar_observations.omg as s_obs;
 
 public machine obs_is_plain_packed_array_type(
     is_copyable: bool,
@@ -129,4 +130,21 @@ public machine obs_prop_is_reflexive_tautology(
         left: |s_tr|::ScalarTermRow { kind: |s_tr|::TERM_VALUE, id_or_val: left_id },
         right: |s_tr|::ScalarTermRow { kind: |s_tr|::TERM_VALUE, id_or_val: right_id }
     })
+}
+
+// Wires direct module `scalar_observations`.
+public machine obs_u64_scalar(
+) -> |s_obs|::ScalarType {
+    |s_obs|::u64_scalar()
+}
+
+public machine obs_u8_scalar(
+) -> |s_obs|::ScalarType {
+    |s_obs|::u8_scalar()
+}
+
+public machine obs_is_u64_count(
+    ty: |s_obs|::ScalarType
+) -> bool {
+    |s_obs|::is_u64_count(ty)
 }
