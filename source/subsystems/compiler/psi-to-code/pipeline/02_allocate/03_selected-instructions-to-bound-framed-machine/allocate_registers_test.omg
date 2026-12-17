@@ -10,7 +10,12 @@ use {bound_framed_machine}/bound_framed_machine.omg as bfm;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {native03_call_plans}/descriptor_input.omg as s3_cp;
+use {native03_call_plans}/foreign_call_results.omg as s3_cp_fcr;
+use {native03_call_plans}/foreign_call_transport.omg as s3_cp_fct;
+use {native03_call_plans}/foreign_calls.omg as s3_cp_fc;
+use {native03_call_plans}/internal_call_publication.omg as s3_cp_icp;
 use {native03_call_plans}/internal_calls.omg as s3_ic;
+use {native03_call_plans}/primitive_locals.omg as s3_cp_pl;
 use {cold_call_split}/cold_call_split.omg as s3_ccs;
 use {native_entry_planning}/activation_and_imports.omg as s3_ep;
 use {native03_fixed_occurrences}/fixed_occurrences.omg as s3_fo;
@@ -29,7 +34,13 @@ use {home_assignment}/same_home.omg as s3_ha_sh;
 use {native03_origins_and_returns}/assembly_returns.omg as s3_or;
 use {post_allocation_manifest}/post_allocation_manifest.omg as s3_pam;
 use {post_allocation_opt}/optimization.omg as s3_pao;
+use {post_allocation_opt}/plan.omg as s3_pao_plan;
+use {post_allocation_opt}/unit_liveness.omg as s3_pao_ul;
 use {preservation_compute}/preservation_compute.omg as s3_pc;
+use {runtime_spill_recovery}/frontier.omg as s3_rsr_fr;
+use {runtime_spill_recovery}/next_use.omg as s3_rsr_nu;
+use {runtime_spill_recovery}/traffic.omg as s3_rsr_tr;
+use {runtime_spill_recovery}/uses.omg as s3_rsr_us;
 use {runtime_spill_spans}/runtime_spill_spans.omg as s3_rssp;
 use {runtime_spill_uses}/dominance.omg as s3_rsu;
 use {runtime_spill_uses}/structural_uses.omg as s3_rsu_su;
@@ -1492,4 +1503,301 @@ public machine test_wired_stage03_runtime_spill_uses_facade()
     require_ok(|ar|::stage03_spill_width_for_scalar_type(|s3_rsu_vu|::SCALAR_KIND_SIGNED_INT, 64u16) == |s3_rsu_vu|::WIDTH_WORD);
     require_ok(|ar|::stage03_spill_width_for_scalar_type(|s3_rsu_vu|::SCALAR_KIND_SIGNED_INT, 256u16) == |s3_rsu_vu|::WIDTH_PACKED256);
     require_ok(|ar|::stage03_spill_width_for_scalar_type(|s3_rsu_vu|::SCALAR_KIND_SIGNED_INT, 0u16) == |s3_rsu_vu|::WIDTH_INVALID);
+}
+
+public machine test_wired_stage03_post_alloc_and_recovery_facade()
+    satisfies AllocateRegistersTests::run
+    crashes? Trap
+{
+    // 1. post_allocation/plan: root validation positive & negative twins + home sort/lookup
+    let roots_ok: |s3_pao_plan|::PlanRootFacts = |s3_pao_plan|::PlanRootFacts {
+        selected_target: 1u32,
+        selected_arch: 0u8,
+        selected_opt_unit: 10u64,
+        selected_work_schedule: 20u64,
+        effects_selected_matches: true,
+        ranges_selected_matches: true,
+        legality_selected_matches: true,
+        homes_selected_matches: true,
+        effects_opt_unit: 10u64,
+        ranges_opt_unit: 10u64,
+        effects_work_schedule: 20u64,
+        ranges_work_schedule: 20u64,
+        register_environment: 30u64,
+        effects_register_environment: 30u64,
+        legality_register_environment: 30u64,
+        homes_register_environment: 30u64,
+        manifest_target: 1u32,
+        manifest_selected_matches: true,
+        manifest_homes_matches: true,
+        manifest_register_environment: 30u64,
+        preservation_selected_matches: true,
+        preservation_homes_matches: true,
+        preservation_manifest_matches: true,
+        preservation_register_environment: 30u64,
+        preservation_physical_model: 40u64,
+        preservation_target: 1u32,
+        preservation_budget: 100u64,
+        publication_budget: 100u64,
+        effects_target: 1u32,
+        physical_model_id: 40u64,
+        physical_model_arch: 0u8,
+        constraints_physical_id: 40u64,
+        constraints_id: 50u64,
+        effects_constraints_id: 50u64
+    };
+    mutable roots_bad: |s3_pao_plan|::PlanRootFacts = roots_ok;
+    roots_bad.effects_target = 99u32;
+    require_ok(|ar|::stage03_post_alloc_validate_roots(roots_ok) == |s3_pao_plan|::PLAN_OK);
+    require_ok(|ar|::stage03_post_alloc_validate_roots(roots_bad) == |s3_pao_plan|::ERR_TARGET_MISMATCH);
+
+    mutable homes: [|s3_pao_plan|::VirtualRegisterHome; 3] = [
+        |s3_pao_plan|::VirtualRegisterHome { virtual_register: 9u32, class_id: 1u16, view_id: 4u16 },
+        |s3_pao_plan|::VirtualRegisterHome { virtual_register: 3u32, class_id: 1u16, view_id: 1u16 },
+        |s3_pao_plan|::VirtualRegisterHome { virtual_register: 5u32, class_id: 1u16, view_id: 2u16 }
+    ];
+    let hit: |s3_pao_plan|::HomeLookupResult = |ar|::stage03_post_alloc_prepare_and_lookup_home(@mutable homes[..], 5u32);
+    require_ok(hit.found && hit.home.view_id == 2u16);
+    let miss: |s3_pao_plan|::HomeLookupResult = |ar|::stage03_post_alloc_prepare_and_lookup_home(@mutable homes[..], 7u32);
+    require_ok(!miss.found);
+
+    // 2. post_allocation/unit_liveness: CSR suffix effects + CSR liveness propagation
+    require_ok(|ar|::stage03_post_alloc_extra_units_mask(1u64, 5u64) == 4u64);
+    let blk_inst_off: [u32; 3] = [0u32, 1u32, 2u32];
+    let insts: [|s3_pao_ul|::InstUnitDesc; 2] = [
+        |s3_pao_ul|::InstUnitDesc {
+            unit_uses_mask: 0u64,
+            unit_defs_mask: 0u64,
+            unit_clobbers_mask: 0u64,
+            may_preserve_clobbers: false
+        },
+        |s3_pao_ul|::InstUnitDesc {
+            unit_uses_mask: 1u64,
+            unit_defs_mask: 0u64,
+            unit_clobbers_mask: 0u64,
+            may_preserve_clobbers: false
+        }
+    ];
+    mutable blk_eff: [u8; 2];
+    mutable suf_eff: [u8; 2];
+    require_ok(|ar|::stage03_post_alloc_compute_function_suffix_effects_csr(@blk_inst_off[..], @insts[..], 1u64, @mutable blk_eff[..], @mutable suf_eff[..]));
+    require_ok(blk_eff[0u64] == |s3_pao_ul|::EFFECT_TRANSPARENT && blk_eff[1u64] == |s3_pao_ul|::EFFECT_READS);
+
+    let succ_off: [u32; 3] = [0u32, 1u32, 1u32];
+    let succ_tgt: [u32; 1] = [1u32];
+    mutable live_in: [bool; 2];
+    mutable pred_off: [u32; 3];
+    mutable pred_cnt: [u32; 2];
+    mutable pred_blk: [u32; 2];
+    mutable wl: [u32; 2];
+    require_ok(|ar|::stage03_post_alloc_compute_unit_liveness_csr(
+        @blk_eff[..],
+        @succ_off[..],
+        @succ_tgt[..],
+        @mutable live_in[..],
+        @mutable pred_off[..],
+        @mutable pred_cnt[..],
+        @mutable pred_blk[..],
+        @mutable wl[..]
+    ));
+    require_ok(live_in[0u64] && live_in[1u64]);
+
+    // 3. runtime-spill-recovery/{frontier,next_use,traffic,uses}
+    // 3-clique adjacency (0-1, 1-2, 0-2) with capacity 2 -> 3-member shortage witness
+    let adj: [u64; 3] = [6u64, 5u64, 3u64];
+    let seeds: [u64; 1] = [0u64];
+    mutable witness: [u64; 4];
+    let w_len: u64 = |ar|::stage03_recovery_find_shortage_witness(@adj[..], 3u64, @seeds[..], 1u64, 2u64, @mutable witness[..]);
+    require_ok(w_len == 3u64);
+
+    let cert: |s3_rsr_fr|::ShortageCertificate = |s3_rsr_fr|::empty_certificate();
+    let r_choice: |s3_rsr_fr|::RouteChoice = |ar|::stage03_recovery_choose_frontier_route(
+        |s3_rsr_fr|::MODE_OBSTRUCTION,
+        cert,
+        |s3_rsr_fr|::RouteScore { completed: true, bytes: 16u64, instruction_count: 4u64 },
+        |s3_rsr_fr|::RouteScore { completed: true, bytes: 8u64, instruction_count: 2u64 },
+        |s3_rsr_fr|::RouteScore { completed: false, bytes: 0u64, instruction_count: 0u64 }
+    );
+    require_ok(r_choice.winning_route == |s3_rsr_fr|::ROUTE_ORDINARY);
+
+    let exits: [|s3_rsr_nu|::LoopExitEdge; 1] = [|s3_rsr_nu|::LoopExitEdge { source: 2u32, target: 3u32, exits: 2u32 }];
+    require_ok(|ar|::stage03_recovery_exits_on_edge(@exits[..], 2u32, 3u32) == 2u32);
+    require_ok(|ar|::stage03_recovery_exits_on_edge(@exits[..], 2u32, 9u32) == 0u32);
+
+    mutable totals_ok: |s3_rsr_tr|::TrafficTotals = |s3_rsr_tr|::zero_traffic_totals();
+    totals_ok.spill_bytes = 24u64;
+    let cb_ok: |s3_rsr_tr|::CandidateBytesResult = |ar|::stage03_recovery_candidate_spill_bytes(totals_ok);
+    require_ok(cb_ok.valid && cb_ok.bytes == 24u64);
+    mutable totals_bad: |s3_rsr_tr|::TrafficTotals = totals_ok;
+    totals_bad.unresolved = 1u64;
+    let cb_bad: |s3_rsr_tr|::CandidateBytesResult = |ar|::stage03_recovery_candidate_spill_bytes(totals_bad);
+    require_ok(!cb_bad.valid);
+
+    require_ok(|ar|::stage03_recovery_classify_spill_width(0u8, 64u16) == |s3_rsr_us|::SPILL_WIDTH_WORD);
+    let accesses: [|s3_rsr_us|::MemoryAccessRow; 2] = [
+        |s3_rsr_us|::MemoryAccessRow {
+            instruction_id: 10u32,
+            operation_id: 1u32,
+            place_id: 7u32,
+            has_operation_origin: true,
+            role: |s3_rsr_us|::ROLE_ADDRESS_LOCAL
+        },
+        |s3_rsr_us|::MemoryAccessRow {
+            instruction_id: 12u32,
+            operation_id: 1u32,
+            place_id: 7u32,
+            has_operation_origin: true,
+            role: |s3_rsr_us|::ROLE_WRITE_PLACE
+        }
+    ];
+    mutable est_stores: [u32; 4];
+    let est_res: |ar|::Stage03EstablishedStoresResult = |ar|::stage03_recovery_collect_established_stores(@accesses[..], 2u64, 10u32, @mutable est_stores[..]);
+    require_ok(est_res.ok && est_res.count == 1u64 && est_stores[0u64] == 12u32);
+}
+
+public machine test_wired_stage03_call_plans_facade()
+    satisfies AllocateRegistersTests::run
+    crashes? Trap
+{
+    // 1. foreign_call_results: structural result layout positive & fail-closed negative twin
+    let lay_ok: |s3_cp_fcr|::StructuralResultLayoutCheck = |s3_cp_fcr|::StructuralResultLayoutCheck {
+        has_scalar_ref_codec: false,
+        scalar_ref_codec: 0u64,
+        has_declared_codec: false,
+        declared_codec: 0u64,
+        shape_is_integer: true,
+        shape_byte_size: 8u32,
+        shape_alignment: 8u16,
+        placement_is_integer: true,
+        placement_byte_size: 8u32,
+        placement_alignment: 8u16,
+        placement_single_register: true,
+        placement_complete_scalar: true,
+        operation_matches_invocation: true,
+        result_target_declared: true,
+        result_type_declared: true,
+        matching_slot_count: 1u64,
+        storage_byte_size: 8u32,
+        storage_alignment: 8u16
+    };
+    mutable lay_bad: |s3_cp_fcr|::StructuralResultLayoutCheck = lay_ok;
+    lay_bad.storage_byte_size = 4u32;
+    require_ok(|ar|::stage03_call_verify_structural_result_layout(lay_ok));
+    require_ok(!|ar|::stage03_call_verify_structural_result_layout(lay_bad));
+
+    // 2. foreign_call_transport: durable home offsets, scalar producer & provenance
+    let cands: [|s3_cp_fct|::DurableProducerCandidate; 2] = [
+        |s3_cp_fct|::DurableProducerCandidate { instruction_id: 20u32, operation_id: 2u64, byte_size: 8u32 },
+        |s3_cp_fct|::DurableProducerCandidate { instruction_id: 10u32, operation_id: 1u64, byte_size: 8u32 }
+    ];
+    mutable cand_scratch: [|s3_cp_fct|::DurableProducerCandidate; 2];
+    mutable durable_out: [|s3_cp_fct|::DurableHomeOffset; 2];
+    let dur_res: |s3_cp_fct|::DurableHomeLayoutResult = |ar|::stage03_call_compute_durable_home_offsets(
+        @cands[..],
+        @mutable cand_scratch[..],
+        @mutable durable_out[..]
+    );
+    require_ok(dur_res.ok && dur_res.count == 2u64 && dur_res.total_bytes == 16u32);
+    require_ok(durable_out[0u64].operation_id == 1u64 && durable_out[0u64].byte_offset == 0u32);
+    require_ok(durable_out[1u64].operation_id == 2u64 && durable_out[1u64].byte_offset == 8u32);
+
+    let int_calls: [|s3_cp_fct|::CallProducerRow; 1] = [|s3_cp_fct|::CallProducerRow { operation_id: 5u64, instruction_id: 11u32, has_recorded_home: true, recorded_home_matches: true }];
+    let no_calls: [|s3_cp_fct|::CallProducerRow; 0] = [];
+    let no_obs: [|s3_cp_fct|::ObservationProducerRow; 0] = [];
+    require_ok(|ar|::stage03_call_verify_scalar_result_producer(@int_calls[..], @no_calls[..], @no_obs[..], 5u64, 99u64, true));
+    require_ok(!|ar|::stage03_call_verify_scalar_result_producer(@int_calls[..], @no_calls[..], @no_obs[..], 5u64, 99u64, false));
+
+    let prov_ok: |s3_cp_fct|::ForeignProvenanceCheck = |s3_cp_fct|::ForeignProvenanceCheck {
+        site_kind: |s3_cp_fct|::INVOCATION_OPERATION,
+        site_id: 7u64,
+        has_last_op: true,
+        last_op: 7u64,
+        edges_len: 0u64,
+        edge_0: 0u64,
+        work_settles_only_claimed_sites: true
+    };
+    mutable prov_bad: |s3_cp_fct|::ForeignProvenanceCheck = prov_ok;
+    prov_bad.last_op = 8u64;
+    require_ok(|ar|::stage03_call_foreign_invocation_provenance_matches(prov_ok));
+    require_ok(!|ar|::stage03_call_foreign_invocation_provenance_matches(prov_bad));
+
+    // 3. foreign_calls: scalar argument span derivation (register location)
+    let arg_spec: |s3_cp_fc|::ScalarArgSpec = |s3_cp_fc|::ScalarArgSpec {
+        invocation_site: 1u64,
+        parameter_index: 0u64,
+        source_value: 3u64,
+        location_kind: |s3_cp_fc|::LOC_REGISTER,
+        value_byte_offset: 0u64,
+        location_byte_size: 8u64,
+        shape_byte_size: 8u64,
+        stack_byte_offset: 0u64,
+        alignment: 8u64,
+        register_operand_index: 0u64
+    };
+    let call_ops: [|s3_cp_fc|::CallOperandMeta; 1] = [|s3_cp_fc|::CallOperandMeta { operand_slot: 0u64, virtual_register: 0u64, fixed_view_matches: true }];
+    let arg_vregs: [|s3_cp_fc|::ArgVirtualRegMeta; 1] = [|s3_cp_fc|::ArgVirtualRegMeta { origin_kind: |s3_cp_fc|::VREG_INSTRUCTION_RESULT, origin_inst_id: 42u64, origin_source_value: 3u64 }];
+    let bad_vregs: [|s3_cp_fc|::ArgVirtualRegMeta; 1] = [|s3_cp_fc|::ArgVirtualRegMeta { origin_kind: |s3_cp_fc|::VREG_OTHER, origin_inst_id: 42u64, origin_source_value: 3u64 }];
+    let no_out_slots: [|s3_cp_fc|::OutgoingArgSlotMeta; 0] = [];
+    let no_arg_insts: [|s3_cp_fc|::ArgBlockInst; 0] = [];
+    mutable out_ids: [u64; 4];
+    let span_res: |s3_cp_fc|::ArgSpanResult = |ar|::stage03_call_derive_scalar_argument_span(
+        arg_spec,
+        @call_ops[..],
+        1u64,
+        @arg_vregs[..],
+        1u64,
+        @no_out_slots[..],
+        0u64,
+        @no_arg_insts[..],
+        0u64,
+        @mutable out_ids[..]
+    );
+    require_ok(span_res.valid && span_res.span_len == 1u64 && out_ids[0u64] == 42u64);
+    let bad_span: |s3_cp_fc|::ArgSpanResult = |ar|::stage03_call_derive_scalar_argument_span(
+        arg_spec,
+        @call_ops[..],
+        1u64,
+        @bad_vregs[..],
+        1u64,
+        @no_out_slots[..],
+        0u64,
+        @no_arg_insts[..],
+        0u64,
+        @mutable out_ids[..]
+    );
+    require_ok(!bad_span.valid);
+
+    // 4. internal_call_publication: parameter homes collection
+    let params: [|s3_cp_icp|::IncomingParamRow; 1] = [|s3_cp_icp|::IncomingParamRow { slot_id: 1u64, structural_type: 10u64, access: |s3_cp_icp|::ICP_ACCESS_OWNED, shape: |s3_cp_icp|::ValueShapeSpec { class_kind: |s3_cp_icp|::VAL_CLASS_INTEGER, byte_size: 8u32, alignment: 8u16 }, loc_start: 0u64, loc_len: 1u64 }];
+    let param_locs: [|s3_cp_icp|::AbiLocationEntry; 1] = [|s3_cp_icp|::AbiLocationEntry { kind: |s3_cp_icp|::LOC_REGISTER, register_id: 0u32, value_byte_offset: 0u32, byte_size: 8u32, stack_byte_offset: 0u32, alignment: 8u16, ptr_kind: |s3_cp_icp|::PTR_REGISTER, ptr_alignment: 8u16, has_copy_stack_byte_offset: false, copy_stack_byte_offset: 0u32 }];
+    let decls: [|s3_cp_icp|::StructuralTypeDeclRow; 1] = [|s3_cp_icp|::StructuralTypeDeclRow { type_id: 10u64, shape_kind: |s3_cp_icp|::DECL_OTHER }];
+    mutable out_homes: [|s3_cp_icp|::ParameterHomeRecord; 2];
+    let homes_res: |s3_cp_icp|::ParameterHomesOutcome = |ar|::stage03_call_collect_parameter_homes(
+        false,
+        true,
+        @params[..],
+        @param_locs[..],
+        @decls[..],
+        @mutable out_homes[..]
+    );
+    require_ok(homes_res.status == |s3_cp_icp|::ICP_OK && homes_res.home_count == 0u64);
+
+    // 5. internal_calls: unique machine lookup + block view parameter validation
+    let m_rows: [|s3_ic|::MachineIndexRow; 2] = [
+        |s3_ic|::MachineIndexRow { machine_id: 4u64, payload_index: 10u64 },
+        |s3_ic|::MachineIndexRow { machine_id: 9u64, payload_index: 20u64 }
+    ];
+    let m_hit: |s3_ic|::UniqueMachineHit = |ar|::stage03_call_find_unique_machine(@m_rows[..], 2u64, 9u64);
+    require_ok(m_hit.found_unique && m_hit.payload_index == 20u64);
+    let m_miss: |s3_ic|::UniqueMachineHit = |ar|::stage03_call_find_unique_machine(@m_rows[..], 2u64, 77u64);
+    require_ok(!m_miss.found_unique);
+
+    // 6. primitive_locals: primitive size + frame location positive & red-zone fail-closed twin
+    require_ok(|ar|::stage03_call_primitive_size(|s3_cp_pl|::SCALAR_KIND_INTEGER, 64u16) == 8u8);
+    require_ok(|ar|::stage03_call_primitive_size(|s3_cp_pl|::SCALAR_KIND_BOOLEAN, 8u16) == 1u8);
+    let frame_homes: [|s3_cp_pl|::FrameSlotRow; 1] = [|s3_cp_pl|::FrameSlotRow { operation: 3u64, place_id: 5u64, frame_offset_bytes: 16u64, size_bytes: 8u32, alignment_bytes: 8u16, is_structural: true }];
+    let fl_ok: |s3_cp_pl|::FrameLocationResult = |ar|::stage03_call_validate_primitive_local_frame_location(@frame_homes[..], 64u64, 0u64, 3u64, 5u64, 8u8);
+    require_ok(fl_ok.error == |s3_cp_pl|::PL_OK && fl_ok.byte_offset == 16u32);
+    let fl_bad: |s3_cp_pl|::FrameLocationResult = |ar|::stage03_call_validate_primitive_local_frame_location(@frame_homes[..], 64u64, 16u64, 3u64, 5u64, 8u8);
+    require_ok(fl_bad.error == |s3_cp_pl|::PL_ERR_RED_ZONE_NONZERO);
 }
