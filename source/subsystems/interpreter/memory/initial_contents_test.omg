@@ -175,10 +175,10 @@ public machine test_direct_list_checks_the_entire_buffer_before_binding(
     check(!|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @spans[..0], "a"));
     check(bufs.vm.tmp_places[0].root_id == 0 && bufs.vm.initial_sequence_root == 0 && bufs.vm.next_root_id == 0);
     check(bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0);
-    mutable empty: [|views|::FieldSpan; 257];
+    mutable empty: [|views|::FieldSpan; |st|::MAX_BYTE_FIELDS + 1];
     check(!|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @empty[..], ""));
-    check(|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @empty[..256], ""));
+    check(|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @empty[..|st|::MAX_BYTE_FIELDS], ""));
     let list: |st|::PlaceBinding = bufs.vm.tmp_places[0];
-    check(list.len == 256 && list.root_id != 0 && list.root_id == bufs.vm.initial_sequence_root);
-    check(bufs.vm.byte_field_count == 256 && item(@bufs.vm, list, 255).len == 0);
+    check(list.len == |st|::MAX_BYTE_FIELDS && list.root_id != 0 && list.root_id == bufs.vm.initial_sequence_root);
+    check(bufs.vm.byte_field_count == |st|::MAX_BYTE_FIELDS && item(@bufs.vm, list, |st|::MAX_BYTE_FIELDS - 1).len == 0);
 }

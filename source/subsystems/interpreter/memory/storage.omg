@@ -27,7 +27,9 @@ public const MAX_PLACE_SLOTS: u64 = 4096u64;
 // the enclosing record can both still be live in the same activation.
 public const MAX_LEAF_CELLS: u64 = 16384u64;
 public const MAX_CASE_CELLS: u64 = 2048u64;
-public const MAX_BYTE_FIELDS: u64 = 256u64;
+// A borrowed byte sequence can be live in several record homes at once.
+// Each home needs a descriptor even when they share the same arena bytes.
+public const MAX_BYTE_FIELDS: u64 = 1024u64;
 public const MAX_BYTE_ARENA: u64 = 524288u64;
 public const MAX_OUT_BUF: u64 = 16384u64;
 public const MAX_PATH_DEPTH: u64 = 8u64;
@@ -229,7 +231,7 @@ public data InterpreterState {
     cases: [CaseCell; 2048];
     case_count: u64;
 
-    byte_fields: [ByteFieldCell; 256];
+    byte_fields: [ByteFieldCell; MAX_BYTE_FIELDS];
     byte_field_count: u64;
     // Nonzero only for a retained immutable element sequence supplied at entry.
     initial_sequence_root: u64;
