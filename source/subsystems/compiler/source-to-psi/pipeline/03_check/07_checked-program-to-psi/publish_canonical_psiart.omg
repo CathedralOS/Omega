@@ -4475,6 +4475,7 @@ machine translate_program(
                         let borrowed: bool = result_shape.referent != 0 && !registration && !forwarded;
                         let unsupported: bool = (!unit && !|storage|::value_scalar(carrier)) || (borrowed && (opcode != |lowered_ir|::OP_CALL
                             || !borrows_once(typed, program, inst_slot, inst_count - offset)));
+                        let call_slot: u64 = workspace.input.op_count;
                         let emitted: |call_arguments|::Emitted = match {
                             unsupported -> |call_arguments|::Emitted { .. },
                             opcode == |lowered_ir|::OP_CALL ->
@@ -4515,12 +4516,14 @@ machine translate_program(
                         };
                         transition {
                             unsupported -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
-                            !emitted.ok -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+                            !emitted.ok || call_slot >= workspace.input.ops.length || inst_slot >= program.origins.length ->
+                                block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                             borrowed && result_shape.access == |declaration|::ACCESS_MUTABLE_BORROW && !|returned_borrow|::invalidate_sources(program, instruction, @workspace.value_places[..], @mutable workspace.changed_homes[..]) ->
                                 block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                             opcode == |lowered_ir|::OP_CALL && !record_progress(@mutable workspace.input, program, state, verdict.progress_calls[inst_slot]) ->
                                 block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                             _ -> {
+                                workspace.input.ops[call_slot].suspension_position = program.origins[inst_slot].suspension_position;
                                 workspace.value_places[inst_slot] = match {
                                     registration -> |projection|::Place { .. },
                                     borrowed -> |returned_borrow|::project(@mutable workspace.input, emitted.place, result_shape.referent, result_shape.access),

@@ -13131,6 +13131,30 @@ machine encode_semantic_module(
         }
     }
 
+    machine write_authored_call(
+        out: @mutable [u8],
+        offset: u64,
+        site: |mwire|::CallSiteRecord,
+        suspension_position: bool
+    ) -> |codec_bytes|::WriteResult {
+        let form: |mwire|::CallFormationRecord = |mwire|::CallFormationRecord {
+            site: site,
+            acknowledgement: |mwire|::CallAcknowledgementRecord {
+                origin: |mwire|::TAG_CALL_ORIGIN_AUTHORED,
+                suspend_modality: |mwire|::TAG_MODALITY_NEVER,
+                block_modality: |mwire|::TAG_MODALITY_NEVER,
+                suspension_position: suspension_position
+            },
+            has_tail_callee: false,
+            tail_callee: 0u64
+        };
+        let encoded: |mwire|::WireCursor = |mwire|::encode_call_formation(out, offset, form);
+        match encoded.code == |mwire|::OK {
+            true -> |codec_bytes|::WriteResult { ok: true, next_pos: encoded.offset },
+            false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+        }
+    }
+
     machine write_call_formations(
         input: @CanonicalPublishInput,
         out: @mutable [u8],
@@ -13150,19 +13174,11 @@ machine encode_semantic_module(
                 transition !has_call {
                     true -> write_call_formations(input, out, offset, first_op, count, op_offset + 1u64),
                     _ -> {
-                        let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, 0u8);
-                        let w1: |codec_bytes|::WriteResult = match w0.ok {
-                            true -> |codec_bytes|::write_u64(out, w0.next_pos, op.id),
-                            _ -> w0
-                        };
-                        let form_flags: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
-                        let w2: |codec_bytes|::WriteResult = match w1.ok {
-                            true -> |codec_bytes|::write_bytes(out, w1.next_pos, @form_flags[..]),
-                            _ -> w1
-                        };
-                        transition w2.ok {
-                            true -> write_call_formations(input, out, w2.next_pos, first_op, count, op_offset + 1u64),
-                            _ -> w2
+                        let site: |mwire|::CallSiteRecord = |mwire|::CallSiteRecord { tag: |mwire|::TAG_CALL_SITE_OPERATION, id: op.id };
+                        let written: |codec_bytes|::WriteResult = write_authored_call(out, offset, site, op.suspension_position);
+                        transition written.ok {
+                            true -> write_call_formations(input, out, written.next_pos, first_op, count, op_offset + 1u64),
+                            false -> written
                         }
                     }
                 }
@@ -14335,22 +14351,8 @@ machine encode_semantic_module(
                                     false -> after_calls,
                                     true -> {
                                         let ext: PublishedExternalExit = input.external_exits[ext_idx];
-                                        let form: |mwire|::CallFormationRecord = |mwire|::CallFormationRecord {
-                                            site: |mwire|::CallSiteRecord { tag: |mwire|::TAG_CALL_SITE_EDGE, id: ext.edge_id },
-                                            acknowledgement: |mwire|::CallAcknowledgementRecord {
-                                                origin: |mwire|::TAG_CALL_ORIGIN_AUTHORED,
-                                                suspend_modality: |mwire|::TAG_MODALITY_NEVER,
-                                                block_modality: |mwire|::TAG_MODALITY_NEVER,
-                                                suspension_position: false
-                                            },
-                                            has_tail_callee: false,
-                                            tail_callee: 0u64
-                                        };
-                                        let cf: |mwire|::WireCursor = |mwire|::encode_call_formation(out, after_calls.next_pos, form);
-                                        match cf.code == |mwire|::OK {
-                                            true -> |codec_bytes|::WriteResult { ok: true, next_pos: cf.offset },
-                                            false -> fail
-                                        }
+                                        let site: |mwire|::CallSiteRecord = |mwire|::CallSiteRecord { tag: |mwire|::TAG_CALL_SITE_EDGE, id: ext.edge_id };
+                                        write_authored_call(out, after_calls.next_pos, site, false)
                                     }
                                 }
                             },

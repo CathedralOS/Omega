@@ -74,6 +74,7 @@ const WORK_SUSPENSION_ROOT: u8 = 21u8;
 const WORK_TRANSITION_SUBJECT: u8 = 22u8;
 const WORK_IMPLICIT_DISCARD: u8 = 23u8;
 const WORK_ASSEMBLY_FINISH: u8 = 24u8;
+const WORK_SUSPENSION_FINISH: u8 = 25u8;
 
 machine nested_suspend(
     kind: u8,
@@ -2259,6 +2260,7 @@ machine specialized_result(
 
 machine finish_lower_expr(
     initializer: u32,
+    suspension_position: bool,
     source: @[u8],
     decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -2873,7 +2875,7 @@ machine finish_lower_expr(
                             }
                         }
                     };
-                    retain_origin(program, before, emitted, tables.expressions.spans[slot], initializer);
+                    retain_origin(program, before, emitted, tables.expressions.spans[slot], initializer, suspension_position);
                     val_map.values[slot] = emitted;
                 }
             }
@@ -2888,7 +2890,8 @@ machine retain_origin(
     before: u32,
     emitted: u32,
     site: |rel|::SyntaxSourceSpan,
-    initializer: u32
+    initializer: u32,
+    suspension_position: bool
 ) {
     match emitted > before && emitted <= program.inst_count && (emitted as u64) <= program.origins.length && site.span.start < site.span.end {
         true -> {
@@ -2896,7 +2899,8 @@ machine retain_origin(
                 source_id: site.source_id,
                 start: site.span.start,
                 end: site.span.end,
-                initializer: initializer
+                initializer: initializer,
+                suspension_position: suspension_position
             };
         },
         false -> {}
@@ -3420,7 +3424,7 @@ machine emit_assign_store(
                         }
                     };
                     let emitted: u32 = program.inst_count;
-                    retain_origin(program, before, emitted, tables.expressions.spans[target_slot], 0u32);
+                    retain_origin(program, before, emitted, tables.expressions.spans[target_slot], 0u32, false);
                 }
             };
         }
@@ -3814,7 +3818,12 @@ machine drain_lower_worklist(
                                                         false -> push_work(stack, WORK_EXPR_FINISH, work.handle, 0, program)
                                                     },
                                                 _ -> {
-                                                    push_work(stack, WORK_EXPR_FINISH, work.handle, 0u32, program);
+                                                    // Preserve the position of this call while its arguments are lowered independently.
+                                                    let finish: u8 = match work.kind == WORK_SUSPENSION_ROOT && node in |exprs|::ExpressionNode::Call {
+                                                        true -> WORK_SUSPENSION_FINISH,
+                                                        false -> WORK_EXPR_FINISH
+                                                    };
+                                                    push_work(stack, finish, work.handle, 0u32, program);
                                                     match !(node in |exprs|::ExpressionNode::Cast) && (folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT
                                                             || folded.kind == |pside|::CONST_BOOL) {
                                                         true -> {},
@@ -3959,9 +3968,10 @@ machine drain_lower_worklist(
                             };
                             block_id
                         },
-                        work.kind == WORK_EXPR_FINISH -> {
+                        work.kind == WORK_EXPR_FINISH || work.kind == WORK_SUSPENSION_FINISH -> {
                             finish_lower_expr(
                                 work.initializer,
+                                work.kind == WORK_SUSPENSION_FINISH,
                                 source,
                                 decoded,
                                 tables,
