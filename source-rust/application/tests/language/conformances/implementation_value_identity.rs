@@ -73,6 +73,92 @@ fn qualified_conformance_calls_keep_the_selected_member() {
 }
 
 #[test]
+fn qualified_implementation_arguments_keep_their_identity_through_forwarding() {
+    let engine = r#"
+public trait Ops {
+    machine first(value: u8) -> u8 reaches none;
+    machine second(value: u8) -> u8 reaches none;
+}
+public Vector satisfies Ops {
+    machine first(value: u8) -> u8 { value }
+    machine second(value: u8) -> u8 { 7u8 }
+}
+"#;
+    let alternate = r#"
+use engine.omg as original;
+public Vector satisfies |original|::Ops {
+    machine first(value: u8) -> u8 { value }
+    machine second(value: u8) -> u8 { 8u8 }
+}
+"#;
+    let entry = r#"
+use alternate.omg as second;
+use engine.omg as engine;
+machine apply<const V: |engine|::Ops>(value: u8) -> u8 { V::second(value) }
+machine forward<const Implementation: |engine|::Ops>(value: u8) -> u8 {
+    apply::<Implementation>(value)
+}
+machine main() crashes? Trap {
+    let first: u8 = apply::<|engine|::Vector>(3u8);
+    let next: u8 = apply::<|second|::Vector>(3u8);
+    let forwarded: u8 = forward::<|engine|::Vector>(3u8);
+    let other: u8 = forward::<|second|::Vector>(3u8);
+    transition first == 7u8 && next == 8u8 && forwarded == 7u8 && other == 8u8 {
+        true -> done(), false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_files_silent_return(&[
+        ("main.omg", entry),
+        ("engine.omg", engine),
+        ("alternate.omg", alternate),
+    ]);
+    let inherited = alternate.replace(
+        "public Vector satisfies |original|::Ops",
+        "public trait Extra: |original|::Ops {}\npublic Vector satisfies Extra",
+    );
+    program::assert_files_silent_return(&[
+        ("main.omg", entry),
+        ("engine.omg", engine),
+        ("alternate.omg", &inherited),
+    ]);
+
+    // The same operation signatures in another file do not establish
+    // conformance to the caller's particular trait.
+    let wrong_trait = engine.replace("7u8", "8u8");
+    let missing = alternate.replace("public Vector", "public Different");
+    let wrong_forward = r#"
+use alternate.omg as second;
+use engine.omg as engine;
+machine apply<const V: |engine|::Ops>(value: u8) -> u8 { V::second(value) }
+machine forward<const Implementation: |second|::Ops>(value: u8) -> u8 {
+    apply::<Implementation>(value)
+}
+machine main() { let result: u8 = forward::<|second|::Vector>(3u8); }
+"#;
+    for (source, provider, diagnostic) in [
+        (entry, &wrong_trait, "ConformanceMismatch"),
+        (wrong_forward, &wrong_trait, "ConformanceMismatch"),
+        (entry, &missing, "UndeclaredIdentifier"),
+    ] {
+        let (result, report) = program::invoke_files(
+            &[
+                ("main.omg", source),
+                ("engine.omg", engine),
+                ("alternate.omg", provider),
+            ],
+            &["--check"],
+        );
+        assert!(
+            !result.status.success() && report.contains(diagnostic),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn instantiated_trait_defaults_unify_equal_implementations_and_reject_divergent_ones() {
     let positive = r#"
 trait Metric {

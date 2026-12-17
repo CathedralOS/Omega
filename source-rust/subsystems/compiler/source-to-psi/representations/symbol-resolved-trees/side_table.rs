@@ -305,6 +305,14 @@ impl SparseKeyIndex {
     }
 }
 
+/// A named static argument without a type reference. An implementation also
+/// records the trait selected at its own declaration, in its own file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+struct StaticDescriptor {
+    symbol: SymbolId,
+    implemented_trait: Option<SymbolId>,
+}
+
 /// Additive Stage 02 symbol side-table over a frozen [`SyntaxTrees`].
 ///
 /// Dense per-node symbol bindings (`expr_syms`, `type_syms`, `item_syms`, `local_syms`)
@@ -320,8 +328,7 @@ pub struct ResolvedSideTable {
     pub local_syms: DenseSentinelTable,
     pub call_routes: Vec<CallRouteEntry>,
     constraint_domains: Vec<ConstraintDomain>,
-    /// File-qualified static data arguments lack the type handle used by ordinary type names.
-    static_data_arguments: Vec<(SourceSpan, SymbolId)>,
+    static_descriptors: Vec<(SourceSpan, StaticDescriptor)>,
     /// Embedded machines have no item handle. Preserve their declaration symbols
     /// by the enclosing conformance and the ordinal in its frozen member list.
     conformance_members: Vec<(u64, SymbolId)>,
@@ -341,7 +348,7 @@ pub struct ResolvedSideTable {
     #[record(skip)]
     constraint_domain_index: SparseKeyIndex,
     #[record(skip)]
-    static_data_argument_index: SparseKeyIndex,
+    static_descriptor_index: SparseKeyIndex,
     #[record(skip)]
     conformance_member_index: SparseKeyIndex,
     #[record(skip)]
@@ -358,7 +365,7 @@ impl PartialEq for ResolvedSideTable {
             && self.local_syms == other.local_syms
             && self.call_routes == other.call_routes
             && self.constraint_domains == other.constraint_domains
-            && self.static_data_arguments == other.static_data_arguments
+            && self.static_descriptors == other.static_descriptors
             && self.conformance_members == other.conformance_members
             && self.file_aliases == other.file_aliases
             && self.machine_overloads == other.machine_overloads
@@ -385,7 +392,7 @@ impl ResolvedSideTable {
             local_syms: DenseSentinelTable::new(counts.statement_count),
             call_routes: Vec::new(),
             constraint_domains: Vec::new(),
-            static_data_arguments: Vec::new(),
+            static_descriptors: Vec::new(),
             conformance_members: Vec::new(),
             file_aliases: Vec::new(),
             machine_overloads: Vec::new(),
@@ -399,7 +406,7 @@ impl ResolvedSideTable {
             resolve_refusals: Vec::new(),
             call_route_index: SparseKeyIndex::default(),
             constraint_domain_index: SparseKeyIndex::default(),
-            static_data_argument_index: SparseKeyIndex::default(),
+            static_descriptor_index: SparseKeyIndex::default(),
             conformance_member_index: SparseKeyIndex::default(),
             file_alias_index: SparseKeyIndex::default(),
             machine_overload_index: SparseKeyIndex::default(),
@@ -468,30 +475,52 @@ impl ResolvedSideTable {
 
     /// Retain the result of qualified lookup at this exact path occurrence.
     /// A copied occurrence must keep its original binding.
-    pub fn bind_static_data_argument(&mut self, span: SourceSpan, symbol: SymbolId) -> bool {
+    pub fn bind_static_descriptor(
+        &mut self,
+        span: SourceSpan,
+        symbol: SymbolId,
+        implemented_trait: Option<SymbolId>,
+    ) -> bool {
         if span.span.is_empty() {
             return false;
         }
-        if let Some(existing) = self.static_data_argument(span) {
-            return existing == symbol;
+        let descriptor = StaticDescriptor {
+            symbol,
+            implemented_trait,
+        };
+        if let Some(existing) = self.static_descriptor(span) {
+            return existing == descriptor;
         }
-        self.static_data_argument_index.upsert(
-            &mut self.static_data_arguments,
-            (span, symbol),
+        self.static_descriptor_index.upsert(
+            &mut self.static_descriptors,
+            (span, descriptor),
             |row| row.0,
             hash_argument_span,
         );
         true
     }
 
-    pub fn static_data_argument(&self, span: SourceSpan) -> Option<SymbolId> {
-        let position = self.static_data_argument_index.find(
-            &self.static_data_arguments,
+    fn static_descriptor(&self, span: SourceSpan) -> Option<StaticDescriptor> {
+        let position = self.static_descriptor_index.find(
+            &self.static_descriptors,
             span,
             |row| row.0,
             hash_argument_span,
         )?;
-        Some(self.static_data_arguments[position].1)
+        Some(self.static_descriptors[position].1)
+    }
+
+    pub fn static_data_argument(&self, span: SourceSpan) -> Option<SymbolId> {
+        let descriptor = self.static_descriptor(span)?;
+        descriptor
+            .implemented_trait
+            .is_none()
+            .then_some(descriptor.symbol)
+    }
+
+    pub fn static_conformance_argument(&self, span: SourceSpan) -> Option<(SymbolId, SymbolId)> {
+        let descriptor = self.static_descriptor(span)?;
+        Some((descriptor.symbol, descriptor.implemented_trait?))
     }
 
     pub fn bind_conformance_member(&mut self, owner: SymbolId, ordinal: usize, member: SymbolId) {

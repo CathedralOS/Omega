@@ -2306,6 +2306,24 @@ fn collect_reachable_machine_sources(
             if context.machine_source_for_symbol(spec_entry.declaration_symbol_id) != Some(source) {
                 continue;
             }
+            // A generic call through an implementation binder names a trait
+            // requirement in the syntax. Preparation knows the selected member
+            // separately for each specialization of the reachable caller.
+            if !spec_entry.type_args.is_empty() {
+                for local_index in 0..spec_entry.body_expression_count {
+                    if let Some(prepared_source::side_table::PreparedCallTarget::Machine {
+                        spec_id: target,
+                    }) = context.prepared.closed_call_target(spec_id, local_index)
+                        && let Some(target) = context.prepared.specialization(target)
+                        && let Some(
+                            member @ (MachineSource::ConformanceMember { .. }
+                            | MachineSource::TraitDefault { .. }),
+                        ) = context.machine_source_for_symbol(target.declaration_symbol_id)
+                    {
+                        enqueue(member, &mut reachable, &mut worklist);
+                    }
+                }
+            }
             let parameters = context
                 .syntax
                 .items

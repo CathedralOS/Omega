@@ -1034,17 +1034,35 @@ impl DeclarationIndex {
         None
     }
 
-    fn find_conformance_method_by_tag(
+    fn find_conformance_method_for_argument(
         &self,
         syntax: &SyntaxTrees,
-        dense_index: &DenseSyntaxIndex,
+        typed: &TypedSideTable,
         raw_tag: u32,
         method_name: &str,
     ) -> Option<(MachineTemplateRecord, ItemHandle)> {
+        if let Some(descriptor) =
+            TypeId::new(raw_tag).and_then(|argument| typed.type_pool.row(argument))
+            && descriptor.kind == TypeKind::Data
+        {
+            let member = self.conformance_methods.iter().find(|record| {
+                record.conformance_symbol_id == descriptor.data_first
+                    && conformance_member_machine(
+                        syntax,
+                        record.conformance_item,
+                        record.member_index,
+                    )
+                    .is_some_and(|machine| machine.name.as_str(syntax) == method_name)
+            })?;
+            return Some((
+                self.machine_by_symbol(member.method_symbol_id)?,
+                member.conformance_item,
+            ));
+        }
         if (raw_tag & 0x4000_0000) == 0 || method_name.is_empty() {
             return None;
         }
-        // First try FNV-1a match against conformance alias names (e.g. `Selected`, `TraversalCode`).
+        // Unqualified aliases can still be represented by the legacy tag.
         for record in &self.conformance_methods {
             let Item::Conformance(conformance) = syntax.items.item(record.conformance_item) else {
                 continue;
@@ -1067,7 +1085,6 @@ impl DeclarationIndex {
                 return Some((template, record.conformance_item));
             }
         }
-        let _ = dense_index;
         None
     }
 
@@ -1665,8 +1682,80 @@ fn caller_type_param_satisfies_trait(
         .any(|&bound_trait| trait_satisfies_requirement(syntax, bound_trait, required_trait))
 }
 
+struct ResolvedTraits<'a> {
+    syntax: &'a SyntaxTrees,
+    dense_index: &'a DenseSyntaxIndex,
+    resolved: &'a ResolvedSideTable,
+    declarations: &'a DeclarationIndex,
+}
+
+impl ResolvedTraits<'_> {
+    fn definition(&self, symbol: u32) -> Option<&syntax_trees::item::TraitDefinition> {
+        let item = self.declarations.trait_by_symbol(symbol)?;
+        let Item::Trait(definition) = self.syntax.items.item(item) else {
+            return None;
+        };
+        Some(definition)
+    }
+
+    fn symbol(&self, reference: TypeReferenceHandle) -> Option<u32> {
+        Some(
+            self.resolved
+                .type_symbol(self.dense_index, reference)?
+                .raw(),
+        )
+    }
+
+    fn bound(&self, parameter: &TypeParameter) -> Option<u32> {
+        let TypeParameterKind::Const { type_reference } = parameter.kind else {
+            return None;
+        };
+        let symbol = self.symbol(type_reference)?;
+        self.declarations.trait_by_symbol(symbol)?;
+        Some(symbol)
+    }
+
+    // Follow declared parent and transparent refinement links by identity.
+    // A second file may declare a distinct trait with the same name.
+    fn satisfies(&self, supplied: u32, required: u32) -> bool {
+        if supplied == required {
+            return true;
+        }
+        let mut pending = vec![(supplied, required)];
+        let mut cursor = 0;
+        while let Some(&(implementation, requirement)) = pending.get(cursor) {
+            cursor += 1;
+            if implementation == requirement {
+                return true;
+            }
+            if let Some(definition) = self.definition(implementation) {
+                let parents = self
+                    .syntax
+                    .type_references
+                    .type_reference_handles(definition.parents);
+                for parent in parents.iter().copied().chain(definition.refines) {
+                    if let Some(symbol) = self.symbol(parent)
+                        && !pending.contains(&(symbol, requirement))
+                    {
+                        pending.push((symbol, requirement));
+                    }
+                }
+            }
+            if let Some(base) = self
+                .definition(requirement)
+                .and_then(|definition| definition.refines)
+                && let Some(symbol) = self.symbol(base)
+                && !pending.contains(&(implementation, symbol))
+            {
+                pending.push((implementation, symbol));
+            }
+        }
+        false
+    }
+}
+
 fn validate_call_static_binder_contracts(
-    syntax: &SyntaxTrees,
+    traits: ResolvedTraits<'_>,
     caller_machine: &Machine,
     caller_type_params: &[TypeParameter],
     callee_machine: &Machine,
@@ -1675,6 +1764,7 @@ fn validate_call_static_binder_contracts(
     if static_args.is_empty() {
         return None;
     }
+    let syntax = traits.syntax;
     let callee_type_params = syntax.items.type_parameters(callee_machine.type_parameters);
     let mut required_traits: Vec<&str> = Vec::new();
     for (param_index, callee_param) in callee_type_params.iter().enumerate() {
@@ -1738,6 +1828,22 @@ fn validate_call_static_binder_contracts(
             continue;
         }
 
+        if let [name] = static_arg.path.as_ref()
+            && let Some(required) = traits.bound(callee_param)
+            && let Some(implemented) = traits
+                .resolved
+                .static_conformance_argument(name.source_span())
+                .map(|(_, implemented)| implemented.raw())
+                .or_else(|| {
+                    caller_type_params
+                        .iter()
+                        .find(|parameter| parameter.name.as_str(syntax) == name.as_str(syntax))
+                        .and_then(|parameter| traits.bound(parameter))
+                })
+            && !traits.satisfies(implemented, required)
+        {
+            return Some(PrepareRefusalKind::ConformanceMismatch);
+        }
         required_traits_for_type_param(
             syntax,
             callee_param,
@@ -4910,19 +5016,16 @@ fn close_specializations(
                     };
                     if let Some((qualifier, method_name)) = static_qualifier {
                         let qual_leaf = qualifier.rsplit("::").next().unwrap_or(qualifier);
-                        if let Some((template, _)) =
-                            index.find_conformance_method_by_name(syntax, qual_leaf, method_name)
-                        {
-                            direct_or_conformance_template = Some(template);
-                        } else if let Some((param_idx, caller_param)) = caller_type_params
+                        let binder = caller_type_params
                             .iter()
                             .enumerate()
-                            .find(|(_, tp)| tp.name.as_str(syntax) == qual_leaf)
+                            .find(|(_, parameter)| parameter.name.as_str(syntax) == qualifier);
+                        if let Some((param_idx, caller_param)) = binder
                             && let Some(&raw_tag) = active_spec_args.get(param_idx)
                             && let Some((template, conf_item)) = index
-                                .find_conformance_method_by_tag(
+                                .find_conformance_method_for_argument(
                                     syntax,
-                                    dense_index,
+                                    typed,
                                     raw_tag,
                                     method_name,
                                 )
@@ -5017,6 +5120,14 @@ fn close_specializations(
                                 call_type_args = conf_args;
                             }
                             direct_or_conformance_template = Some(template);
+                        } else if binder.is_none()
+                            && let Some((template, _)) = index.find_conformance_method_by_name(
+                                syntax,
+                                qual_leaf,
+                                method_name,
+                            )
+                        {
+                            direct_or_conformance_template = Some(template);
                         }
                     }
                 }
@@ -5025,7 +5136,12 @@ fn close_specializations(
                     let callee_machine = index.machine_syntax(syntax, callee_template);
                     if let Some(callee_machine) = callee_machine
                         && let Some(refusal_kind) = validate_call_static_binder_contracts(
-                            syntax,
+                            ResolvedTraits {
+                                syntax,
+                                dense_index,
+                                resolved,
+                                declarations: index,
+                            },
                             machine,
                             caller_type_params,
                             callee_machine,
@@ -5354,6 +5470,14 @@ fn build_spec_const_env<'a>(
             env.push((param_name, const_id));
             continue;
         }
+        // Forward a named implementation as its descriptor. Treating its
+        // dense type ID as a small integer here would erase the declaration.
+        if TypeId::new(raw_arg)
+            .and_then(|argument| typed.type_pool.row(argument))
+            .is_some_and(|row| row.kind == TypeKind::Data)
+        {
+            continue;
+        }
         if let Some(type_id) = TypeId::new(raw_arg)
             && let Some(row) = typed.type_pool.row(type_id)
             && row.kind == TypeKind::ConstInteger
@@ -5609,6 +5733,25 @@ fn collect_static_call_args(
     out: &mut Vec<u32>,
 ) {
     for (ordinal, static_arg) in arguments.iter().enumerate() {
+        // Stage 03 interns the named implementation's descriptor by declaration
+        // symbol. Reuse it for the specialization key, including forwarded calls.
+        if let [name] = static_arg.path.as_ref()
+            && let Some((symbol, _)) = resolved.static_conformance_argument(name.source_span())
+        {
+            if let Some(descriptor) = typed.symbol_type(symbol.zero_based_index() as u32) {
+                out.push(descriptor.raw());
+            } else {
+                let span = name.source_span().span;
+                prepared.record_refusal(PrepareRefusal {
+                    kind: PrepareRefusalKind::InvalidHandle,
+                    span_start: span.start as u64,
+                    span_end: span.end as u64,
+                    related_symbol_id: symbol.raw(),
+                    specialization: None,
+                });
+            }
+            continue;
+        }
         if let Some(application) =
             call_slot.and_then(|slot| typed.applied_call_argument(slot, ordinal as u32))
         {

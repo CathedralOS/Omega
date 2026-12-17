@@ -401,6 +401,7 @@ struct TraitSchemaEntry {
 struct ConformanceKeyEntry {
     trait_symbol: u32,
     trait_name: String,
+    alias_symbol: Option<SymbolId>,
     alias_name: Option<String>,
     argument_types: Vec<TypeId>,
 }
@@ -2578,6 +2579,7 @@ impl<'input> SideTableTyper<'input> {
             .map(|alias| alias.as_str(self.ast).to_owned());
 
         let conf_source_id = conformance.trait_name.source_span().source_id;
+        let alias_symbol = alias_name.as_ref().and(symbol);
         let target_owner_source_id = target_owner_symbol.and_then(|sym| {
             self.data_sources
                 .iter()
@@ -2619,7 +2621,7 @@ impl<'input> SideTableTyper<'input> {
                     let is_free = !self.conformance_keys.iter().any(|existing| {
                         existing.trait_symbol == schema.symbol_id
                             && existing.trait_name == trait_leaf
-                            && existing.alias_name == alias_name
+                            && existing.alias_symbol == alias_symbol
                             && existing.argument_types == lowered_trait_args
                     });
                     if schema.source_id == alias_sid && is_free {
@@ -2633,7 +2635,7 @@ impl<'input> SideTableTyper<'input> {
                     let is_free = !self.conformance_keys.iter().any(|existing| {
                         existing.trait_symbol == schema.symbol_id
                             && existing.trait_name == trait_leaf
-                            && existing.alias_name == alias_name
+                            && existing.alias_symbol == alias_symbol
                             && existing.argument_types == lowered_trait_args
                     });
                     if !is_free {
@@ -2672,7 +2674,7 @@ impl<'input> SideTableTyper<'input> {
                     let is_free = !self.conformance_keys.iter().any(|existing| {
                         existing.trait_symbol == schema.symbol_id
                             && existing.trait_name == trait_leaf
-                            && existing.alias_name == alias_name
+                            && existing.alias_symbol == alias_symbol
                             && existing.argument_types == lowered_trait_args
                     });
                     if !is_free {
@@ -2742,12 +2744,13 @@ impl<'input> SideTableTyper<'input> {
         };
         let trait_symbol = trait_schema.as_ref().map_or(0, |schema| schema.symbol_id);
 
-        // Trait coherence: unnamed conformances must be unique per trait + arguments;
-        // named conformances (`Alias satisfies Trait`) are distinct unless they share the same alias.
+        // Unnamed implementations share the trait and arguments as their key.
+        // A named implementation belongs to its declaration, even if a second
+        // file independently declares the same alias for the same trait.
         if self.conformance_keys.iter().any(|existing| {
             existing.trait_symbol == trait_symbol
                 && existing.trait_name == trait_leaf
-                && existing.alias_name == alias_name
+                && existing.alias_symbol == alias_symbol
                 && existing.argument_types == lowered_trait_args
         }) {
             self.record_refusal(
@@ -2760,6 +2763,7 @@ impl<'input> SideTableTyper<'input> {
             self.conformance_keys.push(ConformanceKeyEntry {
                 trait_symbol,
                 trait_name: trait_leaf.clone(),
+                alias_symbol,
                 alias_name: alias_name.clone(),
                 argument_types: lowered_trait_args.clone(),
             });
