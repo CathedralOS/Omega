@@ -1,5 +1,6 @@
 use interval_partition.omg as ip;
 use quotient_opacity_and_reps.omg as qor;
+use content_intervals_and_quotients_entrypoints.omg as entrypoints;
 
 public trait ContentIntervalsAndQuotientsTests {
     machine run()
@@ -174,4 +175,19 @@ public machine test_bounds_order_table_promotes_and_tracks_mutual_orders()
     assert_true(|ip|::bounds_order_table_contains(@table, |ip|::TermOrderPair { lower: 5u64, upper: 105u64 }));
     assert_true(|ip|::bounds_order_table_contains(@table, |ip|::TermOrderPair { lower: 105u64, upper: 5u64 }));
     assert_true(!|ip|::bounds_order_table_contains(@table, |ip|::TermOrderPair { lower: 999u64, upper: 1000u64 }));
+}
+
+public machine test_wired_all_content_intervals_and_quotients_entrypoints()
+    satisfies ContentIntervalsAndQuotientsTests::run
+    crashes? Trap
+{
+    let empty_iv: |ip|::HalfOpenInterval = |ip|::HalfOpenInterval { start: 4u64, end: 4u64 };
+    let valid_iv: |ip|::HalfOpenInterval = |ip|::HalfOpenInterval { start: 4u64, end: 8u64 };
+    assert_true(|entrypoints|::content_intervals_classify_interval(empty_iv) != |entrypoints|::content_intervals_classify_interval(valid_iv));
+
+    let tbl: |ip|::BoundsOrderTable = |entrypoints|::content_intervals_bounds_order_table_new();
+    assert_true(tbl.entry_count == 0u64);
+
+    assert_true(!|entrypoints|::content_quotients_transport_producer_allowed(999u64));
+    assert_true(!|entrypoints|::content_quotients_transport_observer_allowed(999u64));
 }

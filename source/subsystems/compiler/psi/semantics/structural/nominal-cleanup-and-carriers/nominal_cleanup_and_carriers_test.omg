@@ -1,5 +1,6 @@
 use nominal_cleanup.omg as nc;
 use decoded_record_and_carriers.omg as drc;
+use nominal_cleanup_and_carriers_entrypoints.omg as entrypoints;
 
 public trait NominalCleanupAndCarriersTests {
     machine run()
@@ -257,4 +258,23 @@ public machine test_decoded_record_and_inline_carriers()
     assert_true(|drc|::inline_field_presentation(c_table, bytes_field, 0u64, false, false, false) == 22u64);
     assert_true(|drc|::inline_field_presentation(c_table, bytes_field, 22u64, false, false, true) == 22u64);
     assert_true(|drc|::inline_field_presentation(c_table, bytes_field, 22u64, false, false, false) == 0u64);
+}
+
+public machine test_wired_all_nominal_cleanup_and_carriers_entrypoints()
+    satisfies NominalCleanupAndCarriersTests::run
+    crashes? Trap
+{
+    let zero_row: |drc|::DecodedRow = |drc|::DecodedRow { field_id: 0u64, scalar_type: 0u64, value: 0u64 };
+    let empty_rows: |drc|::DecodedRows = |drc|::DecodedRows {
+        len: 0u64,
+        r0: zero_row,
+        r1: zero_row,
+        r2: zero_row,
+        r3: zero_row
+    };
+    assert_true(|entrypoints|::nominal_cleanup_rows_strictly_sorted(empty_rows));
+
+    let st: |nc|::CleanupStatus = |entrypoints|::nominal_cleanup_status_ok();
+    assert_true(st.code == 0u64);
+    assert_true(|entrypoints|::nominal_cleanup_contract_is_safe(safe_contract()));
 }

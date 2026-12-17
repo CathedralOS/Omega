@@ -1,0 +1,42 @@
+// Canonical package entrypoint facade for content_transformations/domain-and-correspondence.
+// Wires boundary_correspondence and domain_preservation through one package boundary.
+
+use boundary_correspondence.omg as correspondence;
+use domain_preservation.omg as preservation;
+
+public machine content_domain_is_nonempty_strictly_sorted(
+    vals: @[u64],
+    len: u64
+) -> bool
+    requires len <= vals.length
+{
+    |correspondence|::is_nonempty_strictly_sorted(vals, len)
+}
+
+public machine content_domain_find_substitution_source(
+    sources: @[u64],
+    len: u64,
+    target: u64
+) -> u64
+    requires len <= sources.length
+{
+    |correspondence|::find_substitution_source(sources, len, target)
+}
+
+public machine content_domain_write_has_indirection(
+    steps: @[|preservation|::WriteStep],
+    len: u64
+) -> bool
+    requires len <= steps.length
+{
+    |preservation|::write_has_indirection(steps, len)
+}
+
+public machine content_domain_natural_literal_valid(
+    bytes: @[u64],
+    len: u64
+) -> bool
+    requires len <= bytes.length
+{
+    |preservation|::natural_literal_valid(bytes, len)
+}

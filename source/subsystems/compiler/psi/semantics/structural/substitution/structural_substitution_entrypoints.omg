@@ -1,0 +1,34 @@
+// Canonical package entrypoint facade for structural/substitution.
+// Wires structural_claims and substitution through one package boundary.
+
+use structural_claims.omg as claims;
+use substitution.omg;
+
+public machine structural_substitution_validate_strictly_increasing_ids(
+    ids: @[u32]
+) -> bool {
+    |claims|::validate_strictly_increasing_ids(ids)
+}
+
+public machine structural_substitution_path_equals(
+    segments: @[|claims|::ClaimPathSeg],
+    left: |claims|::PathSlice,
+    right: |claims|::PathSlice
+) -> bool {
+    |claims|::path_equals(segments, left, right)
+}
+
+public machine structural_substitution_lookup_sorted_value(
+    args: @[|substitution|::SortedArgBinding],
+    value_id: u32
+) -> u64 {
+    |substitution|::lookup_sorted_value(args, value_id)
+}
+
+public machine structural_substitution_can_embed_math_replacement(
+    source_type: u32,
+    replacement_is_int: bool,
+    replacement_type: u32
+) -> bool {
+    |substitution|::can_embed_math_replacement(source_type, replacement_is_int, replacement_type)
+}

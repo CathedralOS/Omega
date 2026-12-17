@@ -1,5 +1,6 @@
 use forwarding_and_declarations.omg as fd;
 use entry_claims_and_boundary_calls.omg as ec;
+use content_transformations_core_entrypoints.omg as entrypoints;
 
 public trait ContentTransformationsCoreTests {
     machine run()
@@ -148,4 +149,17 @@ public machine test_entry_claims_and_boundary_calls()
     assert_true(!|ec|::has_duplicate_composition_row(@fps[..], 3u64));
     fps[1u64] = 10u64;
     assert_true(|ec|::has_duplicate_composition_row(@fps[..], 3u64));
+}
+
+public machine test_wired_all_content_transformations_core_entrypoints()
+    satisfies ContentTransformationsCoreTests::run
+    crashes? Trap
+{
+    let uniq: [u64; 2] = [10u64, 20u64];
+    let dup: [u64; 2] = [10u64, 10u64];
+    assert_true(!|entrypoints|::content_core_has_duplicate_composition_row(@uniq[..], 2u64));
+    assert_true(|entrypoints|::content_core_has_duplicate_composition_row(@dup[..], 2u64));
+
+    assert_true(!|entrypoints|::content_core_forwarding_terminator_admitted(999u64, false));
+    assert_true(|entrypoints|::content_core_header_form_qualification_satisfied(0u64, true, true, true));
 }
