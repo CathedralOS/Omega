@@ -89,4 +89,34 @@ public machine test_validate_package_manager_envelope()
     };
     require_ok(|env|::package_manager_validate_boundary_realization(@plans[..], @rows[..], entry) == 0u8);
     require_ok(|env|::package_manager_validate_boundary_realization(@empty_plans[..], @rows[..], entry) == 1u8);
+
+    // Negative twin 1: zero encoder budget fails closed in phase 1 (git & cache).
+    mutable bad_p1: |env|::PackageManagerClosureSpec = |env|::default_package_manager_closure_spec();
+    bad_p1.encoder_max_bytes = 0u64;
+    let res_p1: |env|::PackageManagerEnvelopeResult = |env|::admit_package_manager_closure(bad_p1);
+    require_ok(res_p1.status == |env|::PM_ENVELOPE_ERR_GIT_AND_CACHE && res_p1.checked_subpackages == 0u64);
+
+    // Negative twin 2: parent-directory traversal in canonical origin fails closed in phase 2.
+    mutable bad_p2: |env|::PackageManagerClosureSpec = |env|::default_package_manager_closure_spec();
+    bad_p2.origin_has_parent_dir = true;
+    let res_p2: |env|::PackageManagerEnvelopeResult = |env|::admit_package_manager_closure(bad_p2);
+    require_ok(res_p2.status == |env|::PM_ENVELOPE_ERR_RESOLUTION_AND_REVIEW && res_p2.checked_subpackages == 18u64);
+
+    // Negative twin 3: invalid workspace declaration kind fails closed in phase 3.
+    mutable bad_p3: |env|::PackageManagerClosureSpec = |env|::default_package_manager_closure_spec();
+    bad_p3.workspace_decl_kind = 99u64;
+    let res_p3: |env|::PackageManagerEnvelopeResult = |env|::admit_package_manager_closure(bad_p3);
+    require_ok(res_p3.status == |env|::PM_ENVELOPE_ERR_ACQUISITION_AND_CLOSURE && res_p3.checked_subpackages == 36u64);
+
+    // Negative twin 4: zero compiler identity fails closed in phase 4 (lockfile & policy).
+    mutable bad_p4: |env|::PackageManagerClosureSpec = |env|::default_package_manager_closure_spec();
+    bad_p4.compiler_id_hi = 0u64;
+    let res_p4: |env|::PackageManagerEnvelopeResult = |env|::admit_package_manager_closure(bad_p4);
+    require_ok(res_p4.status == |env|::PM_ENVELOPE_ERR_LOCKFILE_AND_POLICY && res_p4.checked_subpackages == 54u64);
+
+    // Negative twin 5: unsupported policy row schema version fails closed in phase 5 (evidence & boundaries).
+    mutable bad_p5: |env|::PackageManagerClosureSpec = |env|::default_package_manager_closure_spec();
+    bad_p5.policy_row_schema_version = 0u16;
+    let res_p5: |env|::PackageManagerEnvelopeResult = |env|::admit_package_manager_closure(bad_p5);
+    require_ok(res_p5.status == |env|::PM_ENVELOPE_ERR_EVIDENCE_AND_BOUNDARIES && res_p5.checked_subpackages == 72u64);
 }
