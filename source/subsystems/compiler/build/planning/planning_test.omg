@@ -283,3 +283,241 @@ public machine test_wired_package_review_product_and_source_subpackages()
     );
     require_true(settled_bad.status == |br|::SETTLE_RECHECK_FAILED);
 }
+
+public machine test_intrusive_spill_package_job_queue()
+    satisfies BuildPlanningTests::run
+    crashes? Trap
+{
+    // 130 packages (> 128 -> 3 u64 words per package):
+    //   0 -> 65 -> 128 -> 129, 2 -> 128, 66 -> 129
+    //   Wave 0: 127 packages (all except 65, 128, 129)
+    //   Wave 1: [65]
+    //   Wave 2: [128]
+    //   Wave 3: [129]
+    mutable dep_words: [u64; 390];
+    mutable completed_words: [u64; 3];
+    mutable remaining_indegree: [u32; 130];
+    mutable dependent_head: [u32; 130];
+    mutable dependent_nodes: [|pjq|::DependentEdgeNode; 16];
+    mutable wave: [u64; 130];
+
+    mutable q: |pjq|::IntrusiveSpillPackageJobQueue = |pjq|::intrusive_spill_queue_init(
+        130u64,
+        @mutable dep_words[..],
+        @mutable completed_words[..],
+        @mutable remaining_indegree[..],
+        @mutable dependent_head[..]
+    );
+    require_true(q.package_count == 130u64 && q.words_per_pkg == 3u64 && q.node_count == 0u64);
+
+    require_true(|pjq|::intrusive_spill_queue_add_dep(
+        @mutable q,
+        @mutable dep_words[..],
+        @completed_words[..],
+        @mutable remaining_indegree[..],
+        @mutable dependent_head[..],
+        @mutable dependent_nodes[..],
+        65u64,
+        0u64
+    ));
+    // Duplicate edge is idempotent: node_count stays 1, indegree stays 1.
+    require_true(|pjq|::intrusive_spill_queue_add_dep(
+        @mutable q,
+        @mutable dep_words[..],
+        @completed_words[..],
+        @mutable remaining_indegree[..],
+        @mutable dependent_head[..],
+        @mutable dependent_nodes[..],
+        65u64,
+        0u64
+    ));
+    require_true(q.node_count == 1u64 && remaining_indegree[65u64] == 1u32);
+
+    require_true(|pjq|::intrusive_spill_queue_add_dep(
+        @mutable q,
+        @mutable dep_words[..],
+        @completed_words[..],
+        @mutable remaining_indegree[..],
+        @mutable dependent_head[..],
+        @mutable dependent_nodes[..],
+        128u64,
+        65u64
+    ));
+    require_true(|pjq|::intrusive_spill_queue_add_dep(
+        @mutable q,
+        @mutable dep_words[..],
+        @completed_words[..],
+        @mutable remaining_indegree[..],
+        @mutable dependent_head[..],
+        @mutable dependent_nodes[..],
+        128u64,
+        2u64
+    ));
+    require_true(|pjq|::intrusive_spill_queue_add_dep(
+        @mutable q,
+        @mutable dep_words[..],
+        @completed_words[..],
+        @mutable remaining_indegree[..],
+        @mutable dependent_head[..],
+        @mutable dependent_nodes[..],
+        129u64,
+        128u64
+    ));
+    require_true(|pjq|::intrusive_spill_queue_add_dep(
+        @mutable q,
+        @mutable dep_words[..],
+        @completed_words[..],
+        @mutable remaining_indegree[..],
+        @mutable dependent_head[..],
+        @mutable dependent_nodes[..],
+        129u64,
+        66u64
+    ));
+    require_true(q.node_count == 5u64 && remaining_indegree[128u64] == 2u32 && remaining_indegree[129u64] == 2u32);
+
+    // Self-dependency and OOB ids fail closed.
+    require_true(!|pjq|::intrusive_spill_queue_add_dep(
+        @mutable q,
+        @mutable dep_words[..],
+        @completed_words[..],
+        @mutable remaining_indegree[..],
+        @mutable dependent_head[..],
+        @mutable dependent_nodes[..],
+        5u64,
+        5u64
+    ));
+    require_true(!|pjq|::intrusive_spill_queue_add_dep(
+        @mutable q,
+        @mutable dep_words[..],
+        @completed_words[..],
+        @mutable remaining_indegree[..],
+        @mutable dependent_head[..],
+        @mutable dependent_nodes[..],
+        130u64,
+        0u64
+    ));
+
+    // Wave 0: 127 packages (0..64, 66..127).
+    let w0: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    require_true(w0.status == |pjq|::WAVE_STATUS_OK && w0.count == 127u64 && wave[0u64] == 0u64 && wave[65u64] == 66u64 && wave[126u64] == 127u64);
+    require_true(|pjq|::intrusive_spill_queue_complete_wave(
+        @mutable q,
+        @mutable completed_words[..],
+        @mutable remaining_indegree[..],
+        @dependent_head[..],
+        @dependent_nodes[..],
+        @wave[..],
+        127u64
+    ));
+
+    // Wave 1: [65]
+    let w1: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    require_true(w1.status == |pjq|::WAVE_STATUS_OK && w1.count == 1u64 && wave[0u64] == 65u64);
+    require_true(|pjq|::intrusive_spill_queue_complete_wave(
+        @mutable q,
+        @mutable completed_words[..],
+        @mutable remaining_indegree[..],
+        @dependent_head[..],
+        @dependent_nodes[..],
+        @wave[..],
+        1u64
+    ));
+
+    // Wave 2: [128]
+    let w2: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    require_true(w2.status == |pjq|::WAVE_STATUS_OK && w2.count == 1u64 && wave[0u64] == 128u64);
+    require_true(|pjq|::intrusive_spill_queue_complete_wave(
+        @mutable q,
+        @mutable completed_words[..],
+        @mutable remaining_indegree[..],
+        @dependent_head[..],
+        @dependent_nodes[..],
+        @wave[..],
+        1u64
+    ));
+
+    // Wave 3: [129]
+    let w3: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    require_true(w3.status == |pjq|::WAVE_STATUS_OK && w3.count == 1u64 && wave[0u64] == 129u64);
+    require_true(|pjq|::intrusive_spill_queue_complete_wave(
+        @mutable q,
+        @mutable completed_words[..],
+        @mutable remaining_indegree[..],
+        @dependent_head[..],
+        @dependent_nodes[..],
+        @wave[..],
+        1u64
+    ));
+
+    // Done.
+    let w4: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    require_true(w4.status == |pjq|::WAVE_STATUS_DONE && w4.count == 0u64);
+
+    // Negative twin 1: cross-word cycle (pkg 1 <-> pkg 128).
+    q = |pjq|::intrusive_spill_queue_init(
+        130u64,
+        @mutable dep_words[..],
+        @mutable completed_words[..],
+        @mutable remaining_indegree[..],
+        @mutable dependent_head[..]
+    );
+    require_true(|pjq|::intrusive_spill_queue_add_dep(
+        @mutable q,
+        @mutable dep_words[..],
+        @completed_words[..],
+        @mutable remaining_indegree[..],
+        @mutable dependent_head[..],
+        @mutable dependent_nodes[..],
+        1u64,
+        128u64
+    ));
+    require_true(|pjq|::intrusive_spill_queue_add_dep(
+        @mutable q,
+        @mutable dep_words[..],
+        @completed_words[..],
+        @mutable remaining_indegree[..],
+        @mutable dependent_head[..],
+        @mutable dependent_nodes[..],
+        128u64,
+        1u64
+    ));
+    let c0: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    require_true(c0.status == |pjq|::WAVE_STATUS_OK && c0.count == 128u64);
+    require_true(|pjq|::intrusive_spill_queue_complete_wave(
+        @mutable q,
+        @mutable completed_words[..],
+        @mutable remaining_indegree[..],
+        @dependent_head[..],
+        @dependent_nodes[..],
+        @wave[..],
+        128u64
+    ));
+    let c1: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    require_true(c1.status == |pjq|::WAVE_STATUS_CYCLE && c1.count == 0u64);
+
+    // Negative twin 2: exhausted dependent_nodes arena fails closed without mutating state.
+    require_true(!|pjq|::intrusive_spill_queue_add_dep(
+        @mutable q,
+        @mutable dep_words[..],
+        @completed_words[..],
+        @mutable remaining_indegree[..],
+        @mutable dependent_head[..],
+        @mutable dependent_nodes[0u64..2u64],
+        10u64,
+        11u64
+    ));
+    require_true(q.node_count == 2u64);
+
+    // Negative twin 3: corrupted self-loop in dependent_nodes fails closed in complete_wave.
+    dependent_nodes[0u64] = |pjq|::DependentEdgeNode { dependent_id: 1u32, next_node: 0u32 };
+    wave[0u64] = 128u64;
+    require_true(!|pjq|::intrusive_spill_queue_complete_wave(
+        @mutable q,
+        @mutable completed_words[..],
+        @mutable remaining_indegree[..],
+        @dependent_head[..],
+        @dependent_nodes[..],
+        @wave[..],
+        1u64
+    ));
+}
