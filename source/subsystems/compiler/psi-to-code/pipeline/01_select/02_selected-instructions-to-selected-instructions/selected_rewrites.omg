@@ -7,6 +7,11 @@
 // promotions, pressure-order, slot-analysis, strength-reduce, structural).
 
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use aegraph/aegraph_ranges.omg as s2_aer;
+use progress_measure.omg as s2_prog;
+use selected_rewrites/analysis/condition_state.omg as s2_cs;
+use selected_rewrites/analysis/place_storage.omg as s2_ps;
+use selected_rewrites/analysis/window_hazards.omg as s2_wh;
 use {rewrite_selected_pipeline}/rewrite_pipeline.omg as s2_pipe;
 use {selected_address_cse}/large_offset_split.omg as s2_acse;
 use {selected_address_fold_and_state}/address_fold.omg as s2_afs;
@@ -721,4 +726,45 @@ public machine stage02_ci_audit_private_stack_accounting(
     inlined_local_count: u64
 ) -> u8 {
     |s2_ci_entry|::ci_audit_private_stack_accounting(final_local_count, prior_local_count, inlined_local_count)
+}
+
+public machine stage02_ae_range_new(
+    lo: i64,
+    hi: i64
+) -> |s2_aer|::AeRange {
+    |s2_aer|::ae_range_new(lo, hi)
+}
+
+public machine stage02_progress_function_contribution(
+    memory_accesses_len: u64,
+    vreg_count: u64,
+    blocks: @[|s2_prog|::BlockMeasureSpan],
+    insts: @[|s2_prog|::InstMeasureRow],
+    operands: @[|s2_prog|::InstOperandRow],
+    slots: @mutable [|s2_prog|::RankSlot],
+    stamp_in: u64
+) -> |s2_prog|::MeasureResult {
+    |s2_prog|::function_contribution(memory_accesses_len, vreg_count, blocks, insts, operands, slots, stamp_in)
+}
+
+public machine stage02_resolution_matches_compare_kind(
+    resolution: u8,
+    cmp_kind: u8
+) -> bool {
+    |s2_cs|::resolution_matches_compare_kind(resolution, cmp_kind)
+}
+
+public machine stage02_extent_intersects(
+    byte_offset: u32,
+    byte_count: u32,
+    dynamic_reach: bool,
+    access: |s2_ps|::MemoryAccessExtent
+) -> bool {
+    |s2_ps|::extent_intersects(byte_offset, byte_count, dynamic_reach, access)
+}
+
+public machine stage02_unrostered_reach(
+    summary: |s2_wh|::InstructionHazardSummary
+) -> u8 {
+    |s2_wh|::unrostered_reach(summary)
 }
