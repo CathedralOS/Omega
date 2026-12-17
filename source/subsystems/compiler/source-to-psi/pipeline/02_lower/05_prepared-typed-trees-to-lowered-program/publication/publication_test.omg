@@ -1922,3 +1922,27 @@ public machine test_proof_callable_headers_issued_in_declaration_order()
     );
     fail_if(short_out.status != |psc|::HEADER_ORDER_ERR_CAPACITY);
 }
+
+public machine test_wired_publication_sibling_modules()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    // claims.omg
+    let edges: [|clm|::ClaimTypeEdge; 1] = [|clm|::ClaimTypeEdge { parent_slot: 0u64, child_slot: 1u64 }];
+    mutable walk_flags: [bool; 3] = [false, true, false];
+    |pub_ep|::publication_propagate_claim_bearing_types_bfs(3u64, @edges[..], @mutable walk_flags[..]);
+    fail_if(!walk_flags[0u64] || !walk_flags[1u64] || walk_flags[2u64]);
+
+    // proof_scope.omg
+    let roster_a: [u64; 2] = [3u64, 8u64];
+    let roster_b: [u64; 2] = [3u64, 8u64];
+    let roster_bad: [u64; 2] = [3u64, 9u64];
+    fail_if(|pub_ep|::publication_validate_sorted_signature_rosters(@roster_a[..], @roster_b[..]) != |psc|::ROSTER_OK);
+    fail_if(|pub_ep|::publication_validate_sorted_signature_rosters(@roster_a[..], @roster_bad[..]) == |psc|::ROSTER_OK);
+
+    // reach.omg
+    mutable sorted_buf: [u64; 4] = [2u64, 9u64, 0u64, 0u64];
+    let count_after_insert: u64 = |pub_ep|::publication_sorted_insert_one_u64(@mutable sorted_buf[..], 2u64, 5u64);
+    let count_after_dup: u64 = |pub_ep|::publication_sorted_insert_one_u64(@mutable sorted_buf[..], count_after_insert, 5u64);
+    fail_if(count_after_insert != 3u64 || count_after_dup != 3u64 || sorted_buf[1u64] != 5u64);
+}

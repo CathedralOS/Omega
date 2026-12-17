@@ -4,6 +4,9 @@
 
 use {stage05_qualifications}/routes.omg as qual_routes;
 use {stage05_selection_questions}/capture.omg as sel_cap;
+use claims.omg as clm;
+use proof_scope.omg as psc;
+use reach.omg as rch;
 
 public machine publication_qualification_route_eq(
     left_kind: u64,
@@ -45,4 +48,32 @@ public machine publication_selection_target_kind(
         parent_id
     );
     classified.kind
+}
+
+public machine publication_propagate_claim_bearing_types_bfs(
+    type_count: u64,
+    edges: @[|clm|::ClaimTypeEdge],
+    needs_claim_walk: @mutable [bool]
+)
+    requires type_count <= 64u64 && type_count <= needs_claim_walk.length
+{
+    |clm|::propagate_claim_bearing_types_bfs(type_count, edges, needs_claim_walk);
+}
+
+public machine publication_validate_sorted_signature_rosters(
+    sorted_source: @[u64],
+    sorted_storage: @[u64]
+) -> u8 {
+    |psc|::validate_sorted_signature_rosters(sorted_source, sorted_storage)
+}
+
+public machine publication_sorted_insert_one_u64(
+    to: @mutable [u64],
+    to_count: u64,
+    value: u64
+) -> u64
+    requires to_count <= to.length
+    ensures result <= to.length
+{
+    |rch|::sorted_insert_one_u64(to, to_count, value)
 }

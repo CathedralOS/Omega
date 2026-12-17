@@ -2,6 +2,8 @@
 // (`stage05_resident_and_activation_primitives`) into `stage05_compilation`.
 
 use {stage05_resident_and_activation_primitives}/resident_index.omg as res_idx;
+use identity_tables.omg as idt;
+use mathematics.omg as math;
 
 public machine resident_storage_placement_status(
     present_ref_id: u64,
@@ -20,4 +22,16 @@ public machine resident_storage_placement_status(
     table.len = 1u64;
     let outcome: |res_idx|::ResidentIndexResult = |res_idx|::qualified_storage_placement(@table, query_ref_id);
     outcome.status
+}
+
+public machine compilation_identity_bit_mask(
+    bit: u64
+) -> u64 {
+    |idt|::bit_mask(bit)
+}
+
+public machine compilation_mathematics_bit_mask(
+    bit: u64
+) -> u64 {
+    |math|::bit_mask(bit)
 }

@@ -3,6 +3,8 @@ use {stage05_signature_data_definitions}/data_types.omg as sdd;
 use {stage05_signature_expressions_and_place_records}/expressions.omg as sep;
 use {stage05_signature_families_and_functions}/functions.omg as sff;
 use {stage05_signature_fuel_and_lifted}/recursion_fuel.omg as sfl;
+use callable_namespace.omg as ns;
+use formations_and_static.omg as fs;
 
 public machine callables_require_closed_callable(
     axes_closed: bool,
@@ -38,4 +40,18 @@ public machine callables_validate_fuel_shape(
     shape: @|sfl|::FuelDataShape
 ) -> |sfl|::FuelShapeCheck {
     |sfl|::validate_fuel_shape(shape)
+}
+
+public machine callables_checked_add_u64(
+    lhs: u64,
+    rhs: u64
+) -> |ns|::CheckedSum {
+    |ns|::checked_add_u64(lhs, rhs)
+}
+
+public machine callables_symbol_keys_equal(
+    lhs: |fs|::SymbolKey,
+    rhs: |fs|::SymbolKey
+) -> bool {
+    |fs|::symbol_keys_equal(lhs, rhs)
 }

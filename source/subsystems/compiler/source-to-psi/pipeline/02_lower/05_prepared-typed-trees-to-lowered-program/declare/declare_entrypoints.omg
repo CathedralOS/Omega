@@ -6,6 +6,9 @@
 
 use {stage05_inhabitation_places_and_observations}/calls.omg as inhab_calls;
 use {stage05_logical_clauses_and_declarations}/declare.omg as logic_decl;
+use installed_interrupts.omg as intr;
+use references.omg as dref;
+use specializations.omg as spec;
 use {stage05_machine_signatures}/callable_signatures.omg as mach_sig;
 use {stage05_requirement_applications_and_policy}/policy.omg as req_pol;
 use {stage05_source_layouts}/correspondence.omg as src_lay;
@@ -105,4 +108,23 @@ public machine declare_prepare_single_opaque_carrier_status(
     mutable carriers: [|src_op|::OpaqueCarrierEntry; 1] = [|src_op|::OpaqueCarrierEntry { opaque_type_id: 0u64, carrier_type_id: 0u64 }];
     let outcome: |src_op|::PrepareOpaqueOutcome = |src_op|::prepare_opaque_carriers(@selections[..], @record_sources[..], @mutable carriers[..]);
     outcome.status
+}
+
+public machine declare_should_resolve_interrupt_sources(
+    has_static_interrupt_calls: bool,
+    site_count: u64
+) -> bool {
+    |intr|::should_resolve_interrupt_sources(has_static_interrupt_calls, site_count)
+}
+
+public machine declare_key_eq(
+    a: |dref|::SymbolKey,
+    b: |dref|::SymbolKey
+) -> bool {
+    |dref|::key_eq(a, b)
+}
+
+public machine declare_new_template_commitment_table(
+) -> |spec|::TemplateCommitmentTable {
+    |spec|::new_template_commitment_table()
 }

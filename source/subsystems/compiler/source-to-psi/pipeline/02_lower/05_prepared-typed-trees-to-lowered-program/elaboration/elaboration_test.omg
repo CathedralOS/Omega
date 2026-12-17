@@ -687,3 +687,32 @@ public machine test_wired_sum_disposal_and_selections_subpackage()
     require_true(|elab_ep|::elaboration_should_probe_static_providers(1u64));
     require_true(!|elab_ep|::elaboration_should_probe_static_providers(0u64));
 }
+
+public machine test_wired_elaboration_sibling_modules()
+    satisfies Stage05ElaborationTests::run
+    crashes? Trap
+{
+    // program.omg
+    let asc: [u64; 3] = [1u64, 4u64, 9u64];
+    let dup: [u64; 3] = [1u64, 4u64, 4u64];
+    require_true(|elab_ep|::elaboration_requirements_strictly_ascending(@asc[..]));
+    require_true(!|elab_ep|::elaboration_requirements_strictly_ascending(@dup[..]));
+
+    // storage.omg
+    let types: [|sto|::StructuralTypeFlags; 1] = [|sto|::StructuralTypeFlags { type_id: 1u64, no_code_affine_cleanup: false, descriptor_cleanup: false, has_nominal_cleanup: true }];
+    let ops: [|sto|::DisplacedStoreCandidateOp; 1] = [|sto|::DisplacedStoreCandidateOp { op_id: 77u64, is_store: true, destination_place: 1u64, crosses_referent: true, dest_is_mutable_borrow_param: false, value_admitted_replace_discardable: false, value_type_id: 1u64, value_multiplicity: |sto|::MULT_AFFINE }];
+    mutable out_op_ids: [u64; 1];
+    let filtered: |sto|::FilterDisplacedResult = |elab_ep|::elaboration_filter_displaced_store_candidates(@types[..], @ops[..], @mutable out_op_ids[..]);
+    require_true(!filtered.skipped_all_discardable && filtered.candidate_count == 1u64 && out_op_ids[0u64] == 77u64);
+    let discardable_types: [|sto|::StructuralTypeFlags; 1] = [|sto|::StructuralTypeFlags { type_id: 1u64, no_code_affine_cleanup: true, descriptor_cleanup: false, has_nominal_cleanup: false }];
+    let skipped: |sto|::FilterDisplacedResult = |elab_ep|::elaboration_filter_displaced_store_candidates(
+        @discardable_types[..],
+        @ops[..],
+        @mutable out_op_ids[..]
+    );
+    require_true(skipped.skipped_all_discardable && skipped.candidate_count == 0u64);
+
+    // witnesses.omg
+    require_true(|elab_ep|::elaboration_sorted_u64_contains(@asc[..], 4u64));
+    require_true(!|elab_ep|::elaboration_sorted_u64_contains(@asc[..], 5u64));
+}

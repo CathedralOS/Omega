@@ -4,6 +4,8 @@
 
 use {stage05_projections_and_identity}/identity.omg as proj_id;
 use {stage05_result_lifetimes_and_views}/result_lifetimes.omg as res_lt;
+use access_views.omg as av;
+use publication.omg as pub;
 
 public machine access_views_needs_copied_requirement_check(
     has_written_type: bool,
@@ -19,4 +21,20 @@ public machine access_views_should_validate_selected_results(
     selection_count: u64
 ) -> bool {
     |res_lt|::should_validate_selected_results(selection_count)
+}
+
+public machine access_views_domain_set_contains(
+    domains: |av|::DomainSet4,
+    domain_id: u64
+) -> bool {
+    |av|::domain_set_contains(domains, domain_id)
+}
+
+public machine access_views_find_structural_type_index(
+    decls: @[|pub|::StructuralDeclRow],
+    target_id: u64
+) -> u64
+    ensures result <= decls.length
+{
+    |pub|::find_structural_type_index(decls, target_id)
 }
