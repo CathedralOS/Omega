@@ -1,8 +1,14 @@
+use {omega}/build/dependency.omg;
 use callables_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage05_callables" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "callables_and_abis" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "signature_data_definitions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "signature_expressions_and_place_records" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "signature_families_and_functions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "signature_fuel_and_lifted" }));
     _ = builder.tests.group::<|test|::CallablesTests::run>();
 }

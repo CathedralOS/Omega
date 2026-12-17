@@ -1,0 +1,41 @@
+use {stage05_callables_and_abis}/callables.omg as cabi;
+use {stage05_signature_data_definitions}/data_types.omg as sdd;
+use {stage05_signature_expressions_and_place_records}/expressions.omg as sep;
+use {stage05_signature_families_and_functions}/functions.omg as sff;
+use {stage05_signature_fuel_and_lifted}/recursion_fuel.omg as sfl;
+
+public machine callables_require_closed_callable(
+    axes_closed: bool,
+    has_authored_reach_ceiling: bool,
+    crash_axis: u64,
+    has_crash_routes: bool
+) -> u64 {
+    |cabi|::require_closed_callable(axes_closed, has_authored_reach_ceiling, crash_axis, has_crash_routes)
+}
+
+public machine callables_classify_data_field(
+    input: @|sdd|::DataFieldInput,
+    records: @[u64],
+    record_count: u64,
+    own: u64
+) -> |sdd|::DataFieldResult {
+    |sdd|::classify_data_field(input, records, record_count, own)
+}
+
+public machine callables_validate_applied_definition_head(
+    input: |sep|::AppliedDefinitionInput
+) -> |sep|::AppliedDefinitionResult {
+    |sep|::validate_applied_definition_head(input)
+}
+
+public machine callables_select_function_strategy(
+    spec: @|sff|::MachineFunctionSpec
+) -> |sff|::StrategyResult {
+    |sff|::select_function_strategy(spec)
+}
+
+public machine callables_validate_fuel_shape(
+    shape: @|sfl|::FuelDataShape
+) -> |sfl|::FuelShapeCheck {
+    |sfl|::validate_fuel_shape(shape)
+}
