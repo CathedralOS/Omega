@@ -109,6 +109,7 @@ struct StructuralArrayLayout {
 struct ProjectedPath {
     leaf_type: Option<StructuralTypeId>,
     leaf_scalar: Option<ClosedScalarType>,
+    leaf_byte_carrier: Option<ByteSequenceCarrier>,
     leaf_byte_size: u32,
     static_offset: Option<u32>,
 }
@@ -413,8 +414,12 @@ fn collect_record_fields(
                         scalar_type: Some(closed),
                     },
                 ));
-            } else if matches!(field.field_type, StructuralFieldType::Structural(_))
-                && field.storage.is_none()
+            } else if matches!(
+                field.field_type,
+                StructuralFieldType::Structural(_)
+                    | StructuralFieldType::ByteSequence(_)
+                    | StructuralFieldType::PredicateByteSequence { .. }
+            ) && field.storage.is_none()
             {
                 out.push((
                     (place, None, field.id),
@@ -460,8 +465,12 @@ fn collect_sum_fields(
         let scalar_type =
             plain_scalar_type(field).filter(|_| matches!(packed.shape.byte_size, 1 | 2 | 4 | 8));
         if scalar_type.is_some()
-            || (matches!(field.field_type, StructuralFieldType::Structural(_))
-                && field.storage.is_none())
+            || (matches!(
+                field.field_type,
+                StructuralFieldType::Structural(_)
+                    | StructuralFieldType::ByteSequence(_)
+                    | StructuralFieldType::PredicateByteSequence { .. }
+            ) && field.storage.is_none())
         {
             fields_out.push((
                 (place, None, field.id),
@@ -487,8 +496,12 @@ fn collect_sum_fields(
             let scalar_type = plain_scalar_type(field)
                 .filter(|_| matches!(packed.shape.byte_size, 1 | 2 | 4 | 8));
             if scalar_type.is_some()
-                || (matches!(field.field_type, StructuralFieldType::Structural(_))
-                    && field.storage.is_none())
+                || (matches!(
+                    field.field_type,
+                    StructuralFieldType::Structural(_)
+                        | StructuralFieldType::ByteSequence(_)
+                        | StructuralFieldType::PredicateByteSequence { .. }
+                ) && field.storage.is_none())
             {
                 fields_out.push((
                     (place, Some(case_decl.id), field.id),
@@ -510,6 +523,7 @@ struct ResolvedField {
     byte_size: u32,
     scalar_type: Option<ClosedScalarType>,
     structural_type: Option<StructuralTypeId>,
+    byte_carrier: Option<ByteSequenceCarrier>,
 }
 
 fn resolve_record_field(
@@ -555,7 +569,16 @@ fn resolve_record_field(
                 StructuralFieldType::Structural(ty) if field.storage.is_none() => Some(ty),
                 _ => None,
             };
-            if scalar_type.is_none() && structural_type.is_none() {
+            let byte_carrier = match field.field_type {
+                StructuralFieldType::ByteSequence(carrier)
+                | StructuralFieldType::PredicateByteSequence { carrier, .. }
+                    if field.storage.is_none() =>
+                {
+                    Some(carrier)
+                }
+                _ => None,
+            };
+            if scalar_type.is_none() && structural_type.is_none() && byte_carrier.is_none() {
                 return Err(format!("unsupported Alpha record field {:?}", field.id));
             }
             return Ok(ResolvedField {
@@ -563,6 +586,7 @@ fn resolve_record_field(
                 byte_size: placement.shape.byte_size,
                 scalar_type,
                 structural_type,
+                byte_carrier,
             });
         }
         conventional_offset = next_conventional;
@@ -623,7 +647,16 @@ fn resolve_sum_field(
                 StructuralFieldType::Structural(ty) if field.storage.is_none() => Some(ty),
                 _ => None,
             };
-            if scalar_type.is_none() && structural_type.is_none() {
+            let byte_carrier = match field.field_type {
+                StructuralFieldType::ByteSequence(carrier)
+                | StructuralFieldType::PredicateByteSequence { carrier, .. }
+                    if field.storage.is_none() =>
+                {
+                    Some(carrier)
+                }
+                _ => None,
+            };
+            if scalar_type.is_none() && structural_type.is_none() && byte_carrier.is_none() {
                 return Err(format!("unsupported Alpha sum field {:?}", field.id));
             }
             return Ok(ResolvedField {
@@ -631,15 +664,18 @@ fn resolve_sum_field(
                 byte_size: packed.shape.byte_size,
                 scalar_type,
                 structural_type,
+                byte_carrier,
             });
         }
     }
     Err(format!("unknown Alpha sum field in {sum_type:?}"))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn register_local_structural_metadata(
     place: PlaceId,
     structural_type: StructuralTypeId,
+    fallback_access: Option<StructuralAccess>,
     structural_geometry: Option<&(StructuralLayoutResolver<'_>, StructuralLayouts<'_>)>,
     array_locals: &mut Vec<(PlaceId, ScalarArrayStorage)>,
     structural_arrays: &mut Vec<(PlaceId, StructuralArrayLayout)>,
@@ -676,7 +712,11 @@ fn register_local_structural_metadata(
                     }
                 }
                 StructuralTypeShape::ElementView { .. } => {
-                    if let Ok(view) = resolve_local_element_view(resolver, structural_type) {
+                    if let Ok(view) = resolve_local_element_view_with_access(
+                        resolver,
+                        structural_type,
+                        fallback_access,
+                    ) {
                         element_views.push((place, view));
                     }
                 }
@@ -689,7 +729,8 @@ fn register_local_structural_metadata(
                     byte_locals.push((
                         place,
                         LocalByteSequence::ViewSlot {
-                            writable: access == Some(StructuralAccess::MutableBorrow),
+                            writable: access.or(fallback_access)
+                                == Some(StructuralAccess::MutableBorrow),
                         },
                     ));
                 }
@@ -718,18 +759,25 @@ fn resolve_local_element_view(
     resolver: &StructuralLayoutResolver<'_>,
     view_type: StructuralTypeId,
 ) -> Result<LocalElementView, String> {
+    resolve_local_element_view_with_access(resolver, view_type, None)
+}
+
+fn resolve_local_element_view_with_access(
+    resolver: &StructuralLayoutResolver<'_>,
+    view_type: StructuralTypeId,
+    fallback_access: Option<StructuralAccess>,
+) -> Result<LocalElementView, String> {
     let decl = resolver
         .declaration(view_type)
         .map_err(|err| format!("unknown Alpha element view type {view_type:?}: {err:?}"))?;
-    let StructuralTypeShape::ElementView {
-        element,
-        access: Some(access),
-    } = decl.shape
-    else {
+    let StructuralTypeShape::ElementView { element, access } = decl.shape else {
         return Err(format!(
             "unsupported Alpha element view shape {view_type:?}"
         ));
     };
+    let access = access
+        .or(fallback_access)
+        .ok_or_else(|| format!("unsupported Alpha element view shape {view_type:?}"))?;
     let elem_decl = resolver
         .declaration(element)
         .map_err(|err| format!("unknown Alpha element view element {element:?}: {err:?}"))?;
@@ -945,6 +993,7 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
             register_local_structural_metadata(
                 parameter.target.place,
                 parameter.target.structural_type,
+                Some(parameter.target.access),
                 structural_geometry.as_ref(),
                 &mut array_locals,
                 &mut structural_arrays,
@@ -1017,6 +1066,7 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
         register_local_structural_metadata(
             param.place,
             param.structural_type,
+            Some(param.access),
             structural_geometry.as_ref(),
             &mut array_locals,
             &mut structural_arrays,
@@ -1128,6 +1178,7 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                 register_local_structural_metadata(
                     result.place,
                     result.structural_type,
+                    None,
                     structural_geometry.as_ref(),
                     &mut array_locals,
                     &mut structural_arrays,
@@ -1187,6 +1238,7 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                 register_local_structural_metadata(
                     result.place,
                     result.structural_type,
+                    None,
                     structural_geometry.as_ref(),
                     &mut array_locals,
                     &mut structural_arrays,
@@ -1278,6 +1330,7 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                     register_local_structural_metadata(
                         result.place,
                         result.structural_type,
+                        None,
                         structural_geometry.as_ref(),
                         &mut array_locals,
                         &mut structural_arrays,
@@ -1828,17 +1881,32 @@ impl<'a> Selector<'a> {
                 source,
                 indices,
                 length_byte_offset,
-            } if source.path.is_empty() && indices.is_empty() => {
-                self.byte_sequence_length(source.place, *length_byte_offset, result()?)?;
+            } => {
+                if source.path.is_empty() && indices.is_empty() {
+                    self.byte_sequence_length(source.place, *length_byte_offset, result()?)?;
+                } else {
+                    self.structural_byte_sequence_field_length(source, None, indices, result()?)?;
+                }
             }
             Operation::ByteSequenceRead {
                 source,
                 indices,
                 index,
                 ..
-            } if source.path.is_empty() && indices.is_empty() => {
+            } => {
                 let scalar_type = definition()?.scalar_type;
-                self.byte_sequence_read(source.place, *index, scalar_type, result()?)?;
+                if source.path.is_empty() && indices.is_empty() {
+                    self.byte_sequence_read(source.place, *index, scalar_type, result()?)?;
+                } else {
+                    self.structural_byte_sequence_field_read(
+                        source,
+                        None,
+                        indices,
+                        *index,
+                        scalar_type,
+                        result()?,
+                    )?;
+                }
             }
             Operation::ByteSequenceWrite {
                 destination,
@@ -1846,8 +1914,18 @@ impl<'a> Selector<'a> {
                 index,
                 value,
                 ..
-            } if destination.path.is_empty() && indices.is_empty() => {
-                self.byte_sequence_write(destination.place, *index, *value)?;
+            } => {
+                if destination.path.is_empty() && indices.is_empty() {
+                    self.byte_sequence_write(destination.place, *index, *value)?;
+                } else {
+                    self.structural_byte_sequence_field_write(
+                        destination,
+                        None,
+                        indices,
+                        *index,
+                        *value,
+                    )?;
+                }
             }
             Operation::ByteSequenceStore {
                 destination,
@@ -1857,6 +1935,67 @@ impl<'a> Selector<'a> {
             } => {
                 self.byte_sequence_store(*destination, *source, *length)?;
             }
+            Operation::StructuralByteSequenceFieldLength {
+                indices,
+                source,
+                field,
+            } => {
+                self.structural_byte_sequence_field_length(
+                    source,
+                    Some(*field),
+                    indices,
+                    result()?,
+                )?;
+            }
+            Operation::StructuralByteSequenceFieldRead {
+                indices,
+                source,
+                field,
+                index,
+                ..
+            } => {
+                let scalar_type = definition()?.scalar_type;
+                self.structural_byte_sequence_field_read(
+                    source,
+                    Some(*field),
+                    indices,
+                    *index,
+                    scalar_type,
+                    result()?,
+                )?;
+            }
+            Operation::StructuralByteSequenceFieldByteStore {
+                destination,
+                field,
+                index,
+                value,
+                ..
+            } => {
+                self.structural_byte_sequence_field_write(
+                    destination,
+                    Some(*field),
+                    &[],
+                    *index,
+                    *value,
+                )?;
+            }
+            Operation::StructuralByteSequenceFieldStore {
+                destination,
+                field,
+                source,
+                length,
+                ..
+            } => {
+                self.structural_byte_sequence_field_store(destination, *field, *source, *length)?;
+            }
+            Operation::StructuralByteViewFieldStore {
+                indices,
+                destination,
+                field,
+                source,
+            } => {
+                self.structural_byte_view_field_store(destination, *field, indices, *source)?;
+            }
             Operation::ByteSequenceSubslice {
                 result,
                 source,
@@ -1864,8 +2003,18 @@ impl<'a> Selector<'a> {
                 start,
                 end,
                 ..
-            } if source.path.is_empty() && indices.is_empty() => {
-                self.byte_sequence_subslice(result.place, source.place, *start, *end)?;
+            } => {
+                if source.path.is_empty() && indices.is_empty() {
+                    self.byte_sequence_subslice(result.place, source.place, *start, *end)?;
+                } else {
+                    self.projected_byte_sequence_subslice(
+                        result.place,
+                        source,
+                        indices,
+                        *start,
+                        *end,
+                    )?;
+                }
             }
             Operation::EstablishByteSequenceConcatenation {
                 result,
@@ -1901,8 +2050,17 @@ impl<'a> Selector<'a> {
                 indices,
                 length,
                 ..
-            } if source.path.is_empty() && indices.is_empty() => {
-                self.element_view_fixed_array(result.place, source.place, *length)?;
+            } => {
+                if source.path.is_empty() && indices.is_empty() {
+                    self.element_view_fixed_array(result.place, source.place, *length)?;
+                } else {
+                    self.projected_element_view_fixed_array(
+                        result.place,
+                        source,
+                        indices,
+                        *length,
+                    )?;
+                }
             }
             Operation::EstablishElementView {
                 result,
@@ -1930,15 +2088,34 @@ impl<'a> Selector<'a> {
                 start,
                 end,
                 ..
-            } if source.path.is_empty() && indices.is_empty() => {
-                self.element_view_subslice(result.place, source.place, *start, *end)?;
+            } => {
+                if source.path.is_empty() && indices.is_empty() {
+                    self.element_view_subslice(result.place, source.place, *start, *end)?;
+                } else {
+                    self.projected_element_view_subslice(
+                        result.place,
+                        source,
+                        indices,
+                        *start,
+                        *end,
+                    )?;
+                }
             }
             Operation::ElementViewLength {
                 source,
                 indices,
                 length_byte_offset,
-            } if source.path.is_empty() && indices.is_empty() => {
-                self.element_view_length(source.place, *length_byte_offset, result()?)?;
+            } => {
+                if source.path.is_empty() && indices.is_empty() {
+                    self.element_view_length(source.place, *length_byte_offset, result()?)?;
+                } else {
+                    self.projected_element_view_length(
+                        source,
+                        indices,
+                        *length_byte_offset,
+                        result()?,
+                    )?;
+                }
             }
             Operation::ElementViewRead {
                 source,
@@ -1946,13 +2123,24 @@ impl<'a> Selector<'a> {
                 path,
                 indices,
                 ..
-            } if source.path.is_empty() => {
+            } => {
                 let scalar_type = definition()?.scalar_type;
-                if path.is_empty() && indices.is_empty() {
-                    self.element_view_read(source.place, *index, scalar_type, result()?)?;
+                if source.path.is_empty() {
+                    if path.is_empty() && indices.is_empty() {
+                        self.element_view_read(source.place, *index, scalar_type, result()?)?;
+                    } else {
+                        self.element_view_projected_read(
+                            source.place,
+                            *index,
+                            path,
+                            indices,
+                            scalar_type,
+                            result()?,
+                        )?;
+                    }
                 } else {
-                    self.element_view_projected_read(
-                        source.place,
+                    self.projected_element_view_read(
+                        source,
                         *index,
                         path,
                         indices,
@@ -1968,17 +2156,21 @@ impl<'a> Selector<'a> {
                 index,
                 value,
                 ..
-            } if destination.path.is_empty() => {
-                if path.is_empty() && indices.is_empty() {
-                    self.element_view_write(destination.place, *index, *value)?;
+            } => {
+                if destination.path.is_empty() {
+                    if path.is_empty() && indices.is_empty() {
+                        self.element_view_write(destination.place, *index, *value)?;
+                    } else {
+                        self.element_view_projected_write(
+                            destination.place,
+                            *index,
+                            path,
+                            indices,
+                            *value,
+                        )?;
+                    }
                 } else {
-                    self.element_view_projected_write(
-                        destination.place,
-                        *index,
-                        path,
-                        indices,
-                        *value,
-                    )?;
+                    self.projected_element_view_write(destination, *index, path, indices, *value)?;
                 }
             }
             Operation::EstablishReference {
@@ -2372,10 +2564,27 @@ impl<'a> Selector<'a> {
         };
         let mut current_type: Option<StructuralTypeId> = Some(root_type);
         let mut leaf_scalar: Option<ClosedScalarType> = None;
-        let mut leaf_byte_size = resolver
-            .shape(root_type)
-            .map_err(|err| format!("invalid Alpha root shape for {root_type:?}: {err:?}"))?
-            .byte_size;
+        let mut leaf_byte_carrier: Option<ByteSequenceCarrier> =
+            resolver.declaration(root_type).ok().and_then(|decl| {
+                let StructuralTypeShape::ByteSequence(carrier) = decl.shape else {
+                    return None;
+                };
+                Some(carrier)
+            });
+        let mut leaf_byte_size = if resolver.declaration(root_type).ok().is_some_and(|decl| {
+            matches!(
+                decl.shape,
+                StructuralTypeShape::ElementView { .. }
+                    | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
+            )
+        }) {
+            16
+        } else {
+            resolver
+                .shape(root_type)
+                .map_err(|err| format!("invalid Alpha root shape for {root_type:?}: {err:?}"))?
+                .byte_size
+        };
         let mut pending_static: u32 = 0;
         let mut total_static: u32 = 0;
         let mut has_dynamic = false;
@@ -2415,6 +2624,7 @@ impl<'a> Selector<'a> {
                         .ok_or("Alpha projected path total offset overflow")?;
                     current_type = resolved.structural_type;
                     leaf_scalar = resolved.scalar_type;
+                    leaf_byte_carrier = resolved.byte_carrier;
                     leaf_byte_size = resolved.byte_size;
                 }
                 StructuralPathSegment::FixedIndex(ordinal) => {
@@ -2475,6 +2685,12 @@ impl<'a> Selector<'a> {
                             return None;
                         };
                         ClosedScalarType::try_from(scalar).ok()
+                    });
+                    leaf_byte_carrier = resolver.declaration(element).ok().and_then(|elem_decl| {
+                        let StructuralTypeShape::ByteSequence(carrier) = elem_decl.shape else {
+                            return None;
+                        };
+                        Some(carrier)
                     });
                     leaf_byte_size = elem_shape.byte_size;
                 }
@@ -2537,6 +2753,12 @@ impl<'a> Selector<'a> {
                         };
                         ClosedScalarType::try_from(scalar).ok()
                     });
+                    leaf_byte_carrier = resolver.declaration(element).ok().and_then(|elem_decl| {
+                        let StructuralTypeShape::ByteSequence(carrier) = elem_decl.shape else {
+                            return None;
+                        };
+                        Some(carrier)
+                    });
                     leaf_byte_size = elem_shape.byte_size;
                 }
                 StructuralPathSegment::Referent => {
@@ -2560,10 +2782,28 @@ impl<'a> Selector<'a> {
                     has_dynamic = true;
                     current_type = Some(referent);
                     leaf_scalar = None;
-                    leaf_byte_size = resolver
-                        .shape(referent)
-                        .map_err(|err| format!("invalid Alpha referent shape: {err:?}"))?
-                        .byte_size;
+                    leaf_byte_carrier = resolver.declaration(referent).ok().and_then(|ref_decl| {
+                        let StructuralTypeShape::ByteSequence(carrier) = ref_decl.shape else {
+                            return None;
+                        };
+                        Some(carrier)
+                    });
+                    leaf_byte_size = if resolver.declaration(referent).ok().is_some_and(|decl| {
+                        matches!(
+                            decl.shape,
+                            StructuralTypeShape::ElementView { .. }
+                                | StructuralTypeShape::ByteSequence(
+                                    ByteSequenceCarrier::BorrowedView { .. }
+                                )
+                        )
+                    }) {
+                        16
+                    } else {
+                        resolver
+                            .shape(referent)
+                            .map_err(|err| format!("invalid Alpha referent shape: {err:?}"))?
+                            .byte_size
+                    };
                 }
                 other => {
                     return Err(format!("unsupported Alpha path segment {other:?}"));
@@ -2593,6 +2833,7 @@ impl<'a> Selector<'a> {
         Ok(ProjectedPath {
             leaf_type: current_type,
             leaf_scalar,
+            leaf_byte_carrier,
             leaf_byte_size,
             static_offset: (!has_dynamic).then_some(total_static),
         })
@@ -3652,6 +3893,302 @@ impl<'a> Selector<'a> {
         Ok(())
     }
 
+    fn resolve_byte_field(
+        &mut self,
+        argument: &terminal_psi::StructuralArgument,
+        field: Option<StructuralFieldId>,
+        indices: &[LegalizedRuntimeIndexOperand],
+    ) -> Result<LocalByteSequence, String> {
+        if argument.path.is_empty() && indices.is_empty() && field.is_none() {
+            let kind = self.byte_sequence_kind(argument.place)?;
+            self.local_address(argument.place)?;
+            return Ok(kind);
+        }
+        let (container_type, projected_carrier) =
+            if !argument.path.is_empty() || !indices.is_empty() {
+                let projected = self.resolve_local_path(argument.place, &argument.path, indices)?;
+                (projected.leaf_type, projected.leaf_byte_carrier)
+            } else {
+                self.local_address(argument.place)?;
+                (Some(self.place_type(argument.place)?), None)
+            };
+        let carrier = if let Some(field_id) = field {
+            let container_type = container_type
+                .ok_or("Alpha byte field projection landed on non-structural value")?;
+            let resolver = self
+                .resolver
+                .as_ref()
+                .ok_or("missing structural contract for Alpha byte field operation")?;
+            let decl = resolver.declaration(container_type).map_err(|err| {
+                format!("unknown Alpha byte container {container_type:?}: {err:?}")
+            })?;
+            let resolved = if decl.shape.sum_members().is_some() {
+                resolve_sum_field(resolver, container_type, None, |f| f.id == field_id)?
+            } else {
+                resolve_record_field(resolver, container_type, |f| f.id == field_id)?
+            };
+            if resolved.offset != 0 {
+                self.code.extend([
+                    Instruction::Imm(RIGHT_SCRATCH, u64::from(resolved.offset)),
+                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                ]);
+            }
+            if let Some(carrier) = resolved.byte_carrier {
+                carrier
+            } else if let Some(leaf_type) = resolved.structural_type {
+                let leaf_decl = resolver.declaration(leaf_type).map_err(|err| {
+                    format!("unknown Alpha byte field type {leaf_type:?}: {err:?}")
+                })?;
+                let StructuralTypeShape::ByteSequence(carrier) = leaf_decl.shape else {
+                    return Err(format!(
+                        "Alpha expected byte sequence field type, got {leaf_type:?}"
+                    ));
+                };
+                carrier
+            } else {
+                return Err("Alpha byte field is not a structural byte sequence".into());
+            }
+        } else if let Some(carrier) = projected_carrier {
+            carrier
+        } else if let Some(leaf_type) = container_type {
+            let resolver = self
+                .resolver
+                .as_ref()
+                .ok_or("missing structural contract for Alpha byte field operation")?;
+            let leaf_decl = resolver
+                .declaration(leaf_type)
+                .map_err(|err| format!("unknown Alpha byte field type {leaf_type:?}: {err:?}"))?;
+            let StructuralTypeShape::ByteSequence(carrier) = leaf_decl.shape else {
+                return Err(format!(
+                    "Alpha expected byte sequence field type, got {leaf_type:?}"
+                ));
+            };
+            carrier
+        } else {
+            return Err("Alpha byte field projection landed on non-byte-sequence leaf".into());
+        };
+        match carrier {
+            ByteSequenceCarrier::BoundedOwned { capacity } => {
+                Ok(LocalByteSequence::BoundedOwned { capacity })
+            }
+            ByteSequenceCarrier::BorrowedView { access }
+            | ByteSequenceCarrier::BoundedView { access, .. } => {
+                let effective = access.unwrap_or(argument.access);
+                Ok(LocalByteSequence::ViewSlot {
+                    writable: effective == StructuralAccess::MutableBorrow
+                        && self
+                            .readonly_param_places
+                            .binary_search(&argument.place)
+                            .is_err(),
+                })
+            }
+        }
+    }
+
+    fn structural_byte_sequence_field_length(
+        &mut self,
+        source: &terminal_psi::StructuralArgument,
+        field: Option<StructuralFieldId>,
+        indices: &[LegalizedRuntimeIndexOperand],
+        destination: ValueId,
+    ) -> Result<(), String> {
+        match self.resolve_byte_field(source, field, indices)? {
+            LocalByteSequence::BoundedOwned { .. } => {
+                self.code
+                    .push(Instruction::Load(Value(destination), SCRATCH));
+            }
+            LocalByteSequence::ViewSlot { .. } => {
+                self.code.extend([
+                    Instruction::Add(SCRATCH, STRIDE),
+                    Instruction::Load(Value(destination), SCRATCH),
+                ]);
+            }
+        }
+        Ok(())
+    }
+
+    fn structural_byte_sequence_field_read(
+        &mut self,
+        source: &terminal_psi::StructuralArgument,
+        field: Option<StructuralFieldId>,
+        indices: &[LegalizedRuntimeIndexOperand],
+        index: ValueId,
+        scalar_type: ClosedScalarType,
+        destination: ValueId,
+    ) -> Result<(), String> {
+        let width = byte_sequence_access_width(scalar_type)?;
+        match self.resolve_byte_field(source, field, indices)? {
+            LocalByteSequence::BoundedOwned { .. } => {
+                self.code.push(Instruction::Add(SCRATCH, STRIDE));
+            }
+            LocalByteSequence::ViewSlot { .. } => {
+                self.code.push(Instruction::Load(SCRATCH, SCRATCH));
+            }
+        }
+        self.code.push(Instruction::Add(SCRATCH, Value(index)));
+        self.load_le_bytes(destination, width, scalar_type)
+    }
+
+    fn structural_byte_sequence_field_write(
+        &mut self,
+        destination: &terminal_psi::StructuralArgument,
+        field: Option<StructuralFieldId>,
+        indices: &[LegalizedRuntimeIndexOperand],
+        index: ValueId,
+        value: ValueId,
+    ) -> Result<(), String> {
+        if destination.access == StructuralAccess::SharedBorrow
+            || self
+                .readonly_param_places
+                .binary_search(&destination.place)
+                .is_ok()
+        {
+            return Err("Alpha cannot write to a shared byte sequence field".into());
+        }
+        let value_type = self
+            .value_types
+            .binary_search_by_key(&value, |&(id, _)| id)
+            .ok()
+            .map(|pos| self.value_types[pos].1)
+            .ok_or_else(|| format!("missing Alpha byte field write value type {value:?}"))?;
+        let width = byte_sequence_access_width(value_type)?;
+        match self.resolve_byte_field(destination, field, indices)? {
+            LocalByteSequence::BoundedOwned { .. } => {
+                self.code.push(Instruction::Add(SCRATCH, STRIDE));
+            }
+            LocalByteSequence::ViewSlot { writable: true } => {
+                self.code.push(Instruction::Load(SCRATCH, SCRATCH));
+            }
+            LocalByteSequence::ViewSlot { writable: false } => {
+                return Err("Alpha cannot write to an immutable byte view field".into());
+            }
+        }
+        self.code.push(Instruction::Add(SCRATCH, Value(index)));
+        self.store_le_bytes(Value(value), width)
+    }
+
+    fn structural_byte_sequence_field_store(
+        &mut self,
+        destination: &terminal_psi::StructuralArgument,
+        field: StructuralFieldId,
+        source: PlaceId,
+        length: ValueId,
+    ) -> Result<(), String> {
+        if destination.access == StructuralAccess::SharedBorrow
+            || self
+                .readonly_param_places
+                .binary_search(&destination.place)
+                .is_ok()
+        {
+            return Err("Alpha cannot store into a shared byte sequence field".into());
+        }
+        let LocalByteSequence::BoundedOwned { .. } =
+            self.resolve_byte_field(destination, Some(field), &[])?
+        else {
+            return Err(
+                "Alpha StructuralByteSequenceFieldStore requires a bounded owned field".into(),
+            );
+        };
+        self.code.extend([
+            Instruction::Store(SCRATCH, Value(length)),
+            Instruction::Mov(TEMP1, SCRATCH),
+            Instruction::Add(TEMP1, STRIDE),
+        ]);
+        self.byte_sequence_backing_ptr(source, TEMP2)?;
+        self.emit_runtime_byte_copy_loop(length);
+        Ok(())
+    }
+
+    fn structural_byte_view_field_store(
+        &mut self,
+        destination: &terminal_psi::StructuralArgument,
+        field: Option<StructuralFieldId>,
+        indices: &[LegalizedRuntimeIndexOperand],
+        source: PlaceId,
+    ) -> Result<(), String> {
+        if destination.access == StructuralAccess::SharedBorrow
+            || self
+                .readonly_param_places
+                .binary_search(&destination.place)
+                .is_ok()
+        {
+            return Err("Alpha cannot store into a shared byte view field".into());
+        }
+        let LocalByteSequence::ViewSlot {
+            writable: dst_writable,
+        } = self.resolve_byte_field(destination, field, indices)?
+        else {
+            return Err("Alpha StructuralByteViewFieldStore requires a byte view field".into());
+        };
+        let LocalByteSequence::ViewSlot {
+            writable: src_writable,
+        } = self.byte_sequence_kind(source)?
+        else {
+            return Err("Alpha StructuralByteViewFieldStore requires a byte view source".into());
+        };
+        if dst_writable && !src_writable {
+            return Err("Alpha cannot store a shared byte view into a mutable view field".into());
+        }
+        self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+        self.local_address(source)?;
+        self.code.push(Instruction::Mov(TEMP2, SCRATCH));
+        self.emit_copy_ptr_bytes(16);
+        Ok(())
+    }
+
+    fn projected_byte_sequence_subslice(
+        &mut self,
+        destination: PlaceId,
+        source: &terminal_psi::StructuralArgument,
+        indices: &[LegalizedRuntimeIndexOperand],
+        start: ValueId,
+        end: ValueId,
+    ) -> Result<(), String> {
+        let LocalByteSequence::ViewSlot {
+            writable: dst_writable,
+        } = self.byte_sequence_kind(destination)?
+        else {
+            return Err("Alpha ByteSequenceSubslice requires a local view slot".into());
+        };
+        if dst_writable
+            && (source.access == StructuralAccess::SharedBorrow
+                || self
+                    .readonly_param_places
+                    .binary_search(&source.place)
+                    .is_ok())
+        {
+            return Err("Alpha cannot derive a mutable byte view from a shared borrow".into());
+        }
+        match self.resolve_byte_field(source, None, indices)? {
+            LocalByteSequence::BoundedOwned { .. } => {
+                self.code.extend([
+                    Instruction::Mov(TEMP1, SCRATCH),
+                    Instruction::Add(TEMP1, STRIDE),
+                ]);
+            }
+            LocalByteSequence::ViewSlot { writable } => {
+                if dst_writable && !writable {
+                    return Err(
+                        "Alpha cannot derive a mutable byte view from a shared view field".into(),
+                    );
+                }
+                self.code.push(Instruction::Load(TEMP1, SCRATCH));
+            }
+        }
+        self.code.extend([
+            Instruction::Add(TEMP1, Value(start)),
+            Instruction::Mov(TEMP2, Value(end)),
+            Instruction::Sub(TEMP2, Value(start)),
+        ]);
+        self.local_address(destination)?;
+        self.code.extend([
+            Instruction::Store(SCRATCH, TEMP1),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Store(SCRATCH, TEMP2),
+        ]);
+        Ok(())
+    }
+
     fn byte_sequence_subslice(
         &mut self,
         destination: PlaceId,
@@ -4168,7 +4705,12 @@ impl<'a> Selector<'a> {
                     SourceKind::BorrowedView {
                         elem: None,
                         stride: 1,
-                        writable: access == Some(StructuralAccess::MutableBorrow),
+                        writable: access.unwrap_or(source.access)
+                            == StructuralAccess::MutableBorrow
+                            && self
+                                .readonly_param_places
+                                .binary_search(&source.place)
+                                .is_err(),
                     }
                 }
                 StructuralTypeShape::ElementView {
@@ -4187,7 +4729,12 @@ impl<'a> Selector<'a> {
                     SourceKind::BorrowedView {
                         elem: Some(src_elem),
                         stride,
-                        writable: access == Some(StructuralAccess::MutableBorrow),
+                        writable: access.unwrap_or(source.access)
+                            == StructuralAccess::MutableBorrow
+                            && self
+                                .readonly_param_places
+                                .binary_search(&source.place)
+                                .is_err(),
                     }
                 }
                 _ => {
@@ -4478,6 +5025,262 @@ impl<'a> Selector<'a> {
             .filter(|w| matches!(w, 1 | 2 | 4 | 8))
             .ok_or("unsupported Alpha projected element view write width")?;
         self.store_le_bytes(Value(value), width)
+    }
+
+    fn resolve_element_view_target(
+        &mut self,
+        argument: &terminal_psi::StructuralArgument,
+        indices: &[LegalizedRuntimeIndexOperand],
+    ) -> Result<(LocalElementView, StructuralTypeId), String> {
+        let projected = self.resolve_local_path(argument.place, &argument.path, indices)?;
+        let view_ty = projected
+            .leaf_type
+            .ok_or("Alpha projected element view target is not structural")?;
+        let resolver = self
+            .resolver
+            .as_ref()
+            .ok_or("missing structural contract for Alpha projected element view")?;
+        let decl = resolver
+            .declaration(view_ty)
+            .map_err(|err| format!("unknown Alpha element view type {view_ty:?}: {err:?}"))?;
+        let StructuralTypeShape::ElementView { element, .. } = decl.shape else {
+            return Err(format!(
+                "Alpha projected target {view_ty:?} is not an element view"
+            ));
+        };
+        let view =
+            resolve_local_element_view_with_access(resolver, view_ty, Some(argument.access))?;
+        Ok((view, element))
+    }
+
+    fn projected_element_view_fixed_array(
+        &mut self,
+        destination: PlaceId,
+        source: &terminal_psi::StructuralArgument,
+        indices: &[LegalizedRuntimeIndexOperand],
+        length: ValueId,
+    ) -> Result<(), String> {
+        let view = self.element_view_layout(destination)?;
+        if view.writable
+            && (source.access == StructuralAccess::SharedBorrow
+                || self
+                    .readonly_param_places
+                    .binary_search(&source.place)
+                    .is_ok())
+        {
+            return Err("Alpha cannot derive a mutable element view from a shared borrow".into());
+        }
+        let projected = self.resolve_local_path(source.place, &source.path, indices)?;
+        let arr_ty = projected
+            .leaf_type
+            .ok_or("Alpha projected fixed array view source is not structural")?;
+        let resolver = self
+            .resolver
+            .as_ref()
+            .ok_or("missing structural contract for Alpha projected fixed array view")?;
+        let layout = resolve_structural_array_layout(resolver, arr_ty)?;
+        if layout.stride != view.stride {
+            return Err("Alpha projected fixed array element view stride mismatch".into());
+        }
+        self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+        self.local_address(destination)?;
+        self.code.extend([
+            Instruction::Store(SCRATCH, TEMP1),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Store(SCRATCH, Value(length)),
+        ]);
+        Ok(())
+    }
+
+    fn projected_element_view_subslice(
+        &mut self,
+        destination: PlaceId,
+        source: &terminal_psi::StructuralArgument,
+        indices: &[LegalizedRuntimeIndexOperand],
+        start: ValueId,
+        end: ValueId,
+    ) -> Result<(), String> {
+        let dst_view = self.element_view_layout(destination)?;
+        if dst_view.writable
+            && (source.access == StructuralAccess::SharedBorrow
+                || self
+                    .readonly_param_places
+                    .binary_search(&source.place)
+                    .is_ok())
+        {
+            return Err("Alpha cannot derive a mutable element view from a shared borrow".into());
+        }
+        let (src_view, _) = self.resolve_element_view_target(source, indices)?;
+        if dst_view.stride != src_view.stride
+            || dst_view.element_width != src_view.element_width
+            || dst_view.element_scalar != src_view.element_scalar
+        {
+            return Err("Alpha projected element view subslice geometry mismatch".into());
+        }
+        if dst_view.writable && !src_view.writable {
+            return Err("Alpha cannot derive a mutable element view from a shared view".into());
+        }
+        self.code.extend([
+            Instruction::Load(TEMP1, SCRATCH),
+            Instruction::Mov(RIGHT_SCRATCH, Value(start)),
+        ]);
+        if src_view.stride != 1 {
+            self.code.extend([
+                Instruction::Imm(AUXILIARY, u64::from(src_view.stride)),
+                Instruction::Mul(RIGHT_SCRATCH, AUXILIARY),
+            ]);
+        }
+        self.code.extend([
+            Instruction::Add(TEMP1, RIGHT_SCRATCH),
+            Instruction::Mov(TEMP2, Value(end)),
+            Instruction::Sub(TEMP2, Value(start)),
+        ]);
+        self.local_address(destination)?;
+        self.code.extend([
+            Instruction::Store(SCRATCH, TEMP1),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Store(SCRATCH, TEMP2),
+        ]);
+        Ok(())
+    }
+
+    fn projected_element_view_length(
+        &mut self,
+        source: &terminal_psi::StructuralArgument,
+        indices: &[LegalizedRuntimeIndexOperand],
+        length_byte_offset: u32,
+        destination: ValueId,
+    ) -> Result<(), String> {
+        let _ = self.resolve_element_view_target(source, indices)?;
+        if length_byte_offset != 8 {
+            return Err("Alpha projected element view length offset mismatch".into());
+        }
+        self.code.extend([
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Load(Value(destination), SCRATCH),
+        ]);
+        Ok(())
+    }
+
+    fn projected_element_view_read(
+        &mut self,
+        source: &terminal_psi::StructuralArgument,
+        index: ValueId,
+        path: &[StructuralPathSegment],
+        indices: &[LegalizedRuntimeIndexOperand],
+        scalar_type: ClosedScalarType,
+        destination: ValueId,
+    ) -> Result<(), String> {
+        let src_runtime_count = source
+            .path
+            .iter()
+            .filter(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
+            .count();
+        if src_runtime_count > indices.len() {
+            return Err("Alpha projected element view read missing runtime index".into());
+        }
+        let (view, elem_type) =
+            self.resolve_element_view_target(source, &indices[..src_runtime_count])?;
+        self.code.extend([
+            Instruction::Load(SCRATCH, SCRATCH),
+            Instruction::Mov(RIGHT_SCRATCH, Value(index)),
+        ]);
+        if view.stride != 1 {
+            self.code.extend([
+                Instruction::Imm(AUXILIARY, u64::from(view.stride)),
+                Instruction::Mul(RIGHT_SCRATCH, AUXILIARY),
+            ]);
+        }
+        self.code.push(Instruction::Add(SCRATCH, RIGHT_SCRATCH));
+        let elem_indices = &indices[src_runtime_count..];
+        if path.is_empty() && elem_indices.is_empty() {
+            let (Some(width), Some(element_scalar)) = (view.element_width, view.element_scalar)
+            else {
+                return Err("Alpha projected scalar element view read on non-scalar view".into());
+            };
+            if scalar_type != element_scalar {
+                return Err("Alpha projected element view read scalar mismatch".into());
+            }
+            self.load_le_bytes(destination, width, element_scalar)
+        } else {
+            let projected = self.resolve_path_from_address(elem_type, path, elem_indices)?;
+            if projected.leaf_scalar != Some(scalar_type) {
+                return Err("Alpha projected element view read scalar mismatch".into());
+            }
+            let width = u8::try_from(projected.leaf_byte_size)
+                .ok()
+                .filter(|w| matches!(w, 1 | 2 | 4 | 8))
+                .ok_or("unsupported Alpha projected element view read width")?;
+            self.load_le_bytes(destination, width, scalar_type)
+        }
+    }
+
+    fn projected_element_view_write(
+        &mut self,
+        destination: &terminal_psi::StructuralArgument,
+        index: ValueId,
+        path: &[StructuralPathSegment],
+        indices: &[LegalizedRuntimeIndexOperand],
+        value: ValueId,
+    ) -> Result<(), String> {
+        if destination.access == StructuralAccess::SharedBorrow
+            || self
+                .readonly_param_places
+                .binary_search(&destination.place)
+                .is_ok()
+        {
+            return Err("Alpha cannot write to a shared element view field".into());
+        }
+        let dst_runtime_count = destination
+            .path
+            .iter()
+            .filter(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
+            .count();
+        if dst_runtime_count > indices.len() {
+            return Err("Alpha projected element view write missing runtime index".into());
+        }
+        let (view, elem_type) =
+            self.resolve_element_view_target(destination, &indices[..dst_runtime_count])?;
+        if !view.writable {
+            return Err("Alpha cannot write to a shared element view field".into());
+        }
+        self.code.extend([
+            Instruction::Load(SCRATCH, SCRATCH),
+            Instruction::Mov(RIGHT_SCRATCH, Value(index)),
+        ]);
+        if view.stride != 1 {
+            self.code.extend([
+                Instruction::Imm(AUXILIARY, u64::from(view.stride)),
+                Instruction::Mul(RIGHT_SCRATCH, AUXILIARY),
+            ]);
+        }
+        self.code.push(Instruction::Add(SCRATCH, RIGHT_SCRATCH));
+        let elem_indices = &indices[dst_runtime_count..];
+        let value_type = self
+            .value_types
+            .binary_search_by_key(&value, |&(id, _)| id)
+            .ok()
+            .map(|pos| self.value_types[pos].1);
+        if path.is_empty() && elem_indices.is_empty() {
+            let (Some(width), Some(element_scalar)) = (view.element_width, view.element_scalar)
+            else {
+                return Err("Alpha projected scalar element view write on non-scalar view".into());
+            };
+            if value_type != Some(element_scalar) {
+                return Err("Alpha projected element view write scalar mismatch".into());
+            }
+            self.store_le_bytes(Value(value), width)
+        } else {
+            let projected = self.resolve_path_from_address(elem_type, path, elem_indices)?;
+            if value_type != projected.leaf_scalar {
+                return Err("Alpha projected element view write scalar mismatch".into());
+            }
+            let width = u8::try_from(projected.leaf_byte_size)
+                .ok()
+                .filter(|w| matches!(w, 1 | 2 | 4 | 8))
+                .ok_or("unsupported Alpha projected element view write width")?;
+            self.store_le_bytes(Value(value), width)
+        }
     }
 
     fn is_scalar_ref_descriptor(&self, place: PlaceId) -> bool {

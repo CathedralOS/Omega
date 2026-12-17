@@ -81,8 +81,9 @@ and borrowed sums/cases (`Tagged` and `ZeroSentinel` `EstablishCase`,
 delivery), zeroed local structural storage, local structural leaf copies and
 field stores, local byte sequence literals (stored with canonical 16-byte
 `(ptr, len)` descriptors so leaf copies and structural field stores preserve
-views), bounded owned byte buffers, and byte subslices (`length`, `read`,
-`write`, `store`, `subslice`, `concat`, `equal`, and
+views), bounded owned byte buffers, byte subslices, and structural byte-sequence
+and element-view fields inside records/arrays (`length`, `read`, `write`, `store`,
+`view-store`, `subslice`, `concat`, `equal`, and
 `NonEmpty`/`NoNul`/`AsciiOnly`/`ValidUtf8` predicates), built-in hosted byte
 output via Alpha `WRITE` (`0x12`), control flow, direct calls, edge and return
 cleanup calls, no-normal calls, empty-type elimination, returns and traps.

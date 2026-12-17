@@ -3650,3 +3650,195 @@ fn alpha_encoded_scalar_load_and_store_execute_on_alpha_vm() {
         );
     }
 }
+
+#[test]
+fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
+    use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
+    use terminal_psi::{
+        BindingRelevance, ByteSequenceCarrier, StructuralAccess, StructuralArgument,
+        StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+        StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityIndex,
+    };
+
+    let p = |id: u64| PlaceId::new(id).unwrap();
+    let v = |id: u64| ValueId::new(id).unwrap();
+    let f = |id: u64| StructuralFieldId::new(id).unwrap();
+    let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let u8_closed = ClosedScalarType::try_from(u8_scalar).unwrap();
+    let make_ty = |id: StructuralTypeId, shape: StructuralTypeShape| StructuralTypeDeclaration {
+        declaration_identity: TerminalIdentityIndex(id.get() as u32),
+        quotient_carrier: None,
+        id,
+        identity: TerminalIdentityIndex(id.get() as u32),
+        owns_linear_claim: false,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape,
+        scalar_restriction: None,
+        requires: vec![],
+    };
+    let bounded_ty = StructuralTypeId::new(1).unwrap();
+    let shared_view_ty = StructuralTypeId::new(2).unwrap();
+    let mut_view_ty = StructuralTypeId::new(3).unwrap();
+    let holder_ty = StructuralTypeId::new(4).unwrap();
+    let rows = vec![
+        make_ty(
+            bounded_ty,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { capacity: 16 }),
+        ),
+        make_ty(
+            shared_view_ty,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::SharedBorrow),
+            }),
+        ),
+        make_ty(
+            mut_view_ty,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::MutableBorrow),
+            }),
+        ),
+        make_ty(
+            holder_ty,
+            StructuralTypeShape::Record {
+                fields: vec![
+                    StructuralFieldDeclaration {
+                        declaration_identity: TerminalIdentityIndex(10),
+                        inline_carrier: None,
+                        id: f(1),
+                        identity: TerminalIdentityIndex(10),
+                        field_type: StructuralFieldType::Structural(bounded_ty),
+                        relevance: BindingRelevance::Relevant,
+                        storage: None,
+                    },
+                    StructuralFieldDeclaration {
+                        declaration_identity: TerminalIdentityIndex(11),
+                        inline_carrier: None,
+                        id: f(2),
+                        identity: TerminalIdentityIndex(11),
+                        field_type: StructuralFieldType::Structural(shared_view_ty),
+                        relevance: BindingRelevance::Relevant,
+                        storage: None,
+                    },
+                ],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+    ];
+    let resolver = StructuralLayoutResolver::new(&rows).unwrap();
+    let holder_words = (resolver.shape(holder_ty).unwrap().byte_size as usize).div_ceil(8);
+    // p(1) = Holder (owned), p(2) = source literal view, p(3) = second literal view.
+    let mut sel = Selector {
+        machine: MachineId::new(1).unwrap(),
+        resolver: Some(resolver),
+        result_passing: AlphaResultPassing::NoneOrZeroSized,
+        sret_slot: None,
+        locals: vec![(p(1), 0), (p(2), holder_words), (p(3), holder_words + 4)],
+        param_pointers: vec![],
+        readonly_param_places: vec![],
+        scalar_ref_descriptors: vec![],
+        primitive_locals: vec![],
+        block_structural_params: vec![],
+        call_descriptor_base: 0,
+        call_descriptor_count: 0,
+        call_copy_base: 0,
+        call_copy_words: 0,
+        owned_binding_scratch_base: 0,
+        owned_binding_scratch_words: 0,
+        place_types: vec![
+            (p(1), holder_ty),
+            (p(2), shared_view_ty),
+            (p(3), shared_view_ty),
+        ],
+        array_locals: vec![],
+        structural_arrays: vec![],
+        element_views: vec![],
+        record_fields: vec![],
+        sum_cases: vec![],
+        byte_locals: vec![
+            (p(2), LocalByteSequence::ViewSlot { writable: false }),
+            (p(3), LocalByteSequence::ViewSlot { writable: false }),
+        ],
+        value_types: vec![(v(4), u8_closed)],
+        code: vec![],
+        next_label: 0,
+    };
+    let owned_holder = StructuralArgument {
+        place: p(1),
+        access: StructuralAccess::Owned,
+        path: vec![],
+    };
+    let shared_holder = StructuralArgument {
+        place: p(1),
+        access: StructuralAccess::SharedBorrow,
+        path: vec![],
+    };
+    // Fail-closed: cannot write/store through SharedBorrow or write into immutable view field.
+    assert!(
+        sel.structural_byte_sequence_field_write(&shared_holder, Some(f(1)), &[], v(2), v(4))
+            .is_err()
+    );
+    assert!(
+        sel.structural_byte_sequence_field_write(&owned_holder, Some(f(2)), &[], v(2), v(4))
+            .is_err()
+    );
+    assert!(
+        sel.structural_byte_sequence_field_store(&shared_holder, f(1), p(2), v(1))
+            .is_err()
+    );
+    assert!(
+        sel.structural_byte_view_field_store(&shared_holder, Some(f(2)), &[], p(3))
+            .is_err()
+    );
+
+    // Populate bounded field f(1) from literal "hello" (p(2)), overwrite byte 1 -> 'a',
+    // and store view literal "world!" (p(3)) into view field f(2).
+    sel.establish_byte_sequence_literal(p(2), b"hello").unwrap();
+    sel.establish_byte_sequence_literal(p(3), b"world!")
+        .unwrap();
+    sel.structural_byte_sequence_field_store(&owned_holder, f(1), p(2), v(1))
+        .unwrap();
+    sel.structural_byte_sequence_field_write(&owned_holder, Some(f(1)), &[], v(2), v(4))
+        .unwrap();
+    sel.structural_byte_view_field_store(&owned_holder, Some(f(2)), &[], p(3))
+        .unwrap();
+    sel.structural_byte_sequence_field_length(&owned_holder, Some(f(1)), &[], v(5))
+        .unwrap();
+    sel.structural_byte_sequence_field_read(&owned_holder, Some(f(1)), &[], v(2), u8_closed, v(6))
+        .unwrap();
+    sel.structural_byte_sequence_field_length(&owned_holder, Some(f(2)), &[], v(7))
+        .unwrap();
+    sel.structural_byte_sequence_field_read(&owned_holder, Some(f(2)), &[], v(3), u8_closed, v(8))
+        .unwrap();
+    let inputs = [
+        (v(1), 5),
+        (v(2), 1),
+        (v(3), 5),
+        (v(4), u64::from(b'a')),
+        (v(5), 0),
+        (v(6), 0),
+        (v(7), 0),
+        (v(8), 0),
+    ];
+    let total_words = holder_words + 8;
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(5), total_words).unwrap(),
+        5
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(6), total_words).unwrap(),
+        u64::from(b'a')
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(7), total_words).unwrap(),
+        6
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(8), total_words).unwrap(),
+        u64::from(b'!')
+    );
+}
