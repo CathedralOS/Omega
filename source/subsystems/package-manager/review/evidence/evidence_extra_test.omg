@@ -46,7 +46,7 @@ machine copy_into_pool(
     write_offset: u64
 ) -> u64
     requires write_offset <= pool_buffer.length && source_bytes.length <= pool_buffer.length - write_offset
-    ensures result == write_offset + source_bytes.length
+    ensures write_offset <= pool_buffer.length && source_bytes.length <= pool_buffer.length - write_offset && result == write_offset + source_bytes.length
     reaches none
 {
     copy_step(source_bytes, pool_buffer, write_offset, 0u64);
