@@ -740,6 +740,8 @@ machine lower_functions_loop(
             transition {
                 !|exec_scope|::scope_target_accepts(function_input.assembly_target_req, scope_arch) ->
                     record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, function_cursor),
+                function_input.result_kind > |abstract_calls|::RESULT_STRUCTURAL || (function_input.result_kind == |abstract_calls|::RESULT_STRUCTURAL) != (function_input.result_structural_type != 0) ->
+                    record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, function_cursor),
                 !valid_parameters(@function_input.parameter_types[..], function_input.parameter_count, 0) ->
                     record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, function_cursor),
                 _ -> {
@@ -789,7 +791,7 @@ machine lower_functions_loop(
                                                             structural_params_len: 0u64,
                                                             result_kind: function_input.result_kind,
                                                             result_scalar_type: function_input.result_scalar_type,
-                                                            result_structural_type: 0u64
+                                                            result_structural_type: function_input.result_structural_type
                                                         },
                                                         assembly_target_req: function_input.assembly_target_req
                                                     };

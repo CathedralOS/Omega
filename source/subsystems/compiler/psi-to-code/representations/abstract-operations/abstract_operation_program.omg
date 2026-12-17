@@ -286,6 +286,9 @@ public data AdmittedFunctionInput [copy] {
     parameter_types: [u8; MAX_ABSTRACT_CALL_ARGS];
     result_kind: u8;
     result_scalar_type: u8;
+    // The declaration's storage identity is shared with callers. Its
+    // place and any register carrying the value are machine-local.
+    result_structural_type: u64;
     blocks_start: u64;
     blocks_len: u64;
 }
