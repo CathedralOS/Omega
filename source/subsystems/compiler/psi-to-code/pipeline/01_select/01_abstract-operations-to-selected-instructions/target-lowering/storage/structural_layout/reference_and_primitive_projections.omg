@@ -69,8 +69,7 @@ machine copy_runtime_indices_loop(
     terminates by source_count - cursor_index
 {
     match cursor_index == source_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             destination_indices[destination_start + cursor_index] = source_indices[cursor_index];
             copy_runtime_indices_loop(source_indices, source_count, cursor_index + 1u64, destination_indices, destination_start)
@@ -1452,8 +1451,7 @@ public machine runtime_borrowed_projection_at(
                                                                         true -> {
                                                                             output_indices[0u64] = first_step.selector;
                                                                         },
-                                                                        false -> {
-                                                                        }
+                                                                        false -> {}
                                                                     };
                                                                     copy_runtime_indices_loop(
                                                                         @tail_indices[..],
@@ -1862,8 +1860,7 @@ public machine runtime_leaf_copy_projection_at(
                                                                                         true -> {
                                                                                             output_indices[0u64] = first_step.selector;
                                                                                         },
-                                                                                        false -> {
-                                                                                        }
+                                                                                        false -> {}
                                                                                     };
                                                                                     copy_runtime_indices_loop(
                                                                                         @tail_indices[..],
@@ -1905,8 +1902,7 @@ public machine runtime_leaf_copy_projection_at(
                                                                                 true -> {
                                                                                     output_indices[0u64] = first_step.selector;
                                                                                 },
-                                                                                false -> {
-                                                                                }
+                                                                                false -> {}
                                                                             };
                                                                             copy_runtime_indices_loop(
                                                                                 @tail_indices[..],
@@ -2512,8 +2508,7 @@ public machine reference_formation_indices(
                                                                 true -> {
                                                                     output_indices[0u64] = first_step.selector;
                                                                 },
-                                                                false -> {
-                                                                }
+                                                                false -> {}
                                                             };
                                                             copy_runtime_indices_loop(
                                                                 @tail_indices[..],
@@ -2537,6 +2532,691 @@ public machine reference_formation_indices(
                             }
                         }
                     }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Flat-CSR iterative-DFS reference leaf-path collector
+// (1:1 port of `target_lowering/control_flow/references/projection.rs::leaf_paths`,
+// using a zero-clone `PendingLeafFrame` stack, a single reusable `current_path`
+// buffer, and flat `u32` CSR `out_offsets` + `out_segments`).
+// =========================================================================
+
+public data PendingLeafFrame [copy] {
+    type_identity: u64;
+    parent_depth: u32;
+    has_first_segment: bool;
+    first_segment: |layout_base|::PathSegment;
+    has_second_segment: bool;
+    second_segment: |layout_base|::PathSegment;
+}
+
+public data LeafPathsCsrResult [copy] {
+    ok: bool;
+    leaf_count: u64;
+    segment_count: u64;
+}
+
+data PushStackStep [copy] {
+    ok: bool;
+    pending_len: u64;
+}
+
+machine make_empty_leaf_segment(
+) -> |layout_base|::PathSegment {
+    |layout_base|::PathSegment {
+        kind: |layout_base|::SEGMENT_KIND_FIELD,
+        field_identity: 0u32,
+        case_identity: 0u32,
+        fixed_index: 0u64,
+        index_value: 0u64,
+        obligation_identity: 0u64,
+        range_start: 0u64,
+        range_end: 0u64
+    }
+}
+
+machine make_field_leaf_segment(
+    field_identity: u32
+) -> |layout_base|::PathSegment {
+    |layout_base|::PathSegment {
+        kind: |layout_base|::SEGMENT_KIND_FIELD,
+        field_identity: field_identity,
+        case_identity: 0u32,
+        fixed_index: 0u64,
+        index_value: 0u64,
+        obligation_identity: 0u64,
+        range_start: 0u64,
+        range_end: 0u64
+    }
+}
+
+machine make_case_leaf_segment(
+    case_identity: u32
+) -> |layout_base|::PathSegment {
+    |layout_base|::PathSegment {
+        kind: |layout_base|::SEGMENT_KIND_CASE,
+        field_identity: 0u32,
+        case_identity: case_identity,
+        fixed_index: 0u64,
+        index_value: 0u64,
+        obligation_identity: 0u64,
+        range_start: 0u64,
+        range_end: 0u64
+    }
+}
+
+machine make_fixed_index_leaf_segment(
+    fixed_index: u64
+) -> |layout_base|::PathSegment {
+    |layout_base|::PathSegment {
+        kind: |layout_base|::SEGMENT_KIND_FIXED_INDEX,
+        field_identity: 0u32,
+        case_identity: 0u32,
+        fixed_index: fixed_index,
+        index_value: 0u64,
+        obligation_identity: 0u64,
+        range_start: 0u64,
+        range_end: 0u64
+    }
+}
+
+machine type_row_contains_reference(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    type_contains_reference: @[bool],
+    type_identity: u64
+) -> bool
+    requires type_count <= type_rows.length && type_count <= type_contains_reference.length
+{
+    let found: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(type_rows, type_count, type_identity);
+    transition found.found && found.row_index < type_count {
+        true -> type_contains_reference[found.row_index],
+        false -> false
+    }
+}
+
+machine copy_path_segments_loop(
+    src: @[|layout_base|::PathSegment],
+    dst: @mutable [|layout_base|::PathSegment],
+    dst_start: u64,
+    len: u64,
+    idx: u64
+)
+    requires len <= src.length && dst_start <= dst.length && len <= dst.length - dst_start && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> {},
+        true -> {
+            dst[dst_start + idx] = src[idx];
+            copy_path_segments_loop(src, dst, dst_start, len, idx + 1u64)
+        }
+    }
+}
+
+machine push_fields_reverse_loop(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    type_contains_reference: @[bool],
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    field_start: u64,
+    field_end: u64,
+    has_case: bool,
+    case_identity: u32,
+    parent_depth: u32,
+    leaf_count: u64,
+    maximum_leaves: u64,
+    pending_stack: @mutable [PendingLeafFrame],
+    pending_len: u64
+) -> PushStackStep
+    requires type_count <= type_rows.length && type_count <= type_contains_reference.length
+    requires field_start <= field_end && field_end <= field_rows.length
+    requires leaf_count <= maximum_leaves && pending_len <= pending_stack.length
+    ensures result.pending_len <= pending_stack.length
+    terminates by field_end - field_start
+{
+    transition field_end == field_start {
+        true -> PushStackStep { ok: true, pending_len: pending_len },
+        false -> {
+            let next_end: u64 = field_end - 1u64;
+            let field: |layout_base|::StructuralFieldRow = field_rows[next_end];
+            let keep: bool = !field.is_erased_relevance && field.field_type_kind == |layout_base|::FIELD_TYPE_STRUCTURAL && type_row_contains_reference(
+                type_rows,
+                type_count,
+                type_contains_reference,
+                field.structural_target
+            );
+            transition keep {
+                false ->
+                    push_fields_reverse_loop(
+                        type_rows,
+                        type_count,
+                        type_contains_reference,
+                        field_rows,
+                        field_start,
+                        next_end,
+                        has_case,
+                        case_identity,
+                        parent_depth,
+                        leaf_count,
+                        maximum_leaves,
+                        pending_stack,
+                        pending_len
+                    ),
+                true -> {
+                    transition pending_len < maximum_leaves - leaf_count && pending_len < pending_stack.length {
+                        false -> PushStackStep { ok: false, pending_len: pending_len },
+                        true -> {
+                            let frame: PendingLeafFrame = match has_case {
+                                true ->
+                                    PendingLeafFrame {
+                                        type_identity: field.structural_target,
+                                        parent_depth: parent_depth,
+                                        has_first_segment: true,
+                                        first_segment: make_case_leaf_segment(case_identity),
+                                        has_second_segment: true,
+                                        second_segment: make_field_leaf_segment(field.field_identity)
+                                    },
+                                false ->
+                                    PendingLeafFrame {
+                                        type_identity: field.structural_target,
+                                        parent_depth: parent_depth,
+                                        has_first_segment: true,
+                                        first_segment: make_field_leaf_segment(field.field_identity),
+                                        has_second_segment: false,
+                                        second_segment: make_empty_leaf_segment()
+                                    }
+                            };
+                            pending_stack[pending_len] = frame;
+                            push_fields_reverse_loop(
+                                type_rows,
+                                type_count,
+                                type_contains_reference,
+                                field_rows,
+                                field_start,
+                                next_end,
+                                has_case,
+                                case_identity,
+                                parent_depth,
+                                leaf_count,
+                                maximum_leaves,
+                                pending_stack,
+                                pending_len + 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_sum_cases_reverse_loop(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    type_contains_reference: @[bool],
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    case_start: u64,
+    case_end: u64,
+    parent_depth: u32,
+    leaf_count: u64,
+    maximum_leaves: u64,
+    pending_stack: @mutable [PendingLeafFrame],
+    pending_len: u64
+) -> PushStackStep
+    requires type_count <= type_rows.length && type_count <= type_contains_reference.length
+    requires case_start <= case_end && case_end <= sum_cases.length
+    requires leaf_count <= maximum_leaves && pending_len <= pending_stack.length
+    ensures result.pending_len <= pending_stack.length
+    terminates by case_end - case_start
+{
+    transition case_end == case_start {
+        true -> PushStackStep { ok: true, pending_len: pending_len },
+        false -> {
+            let next_end: u64 = case_end - 1u64;
+            let case_row: |layout_base|::SumCaseRow = sum_cases[next_end];
+            let cf_start: u64 = case_row.field_start;
+            let cf_count: u64 = case_row.field_count;
+            transition cf_start <= field_rows.length && cf_count <= field_rows.length - cf_start {
+                false -> PushStackStep { ok: false, pending_len: pending_len },
+                true -> {
+                    let cf_end: u64 = cf_start + cf_count;
+                    let pushed: PushStackStep = push_fields_reverse_loop(
+                        type_rows,
+                        type_count,
+                        type_contains_reference,
+                        field_rows,
+                        cf_start,
+                        cf_end,
+                        true,
+                        case_row.case_identity,
+                        parent_depth,
+                        leaf_count,
+                        maximum_leaves,
+                        pending_stack,
+                        pending_len
+                    );
+                    transition pushed.ok {
+                        false -> pushed,
+                        true ->
+                            push_sum_cases_reverse_loop(
+                                type_rows,
+                                type_count,
+                                type_contains_reference,
+                                field_rows,
+                                sum_cases,
+                                case_start,
+                                next_end,
+                                parent_depth,
+                                leaf_count,
+                                maximum_leaves,
+                                pending_stack,
+                                pushed.pending_len
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_fixed_array_reverse_loop(
+    element_type: u64,
+    remaining_elements: u64,
+    parent_depth: u32,
+    pending_stack: @mutable [PendingLeafFrame],
+    pending_len: u64
+) -> PushStackStep
+    requires pending_len <= pending_stack.length
+    ensures result.pending_len <= pending_stack.length
+    terminates by remaining_elements
+{
+    transition remaining_elements == 0u64 {
+        true -> PushStackStep { ok: true, pending_len: pending_len },
+        false -> {
+            transition pending_len < pending_stack.length {
+                false -> PushStackStep { ok: false, pending_len: pending_len },
+                true -> {
+                    let elem_idx: u64 = remaining_elements - 1u64;
+                    pending_stack[pending_len] = PendingLeafFrame {
+                        type_identity: element_type,
+                        parent_depth: parent_depth,
+                        has_first_segment: true,
+                        first_segment: make_fixed_index_leaf_segment(elem_idx),
+                        has_second_segment: false,
+                        second_segment: make_empty_leaf_segment()
+                    };
+                    push_fixed_array_reverse_loop(element_type, elem_idx, parent_depth, pending_stack, pending_len + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine collect_leaf_paths_dfs_loop(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    type_contains_reference: @[bool],
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    maximum_leaves: u64,
+    pending_stack: @mutable [PendingLeafFrame],
+    pending_len: u64,
+    current_path: @mutable [|layout_base|::PathSegment],
+    out_offsets: @mutable [u32],
+    out_segments: @mutable [|layout_base|::PathSegment],
+    leaf_count: u64,
+    segment_count: u64,
+    step_budget: u64
+) -> LeafPathsCsrResult
+    requires type_count <= type_rows.length && type_count <= type_contains_reference.length
+    requires maximum_leaves <= 1048576u64 && leaf_count <= maximum_leaves
+    requires pending_len <= pending_stack.length
+    requires segment_count <= out_segments.length
+    terminates by step_budget
+{
+    transition pending_len == 0u64 {
+        true -> LeafPathsCsrResult {
+                ok: true,
+                leaf_count: leaf_count,
+                segment_count: segment_count
+            },
+        false -> {
+            transition step_budget == 0u64 {
+                true -> LeafPathsCsrResult { ok: false, leaf_count: 0u64, segment_count: 0u64 },
+                false -> {
+                    let popped_len: u64 = pending_len - 1u64;
+                    let frame: PendingLeafFrame = pending_stack[popped_len];
+                    let base_depth: u64 = frame.parent_depth as u64;
+                    let step1: PushStackStep = match frame.has_first_segment {
+                        false -> PushStackStep {
+                                ok: base_depth <= current_path.length,
+                                pending_len: base_depth
+                            },
+                        true ->
+                            match base_depth < current_path.length {
+                                false -> PushStackStep { ok: false, pending_len: 0u64 },
+                                true -> {
+                                    current_path[base_depth] = frame.first_segment;
+                                    PushStackStep { ok: true, pending_len: base_depth + 1u64 }
+                                }
+                            }
+                    };
+                    transition !step1.ok {
+                        true -> LeafPathsCsrResult { ok: false, leaf_count: 0u64, segment_count: 0u64 },
+                        false -> {
+                            let path_len1: u64 = step1.pending_len;
+                            let step2: PushStackStep = match frame.has_second_segment {
+                                false -> PushStackStep { ok: path_len1 <= current_path.length, pending_len: path_len1 },
+                                true ->
+                                    match path_len1 < current_path.length {
+                                        false -> PushStackStep { ok: false, pending_len: 0u64 },
+                                        true -> {
+                                            current_path[path_len1] = frame.second_segment;
+                                            PushStackStep { ok: true, pending_len: path_len1 + 1u64 }
+                                        }
+                                    }
+                            };
+                            transition !step2.ok || step2.pending_len > current_path.length {
+                                true -> LeafPathsCsrResult { ok: false, leaf_count: 0u64, segment_count: 0u64 },
+                                false -> {
+                                    let path_len: u64 = step2.pending_len;
+                                    let found: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(
+                                        type_rows,
+                                        type_count,
+                                        frame.type_identity
+                                    );
+                                    transition !found.found {
+                                        true ->
+                                            collect_leaf_paths_dfs_loop(
+                                                type_rows,
+                                                type_count,
+                                                type_contains_reference,
+                                                field_rows,
+                                                sum_cases,
+                                                maximum_leaves,
+                                                pending_stack,
+                                                popped_len,
+                                                current_path,
+                                                out_offsets,
+                                                out_segments,
+                                                leaf_count,
+                                                segment_count,
+                                                step_budget - 1u64
+                                            ),
+                                        false -> {
+                                            let row: |layout_base|::StructuralTypeRow = found.row;
+                                            transition row.shape_kind == |layout_base|::SHAPE_KIND_REFERENCE {
+                                                true -> {
+                                                    transition leaf_count < maximum_leaves && leaf_count + 1u64 < out_offsets.length && path_len <= current_path.length
+                                                            && path_len <= out_segments.length - segment_count && segment_count <= 4294967295u64
+                                                            && path_len <= 4294967295u64 - segment_count {
+                                                        false -> LeafPathsCsrResult { ok: false, leaf_count: 0u64, segment_count: 0u64 },
+                                                        true -> {
+                                                            copy_path_segments_loop(current_path, out_segments, segment_count, path_len, 0u64);
+                                                            let next_seg_count: u64 = segment_count + path_len;
+                                                            out_offsets[leaf_count + 1u64] = next_seg_count as u32;
+                                                            collect_leaf_paths_dfs_loop(
+                                                                type_rows,
+                                                                type_count,
+                                                                type_contains_reference,
+                                                                field_rows,
+                                                                sum_cases,
+                                                                maximum_leaves,
+                                                                pending_stack,
+                                                                popped_len,
+                                                                current_path,
+                                                                out_offsets,
+                                                                out_segments,
+                                                                leaf_count + 1u64,
+                                                                next_seg_count,
+                                                                step_budget - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    let is_record_or_sum: bool = row.shape_kind == |layout_base|::SHAPE_KIND_RECORD || row.shape_kind == |layout_base|::SHAPE_KIND_SUM
+                                                        || row.shape_kind == |layout_base|::SHAPE_KIND_MIXED || row.shape_kind == |layout_base|::SHAPE_KIND_TARGET_SUM;
+                                                    transition is_record_or_sum {
+                                                        true -> {
+                                                            let rf_start: u64 = row.field_start;
+                                                            let rf_count: u64 = row.field_count;
+                                                            let rc_start: u64 = row.case_start;
+                                                            let rc_count: u64 = row.case_count;
+                                                            transition path_len <= 4294967295u64 && rf_start <= field_rows.length && rf_count <= field_rows.length - rf_start
+                                                                    && rc_start <= sum_cases.length && rc_count <= sum_cases.length - rc_start {
+                                                                false -> LeafPathsCsrResult { ok: false, leaf_count: 0u64, segment_count: 0u64 },
+                                                                true -> {
+                                                                    let parent_u32: u32 = path_len as u32;
+                                                                    let after_cases: PushStackStep = push_sum_cases_reverse_loop(
+                                                                        type_rows,
+                                                                        type_count,
+                                                                        type_contains_reference,
+                                                                        field_rows,
+                                                                        sum_cases,
+                                                                        rc_start,
+                                                                        rc_start + rc_count,
+                                                                        parent_u32,
+                                                                        leaf_count,
+                                                                        maximum_leaves,
+                                                                        pending_stack,
+                                                                        popped_len
+                                                                    );
+                                                                    transition !after_cases.ok {
+                                                                        true -> LeafPathsCsrResult { ok: false, leaf_count: 0u64, segment_count: 0u64 },
+                                                                        false -> {
+                                                                            let after_direct: PushStackStep = push_fields_reverse_loop(
+                                                                                type_rows,
+                                                                                type_count,
+                                                                                type_contains_reference,
+                                                                                field_rows,
+                                                                                rf_start,
+                                                                                rf_start + rf_count,
+                                                                                false,
+                                                                                0u32,
+                                                                                parent_u32,
+                                                                                leaf_count,
+                                                                                maximum_leaves,
+                                                                                pending_stack,
+                                                                                after_cases.pending_len
+                                                                            );
+                                                                            transition !after_direct.ok {
+                                                                                true -> LeafPathsCsrResult { ok: false, leaf_count: 0u64, segment_count: 0u64 },
+                                                                                false ->
+                                                                                    collect_leaf_paths_dfs_loop(
+                                                                                        type_rows,
+                                                                                        type_count,
+                                                                                        type_contains_reference,
+                                                                                        field_rows,
+                                                                                        sum_cases,
+                                                                                        maximum_leaves,
+                                                                                        pending_stack,
+                                                                                        after_direct.pending_len,
+                                                                                        current_path,
+                                                                                        out_offsets,
+                                                                                        out_segments,
+                                                                                        leaf_count,
+                                                                                        segment_count,
+                                                                                        step_budget - 1u64
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            transition row.shape_kind == |layout_base|::SHAPE_KIND_FIXED_ARRAY {
+                                                                false ->
+                                                                    collect_leaf_paths_dfs_loop(
+                                                                        type_rows,
+                                                                        type_count,
+                                                                        type_contains_reference,
+                                                                        field_rows,
+                                                                        sum_cases,
+                                                                        maximum_leaves,
+                                                                        pending_stack,
+                                                                        popped_len,
+                                                                        current_path,
+                                                                        out_offsets,
+                                                                        out_segments,
+                                                                        leaf_count,
+                                                                        segment_count,
+                                                                        step_budget - 1u64
+                                                                    ),
+                                                                true -> {
+                                                                    transition !type_row_contains_reference(
+                                                                            type_rows,
+                                                                            type_count,
+                                                                            type_contains_reference,
+                                                                            row.element_or_referent_type
+                                                                        ) {
+                                                                        true ->
+                                                                            collect_leaf_paths_dfs_loop(
+                                                                                type_rows,
+                                                                                type_count,
+                                                                                type_contains_reference,
+                                                                                field_rows,
+                                                                                sum_cases,
+                                                                                maximum_leaves,
+                                                                                pending_stack,
+                                                                                popped_len,
+                                                                                current_path,
+                                                                                out_offsets,
+                                                                                out_segments,
+                                                                                leaf_count,
+                                                                                segment_count,
+                                                                                step_budget - 1u64
+                                                                            ),
+                                                                        false -> {
+                                                                            transition row.has_literal_length && path_len <= 4294967295u64 && popped_len <= maximum_leaves - leaf_count
+                                                                                    && row.literal_length <= (maximum_leaves - leaf_count) - popped_len {
+                                                                                false -> LeafPathsCsrResult { ok: false, leaf_count: 0u64, segment_count: 0u64 },
+                                                                                true -> {
+                                                                                    let pushed_arr: PushStackStep = push_fixed_array_reverse_loop(
+                                                                                        row.element_or_referent_type,
+                                                                                        row.literal_length,
+                                                                                        path_len as u32,
+                                                                                        pending_stack,
+                                                                                        popped_len
+                                                                                    );
+                                                                                    transition !pushed_arr.ok {
+                                                                                        true ->
+                                                                                            LeafPathsCsrResult {
+                                                                                                ok: false,
+                                                                                                leaf_count: 0u64,
+                                                                                                segment_count: 0u64
+                                                                                            },
+                                                                                        false ->
+                                                                                            collect_leaf_paths_dfs_loop(
+                                                                                                type_rows,
+                                                                                                type_count,
+                                                                                                type_contains_reference,
+                                                                                                field_rows,
+                                                                                                sum_cases,
+                                                                                                maximum_leaves,
+                                                                                                pending_stack,
+                                                                                                pushed_arr.pending_len,
+                                                                                                current_path,
+                                                                                                out_offsets,
+                                                                                                out_segments,
+                                                                                                leaf_count,
+                                                                                                segment_count,
+                                                                                                step_budget - 1u64
+                                                                                            )
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_reference_leaf_paths_csr(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    type_contains_reference: @[bool],
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    root_type: u64,
+    maximum_leaves: u64,
+    pending_stack: @mutable [PendingLeafFrame],
+    current_path: @mutable [|layout_base|::PathSegment],
+    out_offsets: @mutable [u32],
+    out_segments: @mutable [|layout_base|::PathSegment]
+) -> LeafPathsCsrResult {
+    transition type_count <= type_rows.length && type_count <= type_contains_reference.length && maximum_leaves <= 1048576u64 && out_offsets.length > 0u64 {
+        false -> LeafPathsCsrResult { ok: false, leaf_count: 0u64, segment_count: 0u64 },
+        true -> {
+            out_offsets[0u64] = 0u32;
+            let root_found: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(type_rows, type_count, root_type);
+            transition !root_found.found || root_found.row_index >= type_count || !type_contains_reference[root_found.row_index] {
+                true -> LeafPathsCsrResult { ok: true, leaf_count: 0u64, segment_count: 0u64 },
+                false -> {
+                    transition root_found.row.shape_kind == |layout_base|::SHAPE_KIND_REFERENCE {
+                        true -> {
+                            transition maximum_leaves > 0u64 && out_offsets.length >= 2u64 {
+                                false -> LeafPathsCsrResult { ok: false, leaf_count: 0u64, segment_count: 0u64 },
+                                true -> {
+                                    out_offsets[1u64] = 0u32;
+                                    LeafPathsCsrResult { ok: true, leaf_count: 1u64, segment_count: 0u64 }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition pending_stack.length > 0u64 {
+                                false -> LeafPathsCsrResult { ok: false, leaf_count: 0u64, segment_count: 0u64 },
+                                true -> {
+                                    pending_stack[0u64] = PendingLeafFrame {
+                                        type_identity: root_type,
+                                        parent_depth: 0u32,
+                                        has_first_segment: false,
+                                        first_segment: make_empty_leaf_segment(),
+                                        has_second_segment: false,
+                                        second_segment: make_empty_leaf_segment()
+                                    };
+                                    let budget: u64 = (maximum_leaves + 1u64) * 64u64;
+                                    collect_leaf_paths_dfs_loop(
+                                        type_rows,
+                                        type_count,
+                                        type_contains_reference,
+                                        field_rows,
+                                        sum_cases,
+                                        maximum_leaves,
+                                        pending_stack,
+                                        1u64,
+                                        current_path,
+                                        out_offsets,
+                                        out_segments,
+                                        0u64,
+                                        0u64,
+                                        budget
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

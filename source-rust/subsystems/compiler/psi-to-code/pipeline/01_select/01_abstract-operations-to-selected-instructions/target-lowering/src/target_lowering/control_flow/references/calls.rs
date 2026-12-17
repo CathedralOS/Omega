@@ -281,8 +281,8 @@ pub(crate) fn boundary_result_references(
     }
     let paths = leaf_paths(types, result.structural_type, 4096)
         .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
-    for path in paths {
-        let carrier_type = leaf_type(types, result.structural_type, &path)
+    for path in paths.iter() {
+        let carrier_type = leaf_type(types, result.structural_type, path)
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
         let referent = referent(types, carrier_type)
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
@@ -299,7 +299,11 @@ pub(crate) fn boundary_result_references(
             referent,
             placed: None,
         };
-        if live.references.insert((result.place, path), leaf).is_some() {
+        if live
+            .references
+            .insert((result.place, path.to_vec()), leaf)
+            .is_some()
+        {
             return Err(LoweringError::unsupported_control_flow(function.machine));
         }
     }

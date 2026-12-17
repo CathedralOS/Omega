@@ -185,9 +185,10 @@ pub(crate) fn copied_leaves(
         // The pointee is outside the callee's local homes. Recover each copied
         // descriptor from the checked observation of its cell at this operation.
         let invalid = || LoweringError::unsupported_control_flow(function.machine);
-        for relative in leaf_paths(types, result.structural_type, 4096).ok_or_else(invalid)? {
+        let relative_paths = leaf_paths(types, result.structural_type, 4096).ok_or_else(invalid)?;
+        for relative in relative_paths.iter() {
             let mut selected = path.to_vec();
-            selected.extend_from_slice(&relative);
+            selected.extend_from_slice(relative);
             let mut resident = observations::observe(function, live, types, source, &selected)
                 .ok_or_else(invalid)?;
             if let Some(package) = package
@@ -195,13 +196,12 @@ pub(crate) fn copied_leaves(
             {
                 return Err(invalid());
             }
-            if leaf_type(types, result.structural_type, &relative) != Some(resident.carrier_type)
-                || leaf_referent(types, result.structural_type, &relative)
-                    != Some(resident.referent)
+            if leaf_type(types, result.structural_type, relative) != Some(resident.carrier_type)
+                || leaf_referent(types, result.structural_type, relative) != Some(resident.referent)
             {
                 return Err(invalid());
             }
-            copied.insert((result.place, relative), resident);
+            copied.insert((result.place, relative.to_vec()), resident);
         }
         return Ok(copied);
     };
@@ -280,13 +280,15 @@ pub(crate) fn copied_leaves(
         {
             let invalid = || LoweringError::unsupported_control_flow(function.machine);
             let normalized_prefix = normalize_element_view_slot(types, root, &prefix);
-            for relative in leaf_paths(types, result.structural_type, 4096).ok_or_else(invalid)? {
+            let relative_paths =
+                leaf_paths(types, result.structural_type, 4096).ok_or_else(invalid)?;
+            for relative in relative_paths.iter() {
                 let mut slot = normalized_prefix.clone();
-                slot.extend_from_slice(&relative);
+                slot.extend_from_slice(relative);
                 let storage_carrier =
-                    leaf_type(types, storage_type, &relative).ok_or_else(invalid)?;
+                    leaf_type(types, storage_type, relative).ok_or_else(invalid)?;
                 let storage_referent =
-                    leaf_referent(types, storage_type, &relative).ok_or_else(invalid)?;
+                    leaf_referent(types, storage_type, relative).ok_or_else(invalid)?;
                 let mut original = ReferenceStorage {
                     root: ReferenceRoot::incoming_contents(carrier, slot),
                     carrier_type: storage_carrier,
@@ -299,15 +301,15 @@ pub(crate) fn copied_leaves(
                     return Err(invalid());
                 }
                 let carrier_type =
-                    leaf_type(types, result.structural_type, &relative).ok_or_else(invalid)?;
+                    leaf_type(types, result.structural_type, relative).ok_or_else(invalid)?;
                 if carrier_type != original.carrier_type
-                    || leaf_referent(types, result.structural_type, &relative)
+                    || leaf_referent(types, result.structural_type, relative)
                         != Some(original.referent)
                 {
                     return Err(invalid());
                 }
                 candidates
-                    .get_or_insert_with(relative, Vec::new)
+                    .get_or_insert_with(relative.to_vec(), Vec::new)
                     .push(original);
             }
         }
