@@ -7,6 +7,7 @@ use argument_binding.omg as ab;
 use complete_values.omg as cv;
 use custody.omg as cu;
 use field_stores.omg as fs;
+use memory_custody_entrypoints.omg as mce;
 
 public trait InterpreterMemoryCustodyTests {
     machine run()
@@ -1342,4 +1343,30 @@ public machine test_intrusive_unbounded_claim_transfer_matching()
         @mutable out_callee[..]
     );
     assert_true(bad_cap.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH);
+}
+
+public machine test_wired_all_memory_custody_entrypoints()
+    satisfies InterpreterMemoryCustodyTests::run
+    crashes? Trap
+{
+    // 1. affine_frontier.omg
+    let root: |af|::PathKey = |mce|::custody_empty_path();
+    assert_true(root.len == 0u64);
+
+    // 2. argument_binding.omg
+    assert_true(|mce|::custody_is_exclusive_access(|af|::ACCESS_MUTABLE_BORROW));
+    assert_true(!|mce|::custody_is_exclusive_access(|af|::ACCESS_SHARED_BORROW));
+
+    // 3. complete_values.omg (empty frontier has no component prefix)
+    mutable ft: |af|::FrontierTable;
+    let empty_claims: [|af|::ClaimEntry; 0] = [];
+    let cp: |cv|::CompleteComponentPrefix = |mce|::custody_resolve_complete_component_prefix(@ft, @empty_claims[..], 1u64, root);
+    assert_true(cp.ok && !cp.has_component);
+
+    // 4. custody.omg
+    assert_true(|mce|::custody_live_claim_path_multiplicity(root, |af|::MULT_AFFINE) == |af|::MULT_AFFINE);
+
+    // 5. field_stores.omg (non-owned store restores with no-op)
+    let rsr: |fs|::RestoreStoreResult = |mce|::custody_restore_store_frontier(@ft, 1u64, false, false, root, 0u64);
+    assert_true(rsr.resulting_count == 0u64);
 }

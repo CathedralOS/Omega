@@ -1,0 +1,54 @@
+// Unified entrypoints for all 5 `interpreter_memory_custody` modules:
+// `affine_frontier`, `argument_binding`, `complete_values`, `custody`,
+// and `field_stores`.
+
+use affine_frontier.omg as af;
+use argument_binding.omg as ab;
+use complete_values.omg as cv;
+use custody.omg as cu;
+use field_stores.omg as fs;
+
+// 1. affine_frontier.omg
+public machine custody_empty_path(
+) -> |af|::PathKey {
+    |af|::empty_path()
+}
+
+// 2. argument_binding.omg
+public machine custody_is_exclusive_access(
+    access: u8
+) -> bool {
+    |ab|::is_exclusive_access(access)
+}
+
+// 3. complete_values.omg
+public machine custody_resolve_complete_component_prefix(
+    frontier: @|af|::FrontierTable,
+    claims: @[|af|::ClaimEntry],
+    place: u64,
+    region: |af|::PathKey
+) -> |cv|::CompleteComponentPrefix {
+    |cv|::resolve_complete_component_prefix(frontier, claims, place, region)
+}
+
+// 4. custody.omg
+public machine custody_live_claim_path_multiplicity(
+    path: |af|::PathKey,
+    declared: u8
+) -> u8
+    reaches none
+{
+    |cu|::live_claim_path_multiplicity(path, declared)
+}
+
+// 5. field_stores.omg
+public machine custody_restore_store_frontier(
+    table: @|af|::FrontierTable,
+    destination: u64,
+    has_referent_in_path: bool,
+    is_owned_affine: bool,
+    selected_path: |af|::PathKey,
+    parent_expected_children: u64
+) -> |fs|::RestoreStoreResult {
+    |fs|::restore_store_frontier(table, destination, has_referent_in_path, is_owned_affine, selected_path, parent_expected_children)
+}

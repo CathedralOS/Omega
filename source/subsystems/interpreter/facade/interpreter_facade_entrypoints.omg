@@ -1,0 +1,51 @@
+// Unified entrypoints for all 6 `interpreter_facade` modules:
+// `admission_and_funding`, `components`, `dispatch_and_frames`,
+// `host_boundary`, `interpreter`, and `memory_and_records`.
+
+use admission_and_funding.omg as admit;
+use components.omg as comp;
+use dispatch_and_frames.omg as disp;
+use host_boundary.omg as hb;
+use interpreter.omg as interp;
+use memory_and_records.omg as memrec;
+
+// 1. admission_and_funding.omg
+public machine facade_admit_embedded_instance_entry(
+    request: @|admit|::InstanceAdmissionRequest
+) -> |admit|::InstanceAdmissionOutcome {
+    |admit|::admit_embedded_instance_entry(request)
+}
+
+// 2. components.omg
+public machine facade_empty_component_binding(
+) -> |comp|::TerminalComponentBinding {
+    |comp|::empty_component_binding()
+}
+
+// 3. dispatch_and_frames.omg
+public machine facade_execute_vm_scalar_step_and_edge(
+    request: @|disp|::VmScalarDispatchRequest
+) -> |disp|::VmScalarDispatchOutcome {
+    |disp|::execute_vm_scalar_step_and_edge(request)
+}
+
+// 4. host_boundary.omg
+public machine facade_empty_hosted_program(
+    error_code: u8
+) -> |hb|::HostedTerminalProgram {
+    |hb|::empty_hosted_program(error_code)
+}
+
+// 5. interpreter.omg
+public machine facade_empty_program_handle(
+    status: u8
+) -> |interp|::TerminalProgramHandle {
+    |interp|::empty_program_handle(status)
+}
+
+// 6. memory_and_records.omg
+public machine facade_admit_memory_extent_and_home(
+    request: @|memrec|::MemoryExtentAndHomeRequest
+) -> |memrec|::MemoryExtentAndHomeOutcome {
+    |memrec|::admit_memory_extent_and_home(request)
+}
