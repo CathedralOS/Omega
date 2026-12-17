@@ -1,0 +1,88 @@
+// Package facade wiring all 5 `target_bound_proposal` modules
+// (`boundary_application_settlement`, `callback_settlement`,
+// `comparison_settlement`, `component_inputs`, `native_proposal`) behind a
+// single package entrypoint.
+
+use boundary_application_settlement.omg as bas;
+use callback_settlement.omg as cb;
+use comparison_settlement.omg as cmp;
+use component_inputs.omg as ci;
+use native_proposal.omg as np;
+
+public machine prop_settle_boundary_applications(
+    demands_terminal_psi: u64,
+    artifact_semantic_psi: u64,
+    demands: @[|bas|::BoundaryDemandRow],
+    demand_count: u64,
+    bindings: @[|bas|::NativeBindingCandidate],
+    binding_count: u64,
+    calling: @[|bas|::OpaqueCallingRow],
+    calling_count: u64,
+    has_profile: bool,
+    profile_target_id: u32,
+    out_native_ops: @mutable [u64],
+    out_provider_ops: @mutable [u64]
+) -> |bas|::BoundarySettlementOutcome
+    requires demand_count <= demands.length
+        && demand_count <= out_provider_ops.length
+        && binding_count <= bindings.length
+        && binding_count <= 1000000u64
+        && calling_count <= calling.length
+{
+    |bas|::settle_boundary_applications(
+        demands_terminal_psi,
+        artifact_semantic_psi,
+        demands,
+        demand_count,
+        bindings,
+        binding_count,
+        calling,
+        calling_count,
+        has_profile,
+        profile_target_id,
+        out_native_ops,
+        out_provider_ops
+    )
+}
+
+public machine prop_callback_key_eq(
+    left: |cb|::CallbackOpKey,
+    right: |cb|::CallbackOpKey
+) -> bool {
+    |cb|::key_eq(left, right)
+}
+
+public machine prop_validate_comparison_scope(
+    module_machines: @[u64],
+    mod_len: u64,
+    scope_machines: @[u64],
+    scope_len: u64
+) -> bool
+    requires mod_len <= module_machines.length && scope_len <= scope_machines.length
+{
+    |cmp|::validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)
+}
+
+public machine prop_component_import_matches(
+    imp: |ci|::ComponentImportHeader,
+    receiver_psi: u64,
+    plan_digest: u64
+) -> bool {
+    |ci|::component_import_matches(imp, receiver_psi, plan_digest)
+}
+
+public machine prop_sort_authority_permissions(
+    rows: @mutable [|np|::AuthorityPermissionRow],
+    len: u64
+)
+    requires len <= rows.length
+{
+    |np|::sort_authority_permissions(rows, len);
+}
+
+public machine prop_permission_less(
+    left: |np|::AuthorityPermissionRow,
+    right: |np|::AuthorityPermissionRow
+) -> bool {
+    |np|::permission_less(left, right)
+}

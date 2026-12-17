@@ -8,6 +8,7 @@ use entry_signature.omg as es;
 use physical_contract.omg as pc;
 use hosted_receiver.omg as hr;
 use storage_binding.omg as sb;
+use program_entry_contracts_entrypoints.omg as pece;
 
 public trait ProgramEntryContractsTests {
     machine run()
@@ -258,4 +259,29 @@ public machine test_physical_receiver_and_storage_binding()
     mutable empty_method_spec: |sb|::StorageBindingSpec = bspec;
     empty_method_spec.semantic_arrival_requirement = |es|::TextSpan { start: 0, len: 21 };
     require_true(|sb|::validate_storage_entry_binding(empty_method_spec, @good_method[..], @btext[..]) == |sb|::BIND_UNQUALIFIED_REQUIREMENT);
+}
+
+public machine test_wired_all_program_entry_contracts_entrypoints()
+    satisfies ProgramEntryContractsTests::run
+    crashes? Trap
+{
+    // 1. entry_signature
+    require_true(|pece|::pec_is_power_of_two_u16(8u16) && !|pece|::pec_is_power_of_two_u16(0u16));
+    let ext: |es|::ExtentValueLayout = |pece|::pec_canonical_extent_layout();
+    require_true(ext.shape.byte_size == 16u32 && ext.shape.alignment == 8u16);
+
+    // 2. hosted_receiver
+    require_true(|pece|::pec_supports_hosted_receiver_profile(|tp|::PROFILE_LINUX_X64));
+    require_true(!|pece|::pec_supports_hosted_receiver_profile(255u8));
+
+    // 3. physical_contract (negative twin: empty arrival requirement fails closed)
+    let empty_phys: |pc|::PhysicalContractSpec = |pc|::PhysicalContractSpec { .. };
+    let empty_spans: [|es|::TextSpan; 0] = [];
+    require_true(|pece|::pec_validate_physical_contract(empty_phys, @empty_spans[..]) == |pc|::PHYS_NO_ARRIVAL_REQUIREMENT);
+
+    // 4. storage_binding (negative twin: empty requirement fails closed)
+    let empty_bind: |sb|::StorageBindingSpec = |sb|::StorageBindingSpec { .. };
+    let empty_methods: [|sb|::SchemaMethodRow; 0] = [];
+    let empty_text: [u8; 0] = [];
+    require_true(|pece|::pec_validate_storage_entry_binding(empty_bind, @empty_methods[..], @empty_text[..]) == |sb|::BIND_UNQUALIFIED_REQUIREMENT);
 }
