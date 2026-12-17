@@ -30,7 +30,7 @@ public machine type_resolved_file(
         true -> {
             let empty: [u32; 1] = [0u32];
             type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
-            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, typed);
+            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, typed);
             type_page_bodies(source, roots, resolved, @empty[..0], item_count, false, typed);
             |stage03_type|::complete_stored_fields(resolved, typed);
         }
@@ -52,7 +52,7 @@ public machine type_file_headers(
         true -> {
             let empty: [u32; 1] = [0u32];
             type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
-            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, typed);
+            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, typed);
             type_non_machine_bodies(source, roots, resolved, @empty[..0], 0u64, item_count, typed);
             |stage03_type|::complete_stored_fields(resolved, typed);
         }
@@ -156,6 +156,7 @@ machine type_signatures(
     root_index: u64,
     limit: u64,
     member_owner: u32,
+    headers_only: bool,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires root_index <= limit && limit <= roots.items.length
@@ -200,26 +201,43 @@ machine type_signatures(
                     |trait_arguments|::check(source, roots, resolved, root_syms, declaration, typed);
                     let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONFORMANCE, typed);
                     match owner != |rside|::SYMBOL_NONE && |tside|::is_ok(typed) {
-                        true -> type_conformance_member_signatures(roots, resolved, declaration.members, owner, 0, typed),
+                        true -> type_conformance_member_signatures(roots, resolved, declaration.members, owner, headers_only, 0, typed),
                         false -> {}
                     };
                 },
                 |parser|::Root::Trait { declaration } -> {
                     let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_TRAIT, typed);
-                    type_requirements(roots, resolved, declaration.machines, owner, declaration.is_boundary, 0, typed);
+                    type_requirements(roots, resolved, declaration.machines, owner, declaration.is_boundary, headers_only, 0, typed);
                 },
                 |parser|::Root::Machine { declaration } -> {
                     let machine_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
                     match |rside|::body_deferred(resolved, machine_sym) {
                         true -> {},
-                        false -> |type_declarations|::type_machine_signature(@roots.tables, resolved, @roots.parameters, declaration, machine_sym, typed)
+                        false -> type_signature(roots, resolved, declaration, machine_sym, headers_only, typed)
                     };
                 },
                 _ -> {}
             };
-            type_signatures(source, roots, resolved, root_syms, root_index + 1u64, limit, member_owner, typed)
+            type_signatures(source, roots, resolved, root_syms, root_index + 1u64, limit, member_owner, headers_only, typed)
         },
         false -> {}
+    }
+
+    // resolve_machine_header stops at the outer signature. A nested
+    // machine belongs to the body, so its references only have bindings
+    // on the executable pass.
+    machine type_signature(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        declaration: |machine_decl|::Machine,
+        symbol: u32,
+        headers_only: bool,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) {
+        match headers_only {
+            true -> |type_declarations|::type_machine_header(@roots.tables, resolved, @roots.parameters, declaration, symbol, typed),
+            false -> |type_declarations|::type_machine_signature(@roots.tables, resolved, @roots.parameters, declaration, symbol, typed)
+        }
     }
 
     machine type_requirements(
@@ -228,6 +246,7 @@ machine type_signatures(
         signatures: |rel|::PageHandleSpan,
         owner: u32,
         boundary: bool,
+        headers_only: bool,
         offset: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
@@ -245,7 +264,7 @@ machine type_signatures(
                 transition symbol != |rside|::SYMBOL_NONE && slot < roots.signatures.items.length {
                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                     true -> {
-                        |type_declarations|::type_machine_signature(@roots.tables, resolved, @roots.parameters, roots.signatures.items[slot], symbol, typed);
+                        type_signature(roots, resolved, roots.signatures.items[slot], symbol, headers_only, typed);
                         let id: u64 = symbol as u64;
                         match boundary && id > 0 && id <= typed.boundary_owner.length && id <= typed.boundary_crashes.length {
                             true -> {
@@ -264,7 +283,7 @@ machine type_signatures(
                             },
                             false -> {}
                         };
-                        type_requirements(roots, resolved, signatures, owner, boundary, offset + 1, typed)
+                        type_requirements(roots, resolved, signatures, owner, boundary, headers_only, offset + 1, typed)
                     }
                 }
             }
@@ -374,6 +393,7 @@ machine type_signatures(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         members: |rel|::PageHandleSpan,
         owner: u32,
+        headers_only: bool,
         offset: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
@@ -398,20 +418,12 @@ machine type_signatures(
                                     member_symbol == |rside|::SYMBOL_NONE ->
                                         |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                                     |rside|::body_deferred(resolved, member_symbol) -> {},
-                                    _ ->
-                                        |type_declarations|::type_machine_signature(
-                                            @roots.tables,
-                                            resolved,
-                                            @roots.parameters,
-                                            member_decl,
-                                            member_symbol,
-                                            typed
-                                        )
+                                    _ -> type_signature(roots, resolved, member_decl, member_symbol, headers_only, typed)
                                 };
                             },
                             _ -> {}
                         };
-                        type_conformance_member_signatures(roots, resolved, members, owner, offset + 1, typed)
+                        type_conformance_member_signatures(roots, resolved, members, owner, headers_only, offset + 1, typed)
                     }
                 }
             }
@@ -940,7 +952,7 @@ machine visit(
                 },
                 Pass::Signatures -> {
                     load_page(page, typed);
-                    type_signatures(source, roots, resolved, @binding.root_syms[..], 0, count, binding.member_owner, typed);
+                    type_signatures(source, roots, resolved, @binding.root_syms[..], 0, count, binding.member_owner, binding.headers_only, typed);
                     match |type_declarations|::installed_numeric_policy(typed, binding.module_scope) && |tside|::is_ok(typed) {
                         true -> retain_policy_operators(source, roots, resolved, @binding.root_syms[..], typed, 0),
                         false -> {}
