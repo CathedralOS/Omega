@@ -60,7 +60,7 @@ machine bytes_equal(
     }
 }
 
-machine test_cpu_features_x86_and_aarch64_metadata()
+public machine test_cpu_features_x86_and_aarch64_metadata()
     satisfies LanguageCoreCatalogsTests::run
     crashes? Trap
 {
@@ -159,7 +159,7 @@ machine test_cpu_features_x86_and_aarch64_metadata()
     }
 }
 
-machine test_cpu_feature_sets_implications_and_policies()
+public machine test_cpu_feature_sets_implications_and_policies()
     satisfies LanguageCoreCatalogsTests::run
     crashes? Trap
 {
@@ -260,7 +260,7 @@ machine test_cpu_feature_sets_implications_and_policies()
     require_true(x86_ok && arm_ok && policy_ok);
 }
 
-machine test_packed_integer_intrinsics_exhaustive_catalog()
+public machine test_packed_integer_intrinsics_exhaustive_catalog()
     satisfies LanguageCoreCatalogsTests::run
     crashes? Trap
 {
@@ -367,7 +367,7 @@ machine test_packed_integer_intrinsics_exhaustive_catalog()
     }
 }
 
-machine test_inline_assembly_register_views_targets_and_flags_env()
+public machine test_inline_assembly_register_views_targets_and_flags_env()
     satisfies LanguageCoreCatalogsTests::run
     crashes? Trap
 {
@@ -465,7 +465,7 @@ machine test_inline_assembly_register_views_targets_and_flags_env()
     }
 }
 
-machine test_inline_assembly_contracts_and_intrinsics()
+public machine test_inline_assembly_contracts_and_intrinsics()
     satisfies LanguageCoreCatalogsTests::run
     crashes? Trap
 {
@@ -641,7 +641,7 @@ machine test_inline_assembly_contracts_and_intrinsics()
     }
 }
 
-machine test_inline_assembly_refusal_classes()
+public machine test_inline_assembly_refusal_classes()
     satisfies LanguageCoreCatalogsTests::run
     crashes? Trap
 {

@@ -24,7 +24,7 @@ public const BOUNDS_ERR_ARITY: u8 = 7u8;
 public const BOUNDS_ERR_OVERFLOW: u8 = 8u8;
 public const BOUNDS_ERR_MISSING_OBSERVATION: u8 = 9u8;
 
-const BOUNDS_STACK_MAX: u64 = 64u64;
+public const BOUNDS_STACK_MAX: u64 = 64u64;
 
 public data IntegerBoundStep [copy] {
     low: i64;

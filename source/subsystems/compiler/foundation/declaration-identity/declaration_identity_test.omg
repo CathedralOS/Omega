@@ -54,7 +54,7 @@ machine slice_eq(
 }
 
 // 1:1 port of `tests/builtin_contracts.rs::integer_atoms_are_carriers_and_only_roster_spellings_have_slots`
-machine decl_id_builtin_roster_and_integer_carriers()
+public machine decl_id_builtin_roster_and_integer_carriers()
     satisfies DeclIdTests::run
     crashes? Trap
 {
@@ -168,7 +168,7 @@ machine decl_id_builtin_roster_and_integer_carriers()
 }
 
 // 1:1 port of `primitive.rs::tests::only_signed_integer_carriers_are_signed_integers` + predicates
-machine decl_id_primitive_projections_and_sizes()
+public machine decl_id_primitive_projections_and_sizes()
     satisfies DeclIdTests::run
     crashes? Trap
 {
@@ -202,7 +202,7 @@ machine decl_id_primitive_projections_and_sizes()
 }
 
 // 1:1 port of `FixedCoreDeclaration`, `BuiltinType`, `BuiltinTypeMember`, and `symbol::name::tests`
-machine decl_id_core_decls_and_retained_symbol_names()
+public machine decl_id_core_decls_and_retained_symbol_names()
     satisfies DeclIdTests::run
     crashes? Trap
 {
@@ -248,7 +248,7 @@ machine decl_id_core_decls_and_retained_symbol_names()
 }
 
 // 1:1 port of `fnv_table.rs::tests` (insert/overwrite/zero-reject, 70%-load growth, O(dirty) reset)
-machine decl_id_fnv_span_decl_hash_table()
+public machine decl_id_fnv_span_decl_hash_table()
     satisfies DeclIdTests::run
     crashes? Trap
 {

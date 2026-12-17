@@ -118,7 +118,7 @@ machine errors_contain_kind(
     }
 }
 
-machine test_clean_multi_disposition_and_canonical_roundtrip(
+public machine test_clean_multi_disposition_and_canonical_roundtrip(
     bufs: @mutable FactTransportTestBufs
 )
     satisfies FactTransportTests::run
@@ -332,7 +332,7 @@ machine test_clean_multi_disposition_and_canonical_roundtrip(
     }
 }
 
-machine test_escape_hatch_and_firewall_rejections(
+public machine test_escape_hatch_and_firewall_rejections(
     bufs: @mutable FactTransportTestBufs
 )
     satisfies FactTransportTests::run
@@ -432,7 +432,7 @@ machine test_escape_hatch_and_firewall_rejections(
     require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_SILENT_EVIDENCE_SUBSTITUTION));
 }
 
-machine test_multi_subject_blank_rule_and_parser_rejections(
+public machine test_multi_subject_blank_rule_and_parser_rejections(
     bufs: @mutable FactTransportTestBufs
 )
     satisfies FactTransportTests::run
