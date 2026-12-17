@@ -1627,6 +1627,16 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         "callable-encoding may only depend on omega, wire, and its own child subpackages",
     ),
     (
+        "source/subsystems/compiler/psi/artifact/declaration-encoding",
+        &[
+            "omega",
+            "wire",
+            "psi_declaration_encoding_order_and_domains",
+            "psi_declaration_encoding_term_tables_and_access",
+        ],
+        "declaration-encoding may only depend on omega, wire, and its own child subpackages",
+    ),
+    (
         "source/subsystems/compiler/psi/identities/applications",
         &[
             "omega",
