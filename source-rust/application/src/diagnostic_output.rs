@@ -39,6 +39,53 @@ impl DiagnosticOutput {
     }
 }
 
+const CAUSE_INLINE_LIMIT: usize = 8;
+const EMPTY_CAUSE_SLOT: u32 = u32::MAX;
+const END_OF_CHAIN: u32 = u32::MAX;
+
+struct CauseGroup {
+    stage: Option<diagnostics::DiagnosticStage>,
+    build_context: Option<diagnostics::BuildDiagnosticContext>,
+    cause_hash: u64,
+    cause: String,
+    first_position: usize,
+    last_position: usize,
+    count: usize,
+}
+
+fn fnv1a_cause_hash(
+    stage: Option<diagnostics::DiagnosticStage>,
+    build_context: Option<diagnostics::BuildDiagnosticContext>,
+    cause: &str,
+) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    let stage_byte = stage.map_or(0xffu8, |value| value as u8);
+    hash ^= u64::from(stage_byte);
+    hash = hash.wrapping_mul(0x100000001b3);
+    let context_byte = build_context.map_or(0xffu8, |value| value as u8);
+    hash ^= u64::from(context_byte);
+    hash = hash.wrapping_mul(0x100000001b3);
+    for &byte in cause.as_bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn rehash_cause_slots(causes: &[CauseGroup], slots: &mut Vec<u32>) {
+    let slot_count = (causes.len() * 2).next_power_of_two().max(16);
+    slots.clear();
+    slots.resize(slot_count, EMPTY_CAUSE_SLOT);
+    let mask = slot_count - 1;
+    for (cause_index, group) in causes.iter().enumerate() {
+        let mut slot = (group.cause_hash as usize) & mask;
+        while slots[slot] != EMPTY_CAUSE_SLOT {
+            slot = (slot + 1) & mask;
+        }
+        slots[slot] = u32::try_from(cause_index).expect("diagnostic cause count exceeds u32");
+    }
+}
+
 fn write_grouped_diagnostics(
     formatter: &mut impl fmt::Write,
     diagnostics: &[Diagnostic],
@@ -57,45 +104,108 @@ fn write_grouped_diagnostics(
             .iter()
             .try_for_each(|row| output.write_row(formatter, row));
     }
-    // Few causes, many diagnostics: a linear search over the causes seen so
-    // far keeps one small vector instead of a map, reusing one scratch buffer
-    // so duplicate diagnostics allocate nothing.
-    let mut causes: Vec<((_, _, String), Vec<usize>)> = Vec::new();
+    // Keep few causes inline with zero bucket allocation, promote to a flat u32
+    // open-addressed index past CAUSE_INLINE_LIMIT, and avoid per-cause Vec
+    // allocations via a single intrusive link table only when `--verbose` is set.
+    let mut causes: Vec<CauseGroup> = Vec::new();
+    let mut cause_slots: Vec<u32> = Vec::new();
+    let mut next_member: Vec<u32> = if every {
+        vec![END_OF_CHAIN; diagnostics.len()]
+    } else {
+        Vec::new()
+    };
     let mut cause_buf = String::new();
     for (position, diagnostic) in diagnostics.iter().enumerate() {
         write_cause_of(&diagnostic.message, &mut cause_buf);
-        let key = (
+        let cause_hash = fnv1a_cause_hash(
             diagnostic.stage,
             diagnostic.build_context,
             cause_buf.as_str(),
         );
-        match causes
-            .iter_mut()
-            .find(|((stage, context, text), _)| (*stage, *context, text.as_str()) == key)
-        {
-            Some((_, members)) => members.push(position),
-            None => causes.push((
-                (
-                    diagnostic.stage,
-                    diagnostic.build_context,
-                    cause_buf.clone(),
-                ),
-                vec![position],
-            )),
+        let existing_index = if cause_slots.is_empty() {
+            causes.iter().position(|group| {
+                group.cause_hash == cause_hash
+                    && group.stage == diagnostic.stage
+                    && group.build_context == diagnostic.build_context
+                    && group.cause.as_str() == cause_buf.as_str()
+            })
+        } else {
+            let mask = cause_slots.len() - 1;
+            let mut slot = (cause_hash as usize) & mask;
+            loop {
+                let raw = cause_slots[slot];
+                if raw == EMPTY_CAUSE_SLOT {
+                    break None;
+                }
+                let index = raw as usize;
+                let group = &causes[index];
+                if group.cause_hash == cause_hash
+                    && group.stage == diagnostic.stage
+                    && group.build_context == diagnostic.build_context
+                    && group.cause.as_str() == cause_buf.as_str()
+                {
+                    break Some(index);
+                }
+                slot = (slot + 1) & mask;
+            }
+        };
+        if let Some(group_index) = existing_index {
+            let group = &mut causes[group_index];
+            if every {
+                next_member[group.last_position] =
+                    u32::try_from(position).expect("diagnostic count exceeds u32");
+                group.last_position = position;
+            }
+            group.count += 1;
+        } else {
+            let group_index = causes.len();
+            causes.push(CauseGroup {
+                stage: diagnostic.stage,
+                build_context: diagnostic.build_context,
+                cause_hash,
+                cause: cause_buf.clone(),
+                first_position: position,
+                last_position: position,
+                count: 1,
+            });
+            if !cause_slots.is_empty() {
+                if causes.len() * 2 > cause_slots.len() {
+                    rehash_cause_slots(&causes, &mut cause_slots);
+                } else {
+                    let mask = cause_slots.len() - 1;
+                    let mut slot = (cause_hash as usize) & mask;
+                    while cause_slots[slot] != EMPTY_CAUSE_SLOT {
+                        slot = (slot + 1) & mask;
+                    }
+                    cause_slots[slot] =
+                        u32::try_from(group_index).expect("diagnostic cause count exceeds u32");
+                }
+            } else if causes.len() > CAUSE_INLINE_LIMIT {
+                rehash_cause_slots(&causes, &mut cause_slots);
+            }
         }
     }
-    causes.sort_by_key(|(_, members)| std::cmp::Reverse(members.len()));
-    for (_, members) in &causes {
-        let shown = if every { members.len() } else { 1 };
-        for &position in &members[..shown] {
-            output.write_row(formatter, &diagnostics[position])?;
-        }
-        if !every && members.len() > 1 {
-            write!(
-                formatter,
-                "\n    and {} more with this cause; --verbose lists every one",
-                members.len() - 1
-            )?;
+    causes.sort_by_key(|group| std::cmp::Reverse(group.count));
+    for group in &causes {
+        if every {
+            let mut position = group.first_position;
+            loop {
+                output.write_row(formatter, &diagnostics[position])?;
+                let next = next_member[position];
+                if next == END_OF_CHAIN {
+                    break;
+                }
+                position = next as usize;
+            }
+        } else {
+            output.write_row(formatter, &diagnostics[group.first_position])?;
+            if group.count > 1 {
+                write!(
+                    formatter,
+                    "\n    and {} more with this cause; --verbose lists every one",
+                    group.count - 1
+                )?;
+            }
         }
     }
     Ok(())
@@ -207,5 +317,38 @@ mod tests {
     fn a_message_cannot_add_a_line_of_its_own() {
         let text = grouped(&[Diagnostic::error("bad\n  error: forged")], true);
         assert_eq!(text.matches('\n').count(), 1, "{text}");
+    }
+
+    #[test]
+    fn many_distinct_causes_promote_index_and_preserve_order() {
+        let mut diagnostics = Vec::new();
+        for index in 0..20usize {
+            let letter = (b'A' + (index as u8)) as char;
+            diagnostics.push(Diagnostic::error(format!(
+                "cause {letter} failed on `item_{index}`"
+            )));
+        }
+        // Add two more occurrences of cause K (index 10) and one more of cause C (index 2).
+        diagnostics.push(Diagnostic::error("cause K failed on `second_k`"));
+        diagnostics.push(Diagnostic::error("cause C failed on `second_c`"));
+        diagnostics.push(Diagnostic::error("cause K failed on `third_k`"));
+
+        let concise = grouped(&diagnostics, false);
+        assert!(concise.starts_with(
+            "\n  error: cause K failed on `item_10`\
+             \n    and 2 more with this cause; --verbose lists every one\
+             \n  error: cause C failed on `item_2`\
+             \n    and 1 more with this cause; --verbose lists every one"
+        ));
+
+        let verbose = grouped(&diagnostics, true);
+        assert!(verbose.starts_with(
+            "\n  error: cause K failed on `item_10`\
+             \n  error: cause K failed on `second_k`\
+             \n  error: cause K failed on `third_k`\
+             \n  error: cause C failed on `item_2`\
+             \n  error: cause C failed on `second_c`"
+        ));
+        assert_eq!(verbose.matches("\n  error: ").count(), diagnostics.len());
     }
 }

@@ -15,58 +15,138 @@ use {cli_execution}/run.omg as run_policy;
 use {cli_execution}/policy.omg as execution;
 
 public const APP_SUB_ENVELOPE_OK: u64 = 0u64;
+public const APP_SUB_ENVELOPE_DISABLED: u64 = 1u64;
+public const APP_SUB_ENVELOPE_REJECT_COMPILER_AND_PACKAGES: u64 = 2u64;
+public const APP_SUB_ENVELOPE_REJECT_FOUNDATION: u64 = 3u64;
+public const APP_SUB_ENVELOPE_REJECT_CLI_POLICY: u64 = 4u64;
+
+public data ApplicationEnvelopeProbe [copy] {
+    enabled: bool;
+    packages_enabled: bool;
+    retained_fd: i32;
+    has_private_root: bool;
+    capture_timeout_ns: u64;
+    pre_metadata_is_file: bool;
+    requested_workers: u64;
+    audit_complete: bool;
+}
 
 public data ApplicationEnvelopeResult [copy] {
     status: u64;
     checked_subpackages: u64;
 }
 
-machine touch_i32(
-    value: i32
-) -> i32 {
-    value
+machine verify_compiler_and_package_subpackages(
+    probe: ApplicationEnvelopeProbe
+) -> bool {
+    // 1. compiler_build
+    let build_ready: bool = |compiler_build|::compiler_build_envelope_ready();
+
+    // 2. compiler_facade
+    mutable timings: |facade|::CompileTimingsRecorder = |facade|::timings_recorder_new(true);
+    |facade|::timings_record_source_compile(@mutable timings, 125u64);
+
+    // 3. omega_package_manager
+    let pm_res: |packages|::PackageManagerEnvelopeResult = |packages|::validate_package_manager_envelope(probe.packages_enabled);
+
+    // 4. pm_bundled_build_store
+    let empty_backing: |bundled_store|::BackingSummary = |bundled_store|::BackingSummary {
+        has_frozen: false,
+        programs_empty: true,
+        directories_empty: true,
+        has_delegated_fs: false,
+        has_network: false
+    };
+    let backing_ok: bool = |bundled_store|::backing_is_empty(empty_backing);
+
+    build_ready && timings.enabled && timings.source_compile_microseconds == 125u64 && timings.source_compile_measurements == 1u64 && pm_res.status == |packages|::PM_SUB_ENVELOPE_OK
+        && backing_ok
 }
-machine touch_u32(
-    value: u32
-) -> u32 {
-    value
+
+machine verify_foundation_subpackages(
+    probe: ApplicationEnvelopeProbe
+) -> bool {
+    // 5. omega_arena
+    mutable handle_set: |handles|::HandleSet;
+    |handles|::hset_reset(@mutable handle_set);
+    |handles|::hset_clear(@mutable handle_set);
+
+    // 6. bounded_process
+    let fd_status: u8 = |bounded|::validate_retained_descriptor(probe.retained_fd, probe.has_private_root);
+
+    // 7. bounded_process_capture_and_syscalls
+    let capture_ok: bool = |capture|::validate_capture_limits(probe.capture_timeout_ns, 1000u64, 100u64);
+
+    // 8. platform_custody
+    let open_status: u8 = |directory|::verify_bound_open_read(probe.pre_metadata_is_file, true);
+
+    // 9. omega_worker_host
+    let pool_workers: u64 = |workers|::clamp_pool_workers(probe.requested_workers, 4u64);
+
+    handle_set.len == 0u64 && !handle_set.spilled && fd_status == |bounded|::PREP_OK && capture_ok && open_status == |directory|::BOUND_OK && pool_workers >= 1u64
+        && pool_workers <= 4u64
 }
-machine touch_u64(
-    value: u64
-) -> u64 {
-    value
+
+machine verify_cli_policy_subpackages(
+    probe: ApplicationEnvelopeProbe
+) -> bool {
+    // 10. cli_command_policies
+    let audit_exit: i32 = |commands|::package_audit_exit_status(probe.audit_complete, false);
+
+    // 11. cli_inspection (metrics + diagnostics)
+    let rate_tier: |metrics|::RateDisplayTier = |metrics|::classify_rate_tier(2000000u64);
+    let tier_ok: bool = match rate_tier {
+        |metrics|::RateDisplayTier::MillionsOneDecimal -> true,
+        _ -> false
+    };
+    let bypass_single: bool = |diagnostics|::should_bypass_diagnostic_grouping(1u64, false);
+    let group_multi: bool = !|diagnostics|::should_bypass_diagnostic_grouping(2u64, false);
+
+    // 12. cli_options
+    let combined: |options|::BatchOutcomeKind = |options|::combine_two_outcomes(|options|::BatchOutcomeKind::Complete, |options|::BatchOutcomeKind::Complete);
+    let halt_code: u8 = |options|::outcome_halt_code(combined);
+
+    // 13. cli_execution (run + policy)
+    let incomplete_exit: i32 = |run_policy|::compile_failure_exit_status(true, true);
+    let default_budget: u64 = |execution|::resolve_run_work_budget(false, 0u64, true);
+
+    audit_exit == 0i32 && tier_ok && bypass_single && group_multi && halt_code == 0u8 && incomplete_exit == |run_policy|::RUN_INCOMPLETE_EXIT
+        && default_budget == |execution|::DEFAULT_PSI_WORK_ALLOWANCE
 }
-machine touch_u8(
-    value: u8
-) -> u8 {
-    value
+
+public machine admit_application_closure(
+    probe: ApplicationEnvelopeProbe
+) -> ApplicationEnvelopeResult {
+    transition {
+        !probe.enabled -> ApplicationEnvelopeResult { status: APP_SUB_ENVELOPE_DISABLED, checked_subpackages: 0u64 },
+        !verify_compiler_and_package_subpackages(probe) ->
+            ApplicationEnvelopeResult {
+                status: APP_SUB_ENVELOPE_REJECT_COMPILER_AND_PACKAGES,
+                checked_subpackages: 0u64
+            },
+        !verify_foundation_subpackages(probe) -> ApplicationEnvelopeResult {
+                status: APP_SUB_ENVELOPE_REJECT_FOUNDATION,
+                checked_subpackages: 4u64
+            },
+        !verify_cli_policy_subpackages(probe) -> ApplicationEnvelopeResult {
+                status: APP_SUB_ENVELOPE_REJECT_CLI_POLICY,
+                checked_subpackages: 9u64
+            },
+        _ -> ApplicationEnvelopeResult { status: APP_SUB_ENVELOPE_OK, checked_subpackages: 13u64 }
+    }
 }
 
 public machine validate_application_envelope(
     enabled: bool
 ) -> ApplicationEnvelopeResult {
-    transition !enabled {
-        true -> {
-            ApplicationEnvelopeResult { status: 1u64, checked_subpackages: 0u64 }
-        },
-        false -> {
-            _ = touch_u64(|compiler_build|::CB_OK);
-            _ = touch_u32(|facade|::COMPONENT_DESCRIPTION_SCHEMA_V3);
-            _ = touch_u64(|handles|::HSET_INLINE_LIMIT);
-            _ = touch_u64(|bounded|::PRIVATE_ROOT_MAX_BYTES);
-            _ = touch_u64(|capture|::MAX_FDS);
-            _ = touch_u8(|directory|::BOUND_OK);
-            _ = touch_u64(|workers|::WORKER_STACK_BYTES);
-            _ = touch_u64(|commands|::ACCEPT_ALL_MAX_ROUNDS);
-            _ = |metrics|::classify_rate_tier(0u64);
-            _ = |diagnostics|::should_bypass_diagnostic_grouping(0u64, false);
-            _ = touch_u64(|options|::MAX_INSTALLATION_ASSUMPTION_BYTES);
-            _ = touch_i32(|run_policy|::RUN_OK_EXIT);
-            _ = touch_u64(|execution|::DEFAULT_PSI_WORK_ALLOWANCE);
-            _ = touch_u64(|packages|::PM_SUB_ENVELOPE_OK);
-            _ = touch_u8(|bundled_store|::PURPOSE_PRODUCT);
-            // Metrics and diagnostics share cli_inspection. Run policy and limits share cli_execution.
-            ApplicationEnvelopeResult { status: APP_SUB_ENVELOPE_OK, checked_subpackages: 13u64 }
-        }
-    }
+    admit_application_closure(ApplicationEnvelopeProbe {
+        enabled: enabled,
+        packages_enabled: true,
+        retained_fd: 3i32,
+        has_private_root: false,
+        capture_timeout_ns: 1000000u64,
+        pre_metadata_is_file: true,
+        requested_workers: 2u64,
+        audit_complete: true
+    })
 }
