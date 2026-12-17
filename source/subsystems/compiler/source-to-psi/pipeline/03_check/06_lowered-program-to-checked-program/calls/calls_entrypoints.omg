@@ -1,10 +1,14 @@
 // Parent facade wiring `stage06_arrivals_and_captured_contracts`
-// (`arrivals`, `callable_arrivals`, `captured`) into
+// (`arrivals`, `callable_arrivals`, `captured`) and direct `calls` modules
+// (`generic_storage`, `machine_inputs`, `nominal_calls`) into
 // `stage06_calls_and_storage_check`.
 
 use {stage06_arrivals_and_captured_contracts}/arrivals.omg as c_arrivals;
 use {stage06_arrivals_and_captured_contracts}/callable_arrivals.omg as c_callable;
 use {stage06_arrivals_and_captured_contracts}/captured.omg as c_captured;
+use generic_storage.omg as c_gen;
+use machine_inputs.omg as c_min;
+use nominal_calls.omg as c_nom;
 
 public machine arrival_block_exists_in_dense_table(
     block_count: u64,
@@ -42,4 +46,66 @@ public machine captured_header_status(
     spec.is_machine_impl = is_machine_impl;
     let outcome: |c_captured|::CheckingHeaderResult = |c_captured|::checking_header(@spec);
     outcome.status
+}
+
+public machine calls_validate_generic_storage(
+    type_count: u64,
+    source_count: u64,
+    binder_count: u64,
+    types: @[|c_gen|::StructuralTypeRow],
+    sources: @[|c_gen|::GenericStorageSource],
+    generic_binders: @[u32]
+) -> u8
+    requires type_count <= types.length
+    requires source_count <= sources.length
+    requires binder_count <= generic_binders.length
+{
+    |c_gen|::validate_generic_storage(type_count, source_count, binder_count, types, sources, generic_binders)
+}
+
+public machine calls_prepare_machine_inputs(
+    machine_count: u64,
+    source_count: u64,
+    req_count: u64,
+    carried_count: u64,
+    sources: @[|c_min|::SourceBranchRange],
+    requirements: @[u32],
+    carried_specializations: @[u32],
+    out_inputs: @mutable [|c_min|::MachineInputRow]
+) -> u64
+    requires machine_count <= out_inputs.length
+    requires source_count <= sources.length
+    requires req_count <= requirements.length
+    requires carried_count <= carried_specializations.length
+{
+    |c_min|::prepare_machine_inputs(machine_count, source_count, req_count, carried_count, sources, requirements, carried_specializations, out_inputs)
+}
+
+public machine calls_lookup_machine_input(
+    machine_id: u32,
+    machine_count: u64,
+    inputs: @[|c_min|::MachineInputRow]
+) -> |c_min|::MachineInputLookup
+    requires machine_count <= inputs.length
+{
+    |c_min|::lookup_machine_input(machine_id, machine_count, inputs)
+}
+
+public machine calls_validate_nominal_calls(
+    machine_count: u64,
+    type_count: u64,
+    call_count: u64,
+    machines: @[|c_nom|::MachineRosterRow],
+    formals: @[|c_nom|::StructuralFormalRow],
+    sites: @[|c_nom|::EmittedCallSiteRow],
+    actual_args: @[|c_nom|::ActualStructuralArgRow],
+    nominal_types: @[|c_nom|::NominalTypePair],
+    nominal_calls: @[|c_nom|::NominalCallRow],
+    const_args: @[|c_nom|::ConstArgBindingRow]
+) -> |c_nom|::NominalValidationResult
+    requires machine_count <= machines.length
+    requires type_count <= nominal_types.length
+    requires call_count <= nominal_calls.length
+{
+    |c_nom|::validate_nominal_calls(machine_count, type_count, call_count, machines, formals, sites, actual_args, nominal_types, nominal_calls, const_args)
 }

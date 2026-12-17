@@ -1,10 +1,17 @@
 // Root Stage 06 facade wiring all ported Stage 06 subsystems (`calls`,
-// `discharge`, `obligations`, `proofs/{equality,floats,known,laws,ordering,
-// reuse_and_oracle,search}`, `publication`, `reports`, `storage`, `verdict`)
-// into `lowered_program_to_checked_program`.
+// `discharge`, `effects/effects_check`, `obligations`, `proofs/{equality,
+// floats,known,laws,ordering,reuse_and_oracle,search}`, `publication`,
+// `reports`, `storage`, `verdict`) into `lowered_program_to_checked_program`.
 
 use {stage06_calls_and_storage_check}/calls_entrypoints.omg as s6_calls;
+use {stage06_calls_and_storage_check}/generic_storage.omg as s6_calls_gen;
+use {stage06_calls_and_storage_check}/machine_inputs.omg as s6_calls_min;
+use {stage06_calls_and_storage_check}/nominal_calls.omg as s6_calls_nom;
 use {stage06_discharge_knowledge_index}/knowledge_index.omg as s6_discharge;
+use {stage06_effects_check}/ceilings_and_crashes.omg as s6_eff_cc;
+use {stage06_effects_check}/fx_control.omg as s6_eff_fx;
+use {stage06_effects_check}/gs_regime.omg as s6_eff_gs;
+use {stage06_effects_check}/operational.omg as s6_eff_op;
 use {stage06_obligations}/obligations_entrypoints.omg as s6_obligations;
 use {stage06_proof_equality}/rearrangement.omg as s6_eq;
 use {stage06_proof_floats}/ieee_float_order.omg as s6_floats;
@@ -138,4 +145,188 @@ public machine stage06_verdict_reference_end_reason(
     error_kind: u8
 ) -> u8 {
     |s6_verdict|::verdict_checks_reference_end_reason(error_kind)
+}
+
+// ---------------------------------------------------------------------------
+// Stage 06 calls facade (`generic_storage`, `machine_inputs`, `nominal_calls`)
+// ---------------------------------------------------------------------------
+
+public machine stage06_calls_validate_generic_storage(
+    type_count: u64,
+    source_count: u64,
+    binder_count: u64,
+    types: @[|s6_calls_gen|::StructuralTypeRow],
+    sources: @[|s6_calls_gen|::GenericStorageSource],
+    generic_binders: @[u32]
+) -> u8
+    requires type_count <= types.length
+    requires source_count <= sources.length
+    requires binder_count <= generic_binders.length
+{
+    |s6_calls|::calls_validate_generic_storage(type_count, source_count, binder_count, types, sources, generic_binders)
+}
+
+public machine stage06_calls_prepare_machine_inputs(
+    machine_count: u64,
+    source_count: u64,
+    req_count: u64,
+    carried_count: u64,
+    sources: @[|s6_calls_min|::SourceBranchRange],
+    requirements: @[u32],
+    carried_specializations: @[u32],
+    out_inputs: @mutable [|s6_calls_min|::MachineInputRow]
+) -> u64
+    requires machine_count <= out_inputs.length
+    requires source_count <= sources.length
+    requires req_count <= requirements.length
+    requires carried_count <= carried_specializations.length
+{
+    |s6_calls|::calls_prepare_machine_inputs(machine_count, source_count, req_count, carried_count, sources, requirements, carried_specializations, out_inputs)
+}
+
+public machine stage06_calls_lookup_machine_input(
+    machine_id: u32,
+    machine_count: u64,
+    inputs: @[|s6_calls_min|::MachineInputRow]
+) -> |s6_calls_min|::MachineInputLookup
+    requires machine_count <= inputs.length
+{
+    |s6_calls|::calls_lookup_machine_input(machine_id, machine_count, inputs)
+}
+
+public machine stage06_calls_validate_nominal_calls(
+    machine_count: u64,
+    type_count: u64,
+    call_count: u64,
+    machines: @[|s6_calls_nom|::MachineRosterRow],
+    formals: @[|s6_calls_nom|::StructuralFormalRow],
+    sites: @[|s6_calls_nom|::EmittedCallSiteRow],
+    actual_args: @[|s6_calls_nom|::ActualStructuralArgRow],
+    nominal_types: @[|s6_calls_nom|::NominalTypePair],
+    nominal_calls: @[|s6_calls_nom|::NominalCallRow],
+    const_args: @[|s6_calls_nom|::ConstArgBindingRow]
+) -> |s6_calls_nom|::NominalValidationResult
+    requires machine_count <= machines.length
+    requires type_count <= nominal_types.length
+    requires call_count <= nominal_calls.length
+{
+    |s6_calls|::calls_validate_nominal_calls(
+        machine_count,
+        type_count,
+        call_count,
+        machines,
+        formals,
+        sites,
+        actual_args,
+        nominal_types,
+        nominal_calls,
+        const_args
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Stage 06 effects-check facade (`ceilings_and_crashes`, `fx_control`, `gs_regime`, `operational`)
+// ---------------------------------------------------------------------------
+
+public machine stage06_effects_check_well_formed_reach(
+    service_row: @[u64],
+    row_count: u64,
+    service_decls: @[|s6_eff_op|::ServiceDeclRow],
+    decl_count: u64,
+    parent_ids: @[u64],
+    machine_id: u64,
+    construct_kind: u8,
+    construct_id: u64
+) -> |s6_eff_cc|::CeilingRefusal
+    requires row_count <= service_row.length
+    requires decl_count <= service_decls.length
+    requires row_count < 18446744073709551615u64
+{
+    |s6_eff_cc|::check_well_formed_reach(service_row, row_count, service_decls, decl_count, parent_ids, machine_id, construct_kind, construct_id)
+}
+
+public machine stage06_effects_join_fx_state(
+    existing: |s6_eff_fx|::FxState,
+    incoming: |s6_eff_fx|::FxState
+) -> |s6_eff_fx|::FxJoinResult {
+    |s6_eff_fx|::join_fx_state(existing, incoming)
+}
+
+public machine stage06_effects_validate_fx_control(
+    block_count: u64,
+    entry_idx: u64,
+    blocks: @[|s6_eff_fx|::FxBlock],
+    ops: @[|s6_eff_fx|::FxOp],
+    succs: @[u32],
+    entry_states: @mutable [|s6_eff_fx|::FxState],
+    worklist: @mutable [u32]
+) -> |s6_eff_fx|::FxCheckResult
+    requires block_count <=
+    blocks.length
+    requires block_count <= entry_states.length
+    requires worklist.length > 0u64
+{
+    |s6_eff_fx|::validate_fx_control(block_count, entry_idx, blocks, ops, succs, entry_states, worklist)
+}
+
+public machine stage06_effects_toggle_gs(
+    regime: u8
+) -> u8 {
+    |s6_eff_gs|::toggle_gs(regime)
+}
+
+public machine stage06_effects_join_gs(
+    existing: u8,
+    incoming: u8
+) -> u8 {
+    |s6_eff_gs|::join_gs(existing, incoming)
+}
+
+public machine stage06_effects_validate_gs_regime(
+    block_count: u64,
+    entry_idx: u64,
+    enters_with_user_gs: bool,
+    blocks: @[|s6_eff_gs|::GsBlock],
+    ops: @[|s6_eff_gs|::GsOp],
+    succs: @[u32],
+    entry_states: @mutable [u8],
+    worklist: @mutable [u32]
+) -> |s6_eff_gs|::GsCheckResult
+    requires block_count <=
+    blocks.length
+    requires block_count <= entry_states.length
+    requires worklist.length > 0u64
+{
+    |s6_eff_gs|::validate_gs_regime(block_count, entry_idx, enters_with_user_gs, blocks, ops, succs, entry_states, worklist)
+}
+
+public machine stage06_effects_has_reachable_normal_return(
+    block_count: u64,
+    entry_idx: u64,
+    blocks: @[|s6_eff_op|::OpEffectBlock],
+    succs: @[u32],
+    reachable: @mutable [bool],
+    stack: @mutable [u32]
+) -> bool
+    requires block_count <=
+    blocks.length
+    requires block_count <= reachable.length
+    requires stack.length > 0u64
+{
+    |s6_eff_op|::has_reachable_normal_return(block_count, entry_idx, blocks, succs, reachable, stack)
+}
+
+public machine stage06_effects_validate_service_row(
+    row: @[u64],
+    row_len: u64,
+    decls: @[|s6_eff_op|::ServiceDeclRow],
+    decl_count: u64,
+    parent_ids: @[u64],
+    check_parents: bool
+) -> u8
+    requires row_len <= row.length
+    requires decl_count <= decls.length
+    requires row_len < 18446744073709551615u64
+{
+    |s6_eff_op|::validate_service_row(row, row_len, decls, decl_count, parent_ids, check_parents)
 }
