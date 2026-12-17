@@ -31,11 +31,13 @@ struct Observation {
     scalar_type: ScalarType,
 }
 
+const EMPTY_SLOT: u32 = u32::MAX;
+
 #[derive(Default)]
 struct ElementDemands {
     /// Open-addressed index into `ordered`, keyed by `(record, segments, scalar_type)`.
     /// Empty while `ordered.len() <= INLINE_LIMIT` so small demand sets allocate no slot table.
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
     ordered: Vec<(StructuralTypeId, PlaceId, Vec<Segment>, ScalarType)>,
 }
 
@@ -47,15 +49,21 @@ impl ElementDemands {
     }
 
     fn rebuild_slots(&mut self, slot_capacity: usize) {
-        let mut next_slots = vec![None; slot_capacity];
+        let mut next_slots = vec![EMPTY_SLOT; slot_capacity];
         let slot_mask = slot_capacity - 1;
         for (demand_index, (record, _, segments, scalar_type)) in self.ordered.iter().enumerate() {
+            let demand_slot =
+                u32::try_from(demand_index).expect("element demands table exceeded u32 limit");
+            assert!(
+                demand_slot != EMPTY_SLOT,
+                "element demands table exceeded u32 limit"
+            );
             let mut slot_index =
                 Self::hash_key(*record, segments.as_slice(), *scalar_type) & slot_mask;
-            while next_slots[slot_index].is_some() {
+            while next_slots[slot_index] != EMPTY_SLOT {
                 slot_index = (slot_index + 1) & slot_mask;
             }
-            next_slots[slot_index] = Some(demand_index);
+            next_slots[slot_index] = demand_slot;
         }
         self.slots = next_slots;
     }
@@ -87,21 +95,24 @@ impl ElementDemands {
         let slot_mask = self.slots.len() - 1;
         let mut slot_index = Self::hash_key(record, segments.as_slice(), scalar_type) & slot_mask;
         loop {
-            match self.slots[slot_index] {
-                Some(demand_index) => {
-                    let entry = &self.ordered[demand_index];
-                    if entry.0 == record && entry.2 == segments && entry.3 == scalar_type {
-                        return;
-                    }
-                    slot_index = (slot_index + 1) & slot_mask;
-                }
-                None => {
-                    let demand_index = self.ordered.len();
-                    self.ordered.push((record, root, segments, scalar_type));
-                    self.slots[slot_index] = Some(demand_index);
-                    return;
-                }
+            let demand_slot = self.slots[slot_index];
+            if demand_slot == EMPTY_SLOT {
+                let demand_index = self.ordered.len();
+                let next_slot =
+                    u32::try_from(demand_index).expect("element demands table exceeded u32 limit");
+                assert!(
+                    next_slot != EMPTY_SLOT,
+                    "element demands table exceeded u32 limit"
+                );
+                self.ordered.push((record, root, segments, scalar_type));
+                self.slots[slot_index] = next_slot;
+                return;
             }
+            let entry = &self.ordered[demand_slot as usize];
+            if entry.0 == record && entry.2 == segments && entry.3 == scalar_type {
+                return;
+            }
+            slot_index = (slot_index + 1) & slot_mask;
         }
     }
 
@@ -126,7 +137,7 @@ impl ClauseObservations {
 #[derive(Default)]
 struct ClauseIndex {
     keys: Vec<(StructuralTypeId, Proposition)>,
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
 }
 
 impl ClauseIndex {
@@ -140,14 +151,16 @@ impl ClauseIndex {
         } else {
             self.slots.len() * 2
         };
-        let mut next = vec![None; target];
+        let mut next = vec![EMPTY_SLOT; target];
         let mask = target - 1;
         for (index, key) in self.keys.iter().enumerate() {
+            let entry_slot = u32::try_from(index).expect("clause index exceeded u32 limit");
+            assert!(entry_slot != EMPTY_SLOT, "clause index exceeded u32 limit");
             let mut slot = Self::hash_key(key) & mask;
-            while next[slot].is_some() {
+            while next[slot] != EMPTY_SLOT {
                 slot = (slot + 1) & mask;
             }
-            next[slot] = Some(index);
+            next[slot] = entry_slot;
         }
         self.slots = next;
     }
@@ -165,19 +178,23 @@ impl ClauseIndex {
         let mask = self.slots.len() - 1;
         let mut slot = Self::hash_key(&key) & mask;
         loop {
-            match self.slots[slot] {
-                Some(index) if self.keys[index] == key => return index,
-                Some(_) => slot = (slot + 1) & mask,
-                None => {
-                    let index = clauses.spans.len();
-                    let start = clauses.items.len();
-                    clauses.items.extend(Observation::in_clause(&key.1));
-                    clauses.spans.push((start, clauses.items.len()));
-                    self.keys.push(key);
-                    self.slots[slot] = Some(index);
-                    return index;
-                }
+            let entry_slot = self.slots[slot];
+            if entry_slot == EMPTY_SLOT {
+                let index = clauses.spans.len();
+                let next_slot = u32::try_from(index).expect("clause index exceeded u32 limit");
+                assert!(next_slot != EMPTY_SLOT, "clause index exceeded u32 limit");
+                let start = clauses.items.len();
+                clauses.items.extend(Observation::in_clause(&key.1));
+                clauses.spans.push((start, clauses.items.len()));
+                self.keys.push(key);
+                self.slots[slot] = next_slot;
+                return index;
             }
+            let index = entry_slot as usize;
+            if self.keys[index] == key {
+                return index;
+            }
+            slot = (slot + 1) & mask;
         }
     }
 }

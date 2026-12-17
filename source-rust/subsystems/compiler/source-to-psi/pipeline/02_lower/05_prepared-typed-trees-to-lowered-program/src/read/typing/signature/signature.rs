@@ -523,12 +523,14 @@ fn symbol_pair_hash(key: (u32, u32)) -> usize {
     arena::BuildIndexHasher.hash_one(key) as usize
 }
 
+const EMPTY_SLOT: u32 = u32::MAX;
+
 #[derive(Default)]
 struct OwnerLawBucketIndex {
     indexed_law_count: usize,
-    buckets: Vec<((u32, u32), usize)>,
-    slots: Vec<Option<usize>>,
-    next_in_bucket: Vec<Option<usize>>,
+    buckets: Vec<((u32, u32), u32)>,
+    slots: Vec<u32>,
+    next_in_bucket: Vec<u32>,
 }
 
 impl OwnerLawBucketIndex {
@@ -542,12 +544,12 @@ impl OwnerLawBucketIndex {
                 .saturating_mul(2)
                 .max(OWNER_LAW_INLINE_THRESHOLD * 2)
                 .next_power_of_two();
-            self.slots = vec![None; capacity];
+            self.slots = vec![EMPTY_SLOT; capacity];
             self.buckets.clear();
-            self.next_in_bucket = vec![None; laws.len()];
+            self.next_in_bucket = vec![EMPTY_SLOT; laws.len()];
             self.indexed_law_count = 0;
         } else if self.next_in_bucket.len() < laws.len() {
-            self.next_in_bucket.resize(laws.len(), None);
+            self.next_in_bucket.resize(laws.len(), EMPTY_SLOT);
         }
         for (law_index, law) in laws.iter().enumerate().skip(self.indexed_law_count) {
             self.link_law(law_index, symbol_key(law.machine));
@@ -557,43 +559,55 @@ impl OwnerLawBucketIndex {
 
     fn rehash_buckets(&mut self, new_capacity: usize) {
         let mask = new_capacity - 1;
-        let mut slots: Vec<Option<usize>> = vec![None; new_capacity];
+        let mut slots: Vec<u32> = vec![EMPTY_SLOT; new_capacity];
         for (bucket_index, &(owner_key, _)) in self.buckets.iter().enumerate() {
+            let bucket_slot =
+                u32::try_from(bucket_index).expect("owner law bucket index exceeded u32 limit");
+            assert!(
+                bucket_slot != EMPTY_SLOT,
+                "owner law bucket index exceeded u32 limit"
+            );
             let mut slot_position = symbol_pair_hash(owner_key) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(bucket_index);
+            slots[slot_position] = bucket_slot;
         }
         self.slots = slots;
     }
 
     fn link_law(&mut self, law_index: usize, owner_key: (u32, u32)) {
+        let law_slot = u32::try_from(law_index).expect("owner law index exceeded u32 limit");
+        assert!(law_slot != EMPTY_SLOT, "owner law index exceeded u32 limit");
         let mask = self.slots.len() - 1;
         let mut slot_position = symbol_pair_hash(owner_key) & mask;
         loop {
-            match self.slots[slot_position] {
-                None => {
-                    let bucket_index = self.buckets.len();
-                    self.buckets.push((owner_key, law_index));
-                    self.next_in_bucket[law_index] = None;
-                    if self.buckets.len().saturating_mul(4) >= self.slots.len().saturating_mul(3) {
-                        self.rehash_buckets(self.slots.len().saturating_mul(2));
-                    } else {
-                        self.slots[slot_position] = Some(bucket_index);
-                    }
-                    return;
+            let existing_slot = self.slots[slot_position];
+            if existing_slot == EMPTY_SLOT {
+                let bucket_index = self.buckets.len();
+                let bucket_slot =
+                    u32::try_from(bucket_index).expect("owner law bucket index exceeded u32 limit");
+                assert!(
+                    bucket_slot != EMPTY_SLOT,
+                    "owner law bucket index exceeded u32 limit"
+                );
+                self.buckets.push((owner_key, law_slot));
+                self.next_in_bucket[law_index] = EMPTY_SLOT;
+                if self.buckets.len().saturating_mul(4) >= self.slots.len().saturating_mul(3) {
+                    self.rehash_buckets(self.slots.len().saturating_mul(2));
+                } else {
+                    self.slots[slot_position] = bucket_slot;
                 }
-                Some(bucket_index) if self.buckets[bucket_index].0 == owner_key => {
-                    let previous_head = self.buckets[bucket_index].1;
-                    self.next_in_bucket[law_index] = Some(previous_head);
-                    self.buckets[bucket_index].1 = law_index;
-                    return;
-                }
-                Some(_) => {
-                    slot_position = (slot_position + 1) & mask;
-                }
+                return;
             }
+            let bucket_index = existing_slot as usize;
+            if self.buckets[bucket_index].0 == owner_key {
+                let previous_head = self.buckets[bucket_index].1;
+                self.next_in_bucket[law_index] = previous_head;
+                self.buckets[bucket_index].1 = law_slot;
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
@@ -612,17 +626,23 @@ impl OwnerLawBucketIndex {
         let owner_key = symbol_key(owner);
         let mask = self.slots.len() - 1;
         let mut slot_position = symbol_pair_hash(owner_key) & mask;
-        let mut head = None;
-        while let Some(bucket_index) = self.slots[slot_position] {
+        let mut head = EMPTY_SLOT;
+        loop {
+            let bucket_slot = self.slots[slot_position];
+            if bucket_slot == EMPTY_SLOT {
+                break;
+            }
+            let bucket_index = bucket_slot as usize;
             if self.buckets[bucket_index].0 == owner_key {
-                head = Some(self.buckets[bucket_index].1);
+                head = self.buckets[bucket_index].1;
                 break;
             }
             slot_position = (slot_position + 1) & mask;
         }
         let mut earliest_match: Option<usize> = None;
         let mut current = head;
-        while let Some(law_index) = current {
+        while current != EMPTY_SLOT {
+            let law_index = current as usize;
             if matches_law(&laws[law_index]) {
                 earliest_match = Some(earliest_match.map_or(law_index, |prev| prev.min(law_index)));
             }

@@ -63,10 +63,12 @@ impl FrameKeyHash for (MachineId, MachineId) {
     }
 }
 
+const EMPTY_SLOT: u32 = u32::MAX;
+
 #[derive(Clone)]
 pub(crate) struct SmallIdMap<K, V> {
     entries: Vec<(K, V)>,
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
 }
 
 impl<K, V> Default for SmallIdMap<K, V> {
@@ -102,7 +104,11 @@ impl<K: FrameKeyHash, V> SmallIdMap<K, V> {
         let mask = self.slots.len() - 1;
         let mut slot_index = key.key_hash() & mask;
         loop {
-            let entry_index = self.slots[slot_index]?;
+            let entry_slot = self.slots[slot_index];
+            if entry_slot == EMPTY_SLOT {
+                return None;
+            }
+            let entry_index = entry_slot as usize;
             if self.entries[entry_index].0 == key {
                 return Some(&self.entries[entry_index].1);
             }
@@ -127,35 +133,39 @@ impl<K: FrameKeyHash, V> SmallIdMap<K, V> {
         let mask = self.slots.len() - 1;
         let mut slot_index = key.key_hash() & mask;
         loop {
-            match self.slots[slot_index] {
-                None => break,
-                Some(entry_index) => {
-                    if self.entries[entry_index].0 == key {
-                        self.entries[entry_index].1 = value;
-                        return;
-                    }
-                    slot_index = (slot_index + 1) & mask;
-                }
+            let entry_slot = self.slots[slot_index];
+            if entry_slot == EMPTY_SLOT {
+                break;
             }
+            let entry_index = entry_slot as usize;
+            if self.entries[entry_index].0 == key {
+                self.entries[entry_index].1 = value;
+                return;
+            }
+            slot_index = (slot_index + 1) & mask;
         }
         let entry_index = self.entries.len();
         self.entries.push((key, value));
         if self.entries.len() * 10 >= self.slots.len() * 7 {
             self.rehash(self.slots.len() * 2);
         } else {
-            self.slots[slot_index] = Some(entry_index);
+            let entry_slot = u32::try_from(entry_index).expect("small id map exceeded u32 limit");
+            assert!(entry_slot != EMPTY_SLOT, "small id map exceeded u32 limit");
+            self.slots[slot_index] = entry_slot;
         }
     }
 
     fn rehash(&mut self, new_capacity: usize) {
-        let mut next_slots = vec![None; new_capacity];
+        let mut next_slots = vec![EMPTY_SLOT; new_capacity];
         let mask = new_capacity - 1;
         for (entry_index, (key, _)) in self.entries.iter().enumerate() {
+            let entry_slot = u32::try_from(entry_index).expect("small id map exceeded u32 limit");
+            assert!(entry_slot != EMPTY_SLOT, "small id map exceeded u32 limit");
             let mut slot_index = key.key_hash() & mask;
-            while next_slots[slot_index].is_some() {
+            while next_slots[slot_index] != EMPTY_SLOT {
                 slot_index = (slot_index + 1) & mask;
             }
-            next_slots[slot_index] = Some(entry_index);
+            next_slots[slot_index] = entry_slot;
         }
         self.slots = next_slots;
     }
