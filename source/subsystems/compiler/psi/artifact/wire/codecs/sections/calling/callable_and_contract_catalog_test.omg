@@ -571,9 +571,6 @@ public machine test_empty_and_envelope_callable_catalogs(
     let empty_end: u64 = writer.offset;
     require_true(empty_end == 22u64);
     match empty_end <= buffers.bytes.length {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let empty_result: |catalog|::CallableCatalogResult = |catalog|::decode_callable_catalog(
                 @buffers.bytes[0..empty_end],
@@ -588,6 +585,9 @@ public machine test_empty_and_envelope_callable_catalogs(
             require_true(empty_result.contract_count == 0u64 && empty_result.descriptor_count == 0u64);
             require_true(empty_result.machine_envelope_count == 0u64 && empty_result.boundary_envelope_count == 0u64);
             require_true(empty_result.declaration_envelope_count == 0u64 && empty_result.next == 22u64);
+        },
+        false -> {
+            crash Trap;
         }
     };
 
@@ -654,9 +654,6 @@ public machine test_empty_and_envelope_callable_catalogs(
 
     let payload_end: u64 = writer.offset;
     match payload_end > 0u64 && payload_end <= buffers.bytes.length {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let decoded: |catalog|::CallableCatalogResult = |catalog|::decode_callable_catalog(
                 @buffers.bytes[0..payload_end],
@@ -709,6 +706,9 @@ public machine test_empty_and_envelope_callable_catalogs(
                 @mutable buffers.declaration_envelopes[..]
             );
             require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.next == 0u64);
+        },
+        false -> {
+            crash Trap;
         }
     };
 }
@@ -840,9 +840,6 @@ public machine test_callable_catalog_contracts_and_descriptors(
 
     let payload_end: u64 = writer.offset;
     match payload_end > 0u64 && payload_end <= buffers.bytes.length && marker_offset < buffers.bytes.length {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let decoded: |catalog|::CallableCatalogResult = |catalog|::decode_callable_catalog(
                 @buffers.bytes[0..payload_end],
@@ -883,6 +880,9 @@ public machine test_callable_catalog_contracts_and_descriptors(
                 @mutable buffers.declaration_envelopes[..]
             );
             require_true(bad_marker.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && bad_marker.descriptor_count == 0u64 && bad_marker.next == 0u64);
+        },
+        false -> {
+            crash Trap;
         }
     };
 }
@@ -900,9 +900,6 @@ machine verify_full_single_machine_contract(
     write_full_machine_contract(@mutable writer, @mutable buffers.bytes[..], 4294967300u64);
     let single_end: u64 = writer.offset;
     match single_end > 0u64 && single_end <= buffers.bytes.length {
-        false -> {
-            crash Trap;
-        },
         true -> {
             mutable reader: |wire|::WireReader = |wire|::reader_new();
             mutable summary: |catalog|::MachineContractSummary = |catalog|::zero_machine_contract_summary();
@@ -940,6 +937,9 @@ machine verify_full_single_machine_contract(
             let truncated_status: u8 = |catalog|::decode_machine_contract(@mutable truncated_reader, @buffers.bytes[0..single_end - 1u64], @mutable summary);
             require_true(truncated_status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated_reader.offset == 0u64 && summary.contract_id == 0u64);
             require_true(summary.published_service_ceiling_start == 0);
+        },
+        false -> {
+            crash Trap;
         }
     };
 }
@@ -956,9 +956,6 @@ machine verify_declaration_contracts_list(
     write_full_machine_contract(@mutable writer, @mutable buffers.bytes[..], 4294967300u64);
     let list_end: u64 = writer.offset;
     match list_end <= buffers.bytes.length {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let list_result: |catalog|::DeclarationContractsResult = |catalog|::decode_declaration_contracts(
                 @buffers.bytes[0..list_end],
@@ -976,6 +973,9 @@ machine verify_declaration_contracts_list(
                 @mutable buffers.machine_contracts[0..1]
             );
             require_true(small_result.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small_result.contract_count == 0u64 && small_result.next == 1u64);
+        },
+        false -> {
+            crash Trap;
         }
     };
 }
@@ -1007,9 +1007,6 @@ machine verify_negative_declaration_contract_ids(
     write_minimal_machine_contract(@mutable writer, @mutable buffers.bytes[..], 50u64);
     let dup_end: u64 = writer.offset;
     match dup_end <= buffers.bytes.length && second_id_offset < buffers.bytes.length {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let duplicate_ids: |catalog|::DeclarationContractsResult = |catalog|::decode_declaration_contracts(
                 @buffers.bytes[0..dup_end],
@@ -1035,6 +1032,9 @@ machine verify_negative_declaration_contract_ids(
                 @mutable buffers.machine_contracts[..]
             );
             require_true(zero_contract_id.status == |codec|::CODEC_ERR_ZERO_IDENTITY && zero_contract_id.contract_count == 0u64 && zero_contract_id.next == 0u64);
+        },
+        false -> {
+            crash Trap;
         }
     };
 }
@@ -1070,9 +1070,6 @@ machine verify_negative_envelope_cases(
     let envelope_end: u64 = writer.offset;
     match envelope_end <= buffers.bytes.length && presence_offset < buffers.bytes.length && machine_id_offset < buffers.bytes.length && service_id_offset < buffers.bytes.length
             && invocation_tag_offset < buffers.bytes.length && suspends_offset < buffers.bytes.length && termination_offset < buffers.bytes.length {
-        false -> {
-            crash Trap;
-        },
         true -> {
             // Invalid termination tag (2) -> CODEC_ERR_INVALID_TAG.
             buffers.bytes[termination_offset] = 2u8;
@@ -1169,6 +1166,9 @@ machine verify_negative_envelope_cases(
                 @mutable buffers.declaration_envelopes[..]
             );
             require_true(restored.status == |codec|::CODEC_OK && restored.next == envelope_end);
+        },
+        false -> {
+            crash Trap;
         }
     };
 }
@@ -1203,14 +1203,14 @@ machine verify_forged_upgraded_parameter(
     check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
     let forged_end: u64 = writer.offset;
     match forged_end <= buffers.bytes.length {
-        false -> {
-            crash Trap;
-        },
         true -> {
             mutable forged_reader: |wire|::WireReader = |wire|::reader_new();
             mutable forged_summary: |catalog|::MachineContractSummary = |catalog|::zero_machine_contract_summary();
             let forged_status: u8 = |catalog|::decode_machine_contract(@mutable forged_reader, @buffers.bytes[0..forged_end], @mutable forged_summary);
             require_true(forged_status == |codec|::CODEC_ERR_NON_CANONICAL_ENCODING && forged_reader.offset == 0u64);
+        },
+        false -> {
+            crash Trap;
         }
     };
 }

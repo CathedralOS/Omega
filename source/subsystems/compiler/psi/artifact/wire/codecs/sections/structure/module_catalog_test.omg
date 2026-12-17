@@ -466,9 +466,6 @@ machine verify_populated_full_semantic_module(
     let offsets: PopulatedModuleOffsets = put_populated_full_module(@mutable buffers.encoded[..], 1u64, 2u64);
     let total_length: u64 = offsets.total_length;
     match total_length <= 4096u64 {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
                 @buffers.encoded[0u64..total_length],
@@ -509,6 +506,9 @@ machine verify_populated_full_semantic_module(
             require_true(buffers.tables.machines[1u64].body.machine_id == 2u64);
             require_true(buffers.tables.machines[1u64].contract.contract_id == 200u64);
             require_true(buffers.tables.declaration_contracts[0u64].contract_id == 10u64);
+        },
+        false -> {
+            crash Trap;
         }
     };
 }
@@ -521,9 +521,6 @@ machine verify_trailing_bytes_rejected_at_eof(
     let offsets: PopulatedModuleOffsets = put_populated_full_module(@mutable buffers.encoded[..], 1u64, 2u64);
     let total_length: u64 = offsets.total_length;
     match total_length < 4096u64 {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let extended_length: u64 = total_length + 1u64;
             buffers.encoded[total_length] = 170u8;
@@ -550,6 +547,9 @@ machine verify_trailing_bytes_rejected_at_eof(
             require_true(catalog_only.failed_section == |catalog|::SECTION_EOF);
             require_true(catalog_only.next == offsets.first_table_offset);
             verify_zero_counts(catalog_only.counts);
+        },
+        false -> {
+            crash Trap;
         }
     };
 }
@@ -563,9 +563,6 @@ machine verify_non_canonical_machine_id_order_rejected(
     let dup_offsets: PopulatedModuleOffsets = put_populated_full_module(@mutable buffers.encoded[..], 2u64, 2u64);
     let dup_length: u64 = dup_offsets.total_length;
     match dup_length <= 4096u64 {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let dup_result: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
                 @buffers.encoded[0u64..dup_length],
@@ -577,6 +574,9 @@ machine verify_non_canonical_machine_id_order_rejected(
             require_true(dup_result.failed_offset == dup_offsets.machines_offset);
             require_true(dup_result.next == 0u64);
             verify_zero_counts(dup_result.counts);
+        },
+        false -> {
+            crash Trap;
         }
     };
 
@@ -584,9 +584,6 @@ machine verify_non_canonical_machine_id_order_rejected(
     let dec_offsets: PopulatedModuleOffsets = put_populated_full_module(@mutable buffers.encoded[..], 5u64, 3u64);
     let dec_length: u64 = dec_offsets.total_length;
     match dec_length <= 4096u64 {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let dec_result: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
                 @buffers.encoded[0u64..dec_length],
@@ -598,6 +595,9 @@ machine verify_non_canonical_machine_id_order_rejected(
             require_true(dec_result.failed_section == |catalog|::SECTION_MACHINES);
             require_true(dec_result.next == dec_offsets.first_table_offset);
             verify_zero_counts(dec_result.counts);
+        },
+        false -> {
+            crash Trap;
         }
     };
 }
@@ -612,9 +612,6 @@ machine verify_truncation_rollback_and_machine_capacity_limit(
     let machines_offset: u64 = offsets.machines_offset;
     let tail_offset: u64 = offsets.tail_offset;
     match total_length <= 4096u64 && machines_offset <= 4000u64 && tail_offset <= 4000u64 {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let machines_cut: u64 = machines_offset + 10u64;
             let tail_cut: u64 = tail_offset + 4u64;
@@ -666,6 +663,9 @@ machine verify_truncation_rollback_and_machine_capacity_limit(
             require_true(small_cap.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
             require_true(small_cap.machine_count == 0u64);
             require_true(small_cap.next == machines_offset);
+        },
+        false -> {
+            crash Trap;
         }
     };
 }
@@ -680,9 +680,6 @@ public machine test_structural_catalog_links(
     let offsets: PopulatedModuleOffsets = put_populated_full_module(@mutable buffers.encoded[..], 1, 2);
     let length: u64 = offsets.total_length;
     transition length <= 4096 {
-        false -> {
-            crash Trap;
-        },
         true -> {
             // The second structural type uses index 3. A table of length 3
             // ends at index 2 because slot zero represents absence.
@@ -735,6 +732,9 @@ public machine test_structural_catalog_links(
                     crash Trap;
                 }
             }
+        },
+        false -> {
+            crash Trap;
         }
     }
 
@@ -746,9 +746,6 @@ public machine test_structural_catalog_links(
         let module: PopulatedModuleOffsets = put_module_with_types(@mutable buffers.encoded[..], 1, 2, true, |prefix|::CallableEntry::Machine { id: 1 });
         let size: u64 = module.total_length;
         transition size <= 4096 {
-            false -> {
-                crash Trap;
-            },
             true -> {
                 let result: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
                     @buffers.encoded[..size],
@@ -762,6 +759,9 @@ public machine test_structural_catalog_links(
                 bad_row(buffers, module, true, 69, 7);
                 bad_row(buffers, module, true, 69, 8);
                 bad_row(buffers, module, true, 78, 1); // owned backing
+            },
+            false -> {
+                crash Trap;
             }
         }
     }
@@ -798,9 +798,6 @@ public machine test_structural_catalog_links(
     {
         let position: u64 = start +% relative;
         transition position >= start && position < length && position < 4096 && length <= 4096 {
-            false -> {
-                crash Trap;
-            },
             true -> {
                 let saved: u8 = buffers.encoded[position];
                 buffers.encoded[position] = replacement;
@@ -814,6 +811,9 @@ public machine test_structural_catalog_links(
                 require_true(result.failed_section == section && result.failed_offset == start);
                 require_true(result.next == 0 && result.identity_count == 0);
                 verify_zero_counts(result.counts);
+            },
+            false -> {
+                crash Trap;
             }
         }
     }
@@ -841,9 +841,6 @@ public machine test_portable_entry_links(
         let offsets: PopulatedModuleOffsets = put_module_with_types(@mutable buffers.encoded[..], 1, 7, false, entry);
         let length: u64 = offsets.total_length;
         transition length <= 4096 {
-            false -> {
-                crash Trap;
-            },
             true -> {
                 let result: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
                     @buffers.encoded[..length],
@@ -862,6 +859,9 @@ public machine test_portable_entry_links(
                         verify_zero_counts(result.counts);
                     }
                 };
+            },
+            false -> {
+                crash Trap;
             }
         }
     }
