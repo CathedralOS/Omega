@@ -7,8 +7,8 @@
 //   - `graph/reconcile/errors.rs`
 //   - `graph/reconcile/resolved_closure.rs`
 
-public const MAX_PACKAGES: u64 = 16u64;
-public const MAX_EDGES: u64 = 32u64;
+public const MAX_RECONCILED_PACKAGES: u64 = 2048u64;
+public const MAX_RECONCILED_EDGES: u64 = 16384u64;
 public const NONE_IDX: u64 = 18446744073709551615u64;
 
 public const PURPOSE_PRODUCT: u8 = 0u8;
@@ -210,13 +210,13 @@ data PackageOrderSearch [copy] {
 
 machine binary_search_package_order_loop(
     nodes: @[AcceptedNode],
-    package_order: @[u64; 16],
+    package_order: @[u64; MAX_RECONCILED_PACKAGES],
     target_key_id: u32,
     low_index: u64,
     span: u64
 ) -> PackageOrderSearch
-    requires low_index <= MAX_PACKAGES
-    requires span <= MAX_PACKAGES
+    requires low_index <= MAX_RECONCILED_PACKAGES
+    requires span <= MAX_RECONCILED_PACKAGES
     terminates by span
 {
     transition span == 0u64 {
@@ -225,7 +225,7 @@ machine binary_search_package_order_loop(
             let span_minus_one: u64 = span - 1u64;
             let half: u64 = span / 2u64;
             let middle_index: u64 = low_index + half;
-            match half <= span_minus_one && middle_index < MAX_PACKAGES {
+            match half <= span_minus_one && middle_index < MAX_RECONCILED_PACKAGES {
                 false -> PackageOrderSearch { found: false, slot_index: low_index, node_index: NONE_IDX },
                 true -> {
                     let candidate_node_index: u64 = package_order[middle_index];
@@ -256,11 +256,11 @@ machine binary_search_package_order_loop(
 
 machine lookup_package_order(
     nodes: @[AcceptedNode],
-    package_order: @[u64; 16],
+    package_order: @[u64; MAX_RECONCILED_PACKAGES],
     count: u64,
     target_key_id: u32
 ) -> PackageOrderSearch
-    requires count <= MAX_PACKAGES
+    requires count <= MAX_RECONCILED_PACKAGES
 {
     match count == 0u64 {
         true -> PackageOrderSearch { found: false, slot_index: 0u64, node_index: NONE_IDX },
@@ -290,13 +290,13 @@ machine lookup_package_order(
 }
 
 machine insert_package_order_shift_loop(
-    package_order: @mutable [u64; 16],
+    package_order: @mutable [u64; MAX_RECONCILED_PACKAGES],
     insert_index: u64,
     cursor_index: u64
 )
     terminates by cursor_index
 {
-    transition cursor_index <= insert_index || cursor_index >= MAX_PACKAGES {
+    transition cursor_index <= insert_index || cursor_index >= MAX_RECONCILED_PACKAGES {
         true -> {},
         false -> {
             package_order[cursor_index] = package_order[cursor_index - 1u64];
@@ -326,11 +326,11 @@ machine find_node_by_key_loop(
 
 machine find_conflict_in_package_order_loop(
     nodes: @[AcceptedNode],
-    package_order: @[u64; 16],
+    package_order: @[u64; MAX_RECONCILED_PACKAGES],
     order_index: u64,
     count: u64
 ) -> u64
-    requires count <= nodes.length && count <= MAX_PACKAGES && order_index <= count
+    requires count <= nodes.length && count <= MAX_RECONCILED_PACKAGES && order_index <= count
     terminates by count - order_index
 {
     transition order_index >= count {
@@ -350,7 +350,7 @@ machine resolve_edge_target_node_index(
     pkg_count: u64,
     edge: ResolvedEdge
 ) -> u64
-    requires pkg_count <= nodes.length && pkg_count <= MAX_PACKAGES
+    requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
 {
     match edge.target_node_index < pkg_count && nodes[edge.target_node_index].key_id == edge.target_key {
         true -> edge.target_node_index,
@@ -367,18 +367,18 @@ machine resolve_targets_and_indegrees_loop(
     edges: @[ResolvedEdge],
     edge_index: u64,
     edge_count: u64,
-    edge_target_indices: @mutable [u64; 32],
-    indegrees: @mutable [u64; 16]
+    edge_target_indices: @mutable [u64; MAX_RECONCILED_EDGES],
+    indegrees: @mutable [u64; MAX_RECONCILED_PACKAGES]
 ) -> bool
-    requires pkg_count <= nodes.length && pkg_count <= MAX_PACKAGES
-    requires edge_count <= edges.length && edge_count <= MAX_EDGES && edge_index <= edge_count
+    requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
+    requires edge_count <= edges.length && edge_count <= MAX_RECONCILED_EDGES && edge_index <= edge_count
     terminates by edge_count - edge_index
 {
     transition edge_index >= edge_count {
         true -> true,
         false -> {
             let target_node_index: u64 = resolve_edge_target_node_index(nodes, pkg_count, edges[edge_index]);
-            match target_node_index < pkg_count && target_node_index < MAX_PACKAGES && indegrees[target_node_index] < MAX_EDGES {
+            match target_node_index < pkg_count && target_node_index < MAX_RECONCILED_PACKAGES && indegrees[target_node_index] < MAX_RECONCILED_EDGES {
                 false -> false,
                 true -> {
                     edge_target_indices[edge_index] = target_node_index;
@@ -412,19 +412,19 @@ machine node_edge_slices_in_bounds_loop(
 }
 
 machine seed_zero_indegree_queue_loop(
-    indegrees: @[u64; 16],
+    indegrees: @[u64; MAX_RECONCILED_PACKAGES],
     node_index: u64,
     pkg_count: u64,
-    zero_indegree_queue: @mutable [u64; 16],
+    zero_indegree_queue: @mutable [u64; MAX_RECONCILED_PACKAGES],
     queue_tail: u64
 ) -> u64
-    requires pkg_count <= MAX_PACKAGES && node_index <= pkg_count && queue_tail <= MAX_PACKAGES
+    requires pkg_count <= MAX_RECONCILED_PACKAGES && node_index <= pkg_count && queue_tail <= MAX_RECONCILED_PACKAGES
     terminates by pkg_count - node_index
 {
     transition node_index >= pkg_count {
         true -> queue_tail,
         false ->
-            match indegrees[node_index] == 0u64 && queue_tail < MAX_PACKAGES {
+            match indegrees[node_index] == 0u64 && queue_tail < MAX_RECONCILED_PACKAGES {
                 true -> {
                     zero_indegree_queue[queue_tail] = node_index;
                     seed_zero_indegree_queue_loop(indegrees, node_index + 1u64, pkg_count, zero_indegree_queue, queue_tail + 1u64)
@@ -435,29 +435,29 @@ machine seed_zero_indegree_queue_loop(
 }
 
 machine decrement_kahn_neighbors_loop(
-    edge_target_indices: @[u64; 32],
+    edge_target_indices: @[u64; MAX_RECONCILED_EDGES],
     edge_start: u64,
     edge_offset: u64,
     edge_length: u64,
     pkg_count: u64,
-    indegrees: @mutable [u64; 16],
-    zero_indegree_queue: @mutable [u64; 16],
+    indegrees: @mutable [u64; MAX_RECONCILED_PACKAGES],
+    zero_indegree_queue: @mutable [u64; MAX_RECONCILED_PACKAGES],
     queue_tail: u64
 ) -> u64
-    requires pkg_count <= MAX_PACKAGES
-    requires edge_start <= MAX_EDGES && edge_length <= MAX_EDGES - edge_start && edge_offset <= edge_length
-    requires queue_tail <= MAX_PACKAGES
+    requires pkg_count <= MAX_RECONCILED_PACKAGES
+    requires edge_start <= MAX_RECONCILED_EDGES && edge_length <= MAX_RECONCILED_EDGES - edge_start && edge_offset <= edge_length
+    requires queue_tail <= MAX_RECONCILED_PACKAGES
     terminates by edge_length - edge_offset
 {
     transition edge_offset >= edge_length {
         true -> queue_tail,
         false -> {
             let target_node_index: u64 = edge_target_indices[edge_start + edge_offset];
-            match target_node_index < pkg_count && target_node_index < MAX_PACKAGES && indegrees[target_node_index] > 0u64 {
+            match target_node_index < pkg_count && target_node_index < MAX_RECONCILED_PACKAGES && indegrees[target_node_index] > 0u64 {
                 true -> {
                     let next_indegree: u64 = indegrees[target_node_index] - 1u64;
                     indegrees[target_node_index] = next_indegree;
-                    match next_indegree == 0u64 && queue_tail < MAX_PACKAGES {
+                    match next_indegree == 0u64 && queue_tail < MAX_RECONCILED_PACKAGES {
                         true -> {
                             zero_indegree_queue[queue_tail] = target_node_index;
                             decrement_kahn_neighbors_loop(
@@ -504,27 +504,27 @@ machine kahn_queue_loop(
     nodes: @[AcceptedNode],
     pkg_count: u64,
     edge_count: u64,
-    edge_target_indices: @[u64; 32],
-    indegrees: @mutable [u64; 16],
-    zero_indegree_queue: @mutable [u64; 16],
+    edge_target_indices: @[u64; MAX_RECONCILED_EDGES],
+    indegrees: @mutable [u64; MAX_RECONCILED_PACKAGES],
+    zero_indegree_queue: @mutable [u64; MAX_RECONCILED_PACKAGES],
     queue_head: u64,
     queue_tail: u64
 ) -> u64
-    requires pkg_count <= nodes.length && pkg_count <= MAX_PACKAGES
-    requires edge_count <= MAX_EDGES
-    requires queue_head <= MAX_PACKAGES && queue_tail <= MAX_PACKAGES
-    terminates by MAX_PACKAGES - queue_head
+    requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
+    requires edge_count <= MAX_RECONCILED_EDGES
+    requires queue_head <= MAX_RECONCILED_PACKAGES && queue_tail <= MAX_RECONCILED_PACKAGES
+    terminates by MAX_RECONCILED_PACKAGES - queue_head
 {
-    transition queue_head >= queue_tail || queue_head >= MAX_PACKAGES {
+    transition queue_head >= queue_tail || queue_head >= MAX_RECONCILED_PACKAGES {
         true -> queue_head,
         false -> {
             let current_node_index: u64 = zero_indegree_queue[queue_head];
-            match current_node_index >= pkg_count || current_node_index >= MAX_PACKAGES {
+            match current_node_index >= pkg_count || current_node_index >= MAX_RECONCILED_PACKAGES {
                 true -> queue_head,
                 false -> {
                     let edge_start: u64 = nodes[current_node_index].edges_start;
                     let edge_length: u64 = nodes[current_node_index].edges_len;
-                    match edge_start <= edge_count && edge_length <= edge_count - edge_start && edge_start <= MAX_EDGES && edge_length <= MAX_EDGES - edge_start {
+                    match edge_start <= edge_count && edge_length <= edge_count - edge_start && edge_start <= MAX_RECONCILED_EDGES && edge_length <= MAX_RECONCILED_EDGES - edge_start {
                         false -> queue_head,
                         true -> {
                             let next_tail: u64 = decrement_kahn_neighbors_loop(
@@ -537,7 +537,7 @@ machine kahn_queue_loop(
                                 zero_indegree_queue,
                                 queue_tail
                             );
-                            match next_tail <= MAX_PACKAGES {
+                            match next_tail <= MAX_RECONCILED_PACKAGES {
                                 true ->
                                     kahn_queue_loop(
                                         nodes,
@@ -565,20 +565,20 @@ public machine closure_has_cycle(
     edges: @[ResolvedEdge],
     edge_count: u64
 ) -> bool
-    requires pkg_count <= nodes.length && pkg_count <= MAX_PACKAGES
+    requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
     requires edge_count <= edges.length
 {
-    match edge_count > MAX_EDGES || !node_edge_slices_in_bounds_loop(nodes, 0u64, pkg_count, edge_count) {
+    match edge_count > MAX_RECONCILED_EDGES || !node_edge_slices_in_bounds_loop(nodes, 0u64, pkg_count, edge_count) {
         true -> true,
         false -> {
-            mutable indegrees: [u64; 16];
-            mutable edge_target_indices: [u64; 32];
-            mutable zero_indegree_queue: [u64; 16];
+            mutable indegrees: [u64; MAX_RECONCILED_PACKAGES];
+            mutable edge_target_indices: [u64; MAX_RECONCILED_EDGES];
+            mutable zero_indegree_queue: [u64; MAX_RECONCILED_PACKAGES];
             match !resolve_targets_and_indegrees_loop(nodes, pkg_count, edges, 0u64, edge_count, @mutable edge_target_indices, @mutable indegrees) {
                 true -> true,
                 false -> {
                     let initial_tail: u64 = seed_zero_indegree_queue_loop(@indegrees, 0u64, pkg_count, @mutable zero_indegree_queue, 0u64);
-                    let visited_count: u64 = match initial_tail <= MAX_PACKAGES {
+                    let visited_count: u64 = match initial_tail <= MAX_RECONCILED_PACKAGES {
                         true ->
                             kahn_queue_loop(
                                 nodes,
@@ -681,15 +681,15 @@ machine process_requester_edges_loop(
     prod_occ: u64,
     build_occ: u64,
     limits: ClosureLimits,
-    nodes: @mutable [AcceptedNode; 16],
-    package_order: @mutable [u64; 16],
-    node_custody_idx: @mutable [u64; 16],
-    out_edges: @mutable [ResolvedEdge; 32],
-    queue: @mutable [u64; 16],
+    nodes: @mutable [AcceptedNode; MAX_RECONCILED_PACKAGES],
+    package_order: @mutable [u64; MAX_RECONCILED_PACKAGES],
+    node_custody_idx: @mutable [u64; MAX_RECONCILED_PACKAGES],
+    out_edges: @mutable [ResolvedEdge; MAX_RECONCILED_EDGES],
+    queue: @mutable [u64; MAX_RECONCILED_PACKAGES],
     st: StepState
 ) -> StepState
     requires in_start <= dep_edges.length && in_len <= dep_edges.length - in_start && in_idx <= in_len
-    requires st.pkg_count <= MAX_PACKAGES && st.edge_count <= MAX_EDGES && st.q_tail <= MAX_PACKAGES
+    requires st.pkg_count <= MAX_RECONCILED_PACKAGES && st.edge_count <= MAX_RECONCILED_EDGES && st.q_tail <= MAX_RECONCILED_PACKAGES
     terminates by in_len - in_idx
 {
     transition in_idx >= in_len {
@@ -751,11 +751,11 @@ machine process_requester_edges_loop(
                                                 true -> prod_occ,
                                                 false -> build_occ
                                             };
-                                            let next_prod: u64 = match inp.purpose == PURPOSE_PRODUCT && prod_occ < MAX_EDGES {
+                                            let next_prod: u64 = match inp.purpose == PURPOSE_PRODUCT && prod_occ < MAX_RECONCILED_EDGES {
                                                 true -> prod_occ + 1u64,
                                                 false -> prod_occ
                                             };
-                                            let next_build: u64 = match inp.purpose != PURPOSE_PRODUCT && build_occ < MAX_EDGES {
+                                            let next_build: u64 = match inp.purpose != PURPOSE_PRODUCT && build_occ < MAX_RECONCILED_EDGES {
                                                 true -> build_occ + 1u64,
                                                 false -> build_occ
                                             };
@@ -763,7 +763,7 @@ machine process_requester_edges_loop(
                                                 true -> inp.explicit_alias_id,
                                                 false -> child.package_name_id
                                             };
-                                            match st.edge_count >= MAX_EDGES {
+                                            match st.edge_count >= MAX_RECONCILED_EDGES {
                                                 true ->
                                                     StepState {
                                                         status: RECONCILE_ERR_LIMIT_REQUESTS,
@@ -776,7 +776,7 @@ machine process_requester_edges_loop(
                                                     },
                                                 false -> {
                                                     let lookup: PackageOrderSearch = lookup_package_order(@nodes[..], package_order, st.pkg_count, child.key_id);
-                                                    match lookup.found && lookup.node_index < st.pkg_count && lookup.node_index < MAX_PACKAGES {
+                                                    match lookup.found && lookup.node_index < st.pkg_count && lookup.node_index < MAX_RECONCILED_PACKAGES {
                                                         true -> {
                                                             out_edges[st.edge_count] = ResolvedEdge {
                                                                 requester_key: req_key,
@@ -822,8 +822,8 @@ machine process_requester_edges_loop(
                                                             )
                                                         },
                                                         false ->
-                                                            match st.pkg_count >= limits.max_packages || st.pkg_count >= MAX_PACKAGES || st.q_tail >= MAX_PACKAGES
-                                                                    || lookup.slot_index > st.pkg_count {
+                                                            match st.pkg_count >= limits.max_packages || st.pkg_count >= MAX_RECONCILED_PACKAGES
+                                                                    || st.q_tail >= MAX_RECONCILED_PACKAGES || lookup.slot_index > st.pkg_count {
                                                                 true ->
                                                                     StepState {
                                                                         status: RECONCILE_ERR_LIMIT_PACKAGES,
@@ -905,23 +905,23 @@ machine bfs_reconcile_loop(
     custodies: @[PackageCustodyInput],
     dep_edges: @[DependencyEdgeInput],
     limits: ClosureLimits,
-    nodes: @mutable [AcceptedNode; 16],
-    package_order: @mutable [u64; 16],
-    node_custody_idx: @mutable [u64; 16],
-    out_edges: @mutable [ResolvedEdge; 32],
-    queue: @mutable [u64; 16],
+    nodes: @mutable [AcceptedNode; MAX_RECONCILED_PACKAGES],
+    package_order: @mutable [u64; MAX_RECONCILED_PACKAGES],
+    node_custody_idx: @mutable [u64; MAX_RECONCILED_PACKAGES],
+    out_edges: @mutable [ResolvedEdge; MAX_RECONCILED_EDGES],
+    queue: @mutable [u64; MAX_RECONCILED_PACKAGES],
     q_head: u64,
     st: StepState
 ) -> StepState
-    requires q_head <= MAX_PACKAGES
-    requires st.pkg_count <= MAX_PACKAGES && st.edge_count <= MAX_EDGES && st.q_tail <= MAX_PACKAGES
-    terminates by MAX_PACKAGES - q_head
+    requires q_head <= MAX_RECONCILED_PACKAGES
+    requires st.pkg_count <= MAX_RECONCILED_PACKAGES && st.edge_count <= MAX_RECONCILED_EDGES && st.q_tail <= MAX_RECONCILED_PACKAGES
+    terminates by MAX_RECONCILED_PACKAGES - q_head
 {
-    transition q_head >= st.q_tail || q_head >= MAX_PACKAGES {
+    transition q_head >= st.q_tail || q_head >= MAX_RECONCILED_PACKAGES {
         true -> st,
         false -> {
             let req_node_idx: u64 = queue[q_head];
-            match req_node_idx >= st.pkg_count || req_node_idx >= MAX_PACKAGES {
+            match req_node_idx >= st.pkg_count || req_node_idx >= MAX_RECONCILED_PACKAGES {
                 true -> st,
                 false -> {
                     let c_idx: u64 = node_custody_idx[req_node_idx];
@@ -977,8 +977,8 @@ machine bfs_reconcile_loop(
                                                 queue,
                                                 st
                                             );
-                                            match after.status != RECONCILE_OK || after.edge_count < edge_start || after.edge_count > MAX_EDGES
-                                                    || after.pkg_count > MAX_PACKAGES || after.q_tail > MAX_PACKAGES {
+                                            match after.status != RECONCILE_OK || after.edge_count < edge_start || after.edge_count > MAX_RECONCILED_EDGES
+                                                    || after.pkg_count > MAX_RECONCILED_PACKAGES || after.q_tail > MAX_RECONCILED_PACKAGES {
                                                 true -> after,
                                                 false -> {
                                                     let elen: u64 = after.edge_count - edge_start;
@@ -1029,8 +1029,8 @@ public machine reconcile_source_closure(
     root_custody_idx: u64,
     dep_edges: @[DependencyEdgeInput],
     limits: ClosureLimits,
-    nodes: @mutable [AcceptedNode; 16],
-    out_edges: @mutable [ResolvedEdge; 32]
+    nodes: @mutable [AcceptedNode; MAX_RECONCILED_PACKAGES],
+    out_edges: @mutable [ResolvedEdge; MAX_RECONCILED_EDGES]
 ) -> ReconcileResult {
     match limits.max_packages == 0u64 {
         true ->
@@ -1074,9 +1074,9 @@ public machine reconcile_source_closure(
                                 edges_len: 0u64,
                                 has_conflict: false
                             };
-                            mutable package_order: [u64; 16];
-                            mutable node_custody_idx: [u64; 16];
-                            mutable queue: [u64; 16];
+                            mutable package_order: [u64; MAX_RECONCILED_PACKAGES];
+                            mutable node_custody_idx: [u64; MAX_RECONCILED_PACKAGES];
+                            mutable queue: [u64; MAX_RECONCILED_PACKAGES];
                             package_order[0u64] = 0u64;
                             node_custody_idx[0u64] = root_custody_idx;
                             queue[0u64] = 0u64;
@@ -1101,7 +1101,7 @@ public machine reconcile_source_closure(
                                 0u64,
                                 init_st
                             );
-                            match fin.status != RECONCILE_OK || fin.pkg_count > MAX_PACKAGES || fin.edge_count > MAX_EDGES {
+                            match fin.status != RECONCILE_OK || fin.pkg_count > MAX_RECONCILED_PACKAGES || fin.edge_count > MAX_RECONCILED_EDGES {
                                 true ->
                                     ReconcileResult {
                                         status: fin.status,
@@ -1113,7 +1113,7 @@ public machine reconcile_source_closure(
                                     },
                                 false -> {
                                     let conflict_pos: u64 = find_conflict_in_package_order_loop(@nodes[..], @package_order, 0u64, fin.pkg_count);
-                                    match conflict_pos < fin.pkg_count && conflict_pos < MAX_PACKAGES {
+                                    match conflict_pos < fin.pkg_count && conflict_pos < MAX_RECONCILED_PACKAGES {
                                         true ->
                                             ReconcileResult {
                                                 status: RECONCILE_ERR_CONFLICTING_CUSTODY,
@@ -1157,13 +1157,13 @@ public machine reconcile_source_closure(
 // ---- dependency_paths.rs: borrowed predecessor tree BFS shortest explanation paths ----
 
 machine clear_preds_loop(
-    preds: @mutable [PredecessorEntry; 16],
+    preds: @mutable [PredecessorEntry; MAX_RECONCILED_PACKAGES],
     idx: u64
 )
-    requires idx <= MAX_PACKAGES
-    terminates by MAX_PACKAGES - idx
+    requires idx <= MAX_RECONCILED_PACKAGES
+    terminates by MAX_RECONCILED_PACKAGES - idx
 {
-    transition idx >= MAX_PACKAGES {
+    transition idx >= MAX_RECONCILED_PACKAGES {
         true -> {},
         false -> {
             preds[idx] = PredecessorEntry { present: false, requester_pos: 0u64, edge_idx: 0u64 };
@@ -1188,20 +1188,20 @@ machine expand_node_edges_loop(
     e_start: u64,
     e_idx: u64,
     e_len: u64,
-    preds: @mutable [PredecessorEntry; 16],
-    pending: @mutable [u64; 16],
+    preds: @mutable [PredecessorEntry; MAX_RECONCILED_PACKAGES],
+    pending: @mutable [u64; MAX_RECONCILED_PACKAGES],
     st: BfsPathState
 ) -> BfsPathState
-    requires pkg_count <= nodes.length && pkg_count <= MAX_PACKAGES
+    requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
     requires e_start <= edges.length && e_len <= edges.length - e_start && e_idx <= e_len
-    requires st.q_tail <= MAX_PACKAGES
+    requires st.q_tail <= MAX_RECONCILED_PACKAGES
     terminates by e_len - e_idx
 {
     transition e_idx >= e_len || st.stopped {
         true -> st,
         false -> {
             let t_pos: u64 = resolve_edge_target_node_index(nodes, pkg_count, edges[e_start + e_idx]);
-            match t_pos >= pkg_count || t_pos >= MAX_PACKAGES || t_pos == root_pos || preds[t_pos].present {
+            match t_pos >= pkg_count || t_pos >= MAX_RECONCILED_PACKAGES || t_pos == root_pos || preds[t_pos].present {
                 true -> expand_node_edges_loop(nodes, pkg_count, edges, req_pos, root_pos, has_stop, stop_pos, e_start, e_idx + 1u64, e_len, preds, pending, st),
                 false -> {
                     preds[t_pos] = PredecessorEntry {
@@ -1212,7 +1212,7 @@ machine expand_node_edges_loop(
                     match has_stop && t_pos == stop_pos {
                         true -> BfsPathState { q_tail: st.q_tail, stopped: true },
                         false ->
-                            match st.q_tail < MAX_PACKAGES {
+                            match st.q_tail < MAX_RECONCILED_PACKAGES {
                                 true -> {
                                     pending[st.q_tail] = t_pos;
                                     expand_node_edges_loop(
@@ -1247,20 +1247,20 @@ machine build_preds_bfs_loop(
     root_pos: u64,
     has_stop: bool,
     stop_pos: u64,
-    preds: @mutable [PredecessorEntry; 16],
-    pending: @mutable [u64; 16],
+    preds: @mutable [PredecessorEntry; MAX_RECONCILED_PACKAGES],
+    pending: @mutable [u64; MAX_RECONCILED_PACKAGES],
     q_head: u64,
     st: BfsPathState
 )
-    requires pkg_count <= nodes.length && pkg_count <= MAX_PACKAGES
-    requires q_head <= MAX_PACKAGES && st.q_tail <= MAX_PACKAGES
-    terminates by MAX_PACKAGES - q_head
+    requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
+    requires q_head <= MAX_RECONCILED_PACKAGES && st.q_tail <= MAX_RECONCILED_PACKAGES
+    terminates by MAX_RECONCILED_PACKAGES - q_head
 {
-    transition q_head >= st.q_tail || q_head >= MAX_PACKAGES || st.stopped {
+    transition q_head >= st.q_tail || q_head >= MAX_RECONCILED_PACKAGES || st.stopped {
         true -> {},
         false -> {
             let req_pos: u64 = pending[q_head];
-            match req_pos >= pkg_count || req_pos >= MAX_PACKAGES {
+            match req_pos >= pkg_count || req_pos >= MAX_RECONCILED_PACKAGES {
                 true -> {},
                 false -> {
                     let es: u64 = nodes[req_pos].edges_start;
@@ -1269,7 +1269,7 @@ machine build_preds_bfs_loop(
                         true -> expand_node_edges_loop(nodes, pkg_count, edges, req_pos, root_pos, has_stop, stop_pos, es, 0u64, el, preds, pending, st),
                         false -> st
                     };
-                    match next_st.q_tail <= MAX_PACKAGES {
+                    match next_st.q_tail <= MAX_RECONCILED_PACKAGES {
                         true -> build_preds_bfs_loop(nodes, pkg_count, edges, root_pos, has_stop, stop_pos, preds, pending, q_head + 1u64, next_st),
                         false -> {}
                     }
@@ -1286,13 +1286,13 @@ public machine build_dependency_request_paths(
     root_key: u32,
     has_stop: bool,
     stop_key: u32,
-    preds: @mutable [PredecessorEntry; 16]
+    preds: @mutable [PredecessorEntry; MAX_RECONCILED_PACKAGES]
 ) -> bool
-    requires pkg_count <= nodes.length && pkg_count <= MAX_PACKAGES
+    requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
 {
     clear_preds_loop(preds, 0u64);
     let root_pos: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, root_key);
-    match root_pos >= pkg_count || root_pos >= MAX_PACKAGES {
+    match root_pos >= pkg_count || root_pos >= MAX_RECONCILED_PACKAGES {
         true -> false,
         false -> {
             let stop_pos: u64 = match has_stop {
@@ -1302,7 +1302,7 @@ public machine build_dependency_request_paths(
             match has_stop && stop_pos == root_pos {
                 true -> true,
                 false -> {
-                    mutable pending: [u64; 16];
+                    mutable pending: [u64; MAX_RECONCILED_PACKAGES];
                     pending[0u64] = root_pos;
                     build_preds_bfs_loop(
                         nodes,
@@ -1324,19 +1324,19 @@ public machine build_dependency_request_paths(
 }
 
 machine walk_pred_chain_loop(
-    preds: @[PredecessorEntry; 16],
+    preds: @[PredecessorEntry; MAX_RECONCILED_PACKAGES],
     root_pos: u64,
     cur: u64,
-    rev_edge_indices: @mutable [u64; 16],
+    rev_edge_indices: @mutable [u64; MAX_RECONCILED_PACKAGES],
     step_count: u64
 ) -> PathExtractResult
-    requires step_count <= MAX_PACKAGES
-    terminates by MAX_PACKAGES - step_count
+    requires step_count <= MAX_RECONCILED_PACKAGES
+    terminates by MAX_RECONCILED_PACKAGES - step_count
 {
     transition cur == root_pos {
         true -> PathExtractResult { found: true, step_count: step_count },
         false ->
-            match cur >= MAX_PACKAGES || step_count >= MAX_PACKAGES {
+            match cur >= MAX_RECONCILED_PACKAGES || step_count >= MAX_RECONCILED_PACKAGES {
                 true -> PathExtractResult { found: false, step_count: 0u64 },
                 false -> {
                     let pe: PredecessorEntry = preds[cur];
@@ -1354,12 +1354,12 @@ machine walk_pred_chain_loop(
 
 machine reverse_path_steps_loop(
     edges: @[ResolvedEdge],
-    rev_edge_indices: @[u64; 16],
+    rev_edge_indices: @[u64; MAX_RECONCILED_PACKAGES],
     idx: u64,
     count: u64,
-    out_steps: @mutable [ResolvedEdge; 16]
+    out_steps: @mutable [ResolvedEdge; MAX_RECONCILED_PACKAGES]
 ) -> bool
-    requires count <= MAX_PACKAGES && idx <= count
+    requires count <= MAX_RECONCILED_PACKAGES && idx <= count
     terminates by count - idx
 {
     transition idx >= count {
@@ -1380,19 +1380,19 @@ machine reverse_path_steps_loop(
 public machine extract_dependency_path_at(
     pkg_count: u64,
     edges: @[ResolvedEdge],
-    preds: @[PredecessorEntry; 16],
+    preds: @[PredecessorEntry; MAX_RECONCILED_PACKAGES],
     root_position: u64,
     target_position: u64,
-    out_steps: @mutable [ResolvedEdge; 16]
+    out_steps: @mutable [ResolvedEdge; MAX_RECONCILED_PACKAGES]
 ) -> PathExtractResult
-    requires pkg_count <= MAX_PACKAGES
+    requires pkg_count <= MAX_RECONCILED_PACKAGES
 {
     match root_position >= pkg_count || target_position >= pkg_count {
         true -> PathExtractResult { found: false, step_count: 0u64 },
         false -> {
-            mutable rev_indices: [u64; 16];
+            mutable rev_indices: [u64; MAX_RECONCILED_PACKAGES];
             let res: PathExtractResult = walk_pred_chain_loop(preds, root_position, target_position, @mutable rev_indices, 0u64);
-            match !res.found || res.step_count > MAX_PACKAGES {
+            match !res.found || res.step_count > MAX_RECONCILED_PACKAGES {
                 true -> PathExtractResult { found: false, step_count: 0u64 },
                 false ->
                     match reverse_path_steps_loop(edges, @rev_indices, 0u64, res.step_count, out_steps) {
@@ -1408,12 +1408,12 @@ public machine extract_dependency_path(
     nodes: @[AcceptedNode],
     pkg_count: u64,
     edges: @[ResolvedEdge],
-    preds: @[PredecessorEntry; 16],
+    preds: @[PredecessorEntry; MAX_RECONCILED_PACKAGES],
     root_key: u32,
     target_key: u32,
-    out_steps: @mutable [ResolvedEdge; 16]
+    out_steps: @mutable [ResolvedEdge; MAX_RECONCILED_PACKAGES]
 ) -> PathExtractResult
-    requires pkg_count <= nodes.length && pkg_count <= MAX_PACKAGES
+    requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
 {
     let root_position: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, root_key);
     let target_position: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, target_key);
@@ -1422,7 +1422,7 @@ public machine extract_dependency_path(
 
 // =========================================================================
 // Unbounded O(V + E) flat u32 Kahn cycle detection (`closure_has_cycle_csr`),
-// removing the 16-package / 32-edge fixed stack-array cap of `closure_has_cycle`.
+// removing the fixed stack-array cap of `closure_has_cycle`.
 // =========================================================================
 
 machine zero_u32_slice_loop(
@@ -1695,7 +1695,7 @@ public machine closure_has_cycle_csr(
 // =========================================================================
 // Unbounded flat-u32 BFS shortest-path predecessor tree and path extraction
 // (1:1 mirror of `dependency_paths.rs::DependencyRequestPaths`, removing the
-// 16-package fixed stack-array cap of `build_dependency_request_paths`).
+// fixed stack-array cap of `build_dependency_request_paths`).
 // =========================================================================
 
 public const NO_PREDECESSOR_U32: u32 = 4294967295u32;

@@ -3,10 +3,10 @@
 use closure_and_pins.omg as cg;
 
 public data ClosureTestBufs {
-    nodes: [|cg|::ClosureNode; 16];
-    edges: [|cg|::ClosureEdge; 32];
-    cycle_out: [u32; 17];
-    reach_out: [u32; 16];
+    nodes: [|cg|::ClosureNode; |cg|::MAX_CLOSURE_NODES];
+    edges: [|cg|::ClosureEdge; |cg|::MAX_CLOSURE_EDGES];
+    cycle_out: [u32; |cg|::MAX_CYCLE_KEYS];
+    reach_out: [u32; |cg|::MAX_CLOSURE_NODES];
     pins: [|cg|::GitPinRecord; 4];
     accepted_keys: [u32; 8];
     update_keys: [u32; 4];
@@ -631,4 +631,63 @@ public machine test_unsorted_node_reachability_returns_sorted_keys(
         @mutable bufs.cycle_out
     );
     require_true((bad_edges.error_mask & |cg|::ERR_BIT_MISSING_TARGET) != 0u32);
+}
+
+public machine test_long_dependency_chain(
+    bufs: @mutable ClosureTestBufs
+)
+    satisfies DependencyGraphClosureTests::run
+    crashes? Trap
+{
+    fill(bufs, 0);
+    let result: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
+        1,
+        |cg|::ROLE_APPLICATION,
+        @bufs.nodes[..66],
+        66,
+        @bufs.edges[..65],
+        @mutable bufs.cycle_out
+    );
+    require_true(result.error_mask == 0 && result.cycle_len == 0);
+    let count: u64 = |cg|::reachable_packages(1, @bufs.nodes[..66], 66, @bufs.edges[..65], |cg|::PURPOSE_PRODUCT, @mutable bufs.reach_out);
+    require_true(count == 66 && bufs.reach_out[65] == 66);
+    bufs.edges[64].target_key = 1;
+    let cyclic: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
+        1,
+        |cg|::ROLE_APPLICATION,
+        @bufs.nodes[..65],
+        65,
+        @bufs.edges[..65],
+        @mutable bufs.cycle_out
+    );
+    require_true(cyclic.error_mask == |cg|::ERR_BIT_DEPENDENCY_CYCLE && cyclic.cycle_len == 66);
+    require_true(bufs.cycle_out[0] == 1 && bufs.cycle_out[64] == 65 && bufs.cycle_out[65] == 1);
+
+    machine fill(
+        bufs: @mutable ClosureTestBufs,
+        index: u64
+    )
+        requires index <= 65
+        terminates by 65 - index
+    {
+        bufs.nodes[index] = |cg|::ClosureNode {
+            key_id: (index + 1) as u32,
+            resolution_hash: index,
+            edges_start: index,
+            edges_len: 0
+        };
+        transition index < 65 {
+            true -> {
+                bufs.nodes[index].edges_len = 1;
+                bufs.edges[index] = |cg|::ClosureEdge {
+                    purpose: |cg|::PURPOSE_PRODUCT,
+                    dependency_index: 0,
+                    alias_id: 1,
+                    target_key: (index + 2) as u32
+                };
+                fill(bufs, index + 1)
+            },
+            false -> {}
+        }
+    }
 }

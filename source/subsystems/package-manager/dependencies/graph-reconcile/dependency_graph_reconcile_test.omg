@@ -6,12 +6,12 @@ use reconcile.omg as rec;
 public data ReconcileTestBufs {
     alias_inputs: [|rec|::AliasInput; 8];
     selected_names: [u32; 8];
-    custodies: [|rec|::PackageCustodyInput; 16];
-    dep_edges: [|rec|::DependencyEdgeInput; 32];
-    nodes: [|rec|::AcceptedNode; 16];
-    out_edges: [|rec|::ResolvedEdge; 32];
-    preds: [|rec|::PredecessorEntry; 16];
-    path_steps: [|rec|::ResolvedEdge; 16];
+    custodies: [|rec|::PackageCustodyInput; |rec|::MAX_RECONCILED_PACKAGES];
+    dep_edges: [|rec|::DependencyEdgeInput; |rec|::MAX_RECONCILED_EDGES];
+    nodes: [|rec|::AcceptedNode; |rec|::MAX_RECONCILED_PACKAGES];
+    out_edges: [|rec|::ResolvedEdge; |rec|::MAX_RECONCILED_EDGES];
+    preds: [|rec|::PredecessorEntry; |rec|::MAX_RECONCILED_PACKAGES];
+    path_steps: [|rec|::ResolvedEdge; |rec|::MAX_RECONCILED_PACKAGES];
 }
 
 public trait DependencyGraphReconcileTests {
@@ -784,7 +784,7 @@ machine fill_large_dag_loop(
     }
 }
 
-// Test 6: Unbounded flat-u32 Kahn cycle detection past the 16-package / 32-edge cap.
+// Test 6: Unbounded flat-u32 Kahn cycle detection with caller storage.
 public machine test_unbounded_csr_cycle_detection(
     bufs: @mutable ReconcileTestBufs
 )
@@ -792,7 +792,7 @@ public machine test_unbounded_csr_cycle_detection(
     crashes? Trap
 {
     // Touch fixture buffer cleanly while exercising an independent 40-package / 40-edge graph.
-    require_true(bufs.nodes.length == 16u64);
+    require_true(bufs.nodes.length == |rec|::MAX_RECONCILED_PACKAGES);
 
     mutable big_nodes: [|rec|::AcceptedNode; 40];
     mutable big_edges: [|rec|::ResolvedEdge; 40];
@@ -802,7 +802,7 @@ public machine test_unbounded_csr_cycle_detection(
     mutable target_indices: [u32; 40];
     mutable queue: [u32; 40];
 
-    // 1. 40-package, 39-edge chain is acyclic (exceeds both MAX_PACKAGES=16 and MAX_EDGES=32).
+    // 1. 40-package, 39-edge chain is acyclic.
     require_true(!|rec|::closure_has_cycle_csr(
         @big_nodes[..],
         40u64,
@@ -883,14 +883,14 @@ public machine test_unbounded_csr_cycle_detection(
     ));
 }
 
-// Test 7: Unbounded flat-u32 BFS shortest-path predecessor tree and extraction past MAX_PACKAGES=16.
+// Test 7: Unbounded flat-u32 BFS shortest-path predecessor tree and extraction with caller storage.
 public machine test_unbounded_csr_dependency_paths(
     bufs: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
     crashes? Trap
 {
-    require_true(bufs.nodes.length == 16u64);
+    require_true(bufs.nodes.length == |rec|::MAX_RECONCILED_PACKAGES);
 
     // Build a 40-package chain 0 -> 1 -> ... -> 39, plus a shortcut 0 -> 20
     // so the shortest path from root(key=1) to leaf(key=40) takes 1 + 19 = 20 steps
@@ -1080,4 +1080,64 @@ public machine test_unbounded_csr_dependency_paths(
         @mutable out_steps[..]
     );
     require_true(!cyclic_pred.found && cyclic_pred.step_count == 0u64);
+}
+
+public machine test_reconcile_long_chain(
+    bufs: @mutable ReconcileTestBufs
+)
+    satisfies DependencyGraphReconcileTests::run
+    crashes? Trap
+{
+    fill(bufs, 0);
+    let limits: |rec|::ClosureLimits = |rec|::ClosureLimits { max_packages: 66, max_dependency_requests: 65, max_depth: 66 };
+    let accepted: |rec|::ReconcileResult = |rec|::reconcile_source_closure(
+        @bufs.custodies[..66],
+        0,
+        @bufs.dep_edges[..65],
+        limits,
+        @mutable bufs.nodes,
+        @mutable bufs.out_edges
+    );
+    require_true(accepted.status == |rec|::RECONCILE_OK && accepted.package_count == 66 && accepted.edge_count == 65);
+    require_true(bufs.out_edges[64].requester_key == 65 && bufs.out_edges[64].target_key == 66);
+    let refused: |rec|::ReconcileResult = |rec|::reconcile_source_closure(
+        @bufs.custodies[..66],
+        0,
+        @bufs.dep_edges[..65],
+        default_limits(),
+        @mutable bufs.nodes,
+        @mutable bufs.out_edges
+    );
+    require_true(refused.status == |rec|::RECONCILE_ERR_LIMIT_PACKAGES);
+
+    machine fill(
+        bufs: @mutable ReconcileTestBufs,
+        index: u64
+    )
+        requires index <= 65
+        terminates by 65 - index
+    {
+        let key: u32 = (index + 1) as u32;
+        bufs.custodies[index] = |rec|::PackageCustodyInput {
+            key_id: key,
+            package_name_id: key,
+            role: |rec|::ROLE_PACKAGE,
+            custody_hash: index,
+            edges_start: index,
+            edges_len: 0
+        };
+        transition index < 65 {
+            true -> {
+                bufs.custodies[index].edges_len = 1;
+                bufs.dep_edges[index] = |rec|::DependencyEdgeInput {
+                    purpose: |rec|::PURPOSE_PRODUCT,
+                    has_explicit_alias: false,
+                    explicit_alias_id: 0,
+                    resolved_custody_idx: index + 1
+                };
+                fill(bufs, index + 1)
+            },
+            false -> {}
+        }
+    }
 }

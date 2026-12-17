@@ -6,7 +6,6 @@ use build_imports.omg as imports;
 use {build_inputs_import_resolution}/import_bindings.omg as bindings;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
-use {build_inputs}/package_construction.omg as package_sources;
 use {build_inputs_declarations_and_library}/build_library.omg as vocabulary;
 use {symbol_table}/source_selection.omg as sources;
 
@@ -42,7 +41,7 @@ machine unit_slot(
 {
     transition {
         slot == PRELUDE_UNIT_COUNT -> slot,
-        |package_sources|::bytes_equal(path, |imports|::unit_path(slot)) -> slot,
+        |imports|::same_bytes(path, |imports|::unit_path(slot), 0) -> slot,
         _ -> unit_slot(path, slot + 1)
     }
 }
@@ -55,7 +54,7 @@ machine matches_source(
     transition {
         span.start > bytes.length -> false,
         span.len > bytes.length - span.start -> false,
-        _ -> |package_sources|::bytes_equal(@bytes[span.start..span.start + span.len], |imports|::unit_source(slot))
+        _ -> |imports|::same_bytes(@bytes[span.start..span.start + span.len], |imports|::unit_source(slot), 0)
     }
 }
 
@@ -65,6 +64,7 @@ machine collect(
     files: @[|custody|::SourceFile],
     bytes: @[u8],
     index: u64,
+    copied_from_catalog: bool,
     seen: @mutable [bool],
     result: @mutable PreludeSources
 ) -> u8
@@ -87,19 +87,19 @@ machine collect(
                     let core: bool = slot >= |installed|::UNIT_COUNT && slot < PRELUDE_UNIT_COUNT && file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN
                         && file.dependency_scope == |provenance|::DEP_SCOPE_BUILD;
                     transition core || |custody|::is_build_prelude_path(name) {
-                        false -> collect(files, bytes, index + 1, seen, result),
+                        false -> collect(files, bytes, index + 1, copied_from_catalog, seen, result),
                         true -> {
                             transition {
                                 slot >= PRELUDE_UNIT_COUNT || file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.has_package_identity || file.resolution_stratum != |custody|::STRATUM_BASE ->
                                     PRELUDE_INVALID_SOURCE,
                                 seen[slot] -> PRELUDE_DUPLICATE,
-                                !matches_source(slot, bytes, file.source) -> PRELUDE_INVALID_SOURCE,
+                                !copied_from_catalog && !matches_source(slot, bytes, file.source) -> PRELUDE_INVALID_SOURCE,
                                 result.count >= PRELUDE_UNIT_COUNT -> PRELUDE_INVALID_SOURCE,
                                 _ -> {
                                     seen[slot] = true;
                                     result.source_ids[slot] = index;
                                     result.count = result.count + 1;
-                                    collect(files, bytes, index + 1, seen, result)
+                                    collect(files, bytes, index + 1, copied_from_catalog, seen, result)
                                 }
                             }
                         }
@@ -124,18 +124,30 @@ public machine bind_prelude(
             let entry: |custody|::SourceFile = files[entry_source_id];
             mutable seen: [bool; PRELUDE_UNIT_COUNT];
             mutable result: PreludeSources;
-            let status: u8 = collect(files, bytes, 0, @mutable seen[..], @mutable result);
-            transition {
-                status != PRELUDE_OK -> PreludeSources { status: status, .. },
-                entry.origin != |custody|::SOURCE_ORIGIN_USER || entry.dependency_scope != |provenance|::DEP_SCOPE_BUILD ->
-                    PreludeSources { status: PRELUDE_INVALID_SOURCE, .. },
-                result.count != PRELUDE_UNIT_COUNT -> PreludeSources { status: PRELUDE_INCOMPLETE, .. },
-                _ -> {
-                    result.has_alias = decision.has_alias_for;
-                    result.alias_source_id = decision.alias_source_id;
-                    result
-                }
-            }
+            let status: u8 = collect(files, bytes, 0, false, @mutable seen[..], @mutable result);
+            finish_binding(decision, entry_source_id, entry, status, result)
+        }
+    }
+}
+
+machine finish_binding(
+    decision: |vocabulary|::BuildPreludeDecision,
+    entry_source_id: u64,
+    entry: |custody|::SourceFile,
+    status: u8,
+    collected: PreludeSources
+) -> PreludeSources {
+    mutable result: PreludeSources = collected;
+    transition {
+        decision.has_alias_for && decision.alias_source_id != entry_source_id -> PreludeSources { status: PRELUDE_INVALID_SOURCE, .. },
+        status != PRELUDE_OK -> PreludeSources { status: status, .. },
+        entry.origin != |custody|::SOURCE_ORIGIN_USER || entry.dependency_scope != |provenance|::DEP_SCOPE_BUILD ->
+            PreludeSources { status: PRELUDE_INVALID_SOURCE, .. },
+        result.count != PRELUDE_UNIT_COUNT -> PreludeSources { status: PRELUDE_INCOMPLETE, .. },
+        _ -> {
+            result.has_alias = decision.has_alias_for;
+            result.alias_source_id = decision.alias_source_id;
+            result
         }
     }
 }
@@ -179,6 +191,16 @@ public machine install_prelude(
     selection: @mutable |sources|::SourceSelection
 ) -> PreludeSources {
     let units: PreludeSources = bind_prelude(decision, entry_source_id, files, bytes);
+    activate_units(decision, entry_source_id, files, units, selection)
+}
+
+machine activate_units(
+    decision: |vocabulary|::BuildPreludeDecision,
+    entry_source_id: u64,
+    files: @[|custody|::SourceFile],
+    units: PreludeSources,
+    selection: @mutable |sources|::SourceSelection
+) -> PreludeSources {
     transition {
         units.status != PRELUDE_OK || !decision.inject -> units,
         selection.kind == |sources|::SEL_ALL -> units,
@@ -596,26 +618,6 @@ machine fits(
     }
 }
 
-machine copy_bytes(
-    destination: @mutable [u8],
-    source: @[u8],
-    index: u64
-)
-    requires source.length <= destination.length
-    requires index <= source.length
-    terminates by source.length - index
-{
-    transition index < source.length {
-        true -> {
-            destination[index] = source[index];
-            copy_bytes(destination, source, index + 1)
-        },
-        false -> done()
-    }
-    machine done() {
-    }
-}
-
 // Each write proves the range against its own starting offset. Installed
 // paths and bodies are nonempty, so zero always signals a failed write.
 machine append_bytes(
@@ -628,7 +630,7 @@ machine append_bytes(
         source.length > bytes.length - offset -> 0,
         _ -> {
             let end: u64 = offset + source.length;
-            copy_bytes(@mutable bytes[offset..end], source, 0);
+            |imports|::copy_path(@mutable bytes[offset..end], source, 0);
             end
         }
     }
@@ -723,7 +725,7 @@ public machine prepare_sources(
             mutable admitted: [bool; PRELUDE_UNIT_COUNT];
             mutable existing: PreludeSources;
             mutable chosen: |imports|::Selection;
-            let status: u8 = collect(@files[..file_count], @bytes[..byte_count], 0, @mutable admitted[..], @mutable existing);
+            let status: u8 = collect(@files[..file_count], @bytes[..byte_count], 0, false, @mutable admitted[..], @mutable existing);
             transition {
                 status != PRELUDE_OK -> refused(status),
                 file_count > selection.flags.length || existing.count > PRELUDE_UNIT_COUNT -> refused(PRELUDE_INVALID_SOURCE),
@@ -743,25 +745,34 @@ public machine prepare_sources(
                             pending.flags = selection.flags;
                             pending.flag_len = count;
                             enable_additional(@mutable pending, count - chosen.additional, count);
-                            let units: PreludeSources = install_prelude(decision, entry_source_id, @files[..count], @bytes[..used], @mutable pending);
-                            transition units.status == PRELUDE_OK {
-                                false -> refused(units.status),
-                                true -> {
-                                    mutable prepared: PreparedSources = PreparedSources { units: units, file_count: count, byte_count: used, .. };
-                                    prepared.roots.deferred_bodies = |sources|::DeferredBodies::Imported;
-                                    prepared.roots.shared_count = 1;
-                                    transition retain_namespaces(@files[..count], used, @units, @mutable prepared.roots, 1) && retain_imports(
-                                            entry_source_id,
-                                            @chosen,
-                                            @files[..count],
-                                            imports_in.local_count,
-                                            @mutable prepared
-                                        ) {
-                                        false -> refused(PRELUDE_INCOMPLETE),
+                            // The prefix passed custody checks above. Only append_unit wrote the suffix,
+                            // copying each body from its installed catalog entry.
+                            transition file_count > count || entry_source_id >= files.length {
+                                true -> refused(PRELUDE_INVALID_SOURCE),
+                                false -> {
+                                    let appended: u8 = collect(@files[..count], @bytes[..used], file_count, true, @mutable admitted[..], @mutable existing);
+                                    let bound: PreludeSources = finish_binding(decision, entry_source_id, files[entry_source_id], appended, existing);
+                                    let units: PreludeSources = activate_units(decision, entry_source_id, @files[..count], bound, @mutable pending);
+                                    transition units.status == PRELUDE_OK {
+                                        false -> refused(units.status),
                                         true -> {
-                                            selection.flags = pending.flags;
-                                            selection.flag_len = pending.flag_len;
-                                            prepared
+                                            mutable prepared: PreparedSources = PreparedSources { units: units, file_count: count, byte_count: used, .. };
+                                            prepared.roots.deferred_bodies = |sources|::DeferredBodies::Imported;
+                                            prepared.roots.shared_count = 1;
+                                            transition retain_namespaces(@files[..count], used, @units, @mutable prepared.roots, 1) && retain_imports(
+                                                    entry_source_id,
+                                                    @chosen,
+                                                    @files[..count],
+                                                    imports_in.local_count,
+                                                    @mutable prepared
+                                                ) {
+                                                false -> refused(PRELUDE_INCOMPLETE),
+                                                true -> {
+                                                    selection.flags = pending.flags;
+                                                    selection.flag_len = pending.flag_len;
+                                                    prepared
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -772,7 +783,6 @@ public machine prepare_sources(
             }
         }
     }
-
     machine enable_additional(
         selection: @mutable |sources|::SourceSelection,
         index: u64,

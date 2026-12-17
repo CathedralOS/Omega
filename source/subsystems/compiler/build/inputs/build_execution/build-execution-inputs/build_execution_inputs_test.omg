@@ -784,18 +784,15 @@ public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable
     mutable closure: |authored|::Selection;
     require_true(|authored|::select(@services, @mutable closure));
     require_true(closure.additional == 6 && closure.count == 51);
-    match services.edges[0].target {
-        |authored|::Target::Installed { slot } ->
-            match closure.edges[2].importer {
-                |authored|::Importer::Installed { slot as owner } -> require_true(owner == slot && closure.edges[2].ordinal == 0),
-                _ -> {
-                    crash Trap;
-                }
-            },
+    let scheduler_slot: u64 = installed_slot(services.edges[0].target);
+    let importer: |authored|::Importer = closure.edges[2].importer;
+    match importer {
+        |authored|::Importer::Installed { slot } -> require_true(slot == scheduler_slot),
         _ -> {
             crash Trap;
         }
     };
+    require_true(closure.edges[2].ordinal == 0);
     require_true(installed_slot(closure.edges[3].target) == installed_slot(closure.edges[7].target));
     require_true(installed_slot(closure.edges[4].target) < |authored|::PRELUDE_COUNT);
 
