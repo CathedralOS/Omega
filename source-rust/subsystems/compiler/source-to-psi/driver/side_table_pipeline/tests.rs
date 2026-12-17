@@ -3520,6 +3520,38 @@ machine main() {
     ));
 }
 
+
+#[test]
+fn nominal_carrier_and_target_extent_twins() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let mut failures = Vec::new();
+    for case in [
+        "applied_requirement_indices",
+        "applied_requirement_indices/local",
+        "applied_requirement_indices/target_body",
+        "qualified_field_capacity/local",
+        "target_scoped_constant_realization",
+        "target_scoped_constant_realization/local",
+        "target_scoped_constant_realization/target_body",
+        "applied_requirement_indices/invalid_local",
+        "qualified_field_capacity/invalid_local",
+        "target_scoped_constant_realization/invalid_local",
+        "target_scoped_constant_realization/invalid_target_body",
+        "guarded_call_entry/local",
+        "guarded_call_entry/invalid_local",
+    ] {
+        let path = format!("samples/spec/language/{case}/main.omg");
+        let result = publish_additive_sample_entry_for_parity(&root, &path, &library, true, "main");
+        match result {
+            Ok(_) if case.contains("invalid") => failures.push(format!("{case} published")),
+            Ok(_) => {}
+            Err(errors) => failures.push(format!("{case} {errors:?}")),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn trait_param_nominal_domains_and_target_family_contract_twins() {
     let root = repo_root();
