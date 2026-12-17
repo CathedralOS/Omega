@@ -1,0 +1,59 @@
+// Canonical entrypoint facade for `psi_interfaces_provider_contracts`, wiring
+// all 6 direct modules (`application_demands`, `applications`, `conformances`,
+// `external_providers`, `numeric_intrinsics`, and `providers`).
+
+use application_demands.omg as pc_demands;
+use applications.omg as pc_apps;
+use conformances.omg as pc_conf;
+use external_providers.omg as pc_ext;
+use numeric_intrinsics.omg as pc_ni;
+use providers.omg as pc_prov;
+
+public machine provider_contracts_build_scoped_demands(
+    terminal_operation: u64,
+    terminal_declaration: u64,
+    raw: @[|pc_apps|::BoundaryApplicationDemand],
+    raw_len: u64
+) -> |pc_demands|::ScopedDemandsResult
+    requires raw_len <= raw.length
+    requires raw_len <= 16u64
+{
+    |pc_demands|::build_scoped_demands(terminal_operation, terminal_declaration, raw, raw_len)
+}
+
+public machine provider_contracts_operator_requirement_valid(
+    req: |pc_apps|::BoundaryOperatorRequirement
+) -> bool {
+    |pc_apps|::operator_requirement_valid(req)
+}
+
+public machine provider_contracts_conformance_fingerprint(
+    summary: |pc_conf|::ClosedConformanceSummary,
+    rows: @[|pc_conf|::ConformanceRow],
+    tuples: @[u64],
+    spans: @[|pc_conf|::TextSpan],
+    pool: @[u8]
+) -> u64 {
+    |pc_conf|::conformance_report_fingerprint(summary, rows, tuples, spans, pool)
+}
+
+public machine provider_contracts_validate_external_provider(
+    summary: |pc_ext|::ExternalProviderSummary
+) -> bool {
+    |pc_ext|::validate_external_provider(summary)
+}
+
+public machine provider_contracts_validate_numeric_signature(
+    boundary: |pc_ni|::BoundaryMachineSummary,
+    params: @[|pc_ni|::ScalarTypeTag],
+    sig: |pc_ni|::NumericIntrinsicSignature,
+    structs: @[|pc_ni|::StructuralTypeShape]
+) -> u8 {
+    |pc_ni|::validate_numeric_intrinsic_signature(boundary, params, sig, structs)
+}
+
+public machine provider_contracts_signature_is_empty(
+    sig: |pc_prov|::ProviderSignature
+) -> bool {
+    |pc_prov|::provider_signature_is_empty(sig)
+}
