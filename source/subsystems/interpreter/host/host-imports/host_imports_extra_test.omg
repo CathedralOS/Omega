@@ -8,6 +8,7 @@ use native_provider/native_provider_shapes.omg as nps;
 use serial_synchronization.omg as ser;
 use wasm/clock_and_wasm_host.omg as clk;
 use wasm/topology_and_wasm_intrinsics.omg as topo;
+use wasm/wasi_preview2_codecs.omg as wp2;
 
 public trait InterpreterHostImportsExtraTests {
     machine run()
@@ -1966,4 +1967,61 @@ public machine test_wasm_intrinsic_admission_containment_and_buffers()
     require_true(|topo|::validate_wasm_intrinsic_effect_buffers(|topo|::WASM_INTRINSIC_WAIT32, 0u64, 1u64, |topo|::WASM_BUF_KIND_BYTE_VIEW, 1u64, true, true) == |topo|::WASM_INTRINSIC_ERR_WORD_BYTE_VIEW);
     require_true(|topo|::validate_wasm_intrinsic_effect_buffers(|topo|::WASM_INTRINSIC_WAIT32, 0u64, 1u64, |topo|::WASM_BUF_KIND_STRUCTURAL, 2u64, true, true) == |topo|::WASM_INTRINSIC_ERR_WORD_CELL_SHAPE);
     require_true(|topo|::validate_wasm_intrinsic_effect_buffers(|topo|::WASM_INTRINSIC_WAIT32, 0u64, 1u64, |topo|::WASM_BUF_KIND_SCALAR, 1u64, true, true) == |topo|::WASM_INTRINSIC_EXEC_OK);
+}
+
+public machine test_wasi_preview2_op_selection_and_return_codecs()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    // 1. Representative module/name routing across all WASI Preview 2 + CABI memory interfaces.
+    require_true(|wp2|::select_wasi_preview2_operation("__omega_cabi_mem", "read_u32") == |wp2|::WASI_P2_OP_CABI_READ_U32);
+    require_true(|wp2|::select_wasi_preview2_operation("__omega_cabi_mem", "copy_bytes") == |wp2|::WASI_P2_OP_CABI_COPY_BYTES);
+    require_true(|wp2|::select_wasi_preview2_operation("wasi:cli/stdout@0.2.0", "get-stdout") == |wp2|::WASI_P2_OP_CLI_GET_STDOUT);
+    require_true(|wp2|::select_wasi_preview2_operation("wasi:cli/stderr@0.2.0", "get-stderr") == |wp2|::WASI_P2_OP_CLI_GET_STDERR);
+    require_true(|wp2|::select_wasi_preview2_operation("wasi:cli/stdin@0.2.0", "get-stdin") == |wp2|::WASI_P2_OP_CLI_GET_STDIN);
+    require_true(|wp2|::select_wasi_preview2_operation("wasi:cli/environment@0.2.0", "get-arguments") == |wp2|::WASI_P2_OP_CLI_GET_ARGUMENTS);
+    require_true(|wp2|::select_wasi_preview2_operation("wasi:io/streams@0.2.0", "[method]output-stream.blocking-write-and-flush") == |wp2|::WASI_P2_OP_STREAM_BLOCKING_WRITE_AND_FLUSH);
+    require_true(|wp2|::select_wasi_preview2_operation("wasi:io/streams@0.2.0", "[method]input-stream.blocking-read") == |wp2|::WASI_P2_OP_STREAM_BLOCKING_READ);
+    require_true(|wp2|::select_wasi_preview2_operation("wasi:io/error@0.2.0", "[resource-drop]error") == |wp2|::WASI_P2_OP_ERROR_DROP);
+    require_true(|wp2|::select_wasi_preview2_operation("wasi:clocks/monotonic-clock@0.2.0", "subscribe-duration") == |wp2|::WASI_P2_OP_MONOTONIC_SUBSCRIBE_DURATION);
+    require_true(|wp2|::select_wasi_preview2_operation("wasi:clocks/wall-clock@0.2.0", "now") == |wp2|::WASI_P2_OP_WALL_NOW);
+    require_true(|wp2|::select_wasi_preview2_operation("wasi:io/poll@0.2.0", "[method]pollable.block") == |wp2|::WASI_P2_OP_POLLABLE_BLOCK);
+    require_true(|wp2|::select_wasi_preview2_operation("wasi:filesystem/preopens@0.2.0", "get-directories") == |wp2|::WASI_P2_OP_FS_GET_DIRECTORIES);
+    require_true(|wp2|::select_wasi_preview2_operation("wasi:filesystem/types@0.2.0", "[method]descriptor.open-at") == |wp2|::WASI_P2_OP_FS_OPEN_AT);
+    require_true(|wp2|::select_wasi_preview2_operation("wasi:filesystem/types@0.2.0", "[method]descriptor.set-times") == |wp2|::WASI_P2_OP_FS_SET_TIMES);
+    require_true(|wp2|::select_wasi_preview2_operation("wasi:filesystem/types@0.2.0", "[method]directory-entry-stream.read-directory-entry") == |wp2|::WASI_P2_OP_FS_READ_DIRECTORY_ENTRY);
+    require_true(|wp2|::select_wasi_preview2_operation("wasi:filesystem/types@0.2.0", "unknown-method") == |wp2|::WASI_P2_OP_NONE);
+
+    // 2. CLI stream handles & flag decoders.
+    let h_in: |wp2|::Preview2CliHandleResult = |wp2|::cli_stream_handle_for_preview2_op(|wp2|::WASI_P2_OP_CLI_GET_STDIN);
+    let h_out: |wp2|::Preview2CliHandleResult = |wp2|::cli_stream_handle_for_preview2_op(|wp2|::WASI_P2_OP_CLI_GET_STDOUT);
+    let h_err: |wp2|::Preview2CliHandleResult = |wp2|::cli_stream_handle_for_preview2_op(|wp2|::WASI_P2_OP_CLI_GET_STDERR);
+    require_true(h_in.ok && h_in.handle == 0u32 && h_out.ok && h_out.handle == 1u32 && h_err.ok && h_err.handle == 2u32);
+    let acc_rw: |wp2|::Preview2DescriptorAccess = |wp2|::decode_preview2_open_descriptor_flags(3i32);
+    require_true(acc_rw.read && acc_rw.write);
+    require_true(|wp2|::decode_preview2_stat_follow_symlinks(1i32) && !|wp2|::decode_preview2_stat_follow_symlinks(0i32));
+
+    // 3. CABI return-area encoders: stream read/write, fs read/write/handle/readlink, preopen entry.
+    mutable buf12: [u8; 12];
+    |wp2|::encode_preview2_stream_read_result(|wp2|::WASI_P2_STREAM_READ_CLOSED, 0u32, 0u32, 0u32, @mutable buf12[..]);
+    require_true(buf12[0u64] == 1u8 && buf12[4u64] == 1u8 && buf12[8u64] == 0u8);
+    |wp2|::encode_preview2_stream_write_result(true, 9u32, @mutable buf12[..]);
+    require_true(buf12[0u64] == 1u8 && buf12[4u64] == 0u8 && buf12[8u64] == 9u8);
+    |wp2|::encode_preview2_preopen_entry(4096u32, @mutable buf12[..]);
+    require_true(buf12[0u64] == 3u8 && buf12[5u64] == 16u8 && buf12[8u64] == 1u8);
+
+    mutable buf16: [u8; 16];
+    |wp2|::encode_preview2_fs_read_result(false, 0i32, 1024u32, 0u32, 16u64, @mutable buf16[..]);
+    // bytes_read == 0 && requested_len > 0 sets EOF flag at byte 12.
+    require_true(buf16[0u64] == 0u8 && buf16[12u64] == 1u8);
+    |wp2|::encode_preview2_fs_write_result(true, |wp2|::WASI_ENOENT, 0u64, @mutable buf16[..]);
+    require_true(buf16[0u64] == 1u8 && buf16[8u64] == 20u8);
+
+    mutable buf8: [u8; 8];
+    |wp2|::encode_preview2_fs_handle_result(false, 0i32, 7u32, @mutable buf8[..]);
+    require_true(buf8[0u64] == 0u8 && buf8[4u64] == 7u8);
+    |wp2|::encode_preview2_directory_entry_error(|wp2|::WASI_EBADF, @mutable buf8[..]);
+    require_true(buf8[0u64] == 1u8 && buf8[4u64] == 3u8);
+    |wp2|::encode_preview2_list_pair_u32(256u32, 2u32, @mutable buf8[..]);
+    require_true(buf8[1u64] == 1u8 && buf8[4u64] == 2u8);
 }

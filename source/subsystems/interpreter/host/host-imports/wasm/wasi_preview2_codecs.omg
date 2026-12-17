@@ -273,3 +273,571 @@ public machine encode_preview2_directory_entry_result(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Complete `wasi_p2.rs::WasiP2Op` selection and remaining CABI return codecs
+// ---------------------------------------------------------------------------
+
+public const WASI_P2_OP_NONE: u8 = 0u8;
+public const WASI_P2_OP_CABI_READ_U32: u8 = 1u8;
+public const WASI_P2_OP_CABI_COPY_BYTES: u8 = 2u8;
+public const WASI_P2_OP_CLI_GET_STDOUT: u8 = 3u8;
+public const WASI_P2_OP_CLI_GET_STDERR: u8 = 4u8;
+public const WASI_P2_OP_CLI_GET_STDIN: u8 = 5u8;
+public const WASI_P2_OP_CLI_GET_ARGUMENTS: u8 = 6u8;
+public const WASI_P2_OP_STREAM_BLOCKING_WRITE_AND_FLUSH: u8 = 7u8;
+public const WASI_P2_OP_STREAM_BLOCKING_READ: u8 = 8u8;
+public const WASI_P2_OP_STREAM_DROP_OUTPUT: u8 = 9u8;
+public const WASI_P2_OP_STREAM_DROP_INPUT: u8 = 10u8;
+public const WASI_P2_OP_ERROR_DROP: u8 = 11u8;
+public const WASI_P2_OP_MONOTONIC_NOW: u8 = 12u8;
+public const WASI_P2_OP_MONOTONIC_SUBSCRIBE_DURATION: u8 = 13u8;
+public const WASI_P2_OP_WALL_NOW: u8 = 14u8;
+public const WASI_P2_OP_POLLABLE_BLOCK: u8 = 15u8;
+public const WASI_P2_OP_POLLABLE_DROP: u8 = 16u8;
+public const WASI_P2_OP_FS_GET_DIRECTORIES: u8 = 17u8;
+public const WASI_P2_OP_FS_DROP_DESCRIPTOR: u8 = 18u8;
+public const WASI_P2_OP_FS_DROP_DIR_STREAM: u8 = 19u8;
+public const WASI_P2_OP_FS_OPEN_AT: u8 = 20u8;
+public const WASI_P2_OP_FS_READ: u8 = 21u8;
+public const WASI_P2_OP_FS_WRITE: u8 = 22u8;
+public const WASI_P2_OP_FS_SYNC: u8 = 23u8;
+public const WASI_P2_OP_FS_SYNC_DATA: u8 = 24u8;
+public const WASI_P2_OP_FS_SET_SIZE: u8 = 25u8;
+public const WASI_P2_OP_FS_STAT: u8 = 26u8;
+public const WASI_P2_OP_FS_STAT_AT: u8 = 27u8;
+public const WASI_P2_OP_FS_CREATE_DIRECTORY_AT: u8 = 28u8;
+public const WASI_P2_OP_FS_UNLINK_FILE_AT: u8 = 29u8;
+public const WASI_P2_OP_FS_REMOVE_DIRECTORY_AT: u8 = 30u8;
+public const WASI_P2_OP_FS_RENAME_AT: u8 = 31u8;
+public const WASI_P2_OP_FS_SYMLINK_AT: u8 = 32u8;
+public const WASI_P2_OP_FS_LINK_AT: u8 = 33u8;
+public const WASI_P2_OP_FS_READLINK_AT: u8 = 34u8;
+public const WASI_P2_OP_FS_SET_TIMES: u8 = 35u8;
+public const WASI_P2_OP_FS_READ_DIRECTORY: u8 = 36u8;
+public const WASI_P2_OP_FS_READ_DIRECTORY_ENTRY: u8 = 37u8;
+
+public const WASI_P2_STREAM_READ_OK: u8 = 0u8;
+public const WASI_P2_STREAM_READ_CLOSED: u8 = 1u8;
+public const WASI_P2_STREAM_READ_FAILED: u8 = 2u8;
+
+public data Preview2CliHandleResult [copy] {
+    ok: bool;
+    handle: u32;
+}
+
+public data Preview2DescriptorAccess [copy] {
+    read: bool;
+    write: bool;
+}
+
+machine p2_bytes_equal_loop(
+    left: @[u8],
+    right: @[u8],
+    idx: u64
+) -> bool
+    requires left.length == right.length
+    requires idx <= left.length
+    terminates by left.length - idx
+{
+    match idx < left.length {
+        true ->
+            match left[idx] == right[idx] {
+                true -> p2_bytes_equal_loop(left, right, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine p2_bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    match left.length == right.length {
+        true -> p2_bytes_equal_loop(left, right, 0u64),
+        false -> false
+    }
+}
+
+machine select_p2_filesystem_types_op(
+    name: @[u8]
+) -> u8 {
+    match p2_bytes_equal(name, "[resource-drop]descriptor") {
+        true -> WASI_P2_OP_FS_DROP_DESCRIPTOR,
+        false ->
+            match p2_bytes_equal(name, "[resource-drop]directory-entry-stream") {
+                true -> WASI_P2_OP_FS_DROP_DIR_STREAM,
+                false ->
+                    match p2_bytes_equal(name, "[method]descriptor.open-at") {
+                        true -> WASI_P2_OP_FS_OPEN_AT,
+                        false ->
+                            match p2_bytes_equal(name, "[method]descriptor.read") {
+                                true -> WASI_P2_OP_FS_READ,
+                                false ->
+                                    match p2_bytes_equal(name, "[method]descriptor.write") {
+                                        true -> WASI_P2_OP_FS_WRITE,
+                                        false ->
+                                            match p2_bytes_equal(name, "[method]descriptor.sync") {
+                                                true -> WASI_P2_OP_FS_SYNC,
+                                                false ->
+                                                    match p2_bytes_equal(name, "[method]descriptor.sync-data") {
+                                                        true -> WASI_P2_OP_FS_SYNC_DATA,
+                                                        false ->
+                                                            match p2_bytes_equal(name, "[method]descriptor.set-size") {
+                                                                true -> WASI_P2_OP_FS_SET_SIZE,
+                                                                false ->
+                                                                    match p2_bytes_equal(name, "[method]descriptor.stat") {
+                                                                        true -> WASI_P2_OP_FS_STAT,
+                                                                        false ->
+                                                                            match p2_bytes_equal(name, "[method]descriptor.stat-at") {
+                                                                                true -> WASI_P2_OP_FS_STAT_AT,
+                                                                                false ->
+                                                                                    match p2_bytes_equal(name, "[method]descriptor.create-directory-at") {
+                                                                                        true -> WASI_P2_OP_FS_CREATE_DIRECTORY_AT,
+                                                                                        false ->
+                                                                                            match p2_bytes_equal(name, "[method]descriptor.unlink-file-at") {
+                                                                                                true -> WASI_P2_OP_FS_UNLINK_FILE_AT,
+                                                                                                false ->
+                                                                                                    match p2_bytes_equal(
+                                                                                                            name,
+                                                                                                            "[method]descriptor.remove-directory-at"
+                                                                                                        ) {
+                                                                                                        true -> WASI_P2_OP_FS_REMOVE_DIRECTORY_AT,
+                                                                                                        false ->
+                                                                                                            match p2_bytes_equal(
+                                                                                                                    name,
+                                                                                                                    "[method]descriptor.rename-at"
+                                                                                                                ) {
+                                                                                                                true -> WASI_P2_OP_FS_RENAME_AT,
+                                                                                                                false ->
+                                                                                                                    match p2_bytes_equal(
+                                                                                                                            name,
+                                                                                                                            "[method]descriptor.symlink-at"
+                                                                                                                        ) {
+                                                                                                                        true -> WASI_P2_OP_FS_SYMLINK_AT,
+                                                                                                                        false ->
+                                                                                                                            match p2_bytes_equal(
+                                                                                                                                    name,
+                                                                                                                                    "[method]descriptor.link-at"
+                                                                                                                                ) {
+                                                                                                                                true -> WASI_P2_OP_FS_LINK_AT,
+                                                                                                                                false ->
+                                                                                                                                    match p2_bytes_equal(
+                                                                                                                                            name,
+                                                                                                                                            "[method]descriptor.readlink-at"
+                                                                                                                                        ) {
+                                                                                                                                        true ->
+                                                                                                                                            WASI_P2_OP_FS_READLINK_AT,
+                                                                                                                                        false ->
+                                                                                                                                            match p2_bytes_equal(
+                                                                                                                                                    name,
+                                                                                                                                                    "[method]descriptor.set-times"
+                                                                                                                                                ) {
+                                                                                                                                                true ->
+                                                                                                                                                    WASI_P2_OP_FS_SET_TIMES,
+                                                                                                                                                false ->
+                                                                                                                                                    match p2_bytes_equal(
+                                                                                                                                                            name,
+                                                                                                                                                            "[method]descriptor.read-directory"
+                                                                                                                                                        ) {
+                                                                                                                                                        true ->
+                                                                                                                                                            WASI_P2_OP_FS_READ_DIRECTORY,
+                                                                                                                                                        false ->
+                                                                                                                                                            match p2_bytes_equal(
+                                                                                                                                                                    name,
+                                                                                                                                                                    "[method]directory-entry-stream.read-directory-entry"
+                                                                                                                                                                ) {
+                                                                                                                                                                true ->
+                                                                                                                                                                    WASI_P2_OP_FS_READ_DIRECTORY_ENTRY,
+                                                                                                                                                                false ->
+                                                                                                                                                                    WASI_P2_OP_NONE
+                                                                                                                                                            }
+                                                                                                                                                    }
+                                                                                                                                            }
+                                                                                                                                    }
+                                                                                                                            }
+                                                                                                                    }
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `WasiP2Op::from_module_name` across all 37 Preview 2 + CABI memory operations.
+public machine select_wasi_preview2_operation(
+    module_name: @[u8],
+    symbol_name: @[u8]
+) -> u8 {
+    match p2_bytes_equal(module_name, "__omega_cabi_mem") {
+        true ->
+            match p2_bytes_equal(symbol_name, "read_u32") {
+                true -> WASI_P2_OP_CABI_READ_U32,
+                false ->
+                    match p2_bytes_equal(symbol_name, "copy_bytes") {
+                        true -> WASI_P2_OP_CABI_COPY_BYTES,
+                        false -> WASI_P2_OP_NONE
+                    }
+            },
+        false ->
+            match p2_bytes_equal(module_name, "wasi:cli/stdout@0.2.0") {
+                true ->
+                    match p2_bytes_equal(symbol_name, "get-stdout") {
+                        true -> WASI_P2_OP_CLI_GET_STDOUT,
+                        false -> WASI_P2_OP_NONE
+                    },
+                false ->
+                    match p2_bytes_equal(module_name, "wasi:cli/stderr@0.2.0") {
+                        true ->
+                            match p2_bytes_equal(symbol_name, "get-stderr") {
+                                true -> WASI_P2_OP_CLI_GET_STDERR,
+                                false -> WASI_P2_OP_NONE
+                            },
+                        false ->
+                            match p2_bytes_equal(module_name, "wasi:cli/stdin@0.2.0") {
+                                true ->
+                                    match p2_bytes_equal(symbol_name, "get-stdin") {
+                                        true -> WASI_P2_OP_CLI_GET_STDIN,
+                                        false -> WASI_P2_OP_NONE
+                                    },
+                                false ->
+                                    match p2_bytes_equal(module_name, "wasi:cli/environment@0.2.0") {
+                                        true ->
+                                            match p2_bytes_equal(symbol_name, "get-arguments") {
+                                                true -> WASI_P2_OP_CLI_GET_ARGUMENTS,
+                                                false -> WASI_P2_OP_NONE
+                                            },
+                                        false ->
+                                            match p2_bytes_equal(module_name, "wasi:io/streams@0.2.0") {
+                                                true ->
+                                                    match p2_bytes_equal(symbol_name, "[method]output-stream.blocking-write-and-flush") {
+                                                        true -> WASI_P2_OP_STREAM_BLOCKING_WRITE_AND_FLUSH,
+                                                        false ->
+                                                            match p2_bytes_equal(symbol_name, "[method]input-stream.blocking-read") {
+                                                                true -> WASI_P2_OP_STREAM_BLOCKING_READ,
+                                                                false ->
+                                                                    match p2_bytes_equal(symbol_name, "[resource-drop]output-stream") {
+                                                                        true -> WASI_P2_OP_STREAM_DROP_OUTPUT,
+                                                                        false ->
+                                                                            match p2_bytes_equal(symbol_name, "[resource-drop]input-stream") {
+                                                                                true -> WASI_P2_OP_STREAM_DROP_INPUT,
+                                                                                false -> WASI_P2_OP_NONE
+                                                                            }
+                                                                    }
+                                                            }
+                                                    },
+                                                false ->
+                                                    match p2_bytes_equal(module_name, "wasi:io/error@0.2.0") {
+                                                        true ->
+                                                            match p2_bytes_equal(symbol_name, "[resource-drop]error") {
+                                                                true -> WASI_P2_OP_ERROR_DROP,
+                                                                false -> WASI_P2_OP_NONE
+                                                            },
+                                                        false ->
+                                                            match p2_bytes_equal(module_name, "wasi:clocks/monotonic-clock@0.2.0") {
+                                                                true ->
+                                                                    match p2_bytes_equal(symbol_name, "now") {
+                                                                        true -> WASI_P2_OP_MONOTONIC_NOW,
+                                                                        false ->
+                                                                            match p2_bytes_equal(symbol_name, "subscribe-duration") {
+                                                                                true -> WASI_P2_OP_MONOTONIC_SUBSCRIBE_DURATION,
+                                                                                false -> WASI_P2_OP_NONE
+                                                                            }
+                                                                    },
+                                                                false ->
+                                                                    match p2_bytes_equal(module_name, "wasi:clocks/wall-clock@0.2.0") {
+                                                                        true ->
+                                                                            match p2_bytes_equal(symbol_name, "now") {
+                                                                                true -> WASI_P2_OP_WALL_NOW,
+                                                                                false -> WASI_P2_OP_NONE
+                                                                            },
+                                                                        false ->
+                                                                            match p2_bytes_equal(module_name, "wasi:io/poll@0.2.0") {
+                                                                                true ->
+                                                                                    match p2_bytes_equal(symbol_name, "[method]pollable.block") {
+                                                                                        true -> WASI_P2_OP_POLLABLE_BLOCK,
+                                                                                        false ->
+                                                                                            match p2_bytes_equal(symbol_name, "[resource-drop]pollable") {
+                                                                                                true -> WASI_P2_OP_POLLABLE_DROP,
+                                                                                                false -> WASI_P2_OP_NONE
+                                                                                            }
+                                                                                    },
+                                                                                false ->
+                                                                                    match p2_bytes_equal(module_name, "wasi:filesystem/preopens@0.2.0") {
+                                                                                        true ->
+                                                                                            match p2_bytes_equal(symbol_name, "get-directories") {
+                                                                                                true -> WASI_P2_OP_FS_GET_DIRECTORIES,
+                                                                                                false -> WASI_P2_OP_NONE
+                                                                                            },
+                                                                                        false ->
+                                                                                            match p2_bytes_equal(module_name, "wasi:filesystem/types@0.2.0") {
+                                                                                                true -> select_p2_filesystem_types_op(symbol_name),
+                                                                                                false -> WASI_P2_OP_NONE
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `CliGetStdin`/`CliGetStdout`/`CliGetStderr` canonical handle numbers.
+public machine cli_stream_handle_for_preview2_op(
+    op: u8
+) -> Preview2CliHandleResult {
+    match op == WASI_P2_OP_CLI_GET_STDIN {
+        true -> Preview2CliHandleResult { ok: true, handle: 0u32 },
+        false ->
+            match op == WASI_P2_OP_CLI_GET_STDOUT {
+                true -> Preview2CliHandleResult { ok: true, handle: 1u32 },
+                false ->
+                    match op == WASI_P2_OP_CLI_GET_STDERR {
+                        true -> Preview2CliHandleResult { ok: true, handle: 2u32 },
+                        false -> Preview2CliHandleResult { ok: false, handle: 0u32 }
+                    }
+            }
+    }
+}
+
+// Mirrors `CliGetArguments` and `FsGetDirectories` 8-byte `(ptr, count)` return area.
+public machine encode_preview2_list_pair_u32(
+    list_ptr: u32,
+    count: u32,
+    output_buffer: @mutable [u8]
+)
+    requires output_buffer.length == 8u64
+    reaches none
+{
+    write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], list_ptr);
+    write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], count);
+}
+
+// Mirrors `FsGetDirectories` 12-byte preopen tuple `(fd=3, dot_ptr, dot_len=1)`.
+public machine encode_preview2_preopen_entry(
+    dot_ptr: u32,
+    output_buffer: @mutable [u8]
+)
+    requires output_buffer.length == 12u64
+    reaches none
+{
+    write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 3u32);
+    write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], dot_ptr);
+    write_little_endian_u32_window(@mutable output_buffer[8u64..12u64], 1u32);
+}
+
+// Mirrors `StreamBlockingWriteAndFlush` 12-byte return area (`ok: [0, 0, 0]`, `err: [1, 0, err_h]`).
+public machine encode_preview2_stream_write_result(
+    is_error: bool,
+    error_handle: u32,
+    output_buffer: @mutable [u8]
+)
+    requires output_buffer.length == 12u64
+    reaches none
+{
+    write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], 0u32);
+    match is_error {
+        false -> {
+            write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 0u32);
+            write_little_endian_u32_window(@mutable output_buffer[8u64..12u64], 0u32);
+        },
+        true -> {
+            write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 1u32);
+            write_little_endian_u32_window(@mutable output_buffer[8u64..12u64], error_handle);
+        }
+    }
+}
+
+// Mirrors `StreamBlockingRead` 12-byte return area (`ok: [0, ptr, len]`, `closed: [1, 1, 0]`, `failed: [1, 0, err_h]`).
+public machine encode_preview2_stream_read_result(
+    outcome_kind: u8,
+    data_ptr: u32,
+    data_len: u32,
+    error_handle: u32,
+    output_buffer: @mutable [u8]
+)
+    requires output_buffer.length == 12u64
+    reaches none
+{
+    match outcome_kind == WASI_P2_STREAM_READ_OK {
+        true -> {
+            write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 0u32);
+            write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], data_ptr);
+            write_little_endian_u32_window(@mutable output_buffer[8u64..12u64], data_len);
+        },
+        false ->
+            match outcome_kind == WASI_P2_STREAM_READ_CLOSED {
+                true -> {
+                    write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 1u32);
+                    write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], 1u32);
+                    write_little_endian_u32_window(@mutable output_buffer[8u64..12u64], 0u32);
+                },
+                false -> {
+                    write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 1u32);
+                    write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], 0u32);
+                    write_little_endian_u32_window(@mutable output_buffer[8u64..12u64], error_handle);
+                }
+            }
+    }
+}
+
+// Mirrors `FsOpenAt` and `FsReadDirectory` 8-byte `result<handle, error-code>` return area.
+public machine encode_preview2_fs_handle_result(
+    is_error: bool,
+    wasi_errno: i32,
+    handle: u32,
+    output_buffer: @mutable [u8]
+)
+    requires output_buffer.length == 8u64
+    reaches none
+{
+    match is_error {
+        false -> {
+            write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 0u32);
+            write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], handle);
+        },
+        true -> {
+            write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 1u32);
+            write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], translate_wasi_errno_to_preview2(wasi_errno));
+        }
+    }
+}
+
+// Mirrors `FsRead` 16-byte `result<(list<u8>, bool), error-code>` return area.
+public machine encode_preview2_fs_read_result(
+    is_error: bool,
+    wasi_errno: i32,
+    src_ptr: u32,
+    bytes_read: u32,
+    requested_len: u64,
+    output_buffer: @mutable [u8]
+)
+    requires output_buffer.length == 16u64
+    reaches none
+{
+    match is_error {
+        false -> {
+            let eof_flag: u32 = match bytes_read == 0u32 && requested_len > 0u64 {
+                true -> 1u32,
+                false -> 0u32
+            };
+            write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 0u32);
+            write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], src_ptr);
+            write_little_endian_u32_window(@mutable output_buffer[8u64..12u64], bytes_read);
+            write_little_endian_u32_window(@mutable output_buffer[12u64..16u64], eof_flag);
+        },
+        true -> {
+            write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 1u32);
+            write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], translate_wasi_errno_to_preview2(wasi_errno));
+            write_little_endian_u32_window(@mutable output_buffer[8u64..12u64], 0u32);
+            write_little_endian_u32_window(@mutable output_buffer[12u64..16u64], 0u32);
+        }
+    }
+}
+
+// Mirrors `FsWrite` 16-byte `result<filesize, error-code>` return area (64-bit aligned slots).
+public machine encode_preview2_fs_write_result(
+    is_error: bool,
+    wasi_errno: i32,
+    written_bytes: u64,
+    output_buffer: @mutable [u8]
+)
+    requires output_buffer.length == 16u64
+    reaches none
+{
+    match is_error {
+        false -> {
+            write_little_endian_u64_window(@mutable output_buffer[0u64..8u64], 0u64);
+            write_little_endian_u64_window(@mutable output_buffer[8u64..16u64], written_bytes);
+        },
+        true -> {
+            write_little_endian_u64_window(@mutable output_buffer[0u64..8u64], 1u64);
+            write_little_endian_u64_window(@mutable output_buffer[8u64..16u64], translate_wasi_errno_to_preview2(wasi_errno) as u64);
+        }
+    }
+}
+
+// Mirrors `FsStat` / `FsStatAt` error encoding (64-bit discriminant + 64-bit p2 error).
+public machine encode_preview2_fs_stat_error(
+    wasi_errno: i32,
+    output_buffer: @mutable [u8]
+)
+    requires output_buffer.length == 16u64
+    reaches none
+{
+    write_little_endian_u64_window(@mutable output_buffer[0u64..8u64], 1u64);
+    write_little_endian_u64_window(@mutable output_buffer[8u64..16u64], translate_wasi_errno_to_preview2(wasi_errno) as u64);
+}
+
+// Mirrors `FsReadlinkAt` 12-byte `result<string, error-code>` return area.
+public machine encode_preview2_readlink_result(
+    is_error: bool,
+    wasi_errno: i32,
+    target_ptr: u32,
+    target_len: u32,
+    output_buffer: @mutable [u8]
+)
+    requires output_buffer.length == 12u64
+    reaches none
+{
+    match is_error {
+        false -> {
+            write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 0u32);
+            write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], target_ptr);
+            write_little_endian_u32_window(@mutable output_buffer[8u64..12u64], target_len);
+        },
+        true -> {
+            write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 1u32);
+            write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], translate_wasi_errno_to_preview2(wasi_errno));
+            write_little_endian_u32_window(@mutable output_buffer[8u64..12u64], 0u32);
+        }
+    }
+}
+
+// Mirrors `FsReadDirectoryEntry` error return area (`[1, p2_err]`).
+public machine encode_preview2_directory_entry_error(
+    wasi_errno: i32,
+    output_buffer: @mutable [u8]
+)
+    requires output_buffer.length == 8u64
+    reaches none
+{
+    write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 1u32);
+    write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], translate_wasi_errno_to_preview2(wasi_errno));
+}
+
+// Mirrors `FsOpenAt` descriptor-flags bit decoding (`1 = read`, `2 = write`).
+public machine decode_preview2_open_descriptor_flags(
+    descriptor_flags: i32
+) -> Preview2DescriptorAccess
+    reaches none
+{
+    Preview2DescriptorAccess {
+        read: (descriptor_flags & 1i32) != 0i32,
+        write: (descriptor_flags & 2i32) != 0i32
+    }
+}
+
+// Mirrors `FsStatAt` path-flags symlink-follow bit (`1 = symlink-follow`).
+public machine decode_preview2_stat_follow_symlinks(
+    path_flags: i32
+) -> bool
+    reaches none
+{
+    (path_flags & 1i32) != 0i32
+}
