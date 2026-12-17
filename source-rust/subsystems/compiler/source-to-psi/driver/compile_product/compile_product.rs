@@ -1237,6 +1237,7 @@ fn compile_product(
                     prepared: &prepared_side_table,
                     entry_specialization,
                 },
+                &source.parsed.files,
                 &extra_root_symbols,
                 &provider_conformance_symbols,
                 target,
@@ -1304,13 +1305,6 @@ fn compile_product(
             }
         })
         .collect();
-    // Calling policies and native exports capture callable declarations in their proof scope.
-    // Qualify the machines before taking that snapshot.
-    crate::driver::side_table_pipeline::qualify_machine_identities_with_logical_paths(
-        &mut elaboration,
-        &typed.ast,
-        &source.parsed.files,
-    );
     elaboration =
         prepared_typed_trees_to_lowered_program::side_table_lowering::attach_native_services(
             elaboration,

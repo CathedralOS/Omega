@@ -893,7 +893,7 @@ fn lower_syntax_to_psi_via_side_tables_inner(
         prepared: &prepared,
         entry_specialization,
     };
-    let (mut elaboration, mathematics) =
+    let (elaboration, mathematics) =
         lower_with_mathematics_and_sources(input, sources_for_usage.as_deref()).map_err(
             |refusal| {
                 if matches!(
@@ -948,14 +948,6 @@ fn lower_syntax_to_psi_via_side_tables_inner(
     }
 
     // Explicitly drop all frontend AST and side-table memory at the translation cliff.
-    if let Some(sources) = sources_for_usage.as_deref() {
-        qualify_machine_identities_with_logical_paths(
-            &mut elaboration,
-            &typed_program.ast,
-            sources,
-        );
-    }
-
     drop(prepared);
     drop(typed_program);
 
@@ -1249,73 +1241,6 @@ pub(crate) fn side_table_request_from_stage_source(
 /// Checks an eligible standalone [`crate::StageSource`] directly through Stages
 /// `02 -> 06` via the additive side-table pipeline (zero `SymbolResolvedTrees`,
 /// zero `TypedTrees`, zero `PreparedTypedTrees`), skipping Stage 07 Psi encoding.
-pub(crate) fn qualify_machine_identities_with_logical_paths(
-    elaboration: &mut Elaboration,
-    syntax: &syntax_trees::SyntaxTrees,
-    files: &crate::source_inputs::SourceMap,
-) {
-    let mut machine_paths: Vec<(&str, String, bool)> = Vec::new();
-    for item in syntax.root_items() {
-        let syntax_trees::item::Item::Machine(machine) = item else {
-            continue;
-        };
-        let name = machine.name.as_str(syntax);
-        let source_id = machine.name.source_span().source_id;
-        let Some(file) = files.get(source_id) else {
-            continue;
-        };
-        let is_user = file.origin == source_admission::SourceOrigin::User;
-        let relative = file
-            .path
-            .strip_prefix(&file.package_root)
-            .unwrap_or(&file.path)
-            .to_string_lossy()
-            .replace('\\', "/");
-        if !relative.is_empty() {
-            if let Some(entry) = machine_paths
-                .iter_mut()
-                .find(|(existing, _, _)| *existing == name)
-            {
-                if is_user && !entry.2 {
-                    entry.1 = relative;
-                    entry.2 = true;
-                }
-            } else {
-                machine_paths.push((name, relative, is_user));
-            }
-        }
-    }
-    if machine_paths.is_empty() {
-        return;
-    }
-    let identities = std::mem::take(&mut elaboration.module.identities);
-    let mut builder = identities.into_builder();
-    for machine in &mut elaboration.module.machines {
-        let Some(declaration) = machine.declaration.as_mut() else {
-            continue;
-        };
-        let Some(current_name) = builder
-            .text(declaration.machine.identity())
-            .map(str::to_owned)
-        else {
-            continue;
-        };
-        if let Some((_, logical_path, _)) = machine_paths
-            .iter()
-            .find(|(name, _, _)| *name == current_name)
-        {
-            let qualified = builder.intern(&format!("{logical_path}::{current_name}"));
-            declaration.machine = terminal_psi::NominalDeclarationIdentity::new(qualified);
-            for input in &mut elaboration.module.access.access_view_inputs {
-                if input.machine == machine.id {
-                    input.source_machine_identity = qualified;
-                }
-            }
-        }
-    }
-    elaboration.module.identities = builder.build();
-}
-
 pub(crate) fn check_standalone_stage_via_side_tables(
     parsed: &crate::ParsedStageSources,
     product: &crate::compile_product::ProductSourceInputs<'_>,

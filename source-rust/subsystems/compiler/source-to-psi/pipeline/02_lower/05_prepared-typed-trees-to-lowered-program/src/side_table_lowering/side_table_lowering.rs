@@ -1071,6 +1071,7 @@ impl SideTableLoweredRoots {
 /// extra roots and lowered conformance member machines for provider-selection publication.
 pub fn lower_from_side_tables_with_extra_roots_and_conformances(
     input: SideTableLoweringInput<'_>,
+    sources: &source_symbol_table::source_inputs::SourceMap,
     extra_root_symbols: &[u32],
     provider_conformance_symbols: &[(u32, bool)],
     target: SideTableTarget<'_>,
@@ -1083,7 +1084,7 @@ pub fn lower_from_side_tables_with_extra_roots_and_conformances(
     let (elaboration, _, _, extra_roots, conformance_members, requirements) =
         lower_from_side_tables_internal(
             input,
-            None,
+            Some(sources),
             target,
             extra_root_symbols,
             provider_conformance_symbols,
@@ -1875,15 +1876,33 @@ fn lower_from_side_tables_internal(
                 .machine_state(plan.source, plan.state_index)
                 .map(|state| state.name.as_str(context.syntax))
                 .unwrap_or("entry");
-            Some((machine_name, state_name))
+            let source = sources
+                .map(|files| {
+                    declarations::nominal_source(
+                        files,
+                        machine_decl.name.source_span().source_id,
+                        machine_name,
+                        machine_id,
+                    )
+                })
+                .transpose()?;
+            Some((machine_name, state_name, source))
         } else {
             initializer_name
                 .filter(|_| machine_id == entry)
-                .map(|name| (name, "initializer"))
+                .map(|name| (name, "initializer", None))
         };
-        if let Some((machine_name, state_name)) = declaration {
-            let machine_identity = identities.intern(machine_name);
-            let state_identity = identities.intern(&format!("{machine_name}::{state_name}"));
+        if let Some((machine_name, state_name, source)) = declaration {
+            let (machine_identity, state_identity) = match source {
+                Some(source) => (
+                    identities.intern(&source.identity(None)),
+                    identities.intern(&source.identity(Some(state_name))),
+                ),
+                None => (
+                    identities.intern(machine_name),
+                    identities.intern(&format!("{machine_name}::{state_name}")),
+                ),
+            };
             // The proof roster names a concrete callable. Distinct methods,
             // states and specializations can all share the written name.
             let path = format!("side_table::{machine_name}#{}", machine_id.get());

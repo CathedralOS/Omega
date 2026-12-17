@@ -408,6 +408,28 @@ fn source_machine<'a>(
     machine
 }
 
+#[test]
+fn published_source_declarations_distinguish_same_named_imports() {
+    let project = TemporaryDirectory::create("psi-source-owners", false).unwrap();
+    let saved = TemporaryDirectory::create("psi-owned-artifact", false).unwrap();
+    let root = project.path();
+    std::fs::write(root.join("main.omg"),
+        "use left.omg; use right.omg; machine compute(x: u64) -> u64 { |left|::step(|right|::step(x)) }"
+    ).unwrap();
+    for name in ["left.omg", "right.omg"] {
+        std::fs::write(root.join(name), "public machine step(x: u64) -> u64 { x }").unwrap();
+    }
+    let path = saved.path().join("selected.psi");
+    let output = inspect(root, "main.omg", "compute", &path);
+    assert!(output.status.success(), "{output:?}");
+    let saved = CanonicalTerminalArtifact::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+    let module = saved.semantic_module();
+    assert_ne!(
+        source_machine(module, "left.omg::step").id,
+        source_machine(module, "right.omg::step").id,
+    );
+}
+
 fn hosted_compiler() -> Option<std::path::PathBuf> {
     std::env::var_os("OMEGA_HOSTED_CLI")
         .map(std::fs::canonicalize)

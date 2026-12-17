@@ -920,6 +920,7 @@ pub fn compile_adapted_test_via_side_tables(
                     prepared: &prepared_side_table,
                     entry_specialization: Some(adapter_spec_id),
                 },
+                files,
                 &extra_root_symbols,
                 &provider_conformance_symbols,
                 target,
@@ -964,11 +965,6 @@ pub fn compile_adapted_test_via_side_tables(
             }
         })
         .collect();
-    crate::driver::side_table_pipeline::qualify_machine_identities_with_logical_paths(
-        &mut elaboration,
-        &typed.ast,
-        files,
-    );
     if !entry_contract_inputs.is_empty() {
         prepared_typed_trees_to_lowered_program::attach_side_table_program_entry_contracts(
             &mut elaboration,
