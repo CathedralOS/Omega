@@ -9,8 +9,9 @@ representation crate, not on stage 04 code, and its readers still refuse missing
 specializations, unresolved fields and unsupported shapes.
 
 Generic calls that initialize a constant have no enclosing machine. Stage 04
-records each such call's specialization by expression slot so that every use
-of the constant selects the same application, even across imports.
+walks the entire initializer and records each call's specialization by
+expression slot. Two calls inside an array can use distinct static arguments
+even if they name the same imported machine.
 
 Specialization reports invalid static arguments at the call site. Any request it
 cannot handle stays on the owning declaration for lowering to report if the

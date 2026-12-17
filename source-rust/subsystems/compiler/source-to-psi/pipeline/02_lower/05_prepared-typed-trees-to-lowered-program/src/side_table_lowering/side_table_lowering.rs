@@ -1107,7 +1107,7 @@ pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elab
 pub fn lower_from_side_tables_entry_only(
     input: SideTableLoweringInput<'_>,
 ) -> Checked<Elaboration> {
-    lower_invocation(input, EntryScope::Specialization)
+    lower_invocation(input, EntryScope::Specialization, &[])
 }
 
 /// Check the initializer as a caller. Entering the helper directly would
@@ -1116,7 +1116,29 @@ pub fn lower_from_side_tables_initializer(
     input: SideTableLoweringInput<'_>,
     item: syntax_trees::item::ItemHandle,
 ) -> Checked<Elaboration> {
-    lower_invocation(input, EntryScope::Initializer(item))
+    let entry = MachineId::new(1).expect("entry machine id");
+    let symbol = input
+        .resolved
+        .item_symbol(input.dense_index, item)
+        .ok_or_else(|| {
+            refuse(
+                entry,
+                Construct::Machine,
+                Unserved::Machine("missing constant symbol"),
+            )
+        })?;
+    let mut roots = Vec::new();
+    for target in input.prepared.initializer_callees(symbol.raw()) {
+        let declaration = input.prepared.specialization(target).ok_or_else(|| {
+            refuse(
+                entry,
+                Construct::Machine,
+                Unserved::Machine("missing initializer specialization"),
+            )
+        })?;
+        roots.push(declaration.declaration_symbol_id);
+    }
+    lower_invocation(input, EntryScope::Initializer(item), &roots)
 }
 
 enum EntryScope {
@@ -1125,12 +1147,16 @@ enum EntryScope {
     Initializer(syntax_trees::item::ItemHandle),
 }
 
-fn lower_invocation(input: SideTableLoweringInput<'_>, scope: EntryScope) -> Checked<Elaboration> {
+fn lower_invocation(
+    input: SideTableLoweringInput<'_>,
+    scope: EntryScope,
+    roots: &[u32],
+) -> Checked<Elaboration> {
     let (elaboration, ..) = lower_from_side_tables_internal(
         input,
         None,
         SideTableTarget::default(),
-        &[],
+        roots,
         &[],
         terminal_codec::TerminalPublication::Portable,
         None,
@@ -1458,13 +1484,27 @@ fn lower_from_side_tables_internal(
                 Unserved::Machine("expected a constant initializer"),
             ));
         };
-        let Some(result) = signatures.get(entry).and_then(|signature| signature.result) else {
-            return Err(refuse(
-                entry,
-                Construct::Machine,
-                Unserved::Machine("constant helper has no result"),
-            ));
-        };
+        // A nested helper can return only one part of an aggregate. The
+        // initializer's caller returns the type of the entire constant.
+        let result_type = context
+            .type_reference_type(constant.type_reference)
+            .or_else(|| context.effective_expression_type(None, constant.value()))
+            .ok_or_else(|| {
+                refuse(
+                    entry,
+                    Construct::Machine,
+                    Unserved::Type("missing constant type"),
+                )
+            })?;
+        let result = context
+            .lower_type_for_reference(entry, constant.type_reference, result_type, &[])?
+            .ok_or_else(|| {
+                refuse(
+                    entry,
+                    Construct::Machine,
+                    Unserved::Type("constant has no result type"),
+                )
+            })?;
         let mut signature = Signature::unread();
         signature.result = Some(result);
         signature.crashes = CrashCeiling::DeclaredNone;
