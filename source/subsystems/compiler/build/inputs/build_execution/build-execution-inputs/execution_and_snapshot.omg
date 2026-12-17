@@ -367,3 +367,65 @@ public machine typed_machine_candidates(
         }
     }
 }
+
+// Mirrors `build_admission.rs::select_build_machine_from_side_table_interval` (`#19449`):
+// selects the unique admitted Build entry machine directly from Stage 02 + Stage 03
+// side tables in a single zero-allocation scan without constructing `TypedTrees` or
+// materializing an intermediate candidate array.
+public machine select_build_machine_from_side_table_interval(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    selection: @|sources|::SourceSelection,
+    expected_source_id: u64,
+    expected_span_start: u64,
+    expected_span_end: u64
+) -> BuildMachineSelectResult {
+    let count: u64 = resolved.symbol_count as u64;
+    let selection_valid: bool = selection.kind == |sources|::SEL_ALL || (selection.kind == |sources|::SEL_EXPLICIT && selection.flag_len <= |sources|::SRC_MAX_FILES);
+    transition !selection_valid || !|symbols|::is_ok(resolved) || !|types|::is_ok(typed) || count > |symbols|::MAX_SYMBOLS || count > |types|::MAX_TYPED_SYMBOLS
+            || (typed.pool.count as u64) > |types|::MAX_TYPES {
+        true -> BuildMachineSelectResult { status: ADMIT_ERR_NO_MATCH, symbol_id: 0u64 },
+        false -> scan(resolved, typed, selection, expected_source_id, expected_span_start, expected_span_end, 0u64, count, false, 0u64)
+    }
+
+    machine scan(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        selection: @|sources|::SourceSelection,
+        src_id: u64,
+        s_start: u64,
+        s_end: u64,
+        slot: u64,
+        count: u64,
+        found_one: bool,
+        matched_sym: u64
+    ) -> BuildMachineSelectResult
+        requires slot <= count && count <= |symbols|::MAX_SYMBOLS && count <= |types|::MAX_TYPED_SYMBOLS
+        terminates by count - slot
+    {
+        transition slot == count {
+            true ->
+                match found_one {
+                    true -> BuildMachineSelectResult { status: ADMIT_OK, symbol_id: matched_sym },
+                    false -> BuildMachineSelectResult { status: ADMIT_ERR_NO_MATCH, symbol_id: 0u64 }
+                },
+            false -> {
+                let name: |rel|::SyntaxSourceSpan = resolved.machine_name_spans[slot];
+                let is_machine: bool = resolved.symbol_kind[slot] == |symbols|::KIND_MACHINE && |types|::type_kind(@typed.pool, typed.sym_types[slot]) == |types|::TY_KIND_MACHINE
+                    && name.span.start < name.span.end;
+                let selected: bool = is_machine && (selection.kind == |sources|::SEL_ALL || (selection.kind == |sources|::SEL_EXPLICIT && name.source_id < |sources|::SRC_MAX_FILES
+                    && |sources|::source_selection_includes(selection, name.source_id as u32)));
+                let matches: bool = selected && name.source_id == src_id && name.span.start == s_start && name.span.end == s_end;
+                transition !matches {
+                    true -> scan(resolved, typed, selection, src_id, s_start, s_end, slot + 1u64, count, found_one, matched_sym),
+                    false -> {
+                        transition found_one {
+                            true -> BuildMachineSelectResult { status: ADMIT_ERR_AMBIGUOUS, symbol_id: 0u64 },
+                            false -> scan(resolved, typed, selection, src_id, s_start, s_end, slot + 1u64, count, true, slot + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
