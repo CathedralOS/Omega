@@ -13,6 +13,8 @@ use {system}/simd/mask.omg;
 use {system}/simd/u8x16.omg;
 use {system}/simd/u16x8.omg;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {source_lexer_simd_masks}/simd_masks.omg;
+use {stage00_bitmask_index}/bitmask_index.omg;
 
 public data ChunkMasks [copy] {
     ws: u64;
@@ -444,7 +446,10 @@ machine weighted_classes(
 // Collapse whitespace and identifier runs to their last byte. Other
 // bytes are single candidates until the scanner checks their kind.
 // The last lane is unresolved and is handled by the ordinary scanner.
-public machine run_ends(src: @[u8], pos: u64) -> u64
+public machine run_ends(
+    src: @[u8],
+    pos: u64
+) -> u64
     requires src.length >= 64u64 && pos <= src.length - 64u64, |arm|::cpu_supports(|arm|::Feature::Neon)
 {
     // Keep the four lookups together. Out-of-line vector calls spill
@@ -493,14 +498,46 @@ public machine run_ends(src: @[u8], pos: u64) -> u64
     let d: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@d_t1_lo, @d_t1_hi);
 
     // Each group of eight input lanes contributes one output byte.
-    let weights: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: [
-        1u8, 2u8, 4u8, 8u8, 16u8, 32u8, 64u8, 128u8,
-        1u8, 2u8, 4u8, 8u8, 16u8, 32u8, 64u8, 128u8
-    ] };
-    let order: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: [
-        0u8, 2u8, 4u8, 6u8, 8u8, 10u8, 12u8, 14u8,
-        1u8, 3u8, 5u8, 7u8, 9u8, 11u8, 13u8, 15u8
-    ] };
+    let weights: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: [
+            1u8,
+            2u8,
+            4u8,
+            8u8,
+            16u8,
+            32u8,
+            64u8,
+            128u8,
+            1u8,
+            2u8,
+            4u8,
+            8u8,
+            16u8,
+            32u8,
+            64u8,
+            128u8
+        ]
+    };
+    let order: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: [
+            0u8,
+            2u8,
+            4u8,
+            6u8,
+            8u8,
+            10u8,
+            12u8,
+            14u8,
+            1u8,
+            3u8,
+            5u8,
+            7u8,
+            9u8,
+            11u8,
+            13u8,
+            15u8
+        ]
+    };
     let spaces: |simd|::Lanes<u8, 16> = |u8x16|::splat(3u8);
     let letters: |simd|::Lanes<u8, 16> = |u8x16|::splat(60u8);
     let ws_x: |simd|::Lanes<u8, 16> = weighted_classes(@a, @spaces, @weights);
@@ -1040,4 +1077,147 @@ public machine find_blk_cmt_stop_simd(
             _ -> end
         }
     }
+}
+
+public data ChunkBitmaskStep [copy] {
+    string_masks: |simd_masks|::StringChunkMasks;
+    starts_mask: u64;
+    pending_end: u64;
+}
+
+// Extract 64-bit quote and backslash masks over `src[base..base+64]` using SIMD
+// `u8x16` comparisons and classify string interiors/escapes via `simd_masks`.
+public machine classify_string_window_64(
+    src: @[u8],
+    base: u64,
+    prev_escaped: u64,
+    prev_in_string: u64
+) -> |simd_masks|::StringChunkMasks
+    requires src.length >= 64u64 && base <= src.length - 64u64 && prev_escaped <= 1u64
+    ensures result.next_prev_escaped <= 1u64
+{
+    let v_qt: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_QUOTE_BYTES);
+    let v_bs: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_BSLASH_BYTES);
+
+    let w0: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, base);
+    let w1: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, base + 16u64);
+    let w2: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, base + 32u64);
+    let w3: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, base + 48u64);
+
+    let q0_m: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@w0, @v_qt);
+    let q1_m: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@w1, @v_qt);
+    let q2_m: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@w2, @v_qt);
+    let q3_m: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@w3, @v_qt);
+
+    let b0_m: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@w0, @v_bs);
+    let b1_m: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@w1, @v_bs);
+    let b2_m: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@w2, @v_bs);
+    let b3_m: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@w3, @v_bs);
+
+    let q0: u64 = |mask|::to_bitmask_u8x16(@q0_m) & 65535u64;
+    let q1: u64 = |mask|::to_bitmask_u8x16(@q1_m) & 65535u64;
+    let q2: u64 = |mask|::to_bitmask_u8x16(@q2_m) & 65535u64;
+    let q3: u64 = |mask|::to_bitmask_u8x16(@q3_m) & 65535u64;
+    let quote_mask: u64 = q0 | (q1 <<% 16u64) | (q2 <<% 32u64) | (q3 <<% 48u64);
+
+    let b0: u64 = |mask|::to_bitmask_u8x16(@b0_m) & 65535u64;
+    let b1: u64 = |mask|::to_bitmask_u8x16(@b1_m) & 65535u64;
+    let b2: u64 = |mask|::to_bitmask_u8x16(@b2_m) & 65535u64;
+    let b3: u64 = |mask|::to_bitmask_u8x16(@b3_m) & 65535u64;
+    let bs_mask: u64 = b0 | (b1 <<% 16u64) | (b2 <<% 32u64) | (b3 <<% 48u64);
+
+    |simd_masks|::classify_string_chunk(quote_mask, bs_mask, prev_escaped, prev_in_string)
+}
+
+// Compute the 64-byte structural token-start bitmask combining SIMD whitespace
+// classification, `simd_masks` string-interior suppression, and `bitmask_index`
+// comment-range clearing.
+public machine index_chunk_token_starts(
+    src: @[u8],
+    base: u64,
+    prev_escaped: u64,
+    prev_in_string: u64,
+    comment_clear_from: u64,
+    comment_clear_to: u64,
+    pending_end: u64
+) -> ChunkBitmaskStep
+    requires src.length >= 72u64 && base <= src.length - 72u64 && prev_escaped <= 1u64
+    ensures result.string_masks.next_prev_escaped <= 1u64
+{
+    let str_masks: |simd_masks|::StringChunkMasks = classify_string_window_64(src, base, prev_escaped, prev_in_string);
+    let chunk: ChunkMasks = classify_chunk64(src, base);
+    let non_ws: u64 = 18446744073709551615u64 ^ chunk.ws;
+    let run_starts: u64 = non_ws & (18446744073709551615u64 ^ (non_ws <<% 1u64));
+    let outside_strings: u64 = run_starts & (18446744073709551615u64 ^ str_masks.string_interior);
+    let raw_starts: u64 = outside_strings | str_masks.string_starts;
+    let cleared: |bitmask_index|::ClearRangeResult = |bitmask_index|::clear_range_in_chunk(
+        base,
+        base + 64u64,
+        comment_clear_from,
+        comment_clear_to,
+        raw_starts,
+        pending_end
+    );
+    ChunkBitmaskStep {
+        string_masks: str_masks,
+        starts_mask: cleared.starts_mask,
+        pending_end: cleared.pending_end
+    }
+}
+
+// Drain chunk token-start bitmasks into `(out_starts, out_ends)` using
+// `stage00_bitmask_index::init_bitmask_cursor` and `next_token_span`.
+public machine extract_bitmask_spans(
+    masks: @[u64],
+    source_length: u64,
+    out_starts: @mutable [u64],
+    out_ends: @mutable [u64]
+) -> u64
+    requires masks.length <= 288230376151711743u64 && out_starts.length == out_ends.length
+    ensures result <= out_starts.length
+{
+    let cursor: |bitmask_index|::BitmaskCursorState = |bitmask_index|::init_bitmask_cursor(masks);
+    drain(masks, source_length, cursor, out_starts, out_ends, 0u64)
+
+    machine drain(
+        masks: @[u64],
+        source_length: u64,
+        cursor: |bitmask_index|::BitmaskCursorState,
+        out_starts: @mutable [u64],
+        out_ends: @mutable [u64],
+        written: u64
+    ) -> u64
+        requires masks.length <= 288230376151711743u64
+        requires cursor.next_chunk_index <= masks.length
+        requires out_starts.length == out_ends.length
+        requires written <= out_starts.length
+        ensures result <= out_starts.length
+        terminates by out_starts.length - written
+    {
+        transition written < out_starts.length {
+            false -> written,
+            true -> {
+                let step: |bitmask_index|::TokenSpanStep = |bitmask_index|::next_token_span(masks, source_length, cursor);
+                transition step.has_token {
+                    false -> written,
+                    true -> {
+                        out_starts[written] = step.start_offset;
+                        out_ends[written] = step.end_offset;
+                        drain(masks, source_length, step.cursor, out_starts, out_ends, written + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Compute byte-balanced worker partition ranges via `stage00_bitmask_index`.
+public machine plan_parallel_source_ranges(
+    source_lengths: @[u64],
+    worker_count: u64,
+    output_ranges: @mutable [|bitmask_index|::SourceRange]
+) -> u64
+    ensures result <= output_ranges.length
+{
+    |bitmask_index|::compute_byte_balanced_ranges(source_lengths, worker_count, output_ranges)
 }
