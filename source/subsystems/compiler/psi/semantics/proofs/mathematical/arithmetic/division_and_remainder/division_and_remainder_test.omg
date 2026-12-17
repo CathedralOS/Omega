@@ -5,6 +5,7 @@
 
 use div_proof_arena.omg as dpa;
 use division_and_remainder.omg as dr;
+use division_and_remainder_entrypoints.omg as entry;
 
 public data DivRemTestBufs {
     arena: |dpa|::DivProofArena;
@@ -360,4 +361,17 @@ public machine test_checked_prefix_delta_tampering_and_assumption_closure(
     let tampered_term_report: |dpa|::DivVerificationReport = |dr|::verify_div_prefix_extension(@buffers.arena, @buffers.reference_arena, active_seal, base);
     require_true(!tampered_term_report.used_fast_prefix_path);
     require_true(tampered_term_report.status == |dpa|::DIV_STATUS_INVALID_HANDLE);
+}
+
+public machine test_division_and_remainder_entrypoints_wiring(
+    buffers: @mutable DivRemTestBufs
+)
+    satisfies DivisionAndRemainderTests::run
+    crashes? Trap
+{
+    require_true(|entry|::eval_nat_div(23u64, 5u64) == 4u64);
+    require_true(|entry|::eval_nat_rem(23u64, 5u64) == 3u64);
+    require_true(|entry|::verify_int_quot_rem_identity(-23i64, 5i64));
+    |entry|::div_theory_reset(@mutable buffers.theory);
+    require_true(!buffers.theory.has_base);
 }

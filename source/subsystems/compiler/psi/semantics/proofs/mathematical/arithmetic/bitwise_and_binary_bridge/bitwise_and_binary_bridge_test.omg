@@ -7,6 +7,7 @@
 
 use bitwise_ops_and_laws.omg as bol;
 use binary_bridge_and_div_sqrt.omg as bbds;
+use bitwise_and_binary_bridge_entrypoints.omg as entry;
 
 public data BitwiseBridgeTestBufs {
     arena: |bol|::BitwiseBridgeArena;
@@ -242,4 +243,19 @@ public machine test_executable_binary_bridge_div_and_64bit_isqrt_witnesses(
     require_true(!|bbds|::verify_pos_isqrt_rem_witness(100u64, 9u64, 19u64));
     require_true(!|bbds|::verify_pos_isqrt_rem_witness(100u64, 11u64, 0u64));
     require_true(!|bbds|::eval_pos_isqrt_rem(0u64).ok);
+}
+
+public machine test_bitwise_and_binary_bridge_entrypoints_wiring(
+    buffers: @mutable BitwiseBridgeTestBufs
+)
+    satisfies BitwiseAndBinaryBridgeTests::run
+    crashes? Trap
+{
+    |bol|::bridge_theory_reset(@mutable buffers.theory);
+    let dr: |bbds|::BinDivRemResult = |entry|::eval_pos_div_rem(17u64, 5u64);
+    require_true(dr.ok && (dr.quotient == 3u64) && (dr.remainder == 2u64));
+    let sq: |bbds|::BinIsqrtRemResult = |entry|::eval_pos_isqrt_rem(25u64);
+    require_true(sq.ok && (sq.root == 5u64) && (sq.remainder == 0u64));
+    require_true(|entry|::eval_nat_and(15u64, 6u64) == 6u64);
+    require_true(|entry|::eval_nat_or(8u64, 3u64) == 11u64);
 }

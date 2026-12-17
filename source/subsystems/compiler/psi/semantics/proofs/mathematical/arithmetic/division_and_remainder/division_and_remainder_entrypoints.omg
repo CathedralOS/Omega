@@ -1,0 +1,35 @@
+use div_proof_arena.omg as dpa;
+use division_and_remainder.omg as dr;
+
+public machine div_arena_init(
+    arena: @mutable |dpa|::DivProofArena
+) {
+    |dpa|::div_arena_init(arena);
+}
+
+public machine div_theory_reset(
+    theory: @mutable |dpa|::DivisionTheoryState
+) {
+    |dpa|::div_theory_reset(theory);
+}
+
+public machine eval_nat_div(
+    dividend: u64,
+    divisor: u64
+) -> u64 {
+    |dr|::eval_nat_div(dividend, divisor)
+}
+
+public machine eval_nat_rem(
+    dividend: u64,
+    divisor: u64
+) -> u64 {
+    |dr|::eval_nat_rem(dividend, divisor)
+}
+
+public machine verify_int_quot_rem_identity(
+    dividend: i64,
+    divisor: i64
+) -> bool {
+    |dr|::verify_int_quot_rem_identity(dividend, divisor)
+}

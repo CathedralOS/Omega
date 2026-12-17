@@ -1,0 +1,30 @@
+use control_graph.omg as cg;
+use dominance.omg as dom;
+
+public machine reach_from(
+    adj_masks: @[u64],
+    count: u64,
+    start_mask: u64
+) -> u64
+    requires count <= |dom|::MAX_BLOCKS && count <= adj_masks.length
+{
+    |cg|::reach_from(adj_masks, count, start_mask)
+}
+
+public machine classify_invocation_on_return(
+    summary: |cg|::BeforeInvocation
+) -> u32 {
+    |cg|::classify_invocation_on_return(summary)
+}
+
+public machine empty_interval(
+) -> |dom|::DominanceInterval {
+    |dom|::empty_interval()
+}
+
+public machine dominates(
+    def_iv: |dom|::DominanceInterval,
+    use_iv: |dom|::DominanceInterval
+) -> bool {
+    |dom|::dominates(def_iv, use_iv)
+}

@@ -1,0 +1,28 @@
+use flat_completion_index.omg as fci;
+use reference_completion.omg as rc;
+
+public machine build_occurrence_index(
+    occurrences: @[|rc|::OccurrenceRow],
+    index: @mutable [|fci|::OccurrenceIndexRow]
+) -> |fci|::IndexBuildResult
+    requires occurrences.length <= index.length
+{
+    |fci|::build_occurrence_index(occurrences, index)
+}
+
+public machine lookup_occurrence_indexed(
+    index: @[|fci|::OccurrenceIndexRow],
+    len: u64,
+    target: u64
+) -> |fci|::IndexLookupResult
+    requires len <= index.length
+{
+    |fci|::lookup_occurrence_indexed(index, len, target)
+}
+
+public machine parameter_accepts_stored_references(
+    param_access: u64,
+    shape: |rc|::ParamShapeRow
+) -> bool {
+    |rc|::parameter_accepts_stored_references(param_access, shape)
+}

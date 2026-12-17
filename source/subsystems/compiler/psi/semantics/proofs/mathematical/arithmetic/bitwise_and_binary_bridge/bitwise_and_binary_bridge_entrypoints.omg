@@ -1,0 +1,29 @@
+use binary_bridge_and_div_sqrt.omg as bbds;
+use bitwise_ops_and_laws.omg as bol;
+
+public machine eval_pos_div_rem(
+    dividend: u64,
+    divisor: u64
+) -> |bbds|::BinDivRemResult {
+    |bbds|::eval_pos_div_rem(dividend, divisor)
+}
+
+public machine eval_pos_isqrt_rem(
+    radicand: u64
+) -> |bbds|::BinIsqrtRemResult {
+    |bbds|::eval_pos_isqrt_rem(radicand)
+}
+
+public machine eval_nat_and(
+    left_value: u64,
+    right_value: u64
+) -> u64 {
+    |bol|::eval_nat_and(left_value, right_value)
+}
+
+public machine eval_nat_or(
+    left_value: u64,
+    right_value: u64
+) -> u64 {
+    |bol|::eval_nat_or(left_value, right_value)
+}

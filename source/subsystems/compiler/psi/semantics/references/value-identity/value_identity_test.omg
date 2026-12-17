@@ -1,5 +1,6 @@
 use value_identity.omg as vi;
 use csr_acyclic.omg as csr;
+use value_identity_entrypoints.omg as entry;
 
 public trait ValueIdentityTests {
     machine run()
@@ -539,4 +540,16 @@ public machine test_csr_acyclic_parity_and_rejections()
     ];
     let targets_oob: [u64; 1] = [2u64];
     require_true(|csr|::check_csr_acyclic(2u64, 2u64, 0u64, @mutable indeg[..], @ok_offsets[..], @targets_oob[..]) == |vi|::ACYCLIC_EDGE_NO_TARGET);
+}
+
+public machine test_value_identity_entrypoints_wiring()
+    satisfies ValueIdentityTests::run
+    crashes? Trap
+{
+    require_true(|entry|::is_identity_operation(|vi|::OP_MOVE_STRUCTURAL_VALUE));
+    require_true(!|entry|::is_identity_operation(|vi|::OP_OTHER));
+    require_true(|entry|::bit_u64(3u64) == 8u64);
+
+    let edges: [|vi|::CutEdge; 1] = [|vi|::CutEdge { src: 0u64, dst: 1u64, has_binding: false, bind_src_loc: 0u64, bind_dst_loc: 0u64 }];
+    require_true(|entry|::require_acyclic_relevant_csr(2u64, 0u64, 3u64, @edges[..], 1u64) == |vi|::ACYCLIC_OK);
 }
