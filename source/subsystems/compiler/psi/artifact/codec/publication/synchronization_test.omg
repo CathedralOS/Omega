@@ -744,3 +744,230 @@ public machine test_sync_build_waits_and_callback_registrations()
     let no_binders: [|sync|::CallbackBinderSiteRow; 0] = [];
     require_true(|sync|::review_callback_registrations(@no_binders[..], @apps[..], @inbounds[..], @bodies[..], @candidates[..], @mutable matched[..]) == |sync|::CALLBACK_ERR_UNMATCHED_APPLICATION);
 }
+
+// Mirrors `synchronization/interrupts.rs` (`helpers_match` & `reviewed`):
+// positive + negative twins for static interrupt scope helper matching (ordinals
+// 1..=3 on install, ordinal 0 on begin-completion), write-frame commitment,
+// unrelated callback registrar exclusion, and registration callback validation.
+public machine test_sync_static_interrupt_scope_review()
+    satisfies SynchronizationTests::run
+    crashes? Trap
+{
+    let c1: [u8; 32] = fill_digest32(11u8);
+    let c2: [u8; 32] = fill_digest32(22u8);
+    let c3: [u8; 32] = fill_digest32(33u8);
+    let c4: [u8; 32] = fill_digest32(44u8);
+    let c5: [u8; 32] = fill_digest32(55u8);
+    let pub5: [u8; 32] = fill_digest32(66u8);
+
+    // Selections pool:
+    //   [0..4] for StaticInterruptInstall (ordinal 0 is predicate placeholder, 1..=3 are helpers)
+    //   [4..5] for StaticInterruptBeginCompletion (ordinal 0 is controller helper)
+    //   [5..6] for registrar callback entry 0
+    let selections: [|sync|::InterruptMachineSelectionRow; 6] = [
+        |sync|::InterruptMachineSelectionRow { identity_id: 0u64, contract_commitment: fill_digest32(0u8) },
+        |sync|::InterruptMachineSelectionRow { identity_id: 101u64, contract_commitment: c1 },
+        |sync|::InterruptMachineSelectionRow { identity_id: 102u64, contract_commitment: c2 },
+        |sync|::InterruptMachineSelectionRow { identity_id: 103u64, contract_commitment: c3 },
+        |sync|::InterruptMachineSelectionRow { identity_id: 104u64, contract_commitment: c4 },
+        |sync|::InterruptMachineSelectionRow { identity_id: 105u64, contract_commitment: c5 }
+    ];
+    let calls: [|sync|::InterruptHelperCallRow; 2] = [
+        |sync|::InterruptHelperCallRow {
+            machine_id: 10u64,
+            operation_id: 1u64,
+            boundary_id: 50u64,
+            boundary_has_callbacks: true,
+            execution_kind: |sync|::INTERRUPT_EXEC_INSTALL,
+            selection_start: 0u64,
+            selection_count: 4u64
+        },
+        |sync|::InterruptHelperCallRow {
+            machine_id: 10u64,
+            operation_id: 2u64,
+            boundary_id: 51u64,
+            boundary_has_callbacks: false,
+            execution_kind: |sync|::INTERRUPT_EXEC_BEGIN_COMPLETION,
+            selection_start: 4u64,
+            selection_count: 1u64
+        }
+    ];
+    let helpers: [|sync|::InterruptHelperAppRow; 4] = [
+        |sync|::InterruptHelperAppRow {
+            registrar_machine_id: 10u64,
+            registrar_operation_id: 1u64,
+            static_machine_ordinal: 1u32,
+            entry_admitted: false,
+            has_boundary: false,
+            body_identity_id: 101u64,
+            body_declaration_id: 201u64,
+            body_contract_digest: c1,
+            committed_published_contract_digest: c1,
+            write_frame_ok: true
+        },
+        |sync|::InterruptHelperAppRow {
+            registrar_machine_id: 10u64,
+            registrar_operation_id: 1u64,
+            static_machine_ordinal: 2u32,
+            entry_admitted: false,
+            has_boundary: false,
+            body_identity_id: 102u64,
+            body_declaration_id: 202u64,
+            body_contract_digest: c2,
+            committed_published_contract_digest: c2,
+            write_frame_ok: true
+        },
+        |sync|::InterruptHelperAppRow {
+            registrar_machine_id: 10u64,
+            registrar_operation_id: 1u64,
+            static_machine_ordinal: 3u32,
+            entry_admitted: false,
+            has_boundary: false,
+            body_identity_id: 103u64,
+            body_declaration_id: 203u64,
+            body_contract_digest: c3,
+            committed_published_contract_digest: c3,
+            write_frame_ok: true
+        },
+        |sync|::InterruptHelperAppRow {
+            registrar_machine_id: 10u64,
+            registrar_operation_id: 2u64,
+            static_machine_ordinal: 0u32,
+            entry_admitted: false,
+            has_boundary: false,
+            body_identity_id: 104u64,
+            body_declaration_id: 204u64,
+            body_contract_digest: c4,
+            committed_published_contract_digest: c4,
+            write_frame_ok: true
+        }
+    ];
+    let registrations: [|sync|::InterruptRegistrationRow; 1] = [|sync|::InterruptRegistrationRow { registrar_boundary_id: 52u64, installer_boundary_id: 50u64, registrar_selection_start: 5u64, registrar_selection_count: 1u64, callback_start: 0u64, callback_count: 1u64 }];
+    let reg_callbacks: [|sync|::InterruptRegistrationCallbackRow; 1] = [|sync|::InterruptRegistrationCallbackRow { static_machine_ordinal: 0u32, has_boundary: true, boundary_id: 60u64, requirement_digest: 900u64, published_contract_digest: pub5, body_identity_id: 105u64, body_declaration_id: 205u64, body_contract_digest: c5 }];
+    let inbounds: [|sync|::CallbackInboundBoundaryRow; 1] = [|sync|::CallbackInboundBoundaryRow { boundary_id: 60u64, has_declaration: true, identity_digest: 900u64, source_contract_digest: pub5, has_calling_abi: true, declaring_application_digest: 901u64 }];
+    let bodies: [|sync|::CallbackBodyDeclRow; 5] = [
+        |sync|::CallbackBodyDeclRow {
+            machine_id: 1u64,
+            declaration_id: 201u64,
+            contract_digest: c1
+        },
+        |sync|::CallbackBodyDeclRow {
+            machine_id: 2u64,
+            declaration_id: 202u64,
+            contract_digest: c2
+        },
+        |sync|::CallbackBodyDeclRow {
+            machine_id: 3u64,
+            declaration_id: 203u64,
+            contract_digest: c3
+        },
+        |sync|::CallbackBodyDeclRow {
+            machine_id: 4u64,
+            declaration_id: 204u64,
+            contract_digest: c4
+        },
+        |sync|::CallbackBodyDeclRow {
+            machine_id: 5u64,
+            declaration_id: 205u64,
+            contract_digest: c5
+        }
+    ];
+    mutable matched: [bool; 4] = [false, false, false, false];
+
+    // 1. Positive: full static interrupt scope passes cleanly.
+    require_true(|sync|::review_static_interrupt_scope(
+        true,
+        @calls[..],
+        @registrations[..],
+        @selections[..],
+        @helpers[..],
+        @reg_callbacks[..],
+        @inbounds[..],
+        @bodies[..],
+        @mutable matched[..]
+    ));
+
+    // 2. Negative: failed sealing validation refuses immediately.
+    require_true(!|sync|::review_static_interrupt_scope(
+        false,
+        @calls[..],
+        @registrations[..],
+        @selections[..],
+        @helpers[..],
+        @reg_callbacks[..],
+        @inbounds[..],
+        @bodies[..],
+        @mutable matched[..]
+    ));
+
+    // 3. Negative: unrelated callback registrar boundary cannot hide inside interrupt scope.
+    let bad_calls: [|sync|::InterruptHelperCallRow; 3] = [
+        calls[0u64],
+        calls[1u64],
+        |sync|::InterruptHelperCallRow {
+            machine_id: 10u64,
+            operation_id: 3u64,
+            boundary_id: 999u64,
+            boundary_has_callbacks: true,
+            execution_kind: |sync|::INTERRUPT_EXEC_OTHER,
+            selection_start: 0u64,
+            selection_count: 0u64
+        }
+    ];
+    require_true(!|sync|::review_static_interrupt_scope(
+        true,
+        @bad_calls[..],
+        @registrations[..],
+        @selections[..],
+        @helpers[..],
+        @reg_callbacks[..],
+        @inbounds[..],
+        @bodies[..],
+        @mutable matched[..]
+    ));
+
+    // 4. Negative: helper with mismatched write-frame committed contract is refused.
+    mutable bad_helpers: [|sync|::InterruptHelperAppRow; 4] = helpers;
+    bad_helpers[1u64].committed_published_contract_digest = c1;
+    require_true(!|sync|::review_static_interrupt_scope(
+        true,
+        @calls[..],
+        @registrations[..],
+        @selections[..],
+        @bad_helpers[..],
+        @reg_callbacks[..],
+        @inbounds[..],
+        @bodies[..],
+        @mutable matched[..]
+    ));
+
+    // 5. Negative: helper marked `entry_admitted = true` is refused.
+    mutable admitted_helpers: [|sync|::InterruptHelperAppRow; 4] = helpers;
+    admitted_helpers[0u64].entry_admitted = true;
+    require_true(!|sync|::review_static_interrupt_scope(
+        true,
+        @calls[..],
+        @registrations[..],
+        @selections[..],
+        @admitted_helpers[..],
+        @reg_callbacks[..],
+        @inbounds[..],
+        @bodies[..],
+        @mutable matched[..]
+    ));
+
+    // 6. Negative: mismatched registrar callback ordinal or contract is refused.
+    mutable bad_reg_cbs: [|sync|::InterruptRegistrationCallbackRow; 1] = reg_callbacks;
+    bad_reg_cbs[0u64].published_contract_digest = c5;
+    require_true(!|sync|::review_static_interrupt_scope(
+        true,
+        @calls[..],
+        @registrations[..],
+        @selections[..],
+        @helpers[..],
+        @bad_reg_cbs[..],
+        @inbounds[..],
+        @bodies[..],
+        @mutable matched[..]
+    ));
+}
