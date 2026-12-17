@@ -1,0 +1,89 @@
+use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg as cb;
+use {admit_folded_entry_and_settlements}/folded_entry.omg as fe;
+use {admit_native_bindings}/plans.omg as nb;
+use {admit_native_execution_and_exports}/native_execution_and_exports.omg as ne;
+use {admit_program_entry}/program_entry.omg as pe;
+use {admit_provider_rows_and_review}/provider_rows_and_review.omg as pr;
+use {admit_published_application}/published_application.omg as pa;
+use {admit_scalar_completion_and_custody}/scalar_completion_and_custody.omg as sc;
+use {admit_selected_input_and_loop_lengths}/selected_input_and_loop_lengths.omg as sil;
+use {admit_target_supply}/target_supply_rules.omg as ts;
+
+public machine stage00_validate_repeated_field_bounds(
+    spec: |cb|::RepeatedFieldSpec,
+    record_size_bytes: u64
+) -> u64 {
+    |cb|::validate_repeated_field_bounds(spec, record_size_bytes)
+}
+
+public machine stage00_body_binding_lt(
+    left: |fe|::BodyBindingPair,
+    right: |fe|::BodyBindingPair
+) -> bool {
+    |fe|::body_binding_lt(left, right)
+}
+
+public machine stage00_binding_target_supports_linux_syscall(
+    target_profile: u8
+) -> bool {
+    |nb|::is_known_target_profile(target_profile) && |nb|::target_supports_linux_syscall(target_profile)
+}
+
+public machine stage00_record_export_match(
+    current: |ne|::ExportMatchRecord,
+    candidate_id: u64
+) -> |ne|::ExportMatchRecord {
+    |ne|::record_export_match(current, candidate_id)
+}
+
+public machine stage00_admit_entry_schema(
+    check: |pe|::SchemaCustodyCheck
+) -> u32 {
+    |pe|::admit_entry_schema(check)
+}
+
+public machine stage00_provider_target_supports_linux_syscall(
+    target_identifier: u64
+) -> bool {
+    |pr|::target_supports_linux_syscall(target_identifier)
+}
+
+public machine stage00_validate_published_native_entry(
+    check: |pa|::PublishedEntryCheck
+) -> u64 {
+    |pa|::validate_published_native_entry(check)
+}
+
+public machine stage00_validate_program_entry_calling_plan_rules(
+    method_requirements: @[u64],
+    semantic_requirement: u64,
+    physical_requirement: u64,
+    is_direct_physical: bool,
+    semantic_signature_identifier: u64,
+    physical_signature_identifier: u64,
+    has_dispatch_only_formal: bool
+) -> |sc|::EntryPlanValidationSummary {
+    |sc|::validate_program_entry_calling_plan_rules(
+        method_requirements,
+        semantic_requirement,
+        physical_requirement,
+        is_direct_physical,
+        semantic_signature_identifier,
+        physical_signature_identifier,
+        has_dispatch_only_formal
+    )
+}
+
+public machine stage00_admit_executable_entry_boundary(
+    check: |sil|::ExecutableEntryCheck
+) -> u8 {
+    |sil|::admit_executable_entry_boundary(check)
+}
+
+public machine stage00_validate_composition_mode_and_component(
+    composition_mode: u64,
+    has_component: bool,
+    component_matches_plan: bool
+) -> u64 {
+    |ts|::validate_composition_mode_and_component(composition_mode, has_component, component_matches_plan)
+}

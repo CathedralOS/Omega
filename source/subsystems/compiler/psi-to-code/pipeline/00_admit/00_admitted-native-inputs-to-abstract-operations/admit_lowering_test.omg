@@ -6,6 +6,17 @@ use assembly_adjacency.omg as adj;
 use loop_fusion.omg as lf;
 use component_suppliers.omg as cs;
 use admit_lowering.omg as al;
+use admit_entrypoints.omg as ae;
+use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg as s0_cb;
+use {admit_folded_entry_and_settlements}/folded_entry.omg as s0_fe;
+use {admit_native_bindings}/plans.omg as s0_nb;
+use {admit_native_execution_and_exports}/native_execution_and_exports.omg as s0_ne;
+use {admit_program_entry}/program_entry.omg as s0_pe;
+use {admit_provider_rows_and_review}/provider_rows_and_review.omg as s0_pr;
+use {admit_published_application}/published_application.omg as s0_pa;
+use {admit_scalar_completion_and_custody}/scalar_completion_and_custody.omg as s0_sc;
+use {admit_selected_input_and_loop_lengths}/selected_input_and_loop_lengths.omg as s0_sil;
+use {admit_target_supply}/target_supply_rules.omg as s0_ts;
 use {admit_storage_lowering}/storage_lowering.omg as s0_sl;
 
 public trait AdmitLoweringTests {
@@ -598,4 +609,139 @@ public machine test_admit_lowering_fail_closed()
         @mutable in_b[..]
     );
     require_ok(bad_term_res.status == |adj|::ADJ_ERR_INVALID_CHAIN && bad_term_res.failing_block == 8u64);
+}
+
+public machine test_wired_all_stage00_admit_subpackages()
+    satisfies AdmitLoweringTests::run
+    crashes? Trap
+{
+    // 1. admit_callback_storage_and_signatures
+    let ok_field: |s0_cb|::RepeatedFieldSpec = |s0_cb|::RepeatedFieldSpec {
+        byte_offset: 0u64,
+        element_size_bytes: 8u64,
+        element_count: 2u64,
+        element_stride_bytes: 8u64
+    };
+    let bad_field: |s0_cb|::RepeatedFieldSpec = |s0_cb|::RepeatedFieldSpec {
+        byte_offset: 0u64,
+        element_size_bytes: 8u64,
+        element_count: 2u64,
+        element_stride_bytes: 4u64
+    };
+    require_ok(|ae|::stage00_validate_repeated_field_bounds(ok_field, 16u64) == |s0_cb|::CALLBACK_LAYOUT_ACCEPTED);
+    require_ok(|ae|::stage00_validate_repeated_field_bounds(bad_field, 16u64) == |s0_cb|::CALLBACK_LAYOUT_REPEATED_STRIDE_OVERLAP);
+
+    // 2. admit_folded_entry_and_settlements
+    let b_lo: |s0_fe|::BodyBindingPair = |s0_fe|::BodyBindingPair { boundary_id: 1u64, machine_id: 2u64 };
+    let b_hi: |s0_fe|::BodyBindingPair = |s0_fe|::BodyBindingPair { boundary_id: 1u64, machine_id: 5u64 };
+    require_ok(|ae|::stage00_body_binding_lt(b_lo, b_hi));
+    require_ok(!|ae|::stage00_body_binding_lt(b_hi, b_lo));
+
+    // 3. admit_native_bindings
+    require_ok(|ae|::stage00_binding_target_supports_linux_syscall(|s0_nb|::TARGET_LINUX_X86_64));
+    require_ok(!|ae|::stage00_binding_target_supports_linux_syscall(|s0_nb|::TARGET_MACOS_ARM64));
+    require_ok(!|ae|::stage00_binding_target_supports_linux_syscall(99u8));
+
+    // 4. admit_native_execution_and_exports
+    let empty_match: |s0_ne|::ExportMatchRecord = |s0_ne|::ExportMatchRecord { match_state: |s0_ne|::MATCH_STATE_NONE, matched_id: 0u64 };
+    let unique_match: |s0_ne|::ExportMatchRecord = |ae|::stage00_record_export_match(empty_match, 42u64);
+    let ambig_match: |s0_ne|::ExportMatchRecord = |ae|::stage00_record_export_match(unique_match, 43u64);
+    require_ok(unique_match.match_state == |s0_ne|::MATCH_STATE_UNIQUE && unique_match.matched_id == 42u64);
+    require_ok(ambig_match.match_state == |s0_ne|::MATCH_STATE_AMBIGUOUS);
+
+    // 5. admit_program_entry
+    let ok_schema: |s0_pe|::SchemaCustodyCheck = |s0_pe|::SchemaCustodyCheck {
+        custody_kind: |s0_pe|::CUSTODY_PACKAGE,
+        custody_package_id: 7u32,
+        trait_has_package: true,
+        trait_package_id: 7u32,
+        slot_has_boundary_schema: true,
+        slot_boundary_schema_id: 11u32,
+        trait_name_id: 11u32
+    };
+    let bad_schema: |s0_pe|::SchemaCustodyCheck = |s0_pe|::SchemaCustodyCheck {
+        custody_kind: |s0_pe|::CUSTODY_UNAUTHORIZED,
+        custody_package_id: 7u32,
+        trait_has_package: true,
+        trait_package_id: 7u32,
+        slot_has_boundary_schema: true,
+        slot_boundary_schema_id: 11u32,
+        trait_name_id: 11u32
+    };
+    require_ok(|ae|::stage00_admit_entry_schema(ok_schema) == |s0_pe|::VERDICT_OK);
+    require_ok(|ae|::stage00_admit_entry_schema(bad_schema) == |s0_pe|::VERDICT_SCHEMA_CUSTODY);
+
+    // 6. admit_provider_rows_and_review
+    require_ok(|ae|::stage00_provider_target_supports_linux_syscall(|s0_pr|::TARGET_LINUX_X64));
+    require_ok(!|ae|::stage00_provider_target_supports_linux_syscall(|s0_pr|::TARGET_MACOS_ARM64));
+
+    // 7. admit_published_application
+    let ok_pub: |s0_pa|::PublishedEntryCheck = |s0_pa|::PublishedEntryCheck {
+        has_publication_metadata: true,
+        has_target_profile: true,
+        realization_program_matches: true,
+        nomination_program_matches: true,
+        nomination_target_matches: true
+    };
+    let bad_pub: |s0_pa|::PublishedEntryCheck = |s0_pa|::PublishedEntryCheck {
+        has_publication_metadata: false,
+        has_target_profile: true,
+        realization_program_matches: true,
+        nomination_program_matches: true,
+        nomination_target_matches: true
+    };
+    require_ok(|ae|::stage00_validate_published_native_entry(ok_pub) == |s0_pa|::ENTRY_OK);
+    require_ok(|ae|::stage00_validate_published_native_entry(bad_pub) == |s0_pa|::ENTRY_ERR_MISSING_PUBLICATION);
+
+    // 8. admit_scalar_completion_and_custody
+    let reqs_ok: [u64; 2] = [10u64, 20u64];
+    let plan_ok: |s0_sc|::EntryPlanValidationSummary = |ae|::stage00_validate_program_entry_calling_plan_rules(
+        @reqs_ok[..],
+        10u64,
+        20u64,
+        false,
+        100u64,
+        200u64,
+        false
+    );
+    let plan_bad: |s0_sc|::EntryPlanValidationSummary = |ae|::stage00_validate_program_entry_calling_plan_rules(
+        @reqs_ok[..],
+        10u64,
+        20u64,
+        true,
+        100u64,
+        200u64,
+        false
+    );
+    require_ok(plan_ok.status_code == |s0_sc|::ENTRY_PLAN_ACCEPTED && plan_ok.physical_method_index == 1u64);
+    require_ok(plan_bad.status_code == |s0_sc|::ENTRY_PLAN_DIRECT_SIGNATURE_DIVERGED);
+
+    // 9. admit_selected_input_and_loop_lengths
+    let ok_entry: |s0_sil|::ExecutableEntryCheck = |s0_sil|::ExecutableEntryCheck {
+        target_matches_owner: true,
+        member_identity_preserved: true,
+        attachment_preserved: true,
+        structural_parameters_preserved: true,
+        entry_schema: |s0_sil|::ENTRY_SCHEMA_PLAIN,
+        private_entry_ram_count: 0u64,
+        access_view_establishment_count: 0u64,
+        has_checked_entry: true
+    };
+    let bad_entry: |s0_sil|::ExecutableEntryCheck = |s0_sil|::ExecutableEntryCheck {
+        target_matches_owner: false,
+        member_identity_preserved: true,
+        attachment_preserved: true,
+        structural_parameters_preserved: true,
+        entry_schema: |s0_sil|::ENTRY_SCHEMA_PLAIN,
+        private_entry_ram_count: 0u64,
+        access_view_establishment_count: 0u64,
+        has_checked_entry: true
+    };
+    require_ok(|ae|::stage00_admit_executable_entry_boundary(ok_entry) == |s0_sil|::ENTRY_ADMIT_DIRECT);
+    require_ok(|ae|::stage00_admit_executable_entry_boundary(bad_entry) == |s0_sil|::ENTRY_REJECT_TARGET_OWNER);
+
+    // 10. admit_target_supply
+    require_ok(|ae|::stage00_validate_composition_mode_and_component(|s0_ts|::COMPOSITION_MODE_FUSED, false, false) == |s0_ts|::COMPOSITION_VALID);
+    require_ok(|ae|::stage00_validate_composition_mode_and_component(|s0_ts|::COMPOSITION_MODE_INDEPENDENT, false, false) == |s0_ts|::COMPOSITION_REFUSE_INDEPENDENT_MISSING_COMPONENT);
+    require_ok(|ae|::stage00_validate_composition_mode_and_component(99u64, true, true) == |s0_ts|::COMPOSITION_REFUSE_INDEPENDENT_MISMATCH);
 }
