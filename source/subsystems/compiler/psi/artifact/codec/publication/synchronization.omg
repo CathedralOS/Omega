@@ -1,0 +1,1454 @@
+// Independent Terminal Psi synchronization admission and calling-policy review.
+// Mirrors `source-rust/subsystems/compiler/psi/artifact/codec/synchronization.rs`
+// (including `#19349` declared calling-policy review before provider selection)
+// in the self-host Omega subset with zero heap allocations and total loops.
+// SynchronizationRow discriminants.
+public const SYNC_ROW_OTHER: u8 = 0u8;
+public const SYNC_ROW_MAY_BLOCK: u8 = 1u8;
+public const SYNC_ROW_CALLER_TRANSFER: u8 = 2u8;
+public const SYNC_ROW_ATOMIC: u8 = 3u8;
+public const SYNC_ROW_CATALOG_CALL: u8 = 4u8;
+public const SYNC_ROW_BOUNDARY_CALL: u8 = 5u8;
+public const SYNC_ROW_PROCESS_EXIT: u8 = 6u8;
+
+// Canonical compiler Psi synchronization row tags (never saved PSITERM opcodes).
+public const TAG_ORDINARY: u8 = 0u8;
+public const TAG_BOUNDARY_OR_EXIT: u8 = 38u8;
+public const TAG_ATOMIC_LOAD: u8 = 71u8;
+public const TAG_ATOMIC_STORE: u8 = 72u8;
+public const TAG_ATOMIC_SWAP: u8 = 73u8;
+public const TAG_ATOMIC_CAS: u8 = 74u8;
+public const TAG_ATOMIC_RMW: u8 = 75u8;
+public const TAG_ATOMIC_FENCE: u8 = 76u8;
+public const TAG_BORROW_AT: u8 = 77u8;
+public const TAG_UPGRADE_MUTABILITY: u8 = 78u8;
+public const TAG_CATALOG_CALL: u8 = 111u8;
+public const TAG_SUSPENSION: u8 = 121u8;
+public const TAG_TASK_ACTIVATION: u8 = 122u8;
+public const TAG_CLAIM_ESTABLISH_SPLIT_MERGE: u8 = 125u8;
+public const TAG_CLAIM_RELEASE: u8 = 126u8;
+public const TAG_CALLER_TRANSFER: u8 = 127u8;
+public const TAG_HARDWARE_OP: u8 = 141u8;
+public const TAG_PRIVILEGE_OR_ASM_EXIT: u8 = 142u8;
+public const TAG_CALLBACK_REGISTRATION: u8 = 152u8;
+public const TAG_INTERRUPT_REGISTRATION: u8 = 153u8;
+public const TAG_MISSING_ENTRY_OR_EMPTY: u8 = 255u8;
+
+// Entry target kinds.
+public const ENTRY_NONE: u8 = 0u8;
+public const ENTRY_MACHINE: u8 = 1u8;
+public const ENTRY_BOUNDARY: u8 = 2u8;
+
+// Admission modes.
+public const ADMISSION_PSI: u8 = 0u8;
+public const ADMISSION_NATIVE: u8 = 1u8;
+public const ADMISSION_PUBLICATION: u8 = 2u8;
+public const ADMISSION_INVENTORY: u8 = 3u8;
+
+// CheckedBoundaryExecution classes.
+public const BOUNDARY_EXEC_ORDINARY: u8 = 0u8;
+public const BOUNDARY_EXEC_PROVIDER: u8 = 1u8;
+public const BOUNDARY_EXEC_STATIC_INTERRUPT_INSTALL: u8 = 2u8;
+public const BOUNDARY_EXEC_STATIC_INTERRUPT_HELPER: u8 = 3u8;
+public const BOUNDARY_EXEC_OWNED_ACTIVATION: u8 = 4u8;
+
+// Terminator classes for synchronization and policy review.
+public const TERM_POLICY_ALLOWED: u8 = 0u8;
+public const TERM_PROCESS_EXIT: u8 = 1u8;
+public const TERM_PRIVILEGE_EXIT: u8 = 2u8;
+public const TERM_INVOKE_NO_NORMAL: u8 = 3u8;
+
+// Policy review status codes.
+public const POLICY_OK: u8 = 0u8;
+public const POLICY_ERR_MISSING_CALLEE: u8 = 1u8;
+public const POLICY_ERR_UNSAFE_MACHINE: u8 = 2u8;
+public const POLICY_ERR_UNSUPPORTED_EXIT: u8 = 3u8;
+public const POLICY_ERR_UNSUPPORTED_OPERATION: u8 = 4u8;
+public const POLICY_ERR_MALFORMED_RANGE: u8 = 5u8;
+public const POLICY_ERR_SCRATCH_OVERFLOW: u8 = 6u8;
+public const POLICY_ERR_REQUIRES_ENTRYLESS: u8 = 7u8;
+public const POLICY_ERR_REGISTRATIONS_FAILED: u8 = 8u8;
+public const POLICY_ERR_INVENTORY_REFUSED: u8 = 9u8;
+
+const U64_MAX: u64 = 18446744073709551615u64;
+
+public data SynchronizationRow [copy] {
+    kind: u8;
+    tag: u8;
+    boundary_id: u64;
+}
+
+public data SynchronizationReport [copy] {
+    rows: u64;
+    obligations: u64;
+    has_first: bool;
+    first_row: u64;
+    first_tag: u8;
+}
+
+public data SyncReviewResult [copy] {
+    admitted: bool;
+    machine_id: u64;
+    tag: u8;
+}
+
+public data BoundaryDeclRow [copy] {
+    boundary_id: u64;
+    has_declaration: bool;
+    execution_kind: u8;
+    has_synchronous_entries: bool;
+    is_activation_operation: bool;
+    is_local_provider_native: bool;
+    is_local_provider_publication: bool;
+    is_pending_package_provider: bool;
+}
+
+public data SyncOperationRow [copy] {
+    row: SynchronizationRow;
+    has_suspension_crossing: bool;
+    is_policy_allowed: bool;
+    has_direct_callee: bool;
+    direct_callee_id: u64;
+}
+
+public data SyncBlockRow [copy] {
+    op_start: u64;
+    op_count: u64;
+    terminator_kind: u8;
+    exit_boundary_id: u64;
+    has_assembly_exit: bool;
+    has_cleanup_invoke: bool;
+}
+
+public data SyncMachineRow [copy] {
+    machine_id: u64;
+    block_start: u64;
+    block_count: u64;
+    published_may_block: bool;
+    published_may_suspend: bool;
+    declared_must_block: bool;
+    declared_must_suspend: bool;
+    is_callback_registrar_or_body: bool;
+}
+
+public data SyncModuleSummary [copy] {
+    entry_kind: u8;
+    entry_id: u64;
+    caller_owned_transfers: bool;
+    direct_transfer_closed: bool;
+    has_task_activation_demands: bool;
+    has_suspension_tables: bool;
+    has_callback_applications_or_registrar: bool;
+    has_installed_interrupts: bool;
+    interrupts_reviewed: bool;
+    catalog_all_local: bool;
+    registrations_ok: bool;
+    has_calling_policy_requests: bool;
+}
+
+public data DeclaredPolicyRow [copy] {
+    machine_id: u64;
+    policy_declaration_ok: bool;
+}
+
+public data PolicyReviewResult [copy] {
+    status: u8;
+    machine_id: u64;
+    tag: u8;
+    root_count: u64;
+}
+
+machine sat_inc_u64(
+    value: u64
+) -> u64 {
+    match value < U64_MAX {
+        true -> value + 1u64,
+        false -> U64_MAX
+    }
+}
+
+public machine sync_row_other(
+    tag: u8
+) -> SynchronizationRow {
+    SynchronizationRow { kind: SYNC_ROW_OTHER, tag: tag, boundary_id: 0u64 }
+}
+
+public machine sync_row_may_block(
+) -> SynchronizationRow {
+    SynchronizationRow {
+        kind: SYNC_ROW_MAY_BLOCK,
+        tag: TAG_SUSPENSION,
+        boundary_id: 0u64
+    }
+}
+
+public machine sync_row_caller_transfer(
+) -> SynchronizationRow {
+    SynchronizationRow {
+        kind: SYNC_ROW_CALLER_TRANSFER,
+        tag: TAG_CALLER_TRANSFER,
+        boundary_id: 0u64
+    }
+}
+
+public machine sync_row_atomic(
+    atomic_tag: u8
+) -> SynchronizationRow {
+    SynchronizationRow { kind: SYNC_ROW_ATOMIC, tag: atomic_tag, boundary_id: 0u64 }
+}
+
+public machine sync_row_catalog_call(
+) -> SynchronizationRow {
+    SynchronizationRow {
+        kind: SYNC_ROW_CATALOG_CALL,
+        tag: TAG_CATALOG_CALL,
+        boundary_id: 0u64
+    }
+}
+
+public machine sync_row_boundary_call(
+    boundary_id: u64
+) -> SynchronizationRow {
+    SynchronizationRow {
+        kind: SYNC_ROW_BOUNDARY_CALL,
+        tag: TAG_BOUNDARY_OR_EXIT,
+        boundary_id: boundary_id
+    }
+}
+
+public machine sync_row_process_exit(
+    boundary_id: u64
+) -> SynchronizationRow {
+    SynchronizationRow {
+        kind: SYNC_ROW_PROCESS_EXIT,
+        tag: TAG_BOUNDARY_OR_EXIT,
+        boundary_id: boundary_id
+    }
+}
+
+// Mirrors `SynchronizationRow::tag`.
+public machine sync_row_tag(
+    row: SynchronizationRow
+) -> u8 {
+    match row.kind == SYNC_ROW_OTHER {
+        true -> row.tag,
+        false ->
+            match row.kind == SYNC_ROW_MAY_BLOCK {
+                true -> TAG_SUSPENSION,
+                false ->
+                    match row.kind == SYNC_ROW_CALLER_TRANSFER {
+                        true -> TAG_CALLER_TRANSFER,
+                        false ->
+                            match row.kind == SYNC_ROW_CATALOG_CALL {
+                                true -> TAG_CATALOG_CALL,
+                                false ->
+                                    match row.kind == SYNC_ROW_ATOMIC {
+                                        true -> row.tag,
+                                        false ->
+                                            match row.kind == SYNC_ROW_BOUNDARY_CALL || row.kind == SYNC_ROW_PROCESS_EXIT {
+                                                true -> TAG_BOUNDARY_OR_EXIT,
+                                                false -> TAG_MISSING_ENTRY_OR_EMPTY
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine empty_sync_report(
+) -> SynchronizationReport {
+    SynchronizationReport {
+        rows: 0u64,
+        obligations: 0u64,
+        has_first: false,
+        first_row: 0u64,
+        first_tag: 0u8
+    }
+}
+
+// Mirrors `SynchronizationReport::observe`.
+public machine sync_report_observe(
+    report: @mutable SynchronizationReport,
+    tag: u8
+) {
+    report.rows = sat_inc_u64(report.rows);
+    match tag != 0u8 {
+        true -> {
+            report.obligations = sat_inc_u64(report.obligations);
+            match !report.has_first {
+                true -> {
+                    report.has_first = true;
+                    report.first_row = report.rows;
+                    report.first_tag = tag;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
+// Mirrors `synchronization.rs::reviewed`.
+public machine sync_row_reviewed(
+    row: SynchronizationRow
+) -> bool {
+    match row.kind == SYNC_ROW_OTHER {
+        true -> row.tag == TAG_ORDINARY,
+        false ->
+            row.kind == SYNC_ROW_MAY_BLOCK || row.kind == SYNC_ROW_CALLER_TRANSFER || row.kind == SYNC_ROW_ATOMIC || row.kind == SYNC_ROW_CATALOG_CALL
+                || row.kind == SYNC_ROW_BOUNDARY_CALL || row.kind == SYNC_ROW_PROCESS_EXIT
+    }
+}
+
+// Mirrors `synchronization.rs::reviewed_for_publication`.
+public machine sync_row_reviewed_for_publication(
+    row: SynchronizationRow
+) -> bool {
+    sync_row_reviewed(row) || (row.kind == SYNC_ROW_OTHER && (row.tag == TAG_HARDWARE_OP || row.tag == TAG_PRIVILEGE_OR_ASM_EXIT))
+}
+
+machine find_boundary_index(
+    boundaries: @[BoundaryDeclRow],
+    index: u64,
+    boundary_id: u64
+) -> u64
+    requires index <= boundaries.length
+    ensures result <= boundaries.length
+    terminates by boundaries.length - index
+{
+    transition index < boundaries.length {
+        false -> boundaries.length,
+        true ->
+            match boundaries[index].boundary_id == boundary_id {
+                true -> index,
+                false -> find_boundary_index(boundaries, index + 1u64, boundary_id)
+            }
+    }
+}
+
+// Mirrors `synchronization.rs::reviewed_boundary`.
+public machine reviewed_boundary(
+    boundaries: @[BoundaryDeclRow],
+    boundary_id: u64,
+    interrupts: bool
+) -> bool {
+    let idx: u64 = find_boundary_index(boundaries, 0u64, boundary_id);
+    match idx < boundaries.length {
+        false -> false,
+        true -> {
+            let decl: BoundaryDeclRow = boundaries[idx];
+            match !decl.has_declaration {
+                true -> !decl.has_synchronous_entries,
+                false ->
+                    match decl.execution_kind == BOUNDARY_EXEC_STATIC_INTERRUPT_INSTALL {
+                        true -> interrupts,
+                        false ->
+                            match decl.has_synchronous_entries {
+                                true -> false,
+                                false ->
+                                    match decl.execution_kind == BOUNDARY_EXEC_OWNED_ACTIVATION {
+                                        true -> false,
+                                        false ->
+                                            match decl.execution_kind == BOUNDARY_EXEC_STATIC_INTERRUPT_HELPER {
+                                                true -> interrupts,
+                                                false -> decl.execution_kind == BOUNDARY_EXEC_ORDINARY || decl.execution_kind == BOUNDARY_EXEC_PROVIDER
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine boundary_pending_provider_allowed(
+    boundaries: @[BoundaryDeclRow],
+    boundary_id: u64,
+    mode: u8
+) -> bool {
+    match mode == ADMISSION_PSI {
+        true -> false,
+        false -> {
+            let idx: u64 = find_boundary_index(boundaries, 0u64, boundary_id);
+            match idx < boundaries.length {
+                false -> false,
+                true -> {
+                    let decl: BoundaryDeclRow = boundaries[idx];
+                    match mode == ADMISSION_NATIVE {
+                        true -> decl.is_local_provider_native,
+                        false ->
+                            match mode == ADMISSION_PUBLICATION {
+                                true -> decl.is_local_provider_publication,
+                                false ->
+                                    match mode == ADMISSION_INVENTORY {
+                                        true -> decl.is_pending_package_provider,
+                                        false -> false
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine boundary_is_activation_op(
+    boundaries: @[BoundaryDeclRow],
+    boundary_id: u64
+) -> bool {
+    let idx: u64 = find_boundary_index(boundaries, 0u64, boundary_id);
+    match idx < boundaries.length {
+        true -> boundaries[idx].is_activation_operation,
+        false -> false
+    }
+}
+
+machine row_admitted(
+    boundaries: @[BoundaryDeclRow],
+    row: SynchronizationRow,
+    mode: u8,
+    interrupts: bool,
+    caller_transfers: bool,
+    machines_empty: bool
+) -> bool {
+    match row.kind == SYNC_ROW_PROCESS_EXIT {
+        true -> reviewed_boundary(boundaries, row.boundary_id, false),
+        false ->
+            match row.kind == SYNC_ROW_BOUNDARY_CALL {
+                true ->
+                    reviewed_boundary(boundaries, row.boundary_id, interrupts) || boundary_pending_provider_allowed(boundaries, row.boundary_id, mode)
+                        || (caller_transfers && boundary_is_activation_op(boundaries, row.boundary_id)),
+                false ->
+                    match interrupts && row.kind == SYNC_ROW_OTHER && (row.tag == TAG_CALLBACK_REGISTRATION || row.tag == TAG_INTERRUPT_REGISTRATION) {
+                        true -> true,
+                        false ->
+                            match mode == ADMISSION_PSI {
+                                true -> sync_row_reviewed(row),
+                                false ->
+                                    match mode == ADMISSION_NATIVE || mode == ADMISSION_PUBLICATION {
+                                        true -> sync_row_reviewed_for_publication(row),
+                                        false ->
+                                            match mode == ADMISSION_INVENTORY {
+                                                true ->
+                                                    sync_row_reviewed_for_publication(row) || (row.kind == SYNC_ROW_OTHER && (row.tag == TAG_BORROW_AT
+                                                        || row.tag == TAG_CALLBACK_REGISTRATION)) || (machines_empty && row.kind == SYNC_ROW_OTHER
+                                                        && row.tag == TAG_MISSING_ENTRY_OR_EMPTY),
+                                                false -> false
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Binary search over `machines` sorted strictly by `machine_id`.
+machine find_machine_index(
+    machines: @[SyncMachineRow],
+    lo: u64,
+    hi: u64,
+    machine_id: u64
+) -> u64
+    requires lo <= hi && hi <= machines.length
+    ensures result <= machines.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        false -> machines.length,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> machines.length,
+                true -> {
+                    let cur_id: u64 = machines[mid].machine_id;
+                    match cur_id == machine_id {
+                        true -> mid,
+                        false ->
+                            match cur_id < machine_id {
+                                true -> find_machine_index(machines, mid + 1u64, hi, machine_id),
+                                false -> find_machine_index(machines, lo, mid, machine_id)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_block_ops(
+    boundaries: @[BoundaryDeclRow],
+    ops: @[SyncOperationRow],
+    op_end: u64,
+    op_index: u64,
+    machine_id: u64,
+    mode: u8,
+    interrupts: bool,
+    caller_transfers: bool,
+    transfer_closed: bool,
+    catalog_all_local: bool,
+    machines_empty: bool
+) -> SyncReviewResult
+    requires op_end <= ops.length && op_index <= op_end
+    terminates by op_end - op_index
+{
+    transition op_index < op_end {
+        false -> SyncReviewResult { admitted: true, machine_id: 0u64, tag: 0u8 },
+        true -> {
+            let op: SyncOperationRow = ops[op_index];
+            let effective_row: SynchronizationRow = match op.row.kind == SYNC_ROW_OTHER && (op.row.tag == TAG_CLAIM_ESTABLISH_SPLIT_MERGE || op.row.tag == TAG_CLAIM_RELEASE)
+                    && transfer_closed {
+                true -> sync_row_caller_transfer(),
+                false ->
+                    match op.row.kind == SYNC_ROW_CATALOG_CALL && !catalog_all_local {
+                        true -> sync_row_other(TAG_CATALOG_CALL),
+                        false -> op.row
+                    }
+            };
+            match !row_admitted(boundaries, effective_row, mode, interrupts, caller_transfers, machines_empty) {
+                true -> SyncReviewResult {
+                        admitted: false,
+                        machine_id: machine_id,
+                        tag: sync_row_tag(effective_row)
+                    },
+                false ->
+                    match op.has_suspension_crossing {
+                        true -> {
+                            let cross_row: SynchronizationRow = match transfer_closed {
+                                true -> sync_row_caller_transfer(),
+                                false -> sync_row_other(TAG_SUSPENSION)
+                            };
+                            match !row_admitted(boundaries, cross_row, mode, interrupts, caller_transfers, machines_empty) {
+                                true -> SyncReviewResult {
+                                        admitted: false,
+                                        machine_id: machine_id,
+                                        tag: sync_row_tag(cross_row)
+                                    },
+                                false ->
+                                    scan_block_ops(
+                                        boundaries,
+                                        ops,
+                                        op_end,
+                                        op_index + 1u64,
+                                        machine_id,
+                                        mode,
+                                        interrupts,
+                                        caller_transfers,
+                                        transfer_closed,
+                                        catalog_all_local,
+                                        machines_empty
+                                    )
+                            }
+                        },
+                        false ->
+                            scan_block_ops(
+                                boundaries,
+                                ops,
+                                op_end,
+                                op_index + 1u64,
+                                machine_id,
+                                mode,
+                                interrupts,
+                                caller_transfers,
+                                transfer_closed,
+                                catalog_all_local,
+                                machines_empty
+                            )
+                    }
+            }
+        }
+    }
+}
+
+machine scan_machine_blocks(
+    boundaries: @[BoundaryDeclRow],
+    blocks: @[SyncBlockRow],
+    ops: @[SyncOperationRow],
+    block_end: u64,
+    block_index: u64,
+    machine_id: u64,
+    mode: u8,
+    interrupts: bool,
+    caller_transfers: bool,
+    transfer_closed: bool,
+    catalog_all_local: bool,
+    machines_empty: bool
+) -> SyncReviewResult
+    requires block_end <=
+    blocks.length && block_index <= block_end
+    terminates by block_end - block_index
+{
+    transition block_index < block_end {
+        false -> SyncReviewResult { admitted: true, machine_id: 0u64, tag: 0u8 },
+        true -> {
+            let blk: SyncBlockRow = blocks[block_index];
+            match blk.op_start > ops.length || blk.op_count > ops.length - blk.op_start {
+                true -> SyncReviewResult {
+                        admitted: false,
+                        machine_id: machine_id,
+                        tag: TAG_MISSING_ENTRY_OR_EMPTY
+                    },
+                false -> {
+                    let ops_res: SyncReviewResult = scan_block_ops(
+                        boundaries,
+                        ops,
+                        blk.op_start + blk.op_count,
+                        blk.op_start,
+                        machine_id,
+                        mode,
+                        interrupts,
+                        caller_transfers,
+                        transfer_closed,
+                        catalog_all_local,
+                        machines_empty
+                    );
+                    match !ops_res.admitted {
+                        true -> ops_res,
+                        false -> {
+                            let term_row: SynchronizationRow = match blk.terminator_kind == TERM_PROCESS_EXIT {
+                                true -> sync_row_process_exit(blk.exit_boundary_id),
+                                false ->
+                                    match blk.terminator_kind == TERM_PRIVILEGE_EXIT {
+                                        true -> sync_row_other(TAG_PRIVILEGE_OR_ASM_EXIT),
+                                        false -> sync_row_other(TAG_ORDINARY)
+                                    }
+                            };
+                            match !row_admitted(boundaries, term_row, mode, interrupts, caller_transfers, machines_empty) {
+                                true -> SyncReviewResult {
+                                        admitted: false,
+                                        machine_id: machine_id,
+                                        tag: sync_row_tag(term_row)
+                                    },
+                                false -> {
+                                    let asm_ok: bool = !blk.has_assembly_exit || row_admitted(
+                                        boundaries,
+                                        sync_row_other(TAG_PRIVILEGE_OR_ASM_EXIT),
+                                        mode,
+                                        interrupts,
+                                        caller_transfers,
+                                        machines_empty
+                                    );
+                                    match !asm_ok {
+                                        true -> SyncReviewResult {
+                                                admitted: false,
+                                                machine_id: machine_id,
+                                                tag: TAG_PRIVILEGE_OR_ASM_EXIT
+                                            },
+                                        false ->
+                                            scan_machine_blocks(
+                                                boundaries,
+                                                blocks,
+                                                ops,
+                                                block_end,
+                                                block_index + 1u64,
+                                                machine_id,
+                                                mode,
+                                                interrupts,
+                                                caller_transfers,
+                                                transfer_closed,
+                                                catalog_all_local,
+                                                machines_empty
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_machines(
+    boundaries: @[BoundaryDeclRow],
+    machines: @[SyncMachineRow],
+    blocks: @[SyncBlockRow],
+    ops: @[SyncOperationRow],
+    machine_index: u64,
+    mode: u8,
+    interrupts: bool,
+    caller_transfers: bool,
+    transfer_closed: bool,
+    catalog_all_local: bool
+) -> SyncReviewResult
+    requires machine_index <= machines.length
+    terminates by machines.length - machine_index
+{
+    transition machine_index < machines.length {
+        false -> SyncReviewResult { admitted: true, machine_id: 0u64, tag: 0u8 },
+        true -> {
+            let mach: SyncMachineRow = machines[machine_index];
+            match mach.block_count == 0u64 {
+                true ->
+                    match !row_admitted(boundaries, sync_row_other(TAG_MISSING_ENTRY_OR_EMPTY), mode, interrupts, caller_transfers, false) {
+                        true -> SyncReviewResult {
+                                admitted: false,
+                                machine_id: mach.machine_id,
+                                tag: TAG_MISSING_ENTRY_OR_EMPTY
+                            },
+                        false ->
+                            scan_machines(
+                                boundaries,
+                                machines,
+                                blocks,
+                                ops,
+                                machine_index + 1u64,
+                                mode,
+                                interrupts,
+                                caller_transfers,
+                                transfer_closed,
+                                catalog_all_local
+                            )
+                    },
+                false ->
+                    match mach.block_start > blocks.length || mach.block_count > blocks.length - mach.block_start {
+                        true -> SyncReviewResult {
+                                admitted: false,
+                                machine_id: mach.machine_id,
+                                tag: TAG_MISSING_ENTRY_OR_EMPTY
+                            },
+                        false -> {
+                            let blk_res: SyncReviewResult = scan_machine_blocks(
+                                boundaries,
+                                blocks,
+                                ops,
+                                mach.block_start + mach.block_count,
+                                mach.block_start,
+                                mach.machine_id,
+                                mode,
+                                interrupts,
+                                caller_transfers,
+                                transfer_closed,
+                                catalog_all_local,
+                                false
+                            );
+                            match !blk_res.admitted {
+                                true -> blk_res,
+                                false -> {
+                                    let has_susp_row: bool = mach.published_may_suspend || mach.declared_must_block || mach.declared_must_suspend;
+                                    let effect_ok: bool = match has_susp_row {
+                                        true -> {
+                                            let susp_row: SynchronizationRow = match transfer_closed {
+                                                true -> sync_row_caller_transfer(),
+                                                false -> sync_row_other(TAG_SUSPENSION)
+                                            };
+                                            row_admitted(boundaries, susp_row, mode, interrupts, caller_transfers, false)
+                                        },
+                                        false ->
+                                            match mach.published_may_block {
+                                                true -> row_admitted(boundaries, sync_row_may_block(), mode, interrupts, caller_transfers, false),
+                                                false -> true
+                                            }
+                                    };
+                                    match !effect_ok {
+                                        true ->
+                                            SyncReviewResult {
+                                                admitted: false,
+                                                machine_id: mach.machine_id,
+                                                tag: match has_susp_row && transfer_closed {
+                                                    true -> TAG_CALLER_TRANSFER,
+                                                    false -> TAG_SUSPENSION
+                                                }
+                                            },
+                                        false ->
+                                            scan_machines(
+                                                boundaries,
+                                                machines,
+                                                blocks,
+                                                ops,
+                                                machine_index + 1u64,
+                                                mode,
+                                                interrupts,
+                                                caller_transfers,
+                                                transfer_closed,
+                                                catalog_all_local
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `synchronization.rs::first_unreviewed_with` / `visit_at`.
+public machine first_unreviewed_sync_row(
+    summary: @SyncModuleSummary,
+    boundaries: @[BoundaryDeclRow],
+    machines: @[SyncMachineRow],
+    blocks: @[SyncBlockRow],
+    ops: @[SyncOperationRow],
+    entry_kind: u8,
+    entry_id: u64,
+    mode: u8
+) -> SyncReviewResult {
+    let interrupts: bool = (mode == ADMISSION_NATIVE || mode == ADMISSION_PUBLICATION) && summary.interrupts_reviewed;
+    let caller_transfers: bool = entry_kind == ENTRY_MACHINE && summary.caller_owned_transfers;
+    let transfer_closed: bool = caller_transfers || summary.direct_transfer_closed;
+    let machines_empty: bool = machines.length == 0u64;
+
+    // 1. Entry obligation row.
+    let entry_row_ok: bool = match entry_kind == ENTRY_BOUNDARY {
+        true -> row_admitted(boundaries, sync_row_other(TAG_BOUNDARY_OR_EXIT), mode, interrupts, caller_transfers, machines_empty),
+        false ->
+            match entry_kind == ENTRY_MACHINE && find_machine_index(machines, 0u64, machines.length, entry_id) < machines.length {
+                true -> true,
+                false -> row_admitted(boundaries, sync_row_other(TAG_MISSING_ENTRY_OR_EMPTY), mode, interrupts, caller_transfers, machines_empty)
+            }
+    };
+    match !entry_row_ok {
+        true ->
+            SyncReviewResult {
+                admitted: false,
+                machine_id: 0u64,
+                tag: match entry_kind == ENTRY_BOUNDARY {
+                    true -> TAG_BOUNDARY_OR_EXIT,
+                    false -> TAG_MISSING_ENTRY_OR_EMPTY
+                }
+            },
+        false -> {
+            // 2. Global obligation rows (122, 121, 152, 153).
+            let task_ok: bool = caller_transfers || !summary.has_task_activation_demands || row_admitted(
+                boundaries,
+                sync_row_other(TAG_TASK_ACTIVATION),
+                mode,
+                interrupts,
+                caller_transfers,
+                machines_empty
+            );
+            match !task_ok {
+                true -> SyncReviewResult { admitted: false, machine_id: 0u64, tag: TAG_TASK_ACTIVATION },
+                false -> {
+                    let susp_ok: bool = !summary.has_suspension_tables || transfer_closed || row_admitted(
+                        boundaries,
+                        sync_row_other(TAG_SUSPENSION),
+                        mode,
+                        interrupts,
+                        caller_transfers,
+                        machines_empty
+                    );
+                    match !susp_ok {
+                        true -> SyncReviewResult { admitted: false, machine_id: 0u64, tag: TAG_SUSPENSION },
+                        false -> {
+                            let cb_ok: bool = !summary.has_callback_applications_or_registrar || row_admitted(
+                                boundaries,
+                                sync_row_other(TAG_CALLBACK_REGISTRATION),
+                                mode,
+                                interrupts,
+                                caller_transfers,
+                                machines_empty
+                            );
+                            match !cb_ok {
+                                true -> SyncReviewResult {
+                                        admitted: false,
+                                        machine_id: 0u64,
+                                        tag: TAG_CALLBACK_REGISTRATION
+                                    },
+                                false -> {
+                                    let irq_ok: bool = !summary.has_installed_interrupts || row_admitted(
+                                        boundaries,
+                                        sync_row_other(TAG_INTERRUPT_REGISTRATION),
+                                        mode,
+                                        interrupts,
+                                        caller_transfers,
+                                        machines_empty
+                                    );
+                                    match !irq_ok {
+                                        true -> SyncReviewResult {
+                                                admitted: false,
+                                                machine_id: 0u64,
+                                                tag: TAG_INTERRUPT_REGISTRATION
+                                            },
+                                        false ->
+                                            scan_machines(
+                                                boundaries,
+                                                machines,
+                                                blocks,
+                                                ops,
+                                                0u64,
+                                                mode,
+                                                interrupts,
+                                                caller_transfers,
+                                                transfer_closed,
+                                                summary.catalog_all_local
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `synchronization.rs::first_unreviewed_row`.
+public machine first_unreviewed_row(
+    summary: @SyncModuleSummary,
+    boundaries: @[BoundaryDeclRow],
+    machines: @[SyncMachineRow],
+    blocks: @[SyncBlockRow],
+    ops: @[SyncOperationRow],
+    entry_kind: u8,
+    entry_id: u64
+) -> SyncReviewResult {
+    first_unreviewed_sync_row(summary, boundaries, machines, blocks, ops, entry_kind, entry_id, ADMISSION_PSI)
+}
+
+// Mirrors `synchronization.rs::first_unreviewed_publication_row`.
+public machine first_unreviewed_publication_row(
+    summary: @SyncModuleSummary,
+    boundaries: @[BoundaryDeclRow],
+    machines: @[SyncMachineRow],
+    blocks: @[SyncBlockRow],
+    ops: @[SyncOperationRow],
+    entry_kind: u8,
+    entry_id: u64
+) -> SyncReviewResult {
+    first_unreviewed_sync_row(summary, boundaries, machines, blocks, ops, entry_kind, entry_id, ADMISSION_NATIVE)
+}
+
+// Mirrors `synchronization.rs::admit_psi_publication`.
+public machine admit_psi_publication(
+    summary: @SyncModuleSummary,
+    boundaries: @[BoundaryDeclRow],
+    machines: @[SyncMachineRow],
+    blocks: @[SyncBlockRow],
+    ops: @[SyncOperationRow]
+) -> SyncReviewResult {
+    let eff_kind: u8 = match summary.entry_kind != ENTRY_NONE {
+        true -> summary.entry_kind,
+        false ->
+            match machines.length > 0u64 {
+                true -> ENTRY_MACHINE,
+                false -> ENTRY_NONE
+            }
+    };
+    let eff_id: u64 = match summary.entry_kind != ENTRY_NONE {
+        true -> summary.entry_id,
+        false ->
+            match machines.length > 0u64 {
+                true -> machines[0u64].machine_id,
+                false -> 0u64
+            }
+    };
+    first_unreviewed_sync_row(summary, boundaries, machines, blocks, ops, eff_kind, eff_id, ADMISSION_PUBLICATION)
+}
+
+// =========================================================================
+// Declared calling-policy direct-call closure review (`#19349`).
+// =========================================================================
+
+machine clear_seen_flags(
+    seen: @mutable [bool],
+    count: u64,
+    idx: u64
+)
+    requires count <= seen.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            seen[idx] = false;
+            clear_seen_flags(seen, count, idx + 1u64)
+        }
+    }
+}
+
+machine seed_policy_queue(
+    roots: @[u64],
+    root_count: u64,
+    idx: u64,
+    queue: @mutable [u64]
+) -> bool
+    requires root_count <= roots.length && idx <= root_count
+    terminates by root_count - idx
+{
+    transition idx < root_count {
+        false -> true,
+        true ->
+            match idx < queue.length {
+                false -> false,
+                true -> {
+                    queue[idx] = roots[idx];
+                    seed_policy_queue(roots, root_count, idx + 1u64, queue)
+                }
+            }
+    }
+}
+
+machine review_policy_block_ops(
+    ops: @[SyncOperationRow],
+    op_end: u64,
+    op_index: u64,
+    queue: @mutable [u64],
+    min_tail: u64,
+    queue_tail: u64,
+    status_out: @mutable u8
+) -> u64
+    requires op_end <= ops.length && op_index <= op_end && min_tail <= queue_tail && queue_tail <= queue.length
+    ensures result <= queue.length && result >= min_tail
+    terminates by op_end - op_index
+{
+    transition op_index < op_end {
+        false -> queue_tail,
+        true -> {
+            let op: SyncOperationRow = ops[op_index];
+            let op_ok: bool = !op.has_suspension_crossing && op.is_policy_allowed && op.row.kind == SYNC_ROW_OTHER && op.row.tag == TAG_ORDINARY;
+            match !op_ok {
+                true -> {
+                    $status_out = POLICY_ERR_UNSUPPORTED_OPERATION;
+                    queue_tail
+                },
+                false ->
+                    match op.has_direct_callee {
+                        true ->
+                            match queue_tail < queue.length {
+                                false -> {
+                                    $status_out = POLICY_ERR_SCRATCH_OVERFLOW;
+                                    queue_tail
+                                },
+                                true -> {
+                                    queue[queue_tail] = op.direct_callee_id;
+                                    review_policy_block_ops(ops, op_end, op_index + 1u64, queue, min_tail, queue_tail + 1u64, status_out)
+                                }
+                            },
+                        false -> review_policy_block_ops(ops, op_end, op_index + 1u64, queue, min_tail, queue_tail, status_out)
+                    }
+            }
+        }
+    }
+}
+
+machine review_policy_machine_blocks(
+    blocks: @[SyncBlockRow],
+    ops: @[SyncOperationRow],
+    block_end: u64,
+    block_index: u64,
+    queue: @mutable [u64],
+    min_tail: u64,
+    queue_tail: u64,
+    status_out: @mutable u8
+) -> u64
+    requires block_end <=
+    blocks.length && block_index <= block_end && min_tail <= queue_tail && queue_tail <= queue.length
+    ensures result <= queue.length && result >= min_tail
+    terminates by block_end - block_index
+{
+    transition block_index < block_end {
+        false -> queue_tail,
+        true -> {
+            let blk: SyncBlockRow = blocks[block_index];
+            match blk.has_assembly_exit || blk.has_cleanup_invoke || blk.terminator_kind != TERM_POLICY_ALLOWED {
+                true -> {
+                    $status_out = POLICY_ERR_UNSUPPORTED_EXIT;
+                    queue_tail
+                },
+                false ->
+                    match blk.op_start > ops.length || blk.op_count > ops.length - blk.op_start {
+                        true -> {
+                            $status_out = POLICY_ERR_MALFORMED_RANGE;
+                            queue_tail
+                        },
+                        false -> {
+                            let next_tail: u64 = review_policy_block_ops(
+                                ops,
+                                blk.op_start + blk.op_count,
+                                blk.op_start,
+                                queue,
+                                min_tail,
+                                queue_tail,
+                                status_out
+                            );
+                            match $status_out != POLICY_OK {
+                                true -> next_tail,
+                                false -> review_policy_machine_blocks(blocks, ops, block_end, block_index + 1u64, queue, min_tail, next_tail, status_out)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine review_policy_queue_loop(
+    machines: @[SyncMachineRow],
+    blocks: @[SyncBlockRow],
+    ops: @[SyncOperationRow],
+    seen: @mutable [bool],
+    queue: @mutable [u64],
+    head: u64,
+    tail: u64
+) -> PolicyReviewResult
+    requires machines.length <= seen.length && head <= tail && tail <= queue.length
+    terminates by queue.length - head
+{
+    transition head < tail {
+        false -> PolicyReviewResult {
+                status: POLICY_OK,
+                machine_id: 0u64,
+                tag: 0u8,
+                root_count: 0u64
+            },
+        true -> {
+            let id: u64 = queue[head];
+            let mach_idx: u64 = find_machine_index(machines, 0u64, machines.length, id);
+            match mach_idx < machines.length {
+                false -> PolicyReviewResult {
+                        status: POLICY_ERR_MISSING_CALLEE,
+                        machine_id: id,
+                        tag: 0u8,
+                        root_count: 0u64
+                    },
+                true ->
+                    match seen[mach_idx] {
+                        true -> review_policy_queue_loop(machines, blocks, ops, seen, queue, head + 1u64, tail),
+                        false -> {
+                            seen[mach_idx] = true;
+                            let mach: SyncMachineRow = machines[mach_idx];
+                            let unsafe_machine: bool = mach.block_count == 0u64 || mach.published_may_block || mach.published_may_suspend || mach.declared_must_block
+                                || mach.declared_must_suspend || mach.is_callback_registrar_or_body;
+                            match unsafe_machine {
+                                true -> PolicyReviewResult {
+                                        status: POLICY_ERR_UNSAFE_MACHINE,
+                                        machine_id: id,
+                                        tag: 0u8,
+                                        root_count: 0u64
+                                    },
+                                false ->
+                                    match mach.block_start > blocks.length || mach.block_count > blocks.length - mach.block_start {
+                                        true -> PolicyReviewResult {
+                                                status: POLICY_ERR_MALFORMED_RANGE,
+                                                machine_id: id,
+                                                tag: 0u8,
+                                                root_count: 0u64
+                                            },
+                                        false -> {
+                                            mutable blk_status: u8 = POLICY_OK;
+                                            let next_tail: u64 = review_policy_machine_blocks(
+                                                blocks,
+                                                ops,
+                                                mach.block_start + mach.block_count,
+                                                mach.block_start,
+                                                queue,
+                                                tail,
+                                                tail,
+                                                @mutable blk_status
+                                            );
+                                            match blk_status != POLICY_OK {
+                                                true -> PolicyReviewResult {
+                                                        status: blk_status,
+                                                        machine_id: id,
+                                                        tag: 0u8,
+                                                        root_count: 0u64
+                                                    },
+                                                false -> review_policy_queue_loop(machines, blocks, ops, seen, queue, head + 1u64, next_tail)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `synchronization.rs::review_policy_bodies` (`#19349`).
+// Closes `roots[0..root_count]` under direct calls, verifying every reachable
+// machine is non-blocking, non-suspending, non-callback, and contains only
+// policy-allowed operations and exits.
+public machine review_policy_bodies(
+    machines: @[SyncMachineRow],
+    blocks: @[SyncBlockRow],
+    ops: @[SyncOperationRow],
+    roots: @[u64],
+    root_count: u64,
+    seen_scratch: @mutable [bool],
+    queue_scratch: @mutable [u64]
+) -> PolicyReviewResult
+    requires root_count <= roots.length && machines.length <= seen_scratch.length
+{
+    match root_count > queue_scratch.length {
+        true -> PolicyReviewResult {
+                status: POLICY_ERR_SCRATCH_OVERFLOW,
+                machine_id: 0u64,
+                tag: 0u8,
+                root_count: 0u64
+            },
+        false -> {
+            clear_seen_flags(seen_scratch, machines.length, 0u64);
+            let seeded: bool = seed_policy_queue(roots, root_count, 0u64, queue_scratch);
+            match !seeded {
+                true -> PolicyReviewResult {
+                        status: POLICY_ERR_SCRATCH_OVERFLOW,
+                        machine_id: 0u64,
+                        tag: 0u8,
+                        root_count: 0u64
+                    },
+                false -> review_policy_queue_loop(machines, blocks, ops, seen_scratch, queue_scratch, 0u64, root_count)
+            }
+        }
+    }
+}
+
+machine is_declared_policy(
+    declared: @[DeclaredPolicyRow],
+    idx: u64,
+    entry_machine_id: u64
+) -> bool
+    requires idx <= declared.length
+    terminates by declared.length - idx
+{
+    transition idx < declared.length {
+        false -> false,
+        true ->
+            match declared[idx].policy_declaration_ok && declared[idx].machine_id == entry_machine_id {
+                true -> true,
+                false -> is_declared_policy(declared, idx + 1u64, entry_machine_id)
+            }
+    }
+}
+
+// Mirrors `ClosedTerminalModule::admits_published_policy` +
+// `synchronization.rs::admits_published_policy` (`#19349`).
+// Before selecting providers, a locally admitted program may compute an ABI plan
+// only with a declared, independently checked policy root.
+public machine admits_published_policy(
+    requires_host_trust: bool,
+    summary: @SyncModuleSummary,
+    boundaries: @[BoundaryDeclRow],
+    machines: @[SyncMachineRow],
+    blocks: @[SyncBlockRow],
+    ops: @[SyncOperationRow],
+    declared: @[DeclaredPolicyRow],
+    entry_machine_id: u64,
+    seen_scratch: @mutable [bool],
+    queue_scratch: @mutable [u64]
+) -> bool
+    requires machines.length <= seen_scratch.length
+{
+    match requires_host_trust || summary.entry_kind == ENTRY_NONE || !is_declared_policy(declared, 0u64, entry_machine_id) {
+        true -> false,
+        false -> {
+            let pub_res: SyncReviewResult = admit_psi_publication(summary, boundaries, machines, blocks, ops);
+            match !pub_res.admitted {
+                true -> false,
+                false -> {
+                    let single_root: [u64; 1] = [entry_machine_id];
+                    let body_res: PolicyReviewResult = review_policy_bodies(machines, blocks, ops, @single_root[..], 1u64, seen_scratch, queue_scratch);
+                    body_res.status == POLICY_OK
+                }
+            }
+        }
+    }
+}
+
+data CollectRootsResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine insert_sorted_unique_u64(
+    out: @mutable [u64],
+    count: u64,
+    value: u64
+) -> CollectRootsResult
+    requires count <= out.length
+    ensures result.count <= out.length
+{
+    let pos: u64 = lower_bound(@out[..], 0u64, count, value);
+    match pos < count && out[pos] == value {
+        true -> CollectRootsResult { ok: true, count: count },
+        false ->
+            match count < out.length {
+                false -> CollectRootsResult { ok: false, count: count },
+                true -> {
+                    shift_right(out, count, pos);
+                    out[pos] = value;
+                    CollectRootsResult { ok: true, count: count + 1u64 }
+                }
+            }
+    }
+
+    machine lower_bound(
+        arr: @[u64],
+        lo: u64,
+        hi: u64,
+        target: u64
+    ) -> u64
+        requires lo <= hi && hi <= arr.length
+        ensures result <= hi
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            false -> lo,
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                    false -> lo,
+                    true ->
+                        match arr[mid] < target {
+                            true -> lower_bound(arr, mid + 1u64, hi, target),
+                            false -> lower_bound(arr, lo, mid, target)
+                        }
+                }
+            }
+        }
+    }
+
+    machine shift_right(
+        arr: @mutable [u64],
+        cursor: u64,
+        stop: u64
+    )
+        requires stop <= cursor && cursor < arr.length
+        terminates by cursor - stop
+    {
+        transition cursor > stop {
+            false -> {},
+            true -> {
+                arr[cursor] = arr[cursor - 1u64];
+                shift_right(arr, cursor - 1u64, stop)
+            }
+        }
+    }
+}
+
+machine collect_declared_policy_roots(
+    declared: @[DeclaredPolicyRow],
+    idx: u64,
+    out_roots: @mutable [u64],
+    count: u64
+) -> CollectRootsResult
+    requires idx <= declared.length && count <= out_roots.length
+    ensures result.count <= out_roots.length
+    terminates by declared.length - idx
+{
+    transition idx < declared.length {
+        false -> CollectRootsResult { ok: true, count: count },
+        true -> {
+            let row: DeclaredPolicyRow = declared[idx];
+            match !row.policy_declaration_ok {
+                true -> collect_declared_policy_roots(declared, idx + 1u64, out_roots, count),
+                false -> {
+                    let ins: CollectRootsResult = insert_sorted_unique_u64(out_roots, count, row.machine_id);
+                    match !ins.ok {
+                        true -> CollectRootsResult { ok: false, count: count },
+                        false -> collect_declared_policy_roots(declared, idx + 1u64, out_roots, ins.count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `synchronization.rs::package_policies` (`#19349`).
+// Reviews an entryless package inventory first; when calling policy requests are
+// present and ordinary native publication cannot cover the inventory (for example
+// due to pending callbacks or raw BorrowAt declarations), collects and reviews
+// all declared policy roots under direct calls.
+public machine package_policies(
+    summary: @SyncModuleSummary,
+    boundaries: @[BoundaryDeclRow],
+    machines: @[SyncMachineRow],
+    blocks: @[SyncBlockRow],
+    ops: @[SyncOperationRow],
+    declared: @[DeclaredPolicyRow],
+    roots_out: @mutable [u64],
+    seen_scratch: @mutable [bool],
+    queue_scratch: @mutable [u64]
+) -> PolicyReviewResult
+    requires machines.length <= seen_scratch.length
+    ensures result.root_count <= roots_out.length
+{
+    match summary.entry_kind != ENTRY_NONE {
+        true -> PolicyReviewResult {
+                status: POLICY_ERR_REQUIRES_ENTRYLESS,
+                machine_id: 0u64,
+                tag: 0u8,
+                root_count: 0u64
+            },
+        false ->
+            match !summary.registrations_ok {
+                true -> PolicyReviewResult {
+                        status: POLICY_ERR_REGISTRATIONS_FAILED,
+                        machine_id: 0u64,
+                        tag: TAG_CALLBACK_REGISTRATION,
+                        root_count: 0u64
+                    },
+                false -> {
+                    let rep_kind: u8 = match machines.length > 0u64 {
+                        true -> ENTRY_MACHINE,
+                        false -> ENTRY_NONE
+                    };
+                    let rep_id: u64 = match machines.length > 0u64 {
+                        true -> machines[0u64].machine_id,
+                        false -> 0u64
+                    };
+                    let inv_res: SyncReviewResult = first_unreviewed_sync_row(summary, boundaries, machines, blocks, ops, rep_kind, rep_id, ADMISSION_INVENTORY);
+                    match !inv_res.admitted {
+                        true -> PolicyReviewResult {
+                                status: POLICY_ERR_INVENTORY_REFUSED,
+                                machine_id: inv_res.machine_id,
+                                tag: inv_res.tag,
+                                root_count: 0u64
+                            },
+                        false -> {
+                            let pub_res: SyncReviewResult = first_unreviewed_publication_row(summary, boundaries, machines, blocks, ops, rep_kind, rep_id);
+                            match !summary.has_calling_policy_requests || pub_res.admitted {
+                                true -> PolicyReviewResult {
+                                        status: POLICY_OK,
+                                        machine_id: 0u64,
+                                        tag: 0u8,
+                                        root_count: 0u64
+                                    },
+                                false -> {
+                                    let collected: CollectRootsResult = collect_declared_policy_roots(declared, 0u64, roots_out, 0u64);
+                                    match !collected.ok {
+                                        true -> PolicyReviewResult {
+                                                status: POLICY_ERR_SCRATCH_OVERFLOW,
+                                                machine_id: 0u64,
+                                                tag: 0u8,
+                                                root_count: 0u64
+                                            },
+                                        false -> {
+                                            let body_res: PolicyReviewResult = review_policy_bodies(
+                                                machines,
+                                                blocks,
+                                                ops,
+                                                @roots_out[..],
+                                                collected.count,
+                                                seen_scratch,
+                                                queue_scratch
+                                            );
+                                            match body_res.status != POLICY_OK {
+                                                true ->
+                                                    PolicyReviewResult {
+                                                        status: body_res.status,
+                                                        machine_id: body_res.machine_id,
+                                                        tag: body_res.tag,
+                                                        root_count: 0u64
+                                                    },
+                                                false -> PolicyReviewResult {
+                                                        status: POLICY_OK,
+                                                        machine_id: 0u64,
+                                                        tag: 0u8,
+                                                        root_count: collected.count
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
