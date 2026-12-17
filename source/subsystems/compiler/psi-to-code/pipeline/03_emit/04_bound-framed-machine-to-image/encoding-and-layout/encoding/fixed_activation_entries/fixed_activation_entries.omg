@@ -2013,3 +2013,990 @@ public machine encode_x86_64_split_switch_stub(
         }
     }
 }
+
+// Mirrors `physical_recipes::fixed_activation::FixedControlLayout::for_target`.
+public machine fixed_control_layout_for_arch(
+    arch: u64
+) -> FixedControlLayout {
+    let context_bytes: u32 = match arch == ARCH_X86_64_WIN64 {
+        true -> 240u32,
+        false ->
+            match arch == ARCH_AARCH64 {
+                true -> 176u32,
+                false -> 64u32
+            }
+    };
+    let fp_control_offset: u32 = match arch == ARCH_X86_64_WIN64 {
+        true -> 72u32,
+        false ->
+            match arch == ARCH_AARCH64 {
+                true -> 168u32,
+                false -> 56u32
+            }
+    };
+    let vector_offset: u32 = match arch == ARCH_X86_64_WIN64 {
+        true -> 80u32,
+        false ->
+            match arch == ARCH_AARCH64 {
+                true -> 104u32,
+                false -> 0u32
+            }
+    };
+    let worker_context: u32 = context_bytes;
+    let backing_length: u32 = worker_context + context_bytes;
+    let pending_publication: u32 = backing_length + 8u32;
+    let reply_destination: u32 = pending_publication + 8u32;
+    let reply_type: u32 = reply_destination + 8u32;
+    let reply_size: u32 = reply_type + 8u32;
+    let phase: u32 = reply_size + 8u32;
+    let backing_base: u32 = phase + 8u32;
+    let lease_payload: u32 = backing_base + 8u32;
+    let lease_tag: u32 = lease_payload + 8u32;
+    let execution_stack_top: u32 = lease_tag + 8u32;
+    FixedControlLayout {
+        phase: phase,
+        worker_context: worker_context,
+        caller_context: 0u32,
+        pending_publication: pending_publication,
+        reply_destination: reply_destination,
+        reply_type: reply_type,
+        reply_size: reply_size,
+        lease_payload: lease_payload,
+        lease_tag: lease_tag,
+        execution_stack_top: execution_stack_top,
+        backing_base: backing_base,
+        backing_length: backing_length,
+        vector_offset: vector_offset,
+        fp_control_offset: fp_control_offset
+    }
+}
+
+// Mirrors `fixed_activation.rs::encode_prepare` (SysV x86-64).
+public machine encode_x86_sysv_prepare(
+    stack_top: u32,
+    alignment: u32,
+    argument_offset: u32,
+    argument_bytes: u32,
+    out: @mutable [u8]
+) -> SliceEmitResult {
+    match alignment == 0u32 || (alignment & (alignment - 1u32)) != 0u32 {
+        true -> SliceEmitResult { ok: false, len: 0u64 },
+        false -> {
+            let align_m1: u32 = alignment - 1u32;
+            let neg_align: u32 = 0xffffffffu32 - align_m1;
+            let s0: SliceEmitResult = SliceEmitResult { ok: true, len: 0u64 };
+            let t_rdi: [u8; 5] = [0x48u8, 0x85u8, 0xffu8, 0x0fu8, 0x84u8];
+            let s1: SliceEmitResult = slice_push_bytes_loop(@t_rdi[..], out, s0, 0u64);
+            let rej0: u64 = s1.len;
+            let s2: SliceEmitResult = slice_push_u32(out, s1, 0u32);
+            let add_end: [u8; 11] = [
+                0x49u8,
+                0x89u8,
+                0xf9u8,
+                0x48u8,
+                0x89u8,
+                0xf8u8,
+                0x48u8,
+                0x01u8,
+                0xf0u8,
+                0x0fu8,
+                0x82u8
+            ];
+            let s3: SliceEmitResult = slice_push_bytes_loop(@add_end[..], out, s2, 0u64);
+            let rej1: u64 = s3.len;
+            let s4: SliceEmitResult = slice_push_u32(out, s3, 0u32);
+            let add_align: [u8; 3] = [0x48u8, 0x81u8, 0xc7u8];
+            let s5: SliceEmitResult = slice_push_bytes_loop(@add_align[..], out, s4, 0u64);
+            let s6: SliceEmitResult = slice_push_u32(out, s5, align_m1);
+            let jb: [u8; 2] = [0x0fu8, 0x82u8];
+            let s7: SliceEmitResult = slice_push_bytes_loop(@jb[..], out, s6, 0u64);
+            let rej2: u64 = s7.len;
+            let s8: SliceEmitResult = slice_push_u32(out, s7, 0u32);
+            let and_align: [u8; 3] = [0x48u8, 0x81u8, 0xe7u8];
+            let s9: SliceEmitResult = slice_push_bytes_loop(@and_align[..], out, s8, 0u64);
+            let s10: SliceEmitResult = slice_push_u32(out, s9, neg_align);
+            let sub_rem: [u8; 5] = [0x48u8, 0x29u8, 0xf8u8, 0x0fu8, 0x82u8];
+            let s11: SliceEmitResult = slice_push_bytes_loop(@sub_rem[..], out, s10, 0u64);
+            let rej3: u64 = s11.len;
+            let s12: SliceEmitResult = slice_push_u32(out, s11, 0u32);
+            let cmp_top: [u8; 2] = [0x48u8, 0x3du8];
+            let s13: SliceEmitResult = slice_push_bytes_loop(@cmp_top[..], out, s12, 0u64);
+            let s14: SliceEmitResult = slice_push_u32(out, s13, stack_top);
+            let s15: SliceEmitResult = slice_push_bytes_loop(@jb[..], out, s14, 0u64);
+            let rej4: u64 = s15.len;
+            let s16: SliceEmitResult = slice_push_u32(out, s15, 0u32);
+            let mov_r8: [u8; 3] = [0x49u8, 0x89u8, 0xf8u8];
+            let s17: SliceEmitResult = slice_push_bytes_loop(@mov_r8[..], out, s16, 0u64);
+            let s18: SliceEmitResult = slice_x86_pointer_word(out, s17, 9u8, 7u8, SYSV_BACKING_BASE, false);
+            let s19: SliceEmitResult = slice_x86_pointer_word(out, s18, 6u8, 7u8, SYSV_BACKING_LENGTH, false);
+            let s20: SliceEmitResult = slice_x86_sysv_set_phase(out, s19, PHASE_READY);
+            let xor_eax: [u8; 2] = [0x31u8, 0xc0u8];
+            let s21: SliceEmitResult = slice_push_bytes_loop(@xor_eax[..], out, s20, 0u64);
+            let s22: SliceEmitResult = slice_x86_pointer_word(out, s21, 0u8, 7u8, SYSV_WORKER_CONTEXT, false);
+            let s23: SliceEmitResult = slice_x86_pointer_word(out, s22, 0u8, 7u8, SYSV_PENDING_PUBLICATION, false);
+            let s24: SliceEmitResult = slice_x86_pointer_word(out, s23, 0u8, 7u8, SYSV_REPLY_DESTINATION, false);
+            let s25: SliceEmitResult = slice_x86_pointer_word(out, s24, 0u8, 7u8, SYSV_REPLY_TYPE, false);
+            let s26: SliceEmitResult = slice_x86_pointer_word(out, s25, 0u8, 7u8, SYSV_REPLY_SIZE, false);
+            let s27: SliceEmitResult = slice_x86_pointer_word(out, s26, 0u8, 7u8, SYSV_LEASE_PAYLOAD, false);
+            let s28: SliceEmitResult = slice_x86_pointer_word(out, s27, 0u8, 7u8, SYSV_LEASE_TAG, false);
+            let s29: SliceEmitResult = slice_x86_pointer_word(out, s28, 0u8, 7u8, SYSV_EXECUTION_STACK_TOP, false);
+            let s_arg: SliceEmitResult = match argument_bytes == 0u32 {
+                true -> s29,
+                false -> {
+                    let arg_lea: [u8; 6] = [0x48u8, 0x89u8, 0xd6u8, 0x48u8, 0x8du8, 0xbfu8];
+                    let a1: SliceEmitResult = slice_push_bytes_loop(@arg_lea[..], out, s29, 0u64);
+                    let a2: SliceEmitResult = slice_push_u32(out, a1, argument_offset);
+                    let a3: SliceEmitResult = slice_push_u8(out, a2, 0xb9u8);
+                    let a4: SliceEmitResult = slice_push_u32(out, a3, argument_bytes);
+                    let rep_movsb: [u8; 2] = [0xf3u8, 0xa4u8];
+                    slice_push_bytes_loop(@rep_movsb[..], out, a4, 0u64)
+                }
+            };
+            let ok_ret: [u8; 9] = [0x4cu8, 0x89u8, 0xc2u8, 0xb8u8, 1u8, 0u8, 0u8, 0u8, 0xc3u8];
+            let s30: SliceEmitResult = slice_push_bytes_loop(@ok_ret[..], out, s_arg, 0u64);
+            let failure: u64 = s30.len;
+            let fail_ret: [u8; 3] = [0x31u8, 0xc0u8, 0xc3u8];
+            let s31: SliceEmitResult = slice_push_bytes_loop(@fail_ret[..], out, s30, 0u64);
+            match !s31.ok {
+                true -> SliceEmitResult { ok: false, len: 0u64 },
+                false -> {
+                    let p0: bool = slice_x86_patch_forward(out, rej0, failure);
+                    let p1: bool = slice_x86_patch_forward(out, rej1, failure);
+                    let p2: bool = slice_x86_patch_forward(out, rej2, failure);
+                    let p3: bool = slice_x86_patch_forward(out, rej3, failure);
+                    let p4: bool = slice_x86_patch_forward(out, rej4, failure);
+                    match p0 && p1 && p2 && p3 && p4 {
+                        true -> s31,
+                        false -> SliceEmitResult { ok: false, len: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine win64_context_xmms_loop(
+    out: @mutable [u8],
+    cur: SliceEmitResult,
+    vec_base: u32,
+    load: bool,
+    idx: u32
+) -> SliceEmitResult
+    requires idx <= 10u32 && vec_base <= 0x7ffff000u32
+    terminates by 10u32 - idx
+{
+    transition idx < 10u32 {
+        false -> cur,
+        true -> {
+            let reg: u8 = (6u32 + idx) as u8;
+            let member: u32 = vec_base + 16u32 * idx;
+            let s1: SliceEmitResult = match reg >= 8u8 {
+                true -> slice_push_u8(out, cur, 0x44u8),
+                false -> cur
+            };
+            let op: u8 = match load {
+                true -> 0x10u8,
+                false -> 0x11u8
+            };
+            let modrm: u8 = 0x81u8 | ((reg & 7u8) << 3u8);
+            let hdr: [u8; 3] = [0x0fu8, op, modrm];
+            let s2: SliceEmitResult = slice_push_bytes_loop(@hdr[..], out, s1, 0u64);
+            let s3: SliceEmitResult = slice_push_u32(out, s2, member);
+            win64_context_xmms_loop(out, s3, vec_base, load, idx + 1u32)
+        }
+    }
+}
+
+// Mirrors `fixed_activation.rs::encode_win64_context` (RSP, RBX, RBP, RDI, RSI,
+// R12..R15, MXCSR, x87 CW, XMM6..XMM15 relative to RCX).
+public machine slice_x86_win64_context(
+    out: @mutable [u8],
+    cur: SliceEmitResult,
+    layout: FixedControlLayout,
+    offset: u32,
+    load: bool
+) -> SliceEmitResult {
+    match offset > 0x7ffe0000u32 || layout.fp_control_offset > 0x10000u32 || layout.vector_offset > 0x10000u32 {
+        true -> SliceEmitResult { ok: false, len: cur.len },
+        false -> {
+            let sp_op: u8 = match load {
+                true -> 0x8bu8,
+                false -> 0x89u8
+            };
+            let sp_hdr: [u8; 3] = [0x48u8, sp_op, 0xa1u8];
+            let s0: SliceEmitResult = slice_push_bytes_loop(@sp_hdr[..], out, cur, 0u64);
+            let s1: SliceEmitResult = slice_push_u32(out, s0, offset);
+            let s2: SliceEmitResult = slice_x86_pointer_word(out, s1, 3u8, 1u8, offset + 8u32, load);
+            let s3: SliceEmitResult = slice_x86_pointer_word(out, s2, 5u8, 1u8, offset + 16u32, load);
+            let s4: SliceEmitResult = slice_x86_pointer_word(out, s3, 7u8, 1u8, offset + 24u32, load);
+            let s5: SliceEmitResult = slice_x86_pointer_word(out, s4, 6u8, 1u8, offset + 32u32, load);
+            let s6: SliceEmitResult = slice_x86_pointer_word(out, s5, 12u8, 1u8, offset + 40u32, load);
+            let s7: SliceEmitResult = slice_x86_pointer_word(out, s6, 13u8, 1u8, offset + 48u32, load);
+            let s8: SliceEmitResult = slice_x86_pointer_word(out, s7, 14u8, 1u8, offset + 56u32, load);
+            let s9: SliceEmitResult = slice_x86_pointer_word(out, s8, 15u8, 1u8, offset + 64u32, load);
+            let mxcsr_modrm: u8 = match load {
+                true -> 0x91u8,
+                false -> 0x99u8
+            };
+            let x87_modrm: u8 = match load {
+                true -> 0xa9u8,
+                false -> 0xb9u8
+            };
+            let mx_hdr: [u8; 3] = [0x0fu8, 0xaeu8, mxcsr_modrm];
+            let s10: SliceEmitResult = slice_push_bytes_loop(@mx_hdr[..], out, s9, 0u64);
+            let s11: SliceEmitResult = slice_push_u32(out, s10, offset + layout.fp_control_offset);
+            let x87_hdr: [u8; 2] = [0xd9u8, x87_modrm];
+            let s12: SliceEmitResult = slice_push_bytes_loop(@x87_hdr[..], out, s11, 0u64);
+            let s13: SliceEmitResult = slice_push_u32(out, s12, offset + layout.fp_control_offset + 4u32);
+            win64_context_xmms_loop(out, s13, offset + layout.vector_offset, load, 0u32)
+        }
+    }
+}
+
+machine slice_x86_win64_compare_phase(
+    out: @mutable [u8],
+    cur: SliceEmitResult,
+    layout: FixedControlLayout,
+    phase: u8
+) -> SliceEmitResult {
+    let hdr: [u8; 2] = [0x80u8, 0xb9u8];
+    let s1: SliceEmitResult = slice_push_bytes_loop(@hdr[..], out, cur, 0u64);
+    let s2: SliceEmitResult = slice_push_u32(out, s1, layout.phase);
+    slice_push_u8(out, s2, phase)
+}
+
+machine slice_x86_win64_expect_phase(
+    out: @mutable [u8],
+    cur: SliceEmitResult,
+    layout: FixedControlLayout,
+    phase: u8
+) -> SliceEmitResult {
+    let s1: SliceEmitResult = slice_x86_win64_compare_phase(out, cur, layout, phase);
+    let trap_seq: [u8; 4] = [0x74u8, 2u8, 0x0fu8, 0x0bu8];
+    slice_push_bytes_loop(@trap_seq[..], out, s1, 0u64)
+}
+
+machine slice_x86_win64_set_phase(
+    out: @mutable [u8],
+    cur: SliceEmitResult,
+    layout: FixedControlLayout,
+    phase: u8
+) -> SliceEmitResult {
+    let hdr: [u8; 2] = [0xc6u8, 0x81u8];
+    let s1: SliceEmitResult = slice_push_bytes_loop(@hdr[..], out, cur, 0u64);
+    let s2: SliceEmitResult = slice_push_u32(out, s1, layout.phase);
+    slice_push_u8(out, s2, phase)
+}
+
+machine slice_x86_win64_copy_bytes_r11_r8_r9(
+    out: @mutable [u8],
+    cur: SliceEmitResult
+) -> SliceEmitResult {
+    let seq: [u8; 22] = [
+        0x4du8,
+        0x85u8,
+        0xc9u8,
+        0x74u8,
+        17u8,
+        0x41u8,
+        0x8au8,
+        0x00u8,
+        0x41u8,
+        0x88u8,
+        0x03u8,
+        0x49u8,
+        0xffu8,
+        0xc0u8,
+        0x49u8,
+        0xffu8,
+        0xc3u8,
+        0x49u8,
+        0xffu8,
+        0xc9u8,
+        0x75u8,
+        0xefu8
+    ];
+    slice_push_bytes_loop(@seq[..], out, cur, 0u64)
+}
+
+// Mirrors `fixed_activation.rs::encode_win64_step_core`.
+public machine encode_x86_win64_step_core(
+    layout: FixedControlLayout,
+    stack_top: u32,
+    out: @mutable [u8]
+) -> StepCoreEmitResult {
+    let s0: SliceEmitResult = SliceEmitResult { ok: true, len: 0u64 };
+    let s1: SliceEmitResult = slice_x86_win64_expect_phase(out, s0, layout, PHASE_READY);
+    let s2: SliceEmitResult = slice_x86_win64_set_phase(out, s1, layout, PHASE_RUNNING);
+    let s3: SliceEmitResult = slice_x86_win64_context(out, s2, layout, layout.caller_context, false);
+    let cmp_seq: [u8; 3] = [0x48u8, 0x83u8, 0xb9u8];
+    let s4: SliceEmitResult = slice_push_bytes_loop(@cmp_seq[..], out, s3, 0u64);
+    let s5: SliceEmitResult = slice_push_u32(out, s4, layout.worker_context);
+    let jne_seq: [u8; 3] = [0u8, 0x0fu8, 0x85u8];
+    let s6: SliceEmitResult = slice_push_bytes_loop(@jne_seq[..], out, s5, 0u64);
+    let resume_offset: u64 = s6.len;
+    let s7: SliceEmitResult = slice_push_u32(out, s6, 0u32);
+    let start_seq: [u8; 6] = [0x49u8, 0x89u8, 0xccu8, 0x48u8, 0x8du8, 0xa1u8];
+    let s8: SliceEmitResult = slice_push_bytes_loop(@start_seq[..], out, s7, 0u64);
+    let s9: SliceEmitResult = slice_push_u32(out, s8, stack_top);
+    let shadow_call: [u8; 5] = [0x48u8, 0x83u8, 0xecu8, 32u8, 0xe8u8];
+    let s10: SliceEmitResult = slice_push_bytes_loop(@shadow_call[..], out, s9, 0u64);
+    let worker_call: u64 = s10.len;
+    let s11: SliceEmitResult = slice_push_u32(out, s10, 0u32);
+    let ret_seq: [u8; 5] = [0x4cu8, 0x89u8, 0xe1u8, 0x31u8, 0xc0u8];
+    let s12: SliceEmitResult = slice_push_bytes_loop(@ret_seq[..], out, s11, 0u64);
+    let s13: SliceEmitResult = slice_x86_win64_set_phase(out, s12, layout, PHASE_FINISHED);
+    let s14: SliceEmitResult = slice_x86_win64_context(out, s13, layout, layout.caller_context, true);
+    let s15: SliceEmitResult = slice_push_u8(out, s14, 0xc3u8);
+    let resume_entry: u64 = s15.len;
+    let s16: SliceEmitResult = slice_x86_win64_context(out, s15, layout, layout.worker_context, true);
+    let s17: SliceEmitResult = slice_push_u8(out, s16, 0xc3u8);
+    match s17.ok && slice_x86_patch_forward(out, resume_offset, resume_entry) {
+        true -> StepCoreEmitResult { ok: true, len: s17.len, worker_call: worker_call },
+        false -> StepCoreEmitResult { ok: false, len: 0u64, worker_call: 0u64 }
+    }
+}
+
+// Mirrors `fixed_activation.rs::encode_win64_prepare`.
+public machine encode_x86_win64_prepare(
+    layout: FixedControlLayout,
+    stack_top: u32,
+    alignment: u32,
+    argument_offset: u32,
+    argument_bytes: u32,
+    out: @mutable [u8]
+) -> SliceEmitResult {
+    match alignment == 0u32 || (alignment & (alignment - 1u32)) != 0u32 {
+        true -> SliceEmitResult { ok: false, len: 0u64 },
+        false -> {
+            let align_m1: u32 = alignment - 1u32;
+            let neg_align: u32 = 0xffffffffu32 - align_m1;
+            let s0: SliceEmitResult = SliceEmitResult { ok: true, len: 0u64 };
+            let t_rcx: [u8; 5] = [0x48u8, 0x85u8, 0xc9u8, 0x0fu8, 0x84u8];
+            let s1: SliceEmitResult = slice_push_bytes_loop(@t_rcx[..], out, s0, 0u64);
+            let rej0: u64 = s1.len;
+            let s2: SliceEmitResult = slice_push_u32(out, s1, 0u32);
+            let add_end: [u8; 11] = [
+                0x49u8,
+                0x89u8,
+                0xcau8,
+                0x48u8,
+                0x89u8,
+                0xc8u8,
+                0x48u8,
+                0x01u8,
+                0xd0u8,
+                0x0fu8,
+                0x82u8
+            ];
+            let s3: SliceEmitResult = slice_push_bytes_loop(@add_end[..], out, s2, 0u64);
+            let rej1: u64 = s3.len;
+            let s4: SliceEmitResult = slice_push_u32(out, s3, 0u32);
+            let add_align: [u8; 3] = [0x48u8, 0x81u8, 0xc1u8];
+            let s5: SliceEmitResult = slice_push_bytes_loop(@add_align[..], out, s4, 0u64);
+            let s6: SliceEmitResult = slice_push_u32(out, s5, align_m1);
+            let jb: [u8; 2] = [0x0fu8, 0x82u8];
+            let s7: SliceEmitResult = slice_push_bytes_loop(@jb[..], out, s6, 0u64);
+            let rej2: u64 = s7.len;
+            let s8: SliceEmitResult = slice_push_u32(out, s7, 0u32);
+            let and_align: [u8; 3] = [0x48u8, 0x81u8, 0xe1u8];
+            let s9: SliceEmitResult = slice_push_bytes_loop(@and_align[..], out, s8, 0u64);
+            let s10: SliceEmitResult = slice_push_u32(out, s9, neg_align);
+            let sub_rem: [u8; 5] = [0x48u8, 0x29u8, 0xc8u8, 0x0fu8, 0x82u8];
+            let s11: SliceEmitResult = slice_push_bytes_loop(@sub_rem[..], out, s10, 0u64);
+            let rej3: u64 = s11.len;
+            let s12: SliceEmitResult = slice_push_u32(out, s11, 0u32);
+            let cmp_top: [u8; 2] = [0x48u8, 0x3du8];
+            let s13: SliceEmitResult = slice_push_bytes_loop(@cmp_top[..], out, s12, 0u64);
+            let s14: SliceEmitResult = slice_push_u32(out, s13, stack_top);
+            let s15: SliceEmitResult = slice_push_bytes_loop(@jb[..], out, s14, 0u64);
+            let rej4: u64 = s15.len;
+            let s16: SliceEmitResult = slice_push_u32(out, s15, 0u32);
+            let s17: SliceEmitResult = slice_x86_pointer_word(out, s16, 10u8, 1u8, layout.backing_base, false);
+            let s18: SliceEmitResult = slice_x86_pointer_word(out, s17, 2u8, 1u8, layout.backing_length, false);
+            let s19: SliceEmitResult = slice_x86_win64_set_phase(out, s18, layout, PHASE_READY);
+            let xor_eax: [u8; 2] = [0x31u8, 0xc0u8];
+            let s20: SliceEmitResult = slice_push_bytes_loop(@xor_eax[..], out, s19, 0u64);
+            let s21: SliceEmitResult = slice_x86_pointer_word(out, s20, 0u8, 1u8, layout.worker_context, false);
+            let s22: SliceEmitResult = slice_x86_pointer_word(out, s21, 0u8, 1u8, layout.pending_publication, false);
+            let s23: SliceEmitResult = slice_x86_pointer_word(out, s22, 0u8, 1u8, layout.reply_destination, false);
+            let s24: SliceEmitResult = slice_x86_pointer_word(out, s23, 0u8, 1u8, layout.reply_type, false);
+            let s25: SliceEmitResult = slice_x86_pointer_word(out, s24, 0u8, 1u8, layout.reply_size, false);
+            let s26: SliceEmitResult = slice_x86_pointer_word(out, s25, 0u8, 1u8, layout.lease_payload, false);
+            let s27: SliceEmitResult = slice_x86_pointer_word(out, s26, 0u8, 1u8, layout.lease_tag, false);
+            let s28: SliceEmitResult = slice_x86_pointer_word(out, s27, 0u8, 1u8, layout.execution_stack_top, false);
+            let s_arg: SliceEmitResult = match argument_bytes == 0u32 {
+                true -> s28,
+                false -> {
+                    let lea_r11: [u8; 3] = [0x4cu8, 0x8du8, 0x99u8];
+                    let a1: SliceEmitResult = slice_push_bytes_loop(@lea_r11[..], out, s28, 0u64);
+                    let a2: SliceEmitResult = slice_push_u32(out, a1, argument_offset);
+                    let mov_r9: [u8; 2] = [0x41u8, 0xb9u8];
+                    let a3: SliceEmitResult = slice_push_bytes_loop(@mov_r9[..], out, a2, 0u64);
+                    let a4: SliceEmitResult = slice_push_u32(out, a3, argument_bytes);
+                    slice_x86_win64_copy_bytes_r11_r8_r9(out, a4)
+                }
+            };
+            let ok_ret: [u8; 9] = [0x48u8, 0x89u8, 0xcau8, 0xb8u8, 1u8, 0u8, 0u8, 0u8, 0xc3u8];
+            let s29: SliceEmitResult = slice_push_bytes_loop(@ok_ret[..], out, s_arg, 0u64);
+            let failure: u64 = s29.len;
+            let fail_ret: [u8; 3] = [0x31u8, 0xc0u8, 0xc3u8];
+            let s30: SliceEmitResult = slice_push_bytes_loop(@fail_ret[..], out, s29, 0u64);
+            match !s30.ok {
+                true -> SliceEmitResult { ok: false, len: 0u64 },
+                false -> {
+                    let p0: bool = slice_x86_patch_forward(out, rej0, failure);
+                    let p1: bool = slice_x86_patch_forward(out, rej1, failure);
+                    let p2: bool = slice_x86_patch_forward(out, rej2, failure);
+                    let p3: bool = slice_x86_patch_forward(out, rej3, failure);
+                    let p4: bool = slice_x86_patch_forward(out, rej4, failure);
+                    match p0 && p1 && p2 && p3 && p4 {
+                        true -> s30,
+                        false -> SliceEmitResult { ok: false, len: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `fixed_activation.rs::encode_win64_park`.
+public machine encode_x86_win64_park(
+    layout: FixedControlLayout,
+    out: @mutable [u8]
+) -> SliceEmitResult {
+    let s0: SliceEmitResult = SliceEmitResult { ok: true, len: 0u64 };
+    let head: [u8; 6] = [0x49u8, 0x89u8, 0xcau8, 0x4cu8, 0x89u8, 0xe1u8];
+    let s1: SliceEmitResult = slice_push_bytes_loop(@head[..], out, s0, 0u64);
+    let s2: SliceEmitResult = slice_x86_win64_expect_phase(out, s1, layout, PHASE_RUNNING);
+    let s3: SliceEmitResult = slice_x86_pointer_word(out, s2, 10u8, 1u8, layout.pending_publication, false);
+    let s4: SliceEmitResult = slice_x86_pointer_word(out, s3, 2u8, 1u8, layout.reply_destination, false);
+    let s5: SliceEmitResult = slice_x86_pointer_word(out, s4, 8u8, 1u8, layout.reply_type, false);
+    let s6: SliceEmitResult = slice_x86_pointer_word(out, s5, 9u8, 1u8, layout.reply_size, false);
+    let xor_eax: [u8; 2] = [0x31u8, 0xc0u8];
+    let s7: SliceEmitResult = slice_push_bytes_loop(@xor_eax[..], out, s6, 0u64);
+    let s8: SliceEmitResult = slice_x86_pointer_word(out, s7, 0u8, 1u8, layout.lease_payload, false);
+    let s9: SliceEmitResult = slice_x86_pointer_word(out, s8, 0u8, 1u8, layout.lease_tag, false);
+    let s10: SliceEmitResult = slice_x86_pointer_word(out, s9, 0u8, 1u8, layout.execution_stack_top, false);
+    let s11: SliceEmitResult = slice_x86_win64_set_phase(out, s10, layout, PHASE_PARKED);
+    let s12: SliceEmitResult = slice_x86_win64_context(out, s11, layout, layout.worker_context, false);
+    let mov_1: [u8; 5] = [0xb8u8, 1u8, 0u8, 0u8, 0u8];
+    let s13: SliceEmitResult = slice_push_bytes_loop(@mov_1[..], out, s12, 0u64);
+    let s14: SliceEmitResult = slice_x86_win64_context(out, s13, layout, layout.caller_context, true);
+    slice_push_u8(out, s14, 0xc3u8)
+}
+
+// Mirrors `fixed_activation.rs::encode_win64_park_lease`.
+public machine encode_x86_win64_park_lease(
+    layout: FixedControlLayout,
+    lease_tag: u64,
+    out: @mutable [u8]
+) -> SliceEmitResult {
+    let s0: SliceEmitResult = SliceEmitResult { ok: true, len: 0u64 };
+    let head: [u8; 6] = [0x49u8, 0x89u8, 0xcbu8, 0x4cu8, 0x89u8, 0xe1u8];
+    let s1: SliceEmitResult = slice_push_bytes_loop(@head[..], out, s0, 0u64);
+    let s2: SliceEmitResult = slice_x86_win64_expect_phase(out, s1, layout, PHASE_RUNNING);
+    let s3: SliceEmitResult = slice_x86_pointer_word(out, s2, 11u8, 1u8, layout.pending_publication, false);
+    let s4: SliceEmitResult = slice_x86_pointer_word(out, s3, 2u8, 1u8, layout.reply_destination, false);
+    let s5: SliceEmitResult = slice_x86_pointer_word(out, s4, 8u8, 1u8, layout.lease_payload, false);
+    let s6: SliceEmitResult = slice_x86_pointer_word(out, s5, 9u8, 1u8, layout.reply_type, false);
+    let s7: SliceEmitResult = slice_x86_pointer_word(out, s6, 10u8, 1u8, layout.reply_size, false);
+    let movabs_rax: [u8; 2] = [0x48u8, 0xb8u8];
+    let s8: SliceEmitResult = slice_push_bytes_loop(@movabs_rax[..], out, s7, 0u64);
+    let s9: SliceEmitResult = slice_push_u64_le(out, s8, lease_tag);
+    let s10: SliceEmitResult = slice_x86_pointer_word(out, s9, 0u8, 1u8, layout.lease_tag, false);
+    let xor_eax: [u8; 2] = [0x31u8, 0xc0u8];
+    let s11: SliceEmitResult = slice_push_bytes_loop(@xor_eax[..], out, s10, 0u64);
+    let s12: SliceEmitResult = slice_x86_pointer_word(out, s11, 0u8, 1u8, layout.execution_stack_top, false);
+    let s13: SliceEmitResult = slice_x86_win64_set_phase(out, s12, layout, PHASE_PARKED);
+    let s14: SliceEmitResult = slice_x86_win64_context(out, s13, layout, layout.worker_context, false);
+    let mov_1: [u8; 5] = [0xb8u8, 1u8, 0u8, 0u8, 0u8];
+    let s15: SliceEmitResult = slice_push_bytes_loop(@mov_1[..], out, s14, 0u64);
+    let s16: SliceEmitResult = slice_x86_win64_context(out, s15, layout, layout.caller_context, true);
+    slice_push_u8(out, s16, 0xc3u8)
+}
+
+// Mirrors `fixed_activation.rs::encode_win64_lease_get`.
+public machine encode_x86_win64_lease_get(
+    layout: FixedControlLayout,
+    out: @mutable [u8]
+) -> SliceEmitResult {
+    let s0: SliceEmitResult = SliceEmitResult { ok: true, len: 0u64 };
+    let deref: [u8; 3] = [0x48u8, 0x8bu8, 0x09u8];
+    let s1: SliceEmitResult = slice_push_bytes_loop(@deref[..], out, s0, 0u64);
+    let s2: SliceEmitResult = slice_x86_win64_expect_phase(out, s1, layout, PHASE_LEASED);
+    let s3: SliceEmitResult = slice_x86_pointer_word(out, s2, 0u8, 1u8, layout.lease_payload, true);
+    slice_push_u8(out, s3, 0xc3u8)
+}
+
+// Mirrors `fixed_activation.rs::encode_win64_open_lease`.
+public machine encode_x86_win64_open_lease(
+    layout: FixedControlLayout,
+    out: @mutable [u8]
+) -> SliceEmitResult {
+    let s0: SliceEmitResult = SliceEmitResult { ok: true, len: 0u64 };
+    let t_rcx: [u8; 5] = [0x48u8, 0x85u8, 0xc9u8, 0x0fu8, 0x84u8];
+    let s1: SliceEmitResult = slice_push_bytes_loop(@t_rcx[..], out, s0, 0u64);
+    let null_owner: u64 = s1.len;
+    let s2: SliceEmitResult = slice_push_u32(out, s1, 0u32);
+    let t_rdx: [u8; 5] = [0x48u8, 0x85u8, 0xd2u8, 0x0fu8, 0x84u8];
+    let s3: SliceEmitResult = slice_push_bytes_loop(@t_rdx[..], out, s2, 0u64);
+    let null_anchor: u64 = s3.len;
+    let s4: SliceEmitResult = slice_push_u32(out, s3, 0u32);
+    let s5: SliceEmitResult = slice_x86_win64_compare_phase(out, s4, layout, PHASE_PARKED);
+    let jne: [u8; 2] = [0x0fu8, 0x85u8];
+    let s6: SliceEmitResult = slice_push_bytes_loop(@jne[..], out, s5, 0u64);
+    let wrong_phase: u64 = s6.len;
+    let s7: SliceEmitResult = slice_push_u32(out, s6, 0u32);
+    let cmp_rdx: [u8; 3] = [0x48u8, 0x39u8, 0x91u8];
+    let s8: SliceEmitResult = slice_push_bytes_loop(@cmp_rdx[..], out, s7, 0u64);
+    let s9: SliceEmitResult = slice_push_u32(out, s8, layout.pending_publication);
+    let s10: SliceEmitResult = slice_push_bytes_loop(@jne[..], out, s9, 0u64);
+    let wrong_anchor: u64 = s10.len;
+    let s11: SliceEmitResult = slice_push_u32(out, s10, 0u32);
+    let cmp_r8: [u8; 3] = [0x4cu8, 0x39u8, 0x81u8];
+    let s12: SliceEmitResult = slice_push_bytes_loop(@cmp_r8[..], out, s11, 0u64);
+    let s13: SliceEmitResult = slice_push_u32(out, s12, layout.reply_type);
+    let s14: SliceEmitResult = slice_push_bytes_loop(@jne[..], out, s13, 0u64);
+    let wrong_type: u64 = s14.len;
+    let s15: SliceEmitResult = slice_push_u32(out, s14, 0u32);
+    let cmp_r9: [u8; 3] = [0x4cu8, 0x39u8, 0x89u8];
+    let s16: SliceEmitResult = slice_push_bytes_loop(@cmp_r9[..], out, s15, 0u64);
+    let s17: SliceEmitResult = slice_push_u32(out, s16, layout.lease_tag);
+    let s18: SliceEmitResult = slice_push_bytes_loop(@jne[..], out, s17, 0u64);
+    let wrong_tag: u64 = s18.len;
+    let s19: SliceEmitResult = slice_push_u32(out, s18, 0u32);
+    let s20: SliceEmitResult = slice_x86_win64_set_phase(out, s19, layout, PHASE_LEASED);
+    let ok_ret: [u8; 6] = [0xb8u8, 1u8, 0u8, 0u8, 0u8, 0xc3u8];
+    let s21: SliceEmitResult = slice_push_bytes_loop(@ok_ret[..], out, s20, 0u64);
+    let failure: u64 = s21.len;
+    let fail_ret: [u8; 3] = [0x31u8, 0xc0u8, 0xc3u8];
+    let s22: SliceEmitResult = slice_push_bytes_loop(@fail_ret[..], out, s21, 0u64);
+    match !s22.ok {
+        true -> SliceEmitResult { ok: false, len: 0u64 },
+        false -> {
+            let p0: bool = slice_x86_patch_forward(out, null_owner, failure);
+            let p1: bool = slice_x86_patch_forward(out, null_anchor, failure);
+            let p2: bool = slice_x86_patch_forward(out, wrong_phase, failure);
+            let p3: bool = slice_x86_patch_forward(out, wrong_anchor, failure);
+            let p4: bool = slice_x86_patch_forward(out, wrong_type, failure);
+            let p5: bool = slice_x86_patch_forward(out, wrong_tag, failure);
+            match p0 && p1 && p2 && p3 && p4 && p5 {
+                true -> s22,
+                false -> SliceEmitResult { ok: false, len: 0u64 }
+            }
+        }
+    }
+}
+
+// Mirrors `fixed_activation.rs::encode_win64_resume_lease`.
+public machine encode_x86_win64_resume_lease(
+    layout: FixedControlLayout,
+    out: @mutable [u8]
+) -> SliceEmitResult {
+    let s0: SliceEmitResult = SliceEmitResult { ok: true, len: 0u64 };
+    let s1: SliceEmitResult = slice_x86_win64_expect_phase(out, s0, layout, PHASE_LEASED);
+    let jne: [u8; 2] = [0x0fu8, 0x85u8];
+    let cmp_r9: [u8; 3] = [0x4cu8, 0x39u8, 0x89u8];
+    let s2: SliceEmitResult = slice_push_bytes_loop(@cmp_r9[..], out, s1, 0u64);
+    let s3: SliceEmitResult = slice_push_u32(out, s2, layout.reply_type);
+    let s4: SliceEmitResult = slice_push_bytes_loop(@jne[..], out, s3, 0u64);
+    let wrong_type: u64 = s4.len;
+    let s5: SliceEmitResult = slice_push_u32(out, s4, 0u32);
+    let cmp_r8: [u8; 3] = [0x4cu8, 0x39u8, 0x81u8];
+    let s6: SliceEmitResult = slice_push_bytes_loop(@cmp_r8[..], out, s5, 0u64);
+    let s7: SliceEmitResult = slice_push_u32(out, s6, layout.reply_size);
+    let s8: SliceEmitResult = slice_push_bytes_loop(@jne[..], out, s7, 0u64);
+    let wrong_size: u64 = s8.len;
+    let s9: SliceEmitResult = slice_push_u32(out, s8, 0u32);
+    let cmp_r10: [u8; 3] = [0x4cu8, 0x39u8, 0x91u8];
+    let s10: SliceEmitResult = slice_push_bytes_loop(@cmp_r10[..], out, s9, 0u64);
+    let s11: SliceEmitResult = slice_push_u32(out, s10, layout.lease_tag);
+    let s12: SliceEmitResult = slice_push_bytes_loop(@jne[..], out, s11, 0u64);
+    let wrong_tag: u64 = s12.len;
+    let s13: SliceEmitResult = slice_push_u32(out, s12, 0u32);
+    let s14: SliceEmitResult = slice_x86_win64_set_phase(out, s13, layout, PHASE_READY);
+    let s15: SliceEmitResult = slice_x86_pointer_word(out, s14, 11u8, 1u8, layout.reply_destination, true);
+    let xor_eax: [u8; 2] = [0x31u8, 0xc0u8];
+    let s16: SliceEmitResult = slice_push_bytes_loop(@xor_eax[..], out, s15, 0u64);
+    let s17: SliceEmitResult = slice_x86_pointer_word(out, s16, 0u8, 1u8, layout.pending_publication, false);
+    let s18: SliceEmitResult = slice_x86_pointer_word(out, s17, 0u8, 1u8, layout.reply_destination, false);
+    let s19: SliceEmitResult = slice_x86_pointer_word(out, s18, 0u8, 1u8, layout.lease_payload, false);
+    let s20: SliceEmitResult = slice_x86_pointer_word(out, s19, 0u8, 1u8, layout.lease_tag, false);
+    let s21: SliceEmitResult = slice_x86_pointer_word(out, s20, 0u8, 1u8, layout.execution_stack_top, false);
+    let move_regs: [u8; 6] = [0x4du8, 0x89u8, 0xc1u8, 0x49u8, 0x89u8, 0xd0u8];
+    let s22: SliceEmitResult = slice_push_bytes_loop(@move_regs[..], out, s21, 0u64);
+    let s23: SliceEmitResult = slice_x86_win64_copy_bytes_r11_r8_r9(out, s22);
+    let s24: SliceEmitResult = slice_push_u8(out, s23, 0xc3u8);
+    let trap: u64 = s24.len;
+    let ud2: [u8; 2] = [0x0fu8, 0x0bu8];
+    let s25: SliceEmitResult = slice_push_bytes_loop(@ud2[..], out, s24, 0u64);
+    match !s25.ok {
+        true -> SliceEmitResult { ok: false, len: 0u64 },
+        false -> {
+            let p0: bool = slice_x86_patch_forward(out, wrong_type, trap);
+            let p1: bool = slice_x86_patch_forward(out, wrong_size, trap);
+            let p2: bool = slice_x86_patch_forward(out, wrong_tag, trap);
+            match p0 && p1 && p2 {
+                true -> s25,
+                false -> SliceEmitResult { ok: false, len: 0u64 }
+            }
+        }
+    }
+}
+
+// Mirrors `fixed_activation.rs::encode_win64_resume`.
+public machine encode_x86_win64_resume(
+    layout: FixedControlLayout,
+    out: @mutable [u8]
+) -> SliceEmitResult {
+    let s0: SliceEmitResult = SliceEmitResult { ok: true, len: 0u64 };
+    let t_rdx: [u8; 5] = [0x48u8, 0x85u8, 0xd2u8, 0x0fu8, 0x84u8];
+    let s1: SliceEmitResult = slice_push_bytes_loop(@t_rdx[..], out, s0, 0u64);
+    let null_anchor: u64 = s1.len;
+    let s2: SliceEmitResult = slice_push_u32(out, s1, 0u32);
+    let s3: SliceEmitResult = slice_x86_win64_compare_phase(out, s2, layout, PHASE_PARKED);
+    let jne: [u8; 2] = [0x0fu8, 0x85u8];
+    let s4: SliceEmitResult = slice_push_bytes_loop(@jne[..], out, s3, 0u64);
+    let wrong_phase: u64 = s4.len;
+    let s5: SliceEmitResult = slice_push_u32(out, s4, 0u32);
+    let cmp_rdx: [u8; 3] = [0x48u8, 0x39u8, 0x91u8];
+    let s6: SliceEmitResult = slice_push_bytes_loop(@cmp_rdx[..], out, s5, 0u64);
+    let s7: SliceEmitResult = slice_push_u32(out, s6, layout.pending_publication);
+    let s8: SliceEmitResult = slice_push_bytes_loop(@jne[..], out, s7, 0u64);
+    let wrong_anchor: u64 = s8.len;
+    let s9: SliceEmitResult = slice_push_u32(out, s8, 0u32);
+    let cmp_r10: [u8; 3] = [0x4cu8, 0x39u8, 0x91u8];
+    let s10: SliceEmitResult = slice_push_bytes_loop(@cmp_r10[..], out, s9, 0u64);
+    let s11: SliceEmitResult = slice_push_u32(out, s10, layout.reply_type);
+    let s12: SliceEmitResult = slice_push_bytes_loop(@jne[..], out, s11, 0u64);
+    let wrong_type: u64 = s12.len;
+    let s13: SliceEmitResult = slice_push_u32(out, s12, 0u32);
+    let cmp_r9: [u8; 3] = [0x4cu8, 0x39u8, 0x89u8];
+    let s14: SliceEmitResult = slice_push_bytes_loop(@cmp_r9[..], out, s13, 0u64);
+    let s15: SliceEmitResult = slice_push_u32(out, s14, layout.reply_size);
+    let s16: SliceEmitResult = slice_push_bytes_loop(@jne[..], out, s15, 0u64);
+    let wrong_size: u64 = s16.len;
+    let s17: SliceEmitResult = slice_push_u32(out, s16, 0u32);
+    let cmp_zero: [u8; 3] = [0x48u8, 0x83u8, 0xb9u8];
+    let s18: SliceEmitResult = slice_push_bytes_loop(@cmp_zero[..], out, s17, 0u64);
+    let s19: SliceEmitResult = slice_push_u32(out, s18, layout.lease_tag);
+    let s20: SliceEmitResult = slice_push_u8(out, s19, 0u8);
+    let s21: SliceEmitResult = slice_push_bytes_loop(@jne[..], out, s20, 0u64);
+    let wrong_lease: u64 = s21.len;
+    let s22: SliceEmitResult = slice_push_u32(out, s21, 0u32);
+    let s23: SliceEmitResult = slice_x86_win64_set_phase(out, s22, layout, PHASE_READY);
+    let s24: SliceEmitResult = slice_x86_pointer_word(out, s23, 11u8, 1u8, layout.reply_destination, true);
+    let xor_eax: [u8; 2] = [0x31u8, 0xc0u8];
+    let s25: SliceEmitResult = slice_push_bytes_loop(@xor_eax[..], out, s24, 0u64);
+    let s26: SliceEmitResult = slice_x86_pointer_word(out, s25, 0u8, 1u8, layout.pending_publication, false);
+    let s27: SliceEmitResult = slice_x86_pointer_word(out, s26, 0u8, 1u8, layout.reply_destination, false);
+    let s28: SliceEmitResult = slice_x86_win64_copy_bytes_r11_r8_r9(out, s27);
+    let ok_ret: [u8; 6] = [0xb8u8, 1u8, 0u8, 0u8, 0u8, 0xc3u8];
+    let s29: SliceEmitResult = slice_push_bytes_loop(@ok_ret[..], out, s28, 0u64);
+    let failure: u64 = s29.len;
+    let fail_ret: [u8; 3] = [0x31u8, 0xc0u8, 0xc3u8];
+    let s30: SliceEmitResult = slice_push_bytes_loop(@fail_ret[..], out, s29, 0u64);
+    match !s30.ok {
+        true -> SliceEmitResult { ok: false, len: 0u64 },
+        false -> {
+            let p0: bool = slice_x86_patch_forward(out, null_anchor, failure);
+            let p1: bool = slice_x86_patch_forward(out, wrong_phase, failure);
+            let p2: bool = slice_x86_patch_forward(out, wrong_anchor, failure);
+            let p3: bool = slice_x86_patch_forward(out, wrong_type, failure);
+            let p4: bool = slice_x86_patch_forward(out, wrong_size, failure);
+            let p5: bool = slice_x86_patch_forward(out, wrong_lease, failure);
+            match p0 && p1 && p2 && p3 && p4 && p5 {
+                true -> s30,
+                false -> SliceEmitResult { ok: false, len: 0u64 }
+            }
+        }
+    }
+}
+
+// Mirrors `fixed_activation.rs::encode_split_step` core (up to the reject tail,
+// leaving `worker_call` ready for patching to the appended worker adapter).
+public machine encode_x86_sysv_split_step_core(
+    stack_top: u32,
+    execution_stack_bytes: u32,
+    execution_alignment: u32,
+    root_may_suspend: bool,
+    out: @mutable [u8]
+) -> StepCoreEmitResult {
+    let fail_res: StepCoreEmitResult = StepCoreEmitResult { ok: false, len: 0u64, worker_call: 0u64 };
+    let eff_align: u32 = match execution_alignment < 16u32 {
+        true -> 16u32,
+        false -> execution_alignment
+    };
+    match execution_stack_bytes != 0u32 && (eff_align & (eff_align - 1u32)) != 0u32 {
+        true -> fail_res,
+        false -> {
+            mutable rej0: u64 = 0u64;
+            mutable rej1: u64 = 0u64;
+            mutable rej2: u64 = 0u64;
+            mutable rej3: u64 = 0u64;
+            mutable rej4: u64 = 0u64;
+            let s0: SliceEmitResult = SliceEmitResult { ok: true, len: 0u64 };
+            let s_exec: SliceEmitResult = match execution_stack_bytes == 0u32 {
+                true -> {
+                    let xor_r10: [u8; 3] = [0x45u8, 0x31u8, 0xd2u8];
+                    slice_push_bytes_loop(@xor_r10[..], out, s0, 0u64)
+                },
+                false -> {
+                    let align_m1: u32 = eff_align - 1u32;
+                    let neg_align: u32 = 0xffffffffu32 - align_m1;
+                    let t_rsi: [u8; 5] = [0x48u8, 0x85u8, 0xf6u8, 0x0fu8, 0x84u8];
+                    let e1: SliceEmitResult = slice_push_bytes_loop(@t_rsi[..], out, s0, 0u64);
+                    rej0 = e1.len;
+                    let e2: SliceEmitResult = slice_push_u32(out, e1, 0u32);
+                    let add_end: [u8; 8] = [0x48u8, 0x89u8, 0xf0u8, 0x48u8, 0x01u8, 0xd0u8, 0x0fu8, 0x82u8];
+                    let e3: SliceEmitResult = slice_push_bytes_loop(@add_end[..], out, e2, 0u64);
+                    rej1 = e3.len;
+                    let e4: SliceEmitResult = slice_push_u32(out, e3, 0u32);
+                    let add_align: [u8; 3] = [0x48u8, 0x81u8, 0xc6u8];
+                    let e5: SliceEmitResult = slice_push_bytes_loop(@add_align[..], out, e4, 0u64);
+                    let e6: SliceEmitResult = slice_push_u32(out, e5, align_m1);
+                    let jb: [u8; 2] = [0x0fu8, 0x82u8];
+                    let e7: SliceEmitResult = slice_push_bytes_loop(@jb[..], out, e6, 0u64);
+                    rej2 = e7.len;
+                    let e8: SliceEmitResult = slice_push_u32(out, e7, 0u32);
+                    let and_align: [u8; 3] = [0x48u8, 0x81u8, 0xe6u8];
+                    let e9: SliceEmitResult = slice_push_bytes_loop(@and_align[..], out, e8, 0u64);
+                    let e10: SliceEmitResult = slice_push_u32(out, e9, neg_align);
+                    let sub_rem: [u8; 5] = [0x48u8, 0x29u8, 0xf0u8, 0x0fu8, 0x82u8];
+                    let e11: SliceEmitResult = slice_push_bytes_loop(@sub_rem[..], out, e10, 0u64);
+                    rej3 = e11.len;
+                    let e12: SliceEmitResult = slice_push_u32(out, e11, 0u32);
+                    let cmp_exec: [u8; 2] = [0x48u8, 0x3du8];
+                    let e13: SliceEmitResult = slice_push_bytes_loop(@cmp_exec[..], out, e12, 0u64);
+                    let e14: SliceEmitResult = slice_push_u32(out, e13, execution_stack_bytes);
+                    let e15: SliceEmitResult = slice_push_bytes_loop(@jb[..], out, e14, 0u64);
+                    rej4 = e15.len;
+                    let e16: SliceEmitResult = slice_push_u32(out, e15, 0u32);
+                    let lea_r10: [u8; 3] = [0x4cu8, 0x8du8, 0x96u8];
+                    let e17: SliceEmitResult = slice_push_bytes_loop(@lea_r10[..], out, e16, 0u64);
+                    slice_push_u32(out, e17, execution_stack_bytes)
+                }
+            };
+            let s1: SliceEmitResult = slice_x86_sysv_expect_phase(out, s_exec, PHASE_READY);
+            let s2: SliceEmitResult = slice_x86_sysv_set_phase(out, s1, PHASE_RUNNING);
+            let s3: SliceEmitResult = slice_x86_sysv_context(out, s2, SYSV_CALLER_CONTEXT, false);
+            mutable worker_call: u64 = 0u64;
+            let s_body: SliceEmitResult = match !root_may_suspend {
+                true -> {
+                    let call_seq: [u8; 7] = [0x49u8, 0x89u8, 0xfcu8, 0x4cu8, 0x89u8, 0xd4u8, 0xe8u8];
+                    let b1: SliceEmitResult = slice_push_bytes_loop(@call_seq[..], out, s3, 0u64);
+                    worker_call = b1.len;
+                    let b2: SliceEmitResult = slice_push_u32(out, b1, 0u32);
+                    let ret_seq: [u8; 5] = [0x4cu8, 0x89u8, 0xe7u8, 0x31u8, 0xc0u8];
+                    let b3: SliceEmitResult = slice_push_bytes_loop(@ret_seq[..], out, b2, 0u64);
+                    let b4: SliceEmitResult = slice_x86_sysv_set_phase(out, b3, PHASE_FINISHED);
+                    let b5: SliceEmitResult = slice_x86_sysv_context(out, b4, SYSV_CALLER_CONTEXT, true);
+                    slice_push_u8(out, b5, 0xc3u8)
+                },
+                false -> {
+                    let b0: SliceEmitResult = slice_x86_pointer_word(out, s3, 10u8, 7u8, SYSV_EXECUTION_STACK_TOP, false);
+                    let cmp_seq: [u8; 3] = [0x48u8, 0x83u8, 0xbfu8];
+                    let b1: SliceEmitResult = slice_push_bytes_loop(@cmp_seq[..], out, b0, 0u64);
+                    let b2: SliceEmitResult = slice_push_u32(out, b1, SYSV_WORKER_CONTEXT);
+                    let jne_seq: [u8; 3] = [0u8, 0x0fu8, 0x85u8];
+                    let b3: SliceEmitResult = slice_push_bytes_loop(@jne_seq[..], out, b2, 0u64);
+                    let resume_offset: u64 = b3.len;
+                    let b4: SliceEmitResult = slice_push_u32(out, b3, 0u32);
+                    let start_seq: [u8; 6] = [0x49u8, 0x89u8, 0xfcu8, 0x48u8, 0x8du8, 0xa7u8];
+                    let b5: SliceEmitResult = slice_push_bytes_loop(@start_seq[..], out, b4, 0u64);
+                    let b6: SliceEmitResult = slice_push_u32(out, b5, stack_top);
+                    let b7: SliceEmitResult = slice_push_u8(out, b6, 0xe8u8);
+                    worker_call = b7.len;
+                    let b8: SliceEmitResult = slice_push_u32(out, b7, 0u32);
+                    let ret_seq: [u8; 5] = [0x4cu8, 0x89u8, 0xe7u8, 0x31u8, 0xc0u8];
+                    let b9: SliceEmitResult = slice_push_bytes_loop(@ret_seq[..], out, b8, 0u64);
+                    let b10: SliceEmitResult = slice_x86_pointer_word(out, b9, 0u8, 7u8, SYSV_EXECUTION_STACK_TOP, false);
+                    let b11: SliceEmitResult = slice_x86_sysv_set_phase(out, b10, PHASE_FINISHED);
+                    let b12: SliceEmitResult = slice_x86_sysv_context(out, b11, SYSV_CALLER_CONTEXT, true);
+                    let b13: SliceEmitResult = slice_push_u8(out, b12, 0xc3u8);
+                    let resume_entry: u64 = b13.len;
+                    let b14: SliceEmitResult = slice_x86_sysv_context(out, b13, SYSV_WORKER_CONTEXT, true);
+                    let b15: SliceEmitResult = slice_push_u8(out, b14, 0xc3u8);
+                    match b15.ok && slice_x86_patch_forward(out, resume_offset, resume_entry) {
+                        true -> b15,
+                        false -> SliceEmitResult { ok: false, len: 0u64 }
+                    }
+                }
+            };
+            let reject_entry: u64 = s_body.len;
+            let rej_ret: [u8; 6] = [0xb8u8, 2u8, 0u8, 0u8, 0u8, 0xc3u8];
+            let s_end: SliceEmitResult = slice_push_bytes_loop(@rej_ret[..], out, s_body, 0u64);
+            match !s_end.ok {
+                true -> fail_res,
+                false -> {
+                    let patches_ok: bool = match execution_stack_bytes == 0u32 {
+                        true -> true,
+                        false -> {
+                            let p0: bool = slice_x86_patch_forward(out, rej0, reject_entry);
+                            let p1: bool = slice_x86_patch_forward(out, rej1, reject_entry);
+                            let p2: bool = slice_x86_patch_forward(out, rej2, reject_entry);
+                            let p3: bool = slice_x86_patch_forward(out, rej3, reject_entry);
+                            let p4: bool = slice_x86_patch_forward(out, rej4, reject_entry);
+                            p0 && p1 && p2 && p3 && p4
+                        }
+                    };
+                    match patches_ok {
+                        true -> StepCoreEmitResult { ok: true, len: s_end.len, worker_call: worker_call },
+                        false -> fail_res
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `fixed_activation.rs::encode_win64_split_step` core.
+public machine encode_x86_win64_split_step_core(
+    layout: FixedControlLayout,
+    stack_top: u32,
+    execution_stack_bytes: u32,
+    execution_alignment: u32,
+    root_may_suspend: bool,
+    out: @mutable [u8]
+) -> StepCoreEmitResult {
+    let fail_res: StepCoreEmitResult = StepCoreEmitResult { ok: false, len: 0u64, worker_call: 0u64 };
+    let eff_align: u32 = match execution_alignment < 16u32 {
+        true -> 16u32,
+        false -> execution_alignment
+    };
+    match execution_stack_bytes != 0u32 && (eff_align & (eff_align - 1u32)) != 0u32 {
+        true -> fail_res,
+        false -> {
+            mutable rej0: u64 = 0u64;
+            mutable rej1: u64 = 0u64;
+            mutable rej2: u64 = 0u64;
+            mutable rej3: u64 = 0u64;
+            mutable rej4: u64 = 0u64;
+            let s0: SliceEmitResult = SliceEmitResult { ok: true, len: 0u64 };
+            let s_exec: SliceEmitResult = match execution_stack_bytes == 0u32 {
+                true -> {
+                    let xor_r10: [u8; 3] = [0x45u8, 0x31u8, 0xd2u8];
+                    slice_push_bytes_loop(@xor_r10[..], out, s0, 0u64)
+                },
+                false -> {
+                    let align_m1: u32 = eff_align - 1u32;
+                    let neg_align: u32 = 0xffffffffu32 - align_m1;
+                    let t_rdx: [u8; 5] = [0x48u8, 0x85u8, 0xd2u8, 0x0fu8, 0x84u8];
+                    let e1: SliceEmitResult = slice_push_bytes_loop(@t_rdx[..], out, s0, 0u64);
+                    rej0 = e1.len;
+                    let e2: SliceEmitResult = slice_push_u32(out, e1, 0u32);
+                    let add_end: [u8; 8] = [0x48u8, 0x89u8, 0xd0u8, 0x4cu8, 0x01u8, 0xc0u8, 0x0fu8, 0x82u8];
+                    let e3: SliceEmitResult = slice_push_bytes_loop(@add_end[..], out, e2, 0u64);
+                    rej1 = e3.len;
+                    let e4: SliceEmitResult = slice_push_u32(out, e3, 0u32);
+                    let add_align: [u8; 3] = [0x48u8, 0x81u8, 0xc2u8];
+                    let e5: SliceEmitResult = slice_push_bytes_loop(@add_align[..], out, e4, 0u64);
+                    let e6: SliceEmitResult = slice_push_u32(out, e5, align_m1);
+                    let jb: [u8; 2] = [0x0fu8, 0x82u8];
+                    let e7: SliceEmitResult = slice_push_bytes_loop(@jb[..], out, e6, 0u64);
+                    rej2 = e7.len;
+                    let e8: SliceEmitResult = slice_push_u32(out, e7, 0u32);
+                    let and_align: [u8; 3] = [0x48u8, 0x81u8, 0xe2u8];
+                    let e9: SliceEmitResult = slice_push_bytes_loop(@and_align[..], out, e8, 0u64);
+                    let e10: SliceEmitResult = slice_push_u32(out, e9, neg_align);
+                    let sub_rem: [u8; 5] = [0x48u8, 0x29u8, 0xd0u8, 0x0fu8, 0x82u8];
+                    let e11: SliceEmitResult = slice_push_bytes_loop(@sub_rem[..], out, e10, 0u64);
+                    rej3 = e11.len;
+                    let e12: SliceEmitResult = slice_push_u32(out, e11, 0u32);
+                    let cmp_exec: [u8; 2] = [0x48u8, 0x3du8];
+                    let e13: SliceEmitResult = slice_push_bytes_loop(@cmp_exec[..], out, e12, 0u64);
+                    let e14: SliceEmitResult = slice_push_u32(out, e13, execution_stack_bytes);
+                    let e15: SliceEmitResult = slice_push_bytes_loop(@jb[..], out, e14, 0u64);
+                    rej4 = e15.len;
+                    let e16: SliceEmitResult = slice_push_u32(out, e15, 0u32);
+                    let lea_r10: [u8; 3] = [0x4cu8, 0x8du8, 0x92u8];
+                    let e17: SliceEmitResult = slice_push_bytes_loop(@lea_r10[..], out, e16, 0u64);
+                    slice_push_u32(out, e17, execution_stack_bytes)
+                }
+            };
+            let s1: SliceEmitResult = slice_x86_win64_expect_phase(out, s_exec, layout, PHASE_READY);
+            let s2: SliceEmitResult = slice_x86_win64_set_phase(out, s1, layout, PHASE_RUNNING);
+            let s3: SliceEmitResult = slice_x86_win64_context(out, s2, layout, layout.caller_context, false);
+            mutable worker_call: u64 = 0u64;
+            let s_body: SliceEmitResult = match !root_may_suspend {
+                true -> {
+                    let call_seq: [u8; 11] = [
+                        0x49u8,
+                        0x89u8,
+                        0xccu8,
+                        0x4cu8,
+                        0x89u8,
+                        0xd4u8,
+                        0x48u8,
+                        0x83u8,
+                        0xecu8,
+                        32u8,
+                        0xe8u8
+                    ];
+                    let b1: SliceEmitResult = slice_push_bytes_loop(@call_seq[..], out, s3, 0u64);
+                    worker_call = b1.len;
+                    let b2: SliceEmitResult = slice_push_u32(out, b1, 0u32);
+                    let ret_seq: [u8; 5] = [0x4cu8, 0x89u8, 0xe1u8, 0x31u8, 0xc0u8];
+                    let b3: SliceEmitResult = slice_push_bytes_loop(@ret_seq[..], out, b2, 0u64);
+                    let b4: SliceEmitResult = slice_x86_win64_set_phase(out, b3, layout, PHASE_FINISHED);
+                    let b5: SliceEmitResult = slice_x86_win64_context(out, b4, layout, layout.caller_context, true);
+                    slice_push_u8(out, b5, 0xc3u8)
+                },
+                false -> {
+                    let b0: SliceEmitResult = slice_x86_pointer_word(out, s3, 10u8, 1u8, layout.execution_stack_top, false);
+                    let cmp_seq: [u8; 3] = [0x48u8, 0x83u8, 0xb9u8];
+                    let b1: SliceEmitResult = slice_push_bytes_loop(@cmp_seq[..], out, b0, 0u64);
+                    let b2: SliceEmitResult = slice_push_u32(out, b1, layout.worker_context);
+                    let jne_seq: [u8; 3] = [0u8, 0x0fu8, 0x85u8];
+                    let b3: SliceEmitResult = slice_push_bytes_loop(@jne_seq[..], out, b2, 0u64);
+                    let resume_offset: u64 = b3.len;
+                    let b4: SliceEmitResult = slice_push_u32(out, b3, 0u32);
+                    let start_seq: [u8; 6] = [0x49u8, 0x89u8, 0xccu8, 0x48u8, 0x8du8, 0xa1u8];
+                    let b5: SliceEmitResult = slice_push_bytes_loop(@start_seq[..], out, b4, 0u64);
+                    let b6: SliceEmitResult = slice_push_u32(out, b5, stack_top);
+                    let shadow_call: [u8; 5] = [0x48u8, 0x83u8, 0xecu8, 32u8, 0xe8u8];
+                    let b7: SliceEmitResult = slice_push_bytes_loop(@shadow_call[..], out, b6, 0u64);
+                    worker_call = b7.len;
+                    let b8: SliceEmitResult = slice_push_u32(out, b7, 0u32);
+                    let ret_seq: [u8; 5] = [0x4cu8, 0x89u8, 0xe1u8, 0x31u8, 0xc0u8];
+                    let b9: SliceEmitResult = slice_push_bytes_loop(@ret_seq[..], out, b8, 0u64);
+                    let b10: SliceEmitResult = slice_x86_pointer_word(out, b9, 0u8, 1u8, layout.execution_stack_top, false);
+                    let b11: SliceEmitResult = slice_x86_win64_set_phase(out, b10, layout, PHASE_FINISHED);
+                    let b12: SliceEmitResult = slice_x86_win64_context(out, b11, layout, layout.caller_context, true);
+                    let b13: SliceEmitResult = slice_push_u8(out, b12, 0xc3u8);
+                    let resume_entry: u64 = b13.len;
+                    let b14: SliceEmitResult = slice_x86_win64_context(out, b13, layout, layout.worker_context, true);
+                    let b15: SliceEmitResult = slice_push_u8(out, b14, 0xc3u8);
+                    match b15.ok && slice_x86_patch_forward(out, resume_offset, resume_entry) {
+                        true -> b15,
+                        false -> SliceEmitResult { ok: false, len: 0u64 }
+                    }
+                }
+            };
+            let reject_entry: u64 = s_body.len;
+            let rej_ret: [u8; 6] = [0xb8u8, 2u8, 0u8, 0u8, 0u8, 0xc3u8];
+            let s_end: SliceEmitResult = slice_push_bytes_loop(@rej_ret[..], out, s_body, 0u64);
+            match !s_end.ok {
+                true -> fail_res,
+                false -> {
+                    let patches_ok: bool = match execution_stack_bytes == 0u32 {
+                        true -> true,
+                        false -> {
+                            let p0: bool = slice_x86_patch_forward(out, rej0, reject_entry);
+                            let p1: bool = slice_x86_patch_forward(out, rej1, reject_entry);
+                            let p2: bool = slice_x86_patch_forward(out, rej2, reject_entry);
+                            let p3: bool = slice_x86_patch_forward(out, rej3, reject_entry);
+                            let p4: bool = slice_x86_patch_forward(out, rej4, reject_entry);
+                            p0 && p1 && p2 && p3 && p4
+                        }
+                    };
+                    match patches_ok {
+                        true -> StepCoreEmitResult { ok: true, len: s_end.len, worker_call: worker_call },
+                        false -> fail_res
+                    }
+                }
+            }
+        }
+    }
+}
