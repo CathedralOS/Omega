@@ -989,7 +989,10 @@ public machine edge_bindings(
                             scalar_type: field_type(|body|::local_field_type(@locals.layout, to.place, field))
                         };
                         bindings.count = index + 1;
-                        let next: u64 = ((field + 1 == to.count) as u64);
+                        let next: u64 = match field + 1 == to.count {
+                            true -> 1,
+                            false -> 0
+                        };
                         let position: u64 = match next == 0 {
                             true -> field + 1,
                             false -> 0

@@ -183,11 +183,15 @@ public machine callable_header(
                 _ -> 0
             };
             let package: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, pos, size);
+            let supplies_body_byte: u8 = match supplies_body {
+                true -> 1u8,
+                false -> 0u8
+            };
             transition {
                 !present.ok || present.value > 1 || !package.ok || package.start > package.end -> CallableHeader::OtherShape,
                 present.value == 1 && !nonzero(bytes, package.start, package.end) -> CallableHeader::OtherShape,
                 // A boundary supplies its declaration without a machine body.
-                !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, supplies_body as u8) || !count_is(bytes, pos, 0) -> CallableHeader::OtherShape,
+                !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, supplies_body_byte) || !count_is(bytes, pos, 0) -> CallableHeader::OtherShape,
                 !byte_is(bytes, pos, 1) -> CallableHeader::OtherShape,
                 _ -> evaluation(bytes, pos, expected, package)
             }
