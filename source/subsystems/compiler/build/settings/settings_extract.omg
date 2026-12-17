@@ -35,9 +35,21 @@ public const SHAPE_BYTE_SEQUENCE: u8 = 4u8;
 public const SHAPE_FIXED_ARRAY: u8 = 5u8;
 public const SHAPE_REFERENCE_OR_FACET: u8 = 6u8;
 
+// Side-table vs template-backed BuildPlan receiver extraction decisions (`settings.rs::extract`, `#19957`).
+public const RECEIVER_EXTRACT_DECODE: u8 = 0u8;
+public const RECEIVER_EXTRACT_DEFAULT: u8 = 1u8;
+public const RECEIVER_EXTRACT_ERR_AMBIGUOUS: u8 = 2u8;
+public const RECEIVER_EXTRACT_ERR_MISSING_TEMPLATE_FIELD: u8 = 3u8;
+public const RECEIVER_EXTRACT_ERR_INVALID_TEMPLATE: u8 = 4u8;
+
 public data FieldResolveResult [copy] {
     status: u8;
     field_index: u64;
+}
+
+public data SettingMaskScanResult [copy] {
+    status: u8;
+    setting_mask: u16;
 }
 
 public data LeafIntResult [copy] {
@@ -215,5 +227,178 @@ public machine admit_unsigned_leaf_integer(
     transition value > 9223372036854775807u64 {
         true -> LeafIntResult { status: SETTINGS_ERR_INT_OVERFLOW, value: 0i64 },
         _ -> LeafIntResult { status: SETTINGS_OK, value: value as i64 }
+    }
+}
+
+// Mirrors `settings.rs::record_name` (`#19957`):
+// strips a trailing `@<NonZeroU32>` owner qualifier from a closed record
+// declaration identity (e.g. `Optimizations@452` -> `Optimizations`) while
+// leaving generic applications, zero/leading-zero/overflow suffixes, and
+// unqualified names intact. Returns the prefix length in `identity`.
+public machine strip_record_owner_suffix(
+    identity: @[u8]
+) -> u64
+    ensures result <= identity.length
+{
+    let at_pos: u64 = find_last_at(identity, identity.length);
+    match at_pos >= identity.length {
+        true -> identity.length,
+        false -> {
+            let suffix: @[u8] = @identity[at_pos + 1u64..identity.length];
+            match is_canonical_nonzero_u32(suffix) {
+                true -> at_pos,
+                false -> identity.length
+            }
+        }
+    }
+
+    machine find_last_at(
+        bytes: @[u8],
+        remaining: u64
+    ) -> u64
+        requires remaining <= bytes.length
+        ensures result <= bytes.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> bytes.length,
+            false -> {
+                let idx: u64 = remaining - 1u64;
+                match bytes[idx] == 64u8 {
+                    true -> idx,
+                    false -> find_last_at(bytes, idx)
+                }
+            }
+        }
+    }
+
+    machine is_canonical_nonzero_u32(
+        digits: @[u8]
+    ) -> bool {
+        match digits.length == 0u64 || digits.length > 10u64 {
+            true -> false,
+            false ->
+                match digits[0u64] < 49u8 || digits[0u64] > 57u8 {
+                    true -> false,
+                    false -> parse_u32_digits(digits, 0u64, 0u64)
+                }
+        }
+    }
+
+    machine parse_u32_digits(
+        digits: @[u8],
+        index: u64,
+        acc: u64
+    ) -> bool
+        requires digits.length <= 10u64 && index <= digits.length && acc <= 4294967295u64
+        terminates by digits.length - index
+    {
+        transition index == digits.length {
+            true -> acc >= 1u64 && acc <= 4294967295u64,
+            false -> {
+                let ch: u8 = digits[index];
+                match ch < 48u8 || ch > 57u8 {
+                    true -> false,
+                    false -> {
+                        let digit: u64 = (ch - 48u8) as u64;
+                        match acc > 429496729u64 || (acc == 429496729u64 && digit > 5u64) {
+                            true -> false,
+                            false -> parse_u32_digits(digits, index + 1u64, acc * 10u64 + digit)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Scans a BuildPlan receiver record's fields in declaration order, building a
+// bitmask of recognized plain settings (`1 << (tag - 1)`) and rejecting
+// duplicate setting declarations (`settings.rs::extract`, `#19957`).
+public machine scan_receiver_setting_fields(
+    label_pool: @[u8],
+    starts: @[u64],
+    ends: @[u64]
+) -> SettingMaskScanResult {
+    match starts.length != ends.length {
+        true -> SettingMaskScanResult { status: SETTINGS_ERR_LOST_DECLARATION, setting_mask: 0u16 },
+        false -> scan_loop(label_pool, starts, ends, 0u64, 0u16)
+    }
+
+    machine scan_loop(
+        pool: @[u8],
+        field_starts: @[u64],
+        field_ends: @[u64],
+        field_index: u64,
+        seen_mask: u16
+    ) -> SettingMaskScanResult
+        requires field_starts.length == field_ends.length && field_index <= field_starts.length
+        terminates by field_starts.length - field_index
+    {
+        transition field_index == field_starts.length {
+            true -> SettingMaskScanResult { status: SETTINGS_OK, setting_mask: seen_mask },
+            false -> {
+                let start: u64 = field_starts[field_index];
+                let end: u64 = field_ends[field_index];
+                match start <= end && end <= pool.length {
+                    false -> SettingMaskScanResult {
+                            status: SETTINGS_ERR_LOST_DECLARATION,
+                            setting_mask: seen_mask
+                        },
+                    true -> {
+                        let tag: u8 = classify_plain_setting_field(pool[start..end]);
+                        match tag == SETTING_FIELD_IGNORED {
+                            true -> scan_loop(pool, field_starts, field_ends, field_index + 1u64, seen_mask),
+                            false -> {
+                                let bit: u16 = match tag <= 8u8 {
+                                    true -> 1u16 << ((tag - 1u8) as u16),
+                                    false -> 0u16
+                                };
+                                match (seen_mask & bit) != 0u16 {
+                                    true -> SettingMaskScanResult {
+                                            status: SETTINGS_ERR_AMBIGUOUS_FIELD,
+                                            setting_mask: seen_mask
+                                        },
+                                    false -> scan_loop(pool, field_starts, field_ends, field_index + 1u64, seen_mask | bit)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `settings.rs::extract` (`#19957`) receiver policy across both
+// source-backed (`has_template = true`) and side-table (`has_template = false`)
+// Build entries: a minimal side-table receiver with zero setting fields keeps
+// defaults, while any partial or full settings record must pass the decoder.
+public machine evaluate_receiver_settings_extraction(
+    has_template: bool,
+    template_is_record: bool,
+    template_setting_mask: u16,
+    backing_setting_mask: u16,
+    has_duplicate_setting: bool
+) -> u8 {
+    match has_template && !template_is_record {
+        true -> RECEIVER_EXTRACT_ERR_INVALID_TEMPLATE,
+        false ->
+            match has_duplicate_setting {
+                true -> RECEIVER_EXTRACT_ERR_AMBIGUOUS,
+                false ->
+                    match has_template {
+                        true ->
+                            match (template_setting_mask & backing_setting_mask) == template_setting_mask {
+                                true -> RECEIVER_EXTRACT_DECODE,
+                                false -> RECEIVER_EXTRACT_ERR_MISSING_TEMPLATE_FIELD
+                            },
+                        false ->
+                            match backing_setting_mask == 0u16 {
+                                true -> RECEIVER_EXTRACT_DEFAULT,
+                                false -> RECEIVER_EXTRACT_DECODE
+                            }
+                    }
+            }
     }
 }
