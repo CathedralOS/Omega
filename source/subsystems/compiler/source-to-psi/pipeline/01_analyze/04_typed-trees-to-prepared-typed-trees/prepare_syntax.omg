@@ -2220,24 +2220,6 @@ machine prepare_value_call(
     }
 }
 
-// Layout queries have a type operand and no executable machine body.
-// Only the root builtins have this contract. A lexical declaration with
-// the same spelling still needs its own specialization.
-machine layout_builtin(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    symbol: u32
-) -> bool {
-    let index: u64 = symbol as u64;
-    transition index > 0 && index <= resolved.symbol_count as u64 && index <= resolved.symbol_kind.length && resolved.symbol_kind[index - 1] == |rside|::KIND_BUILTIN_FUNCTION
-            && resolved.symbol_parent[index - 1] == |rside|::ROOT_SYMBOL {
-        false -> false,
-        true -> {
-            let name: u32 = resolved.symbol_name[index - 1];
-            |rside|::name_equals(@resolved.names, name, "size_of") || |rside|::name_equals(@resolved.names, name, "align_of")
-        }
-    }
-}
-
 machine layout_operand(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -2282,8 +2264,7 @@ machine layout_type(
         _ -> {
             let kind: u8 = resolved.symbol_kind[slot];
             let declared: u32 = typed.sym_types[slot];
-            (kind == |rside|::KIND_DATA || kind == |rside|::KIND_BUILTIN_TYPE) && declared != |tside|::TYPE_NONE && (argument == |tside|::TYPE_NONE
-                || argument == declared)
+            (kind == |rside|::KIND_DATA || kind == |rside|::KIND_BUILTIN_TYPE) && declared != |tside|::TYPE_NONE && argument == declared
         }
     }
 }
@@ -2321,7 +2302,7 @@ machine prepare_call_expression(
     let declared_boundary: u32 = |tside|::boundary_signature(typed, callee_sym);
     transition {
         callee_sym == |rside|::SYMBOL_NONE -> {},
-        layout_builtin(resolved, callee_sym) -> {
+        |rside|::layout_builtin(resolved, callee_sym) -> {
             match {
                 call_value.machine_arguments.count != 1 || call_value.lifetime_count != 0 || call_value.evidence_count != 0 ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, callee_sym),

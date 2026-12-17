@@ -1984,3 +1984,21 @@ public machine without_checked_termination(
         false -> false
     }
 }
+
+// Layout queries have a type operand and no executable machine body.
+// Only the root builtins have this contract. A lexical declaration with
+// the same spelling still needs its own specialization.
+public machine layout_builtin(
+    resolved: @ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    let index: u64 = symbol as u64;
+    transition index > 0 && index <= resolved.symbol_count as u64 && index <= resolved.symbol_kind.length && resolved.symbol_kind[index - 1] == KIND_BUILTIN_FUNCTION
+            && resolved.symbol_parent[index - 1] == ROOT_SYMBOL {
+        false -> false,
+        true -> {
+            let name: u32 = resolved.symbol_name[index - 1];
+            name_equals(@resolved.names, name, "size_of") || name_equals(@resolved.names, name, "align_of")
+        }
+    }
+}
