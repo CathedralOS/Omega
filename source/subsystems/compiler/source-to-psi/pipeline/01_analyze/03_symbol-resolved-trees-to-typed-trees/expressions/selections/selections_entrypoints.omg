@@ -1,0 +1,45 @@
+// Canonical entrypoint facade for Stage 03 `selections`, wiring all 5 direct
+// modules (`call_results_and_build_selections`, `casts_and_domain_selections`,
+// `equality_lowering_and_folding`, `equality_preparation`, and
+// `operator_calls`).
+
+use call_results_and_build_selections.omg as sel_crb;
+use casts_and_domain_selections.omg as sel_cds;
+use equality_lowering_and_folding.omg as sel_elf;
+use equality_preparation.omg as sel_eqp;
+use operator_calls.omg as sel_opc;
+
+public machine sel_peel_type_reference(
+    types: @[|sel_crb|::PeelTypeNode],
+    root: u32
+) -> u32 {
+    |sel_crb|::peel_type_reference(types, root)
+}
+
+public machine sel_select_unique_domain_occurrence(
+    occurrences: @[u32],
+    selections: @[|sel_cds|::SelectionRow]
+) -> |sel_cds|::SingleDomainOccurrenceResult {
+    |sel_cds|::select_unique_domain_occurrence(occurrences, selections)
+}
+
+public machine sel_evaluate_cohort_equality_owners(
+    observations: @[|sel_elf|::OwnerSiteObservation]
+) -> |sel_elf|::CohortSiteCheck
+    requires observations.length <= 4096u64
+{
+    |sel_elf|::evaluate_cohort_equality_owners(observations)
+}
+
+public machine sel_select_visible_equality_conformance(
+    family: @[|sel_eqp|::EqualitySelectionRow],
+    target_identity: u64
+) -> |sel_eqp|::EqualitySelectionOutcome {
+    |sel_eqp|::select_visible_equality_conformance(family, target_identity)
+}
+
+public machine sel_classify_operator_selection_outcome(
+    counts: |sel_opc|::OperatorSelectionCounts
+) -> u32 {
+    |sel_opc|::classify_operator_selection_outcome(counts)
+}

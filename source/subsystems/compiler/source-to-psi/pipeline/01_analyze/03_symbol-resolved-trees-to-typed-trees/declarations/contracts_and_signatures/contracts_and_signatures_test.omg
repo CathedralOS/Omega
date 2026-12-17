@@ -3,6 +3,7 @@ use membership_domain_selections.omg;
 use runtime_callable_inventory.omg;
 use runtime_callables.omg;
 use signatures_and_lifetimes.omg;
+use contracts_and_signatures_entrypoints.omg as cs_ep;
 
 public trait Stage03ContractsAndSignaturesTests {
     machine run()
@@ -855,4 +856,48 @@ public machine test_application_arguments_and_type_owner_retention()
 
     assert_equal_bool(|signatures_and_lifetimes|::call_arguments_needs_type_owner_retention(5u64, 5u64), false);
     assert_equal_bool(|signatures_and_lifetimes|::call_arguments_needs_type_owner_retention(5u64, 8u64), true);
+}
+
+public machine test_wired_all_contracts_and_signatures_entrypoints()
+    satisfies Stage03ContractsAndSignaturesTests::run
+    crashes? Trap
+{
+    // 1. invocations_and_parameter_domains
+    assert_equal_bool(|cs_ep|::cs_is_plain_qualified_identifier_path("Foo::bar"), true);
+    assert_equal_bool(|cs_ep|::cs_is_plain_qualified_identifier_path(""), false);
+
+    // 2. membership_domain_selections
+    let empty_holders: [|membership_domain_selections|::HolderCarrierRow; 0] = [];
+    assert_equal_u32(|cs_ep|::cs_validate_holder_carrier_identities(@empty_holders[..]), |membership_domain_selections|::CARRIER_CHECK_MISSING_CARRIER);
+
+    // 3. runtime_callable_inventory
+    mutable extra: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let ins: |runtime_callable_inventory|::ScopeInsertResult = |cs_ep|::cs_insert_scope_sorted_inline(
+        |runtime_callable_inventory|::SCOPE_ABSENT,
+        @mutable extra[..],
+        0u64,
+        7u32
+    );
+    assert_equal_bool(ins.inserted && ins.used_inline_slot && ins.new_first == 7u32, true);
+
+    // 4. runtime_callables
+    let empty_kinds: [u32; 0] = [];
+    assert_equal_u32(|cs_ep|::cs_classify_named_requirement_contract_eligibility(true, false, @empty_kinds[..]), |runtime_callables|::REQ_CONTRACT_OK);
+    assert_equal_u32(
+        |cs_ep|::cs_classify_named_requirement_contract_eligibility(false, false, @empty_kinds[..]),
+        |runtime_callables|::REQ_CONTRACT_OWNER_MISMATCH
+    );
+
+    // 5. signatures_and_lifetimes
+    let empty_u32: [u32; 0] = [];
+    let empty_ret: [|signatures_and_lifetimes|::LifetimeIdentityRow; 0] = [];
+    mutable empty_reg: [|signatures_and_lifetimes|::LifetimeIdentityRow; 0] = [];
+    let bind: |signatures_and_lifetimes|::LifetimeBindResult = |cs_ep|::cs_bind_invocation_lifetime_slots(
+        1u32,
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_ret[..],
+        @mutable empty_reg[..]
+    );
+    assert_equal_bool(!bind.changed && bind.written_count == 0u64, true);
 }
