@@ -2,7 +2,11 @@ use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {admit_abstract_lowering}/establishment_and_atomics.omg as al;
 use {admit_native_pipeline}/admit_pipeline.omg as admit_pipe;
 use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg as cb;
-use {admit_calling_policy_plans}/calling_policies.omg as cp;
+use {admit_calling_policy_plans}/boundary_signatures.omg as cp_bs;
+use {admit_calling_policy_plans}/build_time_decoding.omg as cp_btd;
+use {admit_calling_policy_plans}/calling_policy_entrypoints.omg as cp_entry;
+use {admit_calling_policy_plans}/plan_computation.omg as cp_pc;
+use {admit_calling_policy_plans}/policy_signature.omg as cp_ps;
 use {admit_calling_policy_selection}/calling_policy_selection.omg as cps;
 use {admit_folded_entry_and_settlements}/folded_entry.omg as fe;
 use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg as msl;
@@ -29,7 +33,102 @@ public machine stage00_check_binding_entry_control(
     entry_control: u8,
     syscall_immediate: u32
 ) -> u32 {
-    |cp|::check_binding_entry_control(binding_kind, arch, entry_control, syscall_immediate)
+    |cp_entry|::cpp_check_binding_entry_control(binding_kind, arch, entry_control, syscall_immediate)
+}
+
+public machine stage00_decode_boundary_plan_header(
+    result_variant: u8,
+    table_args_variant: u8,
+    dispatch_param_id: u64,
+    rejection_utf8_valid: bool
+) -> |cp_btd|::DecodedBoundaryPlanHeader {
+    |cp_entry|::cpp_decode_boundary_plan_header(result_variant, table_args_variant, dispatch_param_id, rejection_utf8_valid)
+}
+
+public machine stage00_validate_opaque_movements(
+    shapes: @[|cp_bs|::BoundaryShapeNode],
+    fields: @[|cp_bs|::BoundaryFieldEdge],
+    parameters: @[u16],
+    has_result: bool,
+    result_root: u16,
+    native_parameters: @[|cp_bs|::NativeParamGeometryRow],
+    validated: |cp_bs|::ValidatedCallPlacements,
+    has_dispatch_only: bool,
+    dispatch_only_formal: u32,
+    opaque_shape_roots: @[u16]
+) -> u32 {
+    |cp_entry|::cpp_validate_opaque_movements(
+        shapes,
+        fields,
+        parameters,
+        has_result,
+        result_root,
+        native_parameters,
+        validated,
+        has_dispatch_only,
+        dispatch_only_formal,
+        opaque_shape_roots
+    )
+}
+
+public machine stage00_evaluate_default_calling_application(
+    shapes: @[|cp_bs|::BoundaryShapeNode],
+    fields: @[|cp_bs|::BoundaryFieldEdge],
+    semantic_parameters: @[u16],
+    has_result: bool,
+    result_root: u16,
+    native_params: @[|cp_pc|::DefaultNativeParamSpec],
+    callback_binders: @[|cp_ps|::CallbackBinderRow],
+    callback_demands: @[|cp_ps|::CallbackDemandRow],
+    opaque_shape_roots: @[u16],
+    has_dispatch_only: bool,
+    dispatch_only_formal: u32
+) -> |cp_pc|::DefaultCallingApplicationOutcome {
+    |cp_entry|::cpp_evaluate_default_calling_application(
+        shapes,
+        fields,
+        semantic_parameters,
+        has_result,
+        result_root,
+        native_params,
+        callback_binders,
+        callback_demands,
+        opaque_shape_roots,
+        has_dispatch_only,
+        dispatch_only_formal
+    )
+}
+
+public machine stage00_evaluate_default_calling_application_with_owner(
+    shapes: @[|cp_bs|::BoundaryShapeNode],
+    fields: @[|cp_bs|::BoundaryFieldEdge],
+    semantic_parameters: @[u16],
+    has_result: bool,
+    result_root: u16,
+    native_params: @[|cp_pc|::DefaultNativeParamSpec],
+    callback_binders: @[|cp_ps|::CallbackBinderRow],
+    callback_demands: @[|cp_ps|::CallbackDemandRow],
+    opaque_shape_roots: @[u16],
+    has_dispatch_only: bool,
+    dispatch_only_formal: u32,
+    has_owner: bool,
+    owner_len: u64
+) -> |cp_pc|::DefaultCallingApplicationOutcome {
+    |cp_entry|::cpp_evaluate_default_calling_application_with_owner(
+        shapes,
+        fields,
+        semantic_parameters,
+        has_result,
+        result_root,
+        native_params,
+        callback_binders,
+        callback_demands,
+        opaque_shape_roots,
+        has_dispatch_only,
+        dispatch_only_formal,
+        has_owner,
+        owner_len
+    )
 }
 
 public machine stage00_validate_calling_policy_custody(

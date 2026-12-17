@@ -2,6 +2,7 @@ use boundary_signatures.omg as bs;
 use build_time_decoding.omg as btd;
 use calling_policies.omg as cp;
 use calling_policy_entrypoints.omg as cpe;
+use plan_computation.omg as pc;
 use policy_signature.omg as ps;
 
 public trait AdmitCallingPolicyPlansTests {
@@ -1150,4 +1151,195 @@ public machine test_policy_signature_native_only_callback_and_dispatch_only()
         @demands[..],
         @mats[..]
     ).status == |ps|::PS_ERR_FN_PTR_SHAPE_MISMATCH);
+}
+
+public machine test_default_plan_computation_and_entrypoints()
+    satisfies AdmitCallingPolicyPlansTests::run
+    crashes? Trap
+{
+    let shapes: [|bs|::BoundaryShapeNode; 2] = [
+        |bs|::BoundaryShapeNode {
+            class_tag: |bs|::SHAPE_CLASS_INTEGER,
+            element_shape: 0u16,
+            first_field: 0u16,
+            field_count: 0u16,
+            byte_size: 8u32,
+            alignment: 8u16
+        },
+        |bs|::BoundaryShapeNode {
+            class_tag: |bs|::SHAPE_CLASS_FLOAT,
+            element_shape: 0u16,
+            first_field: 0u16,
+            field_count: 0u16,
+            byte_size: 8u32,
+            alignment: 8u16
+        }
+    ];
+    let no_fields: [|bs|::BoundaryFieldEdge; 0] = [];
+    let sem_params: [u16; 1] = [0u16];
+    let opaque_roots: [u16; 1] = [1u16];
+    let no_opaque: [u16; 0] = [];
+    let native_params: [|pc|::DefaultNativeParamSpec; 2] = [
+        |pc|::DefaultNativeParamSpec {
+            spec: |ps|::NativeParamSpecRow {
+                geom: |bs|::NativeParamGeometryRow {
+                    identity: 21u64,
+                    native_ordinal: 0u32,
+                    origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+                    formal_ordinal: 0u32,
+                    shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+                    semantic_root: 0u16
+                },
+                fp_byte_size: 0u16,
+                fp_alignment: 0u16
+            },
+            callback_binder_id: 0u64
+        },
+        |pc|::DefaultNativeParamSpec {
+            spec: |ps|::NativeParamSpecRow {
+                geom: |bs|::NativeParamGeometryRow {
+                    identity: 22u64,
+                    native_ordinal: 1u32,
+                    origin_kind: |bs|::NATIVE_ORIGIN_PRIVATE_CALLBACK,
+                    formal_ordinal: 0u32,
+                    shape_kind: |bs|::NATIVE_SHAPE_TARGET_FN_PTR,
+                    semantic_root: 0u16
+                },
+                fp_byte_size: 8u16,
+                fp_alignment: 8u16
+            },
+            callback_binder_id: 701u64
+        }
+    ];
+    let binders: [|ps|::CallbackBinderRow; 1] = [|ps|::CallbackBinderRow { binder_id: 701u64, requirement_id: 88u64 }];
+    let direct_demands: [|ps|::CallbackDemandRow; 1] = [|ps|::CallbackDemandRow { dest_kind: |btd|::TARGET_KIND_PARAMETER, dest_parameter_id: 22u64, dest_layout_id: 0u64, dest_steps_len: 0u64, dest_step0: 0u64, dest_step1: 0u64, requirement_id: 88u64 }];
+    let field_demands: [|ps|::CallbackDemandRow; 1] = [|ps|::CallbackDemandRow { dest_kind: |btd|::TARGET_KIND_FIELD, dest_parameter_id: 21u64, dest_layout_id: 900u64, dest_steps_len: 1u64, dest_step0: 5u64, dest_step1: 0u64, requirement_id: 88u64 }];
+    let no_binders: [|ps|::CallbackBinderRow; 0] = [];
+    let no_demands: [|ps|::CallbackDemandRow; 0] = [];
+
+    // 1. Positive: default application synthesizes direct callback materialization,
+    // validates result float ABI + opaque movement on result root, and marks callback_context_closed.
+    let ok_app: |pc|::DefaultCallingApplicationOutcome = |cpe|::cpp_evaluate_default_calling_application(
+        @shapes[..],
+        @no_fields[..],
+        @sem_params[..],
+        true,
+        1u16,
+        @native_params[..],
+        @binders[..],
+        @direct_demands[..],
+        @opaque_roots[..],
+        false,
+        0u32
+    );
+    require_ok(ok_app.status == |pc|::PC_OK && !ok_app.has_owner && ok_app.callback_context_closed && ok_app.passed_parameter_count == 2u64 && ok_app.synthesized_callback_mat_count == 1u64
+        && ok_app.has_result && ok_app.result_abi.abi_class == |btd|::VALUE_CLASS_FLOAT && ok_app.result_abi.byte_size == 8u32 && ok_app.opaque_use_count == 1u64);
+
+    // 2. Positive: dispatch-only formal omits semantic parameter 0, leaving only the callback wire param,
+    // and non-empty selecting owner succeeds.
+    let ok_owner: |pc|::DefaultCallingApplicationOutcome = |cpe|::cpp_evaluate_default_calling_application_with_owner(
+        @shapes[..],
+        @no_fields[..],
+        @sem_params[..],
+        true,
+        1u16,
+        @native_params[..],
+        @binders[..],
+        @direct_demands[..],
+        @opaque_roots[..],
+        true,
+        0u32,
+        true,
+        14u64
+    );
+    require_ok(ok_owner.status == |pc|::PC_OK && ok_owner.has_owner && ok_owner.has_dispatch_only && ok_owner.dispatch_only_formal == 0u32 && ok_owner.passed_parameter_count == 1u64
+        && ok_owner.synthesized_callback_mat_count == 1u64);
+
+    // 3. Negative twin: empty selecting owner fails closed (`PC_ERR_EMPTY_OWNER`).
+    let bad_owner: |pc|::DefaultCallingApplicationOutcome = |cpe|::cpp_evaluate_default_calling_application_with_owner(
+        @shapes[..],
+        @no_fields[..],
+        @sem_params[..],
+        true,
+        1u16,
+        @native_params[..],
+        @binders[..],
+        @direct_demands[..],
+        @opaque_roots[..],
+        false,
+        0u32,
+        true,
+        0u64
+    );
+    require_ok(bad_owner.status == |pc|::PC_ERR_EMPTY_OWNER);
+
+    // 4. Negative twin: default ABI refuses to guess private layout field callback demands.
+    let bad_field_demand: |pc|::DefaultCallingApplicationOutcome = |cpe|::cpp_evaluate_default_calling_application(
+        @shapes[..],
+        @no_fields[..],
+        @sem_params[..],
+        false,
+        0u16,
+        @native_params[..],
+        @binders[..],
+        @field_demands[..],
+        @no_opaque[..],
+        false,
+        0u32
+    );
+    require_ok(bad_field_demand.status == |pc|::PC_ERR_POLICY_VALIDATION && bad_field_demand.sub_status == (|ps|::PS_ERR_OMITTED_CALLBACK_DEMAND as u32));
+
+    // 5. Negative twin: opaque representation placed on a dispatch-only omitted semantic parameter fails closed.
+    let opaque_on_param0: [u16; 1] = [0u16];
+    let bad_opaque: |pc|::DefaultCallingApplicationOutcome = |cpe|::cpp_evaluate_default_calling_application(
+        @shapes[..],
+        @no_fields[..],
+        @sem_params[..],
+        false,
+        0u16,
+        @native_params[..],
+        @binders[..],
+        @direct_demands[..],
+        @opaque_on_param0[..],
+        true,
+        0u32
+    );
+    require_ok(bad_opaque.status == |pc|::PC_ERR_OPAQUE_MOVEMENT && bad_opaque.sub_status == |bs|::OPAQUE_MOVE_ERR_DISPATCH_ONLY_FORMAL);
+
+    // 6. Negative twin: zero callback binder ID on a private callback parameter fails closed.
+    let bad_binder_params: [|pc|::DefaultNativeParamSpec; 2] = [
+        native_params[0u64],
+        |pc|::DefaultNativeParamSpec { spec: native_params[1u64].spec, callback_binder_id: 0u64 }
+    ];
+    let bad_zero_binder: |pc|::DefaultCallingApplicationOutcome = |cpe|::cpp_evaluate_default_calling_application(
+        @shapes[..],
+        @no_fields[..],
+        @sem_params[..],
+        false,
+        0u16,
+        @bad_binder_params[..],
+        @no_binders[..],
+        @no_demands[..],
+        @no_opaque[..],
+        false,
+        0u32
+    );
+    require_ok(bad_zero_binder.status == |pc|::PC_ERR_ZERO_CALLBACK_BINDER);
+
+    // 7. Facade smoke checks for wired decode/entry-control/projection entrypoints in `calling_policy_entrypoints.omg`.
+    require_ok(|cpe|::cpp_check_binding_entry_control(|cp|::BINDING_SYSCALL, |cp|::ARCH_X86_64, |cp|::CTRL_SUPERVISOR_X86_RAX, 0u32) == |cp|::CTRL_OK);
+    let hdr_ok: |btd|::DecodedBoundaryPlanHeader = |cpe|::cpp_decode_boundary_plan_header(
+        |btd|::PLAN_RESULT_ACCEPTED,
+        |btd|::TABLE_ARGS_DISPATCH_ONLY,
+        21u64,
+        true
+    );
+    require_ok(hdr_ok.status == |btd|::DECODE_OK && hdr_ok.accepted && hdr_ok.has_dispatch && hdr_ok.dispatch_parameter == 21u64);
+    let hdr_zero: |btd|::DecodedBoundaryPlanHeader = |cpe|::cpp_decode_boundary_plan_header(
+        |btd|::PLAN_RESULT_ACCEPTED,
+        |btd|::TABLE_ARGS_DISPATCH_ONLY,
+        0u64,
+        true
+    );
+    require_ok(hdr_zero.status == |btd|::DECODE_ERR_ZERO_IDENTITY);
 }

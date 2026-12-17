@@ -1,6 +1,10 @@
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {admit_abstract_lowering}/establishment_and_atomics.omg as s0_al;
+use {admit_calling_policy_plans}/boundary_signatures.omg as s0_bs;
+use {admit_calling_policy_plans}/build_time_decoding.omg as s0_btd;
 use {admit_calling_policy_plans}/calling_policies.omg as s0_cpp;
+use {admit_calling_policy_plans}/plan_computation.omg as s0_pc;
+use {admit_calling_policy_plans}/policy_signature.omg as s0_ps;
 use {admit_calling_policy_selection}/calling_policy_selection.omg as s0_cps;
 use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg as s0_msl;
 use assembly_adjacency.omg as adj;
@@ -1130,4 +1134,129 @@ public machine test_tail_chain_loop_fusion_and_backward_dce()
     mutable skip_small: [bool; 4] = [false, false, false, true];
     mutable tiny_scratch: [u64; 1] = [0u64];
     require_ok(!|lf|::mark_dead_pure_b2_ops(@b2_ops[..], @mutable skip_small[..], @mutable tiny_scratch[..]));
+}
+
+public machine test_wired_stage00_calling_policy_plan_computation()
+    satisfies AdmitLoweringTests::run
+    crashes? Trap
+{
+    // 1. Wired `build_time_decoding` facade: accepted pass-all passes; zero dispatch identity fails closed.
+    let hdr_ok: |s0_btd|::DecodedBoundaryPlanHeader = |ae|::stage00_decode_boundary_plan_header(
+        |s0_btd|::PLAN_RESULT_ACCEPTED,
+        |s0_btd|::TABLE_ARGS_PASS_ALL,
+        0u64,
+        true
+    );
+    require_ok(hdr_ok.status == |s0_btd|::DECODE_OK && hdr_ok.accepted && !hdr_ok.has_dispatch);
+    let hdr_bad: |s0_btd|::DecodedBoundaryPlanHeader = |ae|::stage00_decode_boundary_plan_header(
+        |s0_btd|::PLAN_RESULT_ACCEPTED,
+        |s0_btd|::TABLE_ARGS_DISPATCH_ONLY,
+        0u64,
+        true
+    );
+    require_ok(hdr_bad.status == |s0_btd|::DECODE_ERR_ZERO_IDENTITY);
+
+    // 2. Wired `plan_computation` + `boundary_signatures` facade: default application with direct callback
+    // and opaque result succeeds; empty owner and opaque on omitted dispatch parameter fail closed.
+    let shapes: [|s0_bs|::BoundaryShapeNode; 2] = [
+        |s0_bs|::BoundaryShapeNode {
+            class_tag: |s0_bs|::SHAPE_CLASS_INTEGER,
+            element_shape: 0u16,
+            first_field: 0u16,
+            field_count: 0u16,
+            byte_size: 8u32,
+            alignment: 8u16
+        },
+        |s0_bs|::BoundaryShapeNode {
+            class_tag: |s0_bs|::SHAPE_CLASS_INTEGER,
+            element_shape: 0u16,
+            first_field: 0u16,
+            field_count: 0u16,
+            byte_size: 8u32,
+            alignment: 8u16
+        }
+    ];
+    let no_fields: [|s0_bs|::BoundaryFieldEdge; 0] = [];
+    let sem_params: [u16; 1] = [0u16];
+    let native_params: [|s0_pc|::DefaultNativeParamSpec; 2] = [
+        |s0_pc|::DefaultNativeParamSpec {
+            spec: |s0_ps|::NativeParamSpecRow {
+                geom: |s0_bs|::NativeParamGeometryRow {
+                    identity: 101u64,
+                    native_ordinal: 0u32,
+                    origin_kind: |s0_bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+                    formal_ordinal: 0u32,
+                    shape_kind: |s0_bs|::NATIVE_SHAPE_SEMANTIC,
+                    semantic_root: 0u16
+                },
+                fp_byte_size: 0u16,
+                fp_alignment: 0u16
+            },
+            callback_binder_id: 0u64
+        },
+        |s0_pc|::DefaultNativeParamSpec {
+            spec: |s0_ps|::NativeParamSpecRow {
+                geom: |s0_bs|::NativeParamGeometryRow {
+                    identity: 102u64,
+                    native_ordinal: 1u32,
+                    origin_kind: |s0_bs|::NATIVE_ORIGIN_PRIVATE_CALLBACK,
+                    formal_ordinal: 0u32,
+                    shape_kind: |s0_bs|::NATIVE_SHAPE_TARGET_FN_PTR,
+                    semantic_root: 0u16
+                },
+                fp_byte_size: 8u16,
+                fp_alignment: 8u16
+            },
+            callback_binder_id: 501u64
+        }
+    ];
+    let geoms: [|s0_bs|::NativeParamGeometryRow; 2] = [native_params[0u64].spec.geom, native_params[1u64].spec.geom];
+    let binders: [|s0_ps|::CallbackBinderRow; 1] = [|s0_ps|::CallbackBinderRow { binder_id: 501u64, requirement_id: 99u64 }];
+    let demands: [|s0_ps|::CallbackDemandRow; 1] = [|s0_ps|::CallbackDemandRow { dest_kind: |s0_btd|::TARGET_KIND_PARAMETER, dest_parameter_id: 102u64, dest_layout_id: 0u64, dest_steps_len: 0u64, dest_step0: 0u64, dest_step1: 0u64, requirement_id: 99u64 }];
+    let opaque_res: [u16; 1] = [1u16];
+    let ok_app: |s0_pc|::DefaultCallingApplicationOutcome = |ae|::stage00_evaluate_default_calling_application(
+        @shapes[..],
+        @no_fields[..],
+        @sem_params[..],
+        true,
+        1u16,
+        @native_params[..],
+        @binders[..],
+        @demands[..],
+        @opaque_res[..],
+        false,
+        0u32
+    );
+    require_ok(ok_app.status == |s0_pc|::PC_OK && ok_app.callback_context_closed && ok_app.passed_parameter_count == 2u64);
+
+    let bad_owner: |s0_pc|::DefaultCallingApplicationOutcome = |ae|::stage00_evaluate_default_calling_application_with_owner(
+        @shapes[..],
+        @no_fields[..],
+        @sem_params[..],
+        true,
+        1u16,
+        @native_params[..],
+        @binders[..],
+        @demands[..],
+        @opaque_res[..],
+        false,
+        0u32,
+        true,
+        0u64
+    );
+    require_ok(bad_owner.status == |s0_pc|::PC_ERR_EMPTY_OWNER);
+
+    let move_ok: u32 = |ae|::stage00_validate_opaque_movements(
+        @shapes[..],
+        @no_fields[..],
+        @sem_params[..],
+        true,
+        1u16,
+        @geoms[..],
+        |s0_bs|::ValidatedCallPlacements { parameter_count: 2u64, has_result: true },
+        false,
+        0u32,
+        @opaque_res[..]
+    );
+    require_ok(move_ok == |s0_bs|::OPAQUE_MOVE_OK);
 }
