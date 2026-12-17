@@ -5,6 +5,7 @@ use proof_and_graph.omg as pg;
 use graph_queries.omg as gq;
 use seed_construction.omg as sc;
 use identity_and_unoptimized.omg as iu;
+use proposition_identity.omg as pi;
 
 public data OuTestBufs {
     sets: |dom|::DominatorSets;
@@ -883,4 +884,412 @@ public machine test_identity_encoding_and_unoptimized_guards(
             }
         }
     }
+}
+
+machine ou_digests_equal(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool {
+    loop (a, b, 0u64)
+
+    machine loop(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates by 32u64 - i
+    {
+        transition i >= 32u64 {
+            true -> true,
+            _ -> {
+                transition a[i] != b[i] {
+                    true -> false,
+                    _ -> loop (a, b, i + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine test_proposition_and_scalar_term_identity_codecs(
+    bufs: @mutable OuTestBufs
+)
+    satisfies OptimizationUnitTests::run
+    crashes? Trap
+{
+    let dom: [u8; 4] = [80u8, 82u8, 79u8, 80u8];
+    let u64_t: |pi|::WireIntType = |pi|::WireIntType { carrier: |iu|::CARRIER_FIXED, is_signed: false, bits: 64u16 };
+    let i64_t: |pi|::WireIntType = |pi|::WireIntType { carrier: |iu|::CARRIER_FIXED, is_signed: true, bits: 64u16 };
+    let sc_u64: |pi|::WireScalarType = |pi|::WireScalarType {
+        kind: |pi|::SCALAR_INTEGER,
+        int_type: u64_t,
+        float_fmt: 0u8,
+        callable_contract: 0u64
+    };
+    let z_decl: |pi|::WireClauseDecl = |pi|::WireClauseDecl {
+        kind: |pi|::CLAUSE_DECL_SOURCE_NONE,
+        supplier_slot: 0u32,
+        supplier_gen: 0u32,
+        member_0: 1u32,
+        member_1: 2u32,
+        selected_start: 0u32,
+        selected_len: 0u32
+    };
+    let z_i128: |pi|::WireInt128 = |pi|::WireInt128 { is_unsigned: true, lo: 42u64, hi: 0u64 };
+    let csteps: [|pi|::WireCanonicalStep; 2] = [
+        |pi|::WireCanonicalStep { kind: |pi|::CSTEP_FIELD, id_or_index: 7u64 },
+        |pi|::WireCanonicalStep { kind: |pi|::CSTEP_FIXED_INDEX, id_or_index: 3u64 }
+    ];
+    let read_steps: [|pi|::WireReadStep; 2] = [
+        |pi|::WireReadStep {
+            kind: |pi|::RSTEP_STATIC,
+            static_step: csteps[0u64],
+            index_term: 0u32
+        },
+        |pi|::WireReadStep {
+            kind: |pi|::RSTEP_INDEX,
+            static_step: csteps[0u64],
+            index_term: 0u32
+        }
+    ];
+    let sterms: [|pi|::WireScalarTermNode; 4] = [
+        // 0: Integer(u64, 42)
+        |pi|::WireScalarTermNode {
+            kind: |pi|::STERM_INT,
+            id_or_root: 0u64,
+            bool_val: false,
+            is_f64: false,
+            f32_bits: 0u32,
+            f64_bits: 0u64,
+            pred_mask: 0u8,
+            scalar_type: sc_u64,
+            int_type_a: u64_t,
+            int_type_b: i64_t,
+            int_val: z_i128,
+            child_a: 0u32,
+            child_b: 0u32,
+            steps_start: 0u32,
+            steps_len: 0u32,
+            args_start: 0u32,
+            args_len: 0u32,
+            clause_decl: z_decl
+        },
+        // 1: Value(id=9, u64)
+        |pi|::WireScalarTermNode {
+            kind: |pi|::STERM_VALUE,
+            id_or_root: 9u64,
+            bool_val: false,
+            is_f64: false,
+            f32_bits: 0u32,
+            f64_bits: 0u64,
+            pred_mask: 0u8,
+            scalar_type: sc_u64,
+            int_type_a: u64_t,
+            int_type_b: i64_t,
+            int_val: z_i128,
+            child_a: 0u32,
+            child_b: 0u32,
+            steps_start: 0u32,
+            steps_len: 0u32,
+            args_start: 0u32,
+            args_len: 0u32,
+            clause_decl: z_decl
+        },
+        // 2: ExactIntegerAdd(u64, term 1, term 0)
+        |pi|::WireScalarTermNode {
+            kind: |pi|::STERM_EXACT_ADD,
+            id_or_root: 0u64,
+            bool_val: false,
+            is_f64: false,
+            f32_bits: 0u32,
+            f64_bits: 0u64,
+            pred_mask: 0u8,
+            scalar_type: sc_u64,
+            int_type_a: u64_t,
+            int_type_b: i64_t,
+            int_val: z_i128,
+            child_a: 1u32,
+            child_b: 0u32,
+            steps_start: 0u32,
+            steps_len: 0u32,
+            args_start: 0u32,
+            args_len: 0u32,
+            clause_decl: z_decl
+        },
+        // 3: StructuralRead(root=5, read_steps[0..2])
+        |pi|::WireScalarTermNode {
+            kind: |pi|::STERM_STRUCTURAL_READ,
+            id_or_root: 5u64,
+            bool_val: false,
+            is_f64: false,
+            f32_bits: 0u32,
+            f64_bits: 0u64,
+            pred_mask: 0u8,
+            scalar_type: sc_u64,
+            int_type_a: u64_t,
+            int_type_b: i64_t,
+            int_val: z_i128,
+            child_a: 0u32,
+            child_b: 0u32,
+            steps_start: 0u32,
+            steps_len: 2u32,
+            args_start: 0u32,
+            args_len: 0u32,
+            clause_decl: z_decl
+        }
+    ];
+    let mterms: [|pi|::WireMathTermNode; 3] = [
+        |pi|::WireMathTermNode {
+            kind: |pi|::MTERM_LITERAL,
+            is_negative: false,
+            lit_lo: 100u64,
+            lit_hi: 0u64,
+            source_type: u64_t,
+            value_id: 0u64,
+            left_or_embed: 0u32,
+            right: 0u32
+        },
+        |pi|::WireMathTermNode {
+            kind: |pi|::MTERM_EMBED,
+            is_negative: false,
+            lit_lo: 0u64,
+            lit_hi: 0u64,
+            source_type: u64_t,
+            value_id: 0u64,
+            left_or_embed: 2u32,
+            right: 0u32
+        },
+        |pi|::WireMathTermNode {
+            kind: |pi|::MTERM_ADD,
+            is_negative: false,
+            lit_lo: 0u64,
+            lit_hi: 0u64,
+            source_type: u64_t,
+            value_id: 0u64,
+            left_or_embed: 1u32,
+            right: 0u32
+        }
+    ];
+    let z32: [u8; 32] = [
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        24u8,
+        25u8,
+        26u8,
+        27u8,
+        28u8,
+        29u8,
+        30u8,
+        31u8,
+        32u8
+    ];
+    let fc: |pi|::WireFloatContract = |pi|::WireFloatContract {
+        format: 2u16,
+        operation: 1u8,
+        declaration: 1u8,
+        catalog_version: 1u16,
+        commitment: z32
+    };
+    let fsem: |pi|::WireFloatSemContract = |pi|::WireFloatSemContract {
+        op_kind: |pi|::FLOAT_SEM_TO_INT_EXACT,
+        fixed_row: 0u8,
+        carrier_signed: true,
+        carrier_width: 64u64,
+        catalog_version: 1u16,
+        commitment: z32
+    };
+    let props: [|pi|::WirePropNode; 4] = [
+        // 0: LessThan(term 2, term 3)
+        |pi|::WirePropNode {
+            kind: |pi|::PROP_LESS_THAN,
+            id_a: 0u64,
+            id_b: 0u64,
+            u8_a: 0u8,
+            u8_b: 0u8,
+            child_a: 2u32,
+            child_b: 3u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            steps_a_start: 0u32,
+            steps_a_len: 0u32,
+            steps_b_start: 0u32,
+            steps_b_len: 0u32,
+            target_int: u64_t,
+            float_contract: fc,
+            float_sem: fsem
+        },
+        // 1: IntegerMathLessOrEqual(mterm 2, mterm 0)
+        |pi|::WirePropNode {
+            kind: |pi|::PROP_INT_MATH_LE,
+            id_a: 0u64,
+            id_b: 0u64,
+            u8_a: 0u8,
+            u8_b: 0u8,
+            child_a: 2u32,
+            child_b: 0u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            steps_a_start: 0u32,
+            steps_a_len: 0u32,
+            steps_b_start: 0u32,
+            steps_b_len: 0u32,
+            target_int: u64_t,
+            float_contract: fc,
+            float_sem: fsem
+        },
+        // 2: Conjunction([0, 1])
+        |pi|::WirePropNode {
+            kind: |pi|::PROP_CONJUNCTION,
+            id_a: 0u64,
+            id_b: 0u64,
+            u8_a: 0u8,
+            u8_b: 0u8,
+            child_a: 0u32,
+            child_b: 0u32,
+            children_start: 0u32,
+            children_len: 2u32,
+            steps_a_start: 0u32,
+            steps_a_len: 0u32,
+            steps_b_start: 0u32,
+            steps_b_len: 0u32,
+            target_int: u64_t,
+            float_contract: fc,
+            float_sem: fsem
+        },
+        // 3: FloatIntegerConversion(term 1, term 0, fc, fsem)
+        |pi|::WirePropNode {
+            kind: |pi|::PROP_FLOAT_INT_CONV,
+            id_a: 0u64,
+            id_b: 0u64,
+            u8_a: 0u8,
+            u8_b: |pi|::FLOAT_FMT_BINARY64,
+            child_a: 1u32,
+            child_b: 0u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            steps_a_start: 0u32,
+            steps_a_len: 0u32,
+            steps_b_start: 0u32,
+            steps_b_len: 0u32,
+            target_int: i64_t,
+            float_contract: fc,
+            float_sem: fsem
+        }
+    ];
+    let prop_children: [u32; 2] = [0u32, 1u32];
+    let child_indices: [u32; 1] = [0u32];
+    let wide_words: [u64; 1] = [99u64];
+    let sel_bytes: [u8; 2] = [1u8, 2u8];
+
+    mutable work_stack: [|pi|::EncodeWorkItem; 32];
+
+    |de|::dde_init(@mutable bufs.enc, @dom[..]);
+    require_ok(|pi|::encode_proposition(
+        @mutable bufs.enc,
+        2u64,
+        @props[..],
+        @prop_children[..],
+        @mterms[..],
+        @sterms[..],
+        @csteps[..],
+        @read_steps[..],
+        @child_indices[..],
+        @wide_words[..],
+        @sel_bytes[..],
+        @mutable work_stack[..],
+        64u64
+    ));
+    let d_conj: [u8; 32] = |de|::dde_finish(@bufs.enc);
+
+    |de|::dde_init(@mutable bufs.enc, @dom[..]);
+    require_ok(|pi|::encode_proposition(
+        @mutable bufs.enc,
+        3u64,
+        @props[..],
+        @prop_children[..],
+        @mterms[..],
+        @sterms[..],
+        @csteps[..],
+        @read_steps[..],
+        @child_indices[..],
+        @wide_words[..],
+        @sel_bytes[..],
+        @mutable work_stack[..],
+        64u64
+    ));
+    let d_conv: [u8; 32] = |de|::dde_finish(@bufs.enc);
+    require_ok(!ou_digests_equal(d_conj, d_conv));
+
+    // Negative twin: step budget exhaustion fails closed without trapping.
+    require_ok(!|pi|::encode_proposition(
+        @mutable bufs.enc,
+        2u64,
+        @props[..],
+        @prop_children[..],
+        @mterms[..],
+        @sterms[..],
+        @csteps[..],
+        @read_steps[..],
+        @child_indices[..],
+        @wide_words[..],
+        @sel_bytes[..],
+        @mutable work_stack[..],
+        2u64
+    ));
+
+    // Negative twin: undersized work stack fails closed without trapping.
+    require_ok(!|pi|::encode_proposition(
+        @mutable bufs.enc,
+        2u64,
+        @props[..],
+        @prop_children[..],
+        @mterms[..],
+        @sterms[..],
+        @csteps[..],
+        @read_steps[..],
+        @child_indices[..],
+        @wide_words[..],
+        @sel_bytes[..],
+        @mutable work_stack[0u64..1u64],
+        64u64
+    ));
+
+    // Negative twin: out-of-range node index fails closed.
+    require_ok(!|pi|::encode_proposition(
+        @mutable bufs.enc,
+        99u64,
+        @props[..],
+        @prop_children[..],
+        @mterms[..],
+        @sterms[..],
+        @csteps[..],
+        @read_steps[..],
+        @child_indices[..],
+        @wide_words[..],
+        @sel_bytes[..],
+        @mutable work_stack[..],
+        64u64
+    ));
 }
