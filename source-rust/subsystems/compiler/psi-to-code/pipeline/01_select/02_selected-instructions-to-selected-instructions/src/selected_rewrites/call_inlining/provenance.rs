@@ -45,10 +45,11 @@ pub(super) fn split_call_site_provenance(
         let entry = if entry_edges.is_empty()
             && entry_work.is_empty()
             && call_inst.provenance.obligations.is_empty()
+            && call_inst.provenance.inlined_obligations().is_empty()
         {
             None
         } else {
-            let candidate =
+            let mut candidate =
                 SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
                     operations: vec![call_op],
                     edges: entry_edges,
@@ -56,6 +57,9 @@ pub(super) fn split_call_site_provenance(
                     work: entry_work,
                     ..Default::default()
                 });
+            candidate.extend_inlined_obligations(
+                call_inst.provenance.inlined_obligations().iter().copied(),
+            );
             if !candidate.work_settles_only_claimed_sites() {
                 return None;
             }
@@ -70,22 +74,26 @@ pub(super) fn split_call_site_provenance(
     if !call_inst.provenance.edges.is_empty() {
         return None;
     }
-    let entry =
-        if call_inst.provenance.work.is_empty() && call_inst.provenance.obligations.is_empty() {
-            None
-        } else {
-            let candidate =
-                SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
-                    operations: vec![call_op],
-                    obligations: call_inst.provenance.obligations.clone(),
-                    work: call_inst.provenance.work.clone(),
-                    ..Default::default()
-                });
-            if !candidate.work_settles_only_claimed_sites() {
-                return None;
-            }
-            Some(candidate)
-        };
+    let entry = if call_inst.provenance.work.is_empty()
+        && call_inst.provenance.obligations.is_empty()
+        && call_inst.provenance.inlined_obligations().is_empty()
+    {
+        None
+    } else {
+        let mut candidate =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![call_op],
+                obligations: call_inst.provenance.obligations.clone(),
+                work: call_inst.provenance.work.clone(),
+                ..Default::default()
+            });
+        candidate
+            .extend_inlined_obligations(call_inst.provenance.inlined_obligations().iter().copied());
+        if !candidate.work_settles_only_claimed_sites() {
+            return None;
+        }
+        Some(candidate)
+    };
     Some(SplitCallProvenance {
         entry,
         tail_exit_work: Vec::new(),

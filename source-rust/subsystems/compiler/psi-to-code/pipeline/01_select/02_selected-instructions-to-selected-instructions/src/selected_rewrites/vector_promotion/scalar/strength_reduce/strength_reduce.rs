@@ -2064,7 +2064,7 @@ fn fold_branch_range_checks(
                         || !fall1.work.is_empty()
                         || !shared2.work.is_empty()
                     {
-                        let mut data = std::mem::take(&mut candidate_br_prov).into_data();
+                        let data = &mut *candidate_br_prov;
                         for edge in [fall1.psi_edge, shared2.psi_edge].into_iter().flatten() {
                             if !data.edges.contains(&edge) {
                                 data.edges.push(edge);
@@ -2077,7 +2077,6 @@ fn fold_branch_range_checks(
                         }
                         data.edges.sort();
                         data.edges.dedup();
-                        candidate_br_prov = SelectedInstructionProvenance::from_data(data);
                     }
                     if !candidate_br_prov.work_settles_only_claimed_sites() {
                         continue;

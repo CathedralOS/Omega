@@ -16,10 +16,12 @@ pub(in super::super) fn merge_transfers(
 ) {
     let mut sources = sources.into_iter().rev();
     let Some(newest) = sources.next() else { return };
+    let mut inlined_obligations: Vec<_> = newest.inlined_obligations().to_vec();
     let mut merged = newest.into_data();
     let mut operation_prefix = merged.operations.len();
     let mut work_prefix = merged.work.len();
     for source in sources {
+        inlined_obligations.extend_from_slice(source.inlined_obligations());
         let source = source.into_data();
         if operation_prefix == 0 {
             operation_prefix = source.operations.len();
@@ -60,6 +62,9 @@ pub(in super::super) fn merge_transfers(
     }
     if !merged.edges.is_empty() {
         merge_set(&mut target.edges, merged.edges);
+    }
+    if !inlined_obligations.is_empty() {
+        target.extend_inlined_obligations(inlined_obligations);
     }
 }
 

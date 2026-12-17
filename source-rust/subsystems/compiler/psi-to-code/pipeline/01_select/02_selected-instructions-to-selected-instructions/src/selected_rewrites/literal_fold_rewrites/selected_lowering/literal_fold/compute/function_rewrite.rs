@@ -1,7 +1,9 @@
 use register_model::RegisterOperandAccess;
+#[cfg(test)]
+use selected_instructions::SelectedInstructionProvenance;
 use selected_instructions::{
-    SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionProvenance,
-    VirtualRegisterId, VirtualRegisterOrigin, terminator_successors_mut,
+    SelectedFunction, SelectedInstruction, SelectedInstructionId, VirtualRegisterId,
+    VirtualRegisterOrigin, terminator_successors_mut,
 };
 
 use crate::selected_rewrites::rewrites::selected_operands::selected_operand;
@@ -148,12 +150,12 @@ pub(crate) fn rewritten_consumer(
         })?;
     let row = pair.row;
 
+    let literal_inlined_obligations: Vec<_> = literal_provenance.inlined_obligations().to_vec();
     let literal_provenance = literal_provenance.into_data();
-    let consumer_provenance = consumer.provenance.clone().into_data();
     let mut operations = literal_provenance.operations;
-    operations.extend(consumer_provenance.operations);
+    operations.extend_from_slice(&consumer.provenance.operations);
     let mut work = literal_provenance.work;
-    work.extend(consumer_provenance.work);
+    work.extend_from_slice(&consumer.provenance.work);
     let operands = row
         .operands
         .iter()
@@ -180,15 +182,11 @@ pub(crate) fn rewritten_consumer(
     consumer.implicit_uses = row.implicit_uses.clone();
     consumer.implicit_defs = row.implicit_defs.clone();
     consumer.clobbers = row.clobbers.clone();
-    consumer.provenance = SelectedInstructionProvenance::from_data(
-        selected_instructions::SelectedInstructionProvenanceData {
-            operations,
-            values: consumer_provenance.values,
-            edges: consumer_provenance.edges,
-            obligations: consumer_provenance.obligations,
-            work,
-        },
-    );
+    consumer.provenance.operations = operations;
+    consumer.provenance.work = work;
+    consumer
+        .provenance
+        .extend_inlined_obligations(literal_inlined_obligations);
     Ok(consumer)
 }
 

@@ -236,6 +236,14 @@ fn rewritten_plan(
     input: &selected_instructions::SelectedInstructionPlan,
     functions: Vec<selected_instructions::SelectedFunction>,
 ) -> selected_instructions::SelectedInstructionPlan {
+    rewritten_plan_with_inlined_callees(input, functions, Vec::new())
+}
+
+fn rewritten_plan_with_inlined_callees(
+    input: &selected_instructions::SelectedInstructionPlan,
+    functions: Vec<selected_instructions::SelectedFunction>,
+    inlined_callees: Vec<selected_instructions::InlinedCalleeRecord>,
+) -> selected_instructions::SelectedInstructionPlan {
     use std::sync::Arc;
 
     let mut contracts = Arc::clone(&input.contracts);
@@ -261,6 +269,9 @@ fn rewritten_plan(
             changed.sort_unstable();
             contracts = Arc::new(contracts.without_selected_value_ranges_for(&changed));
         }
+    }
+    if !inlined_callees.is_empty() {
+        contracts = Arc::new(contracts.with_inlined_callees(inlined_callees));
     }
     selected_instructions::SelectedInstructionPlan {
         contracts,
