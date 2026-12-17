@@ -25,6 +25,7 @@ use semantic_vocabulary::{Proposition, ValueId};
 use super::ProofValues;
 
 const DENSE_INDEX_MAX_SPAN: usize = 2048;
+const SMALL_DENSE_MAX_SPAN: usize = 256;
 const INDEX_MIN_MEMBERS: usize = 9;
 const EMPTY_SLOT: u32 = u32::MAX;
 
@@ -42,9 +43,10 @@ enum FamilyIndex {
     /// Direct lookup table indexed by `value.get() - base` for compact sparse
     /// spans (`span <= DENSE_INDEX_MAX_SPAN`); `EMPTY_SLOT` marks absent ids.
     Dense { base: u64, slots: Arc<[u32]> },
-    /// Open-addressed hash table for wide sparse spans; `EMPTY_SLOT` marks
-    /// empty slots and each occupied entry stores the member index in `members`.
-    Hashed { slots: Arc<[u32]> },
+    /// Open-addressed hash table for wide sparse spans; each slot stores
+    /// `(raw_value_id, member_index)` with `EMPTY_SLOT` marking empty slots so
+    /// probes avoid a second lookup into `members`.
+    Hashed { slots: Arc<[(u64, u32)]> },
 }
 
 /// The values a context's facts name, sorted and without repeats, inside
@@ -88,10 +90,11 @@ impl ValueFamily {
             let span_minus_one = last - first;
             if span_minus_one == (members.len() - 1) as u64 {
                 FamilyIndex::Contiguous(first)
-            } else if members.len() < INDEX_MIN_MEMBERS || members.len() >= EMPTY_SLOT as usize {
+            } else if members.len() >= EMPTY_SLOT as usize {
                 FamilyIndex::None
             } else if let Ok(span) = usize::try_from(span_minus_one.saturating_add(1))
-                && span <= DENSE_INDEX_MAX_SPAN
+                && ((members.len() >= 2 && span <= SMALL_DENSE_MAX_SPAN)
+                    || (members.len() >= INDEX_MIN_MEMBERS && span <= DENSE_INDEX_MAX_SPAN))
             {
                 let mut slots = vec![EMPTY_SLOT; span];
                 for (pos, member) in members.iter().enumerate() {
@@ -101,16 +104,18 @@ impl ValueFamily {
                     base: first,
                     slots: slots.into(),
                 }
+            } else if members.len() < INDEX_MIN_MEMBERS {
+                FamilyIndex::None
             } else {
                 let capacity = members.len().saturating_mul(2).max(16).next_power_of_two();
                 let mask = capacity - 1;
-                let mut slots = vec![EMPTY_SLOT; capacity];
+                let mut slots = vec![(0u64, EMPTY_SLOT); capacity];
                 for (pos, &member) in members.iter().enumerate() {
                     let mut slot = family_value_hash(member) & mask;
-                    while slots[slot] != EMPTY_SLOT {
+                    while slots[slot].1 != EMPTY_SLOT {
                         slot = (slot + 1) & mask;
                     }
-                    slots[slot] = pos as u32;
+                    slots[slot] = (member.get(), pos as u32);
                 }
                 FamilyIndex::Hashed {
                     slots: slots.into(),
@@ -140,20 +145,32 @@ impl ValueFamily {
                 (pos != EMPTY_SLOT).then_some(pos as usize)
             }
             FamilyIndex::Hashed { slots } => {
+                let raw = value.get();
                 let mask = slots.len() - 1;
                 let mut slot = family_value_hash(value) & mask;
                 loop {
-                    let pos = slots[slot];
+                    let (stored, pos) = slots[slot];
                     if pos == EMPTY_SLOT {
                         return None;
                     }
-                    if self.members[pos as usize] == value {
+                    if stored == raw {
                         return Some(pos as usize);
                     }
                     slot = (slot + 1) & mask;
                 }
             }
-            FamilyIndex::None => self.members.binary_search(&value).ok(),
+            FamilyIndex::None => {
+                if self.members.len() <= INDEX_MIN_MEMBERS {
+                    for (pos, &member) in self.members.iter().enumerate() {
+                        if member >= value {
+                            return (member == value).then_some(pos);
+                        }
+                    }
+                    None
+                } else {
+                    self.members.binary_search(&value).ok()
+                }
+            }
         }
     }
 
@@ -263,11 +280,11 @@ impl<T: Clone> ValueRows<T> {
     }
 
     pub(crate) fn get(&self, value: ValueId) -> Option<&T> {
-        if !self.family.namespace.contains(&value.get()) {
-            return None;
-        }
         if let Some(position) = self.family.index(value) {
             return self.rows.get(position);
+        }
+        if !self.family.namespace.contains(&value.get()) {
+            return None;
         }
         Some(match self.find_overflow_position(value) {
             Some(position) => &self.overflow[position].1,
@@ -276,11 +293,11 @@ impl<T: Clone> ValueRows<T> {
     }
 
     pub(crate) fn get_mut(&mut self, value: ValueId) -> Option<&mut T> {
-        if !self.family.namespace.contains(&value.get()) {
-            return None;
-        }
         if let Some(position) = self.family.index(value) {
             return self.rows.get_mut(position);
+        }
+        if !self.family.namespace.contains(&value.get()) {
+            return None;
         }
         if let Some(position) = self.find_overflow_position(value) {
             return Some(&mut self.overflow[position].1);

@@ -420,12 +420,13 @@ impl ValueFactCsr {
         }
         let total = offsets[member_count] as usize;
         let mut facts = vec![0usize; total];
-        let mut write_cursors = offsets[..member_count].to_vec();
         for &(slot, fact_index) in pairs {
-            let write_pos = write_cursors[slot] as usize;
+            let write_pos = offsets[slot] as usize;
             facts[write_pos] = fact_index;
-            write_cursors[slot] += 1;
+            offsets[slot] = (write_pos + 1) as u32;
         }
+        offsets.copy_within(0..member_count, 1);
+        offsets[0] = 0;
         Self {
             offsets,
             facts,
@@ -436,9 +437,6 @@ impl ValueFactCsr {
     }
 
     fn get(&self, family: &crate::known::ValueFamily, value: ValueId) -> &[usize] {
-        if !family.contains_in_namespace(value) {
-            return &[];
-        }
         if let Some(slot) = family.index(value) {
             if self.offsets.is_empty() {
                 return &[];
@@ -447,7 +445,7 @@ impl ValueFactCsr {
             let end = self.offsets[slot + 1] as usize;
             return &self.facts[start..end];
         }
-        if self.overflow_keys.is_empty() {
+        if self.overflow_keys.is_empty() || !family.contains_in_namespace(value) {
             return &[];
         }
         self.overflow_keys
@@ -528,7 +526,15 @@ impl BoundFacts {
         let mut math_equalities: Vec<usize> = Vec::new();
         let mut non_axiom_facts: Vec<usize> = Vec::new();
         let mut fallback = Vec::new();
-        let mut seen_slot_stamp: Vec<u32> = vec![0; member_count];
+        const INLINE_STAMP_CAP: usize = 256;
+        let mut inline_stamp = [0u32; INLINE_STAMP_CAP];
+        let mut overflow_stamp: Vec<u32> = Vec::new();
+        let seen_slot_stamp: &mut [u32] = if member_count <= INLINE_STAMP_CAP {
+            &mut inline_stamp[..member_count]
+        } else {
+            overflow_stamp.resize(member_count, 0);
+            &mut overflow_stamp
+        };
         let mut fact_stamp: u32 = 0;
 
         for (index, fact) in facts.iter().enumerate() {

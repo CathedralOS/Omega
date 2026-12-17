@@ -230,12 +230,13 @@ impl DirEdgeCsr {
             ordinary: false,
         };
         let mut edges = vec![placeholder; total];
-        let mut write_cursors = offsets[..member_count].to_vec();
         for (slot, edge) in raw {
-            let write_pos = write_cursors[slot] as usize;
+            let write_pos = offsets[slot] as usize;
             edges[write_pos] = edge;
-            write_cursors[slot] += 1;
+            offsets[slot] = (write_pos + 1) as u32;
         }
+        offsets.copy_within(0..member_count, 1);
+        offsets[0] = 0;
         Self {
             offsets,
             edges,
@@ -246,9 +247,6 @@ impl DirEdgeCsr {
     }
 
     fn get(&self, family: &ValueFamily, value: ValueId) -> &[DirEdge] {
-        if !family.contains_in_namespace(value) {
-            return &[];
-        }
         if let Some(slot) = family.index(value) {
             if self.offsets.is_empty() {
                 return &[];
@@ -257,7 +255,7 @@ impl DirEdgeCsr {
             let end = self.offsets[slot + 1] as usize;
             return &self.edges[start..end];
         }
-        if self.overflow_keys.is_empty() {
+        if self.overflow_keys.is_empty() || !family.contains_in_namespace(value) {
             return &[];
         }
         self.overflow_keys
@@ -302,9 +300,9 @@ impl OrderGraph {
 }
 
 /// Compact distance map for point-to-point searches that typically visit only
-/// a handful of subjects, avoiding a full `ValueRows` allocation per query and
-/// spilling into an O(1) open-addressed table past 32 subjects.
-const INLINE_DISTANCE_LIMIT: usize = 32;
+/// a handful of subjects, keeping up to 8 entries inline on the stack without
+/// heap allocation and spilling into an O(1) open-addressed table past 8.
+const INLINE_DISTANCE_LIMIT: usize = 8;
 
 fn subject_distance_hash(subject: Subject) -> usize {
     let raw = match subject {
@@ -320,7 +318,10 @@ fn subject_distance_hash(subject: Subject) -> usize {
 }
 
 enum SmallDistances {
-    Inline(Vec<(Subject, Weight)>),
+    Inline {
+        len: usize,
+        entries: [(Subject, Weight); INLINE_DISTANCE_LIMIT],
+    },
     Spilled {
         slots: Vec<Option<(Subject, Weight)>>,
         occupied_count: usize,
@@ -328,16 +329,21 @@ enum SmallDistances {
 }
 
 impl SmallDistances {
+    #[inline]
     fn new() -> Self {
-        Self::Inline(Vec::new())
+        Self::Inline {
+            len: 0,
+            entries: [const { (Subject::Zero, Weight::ZERO) }; INLINE_DISTANCE_LIMIT],
+        }
     }
 
     /// Returns `(was_new, improved)` and updates the stored distance when `dist`
     /// strictly beats any prior distance for `subject`.
+    #[inline]
     fn relax(&mut self, subject: Subject, dist: &Weight) -> (bool, bool) {
         match self {
-            Self::Inline(entries) => {
-                for (existing, prior) in entries.iter_mut() {
+            Self::Inline { len, entries } => {
+                for (existing, prior) in &mut entries[..*len] {
                     if *existing == subject {
                         if *prior >= *dist {
                             return (false, false);
@@ -346,21 +352,12 @@ impl SmallDistances {
                         return (false, true);
                     }
                 }
-                if entries.len() < INLINE_DISTANCE_LIMIT {
-                    entries.push((subject, dist.clone()));
+                if *len < INLINE_DISTANCE_LIMIT {
+                    entries[*len] = (subject, dist.clone());
+                    *len += 1;
                     return (true, true);
                 }
-                let mut slots = vec![None; 128];
-                let occupied_count = entries.len() + 1;
-                for (existing, prior) in entries.drain(..) {
-                    insert_distance_slot_fresh(&mut slots, existing, prior);
-                }
-                insert_distance_slot_fresh(&mut slots, subject, dist.clone());
-                *self = Self::Spilled {
-                    slots,
-                    occupied_count,
-                };
-                (true, true)
+                self.spill_and_insert(subject, dist)
             }
             Self::Spilled {
                 slots,
@@ -395,6 +392,26 @@ impl SmallDistances {
                 (true, true)
             }
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn spill_and_insert(&mut self, subject: Subject, dist: &Weight) -> (bool, bool) {
+        let Self::Inline { len, entries } = self else {
+            unreachable!();
+        };
+        let mut slots = vec![None; 32];
+        let occupied_count = *len + 1;
+        for slot in entries.iter_mut().take(*len) {
+            let (existing, prior) = std::mem::replace(slot, (Subject::Zero, Weight::ZERO));
+            insert_distance_slot_fresh(&mut slots, existing, prior);
+        }
+        insert_distance_slot_fresh(&mut slots, subject, dist.clone());
+        *self = Self::Spilled {
+            slots,
+            occupied_count,
+        };
+        (true, true)
     }
 }
 
@@ -914,6 +931,162 @@ impl Prover<'_> {
     }
 }
 
+const INLINE_STEPS: usize = 8;
+const EMPTY_STEP: Step = Step {
+    premise: Premise::Fact(0),
+    reverse: false,
+    from: Subject::Zero,
+    parent: None,
+};
+
+struct SmallSteps {
+    inline: [Step; INLINE_STEPS],
+    inline_len: usize,
+    overflow: Vec<Step>,
+}
+
+impl SmallSteps {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            inline: [EMPTY_STEP; INLINE_STEPS],
+            inline_len: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, step: Step) -> usize {
+        if self.overflow.is_empty() && self.inline_len < INLINE_STEPS {
+            let idx = self.inline_len;
+            self.inline[idx] = step;
+            self.inline_len += 1;
+            idx
+        } else {
+            let idx = self.inline_len + self.overflow.len();
+            self.overflow.push(step);
+            idx
+        }
+    }
+
+    #[inline]
+    fn get(&self, index: usize) -> Step {
+        if index < self.inline_len {
+            self.inline[index]
+        } else {
+            self.overflow[index - self.inline_len]
+        }
+    }
+
+    fn forward_path(&self, mut index: usize) -> Vec<Step> {
+        let mut selected = Vec::new();
+        loop {
+            let step = self.get(index);
+            selected.push(step);
+            let Some(parent) = step.parent else {
+                break;
+            };
+            index = parent;
+        }
+        selected.reverse();
+        selected
+    }
+
+    fn backward_path(&self, mut index: usize) -> Vec<Step> {
+        let mut selected = Vec::new();
+        loop {
+            let step = self.get(index);
+            selected.push(step);
+            let Some(parent) = step.parent else {
+                break;
+            };
+            index = parent;
+        }
+        selected
+    }
+}
+
+const INLINE_FRONTIER: usize = 4;
+
+struct SmallFrontier {
+    inline: [Option<(Subject, Label)>; INLINE_FRONTIER],
+    inline_len: usize,
+    overflow: Vec<(Subject, Label)>,
+}
+
+impl SmallFrontier {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            inline: [const { None }; INLINE_FRONTIER],
+            inline_len: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.inline_len == 0 && self.overflow.is_empty()
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        for slot in self.inline.iter_mut().take(self.inline_len) {
+            *slot = None;
+        }
+        self.inline_len = 0;
+        self.overflow.clear();
+    }
+
+    #[inline]
+    fn upsert(&mut self, subject: Subject, distance: Weight, parent: Option<usize>) {
+        for slot in self.inline.iter_mut().take(self.inline_len) {
+            if let Some((existing, label)) = slot
+                && *existing == subject
+            {
+                label.distance = distance;
+                label.parent = parent;
+                return;
+            }
+        }
+        for (existing, label) in &mut self.overflow {
+            if *existing == subject {
+                label.distance = distance;
+                label.parent = parent;
+                return;
+            }
+        }
+        if self.overflow.is_empty() && self.inline_len < INLINE_FRONTIER {
+            self.inline[self.inline_len] = Some((subject, Label { distance, parent }));
+            self.inline_len += 1;
+        } else {
+            self.overflow.push((subject, Label { distance, parent }));
+        }
+    }
+
+    #[inline]
+    fn pop_front_to(&mut self, mut visit: impl FnMut(Subject, Label) -> std::ops::ControlFlow<()>) {
+        let len = self.inline_len;
+        self.inline_len = 0;
+        for slot in self.inline.iter_mut().take(len) {
+            if let Some((subject, label)) = slot.take()
+                && visit(subject, label).is_break()
+            {
+                for rest in self.inline.iter_mut().take(len) {
+                    *rest = None;
+                }
+                self.overflow.clear();
+                return;
+            }
+        }
+        for (subject, label) in self.overflow.drain(..) {
+            if visit(subject, label).is_break() {
+                break;
+            }
+        }
+    }
+}
+
 /// Forward Bellman-Ford from `start != Zero` that never expands `Subject::Zero`.
 fn forward_search(
     graph: &OrderGraph,
@@ -922,34 +1095,50 @@ fn forward_search(
     ordinary_only: bool,
     with_carriers: bool,
 ) -> ForwardOutcome {
-    if !with_carriers && graph.outgoing(start).is_empty() {
-        return ForwardOutcome::Done { zero: None };
+    if graph.outgoing(start).is_empty() {
+        if !with_carriers {
+            return ForwardOutcome::Done { zero: None };
+        }
+        let Some(weight) = start.carrier_upper_weight() else {
+            return ForwardOutcome::Done { zero: None };
+        };
+        let step = vec![Step {
+            premise: Premise::Carrier(start, Direction::Upper),
+            reverse: false,
+            from: start,
+            parent: None,
+        }];
+        if let Some((Subject::Zero, minimum)) = target
+            && weight >= *minimum
+        {
+            return ForwardOutcome::Hit(step);
+        }
+        return ForwardOutcome::Done {
+            zero: Some((weight, step)),
+        };
     }
     let mut best = SmallDistances::new();
     best.relax(start, &Weight::ZERO);
-    let mut frontier = vec![(
-        start,
-        Label {
-            distance: Weight::ZERO,
-            parent: None,
-        },
-    )];
-    let mut next: Vec<(Subject, Label)> = Vec::new();
+    let mut frontier = SmallFrontier::new();
+    frontier.upsert(start, Weight::ZERO, None);
+    let mut next = SmallFrontier::new();
     let mut reached = 1usize;
-    let mut steps = Vec::new();
+    let mut steps = SmallSteps::new();
     let mut depth = 0usize;
     let mut zero_best: Option<(Weight, usize)> = None;
+    let mut early: Option<ForwardOutcome> = None;
 
     while !frontier.is_empty() {
         next.clear();
         depth += 1;
-        for (at, label) in frontier.drain(..) {
+        frontier.pop_front_to(|at, label| {
             if at == Subject::Zero {
-                continue;
+                return std::ops::ControlFlow::Continue(());
             }
             for edge in graph.outgoing(at) {
                 if ordinary_only && !edge.ordinary {
-                    return ForwardOutcome::NeedsOffsets;
+                    early = Some(ForwardOutcome::NeedsOffsets);
+                    return std::ops::ControlFlow::Break(());
                 }
                 let mut distance = label.distance.add(&edge.weight);
                 if ordinary_only && distance > Weight::ONE {
@@ -960,8 +1149,7 @@ fn forward_search(
                     continue;
                 }
                 reached += usize::from(was_new);
-                let index = steps.len();
-                steps.push(Step {
+                let index = steps.push(Step {
                     premise: Premise::Fact(edge.fact_index),
                     reverse: edge.reverse,
                     from: at,
@@ -971,24 +1159,30 @@ fn forward_search(
                     && edge.neighbor == goal_target
                     && distance >= *minimum
                 {
-                    return ForwardOutcome::Hit(path(&steps, index));
+                    early = Some(ForwardOutcome::Hit(steps.forward_path(index)));
+                    return std::ops::ControlFlow::Break(());
                 }
                 if edge.neighbor == Subject::Zero {
                     zero_best = Some((distance, index));
                     continue;
                 }
                 if !ordinary_only && depth >= reached {
-                    return ForwardOutcome::Cycle(cycle(&steps, index, edge.neighbor));
+                    let selected = steps.forward_path(index);
+                    early = Some(ForwardOutcome::Cycle(extract_first_cycle(
+                        &selected,
+                        edge.neighbor,
+                        "a walk with at least as many edges as reached subjects repeats a subject",
+                    )));
+                    return std::ops::ControlFlow::Break(());
                 }
-                insert_frontier(&mut next, edge.neighbor, distance, Some(index));
+                next.upsert(edge.neighbor, distance, Some(index));
             }
             if with_carriers && let Some(weight) = at.carrier_upper_weight() {
                 let distance = label.distance.add(&weight);
                 let (was_new, improved) = best.relax(Subject::Zero, &distance);
                 if improved {
                     reached += usize::from(was_new);
-                    let index = steps.len();
-                    steps.push(Step {
+                    let index = steps.push(Step {
                         premise: Premise::Carrier(at, Direction::Upper),
                         reverse: false,
                         from: at,
@@ -997,47 +1191,64 @@ fn forward_search(
                     if let Some((Subject::Zero, minimum)) = target
                         && distance >= *minimum
                     {
-                        return ForwardOutcome::Hit(path(&steps, index));
+                        early = Some(ForwardOutcome::Hit(steps.forward_path(index)));
+                        return std::ops::ControlFlow::Break(());
                     }
                     zero_best = Some((distance, index));
                 }
             }
+            std::ops::ControlFlow::Continue(())
+        });
+        if let Some(outcome) = early {
+            return outcome;
         }
         std::mem::swap(&mut frontier, &mut next);
     }
 
     ForwardOutcome::Done {
-        zero: zero_best.map(|(dist, idx)| (dist, path(&steps, idx))),
+        zero: zero_best.map(|(dist, idx)| (dist, steps.forward_path(idx))),
     }
 }
 
 /// Backward Bellman-Ford from `target != Zero` to `Subject::Zero` using
 /// `graph.incoming`, never expanding `Subject::Zero`.
 fn backward_search(graph: &OrderGraph, target: Subject, with_carriers: bool) -> BackwardOutcome {
-    if !with_carriers && graph.incoming(target).is_empty() {
-        return BackwardOutcome::Done { zero: None };
+    if graph.incoming(target).is_empty() {
+        if !with_carriers {
+            return BackwardOutcome::Done { zero: None };
+        }
+        let Some(weight) = target.carrier_lower_weight() else {
+            return BackwardOutcome::Done { zero: None };
+        };
+        return BackwardOutcome::Done {
+            zero: Some((
+                weight,
+                vec![Step {
+                    premise: Premise::Carrier(target, Direction::Lower),
+                    reverse: false,
+                    from: Subject::Zero,
+                    parent: None,
+                }],
+            )),
+        };
     }
     let mut best = SmallDistances::new();
     best.relax(target, &Weight::ZERO);
-    let mut frontier = vec![(
-        target,
-        Label {
-            distance: Weight::ZERO,
-            parent: None,
-        },
-    )];
-    let mut next: Vec<(Subject, Label)> = Vec::new();
+    let mut frontier = SmallFrontier::new();
+    frontier.upsert(target, Weight::ZERO, None);
+    let mut next = SmallFrontier::new();
     let mut reached = 1usize;
-    let mut steps = Vec::new();
+    let mut steps = SmallSteps::new();
     let mut depth = 0usize;
     let mut zero_best: Option<(Weight, usize)> = None;
+    let mut early: Option<BackwardOutcome> = None;
 
     while !frontier.is_empty() {
         next.clear();
         depth += 1;
-        for (at, label) in frontier.drain(..) {
+        frontier.pop_front_to(|at, label| {
             if at == Subject::Zero {
-                continue;
+                return std::ops::ControlFlow::Continue(());
             }
             for edge in graph.incoming(at) {
                 let distance = label.distance.add(&edge.weight);
@@ -1046,8 +1257,7 @@ fn backward_search(graph: &OrderGraph, target: Subject, with_carriers: bool) -> 
                     continue;
                 }
                 reached += usize::from(was_new);
-                let index = steps.len();
-                steps.push(Step {
+                let index = steps.push(Step {
                     premise: Premise::Fact(edge.fact_index),
                     reverse: edge.reverse,
                     from: edge.neighbor,
@@ -1058,17 +1268,22 @@ fn backward_search(graph: &OrderGraph, target: Subject, with_carriers: bool) -> 
                     continue;
                 }
                 if depth >= reached {
-                    return BackwardOutcome::Cycle(cycle_backward(&steps, index, target));
+                    let selected = steps.backward_path(index);
+                    early = Some(BackwardOutcome::Cycle(extract_first_cycle(
+                        &selected,
+                        target,
+                        "a backward walk with at least as many edges as reached subjects repeats a subject",
+                    )));
+                    return std::ops::ControlFlow::Break(());
                 }
-                insert_frontier(&mut next, edge.neighbor, distance, Some(index));
+                next.upsert(edge.neighbor, distance, Some(index));
             }
             if with_carriers && let Some(weight) = at.carrier_lower_weight() {
                 let distance = label.distance.add(&weight);
                 let (was_new, improved) = best.relax(Subject::Zero, &distance);
                 if improved {
                     reached += usize::from(was_new);
-                    let index = steps.len();
-                    steps.push(Step {
+                    let index = steps.push(Step {
                         premise: Premise::Carrier(at, Direction::Lower),
                         reverse: false,
                         from: Subject::Zero,
@@ -1077,29 +1292,17 @@ fn backward_search(graph: &OrderGraph, target: Subject, with_carriers: bool) -> 
                     zero_best = Some((distance, index));
                 }
             }
+            std::ops::ControlFlow::Continue(())
+        });
+        if let Some(outcome) = early {
+            return outcome;
         }
         std::mem::swap(&mut frontier, &mut next);
     }
 
     BackwardOutcome::Done {
-        zero: zero_best.map(|(dist, idx)| (dist, backward_path(&steps, idx))),
+        zero: zero_best.map(|(dist, idx)| (dist, steps.backward_path(idx))),
     }
-}
-
-fn insert_frontier(
-    next: &mut Vec<(Subject, Label)>,
-    subject: Subject,
-    distance: Weight,
-    parent: Option<usize>,
-) {
-    for (existing, label) in next.iter_mut() {
-        if *existing == subject {
-            label.distance = distance;
-            label.parent = parent;
-            return;
-        }
-    }
-    next.push((subject, Label { distance, parent }));
 }
 
 fn path(steps: &[Step], mut index: usize) -> Vec<Step> {
@@ -1113,19 +1316,6 @@ fn path(steps: &[Step], mut index: usize) -> Vec<Step> {
         index = parent;
     }
     selected.reverse();
-    selected
-}
-
-fn backward_path(steps: &[Step], mut index: usize) -> Vec<Step> {
-    let mut selected = Vec::new();
-    loop {
-        let step = steps[index];
-        selected.push(step);
-        let Some(parent) = step.parent else {
-            break;
-        };
-        index = parent;
-    }
     selected
 }
 
@@ -1207,15 +1397,6 @@ fn cycle(steps: &[Step], index: usize, end: Subject) -> Vec<Step> {
         &selected,
         end,
         "a walk with at least as many edges as reached subjects repeats a subject",
-    )
-}
-
-fn cycle_backward(steps: &[Step], index: usize, end: Subject) -> Vec<Step> {
-    let selected = backward_path(steps, index);
-    extract_first_cycle(
-        &selected,
-        end,
-        "a backward walk with at least as many edges as reached subjects repeats a subject",
     )
 }
 
