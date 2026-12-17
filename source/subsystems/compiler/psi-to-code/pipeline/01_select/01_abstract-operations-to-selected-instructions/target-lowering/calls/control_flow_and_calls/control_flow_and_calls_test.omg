@@ -1,5 +1,6 @@
 use call_routing.omg as cr;
 use control_flow_and_calls.omg as cfc;
+use roster_and_borrowed_calls.omg as rbc;
 use terminator.omg as term;
 
 public trait ControlFlowAndCallsTests {
@@ -695,4 +696,359 @@ public machine test_call_contract_opened_args_and_structural_routing()
     mutable one_slot: [u64; 1];
     let cap_err: |cfc|::ClassifiedBlockParamsSummary = |cfc|::classify_block_structural_params_into(@two_owned[..], @mutable one_slot[..]);
     require_true(cap_err.error == |cfc|::ERR_OWNED_CAPACITY_EXCEEDED && cap_err.owned_count == 1u64);
+}
+
+public machine test_roster_structural_argument_and_array_view_loans()
+    satisfies ControlFlowAndCallsTests::run
+    crashes? Trap
+    reaches none
+{
+    let ref16: |rbc|::ShapeKey = |rbc|::ShapeKey { is_borrowed_ref: true, byte_size: 16u64, alignment: 8u64 };
+    let ref8: |rbc|::ShapeKey = |rbc|::ShapeKey { is_borrowed_ref: true, byte_size: 8u64, alignment: 8u64 };
+
+    // 1. fixed_array_view_argument: byte window with BoundedView (stored_extent = 8)
+    mutable fv: |rbc|::FixedArrayViewSpec;
+    fv.place = 7u64;
+    fv.access = |cfc|::ACCESS_SHARED_BORROW;
+    fv.path_empty = true;
+    fv.root_type = 100u64;
+    fv.root_byte_size = 24u64;
+    fv.root_is_borrowed_byte_carrier = false;
+    fv.root_is_bounded_byte_view = true;
+    fv.callee_type = 200u64;
+    fv.shape = ref16;
+    fv.carrier_byte_size = 16u64;
+    fv.carrier_alignment = 8u64;
+    fv.has_byte_window = true;
+    fv.byte_window_backing_offset = 8u64;
+    fv.byte_window_offset = 4u64;
+    fv.byte_window_length = 12u64;
+    fv.byte_window_backing_length = 64u64;
+    fv.unchanged_presentation = false;
+    fv.source_kind = |rbc|::ARG_SRC_PLACEMENT;
+    fv.source_op_or_block = 3u64;
+    let fv_byte: |rbc|::TargetArgOut = |rbc|::fixed_array_view_argument(fv);
+    require_true(fv_byte.err == |rbc|::RBC_OK && fv_byte.matched);
+    require_true(fv_byte.source_byte_offset == 12u64);
+    require_true(fv_byte.has_fixed_array_length && fv_byte.fixed_array_length == 12u64);
+    require_true(fv_byte.has_element_stride && fv_byte.element_stride == 1u64);
+
+    // Negative twin: non-bounded byte view checks backing_length (8 + 64 > 24 -> TYPE_MISMATCH)
+    fv.root_is_bounded_byte_view = false;
+    let fv_over: |rbc|::TargetArgOut = |rbc|::fixed_array_view_argument(fv);
+    require_true(fv_over.err == |rbc|::RBC_ERR_TYPE_MISMATCH && !fv_over.matched);
+
+    // Early none when root_type == callee_type && root_is_borrowed_byte_carrier && path_empty
+    fv.root_is_borrowed_byte_carrier = true;
+    fv.callee_type = 100u64;
+    let fv_none: |rbc|::TargetArgOut = |rbc|::fixed_array_view_argument(fv);
+    require_true(fv_none.err == |rbc|::RBC_OK && !fv_none.matched);
+
+    // Fixed element array extent: 5 elements of (size=6, align=4) -> stride=8, extent=40
+    mutable fe: |rbc|::FixedArrayViewSpec;
+    fe.place = 9u64;
+    fe.access = |cfc|::ACCESS_MUTABLE_BORROW;
+    fe.path_empty = true;
+    fe.root_type = 101u64;
+    fe.root_byte_size = 48u64;
+    fe.callee_type = 201u64;
+    fe.shape = ref16;
+    fe.carrier_byte_size = 16u64;
+    fe.carrier_alignment = 8u64;
+    fe.has_elem_extent = true;
+    fe.elem_backing_offset = 8u64;
+    fe.elem_length = 5u64;
+    fe.elem_is_fixed_array = true;
+    fe.elem_byte_size = 6u64;
+    fe.elem_alignment = 4u64;
+    fe.unchanged_presentation = false;
+    fe.source_kind = |rbc|::ARG_SRC_STRUCTURAL_HOME;
+    fe.source_op_or_block = 42u64;
+    let fe_ok: |rbc|::TargetArgOut = |rbc|::fixed_array_view_argument(fe);
+    require_true(fe_ok.err == |rbc|::RBC_OK && fe_ok.matched);
+    require_true(fe_ok.has_element_stride && fe_ok.element_stride == 8u64);
+    require_true(fe_ok.has_fixed_array_length && fe_ok.fixed_array_length == 5u64);
+
+    // Unchanged presentation clears fixed_array_length & element_stride
+    fe.unchanged_presentation = true;
+    let fe_unchanged: |rbc|::TargetArgOut = |rbc|::fixed_array_view_argument(fe);
+    require_true(fe_unchanged.err == |rbc|::RBC_OK && fe_unchanged.matched);
+    require_true(!fe_unchanged.has_fixed_array_length && !fe_unchanged.has_element_stride);
+
+    // Negative twin: stride * length overflows root_byte_size (8 + 8*6 = 56 > 48)
+    fe.elem_length = 6u64;
+    require_true(|rbc|::fixed_array_view_argument(fe).err == |rbc|::RBC_ERR_TYPE_MISMATCH);
+
+    // 2. local_array_loan: accepts reading borrow with affine/unrestricted and empty claims
+    mutable ll: |rbc|::LocalArrayLoanSpec;
+    ll.has_op_result = true;
+    ll.result_place_matches = true;
+    ll.result_multiplicity = |cfc|::MULT_AFFINE;
+    ll.result_claims_empty = true;
+    ll.producer_op = 77u64;
+    ll.view_spec = fe;
+    ll.view_spec.elem_length = 5u64;
+    ll.view_spec.unchanged_presentation = false;
+    let ll_ok: |rbc|::TargetArgOut = |rbc|::local_array_loan(ll);
+    require_true(ll_ok.err == |rbc|::RBC_OK && ll_ok.matched && ll_ok.source_op_or_block == 77u64);
+    require_true(ll_ok.source_kind == |rbc|::ARG_SRC_STRUCTURAL_HOME);
+
+    // Negative twin: MULT_LINEAR or non-empty claims rejected (returns unmatched none)
+    ll.result_multiplicity = |rbc|::MULT_LINEAR;
+    require_true(!|rbc|::local_array_loan(ll).matched && |rbc|::local_array_loan(ll).err == |rbc|::RBC_OK);
+    ll.result_multiplicity = |cfc|::MULT_UNRESTRICTED;
+    ll.result_claims_empty = false;
+    require_true(!|rbc|::local_array_loan(ll).matched);
+
+    // 3. lower_roster_structural_argument across all 5 tiers
+    // Tier 1: owned_owner_home (EstablishByteSequenceConcatenation)
+    mutable ra: |rbc|::RosterArgSpec;
+    ra.place = 12u64;
+    ra.access = |cfc|::ACCESS_SHARED_BORROW;
+    ra.path_empty = true;
+    ra.callee_type = 300u64;
+    ra.callee_access = |cfc|::ACCESS_SHARED_BORROW;
+    ra.callee_multiplicity = |cfc|::MULT_UNRESTRICTED;
+    ra.callee_quals_empty = true;
+    ra.callee_proj_quals_empty = true;
+    ra.shape = ref8;
+    ra.is_owner_loan_param = true;
+    ra.has_local_home = true;
+    ra.home_is_concat_op_result = true;
+    ra.home_producer_op = 91u64;
+    ra.home_matches_owner_loan = true;
+    ra.home_owner_param_shape = ref8;
+    let t1: |rbc|::TargetArgOut = |rbc|::lower_roster_structural_argument(ra);
+    require_true(t1.err == |rbc|::RBC_OK && t1.matched && t1.source_kind == |rbc|::ARG_SRC_STRUCTURAL_HOME && t1.source_op_or_block == 91u64);
+
+    // Tier 2: established byte view 16B SharedBorrow
+    ra.has_local_home = false;
+    ra.has_established_view = true;
+    ra.established_view_source_kind = |rbc|::ARG_SRC_ESTABLISHED_BYTE_VIEW;
+    ra.established_view_op_or_block = 55u64;
+    ra.established_view_type = 300u64;
+    ra.callee_is_immutable_byte_carrier = true;
+    ra.shape = ref16;
+    let t2: |rbc|::TargetArgOut = |rbc|::lower_roster_structural_argument(ra);
+    require_true(t2.err == |rbc|::RBC_OK && t2.matched && t2.source_kind == |rbc|::ARG_SRC_ESTABLISHED_BYTE_VIEW && t2.source_op_or_block == 55u64);
+
+    // Negative twin Tier 2: MutableBorrow on immutable byte view fails closed
+    ra.access = |cfc|::ACCESS_MUTABLE_BORROW;
+    require_true(|rbc|::lower_roster_structural_argument(ra).err == |rbc|::RBC_ERR_TYPE_MISMATCH);
+
+    // Tier 3: unknown place when neither param nor result nor local_array_loan matches
+    ra.has_established_view = false;
+    ra.access = |cfc|::ACCESS_SHARED_BORROW;
+    ra.callee_access = |cfc|::ACCESS_SHARED_BORROW;
+    require_true(|rbc|::lower_roster_structural_argument(ra).err == |rbc|::RBC_ERR_UNKNOWN_PLACE);
+
+    // Tier 5: BYTE_CARRIER_BOUNDED_OWNED subloan + capacity overrun negative twin
+    ra.has_param_source = true;
+    ra.param_access = |cfc|::ACCESS_MUTABLE_BORROW;
+    ra.param_multiplicity = |cfc|::MULT_UNRESTRICTED;
+    ra.param_proj_quals_empty = true;
+    ra.param_type_matches_structural = true;
+    ra.source_structural_type = 400u64;
+    ra.source_byte_size = 40u64;
+    ra.byte_carrier_kind = |rbc|::BYTE_CARRIER_BOUNDED_OWNED;
+    ra.byte_field_capacity = 24u64;
+    ra.source_byte_offset = 8u64;
+    ra.callee_is_borrowed_byte_view = true;
+    ra.callee_is_shared_readable_byte_view = true;
+    ra.projected_param_shape = ref16;
+    ra.shape = ref16;
+    let t5: |rbc|::TargetArgOut = |rbc|::lower_roster_structural_argument(ra);
+    require_true(t5.err == |rbc|::RBC_OK && t5.matched && t5.source_byte_offset == 8u64 && t5.root_type == 400u64);
+
+    // Negative twin Tier 5: WriteOnlyBorrow forbidden on borrowed byte view
+    ra.access = |cfc|::ACCESS_WRITE_ONLY_BORROW;
+    ra.callee_access = |cfc|::ACCESS_WRITE_ONLY_BORROW;
+    require_true(|rbc|::lower_roster_structural_argument(ra).err == |rbc|::RBC_ERR_TYPE_MISMATCH);
+
+    // Negative twin Tier 5: offset + 8 + capacity > source_byte_size (8 + 8 + 32 = 48 > 40)
+    ra.access = |cfc|::ACCESS_SHARED_BORROW;
+    ra.callee_access = |cfc|::ACCESS_SHARED_BORROW;
+    ra.byte_field_capacity = 32u64;
+    require_true(|rbc|::lower_roster_structural_argument(ra).err == |rbc|::RBC_ERR_TYPE_MISMATCH);
+}
+
+public machine test_borrowed_calls_storage_window_views_and_byte_arguments()
+    satisfies ControlFlowAndCallsTests::run
+    crashes? Trap
+    reaches none
+{
+    let ref16: |rbc|::ShapeKey = |rbc|::ShapeKey { is_borrowed_ref: true, byte_size: 16u64, alignment: 8u64 };
+    let ref8: |rbc|::ShapeKey = |rbc|::ShapeKey { is_borrowed_ref: true, byte_size: 8u64, alignment: 8u64 };
+
+    // 1. lower_borrowed_storage_argument: owned arrival & mutable->shared reborrow
+    mutable bs: |rbc|::BorrowedStorageArgSpec;
+    bs.place = 5u64;
+    bs.access = |cfc|::ACCESS_SHARED_BORROW;
+    bs.decl_access = |cfc|::ACCESS_SHARED_BORROW;
+    bs.decl_multiplicity = |cfc|::MULT_UNRESTRICTED;
+    bs.decl_type = 500u64;
+    bs.dest_shape = ref8;
+    bs.root_resolved = true;
+    bs.root_type = 501u64;
+    bs.root_access = |cfc|::ACCESS_OWNED;
+    bs.in_owned_arrivals = true;
+    bs.selected_type = 500u64;
+    bs.param_shape = ref8;
+    bs.offset = 16u64;
+    bs.source_kind = |rbc|::ARG_SRC_BLOCK_PARAM;
+    bs.source_op_or_block = 3u64;
+    let bs_ok: |rbc|::TargetArgOut = |rbc|::lower_borrowed_storage_argument(bs);
+    require_true(bs_ok.err == |rbc|::RBC_OK && bs_ok.matched && bs_ok.source_byte_offset == 16u64);
+
+    // Negative twin: ACCESS_OWNED without in_owned_arrivals fails closed
+    bs.in_owned_arrivals = false;
+    require_true(|rbc|::lower_borrowed_storage_argument(bs).err == |rbc|::RBC_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    // Negative twin: SharedBorrow root cannot grant MutableBorrow arg
+    bs.root_access = |cfc|::ACCESS_SHARED_BORROW;
+    bs.access = |cfc|::ACCESS_MUTABLE_BORROW;
+    bs.decl_access = |cfc|::ACCESS_MUTABLE_BORROW;
+    require_true(|rbc|::lower_borrowed_storage_argument(bs).err == |rbc|::RBC_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    // 2. lower_address_join_window_argument
+    mutable aj: |rbc|::StoredDescriptorArgSpec;
+    aj.in_address_joins = true;
+    aj.place = 8u64;
+    aj.access = |cfc|::ACCESS_SHARED_BORROW;
+    aj.decl_access = |cfc|::ACCESS_SHARED_BORROW;
+    aj.decl_multiplicity = |cfc|::MULT_AFFINE;
+    aj.decl_type = 600u64;
+    aj.dest_shape = ref16;
+    aj.root_resolved = true;
+    aj.root_type = 601u64;
+    aj.root_backing_bytes = 64u64;
+    aj.projection_accessible = true;
+    aj.regions_valid = true;
+    aj.pointer_slots_empty = true;
+    aj.geometry_matches = true;
+    aj.projected_bytes = 16u64;
+    aj.projected_align = 8u64;
+    aj.offset = 48u64;
+    aj.source_kind = |rbc|::ARG_SRC_BLOCK_PARAM;
+    aj.source_op_or_block = 11u64;
+    let aj_ok: |rbc|::TargetArgOut = |rbc|::lower_address_join_window_argument(aj);
+    require_true(aj_ok.err == |rbc|::RBC_OK && aj_ok.matched && aj_ok.source_byte_offset == 48u64);
+
+    // Negative twin: offset + projected_bytes > root_backing_bytes (56 + 16 > 64)
+    aj.offset = 56u64;
+    require_true(|rbc|::lower_address_join_window_argument(aj).err == |rbc|::RBC_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    // 3. resolve_established_view_source: ElementView & ByteView + negative twins
+    mutable ev: |rbc|::EstablishedViewSpec;
+    ev.in_live_views = true;
+    ev.in_structural_homes = false;
+    ev.is_view_descriptor = true;
+    ev.producer_op = 88u64;
+    ev.view_type = 700u64;
+    ev.is_element_view = true;
+    ev.resolved_identity = 700u64;
+    ev.resolved_access = |cfc|::ACCESS_MUTABLE_BORROW;
+    ev.path_empty = true;
+    ev.arg_access = |cfc|::ACCESS_SHARED_BORROW;
+    let ev_ok: |rbc|::EstablishedViewOut = |rbc|::resolve_established_view_source(ev);
+    require_true(ev_ok.err == |rbc|::RBC_OK && ev_ok.matched && ev_ok.source_kind == |rbc|::ARG_SRC_ESTABLISHED_ELEMENT_VIEW && ev_ok.producer_op == 88u64);
+
+    // Negative twin: MutableBorrow arg against SharedBorrow referent fails closed
+    ev.arg_access = |cfc|::ACCESS_MUTABLE_BORROW;
+    ev.resolved_access = |cfc|::ACCESS_SHARED_BORROW;
+    require_true(|rbc|::resolve_established_view_source(ev).err == |rbc|::RBC_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    // 4. lower_borrowed_call_argument: Referent path delegate, EstablishPrimitiveLocal, and prepared param
+    mutable bc: |rbc|::BorrowedCallArgSpec;
+    bc.place = 15u64;
+    bc.access = |cfc|::ACCESS_SHARED_BORROW;
+    bc.path_empty = false;
+    bc.path_contains_referent = true;
+    bc.decl_access = |cfc|::ACCESS_SHARED_BORROW;
+    bc.decl_multiplicity = |cfc|::MULT_UNRESTRICTED;
+    bc.decl_type = 800u64;
+    bc.dest_shape = ref8;
+    let bc_ref: |rbc|::TargetArgOut = |rbc|::lower_borrowed_call_argument(bc);
+    require_true(bc_ref.err == |rbc|::RBC_OK && bc_ref.matched && bc_ref.source_kind == |rbc|::ARG_SRC_REFERENT_PATH_DELEGATE);
+
+    // EstablishPrimitiveLocal direct referent
+    bc.path_empty = true;
+    bc.path_contains_referent = false;
+    bc.has_home = true;
+    bc.home_is_primitive_local = true;
+    bc.home_producer_op = 123u64;
+    bc.home_type = 800u64;
+    bc.home_access = |cfc|::ACCESS_MUTABLE_BORROW;
+    bc.home_byte_size = 8u64;
+    bc.decl_is_primitive_referent = true;
+    bc.referent_matches = true;
+    let bc_prim: |rbc|::TargetArgOut = |rbc|::lower_borrowed_call_argument(bc);
+    require_true(bc_prim.err == |rbc|::RBC_OK && bc_prim.matched && bc_prim.source_kind == |rbc|::ARG_SRC_ESTABLISHED_PRIMITIVE_LOCAL && bc_prim.source_op_or_block == 123u64);
+
+    // 5. lower_borrowed_byte_argument: 8B BoundedView vs 16B carrier across Tiers 1, 2, 3, 4
+    mutable bb: |rbc|::BorrowedByteArgSpec;
+    bb.place = 21u64;
+    bb.access = |cfc|::ACCESS_SHARED_BORROW;
+    bb.path_empty = true;
+    bb.decl_access = |cfc|::ACCESS_SHARED_BORROW;
+    bb.decl_multiplicity = |cfc|::MULT_UNRESTRICTED;
+    bb.decl_type = 900u64;
+    bb.decl_is_bounded_byte_view = false;
+    bb.decl_is_byte_or_elem_view_param = true;
+    bb.dest_shape = ref16;
+    bb.referent_matches = true;
+    // Tier 1: completed_descriptor
+    bb.has_completed_desc = true;
+    bb.completed_desc_op = 44u64;
+    bb.completed_desc_type = 900u64;
+    bb.completed_desc_access_valid = true;
+    bb.completed_desc_access = |cfc|::ACCESS_MUTABLE_BORROW;
+    bb.completed_desc_home_matches = true;
+    let bb_t1: |rbc|::TargetArgOut = |rbc|::lower_borrowed_byte_argument(bb);
+    require_true(bb_t1.err == |rbc|::RBC_OK && bb_t1.matched && bb_t1.source_op_or_block == 44u64);
+
+    // Tier 2: established_view_source (8B BoundedView shape)
+    bb.has_completed_desc = false;
+    bb.decl_is_bounded_byte_view = true;
+    bb.dest_shape = ref8;
+    bb.established_view = ev;
+    bb.established_view.is_element_view = false;
+    bb.established_view.view_type = 900u64;
+    bb.established_view.arg_access = |cfc|::ACCESS_SHARED_BORROW;
+    bb.established_view.resolved_access = |cfc|::ACCESS_SHARED_BORROW;
+    let bb_t2: |rbc|::TargetArgOut = |rbc|::lower_borrowed_byte_argument(bb);
+    require_true(bb_t2.err == |rbc|::RBC_OK && bb_t2.matched && bb_t2.source_kind == |rbc|::ARG_SRC_ESTABLISHED_BYTE_VIEW);
+
+    // Tier 3: block_views / owned_arrivals -> RBC_ERR_STATE_BINDING_MISMATCH when neither borrow nor owned transfer applies
+    bb.established_view.in_live_views = false;
+    bb.in_block_views_or_owned = true;
+    bb.has_block_param = true;
+    bb.block_id = 5u64;
+    bb.block_param_type = 900u64;
+    bb.block_param_access = |cfc|::ACCESS_OWNED;
+    bb.block_param_mult = |cfc|::MULT_UNRESTRICTED;
+    bb.block_desc_access_valid = true;
+    bb.block_desc_access = |cfc|::ACCESS_OWNED;
+    bb.access = |cfc|::ACCESS_OWNED;
+    bb.decl_access = |cfc|::ACCESS_OWNED;
+    bb.descriptor_value_transfer_matches = false;
+    require_true(|rbc|::lower_borrowed_byte_argument(bb).err == |rbc|::RBC_ERR_STATE_BINDING_MISMATCH);
+
+    // Positive twin Tier 3: descriptor_value_transfer_matches = true succeeds
+    bb.descriptor_value_transfer_matches = true;
+    let bb_t3: |rbc|::TargetArgOut = |rbc|::lower_borrowed_byte_argument(bb);
+    require_true(bb_t3.err == |rbc|::RBC_OK && bb_t3.matched && bb_t3.source_kind == |rbc|::ARG_SRC_BLOCK_PARAM && bb_t3.source_op_or_block == 5u64);
+
+    // Tier 4: prepared parameter
+    bb.in_block_views_or_owned = false;
+    bb.access = |cfc|::ACCESS_SHARED_BORROW;
+    bb.decl_access = |cfc|::ACCESS_SHARED_BORROW;
+    bb.has_prepared_param = true;
+    bb.prepared_param_type = 900u64;
+    bb.prepared_param_access = |cfc|::ACCESS_SHARED_BORROW;
+    bb.prepared_param_mult = |cfc|::MULT_UNRESTRICTED;
+    bb.prepared_proj_quals_valid = true;
+    bb.prepared_param_shape = ref8;
+    let bb_t4: |rbc|::TargetArgOut = |rbc|::lower_borrowed_byte_argument(bb);
+    require_true(bb_t4.err == |rbc|::RBC_OK && bb_t4.matched && bb_t4.source_kind == |rbc|::ARG_SRC_PLACEMENT);
 }

@@ -1,0 +1,1141 @@
+// 1:1 port of target-lowering:
+//   - `target_lowering/unit/roster_arguments.rs`: `lower_structural_argument`,
+//     `owned_owner_home`, `local_array_loan`, `fixed_array_view_argument`
+//   - `target_lowering/control_flow/calls/borrowed_calls.rs`: `direct_referent`,
+//     `argument`, `storage_argument`, `address_join_window_argument`,
+//     `stored_descriptor_argument`, `established_view_source`, `byte_argument`
+
+use control_flow_and_calls.omg as cfc;
+
+public const RBC_OK: u8 = 0u8;
+public const RBC_ERR_TYPE_MISMATCH: u8 = 1u8;
+public const RBC_ERR_UNKNOWN_PLACE: u8 = 2u8;
+public const RBC_ERR_TYPE_TOO_LARGE: u8 = 3u8;
+public const RBC_ERR_UNSUPPORTED_CONTROL_FLOW: u8 = 4u8;
+public const RBC_ERR_STATE_BINDING_MISMATCH: u8 = 5u8;
+
+public const MULT_LINEAR: u8 = 2u8;
+
+public const U32_MAX: u64 = 4294967295u64;
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public const ARG_SRC_NONE: u8 = 0u8;
+public const ARG_SRC_STRUCTURAL_HOME: u8 = 1u8;
+public const ARG_SRC_ESTABLISHED_BYTE_VIEW: u8 = 2u8;
+public const ARG_SRC_ESTABLISHED_ELEMENT_VIEW: u8 = 3u8;
+public const ARG_SRC_ESTABLISHED_PRIMITIVE_LOCAL: u8 = 4u8;
+public const ARG_SRC_BLOCK_PARAM: u8 = 5u8;
+public const ARG_SRC_PLACEMENT: u8 = 6u8;
+public const ARG_SRC_REFERENT_PATH_DELEGATE: u8 = 7u8;
+
+public const BYTE_CARRIER_NONE: u8 = 0u8;
+public const BYTE_CARRIER_BOUNDED_OWNED: u8 = 1u8;
+public const BYTE_CARRIER_BORROWED_SHARED_VIEW: u8 = 2u8;
+public const BYTE_CARRIER_OTHER: u8 = 3u8;
+
+public data ShapeKey [copy] {
+    is_borrowed_ref: bool;
+    byte_size: u64;
+    alignment: u64;
+}
+
+public data TargetArgOut [copy] {
+    err: u8;
+    matched: bool;
+    place: u64;
+    access: u8;
+    root_type: u64;
+    structural_type: u64;
+    source_byte_offset: u64;
+    has_fixed_array_length: bool;
+    fixed_array_length: u64;
+    has_element_stride: bool;
+    element_stride: u64;
+    source_kind: u8;
+    source_op_or_block: u64;
+}
+
+machine shape_eq(
+    a: ShapeKey,
+    b: ShapeKey
+) -> bool {
+    a.is_borrowed_ref == b.is_borrowed_ref && a.byte_size == b.byte_size && a.alignment == b.alignment
+}
+
+machine borrowed_ref_shape(
+    byte_size: u64,
+    alignment: u64
+) -> ShapeKey {
+    ShapeKey {
+        is_borrowed_ref: true,
+        byte_size: byte_size,
+        alignment: alignment
+    }
+}
+
+machine err_arg(
+    code: u8
+) -> TargetArgOut {
+    TargetArgOut {
+        err: code,
+        matched: false,
+        place: 0u64,
+        access: 0u8,
+        root_type: 0u64,
+        structural_type: 0u64,
+        source_byte_offset: 0u64,
+        has_fixed_array_length: false,
+        fixed_array_length: 0u64,
+        has_element_stride: false,
+        element_stride: 0u64,
+        source_kind: ARG_SRC_NONE,
+        source_op_or_block: 0u64
+    }
+}
+
+machine none_arg(
+) -> TargetArgOut {
+    TargetArgOut {
+        err: RBC_OK,
+        matched: false,
+        place: 0u64,
+        access: 0u8,
+        root_type: 0u64,
+        structural_type: 0u64,
+        source_byte_offset: 0u64,
+        has_fixed_array_length: false,
+        fixed_array_length: 0u64,
+        has_element_stride: false,
+        element_stride: 0u64,
+        source_kind: ARG_SRC_NONE,
+        source_op_or_block: 0u64
+    }
+}
+
+machine checked_align_up_u32(
+    size: u64,
+    align: u64
+) -> u64 {
+    match align == 0u64 || size > U32_MAX || align > U32_MAX {
+        true -> U64_MAX,
+        false -> {
+            let rem: u64 = size % align;
+            match rem == 0u64 {
+                true -> size,
+                false -> {
+                    let add: u64 = align - rem;
+                    match size <= U32_MAX - add {
+                        true -> size + add,
+                        false -> U64_MAX
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine checked_mul_u64_loop(
+    a: u64,
+    b: u64,
+    acc: u64
+) -> u64
+    terminates by b
+{
+    match b == 0u64 {
+        true -> acc,
+        false -> {
+            let odd: bool = (b & 1u64) == 1u64;
+            match odd && acc > U64_MAX - a {
+                true -> U64_MAX,
+                false -> {
+                    let next_acc: u64 = match odd {
+                        true -> acc + a,
+                        false -> acc
+                    };
+                    let next_b: u64 = b / 2u64;
+                    match next_b == 0u64 {
+                        true -> next_acc,
+                        false ->
+                            match a <= 9223372036854775807u64 {
+                                true -> checked_mul_u64_loop(a + a, next_b, next_acc),
+                                false -> U64_MAX
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine checked_mul_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a == 0u64 || b == 0u64 {
+        true -> 0u64,
+        false -> checked_mul_u64_loop(a, b, 0u64)
+    }
+}
+
+machine is_reading_borrow(
+    access: u8
+) -> bool {
+    access == |cfc|::ACCESS_SHARED_BORROW || access == |cfc|::ACCESS_MUTABLE_BORROW
+}
+
+machine is_exclusive_borrow(
+    access: u8
+) -> bool {
+    access == |cfc|::ACCESS_MUTABLE_BORROW || access == |cfc|::ACCESS_WRITE_ONLY_BORROW
+}
+
+machine is_any_borrow(
+    access: u8
+) -> bool {
+    access == |cfc|::ACCESS_SHARED_BORROW || access == |cfc|::ACCESS_MUTABLE_BORROW || access == |cfc|::ACCESS_WRITE_ONLY_BORROW
+}
+
+machine is_nonlinear_mult(
+    m: u8
+) -> bool {
+    m == |cfc|::MULT_UNRESTRICTED || m == |cfc|::MULT_AFFINE
+}
+
+machine borrow_access_admits(
+    source_access: u8,
+    arg_access: u8
+) -> bool {
+    match source_access == |cfc|::ACCESS_MUTABLE_BORROW {
+        true -> arg_access != |cfc|::ACCESS_OWNED,
+        false ->
+            match source_access == |cfc|::ACCESS_SHARED_BORROW {
+                true -> arg_access == |cfc|::ACCESS_SHARED_BORROW,
+                false ->
+                    match source_access == |cfc|::ACCESS_WRITE_ONLY_BORROW {
+                        true -> arg_access == |cfc|::ACCESS_WRITE_ONLY_BORROW,
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine access_admits_referent(
+    arg_access: u8,
+    referent_access: u8
+) -> bool {
+    match arg_access == |cfc|::ACCESS_SHARED_BORROW {
+        true -> referent_access == |cfc|::ACCESS_SHARED_BORROW || referent_access == |cfc|::ACCESS_MUTABLE_BORROW,
+        false ->
+            match arg_access == |cfc|::ACCESS_MUTABLE_BORROW {
+                true -> referent_access == |cfc|::ACCESS_MUTABLE_BORROW,
+                false -> false
+            }
+    }
+}
+
+// =========================================================================
+// 1. unit/roster_arguments.rs
+// =========================================================================
+
+public data FixedArrayViewSpec [copy] {
+    place: u64;
+    access: u8;
+    path_empty: bool;
+    root_type: u64;
+    root_byte_size: u64;
+    root_is_borrowed_byte_carrier: bool;
+    root_is_bounded_byte_view: bool;
+    callee_type: u64;
+    shape: ShapeKey;
+    carrier_byte_size: u64;
+    carrier_alignment: u64;
+    // Fixed byte array window arm
+    has_byte_window: bool;
+    byte_window_backing_offset: u64;
+    byte_window_offset: u64;
+    byte_window_length: u64;
+    byte_window_backing_length: u64;
+    // Fixed element array extent arm
+    has_elem_extent: bool;
+    elem_backing_offset: u64;
+    elem_length: u64;
+    elem_is_fixed_array: bool;
+    elem_byte_size: u64;
+    elem_alignment: u64;
+    // Presentation check
+    unchanged_presentation: bool;
+    source_kind: u8;
+    source_op_or_block: u64;
+}
+
+public machine fixed_array_view_argument(
+    spec: FixedArrayViewSpec
+) -> TargetArgOut {
+    match spec.path_empty && spec.root_type == spec.callee_type && spec.root_is_borrowed_byte_carrier {
+        true -> none_arg(),
+        false ->
+            match spec.has_byte_window {
+                true ->
+                    match spec.byte_window_backing_offset > U32_MAX || spec.byte_window_offset > U32_MAX || spec.byte_window_backing_offset > U32_MAX - spec.byte_window_offset {
+                        true -> err_arg(RBC_ERR_TYPE_TOO_LARGE),
+                        false -> {
+                            let off: u64 = spec.byte_window_backing_offset + spec.byte_window_offset;
+                            let stored_extent: u64 = match spec.path_empty && spec.root_is_bounded_byte_view {
+                                true -> 8u64,
+                                false -> spec.byte_window_backing_length
+                            };
+                            let end_ok: bool = spec.byte_window_backing_offset <= U64_MAX - stored_extent && spec.byte_window_backing_offset + stored_extent <= spec.root_byte_size;
+                            match !shape_eq(spec.shape, borrowed_ref_shape(spec.carrier_byte_size, spec.carrier_alignment)) || !end_ok {
+                                true -> err_arg(RBC_ERR_TYPE_MISMATCH),
+                                false -> {
+                                    let unchanged: bool = spec.path_empty && spec.unchanged_presentation;
+                                    TargetArgOut {
+                                        err: RBC_OK,
+                                        matched: true,
+                                        place: spec.place,
+                                        access: spec.access,
+                                        root_type: spec.root_type,
+                                        structural_type: spec.callee_type,
+                                        source_byte_offset: off,
+                                        has_fixed_array_length: !unchanged,
+                                        fixed_array_length: match !unchanged {
+                                            true -> spec.byte_window_length,
+                                            false -> 0u64
+                                        },
+                                        has_element_stride: !unchanged,
+                                        element_stride: match !unchanged {
+                                            true -> 1u64,
+                                            false -> 0u64
+                                        },
+                                        source_kind: spec.source_kind,
+                                        source_op_or_block: spec.source_op_or_block
+                                    }
+                                }
+                            }
+                        }
+                    },
+                false ->
+                    match spec.has_elem_extent {
+                        false -> none_arg(),
+                        true ->
+                            match !spec.elem_is_fixed_array {
+                                true -> err_arg(RBC_ERR_TYPE_MISMATCH),
+                                false -> {
+                                    let stride: u64 = checked_align_up_u32(spec.elem_byte_size, spec.elem_alignment);
+                                    match stride == U64_MAX {
+                                        true -> err_arg(RBC_ERR_TYPE_TOO_LARGE),
+                                        false -> {
+                                            let extent: u64 = checked_mul_u64(stride, spec.elem_length);
+                                            let end_ok: bool = extent != U64_MAX && spec.elem_backing_offset <= U64_MAX - extent && spec.elem_backing_offset + extent <= spec.root_byte_size;
+                                            match !shape_eq(spec.shape, borrowed_ref_shape(spec.carrier_byte_size, spec.carrier_alignment)) || !end_ok {
+                                                true -> err_arg(RBC_ERR_TYPE_MISMATCH),
+                                                false -> {
+                                                    let unchanged: bool = spec.path_empty && spec.unchanged_presentation;
+                                                    TargetArgOut {
+                                                        err: RBC_OK,
+                                                        matched: true,
+                                                        place: spec.place,
+                                                        access: spec.access,
+                                                        root_type: spec.root_type,
+                                                        structural_type: spec.callee_type,
+                                                        source_byte_offset: spec.elem_backing_offset,
+                                                        has_fixed_array_length: !unchanged,
+                                                        fixed_array_length: match !unchanged {
+                                                            true -> spec.elem_length,
+                                                            false -> 0u64
+                                                        },
+                                                        has_element_stride: !unchanged,
+                                                        element_stride: match !unchanged {
+                                                            true -> stride,
+                                                            false -> 0u64
+                                                        },
+                                                        source_kind: spec.source_kind,
+                                                        source_op_or_block: spec.source_op_or_block
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public data LocalArrayLoanSpec [copy] {
+    has_op_result: bool;
+    result_place_matches: bool;
+    result_multiplicity: u8;
+    result_claims_empty: bool;
+    producer_op: u64;
+    view_spec: FixedArrayViewSpec;
+}
+
+public machine local_array_loan(
+    spec: LocalArrayLoanSpec
+) -> TargetArgOut {
+    match !spec.has_op_result || !spec.result_place_matches || !is_reading_borrow(spec.view_spec.access) || spec.result_multiplicity == MULT_LINEAR
+            || !spec.result_claims_empty {
+        true -> none_arg(),
+        false -> {
+            mutable vs: FixedArrayViewSpec = spec.view_spec;
+            vs.source_kind = ARG_SRC_STRUCTURAL_HOME;
+            vs.source_op_or_block = spec.producer_op;
+            fixed_array_view_argument(vs)
+        }
+    }
+}
+
+public data RosterArgSpec [copy] {
+    place: u64;
+    access: u8;
+    path_empty: bool;
+    callee_type: u64;
+    callee_access: u8;
+    callee_multiplicity: u8;
+    callee_quals_empty: bool;
+    callee_proj_quals_empty: bool;
+    shape: ShapeKey;
+    // Tier 1: owned_owner_home (EstablishByteSequenceConcatenation)
+    is_owner_loan_param: bool;
+    has_local_home: bool;
+    home_is_concat_op_result: bool;
+    home_producer_op: u64;
+    home_matches_owner_loan: bool;
+    home_owner_param_shape: ShapeKey;
+    // Tier 2: established byte view / block source
+    has_established_view: bool;
+    established_view_source_kind: u8;
+    established_view_op_or_block: u64;
+    established_view_type: u64;
+    callee_is_immutable_byte_carrier: bool;
+    // Tier 3: source parameter / projected result / local array loan
+    has_param_source: bool;
+    param_access: u8;
+    param_multiplicity: u8;
+    param_proj_quals_empty: bool;
+    param_type_matches_structural: bool;
+    has_result_source: bool;
+    source_structural_type: u64;
+    source_byte_size: u64;
+    // Tier 4 & 5: projection and byte-field capacity
+    local_loan: LocalArrayLoanSpec;
+    param_array_view: FixedArrayViewSpec;
+    byte_carrier_kind: u8;
+    byte_field_capacity: u64;
+    callee_is_shared_readable_byte_view: bool;
+    callee_is_borrowed_byte_view: bool;
+    callee_is_matching_bounded_owner: bool;
+    projected_type: u64;
+    projected_shape_bytes: u64;
+    projected_param_shape: ShapeKey;
+    source_byte_offset: u64;
+    borrowed_presentation_unchanged: bool;
+}
+
+public machine lower_roster_structural_argument(
+    spec: RosterArgSpec
+) -> TargetArgOut {
+    // Tier 1: owned_owner_home
+    let owner_home_hit: bool = spec.path_empty && spec.access == spec.callee_access && spec.is_owner_loan_param && spec.has_local_home && spec.home_is_concat_op_result
+        && spec.home_matches_owner_loan;
+    match owner_home_hit {
+        true ->
+            match !shape_eq(spec.shape, spec.home_owner_param_shape) {
+                true -> err_arg(RBC_ERR_TYPE_MISMATCH),
+                false ->
+                    TargetArgOut {
+                        err: RBC_OK,
+                        matched: true,
+                        place: spec.place,
+                        access: spec.access,
+                        root_type: spec.callee_type,
+                        structural_type: spec.callee_type,
+                        source_byte_offset: 0u64,
+                        has_fixed_array_length: false,
+                        fixed_array_length: 0u64,
+                        has_element_stride: false,
+                        element_stride: 0u64,
+                        source_kind: ARG_SRC_STRUCTURAL_HOME,
+                        source_op_or_block: spec.home_producer_op
+                    }
+            },
+        false ->
+            // Tier 2: established byte view / block source
+            match spec.has_established_view {
+                true ->
+                    match !spec.path_empty || spec.access != |cfc|::ACCESS_SHARED_BORROW || !spec.callee_is_immutable_byte_carrier || spec.established_view_type != spec.callee_type
+                            || !shape_eq(spec.shape, borrowed_ref_shape(16u64, 8u64)) {
+                        true -> err_arg(RBC_ERR_TYPE_MISMATCH),
+                        false ->
+                            TargetArgOut {
+                                err: RBC_OK,
+                                matched: true,
+                                place: spec.place,
+                                access: spec.access,
+                                root_type: spec.established_view_type,
+                                structural_type: spec.established_view_type,
+                                source_byte_offset: 0u64,
+                                has_fixed_array_length: false,
+                                fixed_array_length: 0u64,
+                                has_element_stride: false,
+                                element_stride: 0u64,
+                                source_kind: spec.established_view_source_kind,
+                                source_op_or_block: spec.established_view_op_or_block
+                            }
+                    },
+                false ->
+                    // Tier 3: param / result / local_array_loan
+                    match !spec.has_param_source && !spec.has_result_source {
+                        true ->
+                            match spec.has_local_home {
+                                false -> err_arg(RBC_ERR_UNKNOWN_PLACE),
+                                true -> {
+                                    let loan: TargetArgOut = local_array_loan(spec.local_loan);
+                                    match loan.err != RBC_OK || loan.matched {
+                                        true -> loan,
+                                        false -> err_arg(RBC_ERR_UNKNOWN_PLACE)
+                                    }
+                                }
+                            },
+                        false -> {
+                            // Tier 4: fixed_array_view_argument for structural parameter root
+                            let param_loan: TargetArgOut = match spec.has_param_source {
+                                true -> fixed_array_view_argument(spec.param_array_view),
+                                false -> none_arg()
+                            };
+                            match param_loan.err != RBC_OK || param_loan.matched {
+                                true -> param_loan,
+                                false ->
+                                    match spec.path_empty && spec.has_param_source && !spec.param_type_matches_structural {
+                                        true -> err_arg(RBC_ERR_TYPE_MISMATCH),
+                                        false ->
+                                            // Tier 5: byte_sequence_carrier field vs ordinary projection
+                                            match spec.byte_carrier_kind == BYTE_CARRIER_OTHER {
+                                                true -> err_arg(RBC_ERR_TYPE_MISMATCH),
+                                                false ->
+                                                    match spec.byte_carrier_kind == BYTE_CARRIER_BORROWED_SHARED_VIEW {
+                                                        true ->
+                                                            match spec.callee_access != |cfc|::ACCESS_SHARED_BORROW || !spec.callee_is_shared_readable_byte_view {
+                                                                true -> err_arg(RBC_ERR_TYPE_MISMATCH),
+                                                                false ->
+                                                                    match spec.access != spec.callee_access || !shape_eq(spec.projected_param_shape, spec.shape)
+                                                                            || spec.source_byte_offset > U64_MAX - spec.projected_shape_bytes
+                                                                            || spec.source_byte_offset + spec.projected_shape_bytes > spec.source_byte_size {
+                                                                        true -> err_arg(RBC_ERR_TYPE_MISMATCH),
+                                                                        false ->
+                                                                            TargetArgOut {
+                                                                                err: RBC_OK,
+                                                                                matched: true,
+                                                                                place: spec.place,
+                                                                                access: spec.access,
+                                                                                root_type: spec.source_structural_type,
+                                                                                structural_type: spec.callee_type,
+                                                                                source_byte_offset: spec.source_byte_offset,
+                                                                                has_fixed_array_length: false,
+                                                                                fixed_array_length: 0u64,
+                                                                                has_element_stride: false,
+                                                                                element_stride: 0u64,
+                                                                                source_kind: ARG_SRC_PLACEMENT,
+                                                                                source_op_or_block: 0u64
+                                                                            }
+                                                                    }
+                                                            },
+                                                        false ->
+                                                            match spec.byte_carrier_kind == BYTE_CARRIER_BOUNDED_OWNED {
+                                                                true -> {
+                                                                    let subloan_access_ok: bool = match spec.access == |cfc|::ACCESS_SHARED_BORROW {
+                                                                        true -> is_reading_borrow(spec.param_access),
+                                                                        false ->
+                                                                            match spec.access == |cfc|::ACCESS_MUTABLE_BORROW {
+                                                                                true -> spec.param_access == |cfc|::ACCESS_MUTABLE_BORROW,
+                                                                                false ->
+                                                                                    match spec.access == |cfc|::ACCESS_WRITE_ONLY_BORROW {
+                                                                                        true -> is_exclusive_borrow(spec.param_access),
+                                                                                        false -> false
+                                                                                    }
+                                                                            }
+                                                                    };
+                                                                    let source_is_subloan: bool = spec.has_param_source && spec.param_multiplicity == |cfc|::MULT_UNRESTRICTED
+                                                                        && spec.param_proj_quals_empty && subloan_access_ok;
+                                                                    let expected_sh: ShapeKey = match spec.callee_is_matching_bounded_owner {
+                                                                        true -> spec.projected_param_shape,
+                                                                        false -> borrowed_ref_shape(16u64, 8u64)
+                                                                    };
+                                                                    let cap_end_ok: bool = spec.source_byte_offset <= U64_MAX - 8u64 && spec.source_byte_offset + 8u64 <= U64_MAX - spec.byte_field_capacity
+                                                                        && spec.source_byte_offset + 8u64 + spec.byte_field_capacity <= spec.source_byte_size;
+                                                                    let bad: bool = !(spec.callee_is_borrowed_byte_view || spec.callee_is_matching_bounded_owner)
+                                                                        || spec.access != spec.callee_access || !is_any_borrow(spec.access) || spec.callee_multiplicity != |cfc|::MULT_UNRESTRICTED
+                                                                        || (!spec.callee_is_matching_bounded_owner && !spec.callee_quals_empty)
+                                                                        || !spec.callee_proj_quals_empty || !source_is_subloan || (!spec.callee_is_matching_bounded_owner
+                                                                        && spec.access == |cfc|::ACCESS_WRITE_ONLY_BORROW) || !shape_eq(spec.shape, expected_sh)
+                                                                        || !cap_end_ok;
+                                                                    match bad {
+                                                                        true -> err_arg(RBC_ERR_TYPE_MISMATCH),
+                                                                        false ->
+                                                                            TargetArgOut {
+                                                                                err: RBC_OK,
+                                                                                matched: true,
+                                                                                place: spec.place,
+                                                                                access: spec.access,
+                                                                                root_type: spec.source_structural_type,
+                                                                                structural_type: spec.callee_type,
+                                                                                source_byte_offset: spec.source_byte_offset,
+                                                                                has_fixed_array_length: false,
+                                                                                fixed_array_length: 0u64,
+                                                                                has_element_stride: false,
+                                                                                element_stride: 0u64,
+                                                                                source_kind: ARG_SRC_PLACEMENT,
+                                                                                source_op_or_block: 0u64
+                                                                            }
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    let unchanged: bool = match spec.access == |cfc|::ACCESS_OWNED {
+                                                                        true -> spec.projected_type == spec.callee_type,
+                                                                        false -> spec.borrowed_presentation_unchanged
+                                                                    };
+                                                                    let end_ok: bool = spec.source_byte_offset <= U64_MAX - spec.projected_shape_bytes
+                                                                        && spec.source_byte_offset + spec.projected_shape_bytes <= spec.source_byte_size;
+                                                                    match !unchanged || spec.access != spec.callee_access || !shape_eq(
+                                                                            spec.projected_param_shape,
+                                                                            spec.shape
+                                                                        ) || !end_ok {
+                                                                        true -> err_arg(RBC_ERR_TYPE_MISMATCH),
+                                                                        false ->
+                                                                            TargetArgOut {
+                                                                                err: RBC_OK,
+                                                                                matched: true,
+                                                                                place: spec.place,
+                                                                                access: spec.access,
+                                                                                root_type: spec.source_structural_type,
+                                                                                structural_type: spec.callee_type,
+                                                                                source_byte_offset: spec.source_byte_offset,
+                                                                                has_fixed_array_length: false,
+                                                                                fixed_array_length: 0u64,
+                                                                                has_element_stride: false,
+                                                                                element_stride: 0u64,
+                                                                                source_kind: ARG_SRC_PLACEMENT,
+                                                                                source_op_or_block: 0u64
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// =========================================================================
+// 2. control_flow/calls/borrowed_calls.rs
+// =========================================================================
+
+public data BorrowedStorageArgSpec [copy] {
+    place: u64;
+    access: u8;
+    decl_access: u8;
+    decl_multiplicity: u8;
+    decl_type: u64;
+    dest_shape: ShapeKey;
+    root_resolved: bool;
+    root_type: u64;
+    root_access: u8;
+    in_owned_arrivals: bool;
+    selected_type: u64;
+    referent_matches: bool;
+    projection_accessible: bool;
+    param_shape: ShapeKey;
+    offset: u64;
+    source_kind: u8;
+    source_op_or_block: u64;
+}
+
+public machine lower_borrowed_storage_argument(
+    spec: BorrowedStorageArgSpec
+) -> TargetArgOut {
+    match !is_any_borrow(spec.access) || spec.decl_access != spec.access || spec.decl_multiplicity != |cfc|::MULT_UNRESTRICTED || !spec.root_resolved {
+        true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
+        false -> {
+            let allowed: bool = match spec.root_access == |cfc|::ACCESS_OWNED {
+                true -> spec.in_owned_arrivals,
+                false -> borrow_access_admits(spec.root_access, spec.access)
+            };
+            let types_match: bool = spec.selected_type == spec.decl_type || (spec.referent_matches && spec.projection_accessible);
+            match !allowed || !types_match || !shape_eq(spec.dest_shape, spec.param_shape) {
+                true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
+                false ->
+                    TargetArgOut {
+                        err: RBC_OK,
+                        matched: true,
+                        place: spec.place,
+                        access: spec.access,
+                        root_type: spec.root_type,
+                        structural_type: spec.decl_type,
+                        source_byte_offset: spec.offset,
+                        has_fixed_array_length: false,
+                        fixed_array_length: 0u64,
+                        has_element_stride: false,
+                        element_stride: 0u64,
+                        source_kind: spec.source_kind,
+                        source_op_or_block: spec.source_op_or_block
+                    }
+            }
+        }
+    }
+}
+
+public data StoredDescriptorArgSpec [copy] {
+    in_address_joins: bool;
+    place: u64;
+    access: u8;
+    decl_access: u8;
+    decl_multiplicity: u8;
+    decl_type: u64;
+    dest_shape: ShapeKey;
+    root_resolved: bool;
+    root_type: u64;
+    root_backing_bytes: u64;
+    projection_accessible: bool;
+    regions_valid: bool;
+    pointer_slots_empty: bool;
+    geometry_matches: bool;
+    projected_bytes: u64;
+    projected_align: u64;
+    offset: u64;
+    source_kind: u8;
+    source_op_or_block: u64;
+}
+
+public machine lower_address_join_window_argument(
+    spec: StoredDescriptorArgSpec
+) -> TargetArgOut {
+    match !spec.in_address_joins || !spec.root_resolved || spec.access != spec.decl_access || spec.decl_access == |cfc|::ACCESS_OWNED || !is_nonlinear_mult(spec.decl_multiplicity)
+            || !spec.projection_accessible || !spec.regions_valid || !spec.geometry_matches {
+        true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
+        false -> {
+            let end_ok: bool = !spec.pointer_slots_empty || (spec.offset <= U64_MAX - spec.projected_bytes && spec.offset + spec.projected_bytes <= spec.root_backing_bytes);
+            match !shape_eq(spec.dest_shape, borrowed_ref_shape(spec.projected_bytes, spec.projected_align)) || !end_ok {
+                true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
+                false ->
+                    TargetArgOut {
+                        err: RBC_OK,
+                        matched: true,
+                        place: spec.place,
+                        access: spec.access,
+                        root_type: spec.root_type,
+                        structural_type: spec.decl_type,
+                        source_byte_offset: spec.offset,
+                        has_fixed_array_length: false,
+                        fixed_array_length: 0u64,
+                        has_element_stride: false,
+                        element_stride: 0u64,
+                        source_kind: spec.source_kind,
+                        source_op_or_block: spec.source_op_or_block
+                    }
+            }
+        }
+    }
+}
+
+public data EstablishedViewSpec [copy] {
+    in_live_views: bool;
+    in_structural_homes: bool;
+    is_view_descriptor: bool;
+    producer_op: u64;
+    view_type: u64;
+    is_element_view: bool;
+    resolved_identity: u64;
+    resolved_access: u8;
+    path_empty: bool;
+    arg_access: u8;
+}
+
+public data EstablishedViewOut [copy] {
+    err: u8;
+    matched: bool;
+    identity: u64;
+    source_kind: u8;
+    producer_op: u64;
+}
+
+public machine resolve_established_view_source(
+    spec: EstablishedViewSpec
+) -> EstablishedViewOut {
+    match !spec.in_live_views || spec.in_structural_homes || !spec.is_view_descriptor {
+        true -> EstablishedViewOut {
+                err: RBC_OK,
+                matched: false,
+                identity: 0u64,
+                source_kind: ARG_SRC_NONE,
+                producer_op: 0u64
+            },
+        false ->
+            match !spec.path_empty || !is_reading_borrow(spec.arg_access) {
+                true ->
+                    EstablishedViewOut {
+                        err: RBC_ERR_UNSUPPORTED_CONTROL_FLOW,
+                        matched: false,
+                        identity: 0u64,
+                        source_kind: ARG_SRC_NONE,
+                        producer_op: 0u64
+                    },
+                false ->
+                    match spec.is_element_view && spec.resolved_identity != spec.view_type {
+                        true ->
+                            EstablishedViewOut {
+                                err: RBC_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                matched: false,
+                                identity: 0u64,
+                                source_kind: ARG_SRC_NONE,
+                                producer_op: 0u64
+                            },
+                        false ->
+                            match !access_admits_referent(spec.arg_access, spec.resolved_access) {
+                                true ->
+                                    EstablishedViewOut {
+                                        err: RBC_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                        matched: false,
+                                        identity: 0u64,
+                                        source_kind: ARG_SRC_NONE,
+                                        producer_op: 0u64
+                                    },
+                                false ->
+                                    EstablishedViewOut {
+                                        err: RBC_OK,
+                                        matched: true,
+                                        identity: spec.view_type,
+                                        source_kind: match spec.is_element_view {
+                                            true -> ARG_SRC_ESTABLISHED_ELEMENT_VIEW,
+                                            false -> ARG_SRC_ESTABLISHED_BYTE_VIEW
+                                        },
+                                        producer_op: spec.producer_op
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public data BorrowedCallArgSpec [copy] {
+    place: u64;
+    access: u8;
+    path_empty: bool;
+    path_contains_referent: bool;
+    decl_access: u8;
+    decl_multiplicity: u8;
+    decl_type: u64;
+    dest_shape: ShapeKey;
+    in_address_joins: bool;
+    in_block_views: bool;
+    has_prepared_param: bool;
+    prepared_param_access: u8;
+    prepared_param_type: u64;
+    in_owned_arrivals: bool;
+    storage_spec: BorrowedStorageArgSpec;
+    has_home: bool;
+    home_is_primitive_local: bool;
+    home_producer_op: u64;
+    home_type: u64;
+    home_access: u8;
+    home_byte_size: u64;
+    home_root_resolved: bool;
+    home_root_source_kind: u8;
+    home_root_source_op: u64;
+    decl_is_primitive_ref: bool;
+    decl_is_primitive_referent: bool;
+    projected_type: u64;
+    projected_byte_size: u64;
+    projected_offset: u64;
+    projected_param_shape: ShapeKey;
+    regions_valid: bool;
+    regions_inline: bool;
+    referent_matches: bool;
+}
+
+public machine lower_borrowed_call_argument(
+    spec: BorrowedCallArgSpec
+) -> TargetArgOut {
+    match spec.path_contains_referent {
+        true ->
+            TargetArgOut {
+                err: RBC_OK,
+                matched: true,
+                place: spec.place,
+                access: spec.access,
+                root_type: 0u64,
+                structural_type: spec.decl_type,
+                source_byte_offset: 0u64,
+                has_fixed_array_length: false,
+                fixed_array_length: 0u64,
+                has_element_stride: false,
+                element_stride: 0u64,
+                source_kind: ARG_SRC_REFERENT_PATH_DELEGATE,
+                source_op_or_block: 0u64
+            },
+        false -> {
+            let route_storage: bool = spec.in_address_joins || spec.in_block_views || (spec.has_prepared_param && (!spec.path_empty || (spec.prepared_param_access == |cfc|::ACCESS_OWNED
+                && spec.in_owned_arrivals)));
+            match route_storage {
+                true -> lower_borrowed_storage_argument(spec.storage_spec),
+                false -> {
+                    let primitive_local: bool = spec.path_empty && spec.has_home && spec.home_is_primitive_local;
+                    let primitive: bool = spec.decl_is_primitive_ref || (primitive_local && spec.decl_is_primitive_referent);
+                    match spec.has_home && (!spec.path_empty || !primitive) {
+                        true -> {
+                            let end_ok: bool = !spec.regions_inline || (spec.projected_offset <= U64_MAX - spec.projected_byte_size && spec.projected_offset + spec.projected_byte_size <= spec.home_byte_size);
+                            let bad: bool = !spec.home_root_resolved || !spec.regions_valid || spec.access != spec.decl_access || !is_any_borrow(spec.access)
+                                || spec.decl_multiplicity != |cfc|::MULT_UNRESTRICTED || !spec.referent_matches || spec.home_access != |cfc|::ACCESS_OWNED
+                                || !shape_eq(spec.projected_param_shape, spec.dest_shape) || !end_ok;
+                            match bad {
+                                true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
+                                false ->
+                                    TargetArgOut {
+                                        err: RBC_OK,
+                                        matched: true,
+                                        place: spec.place,
+                                        access: spec.access,
+                                        root_type: spec.home_type,
+                                        structural_type: spec.decl_type,
+                                        source_byte_offset: spec.projected_offset,
+                                        has_fixed_array_length: false,
+                                        fixed_array_length: 0u64,
+                                        has_element_stride: false,
+                                        element_stride: 0u64,
+                                        source_kind: spec.home_root_source_kind,
+                                        source_op_or_block: spec.home_root_source_op
+                                    }
+                            }
+                        },
+                        false ->
+                            match !spec.path_empty || spec.access != spec.decl_access || !primitive {
+                                true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
+                                false ->
+                                    match spec.has_home {
+                                        true ->
+                                            match !spec.home_is_primitive_local || !spec.referent_matches {
+                                                true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
+                                                false ->
+                                                    TargetArgOut {
+                                                        err: RBC_OK,
+                                                        matched: true,
+                                                        place: spec.place,
+                                                        access: spec.access,
+                                                        root_type: spec.home_type,
+                                                        structural_type: spec.decl_type,
+                                                        source_byte_offset: 0u64,
+                                                        has_fixed_array_length: false,
+                                                        fixed_array_length: 0u64,
+                                                        has_element_stride: false,
+                                                        element_stride: 0u64,
+                                                        source_kind: ARG_SRC_ESTABLISHED_PRIMITIVE_LOCAL,
+                                                        source_op_or_block: spec.home_producer_op
+                                                    }
+                                            },
+                                        false ->
+                                            match !spec.has_prepared_param || !borrow_access_admits(spec.prepared_param_access, spec.access) || !spec.referent_matches {
+                                                true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
+                                                false ->
+                                                    TargetArgOut {
+                                                        err: RBC_OK,
+                                                        matched: true,
+                                                        place: spec.place,
+                                                        access: spec.access,
+                                                        root_type: spec.prepared_param_type,
+                                                        structural_type: spec.decl_type,
+                                                        source_byte_offset: 0u64,
+                                                        has_fixed_array_length: false,
+                                                        fixed_array_length: 0u64,
+                                                        has_element_stride: false,
+                                                        element_stride: 0u64,
+                                                        source_kind: ARG_SRC_PLACEMENT,
+                                                        source_op_or_block: 0u64
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data BorrowedByteArgSpec [copy] {
+    place: u64;
+    access: u8;
+    path_empty: bool;
+    decl_access: u8;
+    decl_multiplicity: u8;
+    decl_type: u64;
+    decl_is_bounded_byte_view: bool;
+    decl_is_byte_or_elem_view_param: bool;
+    dest_shape: ShapeKey;
+    // Fallback for non-empty path
+    call_spec: BorrowedCallArgSpec;
+    // Tier 1: completed_descriptor
+    has_completed_desc: bool;
+    completed_desc_op: u64;
+    completed_desc_type: u64;
+    completed_desc_access_valid: bool;
+    completed_desc_access: u8;
+    completed_desc_home_matches: bool;
+    // Tier 2: established_view_source
+    established_view: EstablishedViewSpec;
+    // Tier 3: block_views / owned_arrivals
+    in_block_views_or_owned: bool;
+    has_block_param: bool;
+    block_id: u64;
+    block_param_type: u64;
+    block_param_access: u8;
+    block_param_mult: u8;
+    block_desc_access_valid: bool;
+    block_desc_access: u8;
+    descriptor_value_transfer_matches: bool;
+    // Tier 4: prepared parameter
+    has_prepared_param: bool;
+    prepared_param_type: u64;
+    prepared_param_access: u8;
+    prepared_param_mult: u8;
+    prepared_proj_quals_valid: bool;
+    prepared_param_shape: ShapeKey;
+    referent_matches: bool;
+}
+
+public machine lower_borrowed_byte_argument(
+    spec: BorrowedByteArgSpec
+) -> TargetArgOut {
+    match !spec.path_empty {
+        true -> lower_borrowed_call_argument(spec.call_spec),
+        false -> {
+            let carrier_size: u64 = match spec.decl_is_bounded_byte_view {
+                true -> 8u64,
+                false -> 16u64
+            };
+            match spec.access != spec.decl_access || !spec.decl_is_byte_or_elem_view_param || !shape_eq(spec.dest_shape, borrowed_ref_shape(carrier_size, 8u64)) {
+                true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
+                false ->
+                    // Tier 1: completed_descriptor
+                    match spec.has_completed_desc {
+                        true -> {
+                            let acc_ok: bool = spec.completed_desc_access_valid && (spec.access == spec.completed_desc_access || (spec.completed_desc_access == |cfc|::ACCESS_MUTABLE_BORROW
+                                && spec.access == |cfc|::ACCESS_SHARED_BORROW));
+                            match !acc_ok || !spec.completed_desc_home_matches || !spec.referent_matches {
+                                true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
+                                false ->
+                                    TargetArgOut {
+                                        err: RBC_OK,
+                                        matched: true,
+                                        place: spec.place,
+                                        access: spec.access,
+                                        root_type: spec.completed_desc_type,
+                                        structural_type: spec.decl_type,
+                                        source_byte_offset: 0u64,
+                                        has_fixed_array_length: false,
+                                        fixed_array_length: 0u64,
+                                        has_element_stride: false,
+                                        element_stride: 0u64,
+                                        source_kind: ARG_SRC_STRUCTURAL_HOME,
+                                        source_op_or_block: spec.completed_desc_op
+                                    }
+                            }
+                        },
+                        false -> {
+                            // Tier 2: established_view_source
+                            let ev: EstablishedViewOut = resolve_established_view_source(spec.established_view);
+                            match ev.err != RBC_OK {
+                                true -> err_arg(ev.err),
+                                false ->
+                                    match ev.matched {
+                                        true ->
+                                            match !spec.referent_matches {
+                                                true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
+                                                false ->
+                                                    TargetArgOut {
+                                                        err: RBC_OK,
+                                                        matched: true,
+                                                        place: spec.place,
+                                                        access: spec.access,
+                                                        root_type: ev.identity,
+                                                        structural_type: spec.decl_type,
+                                                        source_byte_offset: 0u64,
+                                                        has_fixed_array_length: false,
+                                                        fixed_array_length: 0u64,
+                                                        has_element_stride: false,
+                                                        element_stride: 0u64,
+                                                        source_kind: ev.source_kind,
+                                                        source_op_or_block: ev.producer_op
+                                                    }
+                                            },
+                                        false ->
+                                            // Tier 3: block_views / owned_arrivals
+                                            match spec.in_block_views_or_owned {
+                                                true ->
+                                                    match !spec.has_block_param || !spec.block_desc_access_valid {
+                                                        true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
+                                                        false -> {
+                                                            let allowed: bool = borrow_access_admits(spec.block_desc_access, spec.access);
+                                                            let owned_transfer: bool = spec.access == |cfc|::ACCESS_OWNED && spec.block_param_access == |cfc|::ACCESS_OWNED
+                                                                && spec.block_param_mult == spec.decl_multiplicity && spec.descriptor_value_transfer_matches;
+                                                            match !allowed && !owned_transfer {
+                                                                true -> err_arg(RBC_ERR_STATE_BINDING_MISMATCH),
+                                                                false ->
+                                                                    match !spec.referent_matches {
+                                                                        true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
+                                                                        false ->
+                                                                            TargetArgOut {
+                                                                                err: RBC_OK,
+                                                                                matched: true,
+                                                                                place: spec.place,
+                                                                                access: spec.access,
+                                                                                root_type: spec.block_param_type,
+                                                                                structural_type: spec.decl_type,
+                                                                                source_byte_offset: 0u64,
+                                                                                has_fixed_array_length: false,
+                                                                                fixed_array_length: 0u64,
+                                                                                has_element_stride: false,
+                                                                                element_stride: 0u64,
+                                                                                source_kind: ARG_SRC_BLOCK_PARAM,
+                                                                                source_op_or_block: spec.block_id
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    },
+                                                false ->
+                                                    // Tier 4: prepared parameter
+                                                    match !spec.has_prepared_param || spec.prepared_param_access != spec.access || spec.prepared_param_mult != spec.decl_multiplicity
+                                                            || !spec.prepared_proj_quals_valid || !shape_eq(spec.prepared_param_shape, spec.dest_shape)
+                                                            || !spec.referent_matches {
+                                                        true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
+                                                        false ->
+                                                            TargetArgOut {
+                                                                err: RBC_OK,
+                                                                matched: true,
+                                                                place: spec.place,
+                                                                access: spec.access,
+                                                                root_type: spec.prepared_param_type,
+                                                                structural_type: spec.decl_type,
+                                                                source_byte_offset: 0u64,
+                                                                has_fixed_array_length: false,
+                                                                fixed_array_length: 0u64,
+                                                                has_element_stride: false,
+                                                                element_stride: 0u64,
+                                                                source_kind: ARG_SRC_PLACEMENT,
+                                                                source_op_or_block: 0u64
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
