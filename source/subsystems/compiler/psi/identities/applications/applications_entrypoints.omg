@@ -1,11 +1,19 @@
-// Parent facade wiring `const_and_framing`, `display_and_package_apps`,
-// `type_identity_grammar`, and `type_identity_index` into
-// `psi_application_identity`.
+// Unified parent facade wiring all 4 nested subpackages (`const_and_framing`,
+// `display_and_package_apps`, `type_identity_grammar`, `type_identity_index`)
+// and all 5 direct `psi_application_identity` modules (`callback_declarations`,
+// `closed_callables`, `conformance_identity`, `encoding`, and
+// `opaque_representations`).
 
+use {wire}/hashes/digest_encoder.omg as dde;
 use {psi_application_identity_const_and_framing}/const_value_framing.omg as cvf;
 use {psi_application_identity_display_and_package_apps}/callable_display_parser.omg as cdp;
 use {psi_application_identity_type_identity_grammar}/type_identity_grammar.omg as tig;
 use {psi_application_identity_type_identity_index}/type_identity_index.omg as tii;
+use callback_declarations.omg as cb;
+use closed_callables.omg as closed;
+use conformance_identity.omg as ci;
+use encoding.omg as enc;
+use opaque_representations.omg as orep;
 
 public machine framing_is_canonical_decimal(
     spelling: @[u8]
@@ -32,4 +40,64 @@ public machine index_array_length_valid(
 ) -> bool {
     let parsed: |tii|::ParseResult = |tii|::parse_array_length(text);
     parsed.status == |tii|::ERR_OK
+}
+
+// 1. callback_declarations.omg
+public machine apps_private_callback_slot_validate(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    declaration_len: u64,
+    trait_len: u64,
+    semantic_len: u64,
+    layout_len: u64,
+    requirement_len: u64,
+    report_fingerprint: u64,
+    commitment: [u8; 32],
+    application_encoding: @[u8]
+) -> bool {
+    |cb|::private_callback_slot_validate(
+        encoder,
+        declaration_len,
+        trait_len,
+        semantic_len,
+        layout_len,
+        requirement_len,
+        report_fingerprint,
+        commitment,
+        application_encoding
+    )
+}
+
+// 2. closed_callables.omg
+public machine apps_encode_closed_callable_contract(
+    output: @mutable [u8],
+    writer: @mutable |enc|::Writer,
+    parameters: @[|closed|::Scalar],
+    result: |closed|::Scalar
+) {
+    |closed|::contract(output, writer, parameters, result);
+}
+
+// 3. conformance_identity.omg
+public machine apps_machine_app_commitment_init(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    callable: @[u8]
+) -> bool {
+    |ci|::machine_app_commitment_init(encoder, callable)
+}
+
+// 4. encoding.omg
+public machine apps_encoding_start(
+) -> |enc|::Writer {
+    |enc|::start()
+}
+
+// 5. opaque_representations.omg
+public machine apps_selected_application_commitment(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    conformance_commitment: [u8; 32],
+    lifecycle: u8,
+    copy_disposition: u8,
+    origin: u8
+) -> |orep|::OpaqueCommitmentResult {
+    |orep|::selected_application_commitment(encoder, conformance_commitment, lifecycle, copy_disposition, origin)
 }

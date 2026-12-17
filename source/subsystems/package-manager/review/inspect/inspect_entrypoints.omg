@@ -9,6 +9,11 @@ use policy_authority_render.omg as par;
 use policy_sections_render.omg as psr;
 use policy_baseline_render.omg as pbr;
 use inspect_packages.omg as ipkg;
+use package_change.omg as pchk;
+use policy_rendering.omg as pol;
+use restricted_build_grants.omg as rbg;
+use source_report.omg as srep;
+use source_request.omg as sreq;
 
 public machine validate_inspection_report_inputs(
     input: |rdr|::ReportCheckInput
@@ -470,4 +475,53 @@ public machine inspect_finish(
     reaches none
 {
     |ipkg|::finish_package_inspection(state, after_build_digest, has_after_lock, after_lock_digest)
+}
+
+// 1. package_change.omg
+public machine inspect_verify_compiler_identity(
+    expected: [u8; 32],
+    current: [u8; 32]
+) -> u8 {
+    |pchk|::verify_compiler_identity(expected, current)
+}
+
+// 2. policy_rendering.omg
+public machine inspect_render_reach_line(
+    bo: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    label: @[u8],
+    present: bool,
+    services: @[|ren|::TextSpan],
+    absent: @[u8],
+    pool: @[u8]
+) -> u8 {
+    |pol|::render_reach_line(bo, buf, label, present, services, absent, pool)
+}
+
+// 3. restricted_build_grants.omg
+public machine inspect_admits_across_deployments(
+    phase_admits: bool,
+    deployments: @[|rbg|::DeploymentGrantSlice],
+    accepted_rows: @[|ren|::TextSpan],
+    pool: @[u8],
+    requested_meaning: @[u8]
+) -> bool {
+    |rbg|::admits_across_deployments(phase_admits, deployments, accepted_rows, pool, requested_meaning)
+}
+
+// 4. source_report.omg
+public machine inspect_render_source_inspection(
+    w: @mutable |ren|::TextWriter,
+    out: @mutable [u8],
+    summary: @|srep|::SourceInspectionSummary,
+    pool: @[u8]
+) -> u8 {
+    |srep|::render_source_inspection(w, out, summary, pool)
+}
+
+// 5. source_request.omg
+public machine inspect_parse_source_adapter(
+    value: @[u8]
+) -> u8 {
+    |sreq|::parse_source_adapter(value)
 }

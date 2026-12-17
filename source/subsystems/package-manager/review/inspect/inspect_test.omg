@@ -3205,3 +3205,40 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
     assert_true(ok_fin.status == |ipkg|::INSPECT_OK && !ok_fin.complete && ok_fin.requires_decision);
     assert_true(ok_fin.completed_targets == 2u64 && ok_fin.report_len == total_len);
 }
+
+public machine test_wired_remaining_review_inspect_entrypoints(
+    bufs: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap
+{
+    // 1. package_change.omg (positive matching digest vs fail-closed mismatch)
+    mutable d_a: [u8; 32];
+    mutable d_b: [u8; 32];
+    d_a[0u64] = 5u8;
+    d_b[0u64] = 6u8;
+    assert_true(|ie|::inspect_verify_compiler_identity(d_a, d_a) == |pchk|::CHANGE_OK);
+    assert_true(|ie|::inspect_verify_compiler_identity(d_a, d_b) != |pchk|::CHANGE_OK);
+
+    // 2. policy_rendering.omg (render absent reach line)
+    mutable bo: |prep|::BoundedOutput = |prep|::bounded_output_new(256u64);
+    let empty_spans: [|ren|::TextSpan; 0] = [];
+    let rc: u8 = |ie|::inspect_render_reach_line(@mutable bo, @mutable bufs.out_buf[..], "reaches", false, @empty_spans[..], "none", "");
+    assert_true(rc == |prep|::REPORT_OK && bo.writer.len > 0u64);
+
+    // 3. restricted_build_grants.omg (phase_admits true vs empty deployments fail-closed false)
+    let empty_deps: [|rbg|::DeploymentGrantSlice; 0] = [];
+    assert_true(|ie|::inspect_admits_across_deployments(true, @empty_deps[..], @empty_spans[..], "", "net"));
+    assert_true(!|ie|::inspect_admits_across_deployments(false, @empty_deps[..], @empty_spans[..], "", "net"));
+
+    // 4. source_report.omg (render default SourceInspectionSummary)
+    mutable tw: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
+    mutable summary: |srep|::SourceInspectionSummary;
+    let srep_rc: u8 = |ie|::inspect_render_source_inspection(@mutable tw, @mutable bufs.secondary_out_buf[..], @summary, "");
+    assert_true(srep_rc == |ren|::RENDER_OK && tw.len > 0u64);
+
+    // 5. source_request.omg (positive git adapter vs fail-closed unknown adapter)
+    let ad_git: u8 = |ie|::inspect_parse_source_adapter("git");
+    let ad_bad: u8 = |ie|::inspect_parse_source_adapter("unknown_adapter");
+    assert_true(ad_git != ad_bad);
+}
