@@ -1184,16 +1184,54 @@ fn integer_comparison_operands_match(
         && (left_type == right_type || (!left_type.is_address() && !right_type.is_address()))
 }
 
+#[inline]
+fn validate_integer_comparison_operand_types(
+    left_type: IntegerType,
+    left: ScalarType,
+    right: ScalarType,
+) -> Result<(), PropositionError> {
+    let valid = match right.as_integer() {
+        Some(right_type) => {
+            left == ScalarType::Integer(left_type)
+                && (left_type == right_type
+                    || (!left_type.is_address() && !right_type.is_address()))
+        }
+        None => false,
+    };
+    if !valid {
+        return Err(PropositionError::IntegerOperandTypeMismatch {
+            expected: ScalarType::Integer(left_type),
+            left,
+            right,
+        });
+    }
+    Ok(())
+}
+
 fn validate_integer_comparison_operands(
     left_type: IntegerType,
     left: &ScalarTerm,
     right: &ScalarTerm,
 ) -> Result<(), PropositionError> {
-    if !integer_comparison_operands_match(left_type, left, right) {
+    validate_integer_comparison_operand_types(left_type, left.scalar_type(), right.scalar_type())
+}
+
+#[inline]
+fn validate_exact_integer_operand_types(
+    result: IntegerType,
+    left: ScalarType,
+    right: ScalarType,
+    admits: fn(IntegerType, IntegerType, IntegerType) -> bool,
+) -> Result<(), PropositionError> {
+    if !matches!(
+        (left, right),
+        (ScalarType::Integer(left_int), ScalarType::Integer(right_int))
+            if admits(result, left_int, right_int)
+    ) {
         return Err(PropositionError::IntegerOperandTypeMismatch {
-            expected: ScalarType::Integer(left_type),
-            left: left.scalar_type(),
-            right: right.scalar_type(),
+            expected: ScalarType::Integer(result),
+            left,
+            right,
         });
     }
     Ok(())
@@ -1205,17 +1243,19 @@ fn validate_exact_integer_operands(
     right: &ScalarTerm,
     admits: fn(IntegerType, IntegerType, IntegerType) -> bool,
 ) -> Result<(), PropositionError> {
-    if !matches!((left.scalar_type(), right.scalar_type()),
-        (ScalarType::Integer(left), ScalarType::Integer(right))
-            if admits(result, left, right))
-    {
-        return Err(PropositionError::IntegerOperandTypeMismatch {
-            expected: ScalarType::Integer(result),
-            left: left.scalar_type(),
-            right: right.scalar_type(),
-        });
+    validate_exact_integer_operand_types(result, left.scalar_type(), right.scalar_type(), admits)
+}
+
+#[inline]
+fn validate_word_operand_types(
+    integer_type: IntegerType,
+    left: ScalarType,
+    right: ScalarType,
+) -> Result<(), PropositionError> {
+    if integer_type.width().is_none() {
+        return Err(PropositionError::WordOperationRequiresWidth);
     }
-    Ok(())
+    validate_integer_operand_types(integer_type, left, right)
 }
 
 fn validate_word_operands(
@@ -1223,10 +1263,24 @@ fn validate_word_operands(
     left: &ScalarTerm,
     right: &ScalarTerm,
 ) -> Result<(), PropositionError> {
-    if integer_type.width().is_none() {
-        return Err(PropositionError::WordOperationRequiresWidth);
+    validate_word_operand_types(integer_type, left.scalar_type(), right.scalar_type())
+}
+
+#[inline]
+fn validate_integer_operand_types(
+    integer_type: IntegerType,
+    left: ScalarType,
+    right: ScalarType,
+) -> Result<(), PropositionError> {
+    let expected = ScalarType::Integer(integer_type);
+    if left != expected || right != expected {
+        return Err(PropositionError::IntegerOperandTypeMismatch {
+            expected,
+            left,
+            right,
+        });
     }
-    validate_integer_operands(integer_type, left, right)
+    Ok(())
 }
 
 fn validate_integer_operands(
@@ -1234,12 +1288,27 @@ fn validate_integer_operands(
     left: &ScalarTerm,
     right: &ScalarTerm,
 ) -> Result<(), PropositionError> {
-    let expected = ScalarType::Integer(integer_type);
-    if left.scalar_type() != expected || right.scalar_type() != expected {
-        return Err(PropositionError::IntegerOperandTypeMismatch {
-            expected,
-            left: left.scalar_type(),
-            right: right.scalar_type(),
+    validate_integer_operand_types(integer_type, left.scalar_type(), right.scalar_type())
+}
+
+#[inline]
+fn validate_integer_shift_operand_types(
+    value_type: IntegerType,
+    count_type: IntegerType,
+    value: ScalarType,
+    count: ScalarType,
+) -> Result<(), PropositionError> {
+    let expected_value = ScalarType::Integer(value_type);
+    let expected_count = ScalarType::Integer(count_type);
+    if value_type.width().is_none() || count_type.width().is_none() {
+        return Err(PropositionError::WordOperationRequiresWidth);
+    }
+    if value != expected_value || count != expected_count {
+        return Err(PropositionError::IntegerShiftOperandTypeMismatch {
+            expected_value,
+            actual_value: value,
+            expected_count,
+            actual_count: count,
         });
     }
     Ok(())
@@ -1251,20 +1320,12 @@ fn validate_integer_shift_operands(
     value: &ScalarTerm,
     count: &ScalarTerm,
 ) -> Result<(), PropositionError> {
-    let expected_value = ScalarType::Integer(value_type);
-    let expected_count = ScalarType::Integer(count_type);
-    if value_type.width().is_none() || count_type.width().is_none() {
-        return Err(PropositionError::WordOperationRequiresWidth);
-    }
-    if value.scalar_type() != expected_value || count.scalar_type() != expected_count {
-        return Err(PropositionError::IntegerShiftOperandTypeMismatch {
-            expected_value,
-            actual_value: value.scalar_type(),
-            expected_count,
-            actual_count: count.scalar_type(),
-        });
-    }
-    Ok(())
+    validate_integer_shift_operand_types(
+        value_type,
+        count_type,
+        value.scalar_type(),
+        count.scalar_type(),
+    )
 }
 
 enum Step<'a> {
