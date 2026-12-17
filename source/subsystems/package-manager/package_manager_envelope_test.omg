@@ -26,7 +26,7 @@ public machine test_validate_package_manager_envelope()
 {
     let ok: |env|::PackageManagerEnvelopeResult = |env|::validate_package_manager_envelope(true);
     require_ok(ok.status == |env|::PM_SUB_ENVELOPE_OK);
-    require_ok(ok.checked_subpackages == 91u64);
+    require_ok(ok.checked_subpackages == 92u64);
     let disabled: |env|::PackageManagerEnvelopeResult = |env|::validate_package_manager_envelope(false);
     require_ok(disabled.status == 1u64);
     require_ok(disabled.checked_subpackages == 0u64);
@@ -119,4 +119,10 @@ public machine test_validate_package_manager_envelope()
     bad_p5.policy_row_schema_version = 0u16;
     let res_p5: |env|::PackageManagerEnvelopeResult = |env|::admit_package_manager_closure(bad_p5);
     require_ok(res_p5.status == |env|::PM_ENVELOPE_ERR_EVIDENCE_AND_BOUNDARIES && res_p5.checked_subpackages == 72u64);
+
+    // pm_sub_91 (pm_bundled_build_store): strictly ascending targets are canonical; descending targets refuse.
+    let canon_ok: [u32; 2] = [1u32, 2u32];
+    let canon_bad: [u32; 2] = [2u32, 1u32];
+    require_ok(|env|::package_manager_targets_already_canonical(@canon_ok[..], 2u64));
+    require_ok(!|env|::package_manager_targets_already_canonical(@canon_bad[..], 2u64));
 }

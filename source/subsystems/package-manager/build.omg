@@ -56,6 +56,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lockfile/text-and-framing" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "review/decision/policy-decisions-and-bindings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "review/decision/policy-report-summary" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project/bundled-build-store" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project/orchestration-and-lock-target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "transaction/restricted-build-grants" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "review/compare/assembly" }));

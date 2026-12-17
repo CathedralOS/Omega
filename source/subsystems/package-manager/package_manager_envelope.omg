@@ -89,6 +89,7 @@ use {shapes_and_policy_validation}/boundary_shape_graph.omg as pm_sub_87;
 use {signature_and_declaration_validation}/declaration_and_boundary_validation.omg as pm_sub_88;
 use {source_acquisition_selection}/selection.omg as pm_sub_89;
 use {text_recovery_and_external_validation}/text_framing_scanner.omg as pm_sub_90;
+use {pm_bundled_build_store}/bundled_store_and_prep.omg as pm_sub_91;
 
 public const PM_SUB_ENVELOPE_OK: u64 = 0u64;
 public const PM_ENVELOPE_ERR_DISABLED: u64 = 1u64;
@@ -471,6 +472,23 @@ machine check_phase5_evidence_and_boundaries(
         intrinsic_exec_id: 0u32
     };
     let ascii89: [u8; 2] = [111u8, 107u8];
+    let canon91_ok: [u32; 2] = [1u32, 2u32];
+    let canon91_bad: [u32; 2] = [2u32, 1u32];
+    let child91_ok: |pm_sub_91|::BundledChildInfo = |pm_sub_91|::BundledChildInfo {
+        is_bundled_request: true,
+        is_bundled_lineage: true,
+        is_bundled_resolution: true,
+        has_successor_capture: false,
+        backing: |pm_sub_91|::BackingSummary {
+            has_frozen: false,
+            programs_empty: true,
+            directories_empty: true,
+            has_delegated_fs: false,
+            has_network: false
+        }
+    };
+    mutable child91_bad: |pm_sub_91|::BundledChildInfo = child91_ok;
+    child91_bad.backing.has_network = true;
     |pm_sub_72|::require_programs_satisfied(3u64, 1u64) && |pm_sub_73|::encoder_check(@mutable enc73) == |pm_sub_73|::ENC_OK && bud74.maximum_bytes == 128u64
         && |pm_sub_75|::validate_git_pin_updates(@accepted75, 1u64, @updates75, 1u64) == |pm_sub_75|::UPD_OK && !|pm_sub_76|::is_network_source(@empty_bytes[..])
         && |pm_sub_77|::is_current_schema_version(spec.policy_row_schema_version) && |pm_sub_78|::cursor_finish(cur78) == |pm_sub_78|::REC_OK
@@ -489,7 +507,10 @@ machine check_phase5_evidence_and_boundaries(
         @mutable empty_frames[..],
         @mutable empty_occupied[..]
     ) == 0u8 && |pm_sub_88|::validate_boundary_realization(@empty_plans[..], @empty_rows[..], probe_entry) != 0u8 && |pm_sub_89|::is_valid_utf8(@ascii89[..])
-        && |pm_sub_90|::hex_nibble(48u8) == 0u8
+        && |pm_sub_90|::hex_nibble(48u8) == 0u8 && |pm_sub_91|::targets_already_canonical(@canon91_ok[..], 2u64) && !|pm_sub_91|::targets_already_canonical(
+        @canon91_bad[..],
+        2u64
+    ) && |pm_sub_91|::is_eligible_bundled_child(child91_ok) && !|pm_sub_91|::is_eligible_bundled_child(child91_bad)
 }
 
 public machine admit_package_manager_closure(
@@ -524,7 +545,7 @@ public machine admit_package_manager_closure(
                                                 status: PM_ENVELOPE_ERR_EVIDENCE_AND_BOUNDARIES,
                                                 checked_subpackages: 72u64
                                             },
-                                        false -> PackageManagerEnvelopeResult { status: PM_SUB_ENVELOPE_OK, checked_subpackages: 91u64 }
+                                        false -> PackageManagerEnvelopeResult { status: PM_SUB_ENVELOPE_OK, checked_subpackages: 92u64 }
                                     }
                                 }
                             }
@@ -568,4 +589,13 @@ public machine package_manager_validate_boundary_realization(
     entry: |pm_sub_88|::BoundaryRealizationEntry
 ) -> u8 {
     |pm_sub_88|::validate_boundary_realization(plans, rows, entry)
+}
+
+public machine package_manager_targets_already_canonical(
+    targets: @[u32],
+    len: u64
+) -> bool
+    requires len <= targets.length
+{
+    |pm_sub_91|::targets_already_canonical(targets, len)
 }
