@@ -1868,10 +1868,9 @@ public machine test_structural_return_has_separate_contract_source_and_caller_pl
         @mutable bufs.out_bytes[..]
     );
     require_semantic_round_trip(bufs, projected);
-    match bufs.workspace.input.structural_fields[0].field_type {
-        |field_wire|::FieldType::Scalar { value as carrier } -> require_ok(carrier.tag == 3 && carrier.sub_tag == 1 && carrier.width_bits == 0),
-        _ -> require_ok(false)
-    };
+    require_ok(bufs.workspace.input.structural_fields[0].field_type in |field_wire|::FieldType::Scalar);
+    let projected_type: |scalar_body|::ScalarType = bufs.workspace.input.ops[4].result.scalar_type;
+    require_ok(projected_type.tag == 3 && projected_type.width == 32 && !projected_type.signed);
     program.fields[0].type_id = |typed_table|::TYPE_U64;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     typed.sym_types[(value - 1) as u64] = |typed_table|::TYPE_U64;
