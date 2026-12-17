@@ -19,7 +19,7 @@ machine expect(
     }
 }
 
-machine packed_simd_lane_and_plain_type_test()
+public machine packed_simd_lane_and_plain_type_test()
     satisfies PsiSemanticsScalarArraysTests::run
     crashes? Trap
 {
@@ -140,7 +140,7 @@ machine packed_simd_lane_and_plain_type_test()
     expect(!|sa|::validate_packed_array_role(@types[..], 5u32, |sa|::PACK_BIN_ADD_U8X16, |sa|::ROLE_INPUT));
 }
 
-machine scalar_array_leaf_count_and_path_test()
+public machine scalar_array_leaf_count_and_path_test()
     satisfies PsiSemanticsScalarArraysTests::run
     crashes? Trap
 {
@@ -242,7 +242,7 @@ machine scalar_array_leaf_count_and_path_test()
     expect(zero_cnt.valid && zero_cnt.count == 0u64);
 }
 
-machine scalar_read_endpoint_and_alignment_test()
+public machine scalar_read_endpoint_and_alignment_test()
     satisfies PsiSemanticsScalarArraysTests::run
     crashes? Trap
 {

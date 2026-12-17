@@ -23,7 +23,7 @@ machine assert_true(
     }
 }
 
-machine byte_carrier_layout_and_fit_test()
+public machine byte_carrier_layout_and_fit_test()
     satisfies PsiSemanticsByteOperationsTests::run
     crashes? Trap
 {
@@ -63,7 +63,7 @@ machine byte_carrier_layout_and_fit_test()
     assert_true(!|bc|::validate_byte_carrier_layout(true, true, @bad_fields[..]));
 }
 
-machine fixed_array_consequences_test()
+public machine fixed_array_consequences_test()
     satisfies PsiSemanticsByteOperationsTests::run
     crashes? Trap
 {
@@ -96,7 +96,7 @@ machine fixed_array_consequences_test()
     assert_true(|fa|::fixed_array_consequences(2, @non_ascii[..], 0, @mutable scratch[..]) == (non_empty | no_nul));
 }
 
-machine fixed_array_large_and_repeated_bounds()
+public machine fixed_array_large_and_repeated_bounds()
     satisfies PsiSemanticsByteOperationsTests::run
     crashes? Trap
 {
@@ -125,7 +125,7 @@ machine fixed_array_large_and_repeated_bounds()
     }
 }
 
-machine operation_bounds_width_and_goals_test()
+public machine operation_bounds_width_and_goals_test()
     satisfies PsiSemanticsByteOperationsTests::run
     crashes? Trap
 {
@@ -150,7 +150,7 @@ machine operation_bounds_width_and_goals_test()
 // Mirrors Rust `#19969` (`fixed_arrays::argument_predicates` + `consequences_at`):
 // enclosing record field-prefix invariants establish predicates only for matching
 // field prefixes and pure field suffixes.
-machine fixed_array_enclosing_field_prefix_consequences_test()
+public machine fixed_array_enclosing_field_prefix_consequences_test()
     satisfies PsiSemanticsByteOperationsTests::run
     crashes? Trap
 {

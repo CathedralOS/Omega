@@ -20,7 +20,7 @@ machine expect(
     }
 }
 
-machine scalar_field_requirements_zero_and_entailment_test()
+public machine scalar_field_requirements_zero_and_entailment_test()
     satisfies PsiSemanticsScalarRequirementsTests::run
     crashes? Trap
 {
@@ -162,7 +162,7 @@ machine scalar_field_requirements_zero_and_entailment_test()
     expect(!|sfr|::scalar_domain_admits_zero(unknown_dom));
 }
 
-machine scalar_conditions_provider_edges_and_apps_test()
+public machine scalar_conditions_provider_edges_and_apps_test()
     satisfies PsiSemanticsScalarRequirementsTests::run
     crashes? Trap
 {
@@ -214,7 +214,7 @@ machine scalar_conditions_provider_edges_and_apps_test()
     expect(out_apps[0u64] == 888u32);
 }
 
-machine arrival_storage_view_and_descriptor_access_test()
+public machine arrival_storage_view_and_descriptor_access_test()
     satisfies PsiSemanticsScalarRequirementsTests::run
     crashes? Trap
 {

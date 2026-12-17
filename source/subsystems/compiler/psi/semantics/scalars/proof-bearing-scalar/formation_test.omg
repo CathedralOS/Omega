@@ -21,7 +21,7 @@ machine expect(
     }
 }
 
-machine proof_bearing_scalar_cohort_and_policy_test()
+public machine proof_bearing_scalar_cohort_and_policy_test()
     satisfies FormationTests::run
     crashes? Trap
 {

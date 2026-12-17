@@ -21,7 +21,7 @@ machine assert_true(
     }
 }
 
-machine claim_path_overlap_and_unique_ids_test()
+public machine claim_path_overlap_and_unique_ids_test()
     satisfies PsiSemanticsStructuralSubstitutionTests::run
     crashes? Trap
 {
@@ -55,7 +55,7 @@ machine claim_path_overlap_and_unique_ids_test()
     assert_true(!|sclaims|::validate_strictly_increasing_ids(@dup[..]));
 }
 
-machine ordered_and_permuted_claim_paths_test()
+public machine ordered_and_permuted_claim_paths_test()
     satisfies PsiSemanticsStructuralSubstitutionTests::run
     crashes? Trap
 {
@@ -82,7 +82,7 @@ machine ordered_and_permuted_claim_paths_test()
     assert_true(!|sclaims|::path_equals(@segments[..], absent, absent));
 }
 
-machine matches_claim_paths_and_returns_test()
+public machine matches_claim_paths_and_returns_test()
     satisfies PsiSemanticsStructuralSubstitutionTests::run
     crashes? Trap
 {
@@ -127,7 +127,7 @@ machine matches_claim_paths_and_returns_test()
     assert_true(!|sclaims|::matches_claim_paths(@cat[..], @segs[..], @returns_pair[..], @bindings_bad_order[..]));
 }
 
-machine claim_spans_and_empty_returns_test()
+public machine claim_spans_and_empty_returns_test()
     satisfies PsiSemanticsStructuralSubstitutionTests::run
     crashes? Trap
 {
@@ -175,7 +175,7 @@ machine fill_claim_catalogue(
     }
 }
 
-machine full_claim_mask_test()
+public machine full_claim_mask_test()
     satisfies PsiSemanticsStructuralSubstitutionTests::run
     crashes? Trap
 {
@@ -198,7 +198,7 @@ machine full_claim_mask_test()
     assert_true(!|sclaims|::matches_claim_paths(@paths[..], @segments[..], @returns[3u64..], @bindings[..]));
 }
 
-machine bound_scalar_limits_and_path_rebase_test()
+public machine bound_scalar_limits_and_path_rebase_test()
     satisfies PsiSemanticsStructuralSubstitutionTests::run
     crashes? Trap
 {

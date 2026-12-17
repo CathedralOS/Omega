@@ -19,7 +19,7 @@ machine expect(
     }
 }
 
-machine zero_defaults_and_type_defaults_dfs_test()
+public machine zero_defaults_and_type_defaults_dfs_test()
     satisfies PsiSemanticsDefaultBindingsTests::run
     crashes? Trap
 {
@@ -105,7 +105,7 @@ machine zero_defaults_and_type_defaults_dfs_test()
     expect(|db|::type_has_defaults(@types[..], @fields[..], 5u32) == |db|::DEF_CYCLE_ERR);
 }
 
-machine displayed_subject_classification_test()
+public machine displayed_subject_classification_test()
     satisfies PsiSemanticsDefaultBindingsTests::run
     crashes? Trap
 {
@@ -116,7 +116,7 @@ machine displayed_subject_classification_test()
     expect(|db|::classify_displayed_subject(1u64, |db|::SEG_OTHER) == |db|::SUBJ_BENEATH);
 }
 
-machine caller_nominal_and_application_matching_test()
+public machine caller_nominal_and_application_matching_test()
     satisfies PsiSemanticsDefaultBindingsTests::run
     crashes? Trap
 {
@@ -186,7 +186,7 @@ machine caller_nominal_and_application_matching_test()
     expect(|cm|::machine_caller_application_matches(100u32, 100u32, tc_src, tc_desc, rev, true, false, true, true, 2u64, @telescope[..], 2u64) == |cm|::CALLER_ERR_PARAM_UNSUPPORTED);
 }
 
-machine fail_closed_malformed_inputs_test()
+public machine fail_closed_malformed_inputs_test()
     satisfies PsiSemanticsDefaultBindingsTests::run
     crashes? Trap
 {

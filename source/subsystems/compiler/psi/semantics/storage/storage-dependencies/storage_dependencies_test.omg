@@ -19,7 +19,7 @@ machine expect(
     }
 }
 
-machine inline_storage_extent_dependencies_test()
+public machine inline_storage_extent_dependencies_test()
     satisfies PsiSemanticsStorageDependenciesTests::run
     crashes? Trap
 {
@@ -86,7 +86,7 @@ machine inline_storage_extent_dependencies_test()
     expect(bad_res.status == |sd|::EXTENT_ERR_MISSING_DECL);
 }
 
-machine vacant_structural_local_validation_test()
+public machine vacant_structural_local_validation_test()
     satisfies PsiSemanticsStorageDependenciesTests::run
     crashes? Trap
 {
@@ -243,7 +243,7 @@ machine vacant_structural_local_validation_test()
     expect(|sl|::validate_vacant_structural_local(@types[..], 6u64, r_miss, @proj[..]) == |sl|::LOCAL_ERR_MISSING_DECL);
 }
 
-machine storage_operand_and_zero_valid_test()
+public machine storage_operand_and_zero_valid_test()
     satisfies PsiSemanticsStorageDependenciesTests::run
     crashes? Trap
 {
@@ -290,7 +290,7 @@ machine storage_operand_and_zero_valid_test()
     expect(!|sl|::scalar_declaration_accepts_zero(|sd|::SHAPE_RECORD, false, true));
 }
 
-machine dense_and_ascending_extent_dependencies_test()
+public machine dense_and_ascending_extent_dependencies_test()
     satisfies PsiSemanticsStorageDependenciesTests::run
     crashes? Trap
 {
@@ -341,7 +341,7 @@ machine dense_and_ascending_extent_dependencies_test()
     expect(res.status == |sd|::EXTENT_OK && res.count == 3u64 && apps[0u64] == 5u64 && apps[1u64] == 10u64 && apps[2u64] == 25u64);
 }
 
-machine last_field_after_repeated_edges_test()
+public machine last_field_after_repeated_edges_test()
     satisfies PsiSemanticsStorageDependenciesTests::run
     crashes? Trap
 {
@@ -396,7 +396,7 @@ machine last_field_after_repeated_edges_test()
     }
 }
 
-machine long_extent_cycle_and_output_capacity_test()
+public machine long_extent_cycle_and_output_capacity_test()
     satisfies PsiSemanticsStorageDependenciesTests::run
     crashes? Trap
 {
@@ -443,7 +443,7 @@ machine long_extent_cycle_and_output_capacity_test()
     }
 }
 
-machine fail_closed_duplicates_unknown_shapes_and_no_partial_mutation_test()
+public machine fail_closed_duplicates_unknown_shapes_and_no_partial_mutation_test()
     satisfies PsiSemanticsStorageDependenciesTests::run
     crashes? Trap
 {

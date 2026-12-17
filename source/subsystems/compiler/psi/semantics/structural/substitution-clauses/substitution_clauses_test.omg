@@ -22,7 +22,7 @@ machine assert_true(
     }
 }
 
-machine clauses_and_fixed_read_test()
+public machine clauses_and_fixed_read_test()
     satisfies PsiSemanticsSubstitutionClausesTests::run
     crashes? Trap
 {
@@ -65,7 +65,7 @@ machine clauses_and_fixed_read_test()
     assert_true(cres.ok && cres.len == 4u64 && combined[0u64] == 10u32 && combined[3u64] == 40u32);
 }
 
-machine terms_connective_and_equal_obs_test()
+public machine terms_connective_and_equal_obs_test()
     satisfies PsiSemanticsSubstitutionClausesTests::run
     crashes? Trap
 {
@@ -103,7 +103,7 @@ machine terms_connective_and_equal_obs_test()
     assert_true(|terms|::align_parameter_width(false, false, 32u16, true, false, true, 64u16) == 32u16);
 }
 
-machine sufficient_goal_alternatives_test()
+public machine sufficient_goal_alternatives_test()
     satisfies PsiSemanticsSubstitutionClausesTests::run
     crashes? Trap
 {
@@ -149,7 +149,7 @@ machine sufficient_goal_alternatives_test()
     assert_true(|sgoal|::combine_conjunction_goals(@conj_truth[..]).kind == |sgoal|::GOAL_TRUTH);
 }
 
-machine fail_closed_malformed_inputs_test()
+public machine fail_closed_malformed_inputs_test()
     satisfies PsiSemanticsSubstitutionClausesTests::run
     crashes? Trap
 {

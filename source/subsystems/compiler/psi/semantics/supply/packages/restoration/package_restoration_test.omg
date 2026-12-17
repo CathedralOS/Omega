@@ -21,7 +21,7 @@ machine assert_true(
     }
 }
 
-machine restoration_field_homes_and_opened_calls_test()
+public machine restoration_field_homes_and_opened_calls_test()
     satisfies PsiSemanticsPackageRestorationTests::run
     crashes? Trap
 {
@@ -78,7 +78,7 @@ machine restoration_field_homes_and_opened_calls_test()
     assert_true(|rest|::count_opened_call_homes(false, @oargs[..]) == 0u64);
 }
 
-machine restoration_call_write_origins_test()
+public machine restoration_call_write_origins_test()
     satisfies PsiSemanticsPackageRestorationTests::run
     crashes? Trap
 {
@@ -93,7 +93,7 @@ machine restoration_call_write_origins_test()
     assert_true(!|rest|::local_call_write_origins_resolved(true, true, true, 5u64, @view_arg[..], true, false));
 }
 
-machine package_fields_opening_and_access_test()
+public machine package_fields_opening_and_access_test()
     satisfies PsiSemanticsPackageRestorationTests::run
     crashes? Trap
 {

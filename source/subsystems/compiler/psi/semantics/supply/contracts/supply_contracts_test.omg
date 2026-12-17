@@ -42,7 +42,7 @@ machine fill_dense_hierarchy(
     }
 }
 
-machine dense_service_hierarchy_test()
+public machine dense_service_hierarchy_test()
     satisfies PsiSemanticsSupplyContractsTests::run
     crashes? Trap
 {
@@ -76,7 +76,7 @@ machine fill_forward_chain(
     }
 }
 
-machine full_width_service_mask_test()
+public machine full_width_service_mask_test()
     satisfies PsiSemanticsSupplyContractsTests::run
     crashes? Trap
 {
@@ -92,7 +92,7 @@ machine full_width_service_mask_test()
     expect(|bs|::validate_service_hierarchy(@services[..], 64u64) == |bs|::BS_ERR_INHERITANCE_CYCLE);
 }
 
-machine service_masks_respect_active_slots_test()
+public machine service_masks_respect_active_slots_test()
     satisfies PsiSemanticsSupplyContractsTests::run
     crashes? Trap
 {
@@ -110,7 +110,7 @@ machine service_masks_respect_active_slots_test()
     expect(|bs|::validate_service_hierarchy(@services[..], 1u64) == |bs|::BS_ERR_INHERITANCE_CYCLE);
 }
 
-machine sparse_machine_reach_test()
+public machine sparse_machine_reach_test()
     satisfies PsiSemanticsSupplyContractsTests::run
     crashes? Trap
 {
@@ -126,7 +126,7 @@ machine sparse_machine_reach_test()
     expect(rows[1u64] == 0u64 && rows[1023u64] == 0u64);
 }
 
-machine recursive_machine_reach_test()
+public machine recursive_machine_reach_test()
     satisfies PsiSemanticsSupplyContractsTests::run
     crashes? Trap
 {
@@ -149,7 +149,7 @@ machine recursive_machine_reach_test()
     expect(rows[3] == 8u64);
 }
 
-machine body_services_inheritance_cycle_and_worklist_test()
+public machine body_services_inheritance_cycle_and_worklist_test()
     satisfies PsiSemanticsSupplyContractsTests::run
     crashes? Trap
 {
@@ -180,7 +180,7 @@ machine body_services_inheritance_cycle_and_worklist_test()
     expect(reaches [0u64] == 5u64 && reaches [1u64] == 5u64 && reaches [2u64] == 4u64);
 }
 
-machine domain_issuance_routes_and_exclusion_test()
+public machine domain_issuance_routes_and_exclusion_test()
     satisfies PsiSemanticsSupplyContractsTests::run
     crashes? Trap
 {
@@ -260,7 +260,7 @@ machine domain_issuance_routes_and_exclusion_test()
     expect(|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
 }
 
-machine external_completion_argument_forwarding_and_faults_test()
+public machine external_completion_argument_forwarding_and_faults_test()
     satisfies PsiSemanticsSupplyContractsTests::run
     crashes? Trap
 {

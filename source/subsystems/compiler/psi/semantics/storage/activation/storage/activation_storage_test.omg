@@ -19,7 +19,7 @@ machine assert_true(
     }
 }
 
-machine activation_claim_shape_validation_test()
+public machine activation_claim_shape_validation_test()
     satisfies PsiSemanticsActivationStorageTests::run
     crashes? Trap
 {
@@ -127,7 +127,7 @@ machine activation_claim_shape_validation_test()
     assert_true(|act|::activation_claim_shape(@types[..], bad_bound).error == |act|::ACT_ERR_BACKING_SHAPE);
 }
 
-machine activation_flow_selection_and_copy_test()
+public machine activation_flow_selection_and_copy_test()
     satisfies PsiSemanticsActivationStorageTests::run
     crashes? Trap
 {
@@ -177,7 +177,7 @@ machine activation_flow_selection_and_copy_test()
     assert_true(copy_res.error == |fl|::FLOW_ERR_COPY_LIVE);
 }
 
-machine activation_flow_loan_closure_test()
+public machine activation_flow_loan_closure_test()
     satisfies PsiSemanticsActivationStorageTests::run
     crashes? Trap
 {
@@ -225,7 +225,7 @@ machine activation_flow_loan_closure_test()
     assert_true(close_parent.error == |fl|::FLOW_OK && close_parent.count == 0u64);
 }
 
-machine activation_flow_suspension_bfs_and_reference_lookup_test()
+public machine activation_flow_suspension_bfs_and_reference_lookup_test()
     satisfies PsiSemanticsActivationStorageTests::run
     crashes? Trap
 {
@@ -291,7 +291,7 @@ machine activation_flow_suspension_bfs_and_reference_lookup_test()
     assert_true(|fl|::places_equal(unchanged_place, plain_place));
 }
 
-machine activation_flow_suspension_malformed_csr_fail_closed_test()
+public machine activation_flow_suspension_malformed_csr_fail_closed_test()
     satisfies PsiSemanticsActivationStorageTests::run
     crashes? Trap
 {
@@ -311,7 +311,7 @@ machine activation_flow_suspension_malformed_csr_fail_closed_test()
     assert_true(total_oob == 3u64 && is_susp_oob[0u64] && is_susp_oob[1u64] && is_susp_oob[2u64]);
 }
 
-machine activation_flow_cycle_claim_lifetime_test()
+public machine activation_flow_cycle_claim_lifetime_test()
     satisfies PsiSemanticsActivationStorageTests::run
     crashes? Trap
 {

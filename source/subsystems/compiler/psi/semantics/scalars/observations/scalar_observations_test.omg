@@ -93,7 +93,7 @@ machine empty_producer(
     }
 }
 
-machine test_application_reads_and_layout_bounds()
+public machine test_application_reads_and_layout_bounds()
     satisfies PsiSemanticsScalarObservationsTests::run
     crashes? Trap
 {
@@ -130,7 +130,7 @@ machine test_application_reads_and_layout_bounds()
     assert_true(!b_wrong.has_fact);
 }
 
-machine test_structural_read_endpoint_and_extents()
+public machine test_structural_read_endpoint_and_extents()
     satisfies PsiSemanticsScalarObservationsTests::run
     crashes? Trap
 {
@@ -322,7 +322,7 @@ machine test_structural_read_endpoint_and_extents()
     assert_true(r_prim.found && r_prim.has_primitive_decl && r_prim.primitive_decl_id == 5u64 && |so|::scalar_type_eq(r_prim.scalar, |so|::u8_scalar()));
 }
 
-machine test_alignment_bounds_and_inline_chain()
+public machine test_alignment_bounds_and_inline_chain()
     satisfies PsiSemanticsScalarObservationsTests::run
     crashes? Trap
 {

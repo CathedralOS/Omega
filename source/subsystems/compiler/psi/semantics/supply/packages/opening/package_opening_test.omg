@@ -22,7 +22,7 @@ machine assert_true(
     }
 }
 
-machine package_opening_projection_and_invocation_test()
+public machine package_opening_projection_and_invocation_test()
     satisfies PsiSemanticsPackageOpeningTests::run
     crashes? Trap
 {
@@ -114,7 +114,7 @@ machine package_opening_projection_and_invocation_test()
     assert_true(!|op|::validate_opened_invocation_arg(borrowed_owner_bad_tag).ok);
 }
 
-machine package_storage_version_and_witness_preservation_test()
+public machine package_storage_version_and_witness_preservation_test()
     satisfies PsiSemanticsPackageOpeningTests::run
     crashes? Trap
 {
@@ -173,7 +173,7 @@ machine package_storage_version_and_witness_preservation_test()
     assert_true(!|ver|::preserves_package_witness_op(dynamic_subject));
 }
 
-machine package_subjects_and_requirements_rebind_test()
+public machine package_subjects_and_requirements_rebind_test()
     satisfies PsiSemanticsPackageOpeningTests::run
     crashes? Trap
 {

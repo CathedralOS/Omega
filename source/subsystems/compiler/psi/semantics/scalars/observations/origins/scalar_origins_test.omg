@@ -21,7 +21,7 @@ machine assert_true(
     }
 }
 
-machine atomic_update_rmw_test()
+public machine atomic_update_rmw_test()
     satisfies PsiSemanticsScalarOriginsTests::run
     crashes? Trap
 {
@@ -77,7 +77,7 @@ machine atomic_update_rmw_test()
     assert_true(wrap64.ok && wrap64.value.bits == 0u64);
 }
 
-machine float_meaning_sources_test()
+public machine float_meaning_sources_test()
     satisfies PsiSemanticsScalarOriginsTests::run
     crashes? Trap
 {
@@ -176,7 +176,7 @@ machine float_meaning_sources_test()
     assert_true(|floats|::validate_term_source(@entries[..], built.count, field_term, resolved.source) == |floats|::ERR_NEEDS_CAPTURED_FIELD);
 }
 
-machine unchanged_scalar_and_conditions_test()
+public machine unchanged_scalar_and_conditions_test()
     satisfies PsiSemanticsScalarOriginsTests::run
     crashes? Trap
 {

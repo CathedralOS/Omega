@@ -20,7 +20,7 @@ machine assert_true(
     }
 }
 
-machine provider_candidate_selection_and_dedup_test()
+public machine provider_candidate_selection_and_dedup_test()
     satisfies PsiSemanticsProviderCandidatesTests::run
     crashes? Trap
 {
@@ -102,7 +102,7 @@ machine provider_candidate_selection_and_dedup_test()
     assert_true(|pc|::select_candidate_positions_for_row(false, 10u64, 20u64, row, @cands[..], @ob_ok[..], @mutable out_pos[..], @mutable scratch[..]).status == |pc|::SELECT_ERR_EMPTY_OWNER);
 }
 
-machine provider_candidate_duplicate_and_obligation_failure_test()
+public machine provider_candidate_duplicate_and_obligation_failure_test()
     satisfies PsiSemanticsProviderCandidatesTests::run
     crashes? Trap
 {
@@ -176,7 +176,7 @@ machine provider_candidate_duplicate_and_obligation_failure_test()
     assert_true(r_cap.status == |pc|::SELECT_ERR_CAPACITY && r_cap.matched_count == 0u64);
 }
 
-machine boundary_slot_surface_membership_test()
+public machine boundary_slot_surface_membership_test()
     satisfies PsiSemanticsProviderCandidatesTests::run
     crashes? Trap
 {
@@ -191,7 +191,7 @@ machine boundary_slot_surface_membership_test()
     assert_true(|pc|::boundary_slot_belongs_to_surface(@apps[..], false, false, 999u64));
 }
 
-machine provider_candidate_multi_row_dedup_fast_paths_test()
+public machine provider_candidate_multi_row_dedup_fast_paths_test()
     satisfies PsiSemanticsProviderCandidatesTests::run
     crashes? Trap
 {

@@ -20,7 +20,7 @@ machine assert_true(
     }
 }
 
-machine structural_effect_schema_and_result_test()
+public machine structural_effect_schema_and_result_test()
     satisfies PsiSemanticsStructuralEffectsTests::run
     crashes? Trap
 {
@@ -43,7 +43,7 @@ machine structural_effect_schema_and_result_test()
     assert_true(!|se|::validate_structural_effect_result(|se|::RES_SCALAR, 99u8));
 }
 
-machine byte_predicate_equation_test()
+public machine byte_predicate_equation_test()
     satisfies PsiSemanticsStructuralEffectsTests::run
     crashes? Trap
 {
@@ -103,7 +103,7 @@ machine byte_predicate_equation_test()
     assert_true(!f_erased.valid);
 }
 
-machine observation_coordinate_and_borrow_result_test()
+public machine observation_coordinate_and_borrow_result_test()
     satisfies PsiSemanticsStructuralEffectsTests::run
     crashes? Trap
 {

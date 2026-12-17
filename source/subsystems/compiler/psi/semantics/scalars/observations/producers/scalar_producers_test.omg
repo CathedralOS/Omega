@@ -20,7 +20,7 @@ machine expect(
     }
 }
 
-machine atomic_rmw_width_wrapping_and_rejection_test()
+public machine atomic_rmw_width_wrapping_and_rejection_test()
     satisfies PsiSemanticsScalarProducersTests::run
     crashes? Trap
 {
@@ -78,7 +78,7 @@ machine atomic_rmw_width_wrapping_and_rejection_test()
     expect(!|au|::atomic_read_modify_write(|au|::ATOMIC_FETCH_ADD, u8_10, u64_2).ok);
 }
 
-machine float_meaning_sources_collection_and_validation_test()
+public machine float_meaning_sources_collection_and_validation_test()
     satisfies PsiSemanticsScalarProducersTests::run
     crashes? Trap
 {
@@ -192,7 +192,7 @@ machine float_meaning_sources_collection_and_validation_test()
     expect(dup.status == |fms|::FMS_ERR_DUPLICATE_PRODUCER);
 }
 
-machine unchanged_scalar_identity_dag_cycle_and_mismatch_test()
+public machine unchanged_scalar_identity_dag_cycle_and_mismatch_test()
     satisfies PsiSemanticsScalarProducersTests::run
     crashes? Trap
 {
@@ -272,7 +272,7 @@ machine unchanged_scalar_identity_dag_cycle_and_mismatch_test()
     expect(!r_missing.found);
 }
 
-machine scalar_producers_fail_closed_validation_test()
+public machine scalar_producers_fail_closed_validation_test()
     satisfies PsiSemanticsScalarProducersTests::run
     crashes? Trap
 {
