@@ -368,3 +368,260 @@ public machine validate_capture_graph_reference_edge(
             }
     }
 }
+
+public const ARRAY_HOME_COMPONENT: u32 = 0u32;
+public const ARRAY_HOME_FRAME: u32 = 1u32;
+public const ARRAY_HOME_RUNTIME: u32 = 2u32;
+
+public const OWNER_SOURCE_NONE: u32 = 0u32;
+public const OWNER_SOURCE_ROOT: u32 = 1u32;
+public const OWNER_SOURCE_OWNED_ALLOCATION: u32 = 2u32;
+public const OWNER_SOURCE_LIVE_REFERENCE: u32 = 3u32;
+
+public const SCALAR_CAPTURE_STRUCTURAL_BYTE_ARRAY: u32 = 0u32;
+public const SCALAR_CAPTURE_FRAME_ARRAY: u32 = 1u32;
+public const SCALAR_CAPTURE_PRIMITIVE: u32 = 2u32;
+
+public data OriginalOwnerResolution [copy] {
+    status: u32;
+    source_kind: u32;
+}
+
+public data OriginalRequestRootResult [copy] {
+    status: u32;
+    namespace_id: u64;
+    allocation_id: u64;
+}
+
+public data OriginalScalarCaptureSpec [copy] {
+    capture_kind: u32;
+    has_encoding: bool;
+    encoding_view_type_id: u32;
+    encoding_source_type_id: u32;
+    cell_scalar_type_id: u32;
+    has_payload_or_array: bool;
+    projection_or_type_matches: bool;
+    frame_identity_matches_original: bool;
+    original_path_empty: bool;
+    endpoint_is_scalar_or_field: bool;
+    is_case_payload_field: bool;
+    has_active_case: bool;
+    active_case_type_matches_selected: bool;
+    has_cell: bool;
+}
+
+public data OriginalResponseValidationResult [copy] {
+    status: u32;
+    is_raw_byte_extent: bool;
+    attach_top_level_loan: bool;
+}
+
+// Mirrors `TerminalExecution::original_byte_array_owner`.
+public machine validate_original_byte_array_owner(
+    array_home_kind: u32,
+    has_staged_identity: bool,
+    has_frame_array_payload: bool,
+    has_runtime_byte_payload: bool,
+    runtime_enclosing_owner_ok: bool
+) -> u32 {
+    transition {
+        array_home_kind == ARRAY_HOME_COMPONENT -> RESIDENCE_ERR_COMPONENT_LOAN_DENIED,
+        array_home_kind == ARRAY_HOME_FRAME ->
+            match has_staged_identity && has_frame_array_payload {
+                true -> RESIDENCE_OK,
+                false -> RESIDENCE_ERR_UNSUPPORTED_GEOMETRY
+            },
+        array_home_kind == ARRAY_HOME_RUNTIME ->
+            match !has_runtime_byte_payload {
+                true -> RESIDENCE_ERR_UNSUPPORTED_GEOMETRY,
+                false ->
+                    match runtime_enclosing_owner_ok {
+                        true -> RESIDENCE_OK,
+                        false -> RESIDENCE_ERR_MALFORMED
+                    }
+            },
+        _ -> RESIDENCE_ERR_MALFORMED
+    }
+}
+
+// Mirrors `TerminalExecution::original_storage_owner` fallback precedence and
+// non-empty projected path guard.
+public machine resolve_original_storage_owner(
+    has_enclosing_root: bool,
+    has_owned_allocation: bool,
+    owned_allocation_path_empty: bool,
+    has_live_reference_owner: bool,
+    live_reference_actual_type_matches: bool,
+    live_reference_path_empty: bool
+) -> OriginalOwnerResolution {
+    transition {
+        has_enclosing_root -> OriginalOwnerResolution { status: RESIDENCE_OK, source_kind: OWNER_SOURCE_ROOT },
+        has_owned_allocation ->
+            match owned_allocation_path_empty {
+                true -> OriginalOwnerResolution {
+                        status: RESIDENCE_OK,
+                        source_kind: OWNER_SOURCE_OWNED_ALLOCATION
+                    },
+                false -> OriginalOwnerResolution {
+                        status: RESIDENCE_ERR_UNSUPPORTED_GEOMETRY,
+                        source_kind: OWNER_SOURCE_NONE
+                    }
+            },
+        has_live_reference_owner ->
+            match !live_reference_actual_type_matches {
+                true -> OriginalOwnerResolution {
+                        status: RESIDENCE_ERR_MALFORMED,
+                        source_kind: OWNER_SOURCE_NONE
+                    },
+                false ->
+                    match live_reference_path_empty {
+                        true -> OriginalOwnerResolution {
+                                status: RESIDENCE_OK,
+                                source_kind: OWNER_SOURCE_LIVE_REFERENCE
+                            },
+                        false -> OriginalOwnerResolution {
+                                status: RESIDENCE_ERR_UNSUPPORTED_GEOMETRY,
+                                source_kind: OWNER_SOURCE_NONE
+                            }
+                    }
+            },
+        _ -> OriginalOwnerResolution {
+                status: RESIDENCE_ERR_UNSUPPORTED_GEOMETRY,
+                source_kind: OWNER_SOURCE_NONE
+            }
+    }
+}
+
+// Mirrors `TerminalExecution::original_storage_request` root selection and
+// component-borrowed-address / exposure-namespace guards.
+public machine resolve_original_storage_request_root(
+    is_component_borrowed_address: bool,
+    has_existing_root: bool,
+    existing_namespace_id: u64,
+    existing_allocation_id: u64,
+    has_exposure_namespace: bool,
+    exposure_namespace_id: u64,
+    original_opaque_identity: u64
+) -> OriginalRequestRootResult {
+    transition {
+        is_component_borrowed_address -> OriginalRequestRootResult {
+                status: RESIDENCE_ERR_COMPONENT_LOAN_DENIED,
+                namespace_id: 0u64,
+                allocation_id: 0u64
+            },
+        has_existing_root -> OriginalRequestRootResult {
+                status: RESIDENCE_OK,
+                namespace_id: existing_namespace_id,
+                allocation_id: existing_allocation_id
+            },
+        has_exposure_namespace ->
+            OriginalRequestRootResult {
+                status: RESIDENCE_OK,
+                namespace_id: exposure_namespace_id,
+                allocation_id: original_opaque_identity
+            },
+        _ -> OriginalRequestRootResult {
+                status: RESIDENCE_ERR_IDENTITY_EXHAUSTED,
+                namespace_id: 0u64,
+                allocation_id: 0u64
+            }
+    }
+}
+
+// Mirrors `TerminalExecution::original_scalar` codec, array-owner, and case-payload checks.
+public machine validate_original_scalar_capture(
+    spec: OriginalScalarCaptureSpec
+) -> u32 {
+    transition {
+        spec.has_encoding && spec.encoding_view_type_id != spec.encoding_source_type_id -> RESIDENCE_ERR_CODEC_MISMATCH,
+        spec.capture_kind == SCALAR_CAPTURE_STRUCTURAL_BYTE_ARRAY ->
+            match !spec.has_payload_or_array || !spec.projection_or_type_matches || !spec.has_cell {
+                true -> RESIDENCE_ERR_MALFORMED,
+                false ->
+                    match spec.has_encoding && spec.encoding_source_type_id != spec.cell_scalar_type_id {
+                        true -> RESIDENCE_ERR_CODEC_MISMATCH,
+                        false -> RESIDENCE_OK
+                    }
+            },
+        spec.capture_kind == SCALAR_CAPTURE_FRAME_ARRAY ->
+            match !spec.has_payload_or_array || !spec.frame_identity_matches_original || !spec.projection_or_type_matches || !spec.original_path_empty
+                    || !spec.has_cell {
+                true -> RESIDENCE_ERR_MALFORMED,
+                false ->
+                    match spec.has_encoding && spec.encoding_source_type_id != spec.cell_scalar_type_id {
+                        true -> RESIDENCE_ERR_CODEC_MISMATCH,
+                        false -> RESIDENCE_OK
+                    }
+            },
+        spec.capture_kind == SCALAR_CAPTURE_PRIMITIVE ->
+            match !spec.endpoint_is_scalar_or_field {
+                true -> RESIDENCE_ERR_UNSUPPORTED_GEOMETRY,
+                false ->
+                    match (spec.is_case_payload_field && (!spec.has_active_case || !spec.active_case_type_matches_selected)) || !spec.has_cell {
+                        true -> RESIDENCE_ERR_MALFORMED,
+                        false -> RESIDENCE_OK
+                    }
+            },
+        _ -> RESIDENCE_ERR_MALFORMED
+    }
+}
+
+// Mirrors `BoundaryStorageInputs::prepare_original_storage` per-request response shape checks
+// and top-level loan attachment rule (`request.argument_path.is_empty()`).
+public machine validate_original_storage_response_entry(
+    requests_count_matches: bool,
+    values_count: u64,
+    backings_count: u64,
+    endpoints_count: u64,
+    has_byte_extent: bool,
+    access: u32,
+    argument_path_empty: bool,
+    matching_buffer_found: bool
+) -> OriginalResponseValidationResult {
+    transition {
+        !requests_count_matches || backings_count != values_count ->
+            OriginalResponseValidationResult {
+                status: RESIDENCE_ERR_MALFORMED,
+                is_raw_byte_extent: false,
+                attach_top_level_loan: false
+            },
+        has_byte_extent && (endpoints_count != 0u64 || access != RESIDENCE_ACCESS_SHARED_BORROW) ->
+            OriginalResponseValidationResult {
+                status: RESIDENCE_ERR_MALFORMED,
+                is_raw_byte_extent: true,
+                attach_top_level_loan: false
+            },
+        !has_byte_extent && endpoints_count != backings_count ->
+            OriginalResponseValidationResult {
+                status: RESIDENCE_ERR_MALFORMED,
+                is_raw_byte_extent: false,
+                attach_top_level_loan: false
+            },
+        argument_path_empty && !matching_buffer_found ->
+            OriginalResponseValidationResult {
+                status: RESIDENCE_ERR_MALFORMED,
+                is_raw_byte_extent: has_byte_extent,
+                attach_top_level_loan: false
+            },
+        _ -> OriginalResponseValidationResult {
+                status: RESIDENCE_OK,
+                is_raw_byte_extent: has_byte_extent,
+                attach_top_level_loan: argument_path_empty
+            }
+    }
+}
+
+// Mirrors `capture_graph` mutable-borrow qualification preservation and opaque-leaf
+// actual-storage-projection type verification.
+public machine validate_capture_graph_node(
+    access: u32,
+    owner_qualifications_covered: bool,
+    has_opaque_leaf: bool,
+    projection_type_matches_backing: bool
+) -> u32 {
+    transition {
+        access == RESIDENCE_ACCESS_MUTABLE_BORROW && !owner_qualifications_covered -> RESIDENCE_ERR_QUALIFICATION_UNPRESERVED,
+        has_opaque_leaf && !projection_type_matches_backing -> RESIDENCE_ERR_MALFORMED,
+        _ -> RESIDENCE_OK
+    }
+}

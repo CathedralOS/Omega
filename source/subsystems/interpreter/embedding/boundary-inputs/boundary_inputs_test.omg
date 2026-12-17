@@ -1730,3 +1730,180 @@ public machine test_reference_output_dependencies_memberships_and_opaque_leaf()
     ];
     require_true(|rosb|::find_unique_opaque_reference_destination(@dup_leaves[..], 10u64, 300u64).status == |rosb|::REF_STAGE_ERR_DESTINATION_LEAF_NOT_UNIQUE);
 }
+
+public machine test_original_residence_owner_request_scalar_response_and_graph_node()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    // 1. original_byte_array_owner home checks.
+    require_true(|orig|::validate_original_byte_array_owner(|orig|::ARRAY_HOME_COMPONENT, true, true, true, true) == |orig|::RESIDENCE_ERR_COMPONENT_LOAN_DENIED);
+    require_true(|orig|::validate_original_byte_array_owner(|orig|::ARRAY_HOME_FRAME, true, true, false, false) == |orig|::RESIDENCE_OK);
+    require_true(|orig|::validate_original_byte_array_owner(|orig|::ARRAY_HOME_FRAME, true, false, false, false) == |orig|::RESIDENCE_ERR_UNSUPPORTED_GEOMETRY);
+    require_true(|orig|::validate_original_byte_array_owner(|orig|::ARRAY_HOME_RUNTIME, false, false, true, true) == |orig|::RESIDENCE_OK);
+    require_true(|orig|::validate_original_byte_array_owner(|orig|::ARRAY_HOME_RUNTIME, false, false, false, true) == |orig|::RESIDENCE_ERR_UNSUPPORTED_GEOMETRY);
+    require_true(|orig|::validate_original_byte_array_owner(|orig|::ARRAY_HOME_RUNTIME, false, false, true, false) == |orig|::RESIDENCE_ERR_MALFORMED);
+
+    // 2. original_storage_owner fallback precedence and non-empty projected path guard.
+    let from_root: |orig|::OriginalOwnerResolution = |orig|::resolve_original_storage_owner(true, false, false, false, false, false);
+    require_true(from_root.status == |orig|::RESIDENCE_OK && from_root.source_kind == |orig|::OWNER_SOURCE_ROOT);
+    let from_owned: |orig|::OriginalOwnerResolution = |orig|::resolve_original_storage_owner(false, true, true, false, false, false);
+    require_true(from_owned.status == |orig|::RESIDENCE_OK && from_owned.source_kind == |orig|::OWNER_SOURCE_OWNED_ALLOCATION);
+    require_true(|orig|::resolve_original_storage_owner(false, true, false, false, false, false).status == |orig|::RESIDENCE_ERR_UNSUPPORTED_GEOMETRY);
+    let from_ref: |orig|::OriginalOwnerResolution = |orig|::resolve_original_storage_owner(false, false, false, true, true, true);
+    require_true(from_ref.status == |orig|::RESIDENCE_OK && from_ref.source_kind == |orig|::OWNER_SOURCE_LIVE_REFERENCE);
+    require_true(|orig|::resolve_original_storage_owner(false, false, false, true, false, true).status == |orig|::RESIDENCE_ERR_MALFORMED);
+    require_true(|orig|::resolve_original_storage_owner(false, false, false, true, true, false).status == |orig|::RESIDENCE_ERR_UNSUPPORTED_GEOMETRY);
+    require_true(|orig|::resolve_original_storage_owner(false, false, false, false, false, false).status == |orig|::RESIDENCE_ERR_UNSUPPORTED_GEOMETRY);
+
+    // 3. original_storage_request root selection and component-loan / namespace guards.
+    require_true(|orig|::resolve_original_storage_request_root(true, true, 10u64, 20u64, true, 30u64, 40u64).status == |orig|::RESIDENCE_ERR_COMPONENT_LOAN_DENIED);
+    let existing_root: |orig|::OriginalRequestRootResult = |orig|::resolve_original_storage_request_root(false, true, 10u64, 20u64, true, 30u64, 40u64);
+    require_true(existing_root.status == |orig|::RESIDENCE_OK && existing_root.namespace_id == 10u64 && existing_root.allocation_id == 20u64);
+    let minted_root: |orig|::OriginalRequestRootResult = |orig|::resolve_original_storage_request_root(false, false, 0u64, 0u64, true, 30u64, 40u64);
+    require_true(minted_root.status == |orig|::RESIDENCE_OK && minted_root.namespace_id == 30u64 && minted_root.allocation_id == 40u64);
+    require_true(|orig|::resolve_original_storage_request_root(false, false, 0u64, 0u64, false, 0u64, 40u64).status == |orig|::RESIDENCE_ERR_IDENTITY_EXHAUSTED);
+
+    // 4. original_scalar codec, array-owner, and case-payload checks.
+    let frame_ok: |orig|::OriginalScalarCaptureSpec = |orig|::OriginalScalarCaptureSpec {
+        capture_kind: |orig|::SCALAR_CAPTURE_FRAME_ARRAY,
+        has_encoding: true,
+        encoding_view_type_id: 8u32,
+        encoding_source_type_id: 8u32,
+        cell_scalar_type_id: 8u32,
+        has_payload_or_array: true,
+        projection_or_type_matches: true,
+        frame_identity_matches_original: true,
+        original_path_empty: true,
+        endpoint_is_scalar_or_field: false,
+        is_case_payload_field: false,
+        has_active_case: false,
+        active_case_type_matches_selected: false,
+        has_cell: true
+    };
+    require_true(|orig|::validate_original_scalar_capture(frame_ok) == |orig|::RESIDENCE_OK);
+
+    let frame_bad_codec: |orig|::OriginalScalarCaptureSpec = |orig|::OriginalScalarCaptureSpec {
+        capture_kind: |orig|::SCALAR_CAPTURE_FRAME_ARRAY,
+        has_encoding: true,
+        encoding_view_type_id: 8u32,
+        encoding_source_type_id: 8u32,
+        cell_scalar_type_id: 16u32,
+        has_payload_or_array: true,
+        projection_or_type_matches: true,
+        frame_identity_matches_original: true,
+        original_path_empty: true,
+        endpoint_is_scalar_or_field: false,
+        is_case_payload_field: false,
+        has_active_case: false,
+        active_case_type_matches_selected: false,
+        has_cell: true
+    };
+    require_true(|orig|::validate_original_scalar_capture(frame_bad_codec) == |orig|::RESIDENCE_ERR_CODEC_MISMATCH);
+
+    let frame_non_empty_path: |orig|::OriginalScalarCaptureSpec = |orig|::OriginalScalarCaptureSpec {
+        capture_kind: |orig|::SCALAR_CAPTURE_FRAME_ARRAY,
+        has_encoding: false,
+        encoding_view_type_id: 0u32,
+        encoding_source_type_id: 0u32,
+        cell_scalar_type_id: 8u32,
+        has_payload_or_array: true,
+        projection_or_type_matches: true,
+        frame_identity_matches_original: true,
+        original_path_empty: false,
+        endpoint_is_scalar_or_field: false,
+        is_case_payload_field: false,
+        has_active_case: false,
+        active_case_type_matches_selected: false,
+        has_cell: true
+    };
+    require_true(|orig|::validate_original_scalar_capture(frame_non_empty_path) == |orig|::RESIDENCE_ERR_MALFORMED);
+
+    let prim_case_ok: |orig|::OriginalScalarCaptureSpec = |orig|::OriginalScalarCaptureSpec {
+        capture_kind: |orig|::SCALAR_CAPTURE_PRIMITIVE,
+        has_encoding: false,
+        encoding_view_type_id: 0u32,
+        encoding_source_type_id: 0u32,
+        cell_scalar_type_id: 0u32,
+        has_payload_or_array: false,
+        projection_or_type_matches: false,
+        frame_identity_matches_original: false,
+        original_path_empty: false,
+        endpoint_is_scalar_or_field: true,
+        is_case_payload_field: true,
+        has_active_case: true,
+        active_case_type_matches_selected: true,
+        has_cell: true
+    };
+    require_true(|orig|::validate_original_scalar_capture(prim_case_ok) == |orig|::RESIDENCE_OK);
+
+    let prim_case_mismatch: |orig|::OriginalScalarCaptureSpec = |orig|::OriginalScalarCaptureSpec {
+        capture_kind: |orig|::SCALAR_CAPTURE_PRIMITIVE,
+        has_encoding: false,
+        encoding_view_type_id: 0u32,
+        encoding_source_type_id: 0u32,
+        cell_scalar_type_id: 0u32,
+        has_payload_or_array: false,
+        projection_or_type_matches: false,
+        frame_identity_matches_original: false,
+        original_path_empty: false,
+        endpoint_is_scalar_or_field: true,
+        is_case_payload_field: true,
+        has_active_case: true,
+        active_case_type_matches_selected: false,
+        has_cell: true
+    };
+    require_true(|orig|::validate_original_scalar_capture(prim_case_mismatch) == |orig|::RESIDENCE_ERR_MALFORMED);
+
+    let prim_bad_endpoint: |orig|::OriginalScalarCaptureSpec = |orig|::OriginalScalarCaptureSpec {
+        capture_kind: |orig|::SCALAR_CAPTURE_PRIMITIVE,
+        has_encoding: false,
+        encoding_view_type_id: 0u32,
+        encoding_source_type_id: 0u32,
+        cell_scalar_type_id: 0u32,
+        has_payload_or_array: false,
+        projection_or_type_matches: false,
+        frame_identity_matches_original: false,
+        original_path_empty: false,
+        endpoint_is_scalar_or_field: false,
+        is_case_payload_field: false,
+        has_active_case: false,
+        active_case_type_matches_selected: false,
+        has_cell: true
+    };
+    require_true(|orig|::validate_original_scalar_capture(prim_bad_endpoint) == |orig|::RESIDENCE_ERR_UNSUPPORTED_GEOMETRY);
+
+    // 5. prepare_original_storage response shape & top-level loan attachment.
+    let raw_resp_ok: |orig|::OriginalResponseValidationResult = |orig|::validate_original_storage_response_entry(
+        true,
+        4u64,
+        4u64,
+        0u64,
+        true,
+        |orig|::RESIDENCE_ACCESS_SHARED_BORROW,
+        true,
+        true
+    );
+    require_true(raw_resp_ok.status == |orig|::RESIDENCE_OK && raw_resp_ok.is_raw_byte_extent && raw_resp_ok.attach_top_level_loan);
+    require_true(|orig|::validate_original_storage_response_entry(true, 4u64, 4u64, 1u64, true, |orig|::RESIDENCE_ACCESS_SHARED_BORROW, true, true).status == |orig|::RESIDENCE_ERR_MALFORMED);
+    require_true(|orig|::validate_original_storage_response_entry(true, 4u64, 4u64, 0u64, true, |orig|::RESIDENCE_ACCESS_MUTABLE_BORROW, true, true).status == |orig|::RESIDENCE_ERR_MALFORMED);
+
+    let nested_resp_ok: |orig|::OriginalResponseValidationResult = |orig|::validate_original_storage_response_entry(
+        true,
+        2u64,
+        2u64,
+        2u64,
+        false,
+        |orig|::RESIDENCE_ACCESS_MUTABLE_BORROW,
+        false,
+        false
+    );
+    require_true(nested_resp_ok.status == |orig|::RESIDENCE_OK && !nested_resp_ok.attach_top_level_loan);
+    require_true(|orig|::validate_original_storage_response_entry(true, 2u64, 2u64, 1u64, false, |orig|::RESIDENCE_ACCESS_MUTABLE_BORROW, false, false).status == |orig|::RESIDENCE_ERR_MALFORMED);
+    require_true(|orig|::validate_original_storage_response_entry(true, 2u64, 2u64, 2u64, false, |orig|::RESIDENCE_ACCESS_MUTABLE_BORROW, true, false).status == |orig|::RESIDENCE_ERR_MALFORMED);
+
+    // 6. capture_graph mutable qualification and opaque-leaf projection checks.
+    require_true(|orig|::validate_capture_graph_node(|orig|::RESIDENCE_ACCESS_MUTABLE_BORROW, true, true, true) == |orig|::RESIDENCE_OK);
+    require_true(|orig|::validate_capture_graph_node(|orig|::RESIDENCE_ACCESS_MUTABLE_BORROW, false, false, true) == |orig|::RESIDENCE_ERR_QUALIFICATION_UNPRESERVED);
+    require_true(|orig|::validate_capture_graph_node(|orig|::RESIDENCE_ACCESS_SHARED_BORROW, false, true, false) == |orig|::RESIDENCE_ERR_MALFORMED);
+    require_true(|orig|::validate_capture_graph_node(|orig|::RESIDENCE_ACCESS_SHARED_BORROW, false, false, false) == |orig|::RESIDENCE_OK);
+}
