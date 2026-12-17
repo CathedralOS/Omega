@@ -54,8 +54,13 @@ The encoder receives the register assignments from the preceding stage.
 ## Follow a stack program
 
 The [Wasm emitter](targets/wasm/emit.omg) reads typed signatures, operations, call operands
-and edge bindings from the admitted program. It uses [control-flow and local copy helpers](targets/wasm/lowering/cfg_stackifier.omg)
-and [module and component layout](targets/wasm/components/emit_and_component_wrap/emit_and_component_wrap.omg).
+and edge bindings from the admitted program. The [stackifier](targets/wasm/lowering/cfg/structure.omg)
+turns the [reachable graph](targets/wasm/lowering/cfg/graph.omg) into nested
+blocks and loops. The emitter handles [parallel copies](targets/wasm/lowering/cfg_stackifier.omg)
+before each transfer and uses a `br_table` over reachable blocks when the scopes cannot nest.
+See [module and component layout](targets/wasm/components/emit_and_component_wrap/emit_and_component_wrap.omg)
+for the binary format.
+
 For `wasm32_freestanding`, the hosted CLI and saved-program driver both
 use the [stack driver](driver/canonical_native_pipeline/stack.omg).
 It exports `_start`, which calls the selected entry and traps on a nonzero result.

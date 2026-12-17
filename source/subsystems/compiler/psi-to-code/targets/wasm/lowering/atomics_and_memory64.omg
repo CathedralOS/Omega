@@ -171,6 +171,9 @@ public const OP_I64_REM_U: u8 = 67u8;
 public const OP_I64_DIV_S: u8 = 68;
 public const OP_I64_DIV_U: u8 = 69;
 public const OP_SELECT_I64: u8 = 70;
+// Dense br_table labels [0, count) with the last label as default.
+// Keep the range in imm_u32 instead of expanding one op per label.
+public const OP_BR_TABLE_RANGE: u8 = 71;
 
 public data AtomicsCapabilities [copy] {
     shared_memory: bool;

@@ -1,0 +1,371 @@
+// Flat equivalent of Rust's StructuredFunctionCfg. Each reachable block
+// opens a slice of scopes, emits its operations and closes a suffix of the
+// active stack. Heights are one based so zero denotes an absent label.
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use lowering/cfg_stackifier.omg as cfg;
+use lowering/cfg/graph.omg;
+
+const N: u64 = |graph|::LIMIT;
+const M: u64 = |graph|::EDGES;
+
+public data Block [copy] {
+    offset: u64;
+    first: u64;
+    opens: u64;
+    closes: u64;
+    depth: u64;
+    forward_height: u64;
+    loop_height: u64;
+}
+
+public data Plan {
+    dispatch: bool;
+    count: u64;
+    position: [u64; N];
+    rows: [Block; N];
+    scopes: [|cfg|::ScopeOpenEntry; M];
+}
+
+data Analysis {
+    offsets: [u64; N + 1];
+    preds: [u64; M];
+    stamps: [u64; N];
+    work: [u64; N];
+    // One past the recorded position, or zero for no span.
+    through: [u64; N];
+    from: [u64; N];
+    loop_count: u64;
+    forward_count: u64;
+    loops: [|cfg|::ScopeSpan; N];
+    forwards: [|cfg|::ScopeSpan; N];
+}
+
+public machine structure(
+    terms: @[|ir|::AbstractTerminatorEntry],
+    first: u64,
+    entry: u64,
+    plan: @mutable Plan
+) -> bool {
+    mutable order: |graph|::Order;
+    transition |graph|::order(terms, first, entry, @mutable order) {
+        false -> false,
+        true -> {
+            let n: u64 = order.count;
+            let m: u64 = order.edge_count;
+            transition n == 0 || n > N || m > M {
+                true -> false,
+                false -> {
+                    plan.count = n;
+                    install(@order.block[..n], plan, 0);
+                    transition order.dispatch {
+                        true -> fallback(plan),
+                        false -> scopes(@order, n, m, plan)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine install(
+    offsets: @[u64],
+    plan: @mutable Plan,
+    i: u64
+)
+    requires i <= offsets.length && offsets.length <= N
+    terminates by offsets.length - i
+{
+    transition i < offsets.length {
+        true -> {
+            let block: u64 = offsets[i];
+            plan.rows[i] = Block { offset: block, .. };
+            match block < N {
+                true -> {
+                    plan.position[block] = i;
+                },
+                false -> {}
+            };
+            install(offsets, plan, i + 1)
+        },
+        false -> {
+            plan.dispatch = false;
+        }
+    }
+}
+
+machine fallback(
+    plan: @mutable Plan
+) -> bool {
+    plan.dispatch = true;
+    true
+}
+
+machine scopes(
+    order: @|graph|::Order,
+    n: u64,
+    m: u64,
+    plan: @mutable Plan
+) -> bool
+    requires n <= N && m <= M
+{
+    mutable a: Analysis;
+    let total: u64 = |cfg|::build_rpo_predecessors_csr(n, @order.edges[..], m, @mutable a.offsets[..], @mutable a.work[..], @mutable a.preds[..]);
+    transition {
+        total != m -> false,
+        !scan(order, n, m, @mutable a, 0) -> fallback(plan),
+        !collect(@mutable a, 0, n) -> false,
+        _ -> {
+            let l: u64 = a.loop_count;
+            let f: u64 = a.forward_count;
+            transition l > N || f > N {
+                true -> false,
+                false -> {
+                    |cfg|::resolve_forward_span_crossings_dsu(n, @a.loops[..], l, @mutable a.forwards[..], f, @mutable a.work[..], @mutable a.stamps[..]);
+                    open(@a.loops[..l], true, @mutable plan.scopes[..l], 0);
+                    open(@a.forwards[..f], false, @mutable plan.scopes[l..l + f], 0);
+                    |cfg|::sort_scope_opens_flat(@mutable plan.scopes[..], l + f);
+                    // A branch can only target an enclosing loop or forward
+                    // block. Refuse to draw crossing scopes around nested loops.
+                    transition nest(plan, 0, l + f, @mutable a.preds[..], 0, M * 2) {
+                        false -> fallback(plan),
+                        true -> heights(plan, 0, n, 0, 0)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan(
+    order: @|graph|::Order,
+    n: u64,
+    m: u64,
+    a: @mutable Analysis,
+    i: u64
+) -> bool
+    requires n <= N && i <= m && m <= M
+    terminates by m - i
+{
+    transition i < m {
+        false -> true,
+        true -> {
+            let edge: |cfg|::CfgEdgePair = order.edges[i];
+            let u: u64 = edge.src_node;
+            let v: u64 = edge.dst_node;
+            transition {
+                u >= n || v >= n -> false,
+                v <= u -> {
+                    let end: u64 = |cfg|::compute_natural_loop_max_pos(
+                        @a.offsets[..n + 1],
+                        @a.preds[..m],
+                        v,
+                        u,
+                        i + 1,
+                        @mutable a.stamps[..],
+                        @mutable a.work[..]
+                    );
+                    transition end >= n {
+                        true -> false,
+                        false -> {
+                            match end + 1 > a.through[v] {
+                                true -> {
+                                    a.through[v] = end + 1;
+                                },
+                                false -> {}
+                            };
+                            scan(order, n, m, a, i + 1)
+                        }
+                    }
+                },
+                _ -> {
+                    let block: u64 = order.block[u];
+                    transition block >= N {
+                        true -> false,
+                        false -> {
+                            let fallthrough: bool = v == u + 1 && !order.conditional[block];
+                            match !fallthrough && (a.from[v] == 0 || u + 1 < a.from[v]) {
+                                true -> {
+                                    a.from[v] = u + 1;
+                                },
+                                false -> {}
+                            };
+                            scan(order, n, m, a, i + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect(
+    a: @mutable Analysis,
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= N
+    terminates by n - i
+{
+    transition i == n {
+        true -> true,
+        false -> {
+            let l: u64 = a.loop_count;
+            let f: u64 = a.forward_count;
+            let start: u64 = a.from[i];
+            let end: u64 = a.through[i];
+            transition l >= N || f >= N {
+                true -> false,
+                false -> {
+                    match end != 0 {
+                        true -> {
+                            a.loops[l] = |cfg|::ScopeSpan { start_pos: i, end_pos: end - 1 };
+                            a.loop_count = l + 1;
+                        },
+                        false -> {}
+                    };
+                    match start != 0 && i != 0 {
+                        true -> {
+                            a.forwards[f] = |cfg|::ScopeSpan { start_pos: start - 1, end_pos: i - 1 };
+                            a.forward_count = f + 1;
+                        },
+                        false -> {}
+                    };
+                    collect(a, i + 1, n)
+                }
+            }
+        }
+    }
+}
+
+machine open(
+    spans: @[|cfg|::ScopeSpan],
+    loop: bool,
+    out: @mutable [|cfg|::ScopeOpenEntry],
+    i: u64
+)
+    requires i <= spans.length && spans.length <= out.length
+    terminates by spans.length - i
+{
+    transition i < spans.length {
+        false -> {},
+        true -> {
+            let span: |cfg|::ScopeSpan = spans[i];
+            out[i] = |cfg|::ScopeOpenEntry {
+                open_pos: span.start_pos,
+                close_pos: span.end_pos,
+                is_loop: loop,
+                label_id: match loop {
+                    true -> span.start_pos,
+                    false -> span.end_pos +| 1
+                }
+            };
+            open(spans, loop, out, i + 1)
+        }
+    }
+}
+
+machine nest(
+    plan: @mutable Plan,
+    i: u64,
+    end: u64,
+    stack: @mutable [u64],
+    depth: u64,
+    remaining: u64
+) -> bool
+    requires i <= end && end <= M && depth <= stack.length
+    terminates by remaining
+{
+    transition i == end {
+        true -> true,
+        false -> {
+            let row: |cfg|::ScopeOpenEntry = plan.scopes[i];
+            let start: u64 = row.open_pos;
+            let close: u64 = row.close_pos;
+            let label: u64 = row.label_id;
+            transition {
+                remaining == 0 -> false,
+                depth > 0 && stack[depth - 1] < start -> nest(plan, i, end, stack, depth - 1, remaining - 1),
+                depth > 0 && stack[depth - 1] < close -> false,
+                depth >= stack.length || start >= N || close >= N || label >= N -> false,
+                _ -> {
+                    stack[depth] = close;
+                    plan.rows[start].opens = plan.rows[start].opens +| 1;
+                    plan.rows[close].closes = plan.rows[close].closes +| 1;
+                    match row.is_loop {
+                        true -> {
+                            plan.rows[label].loop_height = depth + 1;
+                        },
+                        false -> {
+                            plan.rows[label].forward_height = depth + 1;
+                        }
+                    };
+                    nest(plan, i + 1, end, stack, depth + 1, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+machine heights(
+    plan: @mutable Plan,
+    i: u64,
+    n: u64,
+    first: u64,
+    depth: u64
+) -> bool
+    requires i <= n && n <= N
+    terminates by n - i
+{
+    transition i == n {
+        true -> depth == 0,
+        false -> {
+            let row: Block = plan.rows[i];
+            let active: u64 = depth +| row.opens;
+            transition active < row.closes {
+                true -> false,
+                false -> {
+                    plan.rows[i].first = first;
+                    plan.rows[i].depth = active;
+                    heights(plan, i + 1, n, first +| row.opens, active - row.closes)
+                }
+            }
+        }
+    }
+}
+
+public const FALLTHROUGH: u64 = |cfg|::NO_ENTRY_NODE - 1;
+
+// Forward branches exit a block. Backedges continue a loop. The if
+// carrying branch-specific parallel copies contributes one extra frame.
+public machine branch_depth(
+    plan: @Plan,
+    pos: u64,
+    dest: u64,
+    conditional: bool
+) -> u64 {
+    transition {
+        pos >= plan.count || pos >= N || dest >= N -> |cfg|::NO_ENTRY_NODE,
+        _ -> {
+            let to: u64 = plan.position[dest];
+            transition {
+                to >= plan.count || to >= N || plan.rows[to].offset != dest -> |cfg|::NO_ENTRY_NODE,
+                // Arm pos has already closed pos + 1 dispatch blocks.
+                plan.dispatch && conditional -> plan.count - pos,
+                plan.dispatch -> plan.count - pos - 1,
+                !conditional && to == pos + 1 -> FALLTHROUGH,
+                _ -> {
+                    let depth: u64 = plan.rows[pos].depth;
+                    let height: u64 = match to <= pos {
+                        true -> plan.rows[to].loop_height,
+                        false -> plan.rows[to].forward_height
+                    };
+                    transition {
+                        height == 0 || depth < height -> |cfg|::NO_ENTRY_NODE,
+                        conditional -> (depth - height) +| 1,
+                        _ -> depth - height
+                    }
+                }
+            }
+        }
+    }
+}

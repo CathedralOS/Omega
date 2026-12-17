@@ -1,6 +1,8 @@
 use lowering/atomics_and_memory64.omg as am;
 use components/cabi_realloc.omg as cr;
 use lowering/cfg_stackifier.omg as cfg;
+use lowering/cfg/structure.omg;
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use components/component_model.omg as cm;
 use components/component_validator.omg as cv;
 use binary/leb128.omg as leb;
@@ -566,6 +568,95 @@ public machine test_wasm_cfg_stackifier_copies_irreducibility_and_loops(
     require_ok(|cfg|::build_rpo_predecessors_csr(3, @nested[..], 5, @mutable offsets[..4], @mutable write [..], @mutable preds[..]) == 5);
     require_ok(|cfg|::compute_natural_loop_max_pos(@offsets[..4], @preds[..], 0, 2, 2, @mutable bufs.loop_stamps[..], @mutable bufs.loop_stack[..]) == 2);
     require_ok(|cfg|::compute_natural_loop_max_pos(@offsets[..4], @preds[..], 1, 2, 3, @mutable bufs.loop_stamps[..], @mutable bufs.loop_stack[..]) == |cfg|::NO_ENTRY_NODE);
+}
+
+public machine test_stackifier_structures_reachable_loops_and_dispatches_multiple_entries(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // IDs 10..14 belong to one function. Start at 11, skip the dead
+    // block at 10 and visit the body before the earlier-listed exit.
+    mutable terms: [|ir|::AbstractTerminatorEntry; 5];
+    terms[0].terminator_kind = |ir|::ADMIT_TERM_CRASH;
+    terms[1] = jump(12);
+    terms[2] = branch(13, 14);
+    terms[3].terminator_kind = |ir|::ADMIT_TERM_RETURN_UNIT;
+    terms[4] = jump(12);
+    mutable plan: |structure|::Plan;
+    require_ok(|structure|::structure(@terms[..], 9, 1, @mutable plan));
+    require_ok(!plan.dispatch && plan.count == 4);
+    require_ok(plan.rows[0].offset == 1 && plan.rows[1].offset == 2 && plan.rows[2].offset == 4 && plan.rows[3].offset == 3);
+    require_ok(plan.rows[1].loop_height > 0 && plan.rows[3].forward_height > 0);
+    require_ok(|structure|::branch_depth(@plan, 0, 2, false) == |structure|::FALLTHROUGH);
+    require_ok(|structure|::branch_depth(@plan, 2, 2, false) == 0);
+    // The entry can now bypass the inner header, including when the body
+    // branches back to the outer entry and Tarjan sees only one component.
+    terms[1] = branch(12, 14);
+    require_ok(|structure|::structure(@terms[..], 9, 1, @mutable plan) && plan.dispatch);
+    require_ok(plan.count == 4 && plan.position[1] == 0);
+    require_ok(|structure|::branch_depth(@plan, 0, 2, true) == 4);
+    require_ok(|structure|::branch_depth(@plan, 3, 4, false) == 0);
+    require_ok(|structure|::branch_depth(@plan, 0, 0, true) == |cfg|::NO_ENTRY_NODE);
+    terms[4] = branch(11, 12);
+    require_ok(|structure|::structure(@terms[..], 9, 1, @mutable plan) && plan.dispatch);
+    terms[4] = jump(15);
+    require_ok(!|structure|::structure(@terms[..], 9, 1, @mutable plan));
+
+    machine jump(
+        to: u64
+    ) -> |ir|::AbstractTerminatorEntry {
+        |ir|::AbstractTerminatorEntry {
+            terminator_kind: |ir|::ADMIT_TERM_JUMP,
+            true_target_block: to,
+            ..
+        }
+    }
+
+    machine branch(
+        a: u64,
+        b: u64
+    ) -> |ir|::AbstractTerminatorEntry {
+        |ir|::AbstractTerminatorEntry {
+            terminator_kind: |ir|::ADMIT_TERM_BRANCH,
+            true_target_block: a,
+            false_target_block: b,
+            ..
+        }
+    }
+}
+
+public machine test_dense_branch_table_encoding_and_target_types(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    let table: |am|::WasmOp = |am|::wasm_op_u32(|am|::OP_BR_TABLE_RANGE, 3);
+    let encoded: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0, table);
+    require_ok(encoded.status == |leb|::CODEC_OK && encoded.next_cursor == 6);
+    require_ok(bufs.bytes_buf[0] == 0x0E && bufs.bytes_buf[1] == 3);
+    require_ok(bufs.bytes_buf[2] == 0 && bufs.bytes_buf[3] == 1 && bufs.bytes_buf[4] == 2 && bufs.bytes_buf[5] == 2);
+    require_ok(|mc|::encode_wasm_op(@mutable bufs.bytes_buf[..5], 0, table).status != |leb|::CODEC_OK);
+    let empty: |am|::WasmOp = |am|::wasm_op_u32(|am|::OP_BR_TABLE_RANGE, 0);
+    require_ok(|mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0, empty).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+
+    let root: |vb|::StackCheckerState = |vb|::stack_checker_init(@mutable bufs.ctrl_stack[..], true, |am|::VALTYPE_I32);
+    let arm: |vb|::StackCheckerState = |vb|::stack_push_frame(
+        @mutable bufs.val_stack[..],
+        @mutable bufs.ctrl_stack[..],
+        root,
+        |vb|::CTRL_KIND_BLOCK,
+        false,
+        0,
+        false,
+        0
+    );
+    let selector: |vb|::StackCheckerState = |vb|::stack_push_val(@mutable bufs.val_stack[..], arm, |am|::VALTYPE_I32);
+    require_ok(|vb|::stack_step_branch_table(@mutable bufs.val_stack[..], @mutable bufs.ctrl_stack[..], selector, 3).status == |vb|::VALIDATE_ERR_BAD_BRANCH_DEPTH);
+    require_ok(|vb|::stack_step_branch_table(@mutable bufs.val_stack[..], @mutable bufs.ctrl_stack[..], selector, 2).status == |vb|::VALIDATE_ERR_TYPE_MISMATCH);
+    require_ok(|vb|::stack_step_branch_table(@mutable bufs.val_stack[..], @mutable bufs.ctrl_stack[..], selector, 1).status == |vb|::VALIDATE_OK);
 }
 
 public machine test_wasm_structural_memory_layout_32_and_64(

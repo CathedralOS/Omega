@@ -1,0 +1,360 @@
+// Function-local offsets are zero based. Stage 00's resolved targets are
+// one based across the program. Convert once, before either graph walk.
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use lowering/cfg_stackifier.omg as cfg;
+
+public const LIMIT: u64 = |ir|::MAX_ABSTRACT_BLOCKS;
+public const EDGES: u64 = LIMIT * 2;
+
+public data Order {
+    count: u64;
+    block: [u64; LIMIT];
+    position: [u64; LIMIT];
+    conditional: [bool; LIMIT];
+    edge_count: u64;
+    edges: [|cfg|::CfgEdgePair; EDGES];
+    dispatch: bool;
+}
+
+data Node [copy] {
+    start: u64;
+    count: u64;
+    discovery: u64;
+    low: u64;
+    active: bool;
+    ordered: bool;
+}
+
+data Visit [copy] {
+    block: u64;
+    next: u64;
+}
+
+data Traversal {
+    nodes: [Node; LIMIT];
+    frames: [Visit; LIMIT];
+    reachable: [bool; LIMIT];
+    component: [u64; LIMIT];
+    sizes: [u64; LIMIT];
+    components: u64;
+    members: [u64; LIMIT];
+    pending: u64;
+}
+
+// Tarjan visits only reachable blocks. Reuse the DFS frames for the
+// loop-aware postorder pass, visiting exits before in-component edges.
+public machine order(
+    terms: @[|ir|::AbstractTerminatorEntry],
+    first: u64,
+    entry: u64,
+    out: @mutable Order
+) -> bool {
+    let n: u64 = terms.length;
+    mutable walk: Traversal;
+    out.count = 0;
+    out.edge_count = 0;
+    transition {
+        n > LIMIT || entry >= n -> false,
+        !read(terms, first, n, 0, @mutable walk, out) -> false,
+        !visit(entry, 0, false, @mutable walk, out) -> false,
+        !dfs(1, false, @mutable walk, out, LIMIT * 3) -> false,
+        _ -> {
+            let m: u64 = out.edge_count;
+            transition m > EDGES {
+                true -> false,
+                false -> {
+                    out.dispatch = |cfg|::is_any_scc_irreducible(
+                        n,
+                        walk.components,
+                        @walk.reachable[..],
+                        @walk.component[..],
+                        @walk.sizes[..],
+                        @out.edges[..m],
+                        @mutable walk.members[..]
+                    );
+                    let reachable: u64 = out.count;
+                    transition {
+                        !visit(entry, 0, true, @mutable walk, out) -> false,
+                        !dfs(1, true, @mutable walk, out, LIMIT * 3) -> false,
+                        out.count != 0 -> false,
+                        _ -> {
+                            out.count = reachable;
+                            remap(out, @walk.reachable[..], 0, 0, m)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Keep the original successor order in the edge table for both arms of a
+// branch. Traversal order changes only the numbering, never the condition.
+machine read(
+    terms: @[|ir|::AbstractTerminatorEntry],
+    base: u64,
+    count: u64,
+    index: u64,
+    walk: @mutable Traversal,
+    out: @mutable Order
+) -> bool
+    requires index <= terms.length
+    terminates by terms.length - index
+{
+    transition {
+        index == terms.length -> true,
+        index >= LIMIT -> false,
+        _ -> {
+            let term: |ir|::AbstractTerminatorEntry = terms[index];
+            let branch: bool = term.terminator_kind == |ir|::ADMIT_TERM_BRANCH;
+            let start: u64 = out.edge_count;
+            out.conditional[index] = branch;
+            transition {
+                (branch || term.terminator_kind == |ir|::ADMIT_TERM_JUMP) && !append(out, index, term.true_target_block, base, count) -> false,
+                branch && !append(out, index, term.false_target_block, base, count) -> false,
+                _ -> {
+                    walk.nodes[index] = Node { start: start, count: out.edge_count -| start, .. };
+                    read(terms, base, count, index + 1, walk, out)
+                }
+            }
+        }
+    }
+}
+
+machine append(
+    out: @mutable Order,
+    src: u64,
+    target: u64,
+    base: u64,
+    n: u64
+) -> bool {
+    let i: u64 = out.edge_count;
+    transition {
+        target <= base || target -base > n || i >= EDGES -> false,
+        _ -> {
+            out.edges[i] = |cfg|::CfgEdgePair { src_node: src, dst_node: target -base - 1 };
+            out.edge_count = i + 1;
+            true
+        }
+    }
+}
+
+machine visit(
+    id: u64,
+    depth: u64,
+    ordering: bool,
+    state: @mutable Traversal,
+    out: @mutable Order
+) -> bool {
+    let top: u64 = state.pending;
+    transition {
+        id >= LIMIT || depth >= LIMIT -> false,
+        _ -> {
+            state.frames[depth] = Visit { block: id, .. };
+            transition {
+                ordering -> {
+                    state.nodes[id].ordered = true;
+                    true
+                },
+                top >= LIMIT || out.count >= LIMIT -> false,
+                _ -> {
+                    state.reachable[id] = true;
+                    state.nodes[id].active = true;
+                    state.nodes[id].discovery = out.count;
+                    state.nodes[id].low = out.count;
+                    out.count = out.count + 1;
+                    state.members[top] = id;
+                    state.pending = top + 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine dfs(
+    depth: u64,
+    ordering: bool,
+    state: @mutable Traversal,
+    out: @mutable Order,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        depth == 0 -> true,
+        depth > LIMIT || remaining == 0 -> false,
+        _ -> {
+            let frame: Visit = state.frames[depth - 1];
+            let id: u64 = frame.block;
+            transition id >= LIMIT {
+                true -> false,
+                false -> {
+                    let node: Node = state.nodes[id];
+                    transition {
+                        frame.next >= node.count -> {
+                            transition complete(id, depth - 1, node, ordering, state, out) {
+                                true -> dfs(depth - 1, ordering, state, out, remaining - 1),
+                                false -> false
+                            }
+                        },
+                        _ -> {
+                            let child: u64 = successor(out, state, id, node, frame.next, ordering);
+                            transition child >= LIMIT || frame.next >= 2 {
+                                true -> false,
+                                false -> {
+                                    state.frames[depth - 1].next = frame.next + 1;
+                                    let fresh: bool = match ordering {
+                                        true -> !state.nodes[child].ordered,
+                                        false -> !state.reachable[child]
+                                    };
+                                    transition {
+                                        fresh && !visit(child, depth, ordering, state, out) -> false,
+                                        fresh -> dfs(depth + 1, ordering, state, out, remaining - 1),
+                                        _ -> {
+                                            let dest: Node = state.nodes[child];
+                                            match !ordering && dest.active && dest.discovery < node.low {
+                                                true -> {
+                                                    state.nodes[id].low = dest.discovery;
+                                                },
+                                                false -> {}
+                                            };
+                                            dfs(depth, ordering, state, out, remaining - 1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine successor(
+    out: @Order,
+    state: @Traversal,
+    id: u64,
+    node: Node,
+    i: u64,
+    ordering: bool
+) -> u64 {
+    let at: u64 = node.start +| i;
+    transition {
+        at >= EDGES -> LIMIT,
+        !ordering || node.count != 2 -> out.edges[at].dst_node,
+        node.start >= EDGES - 1 || id >= LIMIT -> LIMIT,
+        _ -> {
+            let a: u64 = out.edges[node.start].dst_node;
+            let b: u64 = out.edges[node.start + 1].dst_node;
+            transition {
+                a >= LIMIT || b >= LIMIT -> LIMIT,
+                state.component[id] == state.component[a] && state.component[id] != state.component[b] ->
+                    match i == 0 {
+                        true -> b,
+                        false -> a
+                    },
+                _ -> out.edges[at].dst_node
+            }
+        }
+    }
+}
+
+machine complete(
+    id: u64,
+    depth: u64,
+    node: Node,
+    ordering: bool,
+    state: @mutable Traversal,
+    out: @mutable Order
+) -> bool {
+    let count: u64 = out.count;
+    transition {
+        id >= LIMIT || depth >= LIMIT -> false,
+        ordering && (count == 0 || count > LIMIT) -> false,
+        ordering -> {
+            out.count = count - 1;
+            out.block[count - 1] = id;
+            out.position[id] = count - 1;
+            true
+        },
+        node.discovery == node.low && !pop_component(state, id, LIMIT) -> false,
+        depth == 0 -> true,
+        _ -> {
+            let parent: u64 = state.frames[depth - 1].block;
+            transition {
+                parent >= LIMIT -> false,
+                state.nodes[parent].low > node.low -> {
+                    state.nodes[parent].low = node.low;
+                    true
+                },
+                _ -> true
+            }
+        }
+    }
+}
+
+machine pop_component(
+    state: @mutable Traversal,
+    root: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let top: u64 = state.pending;
+    let group: u64 = state.components;
+    transition {
+        remaining == 0 || top == 0 || top > LIMIT || group >= LIMIT -> false,
+        _ -> {
+            let id: u64 = state.members[top - 1];
+            transition id >= LIMIT {
+                true -> false,
+                false -> {
+                    state.pending = top - 1;
+                    state.component[id] = group;
+                    state.nodes[id].active = false;
+                    state.sizes[group] = state.sizes[group] +| 1;
+                    transition id == root {
+                        true -> {
+                            state.components = group + 1;
+                            true
+                        },
+                        false -> pop_component(state, root, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine remap(
+    out: @mutable Order,
+    live: @[bool],
+    i: u64,
+    cursor: u64,
+    end: u64
+) -> bool
+    requires i <= end && end <= EDGES && cursor <= i
+    terminates by end - i
+{
+    transition i == end {
+        true -> {
+            out.edge_count = cursor;
+            true
+        },
+        false -> {
+            let edge: |cfg|::CfgEdgePair = out.edges[i];
+            let src: u64 = edge.src_node;
+            let dst: u64 = edge.dst_node;
+            transition {
+                cursor >= EDGES || src >= LIMIT || dst >= LIMIT || src >= live.length -> false,
+                !live[src] -> remap(out, live, i + 1, cursor, end),
+                _ -> {
+                    out.edges[cursor] = |cfg|::CfgEdgePair { src_node: out.position[src], dst_node: out.position[dst] };
+                    remap(out, live, i + 1, cursor + 1, end)
+                }
+            }
+        }
+    }
+}
