@@ -354,12 +354,13 @@ pub(in crate::storage::synchronization) fn resource_is_async_backed(
 struct EnabledSignals {
     low_mask: u64,
     extra_words: Vec<u64>,
-    sparse_slots: Vec<Option<SignalId>>,
+    sparse_slots: Vec<u32>,
     sparse_count: usize,
 }
 
 impl EnabledSignals {
     const DENSE_LIMIT: u32 = 65_536;
+    const EMPTY_SPARSE_SLOT: u32 = 0;
 
     fn from_slice(signals: &[SignalId]) -> Self {
         let mut set = Self::default();
@@ -369,8 +370,8 @@ impl EnabledSignals {
         set
     }
 
-    fn hash_signal(signal: SignalId) -> usize {
-        (signal.0.wrapping_mul(0x9E37_79B1)) as usize
+    fn hash_signal(raw: u32) -> usize {
+        (raw.wrapping_mul(0x9E37_79B1)) as usize
     }
 
     fn contains(&self, signal: SignalId) -> bool {
@@ -389,13 +390,16 @@ impl EnabledSignals {
             return false;
         }
         let mask = self.sparse_slots.len() - 1;
-        let mut slot_index = Self::hash_signal(signal) & mask;
+        let mut slot_index = Self::hash_signal(raw) & mask;
         loop {
-            match self.sparse_slots[slot_index] {
-                None => return false,
-                Some(stored) if stored == signal => return true,
-                Some(_) => slot_index = (slot_index + 1) & mask,
+            let stored = self.sparse_slots[slot_index];
+            if stored == Self::EMPTY_SPARSE_SLOT {
+                return false;
             }
+            if stored == raw {
+                return true;
+            }
+            slot_index = (slot_index + 1) & mask;
         }
     }
 
@@ -413,32 +417,40 @@ impl EnabledSignals {
             self.extra_words[word_index] |= 1u64 << (raw & 63);
             return;
         }
+        debug_assert_ne!(raw, Self::EMPTY_SPARSE_SLOT);
         if self.sparse_slots.is_empty() {
-            self.sparse_slots.resize(16, None);
+            self.sparse_slots.resize(16, Self::EMPTY_SPARSE_SLOT);
         } else if (self.sparse_count + 1) * 10 >= self.sparse_slots.len() * 7 {
             let next_capacity = self.sparse_slots.len() * 2;
-            let old_slots = std::mem::replace(&mut self.sparse_slots, vec![None; next_capacity]);
+            let old_slots = std::mem::replace(
+                &mut self.sparse_slots,
+                vec![Self::EMPTY_SPARSE_SLOT; next_capacity],
+            );
             let mask = next_capacity - 1;
-            for existing in old_slots.into_iter().flatten() {
+            for existing in old_slots {
+                if existing == Self::EMPTY_SPARSE_SLOT {
+                    continue;
+                }
                 let mut slot_index = Self::hash_signal(existing) & mask;
-                while self.sparse_slots[slot_index].is_some() {
+                while self.sparse_slots[slot_index] != Self::EMPTY_SPARSE_SLOT {
                     slot_index = (slot_index + 1) & mask;
                 }
-                self.sparse_slots[slot_index] = Some(existing);
+                self.sparse_slots[slot_index] = existing;
             }
         }
         let mask = self.sparse_slots.len() - 1;
-        let mut slot_index = Self::hash_signal(signal) & mask;
+        let mut slot_index = Self::hash_signal(raw) & mask;
         loop {
-            match self.sparse_slots[slot_index] {
-                None => {
-                    self.sparse_slots[slot_index] = Some(signal);
-                    self.sparse_count += 1;
-                    return;
-                }
-                Some(stored) if stored == signal => return,
-                Some(_) => slot_index = (slot_index + 1) & mask,
+            let stored = self.sparse_slots[slot_index];
+            if stored == Self::EMPTY_SPARSE_SLOT {
+                self.sparse_slots[slot_index] = raw;
+                self.sparse_count += 1;
+                return;
             }
+            if stored == raw {
+                return;
+            }
+            slot_index = (slot_index + 1) & mask;
         }
     }
 }

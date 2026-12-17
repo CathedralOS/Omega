@@ -144,13 +144,16 @@ fn mix_visited_state(machine_raw: u64, block_raw: u64) -> usize {
     (mixed ^ (mixed >> 31)) as usize
 }
 
+const EMPTY_VISITED_STATE_SLOT: (u64, u64) = (0, 0);
+const _: () = assert!(std::mem::size_of::<(u64, u64)>() == 16);
+
 enum VisitedStateSet {
     Inline {
         entries: [(u64, u64); VISITED_STATE_INLINE_LIMIT],
         len: usize,
     },
     Table {
-        slots: Vec<Option<(u64, u64)>>,
+        slots: Vec<(u64, u64)>,
         len: usize,
     },
 }
@@ -158,25 +161,28 @@ enum VisitedStateSet {
 impl Default for VisitedStateSet {
     fn default() -> Self {
         Self::Inline {
-            entries: [(0, 0); VISITED_STATE_INLINE_LIMIT],
+            entries: [EMPTY_VISITED_STATE_SLOT; VISITED_STATE_INLINE_LIMIT],
             len: 0,
         }
     }
 }
 
 impl VisitedStateSet {
-    fn insert_into_slots(slots: &mut [Option<(u64, u64)>], pair: (u64, u64)) -> bool {
+    fn insert_into_slots(slots: &mut [(u64, u64)], pair: (u64, u64)) -> bool {
+        debug_assert_ne!(pair.0, 0);
+        debug_assert_ne!(pair.1, 0);
         let mask = slots.len() - 1;
         let mut slot_index = mix_visited_state(pair.0, pair.1) & mask;
         loop {
-            match slots[slot_index] {
-                Some(existing) if existing == pair => return false,
-                Some(_) => slot_index = (slot_index + 1) & mask,
-                None => {
-                    slots[slot_index] = Some(pair);
-                    return true;
-                }
+            let existing = slots[slot_index];
+            if existing == EMPTY_VISITED_STATE_SLOT {
+                slots[slot_index] = pair;
+                return true;
             }
+            if existing == pair {
+                return false;
+            }
+            slot_index = (slot_index + 1) & mask;
         }
     }
 
@@ -192,7 +198,7 @@ impl VisitedStateSet {
                     *len += 1;
                     return true;
                 }
-                let mut slots = vec![None; 64];
+                let mut slots = vec![EMPTY_VISITED_STATE_SLOT; 64];
                 for &existing in &entries[..*len] {
                     let _ = Self::insert_into_slots(&mut slots, existing);
                 }
@@ -206,9 +212,11 @@ impl VisitedStateSet {
             }
             Self::Table { slots, len } => {
                 if (*len + 1) * 4 >= slots.len() * 3 {
-                    let mut grown = vec![None; slots.len() * 2];
-                    for existing in slots.iter().flatten().copied() {
-                        let _ = Self::insert_into_slots(&mut grown, existing);
+                    let mut grown = vec![EMPTY_VISITED_STATE_SLOT; slots.len() * 2];
+                    for &existing in slots.iter() {
+                        if existing != EMPTY_VISITED_STATE_SLOT {
+                            let _ = Self::insert_into_slots(&mut grown, existing);
+                        }
                     }
                     *slots = grown;
                 }
