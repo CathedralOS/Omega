@@ -937,12 +937,13 @@ machine test_float_realization(
     satisfies TargetTests::run
     crashes? Trap
 {
-    // All 104 canonical float operations classify on hosted targets.
+    // All 104 canonical float operations classify on hosted targets and AlphaBootstrap.
     check_all_ops(|tp|::PROFILE_LINUX_X64, 0u64);
     check_all_ops(|tp|::PROFILE_LINUX_ARM64, 0u64);
     check_all_ops(|tp|::PROFILE_WASM32_WASI, 0u64);
+    check_all_ops(|tp|::PROFILE_ALPHA_BOOTSTRAP, 0u64);
 
-    // Directed FMA rejected on x86-64, admitted on ARM64 with directed-rounding-restored.
+    // Directed FMA rejected on x86-64, admitted on ARM64 (baseline/restored) and Alpha (software/none).
     let dir_fma_x64: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(
         |tp|::PROFILE_LINUX_X64,
         "F64::fused_multiply_add_toward_zero(named(name(f64)))"
@@ -955,9 +956,18 @@ machine test_float_realization(
     );
     require_true(dir_fma_arm.kind == |fr|::FLOAT_REAL_CATALOG_INTRINSIC && dir_fma_arm.isa == |fr|::FLOAT_ISA_BASELINE && dir_fma_arm.controls == |fr|::FLOAT_CTRL_DIRECTED_RESTORED);
 
-    // multiply_then_add uses checked Omega software machines on all hosted targets.
+    let dir_fma_alpha: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(
+        |tp|::PROFILE_ALPHA_BOOTSTRAP,
+        "F64::fused_multiply_add_toward_zero(named(name(f64)))"
+    );
+    require_true(dir_fma_alpha.kind == |fr|::FLOAT_REAL_CATALOG_INTRINSIC && dir_fma_alpha.isa == |fr|::FLOAT_ISA_NONE && dir_fma_alpha.controls == |fr|::FLOAT_CTRL_NONE);
+
+    // multiply_then_add uses checked Omega software machines on all hosted targets and Alpha.
     let mta_f32: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(|tp|::PROFILE_WASM32_WASI, "F32::multiply_then_add");
     require_true(mta_f32.kind == |fr|::FLOAT_REAL_CHECKED_MACHINE && mta_f32.checked_machine == |fr|::CHECKED_FLOAT_MUL_THEN_ADD_F32);
+    let mta_f32_alpha: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(|tp|::PROFILE_ALPHA_BOOTSTRAP, "F32::multiply_then_add");
+    require_true(mta_f32_alpha.kind == |fr|::FLOAT_REAL_CHECKED_MACHINE && mta_f32_alpha.isa == |fr|::FLOAT_ISA_NONE && mta_f32_alpha.controls == |fr|::FLOAT_CTRL_NONE
+        && mta_f32_alpha.checked_machine == |fr|::CHECKED_FLOAT_MUL_THEN_ADD_F32);
     let mta_f64: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(|tp|::PROFILE_WINDOWS_X64, "F64::multiply_then_add");
     require_true(mta_f64.kind == |fr|::FLOAT_REAL_CHECKED_MACHINE && mta_f64.checked_machine == |fr|::CHECKED_FLOAT_MUL_THEN_ADD_F64);
 

@@ -1156,9 +1156,10 @@ fn reserve_indirect_copies(
 
 fn evaluate_alpha_call(signature: &CallSignature) -> Result<CallPlan, PlanDiagnostic> {
     fn value_location(shape: ValueShape, number: u8) -> Result<ValuePlacement, PlanDiagnostic> {
-        if shape.class != ValueClass::Integer {
+        if !matches!(shape.class, ValueClass::Integer | ValueClass::Float) {
             return Err(PlanDiagnostic(
-                "Alpha calls require integer, aggregate, or borrowed-reference values".into(),
+                "Alpha calls require integer, float, aggregate, or borrowed-reference values"
+                    .into(),
             ));
         }
         let location = if shape.byte_size > 8 {
@@ -1183,9 +1184,10 @@ fn evaluate_alpha_call(signature: &CallSignature) -> Result<CallPlan, PlanDiagno
         stack_offset: &mut u32,
     ) -> Result<ValuePlacement, PlanDiagnostic> {
         let is_borrowed = borrowed_class(shape.class);
-        if !is_borrowed && shape.class != ValueClass::Integer {
+        if !is_borrowed && !matches!(shape.class, ValueClass::Integer | ValueClass::Float) {
             return Err(PlanDiagnostic(
-                "Alpha calls require integer, aggregate, or borrowed-reference values".into(),
+                "Alpha calls require integer, float, aggregate, or borrowed-reference values"
+                    .into(),
             ));
         }
         let location = if let Some(number) = register {

@@ -52,8 +52,7 @@ impl NearestIeeeFloatArithmeticRealization {
             DirectedBinary, DirectedFusedMultiplyAdd, DirectedSquareRoot, FusedMultiplyAdd,
         };
         match (target.architecture, self.x86_scalar_fma) {
-            (target::Architecture::Alpha, _) => false,
-            (target::Architecture::Aarch64, None) => true,
+            (target::Architecture::Alpha | target::Architecture::Aarch64, None) => true,
             (target::Architecture::X86_64, None) => !matches!(
                 self.operation,
                 FusedMultiplyAdd | DirectedFusedMultiplyAdd { .. }
@@ -69,7 +68,8 @@ impl NearestIeeeFloatArithmeticRealization {
                 self.operation == FusedMultiplyAdd && provider.profile().native_target() == target
             }
             (
-                target::Architecture::Aarch64
+                target::Architecture::Alpha
+                | target::Architecture::Aarch64
                 | target::Architecture::Wasm32
                 | target::Architecture::Wasm64,
                 Some(_),

@@ -174,8 +174,24 @@ impl TargetProfile {
             self,
             Self::LinuxArm64 | Self::MacosArm64 | Self::WindowsArm64
         );
+        let alpha = matches!(self, Self::AlphaBootstrap);
         let wasm = self.is_wasm();
-        Some(if !(x86 || arm || wasm) {
+        let controls = if alpha {
+            FloatControlObligation::None
+        } else {
+            controls
+        };
+        let baseline_isa = if alpha {
+            FloatIsaAdmission::None
+        } else {
+            FloatIsaAdmission::Baseline
+        };
+        let checked_controls = if alpha {
+            FloatControlObligation::None
+        } else {
+            FloatControlObligation::CanonicalControls
+        };
+        Some(if !(x86 || arm || alpha || wasm) {
             CanonicalFloatRealization::Unsupported {
                 constraint: "the target declares no floating-point realization table",
             }
@@ -197,8 +213,8 @@ impl TargetProfile {
                     file: BundledFile::CoreFloatOperations,
                     machine: "FloatSoftware::multiply_then_add_f32",
                 },
-                isa: FloatIsaAdmission::Baseline,
-                controls: FloatControlObligation::CanonicalControls,
+                isa: baseline_isa,
+                controls: checked_controls,
             }
         } else if name == "multiply_then_add" && owner == "F64" {
             CanonicalFloatRealization::CheckedMachine {
@@ -206,15 +222,15 @@ impl TargetProfile {
                     file: BundledFile::CoreFloatOperations,
                     machine: "FloatSoftware::multiply_then_add_f64",
                 },
-                isa: FloatIsaAdmission::Baseline,
-                controls: FloatControlObligation::CanonicalControls,
+                isa: baseline_isa,
+                controls: checked_controls,
             }
         } else {
             CanonicalFloatRealization::CatalogIntrinsic {
                 isa: if x86 && fused {
                     FloatIsaAdmission::X86AvxFma3
                 } else {
-                    FloatIsaAdmission::Baseline
+                    baseline_isa
                 },
                 controls,
             }
@@ -240,6 +256,7 @@ mod tests {
             TargetProfile::Wasm32WasiP2,
             TargetProfile::Wasm64Wasi,
             TargetProfile::Wasm64Freestanding,
+            TargetProfile::AlphaBootstrap,
         ] {
             for operation in CANONICAL_FLOAT_OPERATIONS {
                 assert!(profile.canonical_float_realization(operation).is_some());
@@ -259,6 +276,24 @@ mod tests {
             Some(CanonicalFloatRealization::CatalogIntrinsic {
                 isa: FloatIsaAdmission::Baseline,
                 controls: FloatControlObligation::DirectedRoundingRestored,
+            })
+        );
+        assert_eq!(
+            TargetProfile::AlphaBootstrap.canonical_float_realization(directed),
+            Some(CanonicalFloatRealization::CatalogIntrinsic {
+                isa: FloatIsaAdmission::None,
+                controls: FloatControlObligation::None,
+            })
+        );
+        assert_eq!(
+            TargetProfile::AlphaBootstrap.canonical_float_realization("F32::multiply_then_add"),
+            Some(CanonicalFloatRealization::CheckedMachine {
+                machine: CheckedFloatMachine {
+                    file: BundledFile::CoreFloatOperations,
+                    machine: "FloatSoftware::multiply_then_add_f32",
+                },
+                isa: FloatIsaAdmission::None,
+                controls: FloatControlObligation::None,
             })
         );
         assert!(matches!(

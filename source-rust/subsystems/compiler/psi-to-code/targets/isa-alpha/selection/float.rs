@@ -23,6 +23,10 @@ const FMA_CLO: Register = Fixed(36);
 const FMA_SP: Register = Fixed(37);
 const FMA_PHI: Register = Fixed(38);
 const FMA_EP: Register = Fixed(39);
+// Dedicated single-definition output/intermediate registers so every selected
+// float operation defines `Value(destination)` exactly once for live-range SSA.
+const FLOAT_OUT: Register = Fixed(43);
+const FLOAT_TMP: Register = Fixed(44);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AlphaRounding {
@@ -262,14 +266,10 @@ impl Selector<'_> {
         self.emit_split_ieee_float(Value(left), format, TEMP1, TEMP2, None);
         self.emit_split_ieee_float(Value(right), format, TEMP3, TEMP4, None);
         self.emit_ieee_float_compare_split(
-            Value(destination),
-            comparison,
-            format,
-            TEMP1,
-            TEMP2,
-            TEMP3,
-            TEMP4,
+            FLOAT_OUT, comparison, format, TEMP1, TEMP2, TEMP3, TEMP4,
         );
+        self.code
+            .push(Instruction::Mov(Value(destination), FLOAT_OUT));
         Ok(())
     }
 
@@ -410,7 +410,6 @@ impl Selector<'_> {
                 let saturate = self.label();
                 let done = self.label();
                 self.code.extend([
-                    Instruction::Mov(Value(destination), TEMP5),
                     Instruction::JumpZero(Value(eligible), done),
                     Instruction::Label(check_inf),
                     Instruction::Imm(SCRATCH, inf),
@@ -418,8 +417,9 @@ impl Selector<'_> {
                     Instruction::Jump(done),
                     Instruction::Label(saturate),
                     Instruction::Imm(SCRATCH, 1),
-                    Instruction::Sub(Value(destination), SCRATCH),
+                    Instruction::Sub(TEMP5, SCRATCH),
                     Instruction::Label(done),
+                    Instruction::Mov(Value(destination), TEMP5),
                 ]);
             }
         }
@@ -547,11 +547,11 @@ impl Selector<'_> {
                     Instruction::Mov(TEMP5, TEMP3),
                     Instruction::Add(TEMP5, TEMP4),
                     Instruction::Label(apply_sign),
-                    Instruction::Mov(Value(destination), TEMP5),
                     Instruction::JumpZero(TEMP1, done),
                     Instruction::Imm(SCRATCH, 1u64 << 63),
-                    Instruction::Add(Value(destination), SCRATCH),
+                    Instruction::Add(TEMP5, SCRATCH),
                     Instruction::Label(done),
+                    Instruction::Mov(Value(destination), TEMP5),
                 ]);
             }
             // Narrow `f64 -> f32` with IEEE 754 round-to-nearest-even.
@@ -648,11 +648,11 @@ impl Selector<'_> {
                     Instruction::Label(is_zero),
                     Instruction::Imm(TEMP5, 0),
                     Instruction::Label(apply_sign),
-                    Instruction::Mov(Value(destination), TEMP5),
                     Instruction::JumpZero(TEMP1, done),
                     Instruction::Imm(SCRATCH, 0x8000_0000u64),
-                    Instruction::Add(Value(destination), SCRATCH),
+                    Instruction::Add(TEMP5, SCRATCH),
                     Instruction::Label(done),
+                    Instruction::Mov(Value(destination), TEMP5),
                 ]);
             }
         }
@@ -703,7 +703,7 @@ impl Selector<'_> {
                 Instruction::Mov(TEMP2, SCRATCH),
                 Instruction::Jump(have_mag),
                 Instruction::Label(is_i64_min),
-                Instruction::Imm(Value(destination), i64_min_bits),
+                Instruction::Imm(FLOAT_OUT, i64_min_bits),
                 Instruction::Jump(done),
             ]);
         } else if source.bits() == 64 {
@@ -730,10 +730,8 @@ impl Selector<'_> {
                 Instruction::Imm(TEMP7, half),
             ]);
             self.emit_round_nearest_even(TEMP5, TEMP6, TEMP7);
-            self.code.extend([
-                Instruction::Mov(Value(destination), TEMP5),
-                Instruction::Jump(done),
-            ]);
+            self.code
+                .extend([Instruction::Mov(FLOAT_OUT, TEMP5), Instruction::Jump(done)]);
         }
         // Positive magnitude `1 <= TEMP2 <= 2^63 - 1`, `TEMP1` in `{0, 1}`.
         self.code.extend([
@@ -785,14 +783,15 @@ impl Selector<'_> {
             Instruction::Mov(TEMP5, TEMP3),
             Instruction::Add(TEMP5, TEMP2),
             Instruction::Label(apply_sign),
-            Instruction::Mov(Value(destination), TEMP5),
+            Instruction::Mov(FLOAT_OUT, TEMP5),
             Instruction::JumpZero(TEMP1, done),
             Instruction::Imm(SCRATCH, sign_bit),
-            Instruction::Add(Value(destination), SCRATCH),
+            Instruction::Add(FLOAT_OUT, SCRATCH),
             Instruction::Jump(done),
             Instruction::Label(is_zero),
-            Instruction::Imm(Value(destination), 0),
+            Instruction::Imm(FLOAT_OUT, 0),
             Instruction::Label(done),
+            Instruction::Mov(Value(destination), FLOAT_OUT),
         ]);
     }
 
@@ -892,7 +891,7 @@ impl Selector<'_> {
             }
             self.code.extend([
                 Instruction::Label(exact_min),
-                Instruction::Imm(Value(destination), min_val),
+                Instruction::Imm(FLOAT_OUT, min_val),
                 Instruction::Jump(done),
             ]);
         }
@@ -930,17 +929,15 @@ impl Selector<'_> {
         ]);
         if signed {
             self.code.extend([
-                Instruction::Mov(Value(destination), TEMP4),
+                Instruction::Mov(FLOAT_OUT, TEMP4),
                 Instruction::JumpZero(TEMP1, done),
-                Instruction::Imm(Value(destination), 0),
-                Instruction::Sub(Value(destination), TEMP4),
+                Instruction::Imm(FLOAT_OUT, 0),
+                Instruction::Sub(FLOAT_OUT, TEMP4),
                 Instruction::Jump(done),
             ]);
         } else {
-            self.code.extend([
-                Instruction::Mov(Value(destination), TEMP4),
-                Instruction::Jump(done),
-            ]);
+            self.code
+                .extend([Instruction::Mov(FLOAT_OUT, TEMP4), Instruction::Jump(done)]);
         }
 
         // Non-finite, zero, underflow, and overflow handlers.
@@ -949,15 +946,15 @@ impl Selector<'_> {
             self.code.extend([
                 Instruction::JumpZero(TEMP4, is_inf),
                 // NaN saturates to `0`.
-                Instruction::Imm(Value(destination), 0),
+                Instruction::Imm(FLOAT_OUT, 0),
                 Instruction::Jump(done),
                 Instruction::Label(is_inf),
                 Instruction::JumpZero(TEMP1, overflow),
                 Instruction::Label(underflow),
-                Instruction::Imm(Value(destination), min_val),
+                Instruction::Imm(FLOAT_OUT, min_val),
                 Instruction::Jump(done),
                 Instruction::Label(overflow),
-                Instruction::Imm(Value(destination), max_val),
+                Instruction::Imm(FLOAT_OUT, max_val),
                 Instruction::Jump(done),
             ]);
         } else {
@@ -970,8 +967,9 @@ impl Selector<'_> {
         }
         self.code.extend([
             Instruction::Label(is_zero),
-            Instruction::Imm(Value(destination), 0),
+            Instruction::Imm(FLOAT_OUT, 0),
             Instruction::Label(done),
+            Instruction::Mov(Value(destination), FLOAT_OUT),
         ]);
     }
 
@@ -2499,7 +2497,7 @@ impl Selector<'_> {
                 )?;
                 match binary_op {
                     IeeeFloatBinaryOperation::Add => self.emit_add_sub(
-                        Value(destination),
+                        FLOAT_OUT,
                         format,
                         Value(left),
                         Value(right),
@@ -2507,28 +2505,22 @@ impl Selector<'_> {
                         rounding,
                     ),
                     IeeeFloatBinaryOperation::Subtract => self.emit_add_sub(
-                        Value(destination),
+                        FLOAT_OUT,
                         format,
                         Value(left),
                         Value(right),
                         true,
                         rounding,
                     ),
-                    IeeeFloatBinaryOperation::Multiply => self.emit_multiply(
-                        Value(destination),
-                        format,
-                        Value(left),
-                        Value(right),
-                        rounding,
-                    ),
-                    IeeeFloatBinaryOperation::Divide => self.emit_divide(
-                        Value(destination),
-                        format,
-                        Value(left),
-                        Value(right),
-                        rounding,
-                    ),
+                    IeeeFloatBinaryOperation::Multiply => {
+                        self.emit_multiply(FLOAT_OUT, format, Value(left), Value(right), rounding)
+                    }
+                    IeeeFloatBinaryOperation::Divide => {
+                        self.emit_divide(FLOAT_OUT, format, Value(left), Value(right), rounding)
+                    }
                 }
+                self.code
+                    .push(Instruction::Mov(Value(destination), FLOAT_OUT));
                 Ok(())
             }
             Op::SquareRoot | Op::DirectedSquareRoot { .. } => {
@@ -2550,7 +2542,9 @@ impl Selector<'_> {
                     expected_float,
                     "Alpha IEEE float square root result type mismatch",
                 )?;
-                self.emit_square_root(Value(destination), format, Value(argument), rounding);
+                self.emit_square_root(FLOAT_OUT, format, Value(argument), rounding);
+                self.code
+                    .push(Instruction::Mov(Value(destination), FLOAT_OUT));
                 Ok(())
             }
             Op::MultiplyThenAdd => {
@@ -2578,20 +2572,22 @@ impl Selector<'_> {
                     "Alpha IEEE float multiply-then-add result type mismatch",
                 )?;
                 self.emit_multiply(
-                    Value(destination),
+                    FLOAT_TMP,
                     format,
                     Value(left),
                     Value(right),
                     AlphaRounding::NearestEven,
                 );
                 self.emit_add_sub(
-                    Value(destination),
+                    FLOAT_OUT,
                     format,
-                    Value(destination),
+                    FLOAT_TMP,
                     Value(addend),
                     false,
                     AlphaRounding::NearestEven,
                 );
+                self.code
+                    .push(Instruction::Mov(Value(destination), FLOAT_OUT));
                 Ok(())
             }
             Op::FusedMultiplyAdd | Op::DirectedFusedMultiplyAdd { .. } => {
@@ -2624,13 +2620,15 @@ impl Selector<'_> {
                     "Alpha IEEE float FMA result type mismatch",
                 )?;
                 self.emit_fma(
-                    Value(destination),
+                    FLOAT_OUT,
                     format,
                     Value(left),
                     Value(right),
                     Value(addend),
                     rounding,
                 );
+                self.code
+                    .push(Instruction::Mov(Value(destination), FLOAT_OUT));
                 Ok(())
             }
             Op::IsNan | Op::IsInfinite | Op::IsFinite | Op::IsNormal | Op::IsSubnormal => {
@@ -2689,11 +2687,12 @@ impl Selector<'_> {
                 }
                 self.code.extend([
                     Instruction::Label(is_false),
-                    Instruction::Imm(Value(destination), 0),
+                    Instruction::Imm(FLOAT_OUT, 0),
                     Instruction::Jump(done),
                     Instruction::Label(is_true),
-                    Instruction::Imm(Value(destination), 1),
+                    Instruction::Imm(FLOAT_OUT, 1),
                     Instruction::Label(done),
+                    Instruction::Mov(Value(destination), FLOAT_OUT),
                 ]);
                 Ok(())
             }
@@ -2715,13 +2714,14 @@ impl Selector<'_> {
                 let set_neg = self.label();
                 let done = self.label();
                 self.code.extend([
-                    Instruction::Mov(Value(destination), TEMP2),
+                    Instruction::Mov(FLOAT_OUT, TEMP2),
                     Instruction::JumpZero(TEMP1, set_neg),
                     Instruction::Jump(done),
                     Instruction::Label(set_neg),
                     Instruction::Imm(SCRATCH, sign_bit),
-                    Instruction::Add(Value(destination), SCRATCH),
+                    Instruction::Add(FLOAT_OUT, SCRATCH),
                     Instruction::Label(done),
+                    Instruction::Mov(Value(destination), FLOAT_OUT),
                 ]);
                 Ok(())
             }
@@ -2756,10 +2756,11 @@ impl Selector<'_> {
                 );
                 let done = self.label();
                 self.code.extend([
-                    Instruction::Mov(Value(destination), TEMP6),
+                    Instruction::Mov(FLOAT_OUT, TEMP6),
                     Instruction::JumpZero(TEMP7, done),
-                    Instruction::Mov(Value(destination), TEMP5),
+                    Instruction::Mov(FLOAT_OUT, TEMP5),
                     Instruction::Label(done),
+                    Instruction::Mov(Value(destination), FLOAT_OUT),
                 ]);
                 Ok(())
             }
@@ -2783,7 +2784,9 @@ impl Selector<'_> {
                     IeeeFloatIntegerCarrier::U64,
                     "Alpha IEEE float classify scalar result must be u64",
                 )?;
-                self.emit_ieee_float_classify_word(format, argument, Value(destination));
+                self.emit_ieee_float_classify_word(format, argument, FLOAT_OUT);
+                self.code
+                    .push(Instruction::Mov(Value(destination), FLOAT_OUT));
                 Ok(())
             }
             Op::ConvertFormat => {

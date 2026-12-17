@@ -493,8 +493,46 @@ fn alpha_uses_a_bounded_bank_of_word_arguments_and_one_result() {
     );
     validate_call_plan(&overflow_plan, &overflow_mixed).unwrap();
 
-    let float_sig = call_signature(vec![ValueShape::float(8)], None);
-    assert!(evaluate_call_plan(CallingPolicy::Alpha, &float_sig).is_err());
+    let float_sig = call_signature(
+        vec![
+            ValueShape::float(4),
+            ValueShape::float(8),
+            ValueShape::integer(8, 8),
+            ValueShape::integer(8, 8),
+            ValueShape::integer(8, 8),
+            ValueShape::integer(8, 8),
+            ValueShape::integer(8, 8),
+            ValueShape::integer(8, 8),
+            ValueShape::float(8),
+            ValueShape::float(4),
+        ],
+        Some(ValueShape::float(8)),
+    );
+    let float_plan = evaluate_call_plan(CallingPolicy::Alpha, &float_sig).unwrap();
+    assert_eq!(
+        float_plan.parameters[0].locations,
+        [ValueLocation::register(MachineRegister::Alpha(16), 0, 4)]
+    );
+    assert_eq!(
+        float_plan.parameters[1].locations,
+        [ValueLocation::register(MachineRegister::Alpha(17), 0, 8)]
+    );
+    assert_eq!(
+        float_plan.parameters[8].locations,
+        [ValueLocation::stack(0, 0, 8, 8)]
+    );
+    assert_eq!(
+        float_plan.parameters[9].locations,
+        [ValueLocation::stack(8, 0, 4, 8)]
+    );
+    assert_eq!(
+        float_plan.result.as_ref().unwrap().locations,
+        [ValueLocation::register(MachineRegister::Alpha(0), 0, 8)]
+    );
+    validate_call_plan(&float_plan, &float_sig).unwrap();
+
+    let vector_sig = call_signature(vec![ValueShape::vector128(16)], None);
+    assert!(evaluate_call_plan(CallingPolicy::Alpha, &vector_sig).is_err());
 
     let aggregate = call_signature(
         vec![

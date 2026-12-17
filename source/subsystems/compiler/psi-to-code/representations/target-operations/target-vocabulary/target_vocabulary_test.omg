@@ -862,7 +862,9 @@ public machine test_boundary_execution_and_realizations()
         has_x86_scalar_fma: false,
         x86_fma_profile: |tp|::PROFILE_NONE
     };
+    let alpha_target: |tp|::NativeTarget = |tp|::target_alpha_bootstrap();
     require_true(|bnd|::nearest_ieee_float_supports_target(fma_base, linux_arm64));
+    require_true(|bnd|::nearest_ieee_float_supports_target(fma_base, alpha_target));
     require_true(!|bnd|::nearest_ieee_float_supports_target(fma_base, linux_x64));
     require_true(!|bnd|::nearest_ieee_float_supports_target(fma_base, wasm32));
     let fma_x86: |bnd|::NearestIeeeFloatRealization = |bnd|::NearestIeeeFloatRealization {
@@ -873,6 +875,7 @@ public machine test_boundary_execution_and_realizations()
     };
     require_true(|bnd|::nearest_ieee_float_supports_target(fma_x86, linux_x64));
     require_true(!|bnd|::nearest_ieee_float_supports_target(fma_x86, linux_arm64));
+    require_true(!|bnd|::nearest_ieee_float_supports_target(fma_x86, alpha_target));
     let dir_bin: |bnd|::NearestIeeeFloatRealization = |bnd|::NearestIeeeFloatRealization {
         op: dir_add,
         format: |bnd|::FLOAT_FMT_BINARY64,
@@ -880,6 +883,7 @@ public machine test_boundary_execution_and_realizations()
         x86_fma_profile: |tp|::PROFILE_NONE
     };
     require_true(|bnd|::nearest_ieee_float_supports_target(dir_bin, linux_x64));
+    require_true(|bnd|::nearest_ieee_float_supports_target(dir_bin, alpha_target));
     require_true(!|bnd|::nearest_ieee_float_supports_target(dir_bin, wasm32));
 
     // CompilerImport & NativeBindingStack + TableBindingSource commitments.

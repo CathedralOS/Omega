@@ -3163,10 +3163,37 @@ impl<'a> Selector<'a> {
         ) {
             Some(
                 terminal_semantics::ScalarRepresentationViewPair::BooleanByte { .. }
-                | terminal_semantics::ScalarRepresentationViewPair::ByteBoolean { .. },
+                | terminal_semantics::ScalarRepresentationViewPair::ByteBoolean { .. }
+                | terminal_semantics::ScalarRepresentationViewPair::FloatBits {
+                    format: semantic_vocabulary::IeeeFloatFormat::Binary64,
+                    ..
+                }
+                | terminal_semantics::ScalarRepresentationViewPair::BitsFloat {
+                    format: semantic_vocabulary::IeeeFloatFormat::Binary64,
+                    ..
+                },
             ) => {
                 self.code
                     .push(Instruction::Mov(Value(result), Value(operand)));
+                Ok(())
+            }
+            Some(terminal_semantics::ScalarRepresentationViewPair::FloatBits {
+                format: semantic_vocabulary::IeeeFloatFormat::Binary32,
+                integer,
+            }) => {
+                self.mask_low_32_to_scratch(Value(operand));
+                if integer.sign() == IntegerSign::Signed {
+                    self.sign_extend_scratch(32);
+                }
+                self.code.push(Instruction::Mov(Value(result), SCRATCH));
+                Ok(())
+            }
+            Some(terminal_semantics::ScalarRepresentationViewPair::BitsFloat {
+                format: semantic_vocabulary::IeeeFloatFormat::Binary32,
+                ..
+            }) => {
+                self.mask_low_32_to_scratch(Value(operand));
+                self.code.push(Instruction::Mov(Value(result), SCRATCH));
                 Ok(())
             }
             _ => Err(format!(
@@ -7097,6 +7124,21 @@ impl<'a> Selector<'a> {
             self.store_place_u64(destination, len_offset, TEMP6)?;
         }
         Ok(())
+    }
+
+    fn mask_low_32_to_scratch(&mut self, source: Register) {
+        let non_negative = self.label();
+        self.code.extend([
+            Instruction::Mov(SCRATCH, source),
+            Instruction::Imm(AUXILIARY, 0),
+            Instruction::JumpLess(AUXILIARY, SCRATCH, non_negative),
+            Instruction::JumpZero(SCRATCH, non_negative),
+            Instruction::Imm(RIGHT_SCRATCH, 1u64 << 63),
+            Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+            Instruction::Label(non_negative),
+            Instruction::Imm(RIGHT_SCRATCH, 1u64 << 32),
+            Instruction::Mod(SCRATCH, RIGHT_SCRATCH),
+        ]);
     }
 
     fn sign_extend_scratch(&mut self, bits: u16) {

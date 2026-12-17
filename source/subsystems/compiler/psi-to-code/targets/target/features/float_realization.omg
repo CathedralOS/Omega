@@ -106,14 +106,27 @@ public machine canonical_float_realization_by_index(
         _ -> {
             let x86: bool = profile == |tp|::PROFILE_LINUX_X64 || profile == |tp|::PROFILE_MACOS_X64 || profile == |tp|::PROFILE_WINDOWS_X64;
             let arm: bool = profile == |tp|::PROFILE_LINUX_ARM64 || profile == |tp|::PROFILE_MACOS_ARM64 || profile == |tp|::PROFILE_WINDOWS_ARM64;
+            let alpha: bool = profile == |tp|::PROFILE_ALPHA_BOOTSTRAP;
             let wasm: bool = |tp|::profile_is_wasm(profile);
             let directed: bool = index >= 68u64;
             let fused: bool = index == 14u64 || index == 15u64 || index >= 98u64;
-            let controls: u8 = match directed {
-                true -> FLOAT_CTRL_DIRECTED_RESTORED,
+            let controls: u8 = match alpha {
+                true -> FLOAT_CTRL_NONE,
+                _ ->
+                    match directed {
+                        true -> FLOAT_CTRL_DIRECTED_RESTORED,
+                        _ -> FLOAT_CTRL_CANONICAL
+                    }
+            };
+            let baseline_isa: u8 = match alpha {
+                true -> FLOAT_ISA_NONE,
+                _ -> FLOAT_ISA_BASELINE
+            };
+            let checked_controls: u8 = match alpha {
+                true -> FLOAT_CTRL_NONE,
                 _ -> FLOAT_CTRL_CANONICAL
             };
-            transition !(x86 || arm || wasm) {
+            transition !(x86 || arm || alpha || wasm) {
                 true ->
                     CanonicalFloatRealization {
                         kind: FLOAT_REAL_UNSUPPORTED,
@@ -161,8 +174,8 @@ public machine canonical_float_realization_by_index(
                                                 true ->
                                                     CanonicalFloatRealization {
                                                         kind: FLOAT_REAL_CHECKED_MACHINE,
-                                                        isa: FLOAT_ISA_BASELINE,
-                                                        controls: FLOAT_CTRL_CANONICAL,
+                                                        isa: baseline_isa,
+                                                        controls: checked_controls,
                                                         checked_file: |bf|::BF_CORE_FLOAT_OPERATIONS,
                                                         checked_machine: CHECKED_FLOAT_MUL_THEN_ADD_F32,
                                                         constraint: FLOAT_CONSTRAINT_NONE
@@ -172,8 +185,8 @@ public machine canonical_float_realization_by_index(
                                                         true ->
                                                             CanonicalFloatRealization {
                                                                 kind: FLOAT_REAL_CHECKED_MACHINE,
-                                                                isa: FLOAT_ISA_BASELINE,
-                                                                controls: FLOAT_CTRL_CANONICAL,
+                                                                isa: baseline_isa,
+                                                                controls: checked_controls,
                                                                 checked_file: |bf|::BF_CORE_FLOAT_OPERATIONS,
                                                                 checked_machine: CHECKED_FLOAT_MUL_THEN_ADD_F64,
                                                                 constraint: FLOAT_CONSTRAINT_NONE
@@ -181,7 +194,7 @@ public machine canonical_float_realization_by_index(
                                                         _ -> {
                                                             let isa: u8 = match x86 && fused {
                                                                 true -> FLOAT_ISA_X86_AVX_FMA3,
-                                                                _ -> FLOAT_ISA_BASELINE
+                                                                _ -> baseline_isa
                                                             };
                                                             CanonicalFloatRealization {
                                                                 kind: FLOAT_REAL_CATALOG_INTRINSIC,
