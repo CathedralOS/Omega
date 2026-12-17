@@ -3,10 +3,11 @@
 use std::collections::VecDeque;
 
 const INLINE_VERTEX_ID_LIMIT: usize = 16;
+const EMPTY_SLOT: u32 = u32::MAX;
 
 pub(super) struct VertexIdLookup {
     ids: Vec<usize>,
-    buckets: Vec<Option<usize>>,
+    buckets: Vec<u32>,
 }
 
 impl VertexIdLookup {
@@ -34,14 +35,19 @@ impl VertexIdLookup {
 
     fn rebuild_buckets(&mut self, table_size: usize) {
         self.buckets.clear();
-        self.buckets.resize(table_size, None);
+        self.buckets.resize(table_size, EMPTY_SLOT);
         let mask = table_size - 1;
         for (position, &id) in self.ids.iter().enumerate() {
+            let entry_slot = u32::try_from(position).expect("vertex id lookup exceeded u32 limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "vertex id lookup exceeded u32 limit"
+            );
             let mut probe = Self::id_hash(id) & mask;
-            while self.buckets[probe].is_some() {
+            while self.buckets[probe] != EMPTY_SLOT {
                 probe = (probe + 1) & mask;
             }
-            self.buckets[probe] = Some(position);
+            self.buckets[probe] = entry_slot;
         }
     }
 
@@ -51,13 +57,17 @@ impl VertexIdLookup {
         }
         let mask = self.buckets.len() - 1;
         let mut probe = Self::id_hash(id) & mask;
-        while let Some(position) = self.buckets[probe] {
+        loop {
+            let entry_slot = self.buckets[probe];
+            if entry_slot == EMPTY_SLOT {
+                return None;
+            }
+            let position = entry_slot as usize;
             if self.ids[position] == id {
                 return Some(position);
             }
             probe = (probe + 1) & mask;
         }
-        None
     }
 
     pub fn get_or_insert(&mut self, id: usize) -> usize {
@@ -73,12 +83,17 @@ impl VertexIdLookup {
         } else if self.ids.len() * 2 >= self.buckets.len() {
             self.rebuild_buckets(self.buckets.len() * 2);
         } else {
+            let entry_slot = u32::try_from(position).expect("vertex id lookup exceeded u32 limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "vertex id lookup exceeded u32 limit"
+            );
             let mask = self.buckets.len() - 1;
             let mut probe = Self::id_hash(id) & mask;
-            while self.buckets[probe].is_some() {
+            while self.buckets[probe] != EMPTY_SLOT {
                 probe = (probe + 1) & mask;
             }
-            self.buckets[probe] = Some(position);
+            self.buckets[probe] = entry_slot;
         }
         position
     }

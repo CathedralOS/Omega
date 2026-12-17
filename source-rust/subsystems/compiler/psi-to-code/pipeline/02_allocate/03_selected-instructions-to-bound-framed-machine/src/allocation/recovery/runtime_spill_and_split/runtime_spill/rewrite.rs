@@ -471,10 +471,11 @@ pub(crate) fn apply_runtime_spills_batch(
 }
 
 const INLINE_SLOT_ENTRY_LIMIT: usize = 16;
+const EMPTY_SLOT: u32 = u32::MAX;
 
 struct SlotEntryTable<T> {
     entries: Vec<(LocalStorageSlotId, Vec<T>)>,
-    buckets: Vec<Option<usize>>,
+    buckets: Vec<u32>,
 }
 
 impl<T> SlotEntryTable<T> {
@@ -514,25 +515,35 @@ impl<T> SlotEntryTable<T> {
         }
         let mask = self.buckets.len() - 1;
         let mut probe = Self::slot_hash(slot) & mask;
-        while let Some(entry_index) = self.buckets[probe] {
+        loop {
+            let entry_slot = self.buckets[probe];
+            if entry_slot == EMPTY_SLOT {
+                return None;
+            }
+            let entry_index = entry_slot as usize;
             if self.entries[entry_index].0 == slot {
                 return Some(entry_index);
             }
             probe = (probe + 1) & mask;
         }
-        None
     }
 
     fn rebuild_buckets(&mut self, table_size: usize) {
         self.buckets.clear();
-        self.buckets.resize(table_size, None);
+        self.buckets.resize(table_size, EMPTY_SLOT);
         let mask = table_size - 1;
         for (entry_index, (slot, _)) in self.entries.iter().enumerate() {
+            let entry_slot =
+                u32::try_from(entry_index).expect("slot entry table exceeded u32 limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "slot entry table exceeded u32 limit"
+            );
             let mut probe = Self::slot_hash(*slot) & mask;
-            while self.buckets[probe].is_some() {
+            while self.buckets[probe] != EMPTY_SLOT {
                 probe = (probe + 1) & mask;
             }
-            self.buckets[probe] = Some(entry_index);
+            self.buckets[probe] = entry_slot;
         }
     }
 
@@ -550,12 +561,18 @@ impl<T> SlotEntryTable<T> {
             if self.entries.len() * 2 >= self.buckets.len() {
                 self.rebuild_buckets(self.buckets.len() * 2);
             } else {
+                let entry_slot =
+                    u32::try_from(entry_index).expect("slot entry table exceeded u32 limit");
+                assert!(
+                    entry_slot != EMPTY_SLOT,
+                    "slot entry table exceeded u32 limit"
+                );
                 let mask = self.buckets.len() - 1;
                 let mut probe = Self::slot_hash(slot) & mask;
-                while self.buckets[probe].is_some() {
+                while self.buckets[probe] != EMPTY_SLOT {
                     probe = (probe + 1) & mask;
                 }
-                self.buckets[probe] = Some(entry_index);
+                self.buckets[probe] = entry_slot;
             }
         }
         &mut self.entries[entry_index].1
@@ -573,7 +590,7 @@ struct UseReloadLookup {
         selected_instructions::SelectedInstructionId,
         VirtualRegisterId,
     )>,
-    buckets: Vec<Option<usize>>,
+    buckets: Vec<u32>,
 }
 
 impl UseReloadLookup {
@@ -590,14 +607,20 @@ impl UseReloadLookup {
 
     fn rebuild_buckets(&mut self, table_size: usize) {
         self.buckets.clear();
-        self.buckets.resize(table_size, None);
+        self.buckets.resize(table_size, EMPTY_SLOT);
         let mask = table_size - 1;
         for (entry_index, &(id, _)) in self.entries.iter().enumerate() {
+            let entry_slot =
+                u32::try_from(entry_index).expect("use reload lookup exceeded u32 limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "use reload lookup exceeded u32 limit"
+            );
             let mut probe = Self::id_hash(id) & mask;
-            while self.buckets[probe].is_some() {
+            while self.buckets[probe] != EMPTY_SLOT {
                 probe = (probe + 1) & mask;
             }
-            self.buckets[probe] = Some(entry_index);
+            self.buckets[probe] = entry_slot;
         }
     }
 
@@ -622,12 +645,18 @@ impl UseReloadLookup {
         } else if self.entries.len() * 2 >= self.buckets.len() {
             self.rebuild_buckets(self.buckets.len() * 2);
         } else {
+            let entry_slot =
+                u32::try_from(entry_index).expect("use reload lookup exceeded u32 limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "use reload lookup exceeded u32 limit"
+            );
             let mask = self.buckets.len() - 1;
             let mut probe = Self::id_hash(id) & mask;
-            while self.buckets[probe].is_some() {
+            while self.buckets[probe] != EMPTY_SLOT {
                 probe = (probe + 1) & mask;
             }
-            self.buckets[probe] = Some(entry_index);
+            self.buckets[probe] = entry_slot;
         }
     }
 
@@ -641,14 +670,17 @@ impl UseReloadLookup {
         }
         let mask = self.buckets.len() - 1;
         let mut probe = Self::id_hash(id) & mask;
-        while let Some(entry_index) = self.buckets[probe] {
-            let (existing, reg) = self.entries[entry_index];
+        loop {
+            let entry_slot = self.buckets[probe];
+            if entry_slot == EMPTY_SLOT {
+                return None;
+            }
+            let (existing, reg) = self.entries[entry_slot as usize];
             if existing == id {
                 return Some(reg);
             }
             probe = (probe + 1) & mask;
         }
-        None
     }
 }
 
