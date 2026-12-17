@@ -7,6 +7,7 @@ use shared_component.omg as sc;
 use unwind_records.omg as ur;
 use windows_provider.omg as wp;
 use emit_pe.omg as epe;
+use image_pe_entrypoints.omg as pe_ep;
 
 public trait ImagePeTests {
     machine run()
@@ -1483,4 +1484,55 @@ public machine test_component_export_directory_emission_and_custody_refusals()
     // Negative twin 8: table RVA overflow -> EXPORT_DIR_ERR_LAYOUT, string/end RVA overflow -> EXPORT_DIR_ERR_RVA_OVERFLOW.
     require_true(|sc|::emit_component_export_directory(@pool[..], @exports[..], 64u64, 4294967250u32, @mutable order[..], @mutable out_buf[..]).status == |sc|::EXPORT_DIR_ERR_LAYOUT);
     require_true(|sc|::emit_component_export_directory(@pool[..], @exports[..], 64u64, 4294967220u32, @mutable order[..], @mutable out_buf[..]).status == |sc|::EXPORT_DIR_ERR_RVA_OVERFLOW);
+}
+
+public machine test_wired_all_image_pe_entrypoints()
+    satisfies ImagePeTests::run
+    crashes? Trap
+{
+    let spec: |epe|::PeContainerSpec = |epe|::PeContainerSpec {
+        isa: |hdr|::PE_ISA_X86_64,
+        kind: |epe|::PE_KIND_EXECUTABLE,
+        subsystem: 3u16,
+        stack_reserve: |epe|::WINDOWS_LOADER_STACK_RESERVE,
+        entry_text_offset: 0u64,
+        bss_size: 0u64,
+        import_directory_rva: 0u32,
+        import_directory_size: 0u32,
+        iat_rva: 0u32,
+        iat_size: 0u32,
+        export_directory_rva: 0u32,
+        export_directory_size: 0u32,
+        exception_directory_rva: 0u32,
+        exception_directory_size: 0u32
+    };
+    let text_b: [u8; 4] = [144u8, 144u8, 144u8, 195u8];
+    let empty_b: [u8; 0] = [];
+    mutable small_out: [u8; 16];
+    let pe_small: |epe|::PeEmitResult = |pe_ep|::pe_emit_container(spec, @text_b[..], @empty_b[..], @empty_b[..], @empty_b[..], @mutable small_out[..]);
+    require_true(!pe_small.ok && pe_small.output_too_small);
+    require_true(|pe_ep|::pe_isa_machine_code(|hdr|::PE_ISA_X86_64) == |hdr|::IMAGE_FILE_MACHINE_AMD64);
+    require_true(|pe_ep|::pe_isa_machine_code(|hdr|::PE_ISA_AARCH64) == |hdr|::IMAGE_FILE_MACHINE_ARM64);
+    let good_name: [u8; 4] = [69u8, 120u8, 105u8, 116u8];
+    require_true(|pe_ep|::pe_import_name_is_valid(@good_name[..]));
+    require_true(!|pe_ep|::pe_import_name_is_valid(@empty_b[..]));
+    let al: |sec|::OptU64 = |pe_ep|::pe_align_to_u64(500u64, 512u64);
+    require_true(al.some && al.value == 512u64);
+    let rva: |sec|::OptU32 = |pe_ep|::pe_directory_rva_of(4096u32, 32u64);
+    require_true(rva.some && rva.value == 4128u32);
+    let ok_ranges: [|unw|::FunctionRangeSpan; 2] = [
+        |unw|::FunctionRangeSpan { begin: 0u32, end: 16u32 },
+        |unw|::FunctionRangeSpan { begin: 16u32, end: 32u32 }
+    ];
+    let bad_ranges: [|unw|::FunctionRangeSpan; 2] = [
+        |unw|::FunctionRangeSpan { begin: 0u32, end: 20u32 },
+        |unw|::FunctionRangeSpan { begin: 16u32, end: 32u32 }
+    ];
+    require_true(|pe_ep|::pe_ranges_sorted_disjoint(@ok_ranges[..]));
+    require_true(!|pe_ep|::pe_ranges_sorted_disjoint(@bad_ranges[..]));
+    mutable saved: [|ur|::X64SavedRegister; 4];
+    let dec_bad: |ur|::X64DecodeResult = |pe_ep|::pe_decode_x64_unwind_info(@empty_b[..], 0u64, @mutable saved[..]);
+    require_true(!dec_bad.ok);
+    let prov_bad: |wp|::ProviderEmitResult = |pe_ep|::pe_emit_windows_internet_provider(@empty_b[..], @empty_b[..], @mutable small_out[..]);
+    require_true(!prov_bad.ok);
 }
