@@ -2704,6 +2704,50 @@ public machine test_wired_mathematical_subpackages()
     require_true(db.ok && db.index == 5u32);
     let ic: |plain_idx|::PlainIndexResult = |math_ep|::math_indexed_constructor_decl(10u32, 1u32, 2u32);
     require_true(ic.ok && ic.index == 12u32);
+
+    // 9. whnf_budget_and_focus, dag_subst_cache, term_syntax_table, inductive, strict_and_conversion
+    require_true(|math_ep|::math_whnf_has_focus(3u8, 1u32, 2u32, 0u32, 0u32));
+    require_true(!|math_ep|::math_whnf_has_focus(0u8, 0u32, 0u32, 0u32, 0u32));
+    require_true(|math_ep|::math_term_summary_skip_shift(2u32, 3u32));
+    require_true(!|math_ep|::math_term_summary_skip_shift(4u32, 3u32));
+    let n_two: |tw|::TermNode = |tw|::TermNode {
+        tag: |tw|::TERM_TWO,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    let n_zero: |tw|::TermNode = |tw|::TermNode {
+        tag: |tw|::TERM_TWO_ZERO,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    require_true(|math_ep|::math_tst_nodes_eq(n_two, n_two));
+    require_true(!|math_ep|::math_tst_nodes_eq(n_two, n_zero));
+    let rec_info: |ind|::RecursorInfo = |ind|::RecursorInfo {
+        inductive: 10u32,
+        block_base: 10u32,
+        num_mutual: 1u32,
+        inductive_level_arity: 0u32,
+        num_params: 2u32,
+        num_indices: 1u32,
+        num_minors: 3u32
+    };
+    require_true(|math_ep|::math_recursor_total_args(rec_info) == 8u64);
+    require_true(|math_ep|::math_child_binder_delta(|tw|::TERM_PI, 1u64) == 1u32);
+    require_true(|math_ep|::math_child_binder_delta(|tw|::TERM_PI, 0u64) == 0u32);
+
+    // 10. structural_equality & batch_and_abstraction & universe_levels_and_arity
+    let empty_lv: [|lv|::LevelNode; 1] = [|lv|::level_node_empty()];
+    require_true(|math_ep|::math_seq_payloads_equal(@empty_lv[..], 0u32, n_two, n_two, 0u32, 0u32));
+    require_true(!|math_ep|::math_seq_payloads_equal(@empty_lv[..], 0u32, n_two, n_zero, 0u32, 0u32));
+    mutable share_buf: [|tw|::TermNode; 4] = [n_two, n_zero, n_two, n_two];
+    let sh_res: |ba|::ShareInPlaceResult = |math_ep|::math_share_term_in_place(@mutable share_buf[..], 2u32, 0u32);
+    require_true(sh_res.status == |ba|::ABS_OK && sh_res.handle == 0u32);
 }
 
 machine zero_term_nodes_local(

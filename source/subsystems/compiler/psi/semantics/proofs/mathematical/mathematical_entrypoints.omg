@@ -1,14 +1,26 @@
-// Parent facade wiring all seven nested `arithmetic/*` and `term/quotient_and_levels`
-// subpackages into `psi_mathematical_kernel`.
+// Parent facade wiring all nested `arithmetic/*`, `term/quotient_and_levels`,
+// and internal `psi_mathematical_kernel` modules into one cohesive entrypoint.
 
 use {psi_mathematical_binary_arithmetic_and_whnf}/binary_numerals.omg as bin_num;
+use {psi_mathematical_binary_arithmetic_and_whnf}/whnf_budget_and_focus.omg as whnf_bf;
 use {psi_mathematical_bitwise_and_binary_bridge}/binary_bridge_and_div_sqrt.omg as bin_bridge;
 use {psi_mathematical_division_and_remainder}/division_and_remainder.omg as div_rem;
 use {psi_mathematical_ieee_and_bitwise_arithmetic}/ieee_and_bitwise_laws.omg as ieee_bit;
 use {psi_mathematical_ieee_order_div_sqrt_and_narrow}/ieee_div_sqrt_and_bitlist_eval.omg as ieee_ord;
+use {psi_mathematical_ieee_order_div_sqrt_and_narrow}/ieee_order_and_narrow_proofs.omg as ieee_prf;
 use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as int_core;
 use {psi_mathematical_quotient_and_levels}/quotient_family_laws.omg as quot_laws;
+use {psi_mathematical_quotient_and_levels}/universe_levels_and_arity.omg as univ_lv;
+use dag_subst_cache.omg as dsc;
+use proof_evidence/signature_tables.omg as sig_tbl;
+use term/batch_and_abstraction.omg as batch_abs;
+use term/levels.omg as lv;
+use term/structural_equality.omg as seq_eq;
+use term/terms_and_whnf.omg as tw;
+use term_syntax_table.omg as tst;
+use typing/inductive.omg as ind;
 use typing/plain_and_indexed_data.omg as plain_idx;
+use typing/strict_and_conversion.omg as sc;
 
 public machine math_cmp3_flip(
     cmp_tag: u8
@@ -75,4 +87,86 @@ public machine math_indexed_constructor_decl(
     case_count: u32
 ) -> |plain_idx|::PlainIndexResult {
     |plain_idx|::indexed_constructor_decl(inductive_decl, case_index, case_count)
+}
+
+public machine math_whnf_has_focus(
+    tag: u8,
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32
+) -> bool {
+    |whnf_bf|::weak_head_focus(|whnf_bf|::TermNode { tag: tag, a: a, b: b, c: c, d: d }).has_focus
+}
+
+public machine math_ieee_theory_reset(
+    theory: @mutable |ieee_prf|::IeeeProofTheory
+) {
+    |ieee_prf|::ieee_theory_reset(theory);
+}
+
+public machine math_level_parameter_arity(
+    nodes: @[|univ_lv|::LevelNode],
+    root: u32
+) -> u32 {
+    |univ_lv|::level_parameter_arity(nodes, root)
+}
+
+public machine math_term_summary_skip_shift(
+    req_bind: u32,
+    cutoff: u32
+) -> bool {
+    let empty: |dsc|::TermSummary = |dsc|::term_summary_empty();
+    let summary: |dsc|::TermSummary = |dsc|::TermSummary {
+        req_bind: req_bind,
+        has_lparam: empty.has_lparam,
+        has_constants: empty.has_constants
+    };
+    |dsc|::term_summary_skip_shift(summary, cutoff)
+}
+
+public machine math_signature_tables_reset(
+    sig: @mutable |sig_tbl|::FlatSignatureTables,
+    decl_len: u32
+) {
+    |sig_tbl|::st_tables_reset(sig, decl_len);
+}
+
+public machine math_share_term_in_place(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    root: u32
+) -> |batch_abs|::ShareInPlaceResult {
+    |batch_abs|::share_term_in_place(nodes, len, root)
+}
+
+public machine math_seq_payloads_equal(
+    levels: @[|lv|::LevelNode],
+    level_len: u32,
+    ln: |tw|::TermNode,
+    rn: |tw|::TermNode,
+    depth: u32,
+    inserted_binders: u32
+) -> bool {
+    |seq_eq|::seq_payloads_equal(levels, level_len, ln, rn, depth, inserted_binders)
+}
+
+public machine math_tst_nodes_eq(
+    a: |tw|::TermNode,
+    b: |tw|::TermNode
+) -> bool {
+    |tst|::tst_nodes_eq(a, b)
+}
+
+public machine math_recursor_total_args(
+    rec: |ind|::RecursorInfo
+) -> u64 {
+    |ind|::recursor_total_args(rec)
+}
+
+public machine math_child_binder_delta(
+    tag: u8,
+    idx: u64
+) -> u32 {
+    |sc|::child_binder_delta(tag, idx)
 }
