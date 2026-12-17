@@ -346,6 +346,56 @@ public machine local_field_type(
     }
 }
 
+// An intact record can be passed by value regardless of the target's
+// result registers. Retain the field range on both sides of a call.
+machine record_result(
+    layout: @FieldLayout,
+    place: u64,
+    home: |local_records|::Place
+) -> |inputs|::RecordResult {
+    let invalid: |inputs|::RecordResult = |inputs|::RecordResult { .. };
+    transition {
+        place == 0 || home.storage == 0 || home.count == 0 || home.case_count != 0 || home.extent != 0 -> invalid,
+        home.first > layout.fields.length || home.count > layout.fields.length - home.first -> invalid,
+        !record_fields(@layout.fields[home.first..home.first + home.count], home.count) -> invalid,
+        _ -> |inputs|::RecordResult {
+                place: place,
+                storage: home.storage,
+                first: home.first,
+                count: home.count
+            }
+    }
+
+    machine record_fields(
+        fields: @[ScalarType],
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            remaining > fields.length -> false,
+            _ -> {
+                let ty: ScalarType = fields[remaining - 1];
+                transition is_boolean(ty) || (fixed_integer(ty) && ty.width <= 64) {
+                    true -> record_fields(fields, remaining - 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine result_carrier(
+    layout: @FieldLayout,
+    result: |inputs|::RecordResult
+) -> ScalarType {
+    transition result.count == 1 && result.first < layout.fields.length {
+        true -> layout.fields[result.first],
+        false -> unit_result_type()
+    }
+}
+
 public data ScalarBodyResult [copy] {
     record_result: |inputs|::RecordResult;
     layout: FieldLayout;
@@ -1392,11 +1442,11 @@ machine read_operands(
                 _ -> {
                     let place: u64 = produced.prefix.slot_id;
                     let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
-                    let carrier: ScalarType = local_field_type(layout, place, 0);
-                    op.record_result = |inputs|::RecordResult { place: place, storage: home.storage };
-                    op.result.scalar_type = carrier;
+                    let record: |inputs|::RecordResult = record_result(layout, place, home);
+                    op.record_result = record;
+                    op.result.scalar_type = result_carrier(layout, record);
                     op.kind = SCALAR_CALL;
-                    home.live && home.count == 1 && home.case_count == 0 && home.extent == 0 && (fixed_integer(carrier) || is_boolean(carrier))
+                    home.live && record.storage != 0
                 }
             }
         },
@@ -2185,14 +2235,14 @@ machine read_ordinary_exit(
                 head.list_count_a != 0 || !count.ok || locals.result_place == 0 || source == 0 || source > locals.slots.length -> false,
                 _ -> {
                     let home: |local_records|::Place = locals.slots[source - 1];
-                    let carrier: ScalarType = local_field_type(@body.layout, source, 0);
+                    let record: |inputs|::RecordResult = record_result(@body.layout, locals.result_place, home);
                     transition {
-                        home.count != 1 || (!fixed_integer(carrier) && !is_boolean(carrier)) -> false,
+                        record.storage == 0 -> false,
                         body.record_result.storage != 0 && body.record_result.storage != home.storage -> false,
                         !|local_records|::pass_record(locals, source, |tags|::ACCESS_OWNED) -> false,
                         _ -> {
-                            body.record_result = |inputs|::RecordResult { place: locals.result_place, storage: home.storage };
-                            body.result.scalar_type = carrier;
+                            body.record_result = record;
+                            body.result.scalar_type = result_carrier(@body.layout, record);
                             row.exit = ScalarExit::ReturnStructural { edge: head.primary_id, source: source };
                             let remaining: |local_records|::RemainingRoots = |local_records|::cleanup(bytes, pos, locals, count.value as u64, false);
                             remaining.ok && |sets|::empty(remaining.roots) && byte_is(bytes, pos, 0)
@@ -4438,7 +4488,7 @@ public machine call_at(
         recursive && !forwards_result(table.rows[block], ops[op_index], op_index) -> false,
         ops[op_index].constant != (callee.crash_mask as u64) -> false,
         !|inputs|::matches(@table.records, ops[op_index].record_arguments, callee.layout.parameters.span) -> false,
-        ops[op_index].record_result.storage != callee.record_result.storage -> false,
+        !matching_record_results(@caller.layout, ops[op_index].record_result, @callee.layout, callee.record_result) -> false,
         !direct_call(ops[op_index].kind) || (ops[op_index].kind == UNIT_CALL) != (callee.result.id == 0 && callee.record_result.storage == 0) || !same_type(ops[op_index].result.scalar_type, callee.result.scalar_type) ->
             false,
         ops[op_index].argument_count != callee.parameter_count || ops[op_index].argument_start > arguments.length || callee.parameter_count > arguments.length - ops[op_index].argument_start ->
@@ -4467,6 +4517,38 @@ public machine call_at(
             )
     }
 }
+// The field ranges are machine-local. Compare the actual declarations
+// in order, including signedness, without comparing their offsets.
+machine matching_record_results(
+    caller: @FieldLayout,
+    actual: |inputs|::RecordResult,
+    callee: @FieldLayout,
+    expected: |inputs|::RecordResult
+) -> bool {
+    transition {
+        actual.storage != expected.storage || actual.count != expected.count -> false,
+        actual.storage == 0 -> actual.count == 0 && actual.place == 0 && expected.place == 0,
+        actual.place == 0 || expected.place == 0 || actual.count == 0 -> false,
+        actual.first > caller.fields.length || actual.count > caller.fields.length - actual.first -> false,
+        expected.first > callee.fields.length || expected.count > callee.fields.length - expected.first -> false,
+        _ -> matches(@caller.fields[actual.first..actual.first + actual.count], @callee.fields[expected.first..expected.first + expected.count], actual.count)
+    }
+
+    machine matches(
+        actual: @[ScalarType],
+        expected: @[ScalarType],
+        count: u64
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> true,
+            count > actual.length || count > expected.length || !same_type(actual[count - 1], expected[count - 1]) -> false,
+            _ -> matches(actual, expected, count - 1)
+        }
+    }
+}
+
 machine argument_types(
     table: @ScalarBlocks,
     block_slot: u64,
