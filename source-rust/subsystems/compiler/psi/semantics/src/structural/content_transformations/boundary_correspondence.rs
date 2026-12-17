@@ -301,6 +301,8 @@ pub(crate) fn validate_backing(
         return Ok(());
     };
     let mut expected = [Vec::new(), Vec::new()];
+    let mut path_scratch = Vec::new();
+    let mut ancestors = Vec::new();
     for (position, bindings) in [&derived.inputs, &derived.outputs].into_iter().enumerate() {
         for binding in bindings {
             let root = if position == 0 {
@@ -316,15 +318,24 @@ pub(crate) fn validate_backing(
                     .ok_or("boundary backing claim has no exact typed owned path")?;
             let carrier = crate::runtime_structural_path_tip(types.iter(), root, &path)
                 .ok_or("boundary backing claim carrier is absent")?;
-            for relative in owned_addresses(types, identities, carrier.id, addresses.len())? {
-                let mut subject = binding.subject.clone();
-                subject.segments.reserve(relative.len());
-                subject.segments.extend(relative);
-                expected[position].push(ContentClaimAddress {
-                    claim: binding.claim,
-                    subject,
-                });
-            }
+            let start_len = expected[position].len();
+            let mut sink = AddressSink::Expected {
+                claim: binding.claim,
+                base: &binding.subject,
+                output: &mut expected[position],
+                start_len,
+            };
+            path_scratch.clear();
+            ancestors.clear();
+            collect_owned_addresses(
+                types,
+                identities,
+                carrier.id,
+                &mut path_scratch,
+                &mut ancestors,
+                &mut sink,
+                addresses.len(),
+            )?;
         }
         if expected[position].len() > 1 {
             expected[position].sort_unstable();
@@ -336,8 +347,8 @@ pub(crate) fn validate_backing(
         Vec::with_capacity(addresses.len()),
     ];
     for address in addresses {
-        actual[0].push(address.input.clone());
-        actual[1].push(address.output.clone());
+        actual[0].push(&address.input);
+        actual[1].push(&address.output);
     }
     for position in 0..2 {
         if actual[position].len() > 1 {
@@ -345,7 +356,11 @@ pub(crate) fn validate_backing(
         }
         if actual[position].is_empty()
             || actual[position].windows(2).any(|pair| pair[0] == pair[1])
-            || actual[position] != expected[position]
+            || actual[position].len() != expected[position].len()
+            || actual[position]
+                .iter()
+                .zip(&expected[position])
+                .any(|(actual, expected)| *actual != expected)
         {
             return Err(
                 "boundary custody backing relation is not a bijection of the complete owned address rosters",
@@ -355,19 +370,117 @@ pub(crate) fn validate_backing(
     Ok(())
 }
 
-fn owned_addresses(
+enum AddressSink<'a> {
+    Expected {
+        claim: semantic_vocabulary::ClaimId,
+        base: &'a semantic_vocabulary::ContentStructuralPlace,
+        output: &'a mut Vec<ContentClaimAddress>,
+        start_len: usize,
+    },
+    Relative {
+        offsets: &'a mut Vec<u32>,
+        segments: &'a mut Vec<ContentPlaceSegment>,
+    },
+}
+
+impl AddressSink<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Expected {
+                output, start_len, ..
+            } => output.len() - *start_len,
+            Self::Relative { offsets, .. } => offsets.len() - 1,
+        }
+    }
+
+    fn push(&mut self, relative: &[ContentPlaceSegment]) -> Result<(), &'static str> {
+        match self {
+            Self::Expected {
+                claim,
+                base,
+                output,
+                ..
+            } => {
+                let mut segments = Vec::with_capacity(base.segments.len() + relative.len());
+                segments.extend_from_slice(&base.segments);
+                segments.extend_from_slice(relative);
+                output.push(ContentClaimAddress {
+                    claim: *claim,
+                    subject: semantic_vocabulary::ContentStructuralPlace {
+                        version: base.version,
+                        root: base.root,
+                        segments,
+                    },
+                });
+            }
+            Self::Relative { offsets, segments } => {
+                segments.extend_from_slice(relative);
+                let end = u32::try_from(segments.len())
+                    .map_err(|_| "boundary backing address count overflows")?;
+                offsets.push(end);
+            }
+        }
+        Ok(())
+    }
+
+    fn push_indexed(
+        &mut self,
+        path: &[ContentPlaceSegment],
+        index: u64,
+        relative: &[ContentPlaceSegment],
+    ) -> Result<(), &'static str> {
+        match self {
+            Self::Expected {
+                claim,
+                base,
+                output,
+                ..
+            } => {
+                let mut segments =
+                    Vec::with_capacity(base.segments.len() + path.len() + 1 + relative.len());
+                segments.extend_from_slice(&base.segments);
+                segments.extend_from_slice(path);
+                segments.push(ContentPlaceSegment::FixedIndex(index));
+                segments.extend_from_slice(relative);
+                output.push(ContentClaimAddress {
+                    claim: *claim,
+                    subject: semantic_vocabulary::ContentStructuralPlace {
+                        version: base.version,
+                        root: base.root,
+                        segments,
+                    },
+                });
+            }
+            Self::Relative { offsets, segments } => {
+                segments.reserve(path.len() + 1 + relative.len());
+                segments.extend_from_slice(path);
+                segments.push(ContentPlaceSegment::FixedIndex(index));
+                segments.extend_from_slice(relative);
+                let end = u32::try_from(segments.len())
+                    .map_err(|_| "boundary backing address count overflows")?;
+                offsets.push(end);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn collect_owned_addresses(
     types: &[StructuralTypeDeclaration],
     identities: &TerminalIdentityTable,
     root: StructuralTypeId,
+    path: &mut Vec<ContentPlaceSegment>,
+    ancestors: &mut Vec<StructuralTypeId>,
+    sink: &mut AddressSink<'_>,
     declared_addresses: usize,
-) -> Result<Vec<Vec<ContentPlaceSegment>>, &'static str> {
+) -> Result<(), &'static str> {
     fn fields(
         types: &[StructuralTypeDeclaration],
         identities: &TerminalIdentityTable,
         declarations: &[StructuralFieldDeclaration],
         path: &mut Vec<ContentPlaceSegment>,
         ancestors: &mut Vec<StructuralTypeId>,
-        output: &mut Vec<Vec<ContentPlaceSegment>>,
+        sink: &mut AddressSink<'_>,
         declared_addresses: usize,
     ) -> Result<(), &'static str> {
         for field in declarations
@@ -381,13 +494,13 @@ fn owned_addresses(
                     .to_owned(),
             ));
             match &field.field_type {
-                StructuralFieldType::Structural(child) => visit(
+                StructuralFieldType::Structural(child) => collect_owned_addresses(
                     types,
                     identities,
                     *child,
                     path,
                     ancestors,
-                    output,
+                    sink,
                     declared_addresses,
                 )?,
                 StructuralFieldType::ByteSequence(_)
@@ -400,147 +513,130 @@ fn owned_addresses(
                 field => {
                     if matches!(field.scalar_type(), Some(semantic_vocabulary::ScalarType::Integer(integer)) if integer.is_address())
                     {
-                        output.push(path.clone());
+                        sink.push(path)?;
                     }
                 }
             }
             path.pop();
-            if output.len() > declared_addresses {
+            if sink.len() > declared_addresses {
                 return Err("boundary backing omits declared address occurrences");
             }
         }
         Ok(())
     }
-    fn visit(
-        types: &[StructuralTypeDeclaration],
-        identities: &TerminalIdentityTable,
-        root: StructuralTypeId,
-        path: &mut Vec<ContentPlaceSegment>,
-        ancestors: &mut Vec<StructuralTypeId>,
-        output: &mut Vec<Vec<ContentPlaceSegment>>,
-        declared_addresses: usize,
-    ) -> Result<(), &'static str> {
-        if ancestors.contains(&root) {
-            return Err("boundary backing has recursive owned storage");
+    if ancestors.contains(&root) {
+        return Err("boundary backing has recursive owned storage");
+    }
+    let carrier = types
+        .iter()
+        .find(|carrier| carrier.id == root)
+        .ok_or("boundary backing storage declaration is absent")?;
+    ancestors.push(root);
+    match &carrier.shape {
+        StructuralTypeShape::AtomicCell(_) => {}
+        StructuralTypeShape::PrimitiveScalar(scalar) => {
+            if matches!(scalar, semantic_vocabulary::ScalarType::Integer(integer) if integer.is_address())
+            {
+                sink.push(path)?;
+            }
         }
-        let carrier = types
-            .iter()
-            .find(|carrier| carrier.id == root)
-            .ok_or("boundary backing storage declaration is absent")?;
-        ancestors.push(root);
-        match &carrier.shape {
-            StructuralTypeShape::AtomicCell(_) => {}
-            StructuralTypeShape::PrimitiveScalar(scalar) => {
-                if matches!(scalar, semantic_vocabulary::ScalarType::Integer(integer) if integer.is_address())
-                {
-                    output.push(path.clone());
-                }
-            }
-            StructuralTypeShape::FixedArray { element, length } => {
-                let mut element_paths = Vec::new();
-                visit(
-                    types,
-                    identities,
-                    *element,
-                    &mut Vec::new(),
-                    ancestors,
-                    &mut element_paths,
-                    declared_addresses,
-                )?;
-                if !element_paths.is_empty() {
-                    let length = &length
-                        .literal()
-                        .ok_or("boundary backing addresses require a closed array extent")?;
-                    let count = usize::try_from(*length)
-                        .ok()
-                        .and_then(|length| length.checked_mul(element_paths.len()))
-                        .and_then(|count| output.len().checked_add(count))
-                        .ok_or("boundary backing address count overflows")?;
-                    if count > declared_addresses {
-                        return Err("boundary backing omits array address occurrences");
-                    }
-                    for index in 0..*length {
-                        for relative in &element_paths {
-                            let mut indexed = Vec::with_capacity(path.len() + 1 + relative.len());
-                            indexed.extend_from_slice(path);
-                            indexed.push(ContentPlaceSegment::FixedIndex(index));
-                            indexed.extend_from_slice(relative);
-                            output.push(indexed);
-                        }
-                    }
-                }
-            }
-            StructuralTypeShape::Record {
-                fields: declarations,
-                ..
-            } => fields(
+        StructuralTypeShape::FixedArray { element, length } => {
+            let mut element_offsets = vec![0u32];
+            let mut element_segments = Vec::new();
+            let mut element_path = Vec::new();
+            let mut element_sink = AddressSink::Relative {
+                offsets: &mut element_offsets,
+                segments: &mut element_segments,
+            };
+            collect_owned_addresses(
                 types,
                 identities,
-                declarations,
-                path,
+                *element,
+                &mut element_path,
                 ancestors,
-                output,
+                &mut element_sink,
                 declared_addresses,
-            )?,
-            StructuralTypeShape::Sum { cases }
-            | StructuralTypeShape::Mixed { cases, .. }
-            | StructuralTypeShape::TargetSum { cases, .. } => {
-                if let Some(declarations) = carrier.shape.direct_fields() {
-                    fields(
-                        types,
-                        identities,
-                        declarations,
-                        path,
-                        ancestors,
-                        output,
-                        declared_addresses,
-                    )?;
+            )?;
+            let element_count = element_offsets.len() - 1;
+            if element_count != 0 {
+                let length = &length
+                    .literal()
+                    .ok_or("boundary backing addresses require a closed array extent")?;
+                let count = usize::try_from(*length)
+                    .ok()
+                    .and_then(|length| length.checked_mul(element_count))
+                    .and_then(|count| sink.len().checked_add(count))
+                    .ok_or("boundary backing address count overflows")?;
+                if count > declared_addresses {
+                    return Err("boundary backing omits array address occurrences");
                 }
-                for case in cases {
-                    path.push(ContentPlaceSegment::Case(
-                        identities
-                            .text(case.identity)
-                            .ok_or("backing case has no declared identity")?
-                            .to_owned(),
-                    ));
-                    fields(
-                        types,
-                        identities,
-                        &case.fields,
-                        path,
-                        ancestors,
-                        output,
-                        declared_addresses,
-                    )?;
-                    path.pop();
+                for index in 0..*length {
+                    for pair in element_offsets.windows(2) {
+                        let relative = &element_segments[pair[0] as usize..pair[1] as usize];
+                        sink.push_indexed(path, index, relative)?;
+                    }
                 }
             }
-            StructuralTypeShape::Opaque
-            | StructuralTypeShape::BorrowingOpaque { .. }
-            | StructuralTypeShape::TypeParameter
-            | StructuralTypeShape::Reference { .. }
-            | StructuralTypeShape::ByteSequence(_)
-            | StructuralTypeShape::ElementView { .. } => {
-                return Err("boundary backing is not a closed owned storage shape");
+        }
+        StructuralTypeShape::Record {
+            fields: declarations,
+            ..
+        } => fields(
+            types,
+            identities,
+            declarations,
+            path,
+            ancestors,
+            sink,
+            declared_addresses,
+        )?,
+        StructuralTypeShape::Sum { cases }
+        | StructuralTypeShape::Mixed { cases, .. }
+        | StructuralTypeShape::TargetSum { cases, .. } => {
+            if let Some(declarations) = carrier.shape.direct_fields() {
+                fields(
+                    types,
+                    identities,
+                    declarations,
+                    path,
+                    ancestors,
+                    sink,
+                    declared_addresses,
+                )?;
+            }
+            for case in cases {
+                path.push(ContentPlaceSegment::Case(
+                    identities
+                        .text(case.identity)
+                        .ok_or("backing case has no declared identity")?
+                        .to_owned(),
+                ));
+                fields(
+                    types,
+                    identities,
+                    &case.fields,
+                    path,
+                    ancestors,
+                    sink,
+                    declared_addresses,
+                )?;
+                path.pop();
             }
         }
-        ancestors.pop();
-        if output.len() > declared_addresses {
-            return Err("boundary backing omits declared address occurrences");
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::TypeParameter
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. } => {
+            return Err("boundary backing is not a closed owned storage shape");
         }
-        Ok(())
     }
-    let mut output = Vec::new();
-    visit(
-        types,
-        identities,
-        root,
-        &mut Vec::new(),
-        &mut Vec::new(),
-        &mut output,
-        declared_addresses,
-    )?;
-    Ok(output)
+    ancestors.pop();
+    if sink.len() > declared_addresses {
+        return Err("boundary backing omits declared address occurrences");
+    }
+    Ok(())
 }
 
 #[cfg(test)]

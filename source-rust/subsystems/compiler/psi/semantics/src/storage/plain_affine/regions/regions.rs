@@ -379,24 +379,6 @@ impl Region {
         self.refresh_availability();
     }
 
-    pub(super) fn partitions(
-        &self,
-        prefix: &mut Vec<AffineSegment>,
-        output: &mut Vec<Vec<AffineSegment>>,
-    ) {
-        if self.mode == Mode::Components {
-            output.push(prefix.clone());
-        }
-        for (segment, child) in &self.children {
-            if child.partition_count == 0 {
-                continue;
-            }
-            prefix.push(*segment);
-            child.partitions(prefix, output);
-            prefix.pop();
-        }
-    }
-
     pub(super) fn contains_partition_with(
         &self,
         path: &[AffineSegment],
@@ -433,13 +415,28 @@ impl Region {
         if self.partition_count == 0 {
             return true;
         }
-        let mut prefix = Vec::new();
-        let mut mine = Vec::new();
-        let mut theirs = Vec::new();
-        self.partitions(&mut prefix, &mut mine);
-        prefix.clear();
-        other.partitions(&mut prefix, &mut theirs);
-        mine == theirs
+        if (self.mode == Mode::Components) != (other.mode == Mode::Components) {
+            return false;
+        }
+        let mut mine = self
+            .children
+            .iter()
+            .filter(|(_, child)| child.partition_count != 0);
+        let mut theirs = other
+            .children
+            .iter()
+            .filter(|(_, child)| child.partition_count != 0);
+        loop {
+            match (mine.next(), theirs.next()) {
+                (None, None) => return true,
+                (Some((seg_a, child_a)), Some((seg_b, child_b))) => {
+                    if seg_a != seg_b || !child_a.same_partitions(child_b) {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+        }
     }
 
     /// What both regions hold available: every part either has vacated is
@@ -450,23 +447,21 @@ impl Region {
         }
         let mut both = self.clone();
         let mut prefix = Vec::new();
-        let mut vacated = Vec::new();
-        other.vacancies(&mut prefix, &mut vacated);
-        for path in vacated {
-            both.set_with(&path, false, &mut static_index_relation);
-        }
+        other.visit_vacancies(&mut prefix, &mut |path| {
+            both.set_with(path, false, &mut static_index_relation);
+        });
         prefix.clear();
         other.preserve_initializations(&mut prefix, &mut both);
         both
     }
 
-    pub(super) fn vacancies(
+    pub(super) fn visit_vacancies(
         &self,
         prefix: &mut Vec<AffineSegment>,
-        output: &mut Vec<Vec<AffineSegment>>,
+        visit: &mut impl FnMut(&[AffineSegment]),
     ) {
         if !self.base {
-            output.push(prefix.clone());
+            visit(prefix);
             return;
         }
         for (segment, child) in &self.children {
@@ -474,9 +469,59 @@ impl Region {
                 continue;
             }
             prefix.push(*segment);
-            child.vacancies(prefix, output);
+            child.visit_vacancies(prefix, visit);
             prefix.pop();
         }
+    }
+
+    pub(super) fn try_for_each_vacancy<E>(
+        &self,
+        prefix: &mut Vec<AffineSegment>,
+        visit: &mut impl FnMut(&[AffineSegment]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        if !self.base {
+            return visit(prefix);
+        }
+        for (segment, child) in &self.children {
+            if child.whole {
+                continue;
+            }
+            prefix.push(*segment);
+            child.try_for_each_vacancy(prefix, visit)?;
+            prefix.pop();
+        }
+        Ok(())
+    }
+
+    pub(super) fn try_visit_vacancies<E>(
+        &self,
+        prefix: &mut Vec<AffineSegment>,
+        visit: &mut impl FnMut(&[AffineSegment]) -> Result<std::ops::ControlFlow<()>, E>,
+    ) -> Result<std::ops::ControlFlow<()>, E> {
+        if !self.base {
+            return visit(prefix);
+        }
+        for (segment, child) in &self.children {
+            if child.whole {
+                continue;
+            }
+            prefix.push(*segment);
+            let flow = child.try_visit_vacancies(prefix, visit)?;
+            prefix.pop();
+            if flow.is_break() {
+                return Ok(flow);
+            }
+        }
+        Ok(std::ops::ControlFlow::Continue(()))
+    }
+
+    #[cfg(test)]
+    pub(super) fn vacancies(
+        &self,
+        prefix: &mut Vec<AffineSegment>,
+        output: &mut Vec<Vec<AffineSegment>>,
+    ) {
+        self.visit_vacancies(prefix, &mut |path| output.push(path.to_vec()));
     }
 
     pub(super) fn collect_runtime_selectors(&self, output: &mut Vec<semantic_vocabulary::ValueId>) {
@@ -905,16 +950,22 @@ pub(super) fn vacant_region_with(
     let selected_type = affine_path_tip(types, root_type, path)
         .ok_or(Error::malformed("vacancy has no typed receiving region"))?
         .id;
-    let mut paths = Vec::new();
-    selected.vacancies(&mut Vec::new(), &mut paths);
-    let mut missing = Vec::with_capacity(paths.len());
-    for path in paths {
-        let Some(static_path) = to_static_path(&path) else {
-            return Ok(false);
-        };
-        let storage = crate::canonical_structural_storage_path(types, selected_type, &static_path)
-            .ok_or(Error::malformed("vacancy has an untyped missing child"))?;
-        missing.push(storage);
+    let mut missing = Vec::new();
+    let mut static_path = Vec::new();
+    if selected
+        .try_visit_vacancies(&mut Vec::new(), &mut |path| {
+            if !to_static_path_into(path, &mut static_path) {
+                return Ok(std::ops::ControlFlow::Break(()));
+            }
+            let storage =
+                crate::canonical_structural_storage_path(types, selected_type, &static_path)
+                    .ok_or(Error::malformed("vacancy has an untyped missing child"))?;
+            missing.push(storage);
+            Ok(std::ops::ControlFlow::Continue(()))
+        })?
+        .is_break()
+    {
+        return Ok(false);
     }
     if missing.len() > 1 && missing.windows(2).any(|pair| pair[0] >= pair[1]) {
         missing.sort_unstable();
