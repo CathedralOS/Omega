@@ -320,8 +320,15 @@ impl SymbolTable {
                     }
                 }
             } else {
+                const EMPTY_BINDING_SLOT: u32 = u32::MAX;
+                let encode_slot = |index: usize| -> u32 {
+                    u32::try_from(index)
+                        .ok()
+                        .filter(|&slot| slot != EMPTY_BINDING_SLOT)
+                        .expect("source_scoped_top_level_bindings index fits in u32 slot")
+                };
                 let slot_count = total_possible.saturating_mul(2).next_power_of_two().max(64);
-                let mut slots: Vec<Option<usize>> = vec![None; slot_count];
+                let mut slots: Vec<u32> = vec![EMPTY_BINDING_SLOT; slot_count];
                 let mask = slot_count - 1;
                 for (binding_index, existing) in
                     self.source_scoped_top_level_bindings.iter().enumerate()
@@ -329,7 +336,8 @@ impl SymbolTable {
                     let mut slot_index =
                         (arena::BuildIndexHasher.hash_one(existing) as usize) & mask;
                     let mut already_indexed = false;
-                    while let Some(existing_index) = slots[slot_index] {
+                    while slots[slot_index] != EMPTY_BINDING_SLOT {
+                        let existing_index = slots[slot_index] as usize;
                         if self.source_scoped_top_level_bindings[existing_index] == *existing {
                             already_indexed = true;
                             break;
@@ -337,14 +345,15 @@ impl SymbolTable {
                         slot_index = (slot_index + 1) & mask;
                     }
                     if !already_indexed {
-                        slots[slot_index] = Some(binding_index);
+                        slots[slot_index] = encode_slot(binding_index);
                     }
                 }
                 for binding in additional_source_scoped_top_level_bindings {
                     let mut slot_index =
                         (arena::BuildIndexHasher.hash_one(&binding) as usize) & mask;
                     let mut duplicate = false;
-                    while let Some(existing_index) = slots[slot_index] {
+                    while slots[slot_index] != EMPTY_BINDING_SLOT {
+                        let existing_index = slots[slot_index] as usize;
                         if self.source_scoped_top_level_bindings[existing_index] == binding {
                             duplicate = true;
                             break;
@@ -355,7 +364,7 @@ impl SymbolTable {
                         let bindings = Arc::make_mut(&mut self.source_scoped_top_level_bindings);
                         let inserted_index = bindings.len();
                         bindings.push(binding);
-                        slots[slot_index] = Some(inserted_index);
+                        slots[slot_index] = encode_slot(inserted_index);
                     }
                 }
             }

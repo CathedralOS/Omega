@@ -274,16 +274,25 @@ fn lineage_hash(lineage: &Lineage) -> u64 {
     hash ^ (hash >> 33) ^ (hash >> 16)
 }
 
+const EMPTY_LINEAGE_SLOT: u32 = u32::MAX;
+
 /// Zero-clone-on-visit lineage deduplication set: scans inline up to 16 entries
 /// without allocating a slot table, then spills into an open-addressed power-of-two
 /// index table for O(1) amortized membership checks.
 #[derive(Default)]
 struct SeenLineageSet {
     entries: Vec<(u64, Lineage)>,
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
 }
 
 impl SeenLineageSet {
+    fn encode_slot(entry_index: usize) -> u32 {
+        u32::try_from(entry_index)
+            .ok()
+            .filter(|&slot| slot != EMPTY_LINEAGE_SLOT)
+            .expect("SeenLineageSet entry index fits in u32 slot")
+    }
+
     fn get(&self, entry_index: usize) -> &Lineage {
         &self.entries[entry_index].1
     }
@@ -306,36 +315,35 @@ impl SeenLineageSet {
         let mask = self.slots.len() - 1;
         let mut slot_index = (key_hash as usize) & mask;
         loop {
-            match self.slots[slot_index] {
-                None => break,
-                Some(entry_index) => {
-                    let (existing_hash, existing_lineage) = &self.entries[entry_index];
-                    if *existing_hash == key_hash && *existing_lineage == lineage {
-                        return None;
-                    }
-                    slot_index = (slot_index + 1) & mask;
-                }
+            let slot_value = self.slots[slot_index];
+            if slot_value == EMPTY_LINEAGE_SLOT {
+                break;
             }
+            let (existing_hash, existing_lineage) = &self.entries[slot_value as usize];
+            if *existing_hash == key_hash && *existing_lineage == lineage {
+                return None;
+            }
+            slot_index = (slot_index + 1) & mask;
         }
         let entry_index = self.entries.len();
         self.entries.push((key_hash, lineage));
         if self.entries.len() * 10 >= self.slots.len() * 7 {
             self.rehash(self.slots.len() * 2);
         } else {
-            self.slots[slot_index] = Some(entry_index);
+            self.slots[slot_index] = Self::encode_slot(entry_index);
         }
         Some(entry_index)
     }
 
     fn rehash(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity];
+        let mut slots = vec![EMPTY_LINEAGE_SLOT; capacity];
         let mask = capacity - 1;
         for (entry_index, (key_hash, _)) in self.entries.iter().enumerate() {
             let mut slot_index = (*key_hash as usize) & mask;
-            while slots[slot_index].is_some() {
+            while slots[slot_index] != EMPTY_LINEAGE_SLOT {
                 slot_index = (slot_index + 1) & mask;
             }
-            slots[slot_index] = Some(entry_index);
+            slots[slot_index] = Self::encode_slot(entry_index);
         }
         self.slots = slots;
     }

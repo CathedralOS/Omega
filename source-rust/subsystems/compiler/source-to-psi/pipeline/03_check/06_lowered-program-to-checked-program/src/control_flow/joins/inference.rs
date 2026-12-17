@@ -1622,11 +1622,19 @@ type LiteralBoundPair = (
 
 struct ArgumentBoundsLookup {
     entries: Vec<(ValueId, LiteralBoundPair)>,
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
 }
 
 impl ArgumentBoundsLookup {
     const INLINE_LIMIT: usize = 16;
+    const EMPTY_SLOT: u32 = u32::MAX;
+
+    fn encode_slot(entry_index: usize) -> u32 {
+        u32::try_from(entry_index)
+            .ok()
+            .filter(|&slot| slot != Self::EMPTY_SLOT)
+            .expect("ArgumentBoundsLookup entry index fits in u32 slot")
+    }
 
     fn hash_value_id(value_id: ValueId) -> usize {
         let mixed = value_id.get().wrapping_mul(0x9e37_79b9_7f4a_7c15);
@@ -1641,14 +1649,14 @@ impl ArgumentBoundsLookup {
     }
 
     fn rebuild(&mut self, slot_capacity: usize) {
-        let mut next_slots = vec![None; slot_capacity];
+        let mut next_slots = vec![Self::EMPTY_SLOT; slot_capacity];
         let slot_mask = slot_capacity - 1;
         for (entry_index, &(value_id, _)) in self.entries.iter().enumerate() {
             let mut bucket = Self::hash_value_id(value_id) & slot_mask;
-            while next_slots[bucket].is_some() {
+            while next_slots[bucket] != Self::EMPTY_SLOT {
                 bucket = (bucket + 1) & slot_mask;
             }
-            next_slots[bucket] = Some(entry_index);
+            next_slots[bucket] = Self::encode_slot(entry_index);
         }
         self.slots = next_slots;
     }
@@ -1663,7 +1671,8 @@ impl ArgumentBoundsLookup {
         }
         let slot_mask = self.slots.len() - 1;
         let mut bucket = Self::hash_value_id(value_id) & slot_mask;
-        while let Some(entry_index) = self.slots[bucket] {
+        while self.slots[bucket] != Self::EMPTY_SLOT {
+            let entry_index = self.slots[bucket] as usize;
             let (known, bounds) = self.entries[entry_index];
             if known == value_id {
                 return Some(bounds);
@@ -1688,10 +1697,10 @@ impl ArgumentBoundsLookup {
         }
         let slot_mask = self.slots.len() - 1;
         let mut bucket = Self::hash_value_id(value_id) & slot_mask;
-        while self.slots[bucket].is_some() {
+        while self.slots[bucket] != Self::EMPTY_SLOT {
             bucket = (bucket + 1) & slot_mask;
         }
-        self.slots[bucket] = Some(entry_index);
+        self.slots[bucket] = Self::encode_slot(entry_index);
     }
 }
 
