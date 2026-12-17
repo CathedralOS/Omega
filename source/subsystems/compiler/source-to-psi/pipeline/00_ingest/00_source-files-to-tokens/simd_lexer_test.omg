@@ -14,6 +14,7 @@ use pipeline/00_ingest/00_source-files-to-tokens/simd_scan.omg as scan;
 use {source_to_psi_representations}/ingest.omg as ing;
 use pipeline/00_ingest/00_source-files-to-tokens/cursor.omg as cur00;
 use pipeline/00_ingest/00_source-files-to-tokens/parallel_lex.omg as par00;
+use {stage00_bitmask_index}/bitmask_index.omg;
 
 public trait SimdLexerTests {
     machine run(
@@ -559,4 +560,122 @@ machine check_wave6_lanes(
         let eof: |lex|::Token = |cur00|::cursor_next(src, cursor);
         eof.kind == |lex|::TOK_EOF && !cursor.err
     }
+}
+
+public machine test_wired_simd_string_masks_and_bitmask_index_twins(
+    ts: @mutable |lex|::TokenStream,
+    kinds: @mutable [u8; 512],
+    starts: @mutable [u32; 512],
+    lens: @mutable [u32; 512]
+)
+    satisfies SimdLexerTests::run
+    crashes? Trap
+{
+    // Build a 144-byte buffer (2 full 64-byte windows + 16 bytes lookahead padding):
+    // Chunk 0 (0..64):
+    //   0..3:  "let"
+    //   4..5:  "s"
+    //   6..17: "\"a \\\"b\\\\\" " (escaped quote at 9..10, escaped backslash at 12..13, closing quote at 14)
+    //   20..30: "/* skip */ " (comment range [20..30) cleared via bitmask_index)
+    //   32..34: "ok"
+    //   62..64: "\"\\" -> opening quote at 62, trailing backslash at 63 carrying into Chunk 1!
+    // Chunk 1 (64..128):
+    //   64:    '"' (escaped by carry from byte 63!)
+    //   65..67: "hi\"" -> unescaped closing quote at 67
+    //   70..73: "end"
+    mutable buf: [u8; 144] = "                                                                                                                                                ";
+    // "let s "
+    buf[0u64] = 108u8;
+    buf[1u64] = 101u8;
+    buf[2u64] = 116u8;
+    buf[4u64] = 115u8;
+    // "\"a \\\"b\\\\\"" at offsets 6..15
+    buf[6u64] = 34u8;
+    buf[7u64] = 97u8;
+    buf[8u64] = 32u8;
+    buf[9u64] = 92u8;
+    buf[10u64] = 34u8;
+    buf[11u64] = 98u8;
+    buf[12u64] = 92u8;
+    buf[13u64] = 92u8;
+    buf[14u64] = 34u8;
+    // "/* skip */" at offsets 20..30
+    buf[20u64] = 47u8;
+    buf[21u64] = 42u8;
+    buf[23u64] = 115u8;
+    buf[28u64] = 42u8;
+    buf[29u64] = 47u8;
+    // "ok" at 32..34
+    buf[32u64] = 111u8;
+    buf[33u64] = 107u8;
+    // Cross-boundary string starting at 62 with trailing escape at 63
+    buf[62u64] = 34u8;
+    buf[63u64] = 92u8;
+    // Chunk 1: escaped quote at 64, "hi" at 65..67, closing quote at 67, "end" at 70..73
+    buf[64u64] = 34u8;
+    buf[65u64] = 104u8;
+    buf[66u64] = 105u8;
+    buf[67u64] = 34u8;
+    buf[70u64] = 101u8;
+    buf[71u64] = 110u8;
+    buf[72u64] = 100u8;
+
+    let step0: |scan|::ChunkBitmaskStep = |scan|::index_chunk_token_starts(@buf[..], 0u64, 0u64, 0u64, 20u64, 30u64, 0u64);
+    // Chunk 0 carries both `next_prev_escaped == 1` (backslash at 63) and `next_prev_in_string != 0` (open quote at 62).
+    require_true(step0.string_masks.next_prev_escaped == 1u64);
+    require_true(step0.string_masks.next_prev_in_string != 0u64);
+    // Opening quotes at 6 and 62 are string starts; escaped quote at 10 is NOT unescaped.
+    require_true((step0.string_masks.string_starts & (1u64 << 6u64)) != 0u64);
+    require_true((step0.string_masks.string_starts & (1u64 << 62u64)) != 0u64);
+    require_true((step0.string_masks.unescaped_quotes & (1u64 << 10u64)) == 0u64);
+    require_true((step0.string_masks.unescaped_quotes & (1u64 << 14u64)) != 0u64);
+    // Comment bytes [20..30) were cleared out of `starts_mask`.
+    require_true((step0.starts_mask & (1u64 << 20u64)) == 0u64);
+    require_true((step0.starts_mask & (1u64 << 23u64)) == 0u64);
+    // Outer token starts at 0 ("let"), 4 ("s"), 6 (string), 32 ("ok"), 62 (cross-chunk string) remain set.
+    require_true((step0.starts_mask & (1u64 << 0u64)) != 0u64);
+    require_true((step0.starts_mask & (1u64 << 4u64)) != 0u64);
+    require_true((step0.starts_mask & (1u64 << 6u64)) != 0u64);
+    require_true((step0.starts_mask & (1u64 << 32u64)) != 0u64);
+    require_true((step0.starts_mask & (1u64 << 62u64)) != 0u64);
+
+    let step1: |scan|::ChunkBitmaskStep = |scan|::index_chunk_token_starts(
+        @buf[..],
+        64u64,
+        step0.string_masks.next_prev_escaped,
+        step0.string_masks.next_prev_in_string,
+        0u64,
+        0u64,
+        step0.pending_end
+    );
+    // Byte 64 (bit 0 of chunk 1) is escaped by carry; closing quote at 67 (bit 3) exits string cleanly.
+    require_true(step1.string_masks.next_prev_escaped == 0u64);
+    require_true(step1.string_masks.next_prev_in_string == 0u64);
+    require_true((step1.string_masks.escaped & 1u64) != 0u64);
+    require_true((step1.string_masks.unescaped_quotes & (1u64 << 3u64)) != 0u64);
+    // Token "end" at 70 (bit 6 of chunk 1) is preserved.
+    require_true((step1.starts_mask & (1u64 << 6u64)) != 0u64);
+
+    // Drain both chunks via bitmask_index cursor and verify exact start offsets.
+    let masks: [u64; 2] = [step0.starts_mask, step1.starts_mask];
+    mutable span_starts: [u64; 16];
+    mutable span_ends: [u64; 16];
+    let span_count: u64 = |scan|::extract_bitmask_spans(@masks[..], 128u64, @mutable span_starts[..], @mutable span_ends[..]);
+    require_true(span_count == 6u64);
+    require_true(span_starts[0u64] == 0u64 && span_starts[1u64] == 4u64 && span_starts[2u64] == 6u64);
+    require_true(span_starts[3u64] == 32u64 && span_starts[4u64] == 62u64 && span_starts[5u64] == 70u64);
+    require_true(span_ends[5u64] == 128u64);
+
+    // Byte-balanced worker partitioning: positive multi-worker split and negative empty/zero-cap fail-closed cases.
+    let lengths: [u64; 4] = [100u64, 200u64, 300u64, 400u64];
+    mutable ranges: [|bitmask_index|::SourceRange; 4];
+    let active_workers: u64 = |scan|::plan_parallel_source_ranges(@lengths[..], 2u64, @mutable ranges[..]);
+    require_true(active_workers == 2u64);
+    require_true(ranges[0u64].first_source_index == 0u64 && ranges[0u64].end_source_index == ranges[1u64].first_source_index && ranges[1u64].end_source_index == 4u64);
+    let empty_lengths: [u64; 0] = [];
+    require_true(|scan|::plan_parallel_source_ranges(@empty_lengths[..], 4u64, @mutable ranges[..]) == 0u64);
+    require_true(|scan|::plan_parallel_source_ranges(@lengths[..], 4u64, @mutable ranges[0u64..0u64]) == 0u64);
+
+    // Keep fixture parameters referenced cleanly.
+    require_true(ts.count == 0u64 && kinds.length == 512u64 && starts.length == 512u64 && lens.length == 512u64);
 }
