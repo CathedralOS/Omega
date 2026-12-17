@@ -1948,6 +1948,41 @@ fn types_alias_variants_float_from_int_slice_str_eq_borrow_literals_and_requires
 }
 
 #[test]
+fn address_distance_preserves_operands_and_bound_is_proof_only() {
+    let source = "
+        machine distance(end: address, start: address) -> u64
+            requires address::Bound == 18446744073709551616
+        { end - start }
+    ";
+    let typed = parse_resolve_and_type(source);
+    assert!(typed.is_ok(), "{:?}", typed.refusals());
+    for (wrong, expected) in [
+        (
+            source.replace("-> u64", "-> address"),
+            TypeRefusalKind::TypeMismatch,
+        ),
+        (
+            source.replace("end - start", "end + start"),
+            TypeRefusalKind::InvalidOperator,
+        ),
+        (
+            source.replace("end - start", "address::Bound"),
+            TypeRefusalKind::UnresolvedSymbol,
+        ),
+    ] {
+        let rejected = parse_resolve_and_type(&wrong);
+        assert!(
+            rejected
+                .refusals()
+                .iter()
+                .any(|refusal| refusal.kind == expected),
+            "{wrong}: {:?}",
+            rejected.refusals()
+        );
+    }
+}
+
+#[test]
 fn atomic_result_comes_from_the_callers_dependency_scope() {
     use symbol_resolved_trees::side_table::IntrinsicDeclaration;
     let source = "

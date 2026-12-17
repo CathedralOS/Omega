@@ -495,6 +495,7 @@ pub enum IntrinsicDeclaration {
     Snapshot,
     Residual,
     Embed,
+    AddressBound,
     Extent,
     Address,
     Reflection,

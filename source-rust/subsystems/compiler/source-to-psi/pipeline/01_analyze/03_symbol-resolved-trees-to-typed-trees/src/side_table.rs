@@ -6932,6 +6932,12 @@ impl<'input> SideTableTyper<'input> {
                 } else if let Some(symbol) = resolved_symbol {
                     if let Some(symbol_type) = self.symbol_type(symbol) {
                         Some(symbol_type)
+                    } else if self.in_contract
+                        && self.resolved.intrinsic(symbol.raw())
+                            == Some(IntrinsicDeclaration::AddressBound)
+                    {
+                        // Like embed, the exclusive bound can exceed the executable carrier.
+                        Some(TypeId::UNTYPED_INT)
                     } else if self.constant_depth > 0
                         && let Ok(index) = self
                             .inferred_constants
@@ -9321,6 +9327,18 @@ impl<'input> SideTableTyper<'input> {
                     BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
                 ) {
                     return Some(left_type);
+                }
+                if left_type == TypeId::ADDRESS && right_type == TypeId::ADDRESS {
+                    if matches!(operator, BinaryOperator::Subtract) {
+                        return Some(TypeId::U64);
+                    }
+                    self.record_refusal(
+                        TypeRefusalKind::InvalidOperator,
+                        span,
+                        Some(left_type),
+                        Some(right_type),
+                    );
+                    return None;
                 }
                 if matches!(operator, BinaryOperator::Add | BinaryOperator::Subtract)
                     && left_type == TypeId::ADDRESS
