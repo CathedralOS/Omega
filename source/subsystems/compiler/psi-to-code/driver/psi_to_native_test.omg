@@ -8,6 +8,8 @@ use {backend_target}/target_profile.omg as target_profile_mod;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
+use {backend_target_abi_driver}/target_abi_driver.omg as target_abi;
+use {backend_target_abi_driver}/refusals.omg as target_abi_refusals;
 
 public trait PsiToNativeTests {
     machine run()
@@ -276,4 +278,44 @@ public machine test_psi_to_native_compile_saved_psi_canonical_refusals(
     require_true(!bad_bytes.admitted);
     require_true(bad_bytes.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
     require_true(bad_bytes.status_code == |psiart_bridge|::BRIDGE_ERR_INVALID_PSIART);
+}
+
+public data TargetAbiDriverTestFn = machine(workspace: @mutable |target_abi|::TargetAbiDriverWorkspace) crashes? Trap;
+
+public machine with_target_abi_driver_bufs<const Test: TargetAbiDriverTestFn>()
+    crashes? Trap
+{
+    mutable workspace: |target_abi|::TargetAbiDriverWorkspace;
+    Test(@mutable workspace);
+}
+
+public trait PsiToNativeTargetAbiTests {
+    machine run(
+        workspace: @mutable |target_abi|::TargetAbiDriverWorkspace
+    )
+        crashes? Trap;
+}
+
+public machine test_psi_to_native_wired_six_target_abi_driver(
+    workspace: @mutable |target_abi|::TargetAbiDriverWorkspace
+)
+    satisfies PsiToNativeTargetAbiTests::run
+    crashes? Trap
+{
+    // Positive: full 6-hosted-target ABI matrix passes with distinct sealed register environments.
+    let matrix: |target_abi|::SixTargetMatrixReport = |ptn|::verify_six_hosted_target_abi_matrix(workspace);
+    require_true(matrix.ok && matrix.verified_count == 6u64 && matrix.refusal == |target_abi_refusals|::ABI_DRIVER_OK);
+
+    // Negative 1: unknown target profile fails closed (`ABI_DRIVER_ERR_UNKNOWN_TARGET`).
+    mutable unknown_req: |target_abi|::TargetAbiDriverRequest = |target_abi|::default_driver_request_for_profile(|target_profile_mod|::PROFILE_LINUX_X64);
+    unknown_req.profile = 99u8;
+    let bad_target: |target_abi|::TargetAbiDriverReport = |ptn|::plan_and_verify_native_target_abi(workspace, unknown_req);
+    require_true(!bad_target.ok && bad_target.refusal == |target_abi_refusals|::ABI_DRIVER_ERR_UNKNOWN_TARGET);
+
+    // Negative 2: mismatched calling-policy override fails closed (`ABI_DRIVER_ERR_ARCH_ABI_MISMATCH`).
+    mutable bad_policy_req: |target_abi|::TargetAbiDriverRequest = |target_abi|::default_driver_request_for_profile(|target_profile_mod|::PROFILE_LINUX_X64);
+    bad_policy_req.enforce_policy_override = true;
+    bad_policy_req.policy_override = 255u8;
+    let bad_policy: |target_abi|::TargetAbiDriverReport = |ptn|::plan_and_verify_native_target_abi(workspace, bad_policy_req);
+    require_true(!bad_policy.ok && bad_policy.refusal == |target_abi_refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH);
 }

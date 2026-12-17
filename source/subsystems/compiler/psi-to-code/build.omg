@@ -77,6 +77,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/register-environment" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/runtime-abi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/x86_64-encoding" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/target_abi_driver" }));
     _ = builder.tests.group::<|ptn_test|::PsiToNativeTests::run>();
     _ = builder.tests.group::<|ptn_test|::PsiToNativeSavedPsiTests::run, |ptn_test|::with_saved_psi_driver_bufs>();
+    _ = builder.tests.group::<|ptn_test|::PsiToNativeTargetAbiTests::run, |ptn_test|::with_target_abi_driver_bufs>();
 }
