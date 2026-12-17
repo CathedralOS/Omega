@@ -11,9 +11,9 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {system}/arguments.omg as args_svc;
-use {system}/console.omg as console;
-use {system}/time.omg as time;
-use {system}/time_host.omg as time_host;
+use {system}/console.omg;
+use {system}/time.omg;
+use {system}/time_host.omg;
 
 const DISPATCHES_PER_ITER: u64 = 128;
 
@@ -30,46 +30,89 @@ data FsmState [copy] {
     d: u64;
 }
 
-machine wrap_add(x: u64, y: u64) -> u64 terminates? {
+machine wrap_add(
+    x: u64,
+    y: u64
+) -> u64
+    terminates?
+{
     let r: u64 in |numeric_policy|::Wrapping = (x as + |numeric_policy|::Wrapping) + (y as + |numeric_policy|::Wrapping);
     r as - |numeric_policy|::Wrapping
 }
 
-machine wrap_sub(x: u64, y: u64) -> u64 terminates? {
+machine wrap_sub(
+    x: u64,
+    y: u64
+) -> u64
+    terminates?
+{
     let r: u64 in |numeric_policy|::Wrapping = (x as + |numeric_policy|::Wrapping) - (y as + |numeric_policy|::Wrapping);
     r as - |numeric_policy|::Wrapping
 }
 
-machine wrap_mul(x: u64, y: u64) -> u64 terminates? {
+machine wrap_mul(
+    x: u64,
+    y: u64
+) -> u64
+    terminates?
+{
     let r: u64 in |numeric_policy|::Wrapping = (x as + |numeric_policy|::Wrapping) * (y as + |numeric_policy|::Wrapping);
     r as - |numeric_policy|::Wrapping
 }
 
-machine rotl13(v: u64) -> u64 terminates? {
+machine rotl13(
+    v: u64
+) -> u64
+    terminates?
+{
     (v <<% 13) | (v >> 51)
 }
 
-machine rotr17(v: u64) -> u64 terminates? {
+machine rotr17(
+    v: u64
+) -> u64
+    terminates?
+{
     (v >> 17) | (v <<% 47)
 }
 
-machine mix_lo(x: u64, k: u64) -> u64 terminates? {
+machine mix_lo(
+    x: u64,
+    k: u64
+) -> u64
+    terminates?
+{
     let t: u64 = wrap_add(x ^ k, 11400714819323198485);
     rotl13(t) ^ (t >> 29)
 }
 
-machine mix_hi(x: u64, k: u64) -> u64 terminates? {
+machine mix_hi(
+    x: u64,
+    k: u64
+) -> u64
+    terminates?
+{
     let t: u64 = wrap_mul(x ^ 14029467366897019727, k | 1);
     rotr17(t) ^ (t >> 31)
 }
 
-machine combine_pair(p: Pair, salt: u64) -> Pair terminates? {
+machine combine_pair(
+    p: Pair,
+    salt: u64
+) -> Pair
+    terminates?
+{
     let nl: u64 = mix_lo(p.lo, p.hi ^ salt);
     let nh: u64 = mix_hi(p.hi, nl ^ salt);
     Pair { lo: wrap_add(nl, nh >> 7), hi: wrap_sub(nh, nl >> 11) }
 }
 
-machine eval_lane_a(st: @mutable FsmState, step_id: u64) terminates? {
+machine eval_lane_a(
+    st: @mutable FsmState,
+    step_id: u64
+)
+    terminates?
+{
     let p: Pair = combine_pair(Pair { lo: st.a, hi: st.b }, step_id);
     st.a = p.lo;
     st.b = p.hi;
@@ -77,7 +120,12 @@ machine eval_lane_a(st: @mutable FsmState, step_id: u64) terminates? {
     st.mode = (p.lo & 3);
 }
 
-machine eval_lane_b(st: @mutable FsmState, step_id: u64) terminates? {
+machine eval_lane_b(
+    st: @mutable FsmState,
+    step_id: u64
+)
+    terminates?
+{
     let p: Pair = combine_pair(Pair { lo: st.b, hi: st.c }, step_id ^ 165);
     st.b = p.lo;
     st.c = p.hi;
@@ -85,7 +133,12 @@ machine eval_lane_b(st: @mutable FsmState, step_id: u64) terminates? {
     st.mode = ((p.hi >> 2) & 3);
 }
 
-machine eval_lane_c(st: @mutable FsmState, step_id: u64) terminates? {
+machine eval_lane_c(
+    st: @mutable FsmState,
+    step_id: u64
+)
+    terminates?
+{
     let p: Pair = combine_pair(Pair { lo: st.c, hi: st.d }, step_id ^ 90);
     st.c = p.lo;
     st.d = p.hi;
@@ -93,7 +146,12 @@ machine eval_lane_c(st: @mutable FsmState, step_id: u64) terminates? {
     st.mode = ((p.lo >> 4) & 3);
 }
 
-machine eval_lane_d(st: @mutable FsmState, step_id: u64) terminates? {
+machine eval_lane_d(
+    st: @mutable FsmState,
+    step_id: u64
+)
+    terminates?
+{
     let p: Pair = combine_pair(Pair { lo: st.d, hi: st.a }, step_id ^ 60);
     st.d = p.lo;
     st.a = p.hi;
@@ -101,7 +159,12 @@ machine eval_lane_d(st: @mutable FsmState, step_id: u64) terminates? {
     st.mode = ((p.hi >> 6) & 3);
 }
 
-machine dispatch_step(st: @mutable FsmState, step_id: u64) terminates? {
+machine dispatch_step(
+    st: @mutable FsmState,
+    step_id: u64
+)
+    terminates?
+{
     transition st.mode {
         0 -> eval_lane_a(st, step_id),
         1 -> eval_lane_b(st, step_id),
@@ -110,7 +173,12 @@ machine dispatch_step(st: @mutable FsmState, step_id: u64) terminates? {
     }
 }
 
-machine run_call_heavy(iters: u64, seed: u64) -> u64 terminates? {
+machine run_call_heavy(
+    iters: u64,
+    seed: u64
+) -> u64
+    terminates?
+{
     mutable st: FsmState = FsmState {
         mode: seed & 3,
         a: seed ^ 14695981039346656037,
@@ -123,15 +191,28 @@ machine run_call_heavy(iters: u64, seed: u64) -> u64 terminates? {
     let p2: Pair = combine_pair(Pair { lo: st.c, hi: st.d }, p1.lo ^ p1.hi);
     p1.lo ^ p1.hi ^ p2.lo ^ p2.hi
 
-    machine outer(st: @mutable FsmState, iter: u64, iters: u64) terminates? {
+    machine outer(
+        st: @mutable FsmState,
+        iter: u64,
+        iters: u64
+    )
+        terminates?
+    {
         transition iter < iters {
             true -> inner(st, iter, iters, 0),
             false -> {}
         }
     }
 
-    machine inner(st: @mutable FsmState, iter: u64, iters: u64, k: u64)
-    requires iter < iters terminates? {
+    machine inner(
+        st: @mutable FsmState,
+        iter: u64,
+        iters: u64,
+        k: u64
+    )
+        requires iter < iters
+        terminates?
+    {
         transition k < DISPATCHES_PER_ITER {
             true -> {
                 dispatch_step(st, (iter <<% 7) ^ k);
@@ -143,10 +224,11 @@ machine run_call_heavy(iters: u64, seed: u64) -> u64 terminates? {
 }
 
 public machine main()
-reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
-terminates? {
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
+    terminates?
+{
     mutable raw_cmd: [u8; 4096];
-    let cmd_len: u64 = |args_svc|::CommandLine::read_command_line(@mutable raw_cmd);
+    let cmd_len: u64 = |args_svc|::CommandLine::read_command_line_slice(@mutable raw_cmd[..]);
     mutable args: |h|::ArgList;
     |h|::tokenize_cmdline(@raw_cmd[0..cmd_len], @mutable args);
 
@@ -160,9 +242,13 @@ terminates? {
         }
     }
 
-    machine run_it(iters: u64, seed: u64)
-    reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
-    terminates? {
+    machine run_it(
+        iters: u64,
+        seed: u64
+    )
+        reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
+        terminates?
+    {
         let start: |time|::Instant = |time|::instant_now();
         let checksum: u64 = run_call_heavy(iters, seed);
         let elapsed: |time|::Duration = |time|::elapsed_since(start);

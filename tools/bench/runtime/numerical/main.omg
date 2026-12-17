@@ -12,9 +12,9 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {system}/arguments.omg as args_svc;
-use {system}/console.omg as console;
-use {system}/time.omg as time;
-use {system}/time_host.omg as time_host;
+use {system}/console.omg;
+use {system}/time.omg;
+use {system}/time_host.omg;
 
 const INNER_STEPS: u64 = 256;
 
@@ -26,22 +26,40 @@ data NumState [copy] {
     acc_u: u64;
 }
 
-machine wrap_add(a: u64, b: u64) -> u64 terminates? {
+machine wrap_add(
+    a: u64,
+    b: u64
+) -> u64
+    terminates?
+{
     let r: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) + (b as + |numeric_policy|::Wrapping);
     r as - |numeric_policy|::Wrapping
 }
 
-machine wrap_mul(a: u64, b: u64) -> u64 terminates? {
+machine wrap_mul(
+    a: u64,
+    b: u64
+) -> u64
+    terminates?
+{
     let r: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) * (b as + |numeric_policy|::Wrapping);
     r as - |numeric_policy|::Wrapping
 }
 
-machine clamp_unit(v: f64) -> f64 terminates? {
+machine clamp_unit(
+    v: f64
+) -> f64
+    terminates?
+{
     transition v > 1.5 {
         true -> (v - 2.0),
         false -> check_lo(v)
     }
-    machine check_lo(v: f64) -> f64 terminates? {
+    machine check_lo(
+        v: f64
+    ) -> f64
+        terminates?
+    {
         transition v < -1.5 {
             true -> (v + 2.0),
             false -> v
@@ -49,7 +67,12 @@ machine clamp_unit(v: f64) -> f64 terminates? {
     }
 }
 
-machine run_numerical(iters: u64, seed: u64) -> u64 terminates? {
+machine run_numerical(
+    iters: u64,
+    seed: u64
+) -> u64
+    terminates?
+{
     let s0: i32 = ((seed % 1024) as i32) + 1;
     let s1: i32 = (((seed >> 10) % 1024) as i32) + 1;
     let init_x: f64 = |fops|::F64::from_i32(s0) * 0.0009765625;
@@ -75,7 +98,13 @@ machine run_numerical(iters: u64, seed: u64) -> u64 terminates? {
     let h3: u64 = wrap_mul(h2 ^ ivx, 1609587929392839161);
     h3 ^ ivy
 
-    machine outer(iter: u64, iters: u64, st: NumState) -> NumState terminates? {
+    machine outer(
+        iter: u64,
+        iters: u64,
+        st: NumState
+    ) -> NumState
+        terminates?
+    {
         transition iter < iters {
             true -> inner(iter, iters, 0, st.x, st.y, st.vx, st.vy, st.acc_u),
             false -> st
@@ -92,7 +121,9 @@ machine run_numerical(iters: u64, seed: u64) -> u64 terminates? {
         vy: f64,
         acc_u: u64
     ) -> NumState
-    requires iter < iters terminates? {
+        requires iter < iters
+        terminates?
+    {
         transition k < INNER_STEPS {
             true -> {
                 // Symplectic velocity-Verlet-like step with bounded nonlinear coupling
@@ -114,10 +145,11 @@ machine run_numerical(iters: u64, seed: u64) -> u64 terminates? {
 }
 
 public machine main()
-reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
-terminates? {
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
+    terminates?
+{
     mutable raw_cmd: [u8; 4096];
-    let cmd_len: u64 = |args_svc|::CommandLine::read_command_line(@mutable raw_cmd);
+    let cmd_len: u64 = |args_svc|::CommandLine::read_command_line_slice(@mutable raw_cmd[..]);
     mutable args: |h|::ArgList;
     |h|::tokenize_cmdline(@raw_cmd[0..cmd_len], @mutable args);
 
@@ -131,9 +163,13 @@ terminates? {
         }
     }
 
-    machine run_it(iters: u64, seed: u64)
-    reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
-    terminates? {
+    machine run_it(
+        iters: u64,
+        seed: u64
+    )
+        reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
+        terminates?
+    {
         let start: |time|::Instant = |time|::instant_now();
         let checksum: u64 = run_numerical(iters, seed);
         let elapsed: |time|::Duration = |time|::elapsed_since(start);

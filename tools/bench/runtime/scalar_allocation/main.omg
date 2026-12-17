@@ -157,7 +157,7 @@ public machine main()
     terminates?
 {
     mutable raw: [u8; 4096];
-    let length: u64 = |arguments|::CommandLine::read_command_line(@mutable raw);
+    let length: u64 = |arguments|::CommandLine::read_command_line_slice(@mutable raw[..]);
     mutable args: |harness|::ArgList;
     |harness|::tokenize_cmdline(@raw[0..length], @mutable args);
     let iterations: |harness|::ParsedU64 = |harness|::parse_arg_u64(@args, 1, 0);
