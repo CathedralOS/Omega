@@ -1373,6 +1373,90 @@ public machine test_generic_payload_publication_needs_its_own_field_application(
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
+// Repeated borrows share one source place but still require an operand
+// for every declared position, including the last one.
+public machine test_publish_shared_arguments_through_the_last_declared_parameter(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
+    crashes? Trap
+{
+    // The full signature and per-argument evidence outgrow the small fixture buffer.
+    mutable artifact: [u8; 65536];
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    let shared: u32 = record_pair(@mutable resolved, @mutable typed, @mutable program, |typed_table|::REF_ACCESS_SHARED);
+    let helper: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "many");
+    let parameter: u32 = |lowered_ir|::append_local(@mutable program, 100, shared, true, false);
+    program.machines[0].local_count = 1;
+    program.machines[0].param_count = 1;
+    let source: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_LOAD_LOCAL, shared, parameter, 0, 0);
+    let count: u64 = |canonical_publish|::CANONICAL_MAX_DECL_MIXED_PARAMS;
+    seed(@mutable program, shared, source, count);
+    let call: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CALL, |typed_table|::TYPE_U64, 2, 0, count);
+    |lowered_ir|::set_block_terminator(@mutable program, 1, |lowered_ir|::TERM_RETURN, call, 0, 0, 0);
+    let body: u32 = |lowered_ir|::append_block(@mutable program);
+    let result: u32 = |lowered_ir|::append_inst(@mutable program, body, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0, 0, 7);
+    |lowered_ir|::set_block_terminator(@mutable program, body, |lowered_ir|::TERM_RETURN, result, 0, 0, 0);
+    program.machines[1] = |lowered_ir|::LoweredMachine {
+        sym_id: helper,
+        spec_id: 2,
+        param_start: 1,
+        param_count: count as u32,
+        local_start: 1,
+        local_count: count as u32,
+        return_type: |typed_table|::TYPE_U64,
+        entry_block: body,
+        block_start: 1,
+        block_count: 1
+    };
+    program.machine_count = 2;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.checked_machine_count = 2;
+    let custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    let publication: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        @mutable bufs.workspace,
+        @mutable artifact[..]
+    );
+    let written: u64 = publication.result.written;
+    require_ok(publication.result.ok && written > 0 && written <= artifact.length);
+    require_ok(local_admission(@artifact[..written], @publication.closed_module.identity, 1, 2));
+    require_ok(bufs.workspace.input.struct_arg_count == count && (bufs.workspace.input.struct_ops[0].count_a as u64) == count);
+    require_ok(count != 0 && count <= bufs.workspace.input.struct_args.length && count <= program.args.length);
+    require_ok(bufs.workspace.input.struct_args[count - 1].place_id == bufs.workspace.input.structural_params[0].place_id);
+    require_ok(bufs.workspace.input.struct_args[count - 1].access == |declaration|::ACCESS_SHARED_BORROW);
+    program.args[count - 1] = 0;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable artifact[..]).ok);
+
+    machine seed(
+        program: @mutable |lowered_ir|::LoweredProgram,
+        ty: u32,
+        source: u32,
+        remaining: u64
+    )
+        crashes? Trap
+        requires remaining <= |canonical_publish|::CANONICAL_MAX_DECL_MIXED_PARAMS
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> {},
+            false -> {
+                require_ok(|lowered_ir|::append_local(program, 200 +| (remaining as u32), ty, true, false) != 0);
+                require_ok(|lowered_ir|::append_arg(program, source));
+                seed(program, ty, source, remaining - 1)
+            }
+        }
+    }
+}
+
 public machine test_interleaved_structural_and_scalar_parameters(
     bufs: @mutable CanonicalPsiartTestBufs
 )

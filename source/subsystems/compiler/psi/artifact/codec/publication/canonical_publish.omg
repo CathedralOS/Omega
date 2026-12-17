@@ -129,8 +129,8 @@ public const CANONICAL_MAX_STRUCT_IDS: u64 = 32768u64;
 public const CANONICAL_MAX_PATH_SEGS: u64 = 4096u64;
 public const CANONICAL_MAX_PATH_QUALS: u64 = 128u64;
 // Native locators borrow the plan during preparation and commit.
-// Their fields share the argument table with those calls. The limit
-// of 16 structural arguments per call is independent of this pool.
+// Their fields share the argument table with those calls. Each call
+// uses the same parameter budget as its mixed declaration.
 public const CANONICAL_MAX_STRUCT_ARGS: u64 = 8192u64;
 public const CANONICAL_MAX_RECORD_FIELD_INITS: u64 = 4096u64;
 public const CANONICAL_MAX_CLEANUP_ACTIONS: u64 = 128u64;
@@ -5295,7 +5295,7 @@ public machine push_structural_call(
         input.structural_types[slot].id != storage -> 0,
         producer == 0 || callee == 0 || item >= input.ops.length -> 0,
         input.arg_count < first_scalar || input.arg_count > input.args.length -> 0,
-        input.struct_arg_count < first_struct || first_struct > CANONICAL_MAX_STRUCT_ARGS || count > 16 -> 0,
+        input.struct_arg_count < first_struct || first_struct > CANONICAL_MAX_STRUCT_ARGS || count > CANONICAL_MAX_DECL_MIXED_PARAMS -> 0,
         _ -> {
             let tag: u8 = match {
                 boundary -> |sop_enc|::OP_BOUNDARY_CALL,
@@ -9474,7 +9474,7 @@ machine validate_machine_effects_and_ranks(
                 mutable op_path: |places|::StructuralPathList;
                 mutable canon_path: [|sfields|::CanonicalStructuralSegment; 16];
                 mutable sarg: |spwire|::StructuralArgument;
-                mutable sargs: [|spwire|::StructuralArgument; 16];
+                mutable sargs: [|spwire|::StructuralArgument; CANONICAL_MAX_DECL_MIXED_PARAMS];
                 mutable rec_inits: [|sop_enc|::RecordFieldInitializerWire; 16];
                 mutable case_fields: [|sop_enc|::ScalarCaseFieldWire; 16];
                 transition res_ok && args_ok {
@@ -13425,7 +13425,7 @@ machine encode_semantic_module(
         let cb: u64 = sop.count_b as u64;
         let astart: u64 = op.argument_start;
         let acnt: u64 = op.argument_count;
-        mutable sargs: [|spwire|::StructuralArgument; 16];
+        mutable sargs: [|spwire|::StructuralArgument; CANONICAL_MAX_DECL_MIXED_PARAMS];
         mutable crash_causes: [u8; 2];
         let empty_claims: [|spwire|::ClaimTransfer; 0] = [];
         match {
@@ -13446,7 +13446,7 @@ machine encode_semantic_module(
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_CALL_UNIT ->
-                match ca <= 16u64 && materialize_struct_args(input, fa, ca, @mutable sargs[..]) && astart <= input.arg_count && acnt <= input.arg_count - astart
+                match ca <= sargs.length && materialize_struct_args(input, fa, ca, @mutable sargs[..]) && astart <= input.arg_count && acnt <= input.arg_count - astart
                         && astart <= CANONICAL_MAX_ARGS && acnt <= CANONICAL_MAX_ARGS - astart && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
                         && fb <= CANONICAL_MAX_STRUCT_IDS && cb <= CANONICAL_MAX_STRUCT_IDS - fb {
                     true -> {
@@ -13465,7 +13465,7 @@ machine encode_semantic_module(
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_CALL_STRUCTURAL_SCALAR ->
-                match ca <= 16u64 && materialize_struct_args(input, fa, ca, @mutable sargs[..]) && astart <= input.arg_count && acnt <= input.arg_count - astart
+                match ca <= sargs.length && materialize_struct_args(input, fa, ca, @mutable sargs[..]) && astart <= input.arg_count && acnt <= input.arg_count - astart
                         && astart <= CANONICAL_MAX_ARGS && acnt <= CANONICAL_MAX_ARGS - astart && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
                         && fb <= CANONICAL_MAX_STRUCT_IDS && cb <= CANONICAL_MAX_STRUCT_IDS - fb {
                     true -> {
@@ -13484,7 +13484,7 @@ machine encode_semantic_module(
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_CALL_STRUCTURAL ->
-                match ca <= 16u64 && materialize_struct_args(input, fa, ca, @mutable sargs[..]) && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
+                match ca <= sargs.length && materialize_struct_args(input, fa, ca, @mutable sargs[..]) && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
                         && fb <= CANONICAL_MAX_STRUCT_IDS && cb <= CANONICAL_MAX_STRUCT_IDS - fb {
                     true -> {
                         let cc_len: u64 = materialize_crash_causes(sop.sub_tag, @mutable crash_causes[..]);
@@ -13501,7 +13501,7 @@ machine encode_semantic_module(
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_CALL_STRUCTURAL_WITH_SCALARS ->
-                match ca <= 16u64 && materialize_struct_args(input, fa, ca, @mutable sargs[..]) && astart <= input.arg_count && acnt <= input.arg_count - astart
+                match ca <= sargs.length && materialize_struct_args(input, fa, ca, @mutable sargs[..]) && astart <= input.arg_count && acnt <= input.arg_count - astart
                         && astart <= CANONICAL_MAX_ARGS && acnt <= CANONICAL_MAX_ARGS - astart && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
                         && fb <= CANONICAL_MAX_STRUCT_IDS && cb <= CANONICAL_MAX_STRUCT_IDS - fb {
                     true -> {
@@ -13520,7 +13520,7 @@ machine encode_semantic_module(
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_BOUNDARY_CALL ->
-                match ca <= 16u64 && materialize_struct_args(input, fa, ca, @mutable sargs[..]) && astart <= input.arg_count && acnt <= input.arg_count - astart
+                match ca <= sargs.length && materialize_struct_args(input, fa, ca, @mutable sargs[..]) && astart <= input.arg_count && acnt <= input.arg_count - astart
                         && astart <= CANONICAL_MAX_ARGS && acnt <= CANONICAL_MAX_ARGS - astart && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
                         && fb <= CANONICAL_MAX_STRUCT_IDS && cb <= CANONICAL_MAX_STRUCT_IDS - fb {
                     true ->
@@ -14595,15 +14595,15 @@ machine encode_semantic_module(
         index: u64,
         matched: u64
     ) -> bool
-        requires index <= 16
-        terminates by 16 - index
+        requires index <= CANONICAL_MAX_DECL_MIXED_PARAMS
+        terminates by CANONICAL_MAX_DECL_MIXED_PARAMS - index
     {
         let param: u64 = (callee.first_structural_param as u64) +| index;
         let actual: u64 = (call.first_a as u64) +| index;
         transition {
-            call.count_a > 16 || index > call.count_a as u64 -> false,
+            (call.count_a as u64) > CANONICAL_MAX_DECL_MIXED_PARAMS || index > call.count_a as u64 -> false,
             index == call.count_a as u64 -> matched != 0 && matched == sources.count,
-            index >= 16 || param >= input.structural_param_count || param >= input.structural_params.length -> false,
+            index >= CANONICAL_MAX_DECL_MIXED_PARAMS || param >= input.structural_param_count || param >= input.structural_params.length -> false,
             !origin_present(sources, input.structural_params[param].place_id, 0) ->
                 map_reference_args(input, spec, ty, call, callee, sources, origins, index + 1, matched),
             !add_reference_arg(input, spec, ty, actual, origins) -> false,

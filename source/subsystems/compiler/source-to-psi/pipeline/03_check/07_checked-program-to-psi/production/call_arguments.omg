@@ -161,7 +161,7 @@ machine structural_argument(
         place.id == 0 || access == 0 -> false,
         place.access != access && !((access == |tags|::ACCESS_SHARED_BORROW || access == |tags|::ACCESS_WRITE_ONLY_BORROW) && place.access == |tags|::ACCESS_MUTABLE_BORROW) ->
             false,
-        at >= input.struct_args.length || at -| rows.first_struct >= 16 -> false,
+        at >= input.struct_args.length || at -| rows.first_struct >= |codec|::CANONICAL_MAX_DECL_MIXED_PARAMS -> false,
         declare && (param >= input.boundary_struct_params.length || position >= |codec|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS) -> false,
         _ -> {
             let id: u64 = place.storage;
@@ -216,7 +216,7 @@ public machine finish(
     let boundary: bool = rows.formals in Formals::Requirement;
     transition {
         id == 0 || target >= input.ops.length || input.arg_count < start || input.struct_arg_count < rows.first_struct -> Emitted { .. },
-        rows.first_struct > |codec|::CANONICAL_MAX_STRUCT_ARGS || count > 16 -> Emitted { .. },
+        rows.first_struct > |codec|::CANONICAL_MAX_STRUCT_ARGS || count > |codec|::CANONICAL_MAX_DECL_MIXED_PARAMS -> Emitted { .. },
         (boundary || count != 0) && index >= input.struct_ops.length -> Emitted { .. },
         storage_id != 0 -> {
             let place: u64 = |codec|::push_structural_call(input, op, storage_id, id, start, rows.first_struct, boundary);
