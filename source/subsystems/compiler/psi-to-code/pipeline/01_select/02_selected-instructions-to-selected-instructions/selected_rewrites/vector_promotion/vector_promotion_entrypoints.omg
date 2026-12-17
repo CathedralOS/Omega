@@ -9,6 +9,8 @@ use {slot_analysis}/slot_analysis.omg as sa;
 use {selected_address_cse}/same_block_cse.omg as addr_cse;
 use {selected_address_fold_and_state}/address_fold.omg as addr_fold;
 use {address_mode_fold}/address_mode_fold.omg as addr_mode;
+use {address_mode_fold}/common_base.omg as addr_cb;
+use {address_mode_fold}/x86_memory_alu_fold.omg as addr_x86;
 use {selected_pair_memory}/pair_model.omg as pair_mod;
 use {pair_memory_and_cleanup}/pair_memory.omg as pair_cl;
 use {selected_ccmp}/ccmp_model.omg as ccmp_mod;
@@ -18,10 +20,13 @@ use {if_convert}/if_convert.omg as if_conv;
 use {encoded_scalar_specialization}/encoded_scalar_specialization.omg as enc_spec;
 use {scalar_float_promotion}/scalar_float_promotion.omg as fp_prom;
 use {scalar_immediates}/bitwise_and_shift_folds.omg as sc_imm;
+use {selected_strength_reduce}/conditional_select.omg as sr_cs;
+use {selected_strength_reduce}/divisibility.omg as sr_div;
 use {selected_strength_reduce}/mul_div_model.omg as sr_mod;
 use {strength_reduce_and_cleanup}/strength_reduce.omg as sr_cl;
 use {packed_inst_promotion}/packed_inst_promotion.omg as packed_prom;
 use {vec256_promotion}/splat_and_block_params.omg as vec256;
+use vzeroupper_and_movemask.omg as vz;
 
 public machine classify_inline_scalar_codec(
     codec: u64
@@ -197,4 +202,105 @@ public machine vp_vec256_splat_lane_mask(
     lane_bytes: u8
 ) -> u64 {
     |vec256|::splat_lane_mask(lane_bytes)
+}
+
+public machine vp_needs_vzeroupper_before_inst(
+    kind_tag: u8,
+    call_target_kind: u8
+) -> bool {
+    |vz|::needs_vzeroupper_before_inst(kind_tag, call_target_kind)
+}
+
+public machine vp_direct_call_target(
+    kind_tag: u8,
+    call_target_kind: u8,
+    call_target_machine: u32
+) -> |vz|::DirectCallTargetResult {
+    |vz|::direct_call_target(kind_tag, call_target_kind, call_target_machine)
+}
+
+public machine vp_is_indirect_callable_call(
+    kind_tag: u8,
+    call_target_kind: u8
+) -> bool {
+    |vz|::is_indirect_callable_call(kind_tag, call_target_kind)
+}
+
+public machine vp_fold_aarch64_common_base(
+    rows: @[|addr_cb|::Instruction],
+    facts: @[|addr_cb|::RegisterFacts],
+    settled: bool,
+    add_admitted: bool,
+    add_constraint: u32,
+    next_register: u32,
+    next_instruction: u32,
+    offsets: @mutable [|addr_cb|::IndexOffset],
+    candidates: @mutable [|addr_cb|::Candidate],
+    order: @mutable [u64],
+    uses: @mutable [u64],
+    output: @mutable [|addr_cb|::Instruction]
+) -> |addr_cb|::Result {
+    |addr_cb|::fold_aarch64_common_base(
+        rows,
+        facts,
+        settled,
+        add_admitted,
+        add_constraint,
+        next_register,
+        next_instruction,
+        offsets,
+        candidates,
+        order,
+        uses,
+        output
+    )
+}
+
+public machine vp_fold_x86_memory_alu_block_guarded(
+    instructions: @mutable [|addr_x86|::X86MemAluInst],
+    removed: @mutable [bool],
+    use_counts: @[u8],
+    multi_def: @[bool],
+    spill_ref_vregs: @[u32],
+    capabilities: |addr_x86|::X86MemAluCapabilities,
+    terminator_kind: u8,
+    terminator_reads_flags: bool,
+    block_has_settlement: bool,
+    flags_dead_into_successors: bool
+) -> |addr_x86|::X86MemAluFoldSummary {
+    |addr_x86|::fold_x86_memory_alu_block_guarded(
+        instructions,
+        removed,
+        use_counts,
+        multi_def,
+        spill_ref_vregs,
+        capabilities,
+        terminator_kind,
+        terminator_reads_flags,
+        block_has_settlement,
+        flags_dead_into_successors
+    )
+}
+
+public machine vp_select_arithmetic_arm_alternatives(
+    is_aarch64: bool,
+    has_select_row: bool,
+    condition: u8,
+    true_arm: |sr_cs|::SelectArm,
+    false_arm: |sr_cs|::SelectArm
+) -> |sr_cs|::SelectAlternatives {
+    |sr_cs|::select_arithmetic_arm_alternatives(is_aarch64, has_select_row, condition, true_arm, false_arm)
+}
+
+public machine vp_plan_divisibility(
+    input: |sr_div|::DivisibilityInput
+) -> |sr_div|::DivisibilityPlan {
+    |sr_div|::plan_divisibility(input)
+}
+
+public machine vp_lower_divisibility(
+    input: |sr_div|::DivisibilityInput,
+    registers: |sr_div|::DivisibilityRegisters
+) -> |sr_div|::DivisibilityRewrite {
+    |sr_div|::lower_divisibility(input, registers)
 }

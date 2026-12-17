@@ -67,10 +67,16 @@ use {scalar_immediates}/bitwise_and_shift_folds.omg as s2_si;
 use {slot_analysis}/slot_analysis.omg as s2_sa;
 use {selected_strength_reduce}/shifted_word_and_flags.omg as s2_sr;
 use {strength_reduce_and_cleanup}/strength_reduce.omg as s2_src;
+use {address_mode_fold}/common_base.omg as s2_amf_cb;
+use {address_mode_fold}/x86_memory_alu_fold.omg as s2_amf_x86;
+use {selected_strength_reduce}/conditional_select.omg as s2_sr_cs;
+use {selected_strength_reduce}/divisibility.omg as s2_sr_div;
 use {selected_structural_and_progress}/pre_allocation_driver.omg as s2_sp_pad;
 use {selected_structural_and_progress}/structural_and_progress_entrypoints.omg as s2_sp_entry;
 use {vec256_promotion}/splat_and_block_params.omg as s2_v256;
 use {vector_promotion}/vector_promotion.omg as s2_vp;
+use {vector_promotion}/vector_promotion_entrypoints.omg as s2_vp_entry;
+use {vector_promotion}/vzeroupper_and_movemask.omg as s2_vp_vz;
 
 public const STAGE02_OK: u64 = 0u64;
 public const STAGE02_ERR_ADDRESS_OFFSET: u64 = 1u64;
@@ -767,4 +773,98 @@ public machine stage02_unrostered_reach(
     summary: |s2_wh|::InstructionHazardSummary
 ) -> u8 {
     |s2_wh|::unrostered_reach(summary)
+}
+
+public machine stage02_vp_needs_vzeroupper_before_inst(
+    kind_tag: u8,
+    call_target_kind: u8
+) -> bool {
+    |s2_vp_entry|::vp_needs_vzeroupper_before_inst(kind_tag, call_target_kind)
+}
+
+public machine stage02_vp_direct_call_target(
+    kind_tag: u8,
+    call_target_kind: u8,
+    call_target_machine: u32
+) -> |s2_vp_vz|::DirectCallTargetResult {
+    |s2_vp_entry|::vp_direct_call_target(kind_tag, call_target_kind, call_target_machine)
+}
+
+public machine stage02_vp_fold_aarch64_common_base(
+    rows: @[|s2_amf_cb|::Instruction],
+    facts: @[|s2_amf_cb|::RegisterFacts],
+    settled: bool,
+    add_admitted: bool,
+    add_constraint: u32,
+    next_register: u32,
+    next_instruction: u32,
+    offsets: @mutable [|s2_amf_cb|::IndexOffset],
+    candidates: @mutable [|s2_amf_cb|::Candidate],
+    order: @mutable [u64],
+    uses: @mutable [u64],
+    output: @mutable [|s2_amf_cb|::Instruction]
+) -> |s2_amf_cb|::Result {
+    |s2_vp_entry|::vp_fold_aarch64_common_base(
+        rows,
+        facts,
+        settled,
+        add_admitted,
+        add_constraint,
+        next_register,
+        next_instruction,
+        offsets,
+        candidates,
+        order,
+        uses,
+        output
+    )
+}
+
+public machine stage02_vp_fold_x86_memory_alu_block_guarded(
+    instructions: @mutable [|s2_amf_x86|::X86MemAluInst],
+    removed: @mutable [bool],
+    use_counts: @[u8],
+    multi_def: @[bool],
+    spill_ref_vregs: @[u32],
+    capabilities: |s2_amf_x86|::X86MemAluCapabilities,
+    terminator_kind: u8,
+    terminator_reads_flags: bool,
+    block_has_settlement: bool,
+    flags_dead_into_successors: bool
+) -> |s2_amf_x86|::X86MemAluFoldSummary {
+    |s2_vp_entry|::vp_fold_x86_memory_alu_block_guarded(
+        instructions,
+        removed,
+        use_counts,
+        multi_def,
+        spill_ref_vregs,
+        capabilities,
+        terminator_kind,
+        terminator_reads_flags,
+        block_has_settlement,
+        flags_dead_into_successors
+    )
+}
+
+public machine stage02_vp_select_arithmetic_arm_alternatives(
+    is_aarch64: bool,
+    has_select_row: bool,
+    condition: u8,
+    true_arm: |s2_sr_cs|::SelectArm,
+    false_arm: |s2_sr_cs|::SelectArm
+) -> |s2_sr_cs|::SelectAlternatives {
+    |s2_vp_entry|::vp_select_arithmetic_arm_alternatives(is_aarch64, has_select_row, condition, true_arm, false_arm)
+}
+
+public machine stage02_vp_plan_divisibility(
+    input: |s2_sr_div|::DivisibilityInput
+) -> |s2_sr_div|::DivisibilityPlan {
+    |s2_vp_entry|::vp_plan_divisibility(input)
+}
+
+public machine stage02_vp_lower_divisibility(
+    input: |s2_sr_div|::DivisibilityInput,
+    registers: |s2_sr_div|::DivisibilityRegisters
+) -> |s2_sr_div|::DivisibilityRewrite {
+    |s2_vp_entry|::vp_lower_divisibility(input, registers)
 }

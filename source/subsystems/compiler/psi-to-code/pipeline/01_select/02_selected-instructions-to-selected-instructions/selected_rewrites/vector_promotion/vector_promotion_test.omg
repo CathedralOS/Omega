@@ -1,5 +1,10 @@
+use {address_mode_fold}/common_base.omg as addr_cb;
+use {address_mode_fold}/x86_memory_alu_fold.omg as addr_x86;
 use {block_promotion}/block_promotion.omg as bp;
 use {block_state}/block_state.omg as bs;
+use {selected_strength_reduce}/conditional_select.omg as sr_cs;
+use {selected_strength_reduce}/divisibility.omg as sr_div;
+use {selected_strength_reduce}/range_and_shift.omg as sr_rs;
 use {slot_analysis}/slot_analysis.omg as sa;
 use vector_promotion.omg as vp;
 use vector_promotion_entrypoints.omg as vpe;
@@ -702,4 +707,138 @@ public machine test_wired_vector_promotion_subpackage_entrypoints()
     // 20. vectors/vec256-promotion
     require_true(|vpe|::vp_vec256_splat_lane_mask(1u8) == 255u64);
     require_true(|vpe|::vp_vec256_splat_lane_mask(2u8) == 65535u64);
+
+    // 21. vzeroupper_and_movemask
+    require_true(|vpe|::vp_needs_vzeroupper_before_inst(|vz|::INST_NORMALIZED_FOREIGN_CALL, |vz|::CALL_TARGET_NONE));
+    require_true(!|vpe|::vp_needs_vzeroupper_before_inst(|vz|::INST_CALL_UNIT, |vz|::CALL_TARGET_DIRECT_MACHINE));
+    let tgt_ok: |vz|::DirectCallTargetResult = |vpe|::vp_direct_call_target(|vz|::INST_CALL_SCALAR, |vz|::CALL_TARGET_DIRECT_MACHINE, 77u32);
+    let tgt_bad: |vz|::DirectCallTargetResult = |vpe|::vp_direct_call_target(|vz|::INST_CALL_SCALAR, |vz|::CALL_TARGET_INDIRECT_CALLABLE, 77u32);
+    require_true(tgt_ok.found && tgt_ok.machine_id == 77u32 && !tgt_bad.found);
+    require_true(|vpe|::vp_is_indirect_callable_call(|vz|::INST_TAIL_CALL, |vz|::CALL_TARGET_INDIRECT_CALLABLE));
+    require_true(!|vpe|::vp_is_indirect_callable_call(|vz|::INST_TAIL_CALL, |vz|::CALL_TARGET_DIRECT_MACHINE));
+
+    // 22. addressing/address-mode-fold/{common_base, x86_memory_alu_fold} (settled-block fail-closed guard)
+    let cb_rows: [|addr_cb|::Instruction; 0] = [];
+    let cb_facts: [|addr_cb|::RegisterFacts; 0] = [];
+    mutable cb_offsets: [|addr_cb|::IndexOffset; 1];
+    mutable cb_cands: [|addr_cb|::Candidate; 1];
+    mutable cb_order: [u64; 1];
+    mutable cb_uses: [u64; 1];
+    mutable cb_out: [|addr_cb|::Instruction; 1];
+    let cb_res: |addr_cb|::Result = |vpe|::vp_fold_aarch64_common_base(
+        @cb_rows[..],
+        @cb_facts[..],
+        true,
+        true,
+        0u32,
+        1u32,
+        1u32,
+        @mutable cb_offsets[..],
+        @mutable cb_cands[..],
+        @mutable cb_order[..],
+        @mutable cb_uses[..],
+        @mutable cb_out[..]
+    );
+    require_true(cb_res.groups == 0u64 && cb_res.length == 0u64);
+
+    mutable x86_insts: [|addr_x86|::X86MemAluInst; 1];
+    mutable x86_rem: [bool; 1];
+    let x86_uses: [u8; 1] = [1u8];
+    let x86_multi: [bool; 1] = [false];
+    let x86_spills: [u32; 0] = [];
+    mutable x86_caps: |addr_x86|::X86MemAluCapabilities;
+    let x86_settled: |addr_x86|::X86MemAluFoldSummary = |vpe|::vp_fold_x86_memory_alu_block_guarded(
+        @mutable x86_insts[..],
+        @mutable x86_rem[..],
+        @x86_uses[..],
+        @x86_multi[..],
+        @x86_spills[..],
+        x86_caps,
+        0u8,
+        false,
+        true,
+        true
+    );
+    require_true(x86_settled.ok && x86_settled.folded_count == 0u32);
+    mutable x86_rem_short: [bool; 0];
+    let x86_short: |addr_x86|::X86MemAluFoldSummary = |vpe|::vp_fold_x86_memory_alu_block_guarded(
+        @mutable x86_insts[..],
+        @mutable x86_rem_short[..],
+        @x86_uses[..],
+        @x86_multi[..],
+        @x86_spills[..],
+        x86_caps,
+        0u8,
+        false,
+        false,
+        true
+    );
+    require_true(!x86_short.ok);
+
+    // 23. scalar/strength-reduce/{conditional_select, divisibility}
+    let true_arm: |sr_cs|::SelectArm = |sr_cs|::SelectArm {
+        value: 1u32,
+        kind: |sr_cs|::ARM_PLAIN,
+        lhs: 0u32,
+        rhs: 0u32,
+        lhs_known: false,
+        rhs_known: false,
+        lhs_constant: 0u64,
+        rhs_constant: 0u64
+    };
+    let false_arm: |sr_cs|::SelectArm = |sr_cs|::SelectArm {
+        value: 2u32,
+        kind: |sr_cs|::ARM_NOT,
+        lhs: 3u32,
+        rhs: 0u32,
+        lhs_known: false,
+        rhs_known: false,
+        lhs_constant: 0u64,
+        rhs_constant: 0u64
+    };
+    let alts_ok: |sr_cs|::SelectAlternatives = |vpe|::vp_select_arithmetic_arm_alternatives(true, true, |sr_rs|::COND_EQ, true_arm, false_arm);
+    require_true(alts_ok.transform_false.transform == |sr_cs|::SELECT_INVERT && alts_ok.transform_false.rhs == 3u32);
+    let alts_bad: |sr_cs|::SelectAlternatives = |vpe|::vp_select_arithmetic_arm_alternatives(false, true, |sr_rs|::COND_EQ, true_arm, false_arm);
+    require_true(alts_bad.transform_false.transform == |sr_cs|::SELECT_PLAIN);
+
+    let div_in: |sr_div|::DivisibilityInput = |sr_div|::DivisibilityInput {
+        is_aarch64: true,
+        unsigned_remainder: true,
+        divisor_is_constant: true,
+        divisor: 6u64,
+        remainder_uses: 1u32,
+        compare_is_adjacent_zero: true,
+        operands_are_free: true,
+        effects_match: true,
+        flags_dead_after_consumer: true,
+        block_has_settlement: false,
+        condition: |sr_rs|::COND_EQ,
+        compare_limit_first: false
+    };
+    let div_plan: |sr_div|::DivisibilityPlan = |vpe|::vp_plan_divisibility(div_in);
+    require_true(div_plan.folded && div_plan.rotate == 1u8 && div_plan.condition == |sr_rs|::COND_ULE);
+    let div_regs: |sr_div|::DivisibilityRegisters = |sr_div|::DivisibilityRegisters {
+        dividend: 10u32,
+        remainder: 11u32,
+        inverse: 12u32,
+        rotated: 13u32,
+        limit: 14u32
+    };
+    let div_rw: |sr_div|::DivisibilityRewrite = |vpe|::vp_lower_divisibility(div_in, div_regs);
+    require_true(div_rw.length > 0u8 && div_rw.condition == |sr_rs|::COND_ULE);
+    let div_pow2: |sr_div|::DivisibilityInput = |sr_div|::DivisibilityInput {
+        is_aarch64: true,
+        unsigned_remainder: true,
+        divisor_is_constant: true,
+        divisor: 8u64,
+        remainder_uses: 1u32,
+        compare_is_adjacent_zero: true,
+        operands_are_free: true,
+        effects_match: true,
+        flags_dead_after_consumer: true,
+        block_has_settlement: false,
+        condition: |sr_rs|::COND_EQ,
+        compare_limit_first: false
+    };
+    require_true(!|vpe|::vp_plan_divisibility(div_pow2).folded);
 }

@@ -16,6 +16,12 @@ use {selected_aegraph_dp_extract}/dp_extract.omg as dpe_dp;
 use {selected_aegraph_bridge}/analysis/known_bits_and_entry_ranges.omg as ab_kb;
 use {selected_aegraph_bridge}/bytes/byte_matrix_and_report.omg as ab_bmr;
 use {selected_aegraph_bridge}/bytes/packed_isolated_replay.omg as ab_pir;
+use {address_mode_fold}/common_base.omg as amf_cb;
+use {address_mode_fold}/x86_memory_alu_fold.omg as amf_x86;
+use {selected_strength_reduce}/conditional_select.omg as sr_cs;
+use {selected_strength_reduce}/divisibility.omg as sr_div;
+use {selected_strength_reduce}/range_and_shift.omg as sr_rs;
+use {vector_promotion}/vzeroupper_and_movemask.omg as vp_vz;
 
 public trait SelectedRewritesTests {
     machine run()
@@ -629,4 +635,141 @@ public machine test_wired_stage02_direct_modules()
         memory_effect: |wh|::MEM_EFFECT_WRITE
     };
     require_ok(|sr|::stage02_unrostered_reach(hz) == |wh|::REACH_PRIVATE);
+}
+
+public machine test_stage02_wired_vector_promotion_facade()
+    satisfies SelectedRewritesTests::run
+    crashes? Trap
+{
+    // 1. vzeroupper_and_movemask via vector_promotion_entrypoints
+    require_ok(|sr|::stage02_vp_needs_vzeroupper_before_inst(|vp_vz|::INST_NORMALIZED_FOREIGN_CALL, |vp_vz|::CALL_TARGET_NONE));
+    require_ok(!|sr|::stage02_vp_needs_vzeroupper_before_inst(|vp_vz|::INST_CALL_SCALAR, |vp_vz|::CALL_TARGET_DIRECT_MACHINE));
+    let hit: |vp_vz|::DirectCallTargetResult = |sr|::stage02_vp_direct_call_target(|vp_vz|::INST_CALL_UNIT, |vp_vz|::CALL_TARGET_DIRECT_MACHINE, 91u32);
+    let miss: |vp_vz|::DirectCallTargetResult = |sr|::stage02_vp_direct_call_target(|vp_vz|::INST_CALL_UNIT, |vp_vz|::CALL_TARGET_INDIRECT_CALLABLE, 91u32);
+    require_ok(hit.found && hit.machine_id == 91u32 && !miss.found);
+
+    // 2. address-mode-fold/{common_base, x86_memory_alu_fold} via vector_promotion_entrypoints
+    let cb_rows: [|amf_cb|::Instruction; 0] = [];
+    let cb_facts: [|amf_cb|::RegisterFacts; 0] = [];
+    mutable cb_offsets: [|amf_cb|::IndexOffset; 1];
+    mutable cb_cands: [|amf_cb|::Candidate; 1];
+    mutable cb_order: [u64; 1];
+    mutable cb_uses: [u64; 1];
+    mutable cb_out: [|amf_cb|::Instruction; 1];
+    let cb_res: |amf_cb|::Result = |sr|::stage02_vp_fold_aarch64_common_base(
+        @cb_rows[..],
+        @cb_facts[..],
+        true,
+        true,
+        0u32,
+        1u32,
+        1u32,
+        @mutable cb_offsets[..],
+        @mutable cb_cands[..],
+        @mutable cb_order[..],
+        @mutable cb_uses[..],
+        @mutable cb_out[..]
+    );
+    require_ok(cb_res.groups == 0u64 && cb_res.length == 0u64);
+
+    mutable x86_insts: [|amf_x86|::X86MemAluInst; 1];
+    mutable x86_rem: [bool; 1];
+    let x86_uses: [u8; 1] = [1u8];
+    let x86_multi: [bool; 1] = [false];
+    let x86_spills: [u32; 0] = [];
+    mutable x86_caps: |amf_x86|::X86MemAluCapabilities;
+    let x86_ok: |amf_x86|::X86MemAluFoldSummary = |sr|::stage02_vp_fold_x86_memory_alu_block_guarded(
+        @mutable x86_insts[..],
+        @mutable x86_rem[..],
+        @x86_uses[..],
+        @x86_multi[..],
+        @x86_spills[..],
+        x86_caps,
+        0u8,
+        false,
+        true,
+        true
+    );
+    require_ok(x86_ok.ok && x86_ok.folded_count == 0u32);
+    mutable x86_rem_short: [bool; 0];
+    let x86_bad: |amf_x86|::X86MemAluFoldSummary = |sr|::stage02_vp_fold_x86_memory_alu_block_guarded(
+        @mutable x86_insts[..],
+        @mutable x86_rem_short[..],
+        @x86_uses[..],
+        @x86_multi[..],
+        @x86_spills[..],
+        x86_caps,
+        0u8,
+        false,
+        false,
+        true
+    );
+    require_ok(!x86_bad.ok);
+
+    // 3. strength-reduce/{conditional_select, divisibility} via vector_promotion_entrypoints
+    let t_arm: |sr_cs|::SelectArm = |sr_cs|::SelectArm {
+        value: 1u32,
+        kind: |sr_cs|::ARM_PLAIN,
+        lhs: 0u32,
+        rhs: 0u32,
+        lhs_known: false,
+        rhs_known: false,
+        lhs_constant: 0u64,
+        rhs_constant: 0u64
+    };
+    let f_arm: |sr_cs|::SelectArm = |sr_cs|::SelectArm {
+        value: 2u32,
+        kind: |sr_cs|::ARM_NOT,
+        lhs: 4u32,
+        rhs: 0u32,
+        lhs_known: false,
+        rhs_known: false,
+        lhs_constant: 0u64,
+        rhs_constant: 0u64
+    };
+    let alts: |sr_cs|::SelectAlternatives = |sr|::stage02_vp_select_arithmetic_arm_alternatives(true, true, |sr_rs|::COND_EQ, t_arm, f_arm);
+    require_ok(alts.transform_false.transform == |sr_cs|::SELECT_INVERT && alts.transform_false.rhs == 4u32);
+    let alts_no: |sr_cs|::SelectAlternatives = |sr|::stage02_vp_select_arithmetic_arm_alternatives(false, true, |sr_rs|::COND_EQ, t_arm, f_arm);
+    require_ok(alts_no.transform_false.transform == |sr_cs|::SELECT_PLAIN);
+
+    let div_in: |sr_div|::DivisibilityInput = |sr_div|::DivisibilityInput {
+        is_aarch64: true,
+        unsigned_remainder: true,
+        divisor_is_constant: true,
+        divisor: 10u64,
+        remainder_uses: 1u32,
+        compare_is_adjacent_zero: true,
+        operands_are_free: true,
+        effects_match: true,
+        flags_dead_after_consumer: true,
+        block_has_settlement: false,
+        condition: |sr_rs|::COND_EQ,
+        compare_limit_first: false
+    };
+    let plan: |sr_div|::DivisibilityPlan = |sr|::stage02_vp_plan_divisibility(div_in);
+    require_ok(plan.folded && plan.rotate == 1u8 && plan.condition == |sr_rs|::COND_ULE);
+    let regs: |sr_div|::DivisibilityRegisters = |sr_div|::DivisibilityRegisters {
+        dividend: 1u32,
+        remainder: 2u32,
+        inverse: 3u32,
+        rotated: 4u32,
+        limit: 5u32
+    };
+    let rw: |sr_div|::DivisibilityRewrite = |sr|::stage02_vp_lower_divisibility(div_in, regs);
+    require_ok(rw.length > 0u8 && rw.condition == |sr_rs|::COND_ULE);
+    let div_bad: |sr_div|::DivisibilityInput = |sr_div|::DivisibilityInput {
+        is_aarch64: true,
+        unsigned_remainder: true,
+        divisor_is_constant: true,
+        divisor: 10u64,
+        remainder_uses: 2u32,
+        compare_is_adjacent_zero: true,
+        operands_are_free: true,
+        effects_match: true,
+        flags_dead_after_consumer: true,
+        block_has_settlement: false,
+        condition: |sr_rs|::COND_EQ,
+        compare_limit_first: false
+    };
+    require_ok(!|sr|::stage02_vp_plan_divisibility(div_bad).folded);
 }
