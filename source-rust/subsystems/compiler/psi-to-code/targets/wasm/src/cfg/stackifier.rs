@@ -9,6 +9,8 @@
 use crate::wasm::codec::{BlockType, Instruction, ValType};
 use crate::wasm::id_table::FlatIdMap;
 
+const NO_INDEX: u32 = u32::MAX;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CfgBlockId(pub usize);
 
@@ -155,15 +157,15 @@ pub fn structure_cfg<Op: Clone>(
     }
 
     let n_order = order.len();
-    let mut rpo_pos_by_idx: Vec<Option<usize>> = vec![None; blocks.len()];
+    let mut rpo_pos_by_idx: Vec<u32> = vec![NO_INDEX; blocks.len()];
     for (rpo_index, &bid) in order.iter().enumerate() {
-        rpo_pos_by_idx[by_id[&bid]] = Some(rpo_index);
+        rpo_pos_by_idx[by_id[&bid]] = u32::try_from(rpo_index).expect("block RPO index fits u32");
     }
 
     // 5. Identify loop headers (`backedges`: u -> v where pos[v] <= pos[u]).
     //    Check each natural loop and compute its span `[pos[v] ..= loop_end[v]]`.
     //    Build reverse predecessors lazily at most once per function and reuse stamp/stack scratch.
-    let mut loop_headers: Vec<Option<usize>> = vec![None; n_order];
+    let mut loop_headers: Vec<u32> = vec![NO_INDEX; n_order];
     let mut reverse_preds: Option<RpoPredecessors> = None;
     let mut in_loop_stamp: Vec<u32> = Vec::new();
     let mut stamp_counter: u32 = 0;
@@ -173,40 +175,45 @@ pub fn structure_cfg<Op: Clone>(
         let u_blk = &blocks[by_id[&u_id]];
         for_each_terminator_succ(&u_blk.terminator, |succ| {
             if let Some(&succ_idx) = by_id.get(&succ)
-                && let Some(v_pos) = rpo_pos_by_idx[succ_idx]
-                && v_pos <= u_pos
+                && rpo_pos_by_idx[succ_idx] != NO_INDEX
             {
-                let extent = if v_pos == u_pos {
-                    Some(v_pos)
-                } else {
-                    let preds = reverse_preds.get_or_insert_with(|| {
-                        build_rpo_predecessors(blocks, &by_id, &rpo_pos_by_idx, &order)
-                    });
-                    if in_loop_stamp.is_empty() {
-                        in_loop_stamp.resize(n_order, 0);
-                    }
-                    stamp_counter = stamp_counter.wrapping_add(1);
-                    if stamp_counter == 0 {
-                        in_loop_stamp.fill(0);
-                        stamp_counter = 1;
-                    }
-                    natural_loop_max_pos(
-                        preds,
-                        &mut in_loop_stamp,
-                        stamp_counter,
-                        &mut loop_work_stack,
-                        v_pos,
-                        u_pos,
-                    )
-                };
-                let Some(max_member) = extent else {
-                    multiple_entries = true;
-                    return;
-                };
-                loop_headers[v_pos] = Some(match loop_headers[v_pos] {
-                    Some(cur) => cur.max(max_member),
-                    None => max_member,
-                });
+                let v_pos = rpo_pos_by_idx[succ_idx] as usize;
+                if v_pos <= u_pos {
+                    let extent = if v_pos == u_pos {
+                        Some(v_pos)
+                    } else {
+                        let preds = reverse_preds.get_or_insert_with(|| {
+                            build_rpo_predecessors(blocks, &by_id, &rpo_pos_by_idx, &order)
+                        });
+                        if in_loop_stamp.is_empty() {
+                            in_loop_stamp.resize(n_order, 0);
+                        }
+                        stamp_counter = stamp_counter.wrapping_add(1);
+                        if stamp_counter == 0 {
+                            in_loop_stamp.fill(0);
+                            stamp_counter = 1;
+                        }
+                        natural_loop_max_pos(
+                            preds,
+                            &mut in_loop_stamp,
+                            stamp_counter,
+                            &mut loop_work_stack,
+                            v_pos,
+                            u_pos,
+                        )
+                    };
+                    let Some(max_member) = extent else {
+                        multiple_entries = true;
+                        return;
+                    };
+                    let max_u32 = u32::try_from(max_member).expect("loop extent fits u32");
+                    let cur = loop_headers[v_pos];
+                    loop_headers[v_pos] = if cur == NO_INDEX {
+                        max_u32
+                    } else {
+                        cur.max(max_u32)
+                    };
+                }
             }
         });
         if multiple_entries {
@@ -220,23 +227,28 @@ pub fn structure_cfg<Op: Clone>(
     //    or omitted if `u_pos + 1 == k_pos` and nothing wraps in between; placing a ForwardBlock
     //    for every forward target whose predecessor isn't an unobstructed immediate fallthrough
     //    keeps stackification dead simple and exact.
-    let mut fwd_open: Vec<Option<usize>> = vec![None; n_order];
+    let mut fwd_open: Vec<u32> = vec![NO_INDEX; n_order];
     for (u_pos, &u_id) in order.iter().enumerate() {
         let u_blk = &blocks[by_id[&u_id]];
+        let u_pos_u32 = u32::try_from(u_pos).expect("block RPO position fits u32");
         for_each_terminator_succ(&u_blk.terminator, |succ| {
             if let Some(&succ_idx) = by_id.get(&succ)
-                && let Some(k_pos) = rpo_pos_by_idx[succ_idx]
-                && k_pos > u_pos
+                && rpo_pos_by_idx[succ_idx] != NO_INDEX
             {
-                // Needs a block closing right before k_pos (`[open ..= k_pos - 1]`).
-                // Check if strictly immediate unobstructed unconditional fallthrough:
-                let is_direct_goto_fallthrough =
-                    matches!(u_blk.terminator, CfgTerminator::Goto(_)) && k_pos == u_pos + 1;
-                if !is_direct_goto_fallthrough {
-                    fwd_open[k_pos] = Some(match fwd_open[k_pos] {
-                        Some(cur) => cur.min(u_pos),
-                        None => u_pos,
-                    });
+                let k_pos = rpo_pos_by_idx[succ_idx] as usize;
+                if k_pos > u_pos {
+                    // Needs a block closing right before k_pos (`[open ..= k_pos - 1]`).
+                    // Check if strictly immediate unobstructed unconditional fallthrough:
+                    let is_direct_goto_fallthrough =
+                        matches!(u_blk.terminator, CfgTerminator::Goto(_)) && k_pos == u_pos + 1;
+                    if !is_direct_goto_fallthrough {
+                        let cur = fwd_open[k_pos];
+                        fwd_open[k_pos] = if cur == NO_INDEX {
+                            u_pos_u32
+                        } else {
+                            cur.min(u_pos_u32)
+                        };
+                    }
                 }
             }
         });
@@ -253,15 +265,16 @@ pub fn structure_cfg<Op: Clone>(
     let loops: Vec<(usize, usize)> = loop_headers
         .iter()
         .enumerate()
-        .filter_map(|(l_start, &l_end)| l_end.map(|end| (l_start, end)))
+        .filter_map(|(l_start, &l_end)| (l_end != NO_INDEX).then_some((l_start, l_end as usize)))
         .collect();
     let mut fwd_spans: Vec<(usize, usize)> = fwd_open
         .iter()
         .enumerate()
-        .filter_map(|(k_pos, &open)| open.map(|open_pos| (k_pos, open_pos)))
+        .filter_map(|(k_pos, &open)| (open != NO_INDEX).then_some((k_pos, open as usize)))
         .collect();
+    drop(fwd_open);
     if !fwd_spans.is_empty() && (!loops.is_empty() || fwd_spans.len() > 1) {
-        resolve_forward_span_crossings(n_order, &loops, &mut fwd_open, &mut fwd_spans);
+        resolve_forward_span_crossings(n_order, &loops, &mut fwd_spans);
     }
 
     // 8. Build nested `StructuredNode` tree from open/close interval brackets.
@@ -277,19 +290,17 @@ pub fn structure_cfg<Op: Clone>(
         },
     }
 
-    let mut next_label = 0usize;
-    let mut fwd_labels: Vec<Option<CfgLabelId>> = vec![None; n_order];
-    let mut loop_labels: Vec<Option<CfgLabelId>> = vec![None; n_order];
+    let mut next_label = 0u32;
+    let mut fwd_labels: Vec<u32> = vec![NO_INDEX; n_order];
+    let mut loop_labels: Vec<u32> = vec![NO_INDEX; n_order];
 
     for &(k_pos, _) in &fwd_spans {
-        let lbl = CfgLabelId(next_label);
+        fwd_labels[k_pos] = next_label;
         next_label += 1;
-        fwd_labels[k_pos] = Some(lbl);
     }
     for &(l_start, _) in &loops {
-        let lbl = CfgLabelId(next_label);
+        loop_labels[l_start] = next_label;
         next_label += 1;
-        loop_labels[l_start] = Some(lbl);
     }
 
     // Group opens at each `pos`:
@@ -304,24 +315,28 @@ pub fn structure_cfg<Op: Clone>(
     let mut scope_opens: Vec<(usize, usize, bool, ScopeKind)> =
         Vec::with_capacity(fwd_spans.len() + loops.len());
     for &(k_pos, open_pos) in &fwd_spans {
+        let lbl = fwd_labels[k_pos];
+        debug_assert_ne!(lbl, NO_INDEX, "forward label allocated");
         scope_opens.push((
             open_pos,
             k_pos - 1,
             false,
             ScopeKind::Forward {
                 target_pos: k_pos,
-                label: fwd_labels[k_pos].expect("forward label allocated"),
+                label: CfgLabelId(lbl as usize),
             },
         ));
     }
     for &(l_start, l_end) in &loops {
+        let lbl = loop_labels[l_start];
+        debug_assert_ne!(lbl, NO_INDEX, "loop label allocated");
         scope_opens.push((
             l_start,
             l_end,
             true,
             ScopeKind::Loop {
                 end_pos: l_end,
-                label: loop_labels[l_start].expect("loop label allocated"),
+                label: CfgLabelId(lbl as usize),
             },
         ));
     }
@@ -368,25 +383,25 @@ pub fn structure_cfg<Op: Clone>(
 
         let resolve_edge = |edge: &CfgEdge| -> (Vec<(u32, ValType)>, Vec<u32>, Option<CfgLabelId>) {
             let dst = block_params.get(&edge.target).cloned().unwrap_or_default();
-            let target_pos = rpo_pos_by_idx[by_id[&edge.target]]
-                .expect("reachable edge target must have RPO pos");
+            let raw_target_pos = rpo_pos_by_idx[by_id[&edge.target]];
+            assert_ne!(
+                raw_target_pos, NO_INDEX,
+                "reachable edge target must have RPO pos"
+            );
+            let target_pos = raw_target_pos as usize;
             if target_pos <= pos {
                 // Backedge -> branch to Loop header label
-                (
-                    dst,
-                    edge.arg_locals.clone(),
-                    Some(loop_labels[target_pos].expect("backedge target has loop label")),
-                )
+                let lbl = loop_labels[target_pos];
+                assert_ne!(lbl, NO_INDEX, "backedge target has loop label");
+                (dst, edge.arg_locals.clone(), Some(CfgLabelId(lbl as usize)))
             } else if target_pos == pos + 1 && matches!(blk.terminator, CfgTerminator::Goto(_)) {
                 // Immediate fallthrough -> just copy params, no `br` needed!
                 (dst, edge.arg_locals.clone(), None)
             } else {
                 // Forward branch -> branch to ForwardBlock label closing right before target_pos
-                (
-                    dst,
-                    edge.arg_locals.clone(),
-                    Some(fwd_labels[target_pos].expect("forward edge target has block label")),
-                )
+                let lbl = fwd_labels[target_pos];
+                assert_ne!(lbl, NO_INDEX, "forward edge target has block label");
+                (dst, edge.arg_locals.clone(), Some(CfgLabelId(lbl as usize)))
             }
         };
 
@@ -585,8 +600,8 @@ fn compute_reachable<Op>(
 }
 
 struct TarjanSccs {
-    scc_of: Vec<usize>,
-    scc_sizes: Vec<usize>,
+    scc_of: Vec<u32>,
+    scc_sizes: Vec<u32>,
     has_nontrivial_scc: bool,
 }
 
@@ -596,13 +611,13 @@ fn compute_tarjan_sccs<Op>(
     reachable: &[bool],
 ) -> TarjanSccs {
     struct Tarjan {
-        index: usize,
-        indices: Vec<Option<usize>>,
-        lowlink: Vec<usize>,
+        index: u32,
+        indices: Vec<u32>,
+        lowlink: Vec<u32>,
         on_stack: Vec<bool>,
-        stack: Vec<usize>,
-        scc_of: Vec<usize>,
-        scc_sizes: Vec<usize>,
+        stack: Vec<u32>,
+        scc_of: Vec<u32>,
+        scc_sizes: Vec<u32>,
         has_nontrivial_scc: bool,
     }
 
@@ -614,10 +629,11 @@ fn compute_tarjan_sccs<Op>(
         st: &mut Tarjan,
     ) {
         let dfs_idx = st.index;
-        st.indices[v_idx] = Some(dfs_idx);
+        st.indices[v_idx] = dfs_idx;
         st.lowlink[v_idx] = dfs_idx;
         st.index += 1;
-        st.stack.push(v_idx);
+        st.stack
+            .push(u32::try_from(v_idx).expect("block index fits u32"));
         st.on_stack[v_idx] = true;
 
         for_each_terminator_succ(&blocks[v_idx].terminator, |w| {
@@ -627,24 +643,21 @@ fn compute_tarjan_sccs<Op>(
             if !reachable[w_idx] {
                 return;
             }
-            if st.indices[w_idx].is_none() {
+            if st.indices[w_idx] == NO_INDEX {
                 strongconnect(w_idx, blocks, by_id, reachable, st);
                 if st.lowlink[w_idx] < st.lowlink[v_idx] {
                     st.lowlink[v_idx] = st.lowlink[w_idx];
                 }
-            } else if st.on_stack[w_idx]
-                && let Some(w_dfs) = st.indices[w_idx]
-                && w_dfs < st.lowlink[v_idx]
-            {
-                st.lowlink[v_idx] = w_dfs;
+            } else if st.on_stack[w_idx] && st.indices[w_idx] < st.lowlink[v_idx] {
+                st.lowlink[v_idx] = st.indices[w_idx];
             }
         });
 
-        if Some(st.lowlink[v_idx]) == st.indices[v_idx] {
-            let scc_id = st.scc_sizes.len();
-            let mut scc_size = 0usize;
+        if st.lowlink[v_idx] == st.indices[v_idx] {
+            let scc_id = u32::try_from(st.scc_sizes.len()).expect("SCC id fits u32");
+            let mut scc_size = 0u32;
             loop {
-                let w_idx = st.stack.pop().unwrap();
+                let w_idx = st.stack.pop().unwrap() as usize;
                 st.on_stack[w_idx] = false;
                 st.scc_of[w_idx] = scc_id;
                 scc_size += 1;
@@ -662,7 +675,7 @@ fn compute_tarjan_sccs<Op>(
     let n = blocks.len();
     let mut st = Tarjan {
         index: 0,
-        indices: vec![None; n],
+        indices: vec![NO_INDEX; n],
         lowlink: vec![0; n],
         on_stack: vec![false; n],
         stack: Vec::new(),
@@ -671,7 +684,7 @@ fn compute_tarjan_sccs<Op>(
         has_nontrivial_scc: false,
     };
     for block_index in 0..n {
-        if reachable[block_index] && st.indices[block_index].is_none() {
+        if reachable[block_index] && st.indices[block_index] == NO_INDEX {
             strongconnect(block_index, blocks, by_id, reachable, &mut st);
         }
     }
@@ -691,7 +704,7 @@ fn check_any_scc_irreducible<Op>(
     if !sccs.has_nontrivial_scc {
         return false;
     }
-    let mut first_entry_of_scc: Vec<Option<usize>> = vec![None; sccs.scc_sizes.len()];
+    let mut first_entry_of_scc: Vec<u32> = vec![NO_INDEX; sccs.scc_sizes.len()];
     let mut irreducible = false;
     for (u_idx, blk) in blocks.iter().enumerate() {
         if !reachable[u_idx] {
@@ -704,13 +717,13 @@ fn check_any_scc_irreducible<Op>(
             }
             if let Some(&s_idx) = by_id.get(&succ) {
                 let target_scc = sccs.scc_of[s_idx];
-                if target_scc != u_scc && sccs.scc_sizes[target_scc] > 1 {
-                    match first_entry_of_scc[target_scc] {
-                        None => first_entry_of_scc[target_scc] = Some(s_idx),
-                        Some(prev_entry) if prev_entry != s_idx => {
-                            irreducible = true;
-                        }
-                        Some(_) => {}
+                if target_scc != u_scc && sccs.scc_sizes[target_scc as usize] > 1 {
+                    let s_idx_u32 = u32::try_from(s_idx).expect("block index fits u32");
+                    let prev_entry = first_entry_of_scc[target_scc as usize];
+                    if prev_entry == NO_INDEX {
+                        first_entry_of_scc[target_scc as usize] = s_idx_u32;
+                    } else if prev_entry != s_idx_u32 {
+                        irreducible = true;
                     }
                 }
             }
@@ -727,7 +740,7 @@ fn compute_loop_aware_rpo<Op>(
     by_id: &FlatIdMap<CfgBlockId, usize>,
     entry_id: CfgBlockId,
     reachable: &[bool],
-    scc_of: &[usize],
+    scc_of: &[u32],
 ) -> Vec<CfgBlockId> {
     let n = blocks.len();
     let mut visited = vec![false; n];
@@ -738,7 +751,7 @@ fn compute_loop_aware_rpo<Op>(
         blocks: &[CfgBlock<Op>],
         by_id: &FlatIdMap<CfgBlockId, usize>,
         reachable: &[bool],
-        scc_of: &[usize],
+        scc_of: &[u32],
         visited: &mut [bool],
         postorder: &mut Vec<CfgBlockId>,
     ) {
@@ -799,7 +812,7 @@ impl RpoPredecessors {
 fn build_rpo_predecessors<Op>(
     blocks: &[CfgBlock<Op>],
     by_id: &FlatIdMap<CfgBlockId, usize>,
-    rpo_pos_by_idx: &[Option<usize>],
+    rpo_pos_by_idx: &[u32],
     order: &[CfgBlockId],
 ) -> RpoPredecessors {
     let n_order = order.len();
@@ -808,8 +821,9 @@ fn build_rpo_predecessors<Op>(
     for (u_pos, &u_id) in order.iter().enumerate() {
         for_each_terminator_succ(&blocks[by_id[&u_id]].terminator, |succ| {
             if let Some(&s_idx) = by_id.get(&succ)
-                && let Some(v_pos) = rpo_pos_by_idx[s_idx]
+                && rpo_pos_by_idx[s_idx] != NO_INDEX
             {
+                let v_pos = rpo_pos_by_idx[s_idx] as usize;
                 pred_counts[v_pos] += 1;
                 raw_edges.push((u_pos, v_pos));
             }
@@ -1149,27 +1163,27 @@ fn emit_dispatch_edge_jump(
     out.push(Instruction::Br(loop_depth));
 }
 
-fn find_leftmost_position(parent: &mut [usize], mut node: usize) -> usize {
+fn find_leftmost_position(parent: &mut [u32], mut node: u32) -> u32 {
     let mut root = node;
-    while parent[root] != root {
-        root = parent[root];
+    while parent[root as usize] != root {
+        root = parent[root as usize];
     }
-    while parent[node] != root {
-        let next = parent[node];
-        parent[node] = root;
+    while parent[node as usize] != root {
+        let next = parent[node as usize];
+        parent[node as usize] = root;
         node = next;
     }
     root
 }
 
-fn merge_half_open_into_leftmost(parent: &mut [usize], start_pos: usize, close_pos: usize) {
+fn merge_half_open_into_leftmost(parent: &mut [u32], start_pos: u32, close_pos: u32) {
     if start_pos >= close_pos {
         return;
     }
     let target = find_leftmost_position(parent, start_pos);
     let mut current = find_leftmost_position(parent, close_pos);
     while current > target {
-        parent[current] = target;
+        parent[current as usize] = target;
         current = find_leftmost_position(parent, current - 1);
     }
 }
@@ -1181,34 +1195,34 @@ fn merge_half_open_into_leftmost(parent: &mut [usize], start_pos: usize, close_p
 fn resolve_forward_span_crossings(
     n_order: usize,
     loops: &[(usize, usize)],
-    fwd_open: &mut [Option<usize>],
     fwd_spans: &mut [(usize, usize)],
 ) {
     if n_order == 0 || fwd_spans.is_empty() {
         return;
     }
-    let mut loop_min_start = vec![usize::MAX; n_order];
+    let mut loop_min_start = vec![NO_INDEX; n_order];
     for &(l_start, l_end) in loops {
-        if l_end < n_order && l_start < loop_min_start[l_end] {
-            loop_min_start[l_end] = l_start;
+        let l_start_u32 = u32::try_from(l_start).expect("loop start fits u32");
+        if l_end < n_order && l_start_u32 < loop_min_start[l_end] {
+            loop_min_start[l_end] = l_start_u32;
         }
     }
-    let mut parent: Vec<usize> = (0..n_order).collect();
+    let mut parent: Vec<u32> = (0..u32::try_from(n_order).expect("RPO count fits u32")).collect();
     let mut span_cursor = 0usize;
     for (close_pos, &min_loop_start) in loop_min_start.iter().enumerate() {
         let mut merge_start = min_loop_start;
         if span_cursor < fwd_spans.len() && fwd_spans[span_cursor].0 == close_pos + 1 {
-            let (k_pos, open_pos) = fwd_spans[span_cursor];
+            let open_pos = u32::try_from(fwd_spans[span_cursor].1).expect("open pos fits u32");
             let settled_open = find_leftmost_position(&mut parent, open_pos);
-            fwd_spans[span_cursor].1 = settled_open;
-            fwd_open[k_pos] = Some(settled_open);
+            fwd_spans[span_cursor].1 = settled_open as usize;
             if settled_open < merge_start {
                 merge_start = settled_open;
             }
             span_cursor += 1;
         }
-        if merge_start < close_pos {
-            merge_half_open_into_leftmost(&mut parent, merge_start, close_pos);
+        let close_pos_u32 = close_pos as u32;
+        if merge_start < close_pos_u32 {
+            merge_half_open_into_leftmost(&mut parent, merge_start, close_pos_u32);
         }
     }
 }
@@ -1401,16 +1415,9 @@ mod tests {
         let loops = vec![(1, 4), (2, 4), (5, 7)];
         let initial_spans = vec![(2, 0), (5, 3), (6, 4), (7, 6), (9, 6)];
         let expected = naive_resolve(&loops, &initial_spans);
-        let mut fwd_open = vec![None; n_order];
-        for &(k_pos, open_pos) in &initial_spans {
-            fwd_open[k_pos] = Some(open_pos);
-        }
         let mut actual = initial_spans;
-        resolve_forward_span_crossings(n_order, &loops, &mut fwd_open, &mut actual);
+        resolve_forward_span_crossings(n_order, &loops, &mut actual);
         assert_eq!(actual, expected);
-        for &(k_pos, open_pos) in &actual {
-            assert_eq!(fwd_open[k_pos], Some(open_pos));
-        }
 
         // Case 2: 64-step transitive crossing chain across alternating forward spans and loops.
         let chain_n = 70;
@@ -1423,12 +1430,8 @@ mod tests {
             chain_spans.push((pos + 1, pos.saturating_sub(1)));
         }
         let chain_expected = naive_resolve(&chain_loops, &chain_spans);
-        let mut chain_open = vec![None; chain_n];
-        for &(k_pos, open_pos) in &chain_spans {
-            chain_open[k_pos] = Some(open_pos);
-        }
         let mut chain_actual = chain_spans;
-        resolve_forward_span_crossings(chain_n, &chain_loops, &mut chain_open, &mut chain_actual);
+        resolve_forward_span_crossings(chain_n, &chain_loops, &mut chain_actual);
         assert_eq!(chain_actual, chain_expected);
     }
 }
