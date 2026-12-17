@@ -1,0 +1,27 @@
+use observation_predicate_dag.omg as opd;
+use resident_custody.omg as rc;
+
+public machine spin_predicates_guard_always(
+) -> |opd|::Guard {
+    |opd|::guard_always()
+}
+
+public machine spin_predicates_guard_not(
+    g: |opd|::Guard
+) -> |opd|::Guard {
+    |opd|::guard_not(g)
+}
+
+public machine spin_predicates_guard_eq(
+    a: |opd|::Guard,
+    b: |opd|::Guard
+) -> bool {
+    |opd|::guard_eq(a, b)
+}
+
+public machine spin_predicates_slot_same_location(
+    a: |rc|::ResidentSlot,
+    b: |rc|::ResidentSlot
+) -> bool {
+    |rc|::slot_same_location(a, b)
+}
