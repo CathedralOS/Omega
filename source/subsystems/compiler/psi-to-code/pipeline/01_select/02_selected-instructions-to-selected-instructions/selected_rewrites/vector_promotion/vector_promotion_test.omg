@@ -639,4 +639,67 @@ machine test_wired_vector_promotion_subpackage_entrypoints()
     require_true(!|vpe|::slot_candidate_for_promotion(|sa|::SLOT_OTHER, 32u64));
     require_true(|vpe|::slot_edge_register_escapes(2u32, false));
     require_true(!|vpe|::slot_edge_register_escapes(2u32, true));
+
+    // 5. addressing/address-cse
+    require_true(|vpe|::vp_address_cse_pure_key_eq(1u64, 16u32, 1u64, 16u32));
+    require_true(!|vpe|::vp_address_cse_pure_key_eq(1u64, 16u32, 1u64, 24u32));
+
+    // 6. addressing/address-fold-and-state (arch=0 AArch64: scale=8 aligned <= 4095*8)
+    require_true(|vpe|::vp_address_fold_admitted_offset(16u32, 8u32, 0u8));
+    require_true(!|vpe|::vp_address_fold_admitted_offset(12u32, 8u32, 0u8));
+
+    // 7. addressing/address-mode-fold (ARCH_AARCH64=1 or 0; scale=8: check unscaled 255 vs aligned)
+    require_true(|vpe|::vp_address_mode_offset_admitted(0u8, 16u32, 8u32, false));
+    require_true(!|vpe|::vp_address_mode_offset_admitted(99u8, 16u32, 8u32, false));
+
+    // 8. addressing/pair-memory
+    require_true(|vpe|::vp_pair_memory_select_u16(true, 10u16, 20u16) == 10u16);
+    require_true(|vpe|::vp_pair_memory_select_u16(false, 10u16, 20u16) == 20u16);
+
+    // 9. addressing/pair-memory-and-cleanup
+    require_true(|vpe|::vp_pair_cleanup_is_candidate_kind(1u8));
+    require_true(!|vpe|::vp_pair_cleanup_is_candidate_kind(0u8));
+
+    // 10. control_flow/ccmp
+    require_true(|vpe|::vp_ccmp_cond_invert(0u8) != 0u8);
+
+    // 11. control_flow/flag-ccmp-addr-cse
+    require_true(|vpe|::vp_flag_ccmp_invert_condition(0u8) == 1u8);
+    require_true(|vpe|::vp_flag_ccmp_invert_condition(1u8) == 0u8);
+
+    // 12. control_flow/flag-reuse
+    require_true(|vpe|::vp_flag_reuse_cond_invert(0u8) != 0u8);
+
+    // 13. control_flow/if-convert
+    require_true(|vpe|::vp_if_convert_invert_select_condition(0u8) != 0u8);
+
+    // 14. scalar/encoded-scalar-specialization
+    let settled_flags: [bool; 2] = [false, true];
+    require_true(|vpe|::vp_can_specialize_encoded_scalar_block(true, @settled_flags[..], 0u32, true));
+    require_true(!|vpe|::vp_can_specialize_encoded_scalar_block(true, @settled_flags[..], 1u32, true));
+    require_true(!|vpe|::vp_can_specialize_encoded_scalar_block(false, @settled_flags[..], 0u32, false));
+
+    // 15. scalar/scalar-float-promotion
+    require_true(|vpe|::vp_scalar_float_supported_binary(0u8) || |vpe|::vp_scalar_float_supported_binary(1u8));
+    require_true(!|vpe|::vp_scalar_float_supported_binary(255u8));
+
+    // 16. scalar/scalar-immediates
+    require_true(|vpe|::vp_scalar_imm_is_power_of_two(16u64));
+    require_true(!|vpe|::vp_scalar_imm_is_power_of_two(0u64));
+    require_true(!|vpe|::vp_scalar_imm_is_power_of_two(12u64));
+
+    // 17. scalar/strength-reduce
+    require_true(|vpe|::vp_strength_reduce_wrap_add_u64(10u64, 5u64) == 15u64);
+    require_true(|vpe|::vp_strength_reduce_wrap_add_u64(18446744073709551615u64, 1u64) == 0u64);
+
+    // 18. scalar/strength-reduce-and-cleanup (3 = (1<<1)+1 valid; 13 has popcount 3 -> None)
+    require_true(|vpe|::vp_strength_reduce_cleanup_mul_valid(3u64, 3u8, 3u8));
+    require_true(!|vpe|::vp_strength_reduce_cleanup_mul_valid(13u64, 3u8, 3u8));
+
+    // 19. vectors/packed-inst-promotion
+    require_true(|vpe|::vp_packed_classify_memory_access_update(0u64, false) != |vpe|::vp_packed_classify_memory_access_update(1u64, false));
+
+    // 20. vectors/vec256-promotion
+    require_true(|vpe|::vp_vec256_splat_lane_mask(1u8) == 255u64);
+    require_true(|vpe|::vp_vec256_splat_lane_mask(2u8) == 65535u64);
 }
