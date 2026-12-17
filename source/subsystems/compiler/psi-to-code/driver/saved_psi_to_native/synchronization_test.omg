@@ -1,0 +1,248 @@
+// Unit tests for native driver synchronization admission screening.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/driver/synchronization.rs`.
+
+use {psi_artifact_codec}/publication/synchronization.omg as codec_sync;
+use synchronization.omg as driver_sync;
+
+public trait DriverSynchronizationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_driver_synchronization_admission_screen()
+    satisfies DriverSynchronizationTests::run
+    crashes? Trap
+{
+    mutable empty_bounds: [|codec_sync|::BoundaryDeclRow; 1];
+    mutable empty_machines: [|codec_sync|::SyncMachineRow; 1];
+    mutable empty_blocks: [|codec_sync|::SyncBlockRow; 1];
+    mutable empty_ops: [|codec_sync|::SyncOperationRow; 1];
+    mutable reached_ids: [u64; 1];
+    reached_ids[0u64] = 1u64;
+
+    // 0. Mirror Rust `an_empty_component_has_no_authorized_root`.
+    let empty_summary: |codec_sync|::SyncModuleSummary = |codec_sync|::SyncModuleSummary {
+        entry_kind: |codec_sync|::ENTRY_NONE,
+        entry_id: 0u64,
+        caller_owned_transfers: false,
+        direct_transfer_closed: false,
+        has_task_activation_demands: false,
+        has_suspension_tables: false,
+        has_callback_applications_or_registrar: false,
+        has_installed_interrupts: false,
+        interrupts_reviewed: true,
+        catalog_all_local: true,
+        registrations_ok: true,
+        has_calling_policy_requests: false
+    };
+    let empty_native: |driver_sync|::DriverSyncAdmissionResult = |driver_sync|::admit_synchronization(
+        @empty_summary,
+        @empty_bounds[0u64..0u64],
+        @empty_machines[0u64..0u64],
+        @empty_blocks[0u64..0u64],
+        @empty_ops[0u64..0u64],
+        @reached_ids[0u64..0u64],
+        |driver_sync|::EXECUTION_ENGINE_NATIVE
+    );
+    let empty_psi: |driver_sync|::DriverSyncAdmissionResult = |driver_sync|::admit_synchronization(
+        @empty_summary,
+        @empty_bounds[0u64..0u64],
+        @empty_machines[0u64..0u64],
+        @empty_blocks[0u64..0u64],
+        @empty_ops[0u64..0u64],
+        @reached_ids[0u64..0u64],
+        |driver_sync|::EXECUTION_ENGINE_PSI
+    );
+    require_true(!empty_native.admitted && empty_native.refusal_kind == |driver_sync|::REFUSAL_NATIVE_INPUT_ADMISSION_FAILED);
+    require_true(!empty_psi.admitted && empty_psi.refusal_kind == |driver_sync|::REFUSAL_NATIVE_INPUT_ADMISSION_FAILED);
+
+    mutable summary: |codec_sync|::SyncModuleSummary = |codec_sync|::SyncModuleSummary {
+        entry_kind: |codec_sync|::ENTRY_MACHINE,
+        entry_id: 1u64,
+        caller_owned_transfers: false,
+        direct_transfer_closed: false,
+        has_task_activation_demands: false,
+        has_suspension_tables: false,
+        has_callback_applications_or_registrar: false,
+        has_installed_interrupts: false,
+        interrupts_reviewed: true,
+        catalog_all_local: true,
+        registrations_ok: true,
+        has_calling_policy_requests: false
+    };
+    mutable machines: [|codec_sync|::SyncMachineRow; 1];
+    machines[0u64] = |codec_sync|::SyncMachineRow {
+        machine_id: 1u64,
+        block_start: 0u64,
+        block_count: 1u64,
+        published_may_block: false,
+        published_may_suspend: false,
+        declared_must_block: false,
+        declared_must_suspend: false,
+        is_callback_registrar_or_body: false
+    };
+    mutable blocks: [|codec_sync|::SyncBlockRow; 1];
+    blocks[0u64] = |codec_sync|::SyncBlockRow {
+        op_start: 0u64,
+        op_count: 1u64,
+        terminator_kind: |codec_sync|::TERM_POLICY_ALLOWED,
+        exit_boundary_id: 0u64,
+        has_assembly_exit: false,
+        has_cleanup_invoke: false
+    };
+    mutable ops: [|codec_sync|::SyncOperationRow; 2];
+    ops[0u64] = |codec_sync|::SyncOperationRow {
+        row: |codec_sync|::sync_row_other(|codec_sync|::TAG_ORDINARY),
+        has_suspension_crossing: false,
+        is_policy_allowed: true,
+        has_direct_callee: false,
+        direct_callee_id: 0u64
+    };
+
+    // 1. Default entry admitted on Native and Psi.
+    let def_native: |driver_sync|::DriverSyncAdmissionResult = |driver_sync|::admit_synchronization(
+        @summary,
+        @empty_bounds[0u64..0u64],
+        @machines[0u64..1u64],
+        @blocks[0u64..1u64],
+        @ops[0u64..1u64],
+        @reached_ids[0u64..0u64],
+        |driver_sync|::EXECUTION_ENGINE_NATIVE
+    );
+    let def_psi: |driver_sync|::DriverSyncAdmissionResult = |driver_sync|::admit_synchronization(
+        @summary,
+        @empty_bounds[0u64..0u64],
+        @machines[0u64..1u64],
+        @blocks[0u64..1u64],
+        @ops[0u64..1u64],
+        @reached_ids[0u64..0u64],
+        |driver_sync|::EXECUTION_ENGINE_PSI
+    );
+    require_true(def_native.admitted && def_native.refusal_kind == |driver_sync|::REFUSAL_NONE);
+    require_true(def_psi.admitted && def_psi.refusal_kind == |driver_sync|::REFUSAL_NONE);
+
+    // 2. Unreviewed suspension tables refuse on both Native and Psi.
+    summary.has_suspension_tables = true;
+    require_true(!|driver_sync|::admit_synchronization(
+        @summary,
+        @empty_bounds[0u64..0u64],
+        @machines[0u64..1u64],
+        @blocks[0u64..1u64],
+        @ops[0u64..1u64],
+        @reached_ids[0u64..0u64],
+        |driver_sync|::EXECUTION_ENGINE_NATIVE
+    ).admitted);
+    require_true(!|driver_sync|::admit_synchronization(
+        @summary,
+        @empty_bounds[0u64..0u64],
+        @machines[0u64..1u64],
+        @blocks[0u64..1u64],
+        @ops[0u64..1u64],
+        @reached_ids[0u64..0u64],
+        |driver_sync|::EXECUTION_ENGINE_PSI
+    ).admitted);
+
+    // 3. Component with no default entry falls back to reached[0] without dropping obligations.
+    summary.entry_kind = |codec_sync|::ENTRY_NONE;
+    summary.entry_id = 0u64;
+    require_true(!|driver_sync|::admit_synchronization(
+        @summary,
+        @empty_bounds[0u64..0u64],
+        @machines[0u64..1u64],
+        @blocks[0u64..1u64],
+        @ops[0u64..1u64],
+        @reached_ids[0u64..1u64],
+        |driver_sync|::EXECUTION_ENGINE_NATIVE
+    ).admitted);
+    summary.has_suspension_tables = false;
+    require_true(|driver_sync|::admit_synchronization(
+        @summary,
+        @empty_bounds[0u64..0u64],
+        @machines[0u64..1u64],
+        @blocks[0u64..1u64],
+        @ops[0u64..1u64],
+        @reached_ids[0u64..1u64],
+        |driver_sync|::EXECUTION_ENGINE_NATIVE
+    ).admitted);
+    require_true(!|driver_sync|::admit_synchronization(
+        @summary,
+        @empty_bounds[0u64..0u64],
+        @machines[0u64..1u64],
+        @blocks[0u64..1u64],
+        @ops[0u64..1u64],
+        @reached_ids[0u64..0u64],
+        |driver_sync|::EXECUTION_ENGINE_NATIVE
+    ).admitted);
+
+    // Clearing blocks refuses even with an authorized component root.
+    machines[0u64].block_count = 0u64;
+    require_true(!|driver_sync|::admit_synchronization(
+        @summary,
+        @empty_bounds[0u64..0u64],
+        @machines[0u64..1u64],
+        @blocks[0u64..1u64],
+        @ops[0u64..1u64],
+        @reached_ids[0u64..1u64],
+        |driver_sync|::EXECUTION_ENGINE_NATIVE
+    ).admitted);
+
+    // 4. Mirror Rust `checked_assembly_is_admitted_for_native_lowering_and_refused_for_psi`.
+    summary.entry_kind = |codec_sync|::ENTRY_MACHINE;
+    summary.entry_id = 1u64;
+    machines[0u64].block_count = 1u64;
+    blocks[0u64].op_count = 2u64;
+    ops[1u64] = |codec_sync|::SyncOperationRow {
+        row: |codec_sync|::sync_row_other(|codec_sync|::TAG_HARDWARE_OP),
+        has_suspension_crossing: false,
+        is_policy_allowed: true,
+        has_direct_callee: false,
+        direct_callee_id: 0u64
+    };
+    let hw_native: |driver_sync|::DriverSyncAdmissionResult = |driver_sync|::admit_synchronization(
+        @summary,
+        @empty_bounds[0u64..0u64],
+        @machines[0u64..1u64],
+        @blocks[0u64..1u64],
+        @ops[0u64..2u64],
+        @reached_ids[0u64..0u64],
+        |driver_sync|::EXECUTION_ENGINE_NATIVE
+    );
+    let hw_psi: |driver_sync|::DriverSyncAdmissionResult = |driver_sync|::admit_synchronization(
+        @summary,
+        @empty_bounds[0u64..0u64],
+        @machines[0u64..1u64],
+        @blocks[0u64..1u64],
+        @ops[0u64..2u64],
+        @reached_ids[0u64..0u64],
+        |driver_sync|::EXECUTION_ENGINE_PSI
+    );
+    require_true(hw_native.admitted && hw_native.refusal_kind == |driver_sync|::REFUSAL_NONE);
+    require_true(!hw_psi.admitted && hw_psi.refusal_kind == |driver_sync|::REFUSAL_NATIVE_INPUT_ADMISSION_FAILED && hw_psi.machine_id == 1u64
+        && hw_psi.tag == |codec_sync|::TAG_HARDWARE_OP);
+
+    // 5. Unknown execution engine fails closed.
+    let bad_engine: |driver_sync|::DriverSyncAdmissionResult = |driver_sync|::admit_synchronization(
+        @summary,
+        @empty_bounds[0u64..0u64],
+        @machines[0u64..1u64],
+        @blocks[0u64..1u64],
+        @ops[0u64..2u64],
+        @reached_ids[0u64..0u64],
+        99u8
+    );
+    require_true(!bad_engine.admitted && bad_engine.refusal_kind == |driver_sync|::REFUSAL_NATIVE_INPUT_ADMISSION_FAILED);
+}

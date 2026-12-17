@@ -1,0 +1,74 @@
+// Screen the immutable input before native lowering. A lowered call still
+// needs provider admission. This check cannot authorize a binding or attest
+// to the generated instructions.
+// 1:1 Omega port of `source-rust/subsystems/compiler/psi-to-code/driver/synchronization.rs`.
+
+use {psi_artifact_codec}/publication/synchronization.omg as codec_sync;
+
+public const EXECUTION_ENGINE_NATIVE: u8 = 0u8;
+public const EXECUTION_ENGINE_PSI: u8 = 1u8;
+
+public const REFUSAL_NONE: u8 = 0u8;
+public const REFUSAL_NATIVE_INPUT_ADMISSION_FAILED: u8 = 1u8;
+
+public data DriverSyncAdmissionResult [copy] {
+    admitted: bool;
+    refusal_kind: u8;
+    machine_id: u64;
+    tag: u8;
+}
+
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/driver/synchronization.rs::admit`.
+// A cohort or exported component may have no default entry. The execution scope
+// has already selected its roots. Any member suffices for the module membership
+// check because every body is scanned; this never selects or changes the actual entry.
+public machine admit_synchronization(
+    summary: @|codec_sync|::SyncModuleSummary,
+    boundaries: @[|codec_sync|::BoundaryDeclRow],
+    machines: @[|codec_sync|::SyncMachineRow],
+    blocks: @[|codec_sync|::SyncBlockRow],
+    ops: @[|codec_sync|::SyncOperationRow],
+    reached: @[u64],
+    engine: u8
+) -> DriverSyncAdmissionResult {
+    let eff_kind: u8 = match summary.entry_kind != |codec_sync|::ENTRY_NONE {
+        true -> summary.entry_kind,
+        false ->
+            match reached.length > 0u64 {
+                true -> |codec_sync|::ENTRY_MACHINE,
+                false -> |codec_sync|::ENTRY_NONE
+            }
+    };
+    let eff_id: u64 = match summary.entry_kind != |codec_sync|::ENTRY_NONE {
+        true -> summary.entry_id,
+        false ->
+            match reached.length > 0u64 {
+                true -> reached[0u64],
+                false -> 0u64
+            }
+    };
+    let review: |codec_sync|::SyncReviewResult = match engine {
+        0u8 -> |codec_sync|::first_unreviewed_publication_row(summary, boundaries, machines, blocks, ops, eff_kind, eff_id),
+        1u8 -> |codec_sync|::first_unreviewed_row(summary, boundaries, machines, blocks, ops, eff_kind, eff_id),
+        _ -> |codec_sync|::SyncReviewResult {
+                admitted: false,
+                machine_id: 0u64,
+                tag: |codec_sync|::TAG_MISSING_ENTRY_OR_EMPTY
+            }
+    };
+    match review.admitted {
+        true -> DriverSyncAdmissionResult {
+                admitted: true,
+                refusal_kind: REFUSAL_NONE,
+                machine_id: 0u64,
+                tag: 0u8
+            },
+        false ->
+            DriverSyncAdmissionResult {
+                admitted: false,
+                refusal_kind: REFUSAL_NATIVE_INPUT_ADMISSION_FAILED,
+                machine_id: review.machine_id,
+                tag: review.tag
+            }
+    }
+}

@@ -1,6 +1,8 @@
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
 use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_codec}/publication/synchronization.omg as codec_sync;
+use synchronization.omg as driver_sync;
 
 public machine compile_saved_psi(
     artifact_bytes: @[u8],
@@ -10,4 +12,16 @@ public machine compile_saved_psi(
     image_output: @mutable [u8]
 ) -> |pipeline|::CanonicalNativeResult {
     |bridge|::compile_psiart_v4_via_canonical_native_pipeline_with_limits(artifact_bytes, load_limits, selected_profile, workspace, image_output)
+}
+
+public machine admit_driver_synchronization(
+    summary: @|codec_sync|::SyncModuleSummary,
+    boundaries: @[|codec_sync|::BoundaryDeclRow],
+    machines: @[|codec_sync|::SyncMachineRow],
+    blocks: @[|codec_sync|::SyncBlockRow],
+    ops: @[|codec_sync|::SyncOperationRow],
+    reached: @[u64],
+    engine: u8
+) -> |driver_sync|::DriverSyncAdmissionResult {
+    |driver_sync|::admit_synchronization(summary, boundaries, machines, blocks, ops, reached, engine)
 }

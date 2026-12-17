@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use saved_psi_to_native_test.omg as saved_psi_tests;
+use synchronization_test.omg as sync_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -18,4 +19,5 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/image-pe" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/image-macho" }));
     _ = builder.tests.group::<|saved_psi_tests|::SavedPsiToNativeTests::run, |saved_psi_tests|::with_saved_psi_bufs>();
+    _ = builder.tests.group::<|sync_tests|::DriverSynchronizationTests::run>();
 }
