@@ -888,23 +888,7 @@ fn resolve_machine_body(
     for (state_ordinal, &state_handle) in ast.items.state_handles(machine.states).iter().enumerate()
     {
         let state = ast.items.state(state_handle);
-        let state_name_id = symbols.intern_identifier(ast, &state.name);
-        let state_scope = symbols
-            .find_direct_child_by_name_and_kind(
-                machine_scope,
-                state_name_id,
-                SideTableSymbolKind::State,
-            )
-            .unwrap_or_else(|| {
-                symbols.insert_symbol(
-                    SideTableSymbolKind::State,
-                    Some(machine_scope),
-                    state_name_id,
-                    source_id,
-                    false,
-                    None,
-                )
-            });
+        let state_scope = symbols.state_scope(ast, machine_scope, &state.name, source_id);
         if state_ordinal == 0 {
             entry_state_scope = Some(state_scope);
         }

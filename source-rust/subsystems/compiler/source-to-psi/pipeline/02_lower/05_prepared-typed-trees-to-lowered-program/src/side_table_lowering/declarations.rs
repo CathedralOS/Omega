@@ -1347,7 +1347,9 @@ fn plan_machine_states(
                 }
             }
         }
-        if let Some(state_node) = state {
+        if let Some(state_node) = state
+            && state_node.name.is_source_backed()
+        {
             let state_name = state_node.name.as_str(context.syntax).to_owned();
             context.bind_state_machine(source, spec_id, state_name, machine_id);
         }
