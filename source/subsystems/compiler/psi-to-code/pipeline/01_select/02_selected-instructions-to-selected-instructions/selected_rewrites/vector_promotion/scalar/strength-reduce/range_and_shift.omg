@@ -947,7 +947,7 @@ machine fuse_block_loop(
         true -> fused_acc,
         false -> {
             let did_narrow_or_test: bool = match is_aarch64 {
-                true -> try_narrow_fold(insts, deleted, defs, @uses, settlements, settlement_count, k),
+                true -> try_narrow_fold(insts, deleted, defs, @uses[..], settlements, settlement_count, k),
                 false -> false
             };
             let did_extract: bool = match did_narrow_or_test {
