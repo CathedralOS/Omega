@@ -24,8 +24,10 @@ use checks::{
     signal_wait, substitute_resource,
 };
 use transfer::{
-    JoinEdge, apply_callee_summary, apply_store_to_targets, bind_returned_value,
-    capture_argument_binding, declared_callee_may_crash, intersect_stores,
+    BLOCK_IN_QUEUE, BLOCK_LOOP_HEADER, BLOCK_MAY_BLOCK, BLOCK_MAY_CRASH, BLOCK_MAY_HAVE_CRASHED,
+    BLOCK_PRECEDED_BY_LATER_RPO_WAIT, BLOCK_REACHABLE, BLOCK_SAW_UNMASKED_SET,
+    BLOCK_SAW_UNMASKED_VAL, JoinEdge, apply_callee_summary, apply_store_to_targets,
+    bind_returned_value, capture_argument_binding, declared_callee_may_crash, intersect_stores,
     must_execute_without_crash, propagate_edge, resolve_callback_targets, resolve_resource,
     rpo_reachable_blocks, substitute_binding, substitute_in_bindings, union_held,
 };

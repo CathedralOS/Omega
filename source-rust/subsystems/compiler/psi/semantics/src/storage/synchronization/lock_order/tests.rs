@@ -878,12 +878,11 @@ fn a_join_keeps_every_possible_lock_per_record_field() {
     let field = |n| StructuralPathSegment::Field(terminal_psi::TerminalIdentityIndex(n));
     for alternatives in [[2, 3], [3, 2]] {
         let mut places = [Facts::default()];
-        let mut reachable = [false];
+        let mut block_flags = [0u16];
         let mut held = [vec![]];
         let mut stores = [None];
         let mut masks = [None];
-        let mut queue = vec![];
-        let mut queued = [false];
+        let mut queue: Vec<u32> = vec![];
         let mut arrivals = Vec::new();
         for (visit, other) in [alternatives[0], alternatives[1], alternatives[1]]
             .into_iter()
@@ -917,20 +916,19 @@ fn a_join_keeps_every_possible_lock_per_record_field() {
                 &[],
                 &[],
                 MaskState::MayUnmasked,
-                &mut reachable,
+                &mut block_flags,
                 &mut held,
                 &mut stores,
                 &mut masks,
                 &mut places,
                 &mut queue,
-                &mut queued,
             );
             if !arrivals.contains(&(other, 0)) {
                 arrivals.push((other, 0));
             }
-            assert_eq!(queued[0], visit < 2);
+            assert_eq!((block_flags[0] & BLOCK_IN_QUEUE) != 0, visit < 2);
             queue.clear();
-            queued[0] = false;
+            block_flags[0] &= !BLOCK_IN_QUEUE;
         }
         assert_eq!(
             resolve_resource(&places[0], place, &[field(1)]),
