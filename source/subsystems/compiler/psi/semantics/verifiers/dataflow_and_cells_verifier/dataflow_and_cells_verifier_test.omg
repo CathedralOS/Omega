@@ -5,6 +5,7 @@ use dataflow_and_cells_verifier.omg as combined_verifier;
 use descriptor_dataflow_verifier.omg as dataflow_verifier;
 use private_cells_verifier.omg as cells_verifier;
 use spin_termination_verifier.omg as spin_verifier;
+use dataflow_and_cells_verifier_entrypoints.omg as ep;
 use {psi_semantics_descriptor_loan_choices}/loan_choices.omg;
 use {private_cells_activation_and_scalar_access}/private_cells_activation.omg as scalar_access;
 use {private_cells_storage_location}/private_cells_storage_location.omg as cell_location;
@@ -491,4 +492,27 @@ public machine test_combined_dataflow_private_cells_and_spin_gate_twins()
     assert_true(!verdict_stage3.admitted);
     assert_true(verdict_stage3.failing_stage == |combined_verifier|::VERIFIER_STAGE_SPIN_TERMINATION);
     assert_true(verdict_stage3.refusal_code == |spin_verifier|::SPIN_REFUSED_ORBIT_STALLED_OR_SUBJECT);
+}
+
+public machine test_wired_dataflow_and_cells_verifier_entrypoints()
+    satisfies DataflowAndCellsVerifierTests::run
+    crashes? Trap
+{
+    let df_req: |dataflow_verifier|::DescriptorDataflowRequest = valid_dataflow_request();
+    let cells_req: |cells_verifier|::PrivateCellsRequest = valid_private_cells_request();
+    let spin_req: |spin_verifier|::SpinTerminationRequest = valid_spin_request();
+    assert_true(|ep|::dataflow_and_cells_verify_descriptor_dataflow(@df_req).admitted);
+    assert_true(|ep|::dataflow_and_cells_verify_private_cells(@cells_req).admitted);
+    assert_true(|ep|::dataflow_and_cells_verify_spin_termination(@spin_req).admitted);
+
+    let all_req: |combined_verifier|::DataflowCellsSpinRequest = |combined_verifier|::DataflowCellsSpinRequest {
+        dataflow: df_req,
+        private_cells: cells_req,
+        spin: spin_req
+    };
+    assert_true(|ep|::dataflow_and_cells_verify_all(@all_req).admitted);
+
+    mutable bad_spin: |spin_verifier|::SpinTerminationRequest = spin_req;
+    bad_spin.orbit_step = 0u64;
+    assert_true(!|ep|::dataflow_and_cells_verify_spin_termination(@bad_spin).admitted);
 }

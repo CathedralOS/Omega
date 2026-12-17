@@ -1,0 +1,21 @@
+use attribution.omg as attr;
+use meter.omg as mtr;
+use schedule.omg as sch;
+
+public machine work_attr_map_is_empty(
+    m: @|attr|::WorkAttributionMap
+) -> bool {
+    |attr|::attr_map_is_empty(m)
+}
+
+public machine work_payment_with_limit(
+    limit: u64
+) -> |mtr|::PaymentSource {
+    |mtr|::payment_with_limit(limit)
+}
+
+public machine work_terminator_is_single_edge(
+    term_kind: u8
+) -> bool {
+    |sch|::terminator_is_single_edge(term_kind)
+}

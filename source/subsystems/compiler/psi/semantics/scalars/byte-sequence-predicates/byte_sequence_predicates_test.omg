@@ -1,6 +1,7 @@
 use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 use byte_predicate_set.omg as bps;
 use scalar_constants.omg as sc;
+use byte_sequence_predicates_entrypoints.omg as ep;
 
 public trait PsiSemanticsByteSequencePredicatesTests {
     machine run()
@@ -384,4 +385,17 @@ public machine test_byte_result_predicates_with_callee_ensures()
         @ensures_rows[..]
     );
     assert_true(!bad_carrier.ok);
+}
+
+public machine test_wired_byte_sequence_predicates_entrypoints()
+    satisfies PsiSemanticsByteSequencePredicatesTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::byte_sequence_predicates_set_implies(1u8, 1u8));
+    assert_true(!|ep|::byte_sequence_predicates_set_implies(0u8, 1u8));
+
+    mutable rows: [|sc|::ScalarConstant; 1];
+    rows[0u64].id = 42u64;
+    assert_true(|ep|::byte_sequence_predicates_lookup_value_handle(@rows[..], 42u64) == 1u64);
+    assert_true(|ep|::byte_sequence_predicates_lookup_value_handle(@rows[..], 99u64) == 0u64);
 }
