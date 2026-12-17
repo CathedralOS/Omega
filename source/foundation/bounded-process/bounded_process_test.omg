@@ -1,6 +1,7 @@
 // Unit tests for `bounded_process` mirroring `source-rust/foundation/bounded-process`.
 
 use bounded_process.omg as bp;
+use bounded_process_entrypoints.omg as bpep;
 use container_and_windows_job.omg as cwj;
 use linux_spawn_wire.omg as lsw;
 use linux_trampoline.omg as lt;
@@ -852,4 +853,55 @@ public machine test_wired_capture_and_syscalls_policy_twins()
     bad_fd_req.probe_fd = 5u32;
     mutable s5: |cas|::StreamCaptureState = ok_state;
     require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(bad_fd_req, @mutable s5, @allowed_syscalls, 2u64, @retained_fds, 1u64).status == |bp|::CHILD_POLICY_ERR_AMBIENT_FD_LEAK);
+}
+
+public machine test_bounded_process_entrypoints()
+    satisfies BoundedProcessTests::run
+    crashes? Trap
+{
+    // bounded_process
+    let valid_limits: |bp|::BoundedProcessLimits = |bp|::BoundedProcessLimits {
+        cpu_seconds: 10u64,
+        address_space_bytes: 67108864u64,
+        file_size_bytes: 1048576u64,
+        open_files: 64u64,
+        active_processes: 8u64,
+        process_memory_bytes: 33554432u64,
+        aggregate_memory_bytes: 67108864u64
+    };
+    require_true(|bpep|::validate_process_limits(valid_limits) == |bp|::PREP_OK);
+    mutable bad_limits: |bp|::BoundedProcessLimits = valid_limits;
+    bad_limits.cpu_seconds = 0u64;
+    require_true(|bpep|::validate_process_limits(bad_limits) == |bp|::PREP_ERR_INVALID_LIMITS);
+    require_true(|bpep|::validate_retained_descriptor(5i32, false) == |bp|::PREP_OK);
+    require_true(|bpep|::validate_retained_descriptor(5i32, true) == |bp|::PREP_ERR_RETAINED_FD_WITH_PRIVATE_ROOT);
+    require_true(|bpep|::validate_retained_descriptor(2i32, false) == |bp|::PREP_ERR_RETAINED_FD_STANDARD_STREAM);
+
+    // container_and_windows_job
+    require_true(|bpep|::classify_unix_kill_group_result(true, 0i32, false) == |cwj|::TERMINATE_CLOSED);
+    require_true(|bpep|::classify_unix_kill_group_result(false, |cwj|::UNIX_ERRNO_EPERM, true) == |cwj|::TERMINATE_ERROR);
+    let parsed_ok: |cwj|::DescriptorParseResult = |bpep|::parse_private_descriptor_name("12");
+    require_true(parsed_ok.valid && parsed_ok.descriptor == 12i32);
+    let parsed_bad: |cwj|::DescriptorParseResult = |bpep|::parse_private_descriptor_name("abc");
+    require_true(!parsed_bad.valid);
+
+    // host_spawn
+    let start_snap: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot { monotonic_ticks: 100u64, ticks_per_second: 1000u64 };
+    let end_snap: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot { monotonic_ticks: 350u64, ticks_per_second: 1000u64 };
+    require_true(|bpep|::host_elapsed_nanoseconds(start_snap, end_snap) == 250000000u64);
+    require_true(|bpep|::host_elapsed_nanoseconds(end_snap, start_snap) == 0u64);
+
+    // linux_spawn_wire
+    let flags: u32 = |bpep|::build_launch_flags(true, false, true);
+    require_true(flags == (|lsw|::FLAG_CREATE_PRIVATE_FILES | |lsw|::FLAG_HAS_PRIVATE_ROOT));
+    let scm: |lsw|::ScmBatchPlan = |bpep|::plan_scm_rights_batches(3u64, true, false);
+    require_true(scm.total_descriptors == 4u64 && scm.batch_count == 1u64);
+    let scm_zero: |lsw|::ScmBatchPlan = |bpep|::plan_scm_rights_batches(0u64, false, false);
+    require_true(scm_zero.total_descriptors == 0u64 && scm_zero.batch_count == 0u64);
+
+    // linux_trampoline
+    require_true(|bpep|::validate_seccomp_word_byte_count(16u64));
+    require_true(!|bpep|::validate_seccomp_word_byte_count(7u64));
+    let hardening: |lt|::PrivateRootHardeningPlan = |bpep|::plan_private_root_hardening(|lsw|::PURPOSE_REVIEWED_PROGRAM);
+    require_true(hardening.install_seccomp_filter);
 }

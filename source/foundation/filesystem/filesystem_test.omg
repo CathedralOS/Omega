@@ -3,6 +3,7 @@
 // `lock_file.omg`) mirroring `source-rust/foundation/filesystem/` tests.
 
 use directory_mappings.omg as dm;
+use filesystem_entrypoints.omg as fsep;
 use record_file.omg as rf;
 use file_publication.omg as fp;
 use temporary_directory.omg as td;
@@ -682,4 +683,83 @@ public machine test_host_capability_atomic_publication()
 
     let summary: |host_cap|::HostDirSummary = blocks? |host_cap|::summarize_directory(@root, ".");
     require_true(summary.status == |host_cap|::HOST_OK && summary.entry_count == 1u64 && summary.file_count == 1u64);
+}
+
+public machine test_filesystem_entrypoints()
+    satisfies FilesystemTests::run
+    crashes? Trap
+{
+    // bound_directory
+    let split_ok: |bd|::ParentSplitResult = |fsep|::plan_bound_parent("dir/file.txt", true);
+    require_true(split_ok.status == |bd|::BOUND_OK && split_ok.parent_hops == 1u64);
+    let split_bad: |bd|::ParentSplitResult = |fsep|::plan_bound_parent("../escape", true);
+    require_true(split_bad.status == |bd|::BOUND_ERR_INVALID_INPUT);
+    let entry_file: |bd|::StagedEntryDecision = |fsep|::classify_bound_directory_entry(true, false, false, true);
+    require_true(entry_file.status == |bd|::BOUND_OK && entry_file.entry_kind == |bd|::ENTRY_KIND_FILE);
+    let entry_sym: |bd|::StagedEntryDecision = |fsep|::classify_bound_directory_entry(true, true, false, false);
+    require_true(entry_sym.status == |bd|::BOUND_ERR_SYMLINK);
+
+    // capability_and_custody
+    let rel_ok: |cap|::CapabilityPathPlan = |fsep|::plan_capability_relative_path("nested/item.bin");
+    require_true(rel_ok.status == |cap|::PATH_VALID_RELATIVE);
+    let rel_bad: |cap|::CapabilityPathPlan = |fsep|::plan_capability_relative_path("../escape");
+    require_true(rel_bad.status == |cap|::PATH_ERR_ESCAPES_ROOT);
+    let opts: |cap|::OpenOptionsSpec = |fsep|::default_open_options();
+    require_true(!opts.read && !opts.write);
+
+    // directory_mappings
+    require_true(|fsep|::valid_components("pkg/src/main.omg", true));
+    require_true(!|fsep|::valid_components("pkg/../secret", true));
+
+    // file_publication
+    mutable pub_buf: [u8; 64];
+    let pub_ok: |rf|::FormatNameResult = |fsep|::format_staged_publication_name("manifest.bin", 99u64, @mutable pub_buf[..]);
+    require_true(pub_ok.status == |fp|::PUB_OK && pub_ok.len > 0u64);
+    let pub_bad: |rf|::FormatNameResult = |fsep|::format_staged_publication_name("a/b", 99u64, @mutable pub_buf[..]);
+    require_true(pub_bad.status == |fp|::PUB_ERR_INVALID_NAME);
+    let acl_tags: [i32; 1] = [|fp|::ACL_TAG_EXTENDED_ALLOW];
+    require_true(|fsep|::classify_extended_acl(true, true, @acl_tags[..], 1u64) == |fp|::ACL_HAS_ALLOW);
+    require_true(|fsep|::classify_extended_acl(false, false, @acl_tags[..], 0u64) == |fp|::ACL_ERR_MISSING_PATH);
+
+    // host_capability
+    mutable root_bytes: [u8; 512];
+    root_bytes[0u64] = 47u8;
+    root_bytes[1u64] = 114u8;
+    let fake_root: |host_cap|::CapabilityRoot = |host_cap|::CapabilityRoot { path_bytes: root_bytes, path_length: 2u64, valid: true };
+    let confined_ok: |host_cap|::ResolvedHostPath = |fsep|::resolve_confined_path(@fake_root, "sub/file.bin");
+    require_true(confined_ok.status == |host_cap|::HOST_OK && !confined_ok.is_dot);
+    let confined_bad: |host_cap|::ResolvedHostPath = |fsep|::resolve_confined_path(@fake_root, "../escape");
+    require_true(confined_bad.status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
+
+    // lock_file
+    let lock_new: |lf|::LockOpenDecision = |fsep|::evaluate_open_or_create_lock_file(|lf|::CREATE_OUTCOME_OK, false);
+    require_true(lock_new.status == |lf|::LOCK_OPEN_CREATED && lock_new.used_nofollow);
+    let lock_fail: |lf|::LockOpenDecision = |fsep|::evaluate_open_or_create_lock_file(|lf|::CREATE_OUTCOME_OTHER_ERROR, false);
+    require_true(lock_fail.status == |lf|::LOCK_ERR_CREATE_FAILED);
+
+    // record_file
+    require_true(|fsep|::is_single_file_name("index.bin"));
+    require_true(!|fsep|::is_single_file_name("dir/index.bin"));
+    let lim: |rf|::RecordFileLimits = |rf|::RecordFileLimits { maximum_bytes: 1024u64 };
+    require_true(|fsep|::enforce_record_byte_limit(512u64, lim) == |rf|::REC_FILE_OK);
+    require_true(|fsep|::enforce_record_byte_limit(2048u64, lim) == |rf|::REC_FILE_ERR_BYTE_LIMIT);
+
+    // temporary_directory
+    mutable tmp_buf: [u8; 64];
+    let tmp_ok: |rf|::FormatNameResult = |fsep|::format_temporary_directory_name("stage", 12u64, 3u64, @mutable tmp_buf[..]);
+    require_true(tmp_ok.status == |td|::TEMP_DIR_OK && tmp_ok.len > 0u64);
+    let tmp_bad: |rf|::FormatNameResult = |fsep|::format_temporary_directory_name("bad/name", 12u64, 3u64, @mutable tmp_buf[..]);
+    require_true(tmp_bad.status == |td|::TEMP_DIR_ERR_INVALID_PURPOSE);
+
+    // windows_capability
+    let good_wide: [u16; 3] = [102u16, 111u16, 111u16];
+    let bad_wide: [u16; 3] = [102u16, 92u16, 111u16];
+    require_true(|fsep|::validate_windows_wide_component(@good_wide[..]));
+    require_true(!|fsep|::validate_windows_wide_component(@bad_wide[..]));
+    mutable read_opts: |cap|::OpenOptionsSpec = opts;
+    read_opts.read = true;
+    let win_ok: |wcap|::WindowsOpenPlan = |fsep|::plan_windows_capability_open(false, @read_opts);
+    require_true(win_ok.status == |wcap|::WIN_OPEN_OK);
+    let win_bad: |wcap|::WindowsOpenPlan = |fsep|::plan_windows_capability_open(false, @opts);
+    require_true(win_bad.status == |wcap|::WIN_OPEN_ERR_NO_ACCESS_MODE);
 }

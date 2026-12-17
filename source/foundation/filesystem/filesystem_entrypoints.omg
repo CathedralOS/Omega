@@ -1,0 +1,120 @@
+// Canonical package entrypoints wiring all nine sibling modules of
+// `source/foundation/filesystem`.
+
+use bound_directory.omg as bd;
+use capability_and_custody.omg as cap;
+use directory_mappings.omg as dm;
+use file_publication.omg as fp;
+use host_capability.omg as hc;
+use lock_file.omg as lf;
+use record_file.omg as rf;
+use temporary_directory.omg as td;
+use windows_capability.omg as wc;
+
+public machine plan_bound_parent(
+    relative: @[u8],
+    reject_colon: bool
+) -> |bd|::ParentSplitResult
+    reaches none
+{
+    |bd|::plan_bound_parent(relative, reject_colon)
+}
+
+public machine classify_bound_directory_entry(
+    is_utf8_name: bool,
+    is_symlink: bool,
+    is_dir: bool,
+    is_file: bool
+) -> |bd|::StagedEntryDecision
+    reaches none
+{
+    |bd|::classify_bound_directory_entry(is_utf8_name, is_symlink, is_dir, is_file)
+}
+
+public machine plan_capability_relative_path(
+    path_bytes: @[u8]
+) -> |cap|::CapabilityPathPlan {
+    |cap|::plan_capability_relative_path(path_bytes)
+}
+
+public machine default_open_options(
+) -> |cap|::OpenOptionsSpec {
+    |cap|::default_open_options()
+}
+
+public machine valid_components(
+    spelling: @[u8],
+    reject_colon: bool
+) -> bool
+    reaches none
+{
+    |dm|::valid_components(spelling, reject_colon)
+}
+
+public machine format_staged_publication_name(
+    file_name: @[u8],
+    process_id: u64,
+    output: @mutable [u8]
+) -> |rf|::FormatNameResult {
+    |fp|::format_staged_publication_name(file_name, process_id, output)
+}
+
+public machine classify_extended_acl(
+    acl_present: bool,
+    path_exists: bool,
+    tags: @[i32],
+    tag_count: u64
+) -> u8 {
+    |fp|::classify_extended_acl(acl_present, path_exists, tags, tag_count)
+}
+
+public machine resolve_confined_path(
+    root: @|hc|::CapabilityRoot,
+    relative_path: @[u8]
+) -> |hc|::ResolvedHostPath {
+    |hc|::resolve_confined_path(root, relative_path)
+}
+
+public machine evaluate_open_or_create_lock_file(
+    create_new_outcome: u8,
+    existing_open_ok: bool
+) -> |lf|::LockOpenDecision
+    reaches none
+{
+    |lf|::evaluate_open_or_create_lock_file(create_new_outcome, existing_open_ok)
+}
+
+public machine is_single_file_name(
+    path: @[u8]
+) -> bool {
+    |rf|::is_single_file_name(path)
+}
+
+public machine enforce_record_byte_limit(
+    actual: u64,
+    limits: |rf|::RecordFileLimits
+) -> u8 {
+    |rf|::enforce_record_byte_limit(actual, limits)
+}
+
+public machine format_temporary_directory_name(
+    purpose: @[u8],
+    process_id: u64,
+    sequence_number: u64,
+    output: @mutable [u8]
+) -> |rf|::FormatNameResult {
+    |td|::format_temporary_directory_name(purpose, process_id, sequence_number, output)
+}
+
+public machine validate_windows_wide_component(
+    wide_units: @[u16]
+) -> bool {
+    |wc|::validate_windows_wide_component(wide_units)
+}
+
+public machine plan_windows_capability_open(
+    is_dot_path: bool,
+    options: @|cap|::OpenOptionsSpec
+) -> |wc|::WindowsOpenPlan {
+    |wc|::plan_windows_capability_open(is_dot_path, options)
+}
