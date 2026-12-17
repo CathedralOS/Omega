@@ -1025,14 +1025,16 @@ fn validate_frame_layout_plan(
             {
                 return Err(Error::NonCanonicalLayout);
             }
-            if let Some(backing) = source.local_overlays.get(index).copied().flatten() {
+            if let Some(&backing) = source.local_overlays.get(index)
+                && backing != machine_code::frame_demands::NO_LOCAL_OVERLAY
+            {
+                let backing = backing as usize;
                 if backing >= row.local_storage_slots.len()
                     || source
                         .local_overlays
                         .get(backing)
                         .copied()
-                        .flatten()
-                        .is_some()
+                        .is_some_and(|owner| owner != machine_code::frame_demands::NO_LOCAL_OVERLAY)
                     || row.local_storage_slots[backing].size_bytes < placed.size_bytes
                     || row.local_storage_slots[backing].alignment_bytes < placed.alignment_bytes
                     || placed.frame_offset_bytes

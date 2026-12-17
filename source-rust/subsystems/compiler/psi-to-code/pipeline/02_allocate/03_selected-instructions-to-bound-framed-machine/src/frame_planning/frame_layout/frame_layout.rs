@@ -175,7 +175,7 @@ fn function_layout(
     writes_link_register: bool,
     outgoing_arguments: &[selected_instructions::SelectedOutgoingArgumentSlot],
     local_storage: &[selected_instructions::SelectedLocalStorageSlot],
-    local_overlays: &[Option<usize>],
+    local_overlays: &[u32],
     stable_address_loans: Vec<selected_instructions::LocalStorageSlotId>,
     callee_save_area_bytes: u64,
     mut callee_save_slots: Vec<CalleeSaveFrameSlot>,
@@ -397,7 +397,13 @@ fn function_layout(
         local_storage_slots
             .iter()
             .enumerate()
-            .filter(|(i, _)| local_overlays.get(*i).copied().flatten().is_none())
+            .filter(|(i, _)| {
+                local_overlays
+                    .get(*i)
+                    .copied()
+                    .unwrap_or(machine_code::frame_demands::NO_LOCAL_OVERLAY)
+                    == machine_code::frame_demands::NO_LOCAL_OVERLAY
+            })
             .map(|(_, slot)| {
                 (
                     slot.id,
@@ -439,7 +445,7 @@ fn place_local_slots(
     area: &mut FrameArea,
     stack_alignment: u16,
     local_storage: &[selected_instructions::SelectedLocalStorageSlot],
-    local_overlays: &[Option<usize>],
+    local_overlays: &[u32],
     stable_address_loans: &[selected_instructions::LocalStorageSlotId],
 ) -> Result<Vec<machine_code::LocalStorageFrameSlot>, TargetFrameLayoutError> {
     let mut padding = LocalFramePadding::default();
@@ -461,7 +467,12 @@ fn place_local_slots(
             size_bytes: slot.byte_size,
             alignment_bytes: slot.alignment,
         };
-        if local_overlays.get(index).copied().flatten().is_none() {
+        if local_overlays
+            .get(index)
+            .copied()
+            .unwrap_or(machine_code::frame_demands::NO_LOCAL_OVERLAY)
+            == machine_code::frame_demands::NO_LOCAL_OVERLAY
+        {
             if let Some(offset) = padding.take(&placed, stack_alignment) {
                 placed.frame_offset_bytes = offset;
             } else {
@@ -476,17 +487,21 @@ fn place_local_slots(
         }
         local_storage_slots.push(placed);
     }
-    for (i, owner) in local_overlays.iter().enumerate() {
-        let Some(owner) = *owner else {
+    for (i, &owner) in local_overlays.iter().enumerate() {
+        if owner == machine_code::frame_demands::NO_LOCAL_OVERLAY {
             continue;
-        };
+        }
+        let owner = owner as usize;
         let home = local_storage_slots
             .get(owner)
             .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?;
         let member = local_storage
             .get(i)
             .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?;
-        if local_overlays.get(owner).copied().flatten().is_some()
+        if local_overlays
+            .get(owner)
+            .copied()
+            .is_some_and(|backing| backing != machine_code::frame_demands::NO_LOCAL_OVERLAY)
             || home.size_bytes < member.byte_size
             || home.alignment_bytes < member.alignment
         {

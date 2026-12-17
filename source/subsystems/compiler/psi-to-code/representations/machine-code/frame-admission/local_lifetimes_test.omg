@@ -244,6 +244,100 @@ public machine test_shared_storage_checks_geometry_and_pinned_homes(
     require_true(!bufs.coloring.has_backing[5u64]);
 }
 
+public machine test_uniform_interval_coloring_peak_storage_and_pins(
+    bufs: @mutable LocalLifetimesTestBufs
+)
+    satisfies LocalLifetimesTests::run
+    crashes? Trap
+{
+    // 1. Mirrors Rust `uniform_storage_respects_pins_and_later_live_ranges`:
+    //    3 equal-geometry slots (64, 16); slot 0 has two ranges {[0,0], [5,5]},
+    //    slot 1 has [4,6], slot 2 is pinned [2,2] -> no sharing.
+    //    Then narrow slot 0 to single interval [0,0] -> slot 1 shares home 0, slot 2 stays private.
+    bufs.slots[0u64] = |ll|::OverlaySlotGeometry { byte_size: 64u32, alignment: 16u32 };
+    bufs.slots[1u64] = |ll|::OverlaySlotGeometry { byte_size: 64u32, alignment: 16u32 };
+    bufs.slots[2u64] = |ll|::OverlaySlotGeometry { byte_size: 64u32, alignment: 16u32 };
+
+    |ll|::local_lifetime_init(@mutable bufs.lifetimes[0u64]);
+    require_true(|ll|::local_lifetime_push_occupied(@mutable bufs.lifetimes[0u64], 0u64, 0u64));
+    require_true(|ll|::local_lifetime_push_occupied(@mutable bufs.lifetimes[0u64], 5u64, 5u64));
+    |ll|::local_lifetime_init(@mutable bufs.lifetimes[1u64]);
+    require_true(|ll|::local_lifetime_push_occupied(@mutable bufs.lifetimes[1u64], 4u64, 6u64));
+    |ll|::local_lifetime_init(@mutable bufs.lifetimes[2u64]);
+    require_true(|ll|::local_lifetime_push_occupied(@mutable bufs.lifetimes[2u64], 2u64, 2u64));
+    bufs.lifetimes[2u64].pinned = true;
+
+    |ll|::color_local_storage_overlays(@bufs.slots[..], @bufs.lifetimes[..], 3u64, @mutable bufs.coloring);
+    require_true(!bufs.coloring.has_any_sharing);
+
+    |ll|::local_lifetime_init(@mutable bufs.lifetimes[0u64]);
+    require_true(|ll|::local_lifetime_push_occupied(@mutable bufs.lifetimes[0u64], 0u64, 0u64));
+    |ll|::color_local_storage_overlays(@bufs.slots[..], @bufs.lifetimes[..], 3u64, @mutable bufs.coloring);
+    require_true(bufs.coloring.has_any_sharing);
+    require_true(!bufs.coloring.has_backing[0u64]);
+    require_true(bufs.coloring.has_backing[1u64] && bufs.coloring.backing_slot[1u64] == 0u64);
+    require_true(!bufs.coloring.has_backing[2u64]);
+
+    // 2. Mirrors Rust `uniform_intervals_use_exactly_peak_storage`:
+    //    Adversarial slot order [1,1], [1,2], [3,3], [2,3] requires only 2 homes
+    //    (peak occupancy == 2), whereas slot-order first-fit allocates 3 homes.
+    //    In start order: slot 0 [1,1] -> home 0; slot 1 [1,2] -> home 1;
+    //    slot 3 [2,3] -> reuses home 0 (last_use 1 < 2); slot 2 [3,3] -> reuses home 1 (last_use 2 < 3).
+    bufs.slots[3u64] = |ll|::OverlaySlotGeometry { byte_size: 64u32, alignment: 16u32 };
+    |ll|::local_lifetime_init(@mutable bufs.lifetimes[0u64]);
+    require_true(|ll|::local_lifetime_push_occupied(@mutable bufs.lifetimes[0u64], 1u64, 1u64));
+    |ll|::local_lifetime_init(@mutable bufs.lifetimes[1u64]);
+    require_true(|ll|::local_lifetime_push_occupied(@mutable bufs.lifetimes[1u64], 1u64, 2u64));
+    |ll|::local_lifetime_init(@mutable bufs.lifetimes[2u64]);
+    require_true(|ll|::local_lifetime_push_occupied(@mutable bufs.lifetimes[2u64], 3u64, 3u64));
+    |ll|::local_lifetime_init(@mutable bufs.lifetimes[3u64]);
+    require_true(|ll|::local_lifetime_push_occupied(@mutable bufs.lifetimes[3u64], 2u64, 3u64));
+
+    |ll|::color_local_storage_overlays(@bufs.slots[..], @bufs.lifetimes[..], 4u64, @mutable bufs.coloring);
+    require_true(bufs.coloring.has_any_sharing);
+    require_true(!bufs.coloring.has_backing[0u64]);
+    require_true(!bufs.coloring.has_backing[1u64]);
+    require_true(bufs.coloring.has_backing[2u64] && bufs.coloring.backing_slot[2u64] == 1u64);
+    require_true(bufs.coloring.has_backing[3u64] && bufs.coloring.backing_slot[3u64] == 0u64);
+
+    // 3. Equal last_use tie-breaking picks the smaller home slot ID (matching Rust BinaryHeap<Reverse<(u32, u32)>>).
+    //    slot 0 [0,2], slot 1 [1,2], slot 2 [3,4] -> slot 2 reuses home 0 (both end at 2, 0 < 1).
+    |ll|::local_lifetime_init(@mutable bufs.lifetimes[0u64]);
+    require_true(|ll|::local_lifetime_push_occupied(@mutable bufs.lifetimes[0u64], 0u64, 2u64));
+    |ll|::local_lifetime_init(@mutable bufs.lifetimes[1u64]);
+    require_true(|ll|::local_lifetime_push_occupied(@mutable bufs.lifetimes[1u64], 1u64, 2u64));
+    |ll|::local_lifetime_init(@mutable bufs.lifetimes[2u64]);
+    require_true(|ll|::local_lifetime_push_occupied(@mutable bufs.lifetimes[2u64], 3u64, 4u64));
+    |ll|::color_local_storage_overlays(@bufs.slots[..], @bufs.lifetimes[..], 3u64, @mutable bufs.coloring);
+    require_true(bufs.coloring.has_any_sharing);
+    require_true(!bufs.coloring.has_backing[0u64]);
+    require_true(!bufs.coloring.has_backing[1u64]);
+    require_true(bufs.coloring.has_backing[2u64] && bufs.coloring.backing_slot[2u64] == 0u64);
+
+    // 4. Negative twin: a private/pinned slot with different geometry prevents the uniform fast path,
+    //    falling back to slot-order general coloring (slot 2 [3,3] takes home 0, slot 3 [2,3] needs home 3).
+    bufs.slots[4u64] = |ll|::OverlaySlotGeometry { byte_size: 32u32, alignment: 8u32 };
+    |ll|::local_lifetime_init(@mutable bufs.lifetimes[0u64]);
+    require_true(|ll|::local_lifetime_push_occupied(@mutable bufs.lifetimes[0u64], 1u64, 1u64));
+    |ll|::local_lifetime_init(@mutable bufs.lifetimes[1u64]);
+    require_true(|ll|::local_lifetime_push_occupied(@mutable bufs.lifetimes[1u64], 1u64, 2u64));
+    |ll|::local_lifetime_init(@mutable bufs.lifetimes[2u64]);
+    require_true(|ll|::local_lifetime_push_occupied(@mutable bufs.lifetimes[2u64], 3u64, 3u64));
+    |ll|::local_lifetime_init(@mutable bufs.lifetimes[3u64]);
+    require_true(|ll|::local_lifetime_push_occupied(@mutable bufs.lifetimes[3u64], 2u64, 3u64));
+    |ll|::local_lifetime_init(@mutable bufs.lifetimes[4u64]);
+    require_true(|ll|::local_lifetime_push_occupied(@mutable bufs.lifetimes[4u64], 5u64, 5u64));
+    bufs.lifetimes[4u64].pinned = true;
+
+    |ll|::color_local_storage_overlays(@bufs.slots[..], @bufs.lifetimes[..], 5u64, @mutable bufs.coloring);
+    require_true(bufs.coloring.has_any_sharing);
+    require_true(!bufs.coloring.has_backing[0u64]);
+    require_true(!bufs.coloring.has_backing[1u64]);
+    require_true(bufs.coloring.has_backing[2u64] && bufs.coloring.backing_slot[2u64] == 0u64);
+    require_true(!bufs.coloring.has_backing[3u64]);
+    require_true(!bufs.coloring.has_backing[4u64]);
+}
+
 public machine test_confined_address_reads_and_escape_rejection(
     bufs: @mutable LocalLifetimesTestBufs
 )
@@ -391,7 +485,8 @@ public machine test_confined_address_reads_and_escape_rejection(
         idx: u64,
         count: u64
     )
-        requires idx <= count && count <= blocks.length && count <= visited.length
+        requires idx <= count && count <=
+        blocks.length && count <= visited.length
         terminates by count - idx
     {
         transition idx < count {

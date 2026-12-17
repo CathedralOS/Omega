@@ -174,10 +174,13 @@ pub fn validate_frame_root(
                 if index > 0 && row.local_storage_slots[index - 1].id >= local.id {
                     strictly_increasing = false;
                 }
-                if let Some(backing) = overlays.get(index).copied().flatten() {
-                    if row.local_storage_slots[backing].frame_offset_bytes
-                        != placed.frame_offset_bytes
-                    {
+                if let Some(&backing) = overlays.get(index)
+                    && backing != machine_code::frame_demands::NO_LOCAL_OVERLAY
+                {
+                    let Some(backing_slot) = row.local_storage_slots.get(backing as usize) else {
+                        return Err(Error::ArtifactMismatch);
+                    };
+                    if backing_slot.frame_offset_bytes != placed.frame_offset_bytes {
                         return Err(Error::ArtifactMismatch);
                     }
                     continue;
