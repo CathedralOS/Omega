@@ -7,6 +7,7 @@ use {backend_target}/features/aarch64_features.omg as af;
 use {backend_target}/features/x86_features.omg as xf;
 use {backend_calling_conventions}/layout/frame_unwind.omg as fu;
 use {backend_target_x86_64}/model/form_effects.omg as x86_effects;
+use {backend_target_x86_64}/model/catalog_and_effects.omg as x86_ce;
 use {backend_target_x86_64}/model/float_sizes.omg as sizes;
 use {backend_target_x86_64}/model/frame_protocol.omg as tfp;
 use {backend_target_x86_64}/model/physical_model.omg as pm;
@@ -1906,6 +1907,22 @@ machine test_memory_validation_and_effects(
     assert_true(!|mbl|::encode_ordinary_memory(|mbl|::MEM_ADDRESS_OFFSET, 8, 0, 0, 4294967295u32, @mutable bufs.sel_buf[..17]).ok);
     assert_true(!|mbl|::encode_ordinary_memory(|mbl|::MEM_LOAD, 8, 0, 0, 2147483648u32, @mutable bufs.sel_buf[..]).ok);
     assert_true(!|mbl|::encode_ordinary_memory(|mbl|::MEM_STORE, 8, 0, 0, 2147483648u32, @mutable bufs.sel_buf[..]).ok);
+
+    // `#19892`: reusing r12 as the result forces the longest SIB base encoding on every LEA step:
+    //   1 << 31       -> 13 bytes (8 + 5)
+    //   u32::MAX - 1  -> 16 bytes (8 + 8)
+    //   u32::MAX      -> 21 bytes (8 + 8 + 5)
+    // Verify each actual encoded length fits inside `x86_64_machine_effect_decl(MSEM_ADDRESS_OFFSET, 0)`.
+    let addr_decl: |x86_ce|::X86MachineEffectDecl = |x86_ce|::x86_64_machine_effect_decl(|x86_ce|::MSEM_ADDRESS_OFFSET, 0u32);
+    assert_true(addr_decl.ok && addr_decl.min_bytes == 3u16 && addr_decl.has_max && addr_decl.max_bytes == 21u16);
+    let r12_step1: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(|mbl|::MEM_ADDRESS_OFFSET, 8u8, 12u8, 12u8, 2147483648u32, @mutable bufs.sel_buf[..]);
+    assert_true(r12_step1.ok && r12_step1.next_len == 13u64 && r12_step1.next_len >= (addr_decl.min_bytes as u64) && r12_step1.next_len <= (addr_decl.max_bytes as u64));
+    let r12_step2: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(|mbl|::MEM_ADDRESS_OFFSET, 8u8, 12u8, 12u8, 4294967294u32, @mutable bufs.sel_buf[..]);
+    assert_true(r12_step2.ok && r12_step2.next_len == 16u64 && r12_step2.next_len >= (addr_decl.min_bytes as u64) && r12_step2.next_len <= (addr_decl.max_bytes as u64));
+    let r12_step3: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(|mbl|::MEM_ADDRESS_OFFSET, 8u8, 12u8, 12u8, 4294967295u32, @mutable bufs.sel_buf[..]);
+    assert_true(r12_step3.ok && r12_step3.next_len == 21u64 && r12_step3.next_len >= (addr_decl.min_bytes as u64) && r12_step3.next_len <= (addr_decl.max_bytes as u64));
+    // Negative twin: 20-byte buffer cannot fit the worst-case 21-byte r12->r12 projection.
+    assert_true(!|mbl|::encode_ordinary_memory(|mbl|::MEM_ADDRESS_OFFSET, 8u8, 12u8, 12u8, 4294967295u32, @mutable bufs.sel_buf[..20]).ok);
 
     // 4. Indexed & packed memory validation (empty candidate -> MalformedEncoding; alias/overflow rejected).
     let idx_ok: |mve|::SelectedMemoryFootprint = |mve|::encode_and_validate_indexed_memory(

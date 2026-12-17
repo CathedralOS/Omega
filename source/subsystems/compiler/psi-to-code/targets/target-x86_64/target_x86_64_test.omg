@@ -1203,6 +1203,48 @@ machine test_catalog_and_machine_effects(
     let scan: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_SCAN_BYTE_SEQUENCE, 0u32);
     assert_true(scan.ok && scan.min_bytes == 16u16 && scan.max_bytes == 48u16 && scan.memory == |ce|::MEM_SCAN_BYTE_SEQUENCE);
 
+    // `#19892`: full u32 x86-64 address projection (`3..=21` bytes) and memory effect declarations (`memory.rs`).
+    let addr_off: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_ADDRESS_OFFSET, 0u32);
+    assert_true(addr_off.ok && addr_off.memory == |fe|::MEM_NONE && addr_off.trap == |fe|::TRAP_NEVER && addr_off.min_bytes == 3u16 && addr_off.has_max
+        && addr_off.max_bytes == 21u16 && addr_off.read_mask == 1u16 && addr_off.write_mask == 2u16);
+    assert_true(!|ce|::x86_64_machine_effect_decl(|ce|::MSEM_ADDRESS_OFFSET, 1u32).ok);
+
+    let frame_addr: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_FRAME_ADDRESS, 0u32);
+    assert_true(frame_addr.ok && frame_addr.memory == |fe|::MEM_NONE && frame_addr.trap == |fe|::TRAP_NEVER && frame_addr.min_bytes == 4u16 && frame_addr.max_bytes == 23u16
+        && frame_addr.read_mask == 0u16 && frame_addr.write_mask == 1u16);
+
+    let load8: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_LOAD8, 0u32);
+    let load16: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_LOAD16, 0u32);
+    let load32: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_LOAD32, 0u32);
+    let load64: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_LOAD64, 0u32);
+    let store_mem: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_STORE, 0u32);
+    assert_true(load8.ok && load8.min_bytes == 3u16 && load8.max_bytes == 9u16 && load16.ok && load16.min_bytes == 3u16 && load16.max_bytes == 9u16);
+    assert_true(load32.ok && load32.min_bytes == 2u16 && load32.max_bytes == 8u16 && load64.ok && load64.min_bytes == 2u16 && load64.max_bytes == 8u16);
+    assert_true(store_mem.ok && store_mem.min_bytes == 2u16 && store_mem.max_bytes == 9u16 && store_mem.memory == |ce|::MEM_WRITE_POINTER);
+
+    let lp3: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_LOAD_PACKED3, 0u32);
+    let lp7: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_LOAD_PACKED7, 0u32);
+    let sp: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_STORE_PACKED, 0u32);
+    assert_true(lp3.ok && lp3.min_bytes == 38u16 && lp3.max_bytes == 41u16 && lp7.ok && lp7.min_bytes == 98u16 && lp7.max_bytes == 105u16);
+    assert_true(sp.ok && sp.min_bytes == 32u16 && sp.max_bytes == 83u16 && sp.read_mask == 3u16 && sp.write_mask == 4u16);
+
+    let li32: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_LOAD32_INDEXED, 0u32);
+    let li64: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_LOAD_INDEXED64, 0u32);
+    let si: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_STORE_INDEXED, 0u32);
+    assert_true(li32.ok && li32.min_bytes == 3u16 && li32.max_bytes == 5u16 && li64.ok && li64.min_bytes == 4u16 && li64.max_bytes == 9u16);
+    assert_true(si.ok && si.min_bytes == 3u16 && si.max_bytes == 10u16 && si.read_mask == 7u16 && si.write_mask == 0u16);
+
+    let l64f: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_LOAD64_FRAME, 0u32);
+    let s64f: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_STORE64_FRAME, 0u32);
+    let pl128f: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_PACKED_LOAD_128_FRAME, 0u32);
+    let ps128f: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_PACKED_STORE_128_FRAME, 0u32);
+    let lenc: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_LOAD_ENCODED_SCALAR, 0u32);
+    let senc: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_STORE_ENCODED_SCALAR, 0u32);
+    assert_true(l64f.ok && l64f.min_bytes == 4u16 && l64f.max_bytes == 27u16 && s64f.ok && s64f.min_bytes == 4u16 && s64f.max_bytes == 27u16);
+    assert_true(pl128f.ok && pl128f.min_bytes == 4u16 && pl128f.max_bytes == 30u16 && pl128f.write_mask == 3u16 && ps128f.ok && ps128f.max_bytes == 30u16);
+    assert_true(lenc.ok && lenc.min_bytes == 16u16 && !lenc.has_max && senc.ok && senc.min_bytes == 16u16 && !senc.has_max);
+    assert_true(!|ce|::x86_64_machine_effect_decl(|ce|::MSEM_LOAD64_FRAME, 1u32).ok);
+
     let acc_r4: |ce|::X86MachineEffectDecl = |ce|::x86_64_accessor_scalar_effect(false, 4u8);
     let acc_w2: |ce|::X86MachineEffectDecl = |ce|::x86_64_accessor_scalar_effect(true, 2u8);
     assert_true(acc_r4.ok && acc_r4.min_bytes == 2u16 && acc_r4.max_bytes == 8u16 && acc_r4.memory == |ce|::MEM_READ_POINTER);
