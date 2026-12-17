@@ -778,3 +778,26 @@ public machine test_wired_parsed_files_subpackage()
     require_true(!|psbe|::psb_select_single_parsed_file_ok(1u64, false, 1u64));
     require_true(!|psbe|::psb_select_single_parsed_file_ok(1u64, true, 2u64));
 }
+
+public machine test_wired_all_parse_source_batch_direct_modules()
+    satisfies CompilerDriverParseSourceBatchTests::run
+    crashes? Trap
+{
+    // 1. batch_paging + source_bytes
+    let plan: |paging_mod|::PageEnds = |paging_mod|::PageEnds { count: 10u64, files_per_page: 4u64, page_count: 3u64 };
+    let empty_splits: [u64; 0] = [];
+    require_true(|psbe|::psb_page_end(plan, 0u64, @empty_splits[..]) == 4u64);
+    require_true(|psbe|::psb_page_end(plan, 2u64, @empty_splits[..]) == 10u64);
+    require_true(|psbe|::psb_matches_source("hello world", 6u64, "world"));
+    require_true(!|psbe|::psb_matches_source("hello world", 6u64, "omega"));
+
+    // 2. import_advisories + parsed_unit_table + toolchain_store
+    mutable empty_adv: [|advisories|::AdvisoryEntry; 0] = [];
+    |psbe|::psb_use_queried_file(@mutable empty_adv[..], 0u64, 0u64, 1u64);
+    let cat: |units|::ForkedSourceCatalogue = |psbe|::psb_fork_source_catalogue(5u64);
+    require_true(cat.base_admitted_count == 5u64 && cat.admitted_count == 5u64);
+    mutable store: |toolchain_store|::RetainedParseStore;
+    store.count = 3u64;
+    |psbe|::psb_clear_in_process_parses(@mutable store);
+    require_true(store.count == 0u64);
+}

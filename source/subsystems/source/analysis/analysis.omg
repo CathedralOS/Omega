@@ -8,7 +8,12 @@ use timings.omg;
 use layout/ordering.omg;
 use layout/constraints.omg;
 use layout/layout.omg;
+use access/access.omg as sa_acc;
+use allocation/allocation.omg as sa_alloc;
 use allocation/visits.omg;
+use wire/wire.omg as sa_wire;
+use wire/decode.omg as sa_dec;
+use wire/encode.omg as sa_enc;
 
 public const ANALYZE_OK: u8 = 0u8;
 public const ANALYZE_ERR_CONFIG: u8 = 1u8;
@@ -544,4 +549,61 @@ public machine analyze_padding_module(
             }
         }
     }
+}
+
+public machine analysis_operation_is_independent(
+    op_kind: u8,
+    uses_storage: bool
+) -> bool {
+    |sa_acc|::operation_is_independent(op_kind, uses_storage)
+}
+
+public machine analysis_allocation_eligible(
+    has_requested: bool,
+    requested: u64,
+    has_bound: bool,
+    bound: u64,
+    minimum: u64
+) -> bool {
+    |sa_alloc|::allocation_eligible(has_requested, requested, has_bound, bound, minimum)
+}
+
+public machine analysis_decode_report(
+    input: @[u8],
+    input_length: u64,
+    strings_scratch: @mutable [|model|::TextSlice],
+    identities_scratch: @mutable [|sa_wire|::WireIdentityEntry],
+    text_pool_out: @mutable [u8],
+    findings_out: @mutable [|model|::Finding],
+    padding_fields_out: @mutable [|model|::Field],
+    padding_orders_out: @mutable [u32],
+    sparse_fields_out: @mutable [|model|::TextSlice]
+) -> |sa_dec|::DecodeOutcome
+    requires input_length <= input.length
+{
+    |sa_dec|::decode_report(
+        input,
+        input_length,
+        strings_scratch,
+        identities_scratch,
+        text_pool_out,
+        findings_out,
+        padding_fields_out,
+        padding_orders_out,
+        sparse_fields_out
+    )
+}
+
+public machine analysis_encode_report(
+    report: |model|::ReportHeader,
+    text_pool: @[u8],
+    findings: @[|model|::Finding],
+    padding_fields: @[|model|::Field],
+    padding_orders: @[u32],
+    sparse_fields: @[|model|::TextSlice],
+    strings_scratch: @mutable [|model|::TextSlice],
+    identities_scratch: @mutable [|sa_wire|::WireIdentityEntry],
+    output: @mutable [u8]
+) -> |sa_enc|::EncodeOutcome {
+    |sa_enc|::encode_report(report, text_pool, findings, padding_fields, padding_orders, sparse_fields, strings_scratch, identities_scratch, output)
 }

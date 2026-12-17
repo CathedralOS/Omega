@@ -1,0 +1,56 @@
+// Canonical entrypoint facade for `build_time_evaluation`, wiring all 6 direct
+// modules (`demand`, `invocations`, `projection`, `receipts`, `scalars`, and
+// `scopes`).
+
+use demand.omg as bt_dm;
+use invocations.omg as bt_inv;
+use projection.omg as bt_prj;
+use receipts.omg as bt_rc;
+use scalars.omg as bt_sc;
+use scopes.omg as bt_scp;
+
+public machine bt_job_handle(
+    job_handles: @[u32],
+    application_id: u64
+) -> u32 {
+    |bt_dm|::job_handle(job_handles, application_id)
+}
+
+public machine bt_same_account(
+    expected_present: bool,
+    expected_id: u64,
+    actual_present: bool,
+    actual_id: u64
+) -> bool {
+    |bt_inv|::same_account(expected_present, expected_id, actual_present, actual_id)
+}
+
+public machine bt_is_finite_family_type_name(
+    type_name: @[u8]
+) -> bool {
+    |bt_prj|::is_finite_family_type_name(type_name)
+}
+
+public machine bt_validate_scalar_charge(
+    schedule_matches: bool,
+    total_units: u64,
+    attribution_units: @[u64],
+    is_evaluate_entry: bool
+) -> u8 {
+    |bt_rc|::validate_scalar_charge(schedule_matches, total_units, attribution_units, is_evaluate_entry)
+}
+
+public machine bt_validate_scope_preconditions(
+    has_deployment: bool,
+    deployment_target_hash: u64,
+    address_model: |bt_sc|::AddressModelSpec,
+    has_import_realizations: bool
+) -> u8 {
+    |bt_sc|::validate_scope_preconditions(has_deployment, deployment_target_hash, address_model, has_import_realizations)
+}
+
+public machine bt_target_scope_key(
+    target_hash: u64
+) -> |bt_scp|::ScopeTargetKey {
+    |bt_scp|::target_scope_key(target_hash)
+}

@@ -2247,3 +2247,57 @@ public machine test_timings_and_finding_deduplication()
     );
     require_true(kept == 1u64);
 }
+
+public machine test_wired_all_source_analysis_modules()
+    satisfies SourceAnalysisTests::run
+    crashes? Trap
+{
+    // 1. access/access + allocation/allocation
+    require_true(!|analysis|::analysis_operation_is_independent(0u8, true));
+    require_true(|analysis|::analysis_allocation_eligible(true, 1024u64, false, 0u64, 64u64));
+    require_true(!|analysis|::analysis_allocation_eligible(true, 16u64, false, 0u64, 64u64));
+
+    // 2. wire/decode + wire/encode
+    let bad_wire: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable str_sc: [|model|::TextSlice; 2];
+    mutable id_sc: [|wire|::WireIdentityEntry; 2];
+    mutable text_out: [u8; 16];
+    mutable find_out: [|model|::Finding; 0] = [];
+    mutable pad_f_out: [|model|::Field; 0] = [];
+    mutable pad_o_out: [u32; 0] = [];
+    mutable sp_out: [|model|::TextSlice; 0] = [];
+    let dec: |wire_decode|::DecodeOutcome = |analysis|::analysis_decode_report(
+        @bad_wire[..],
+        4u64,
+        @mutable str_sc[..],
+        @mutable id_sc[..],
+        @mutable text_out[..],
+        @mutable find_out[..],
+        @mutable pad_f_out[..],
+        @mutable pad_o_out[..],
+        @mutable sp_out[..]
+    );
+    require_true(dec.status != 0u8);
+
+    mutable hdr: |model|::ReportHeader;
+    hdr.config = |model|::config_default();
+    hdr.finding_count = 0u32;
+    let empty_u8: [u8; 0] = [];
+    let empty_find: [|model|::Finding; 0] = [];
+    let empty_pad_f: [|model|::Field; 0] = [];
+    let empty_pad_o: [u32; 0] = [];
+    let empty_sp: [|model|::TextSlice; 0] = [];
+    mutable enc_out: [u8; 128];
+    let enc: |wire_encode|::EncodeOutcome = |analysis|::analysis_encode_report(
+        hdr,
+        @empty_u8[..],
+        @empty_find[..],
+        @empty_pad_f[..],
+        @empty_pad_o[..],
+        @empty_sp[..],
+        @mutable str_sc[..],
+        @mutable id_sc[..],
+        @mutable enc_out[..]
+    );
+    require_true(enc.status == |wire|::WIRE_OK && enc.bytes_written > 0u64);
+}
