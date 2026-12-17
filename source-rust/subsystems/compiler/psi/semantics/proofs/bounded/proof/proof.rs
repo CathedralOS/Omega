@@ -18,7 +18,7 @@ use semantic_vocabulary::{
 
 use crate::bounded_denotation::{
     BoundedDenotationError, DataSubject, verify_bounded_proof_evidence_over_data,
-    verify_bounded_proof_evidence_with_receipt,
+    verify_bounded_proof_evidence_receipt_only,
 };
 use crate::{
     IntegerAffineBoundConversionError, IntegerAffineWitnessError, IntegerCastBoundConversionError,
@@ -484,7 +484,7 @@ fn re_decide_in_mathematical_core(
     machine_parameter_values: &[ValueId],
     proof: &ProofNode,
 ) -> Result<MathematicalCoreDecision, ProofError> {
-    verify_bounded_proof_evidence_with_receipt(
+    verify_bounded_proof_evidence_receipt_only(
         context,
         goal,
         assumptions,
@@ -494,7 +494,7 @@ fn re_decide_in_mathematical_core(
         &mut Budget::default(),
         true,
     )
-    .map(|(_, receipt)| MathematicalCoreDecision::Judged(receipt))
+    .map(MathematicalCoreDecision::Judged)
     .map_err(|error| ProofError::MathematicalCore(Box::new(error)))
 }
 

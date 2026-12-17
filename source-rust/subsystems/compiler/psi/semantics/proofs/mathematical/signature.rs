@@ -383,6 +383,84 @@ pub(crate) fn check_signature_extension_with_scratch(
     )
 }
 
+/// Checks only the appended `extra_declarations` after `checked` without
+/// requiring the caller to materialize or pass the verified prefix slice.
+pub(crate) fn check_signature_extension_delta_with_scratch(
+    arena: &mut TermArena,
+    checked: Signature,
+    extra_declarations: &[Declaration],
+    budget: &mut Budget,
+    scratch: &mut crate::typing::VerifyScratch,
+) -> Result<Signature, SignatureCheckError> {
+    if !extra_declarations
+        .iter()
+        .all(|decl| matches!(decl.kind, DeclarationKind::Ordinary))
+    {
+        let start = checked.len();
+        let mut full = Vec::with_capacity(start + extra_declarations.len());
+        if let Some(base) = &checked.base {
+            full.extend_from_slice(&base[..checked.base_len]);
+        }
+        full.extend_from_slice(&checked.declarations);
+        full.extend_from_slice(extra_declarations);
+        return check_from(
+            arena,
+            checked,
+            &full,
+            start,
+            budget,
+            &mut scratch.stack,
+            &mut scratch.inferred,
+        );
+    }
+    let base_position = checked.len();
+    let checked_sig = checked.is_checked();
+    let mut context = Context::empty().with_signature(checked);
+    context.set_checked_environment(checked_sig);
+    context.signature_mut().reserve(extra_declarations.len());
+    for (offset, declaration) in extra_declarations.iter().enumerate() {
+        let position = base_position + offset;
+        context.set_level_arity(declaration.level_arity);
+        let formed = (|| {
+            if declaration.level_arity == 0 {
+                scratch.inferred.clear_scoped();
+                let ty_sort = crate::typing::infer_sort_handle_with_stack(
+                    arena,
+                    &mut context,
+                    &mut scratch.stack,
+                    declaration.ty,
+                    budget,
+                    &mut scratch.inferred,
+                )?;
+                if let Some(body) = declaration.body {
+                    crate::typing::check_formed_with_stack(
+                        arena,
+                        &mut context,
+                        &mut scratch.stack,
+                        body,
+                        declaration.ty,
+                        ty_sort,
+                        budget,
+                        &mut scratch.inferred,
+                    )?;
+                }
+            } else {
+                infer_sort(arena, &context, declaration.ty, budget)?;
+                if let Some(body) = declaration.body {
+                    check_type(arena, &context, body, declaration.ty, budget)?;
+                }
+            }
+            Ok::<_, CoreError>(())
+        })();
+        formed.map_err(|error| SignatureCheckError {
+            declaration: position,
+            error,
+        })?;
+        context.signature_mut().push(declaration.clone());
+    }
+    Ok(context.into_signature())
+}
+
 /// Checks `added` after `checked`, a signature this kernel already checked,
 /// and returns the two as one signature. The declarations of `checked` are
 /// not checked again, so a table checked once can be extended by each of its
@@ -627,16 +705,32 @@ pub(crate) fn declaration_assumption_closure_count_beyond_prefix(
     prefix_terms: u32,
     prefix_decls: usize,
 ) -> usize {
-    if declarations.len() <= prefix_decls
-        || !declarations[prefix_decls..]
-            .iter()
-            .any(Declaration::is_assumption)
-    {
+    if declarations.len() <= prefix_decls {
+        return 0;
+    }
+    declaration_assumption_closure_count_beyond_prefix_delta(
+        arena,
+        &declarations[prefix_decls..],
+        roots,
+        prefix_terms,
+        prefix_decls,
+    )
+}
+
+/// Like [`declaration_assumption_closure_count_beyond_prefix`], taking only the
+/// declarations appended after `prefix_decls`.
+pub(crate) fn declaration_assumption_closure_count_beyond_prefix_delta(
+    arena: &TermArena,
+    extra_declarations: &[Declaration],
+    roots: impl IntoIterator<Item = TermHandle>,
+    prefix_terms: u32,
+    prefix_decls: usize,
+) -> usize {
+    if extra_declarations.is_empty() || !extra_declarations.iter().any(Declaration::is_assumption) {
         return 0;
     }
     let mut seen_terms = vec![0u64; (arena.delta_len() + 65) / 64];
-    let mut visited_decls =
-        vec![0u64; declarations.len().saturating_sub(prefix_decls).div_ceil(64)];
+    let mut visited_decls = vec![0u64; extra_declarations.len().div_ceil(64)];
     let mut term_stack = Vec::new();
     let mut decl_stack = Vec::new();
     let mut count = 0;
@@ -656,11 +750,11 @@ pub(crate) fn declaration_assumption_closure_count_beyond_prefix(
             let node = arena.node(term);
             if let Term::Constant { declaration, .. } = node {
                 let index = *declaration as usize;
-                if index >= prefix_decls
-                    && index < declarations.len()
-                    && mark_bitset(visited_decls, index - prefix_decls)
+                if let Some(delta_index) = index.checked_sub(prefix_decls)
+                    && delta_index < extra_declarations.len()
+                    && mark_bitset(visited_decls, delta_index)
                 {
-                    decl_stack.push(*declaration);
+                    decl_stack.push(delta_index as u32);
                 }
             } else {
                 for child in node.children() {
@@ -680,8 +774,8 @@ pub(crate) fn declaration_assumption_closure_count_beyond_prefix(
         &mut decl_stack,
     );
 
-    while let Some(index) = decl_stack.pop() {
-        let declaration = &declarations[index as usize];
+    while let Some(delta_index) = decl_stack.pop() {
+        let declaration = &extra_declarations[delta_index as usize];
         if declaration.is_assumption() {
             count += 1;
         }

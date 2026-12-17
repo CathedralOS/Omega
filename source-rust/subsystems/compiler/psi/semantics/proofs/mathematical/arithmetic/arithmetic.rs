@@ -986,6 +986,27 @@ impl CheckedIntegerPrefix {
         }
     }
 
+    /// Resets `arena` in place to share this immutable verified prefix while
+    /// preserving `arena`'s allocated local buffers.
+    pub fn reset_arena(&self, arena: &mut TermArena) {
+        arena.reset_to_frozen_prefix(std::sync::Arc::clone(&self.frozen));
+    }
+
+    #[inline]
+    pub fn theory(&self) -> IntegerTheory {
+        self.theory
+    }
+
+    #[inline]
+    pub fn signature_declarations(&self) -> &[Declaration] {
+        self.signature.declarations()
+    }
+
+    #[inline]
+    pub fn signature_len(&self) -> usize {
+        self.signature.len()
+    }
+
     /// Instantiates a fresh delta `TermArena` backed by the immutable verified
     /// prefix (O(1) shared base without cloning the prefix's term or intern
     /// tables), along with the prefix declaration list and theory index map.
@@ -1082,6 +1103,108 @@ impl CheckedIntegerPrefix {
             )?;
         }
         Ok(self.assumption_closure_count_checked(arena, proof_evidence))
+    }
+
+    /// Verifies a proof evidence record whose signature is strictly this
+    /// verified prefix followed by `extra_declarations`, avoiding copying or
+    /// comparing the prefix declaration slice on every obligation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn verify_delta_proof_evidence_with_assumption_count(
+        &self,
+        arena: &mut TermArena,
+        extra_declarations: &[Declaration],
+        level_arity: u32,
+        context: &[TermHandle],
+        term: TermHandle,
+        expected: TermHandle,
+        budget: &mut crate::Budget,
+    ) -> Result<usize, crate::CoreError> {
+        if self.prefix_id == 0
+            || arena.prefix_id() != self.prefix_id
+            || !arena.is_all_valid_and_interned()
+        {
+            let mut signature = Vec::with_capacity(self.signature.len() + extra_declarations.len());
+            signature.extend_from_slice(self.signature.declarations());
+            signature.extend_from_slice(extra_declarations);
+            let evidence = crate::MathematicalProofEvidence {
+                signature,
+                level_arity,
+                context: context.to_vec(),
+                term,
+                expected,
+            };
+            crate::verify_mathematical_proof_evidence(arena, &evidence, budget)?;
+            return Ok(crate::proof_evidence_assumption_closure_count(
+                arena, &evidence,
+            ));
+        }
+        for declaration in extra_declarations {
+            arena
+                .try_node(declaration.ty)
+                .ok_or(crate::CoreError::DummyTerm)?;
+            if let Some(body) = declaration.body {
+                arena.try_node(body).ok_or(crate::CoreError::DummyTerm)?;
+            }
+        }
+        let mut pooled = crate::typing::VerifyScratch::acquire(arena);
+        let scratch = pooled.get_mut();
+        if extra_declarations.is_empty() {
+            crate::proof_evidence::verify_proof_evidence_judgment_with_scratch(
+                arena,
+                &self.signature,
+                scratch,
+                level_arity,
+                context,
+                term,
+                expected,
+                budget,
+            )?;
+        } else {
+            let delta_signature = self.signature.fork_delta(extra_declarations.len());
+            let signature = crate::signature::check_signature_extension_delta_with_scratch(
+                arena,
+                delta_signature,
+                extra_declarations,
+                budget,
+                scratch,
+            )
+            .map_err(|failure| failure.error)?;
+            crate::proof_evidence::verify_proof_evidence_judgment_with_scratch(
+                arena,
+                &signature,
+                scratch,
+                level_arity,
+                context,
+                term,
+                expected,
+                budget,
+            )?;
+        }
+        if !self.assumption_free_closed {
+            let mut signature = Vec::with_capacity(self.signature.len() + extra_declarations.len());
+            signature.extend_from_slice(self.signature.declarations());
+            signature.extend_from_slice(extra_declarations);
+            let evidence = crate::MathematicalProofEvidence {
+                signature,
+                level_arity,
+                context: context.to_vec(),
+                term,
+                expected,
+            };
+            return Ok(crate::proof_evidence_assumption_closure_count(
+                arena, &evidence,
+            ));
+        }
+        let roots = context.iter().copied().chain([term, expected]);
+        Ok(
+            crate::signature::declaration_assumption_closure_count_beyond_prefix_delta(
+                arena,
+                extra_declarations,
+                roots,
+                self.frozen.len(),
+                self.signature.len(),
+            ),
+        )
     }
 
     /// Counts reachable assumption declarations in `proof_evidence`, skipping the

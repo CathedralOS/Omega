@@ -30,6 +30,31 @@ pub(super) struct LogicalTable {
 }
 
 impl LogicalTable {
+    pub(super) fn clear(&mut self) {
+        self.atoms.clear();
+        if self.key_pool.capacity() > 512 {
+            self.key_pool = Vec::new();
+        } else {
+            self.key_pool.clear();
+        }
+        if !self.logical_entries.is_empty() {
+            if self.logical_entries.capacity() > 256 || self.logical_buckets.len() > 512 {
+                self.logical_entries = Vec::new();
+                self.logical_buckets = Vec::new();
+            } else {
+                self.logical_entries.clear();
+                if !self.logical_buckets.is_empty() {
+                    self.logical_buckets.fill(0);
+                }
+            }
+        }
+        if self.terms.capacity() > 512 {
+            self.terms = Vec::new();
+        } else {
+            self.terms.clear();
+        }
+    }
+
     #[inline]
     fn hash_logical(kind: LogicalKind, children: &[SyntaxKey]) -> u64 {
         let mut h: u64 = match kind {
@@ -53,13 +78,17 @@ impl LogicalTable {
 
     fn intern_atom(&mut self, proposition: &Proposition) -> SyntaxKey {
         let hash = flat_index_hash(proposition);
-        if let Some(&syntax_key) = self.atoms.get_with_hash(hash, proposition) {
-            return syntax_key;
-        }
-        let syntax_key = self.alloc();
-        self.atoms
-            .insert_with_hash(hash, proposition.clone(), syntax_key);
-        syntax_key
+        let terms = &mut self.terms;
+        *self.atoms.get_or_insert_with_hash(
+            hash,
+            proposition,
+            || proposition.clone(),
+            || {
+                let syntax_key = SyntaxKey(u32::try_from(terms.len()).expect("syntax key count"));
+                terms.push(None);
+                syntax_key
+            },
+        )
     }
 
     #[cold]

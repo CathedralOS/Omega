@@ -58,6 +58,11 @@ pub(super) struct DataSubjectTables {
 }
 
 impl DataSubjectTables {
+    pub(super) fn clear(&mut self) {
+        self.declarations.clear();
+        self.subjects.clear();
+    }
+
     fn declaration(&self, sum: StructuralTypeId) -> Option<&DeclaredData> {
         self.declarations
             .iter()
