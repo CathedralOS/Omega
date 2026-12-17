@@ -2728,6 +2728,13 @@ impl<'a> Selector<'a> {
             Operation::FloatResultPolicy { format, policy } => {
                 self.float_result_policy(result()?, *format, *policy)?;
             }
+            Operation::NearestIeeeFloatArithmetic {
+                realization,
+                arguments,
+                ..
+            } => {
+                self.nearest_ieee_float_arithmetic(result()?, *realization, arguments)?;
+            }
             Operation::PrimitiveLocalStore { destination, value } => {
                 if self
                     .readonly_param_places
@@ -7151,15 +7158,123 @@ impl<'a> Selector<'a> {
         }
     }
 
+    fn emit_ieee_float_compare_split(
+        &mut self,
+        destination: Register,
+        comparison: semantic_vocabulary::IeeeFloatComparisonOperation,
+        format: semantic_vocabulary::IeeeFloatFormat,
+        mut left_sign: Register,
+        mut left_abs: Register,
+        mut right_sign: Register,
+        mut right_abs: Register,
+    ) {
+        use semantic_vocabulary::IeeeFloatComparisonOperation as Relation;
+        if matches!(comparison, Relation::Greater | Relation::GreaterOrEqual) {
+            std::mem::swap(&mut left_sign, &mut right_sign);
+            std::mem::swap(&mut left_abs, &mut right_abs);
+        }
+        let inf = match format {
+            semantic_vocabulary::IeeeFloatFormat::Binary32 => 0x7f80_0000u64,
+            semantic_vocabulary::IeeeFloatFormat::Binary64 => 0x7ff0_0000_0000_0000u64,
+        };
+        let unordered = self.label();
+        let equal_label = self.label();
+        let done = self.label();
+        // Either operand NaN (`inf < abs`) -> unordered.
+        self.code.extend([
+            Instruction::Imm(SCRATCH, inf),
+            Instruction::JumpLess(SCRATCH, left_abs, unordered),
+            Instruction::JumpLess(SCRATCH, right_abs, unordered),
+        ]);
+        // Both ordered: check `-0.0 == +0.0` or identical `(sign, abs)`.
+        let check_right_zero = self.label();
+        let check_same = self.label();
+        let same_sign = self.label();
+        let not_equal = self.label();
+        self.code.extend([
+            Instruction::JumpZero(left_abs, check_right_zero),
+            Instruction::Jump(check_same),
+            Instruction::Label(check_right_zero),
+            Instruction::JumpZero(right_abs, equal_label),
+            Instruction::Label(check_same),
+            Instruction::JumpEqual(left_sign, right_sign, same_sign),
+            Instruction::Jump(not_equal),
+            Instruction::Label(same_sign),
+            Instruction::JumpEqual(left_abs, right_abs, equal_label),
+            Instruction::Label(not_equal),
+        ]);
+        match comparison {
+            Relation::Equal => {
+                self.code.extend([
+                    Instruction::Imm(destination, 0),
+                    Instruction::Jump(done),
+                    Instruction::Label(equal_label),
+                    Instruction::Imm(destination, 1),
+                    Instruction::Jump(done),
+                    Instruction::Label(unordered),
+                    Instruction::Imm(destination, 0),
+                    Instruction::Label(done),
+                ]);
+            }
+            Relation::NotEqual => {
+                self.code.extend([
+                    Instruction::Imm(destination, 1),
+                    Instruction::Jump(done),
+                    Instruction::Label(equal_label),
+                    Instruction::Imm(destination, 0),
+                    Instruction::Jump(done),
+                    Instruction::Label(unordered),
+                    Instruction::Imm(destination, 1),
+                    Instruction::Label(done),
+                ]);
+            }
+            Relation::Less
+            | Relation::LessOrEqual
+            | Relation::Greater
+            | Relation::GreaterOrEqual => {
+                let non_strict =
+                    matches!(comparison, Relation::LessOrEqual | Relation::GreaterOrEqual);
+                let same_sign_ord = self.label();
+                let both_pos = self.label();
+                let is_less = self.label();
+                self.code.extend([
+                    Instruction::JumpEqual(left_sign, right_sign, same_sign_ord),
+                    // Opposite signs and not both zero: left < right iff left_sign == 1.
+                    Instruction::Mov(destination, left_sign),
+                    Instruction::Jump(done),
+                    Instruction::Label(same_sign_ord),
+                    Instruction::JumpZero(left_sign, both_pos),
+                    // Both negative: left < right iff right_abs < left_abs.
+                    Instruction::JumpLess(right_abs, left_abs, is_less),
+                    Instruction::Imm(destination, 0),
+                    Instruction::Jump(done),
+                    Instruction::Label(both_pos),
+                    // Both positive: left < right iff left_abs < right_abs.
+                    Instruction::JumpLess(left_abs, right_abs, is_less),
+                    Instruction::Imm(destination, 0),
+                    Instruction::Jump(done),
+                    Instruction::Label(is_less),
+                    Instruction::Imm(destination, 1),
+                    Instruction::Jump(done),
+                    Instruction::Label(equal_label),
+                    Instruction::Imm(destination, u64::from(non_strict)),
+                    Instruction::Jump(done),
+                    Instruction::Label(unordered),
+                    Instruction::Imm(destination, 0),
+                    Instruction::Label(done),
+                ]);
+            }
+        }
+    }
+
     fn ieee_float_compare(
         &mut self,
         destination: ValueId,
         comparison: semantic_vocabulary::IeeeFloatComparisonOperation,
         format: semantic_vocabulary::IeeeFloatFormat,
-        mut left: ValueId,
-        mut right: ValueId,
+        left: ValueId,
+        right: ValueId,
     ) -> Result<(), String> {
-        use semantic_vocabulary::IeeeFloatComparisonOperation as Relation;
         let expected_float = ClosedScalarType::IeeeFloat(format);
         for operand in [left, right] {
             if let Ok(idx) = self
@@ -7177,105 +7292,67 @@ impl<'a> Selector<'a> {
         {
             return Err("Alpha IeeeFloatCompare result must be Boolean".into());
         }
-        if matches!(comparison, Relation::Greater | Relation::GreaterOrEqual) {
-            std::mem::swap(&mut left, &mut right);
-        }
-        let inf = match format {
-            semantic_vocabulary::IeeeFloatFormat::Binary32 => 0x7f80_0000u64,
-            semantic_vocabulary::IeeeFloatFormat::Binary64 => 0x7ff0_0000_0000_0000u64,
-        };
         self.emit_split_ieee_float(Value(left), format, TEMP1, TEMP2, None);
         self.emit_split_ieee_float(Value(right), format, TEMP3, TEMP4, None);
-
-        let unordered = self.label();
-        let equal_label = self.label();
-        let done = self.label();
-        // Either operand NaN (`inf < abs`) -> unordered.
-        self.code.extend([
-            Instruction::Imm(SCRATCH, inf),
-            Instruction::JumpLess(SCRATCH, TEMP2, unordered),
-            Instruction::JumpLess(SCRATCH, TEMP4, unordered),
-        ]);
-        // Both ordered: check `-0.0 == +0.0` or identical `(sign, abs)`.
-        let check_right_zero = self.label();
-        let check_same = self.label();
-        let same_sign = self.label();
-        let not_equal = self.label();
-        self.code.extend([
-            Instruction::JumpZero(TEMP2, check_right_zero),
-            Instruction::Jump(check_same),
-            Instruction::Label(check_right_zero),
-            Instruction::JumpZero(TEMP4, equal_label),
-            Instruction::Label(check_same),
-            Instruction::JumpEqual(TEMP1, TEMP3, same_sign),
-            Instruction::Jump(not_equal),
-            Instruction::Label(same_sign),
-            Instruction::JumpEqual(TEMP2, TEMP4, equal_label),
-            Instruction::Label(not_equal),
-        ]);
-        match comparison {
-            Relation::Equal => {
-                self.code.extend([
-                    Instruction::Imm(Value(destination), 0),
-                    Instruction::Jump(done),
-                    Instruction::Label(equal_label),
-                    Instruction::Imm(Value(destination), 1),
-                    Instruction::Jump(done),
-                    Instruction::Label(unordered),
-                    Instruction::Imm(Value(destination), 0),
-                    Instruction::Label(done),
-                ]);
-            }
-            Relation::NotEqual => {
-                self.code.extend([
-                    Instruction::Imm(Value(destination), 1),
-                    Instruction::Jump(done),
-                    Instruction::Label(equal_label),
-                    Instruction::Imm(Value(destination), 0),
-                    Instruction::Jump(done),
-                    Instruction::Label(unordered),
-                    Instruction::Imm(Value(destination), 1),
-                    Instruction::Label(done),
-                ]);
-            }
-            Relation::Less
-            | Relation::LessOrEqual
-            | Relation::Greater
-            | Relation::GreaterOrEqual => {
-                let non_strict =
-                    matches!(comparison, Relation::LessOrEqual | Relation::GreaterOrEqual);
-                let same_sign_ord = self.label();
-                let both_pos = self.label();
-                let is_less = self.label();
-                self.code.extend([
-                    Instruction::JumpEqual(TEMP1, TEMP3, same_sign_ord),
-                    // Opposite signs and not both zero: left < right iff left_sign == 1.
-                    Instruction::Mov(Value(destination), TEMP1),
-                    Instruction::Jump(done),
-                    Instruction::Label(same_sign_ord),
-                    Instruction::JumpZero(TEMP1, both_pos),
-                    // Both negative: left < right iff right_abs < left_abs.
-                    Instruction::JumpLess(TEMP4, TEMP2, is_less),
-                    Instruction::Imm(Value(destination), 0),
-                    Instruction::Jump(done),
-                    Instruction::Label(both_pos),
-                    // Both positive: left < right iff left_abs < right_abs.
-                    Instruction::JumpLess(TEMP2, TEMP4, is_less),
-                    Instruction::Imm(Value(destination), 0),
-                    Instruction::Jump(done),
-                    Instruction::Label(is_less),
-                    Instruction::Imm(Value(destination), 1),
-                    Instruction::Jump(done),
-                    Instruction::Label(equal_label),
-                    Instruction::Imm(Value(destination), u64::from(non_strict)),
-                    Instruction::Jump(done),
-                    Instruction::Label(unordered),
-                    Instruction::Imm(Value(destination), 0),
-                    Instruction::Label(done),
-                ]);
-            }
-        }
+        self.emit_ieee_float_compare_split(
+            Value(destination),
+            comparison,
+            format,
+            TEMP1,
+            TEMP2,
+            TEMP3,
+            TEMP4,
+        );
         Ok(())
+    }
+
+    fn emit_ieee_float_classify_word(
+        &mut self,
+        format: semantic_vocabulary::IeeeFloatFormat,
+        argument: ValueId,
+        destination: Register,
+    ) {
+        let (min_normal, inf) = match format {
+            semantic_vocabulary::IeeeFloatFormat::Binary32 => (0x0080_0000u64, 0x7f80_0000u64),
+            semantic_vocabulary::IeeeFloatFormat::Binary64 => {
+                (0x0010_0000_0000_0000u64, 0x7ff0_0000_0000_0000u64)
+            }
+        };
+        // TEMP3 = sign (0 or 1), TEMP4 = abs_bits (0 <= abs_bits <= 0x7fff_ffff_ffff_ffff).
+        self.emit_split_ieee_float(Value(argument), format, TEMP3, TEMP4, None);
+        let is_zero = self.label();
+        let is_subnormal = self.label();
+        let is_normal = self.label();
+        let is_inf = self.label();
+        let pack_signed = self.label();
+        let done = self.label();
+        self.code.extend([
+            Instruction::JumpZero(TEMP4, is_zero),
+            Instruction::Imm(SCRATCH, min_normal),
+            Instruction::JumpLess(TEMP4, SCRATCH, is_subnormal),
+            Instruction::Imm(SCRATCH, inf),
+            Instruction::JumpLess(TEMP4, SCRATCH, is_normal),
+            Instruction::JumpEqual(TEMP4, SCRATCH, is_inf),
+            // NaN: tag 0, upper 32 bits 0 (no sign payload).
+            Instruction::Imm(destination, 0),
+            Instruction::Jump(done),
+            Instruction::Label(is_zero),
+            Instruction::Imm(destination, 4),
+            Instruction::Jump(pack_signed),
+            Instruction::Label(is_subnormal),
+            Instruction::Imm(destination, 3),
+            Instruction::Jump(pack_signed),
+            Instruction::Label(is_normal),
+            Instruction::Imm(destination, 2),
+            Instruction::Jump(pack_signed),
+            Instruction::Label(is_inf),
+            Instruction::Imm(destination, 1),
+            Instruction::Label(pack_signed),
+            Instruction::Imm(SCRATCH, 1u64 << 32),
+            Instruction::Mul(TEMP3, SCRATCH),
+            Instruction::Add(destination, TEMP3),
+            Instruction::Label(done),
+        ]);
     }
 
     fn ieee_float_classify(
@@ -7318,47 +7395,7 @@ impl<'a> Selector<'a> {
         {
             return Err("Alpha IeeeFloatClassify argument type mismatch".into());
         }
-        let (min_normal, inf) = match format {
-            semantic_vocabulary::IeeeFloatFormat::Binary32 => (0x0080_0000u64, 0x7f80_0000u64),
-            semantic_vocabulary::IeeeFloatFormat::Binary64 => {
-                (0x0010_0000_0000_0000u64, 0x7ff0_0000_0000_0000u64)
-            }
-        };
-        // TEMP3 = sign (0 or 1), TEMP4 = abs_bits (0 <= abs_bits <= 0x7fff_ffff_ffff_ffff).
-        self.emit_split_ieee_float(Value(argument), format, TEMP3, TEMP4, None);
-        let is_zero = self.label();
-        let is_subnormal = self.label();
-        let is_normal = self.label();
-        let is_inf = self.label();
-        let pack_signed = self.label();
-        let done = self.label();
-        self.code.extend([
-            Instruction::JumpZero(TEMP4, is_zero),
-            Instruction::Imm(SCRATCH, min_normal),
-            Instruction::JumpLess(TEMP4, SCRATCH, is_subnormal),
-            Instruction::Imm(SCRATCH, inf),
-            Instruction::JumpLess(TEMP4, SCRATCH, is_normal),
-            Instruction::JumpEqual(TEMP4, SCRATCH, is_inf),
-            // NaN: tag 0, upper 32 bits 0 (no sign payload).
-            Instruction::Imm(TEMP5, 0),
-            Instruction::Jump(done),
-            Instruction::Label(is_zero),
-            Instruction::Imm(TEMP5, 4),
-            Instruction::Jump(pack_signed),
-            Instruction::Label(is_subnormal),
-            Instruction::Imm(TEMP5, 3),
-            Instruction::Jump(pack_signed),
-            Instruction::Label(is_normal),
-            Instruction::Imm(TEMP5, 2),
-            Instruction::Jump(pack_signed),
-            Instruction::Label(is_inf),
-            Instruction::Imm(TEMP5, 1),
-            Instruction::Label(pack_signed),
-            Instruction::Imm(SCRATCH, 1u64 << 32),
-            Instruction::Mul(TEMP3, SCRATCH),
-            Instruction::Add(TEMP5, TEMP3),
-            Instruction::Label(done),
-        ]);
+        self.emit_ieee_float_classify_word(format, argument, TEMP5);
         self.store_place_u64(destination, 0, TEMP5)
     }
 
@@ -7422,6 +7459,206 @@ impl<'a> Selector<'a> {
             }
         }
         Ok(())
+    }
+
+    fn nearest_ieee_float_arithmetic(
+        &mut self,
+        destination: ValueId,
+        realization: target_vocabulary::NearestIeeeFloatArithmeticRealization,
+        arguments: &[ValueId],
+    ) -> Result<(), String> {
+        use semantic_vocabulary::IeeeFloatComparisonOperation as Relation;
+        use target_vocabulary::IeeeFloatArithmeticOperation as Op;
+
+        if realization.x86_scalar_fma.is_some() {
+            return Err("Alpha does not support x86 scalar FMA providers".into());
+        }
+        let format = realization.format;
+        let expected_float = ClosedScalarType::IeeeFloat(format);
+        let check_value_type = |value: ValueId, expected: ClosedScalarType, msg: &str| {
+            if let Ok(idx) = self.value_types.binary_search_by_key(&value, |&(id, _)| id)
+                && self.value_types[idx].1 != expected
+            {
+                return Err(msg.to_string());
+            }
+            Ok(())
+        };
+        let (min_normal, inf, sign_bit) = match format {
+            semantic_vocabulary::IeeeFloatFormat::Binary32 => {
+                (0x0080_0000u64, 0x7f80_0000u64, 0x8000_0000u64)
+            }
+            semantic_vocabulary::IeeeFloatFormat::Binary64 => (
+                0x0010_0000_0000_0000u64,
+                0x7ff0_0000_0000_0000u64,
+                1u64 << 63,
+            ),
+        };
+        match realization.operation {
+            Op::IsNan | Op::IsInfinite | Op::IsFinite | Op::IsNormal | Op::IsSubnormal => {
+                let [argument] = *arguments else {
+                    return Err("Alpha IEEE float predicate requires 1 argument".into());
+                };
+                check_value_type(
+                    argument,
+                    expected_float,
+                    "Alpha IEEE float predicate argument type mismatch",
+                )?;
+                check_value_type(
+                    destination,
+                    ClosedScalarType::Boolean,
+                    "Alpha IEEE float predicate result must be Boolean",
+                )?;
+                self.emit_split_ieee_float(Value(argument), format, TEMP1, TEMP2, None);
+                let is_true = self.label();
+                let is_false = self.label();
+                let done = self.label();
+                match realization.operation {
+                    Op::IsNan => {
+                        self.code.extend([
+                            Instruction::Imm(SCRATCH, inf),
+                            Instruction::JumpLess(SCRATCH, TEMP2, is_true),
+                        ]);
+                    }
+                    Op::IsInfinite => {
+                        self.code.extend([
+                            Instruction::Imm(SCRATCH, inf),
+                            Instruction::JumpEqual(TEMP2, SCRATCH, is_true),
+                        ]);
+                    }
+                    Op::IsFinite => {
+                        self.code.extend([
+                            Instruction::Imm(SCRATCH, inf),
+                            Instruction::JumpLess(TEMP2, SCRATCH, is_true),
+                        ]);
+                    }
+                    Op::IsNormal => {
+                        self.code.extend([
+                            Instruction::Imm(SCRATCH, min_normal),
+                            Instruction::JumpLess(TEMP2, SCRATCH, is_false),
+                            Instruction::Imm(SCRATCH, inf),
+                            Instruction::JumpLess(TEMP2, SCRATCH, is_true),
+                        ]);
+                    }
+                    Op::IsSubnormal => {
+                        self.code.extend([
+                            Instruction::JumpZero(TEMP2, is_false),
+                            Instruction::Imm(SCRATCH, min_normal),
+                            Instruction::JumpLess(TEMP2, SCRATCH, is_true),
+                        ]);
+                    }
+                    _ => unreachable!(),
+                }
+                self.code.extend([
+                    Instruction::Label(is_false),
+                    Instruction::Imm(Value(destination), 0),
+                    Instruction::Jump(done),
+                    Instruction::Label(is_true),
+                    Instruction::Imm(Value(destination), 1),
+                    Instruction::Label(done),
+                ]);
+                Ok(())
+            }
+            Op::Negate => {
+                let [argument] = *arguments else {
+                    return Err("Alpha IEEE float negate requires 1 argument".into());
+                };
+                check_value_type(
+                    argument,
+                    expected_float,
+                    "Alpha IEEE float negate argument type mismatch",
+                )?;
+                check_value_type(
+                    destination,
+                    expected_float,
+                    "Alpha IEEE float negate result type mismatch",
+                )?;
+                self.emit_split_ieee_float(Value(argument), format, TEMP1, TEMP2, None);
+                let set_neg = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Mov(Value(destination), TEMP2),
+                    Instruction::JumpZero(TEMP1, set_neg),
+                    Instruction::Jump(done),
+                    Instruction::Label(set_neg),
+                    Instruction::Imm(SCRATCH, sign_bit),
+                    Instruction::Add(Value(destination), SCRATCH),
+                    Instruction::Label(done),
+                ]);
+                Ok(())
+            }
+            Op::Minimum | Op::Maximum => {
+                let [left, right] = *arguments else {
+                    return Err("Alpha IEEE float min/max requires 2 arguments".into());
+                };
+                check_value_type(
+                    left,
+                    expected_float,
+                    "Alpha IEEE float min/max left operand type mismatch",
+                )?;
+                check_value_type(
+                    right,
+                    expected_float,
+                    "Alpha IEEE float min/max right operand type mismatch",
+                )?;
+                check_value_type(
+                    destination,
+                    expected_float,
+                    "Alpha IEEE float min/max result type mismatch",
+                )?;
+                self.emit_split_ieee_float(Value(left), format, TEMP1, TEMP2, Some(TEMP5));
+                self.emit_split_ieee_float(Value(right), format, TEMP3, TEMP4, Some(TEMP6));
+                let relation = if realization.operation == Op::Minimum {
+                    Relation::Less
+                } else {
+                    Relation::Greater
+                };
+                self.emit_ieee_float_compare_split(
+                    TEMP7, relation, format, TEMP1, TEMP2, TEMP3, TEMP4,
+                );
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Mov(Value(destination), TEMP6),
+                    Instruction::JumpZero(TEMP7, done),
+                    Instruction::Mov(Value(destination), TEMP5),
+                    Instruction::Label(done),
+                ]);
+                Ok(())
+            }
+            Op::Compare(relation) => {
+                let [left, right] = *arguments else {
+                    return Err("Alpha IEEE float compare requires 2 arguments".into());
+                };
+                self.ieee_float_compare(destination, relation, format, left, right)
+            }
+            Op::Classify => {
+                let [argument] = *arguments else {
+                    return Err("Alpha IEEE float classify requires 1 argument".into());
+                };
+                check_value_type(
+                    argument,
+                    expected_float,
+                    "Alpha IEEE float classify argument type mismatch",
+                )?;
+                if let Ok(idx) = self
+                    .value_types
+                    .binary_search_by_key(&destination, |&(id, _)| id)
+                {
+                    let valid_u64 = matches!(
+                        self.value_types[idx].1,
+                        ClosedScalarType::Integer(int)
+                            if int.sign() == IntegerSign::Unsigned && int.bits() == 64
+                    );
+                    if !valid_u64 {
+                        return Err("Alpha IEEE float classify scalar result must be u64".into());
+                    }
+                }
+                self.emit_ieee_float_classify_word(format, argument, Value(destination));
+                Ok(())
+            }
+            other => Err(format!(
+                "unsupported Alpha NearestIeeeFloatArithmetic operation {other:?}"
+            )),
+        }
     }
 
     fn sign_extend_scratch(&mut self, bits: u16) {

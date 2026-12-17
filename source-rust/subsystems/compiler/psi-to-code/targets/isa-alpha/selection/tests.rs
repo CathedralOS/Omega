@@ -5764,3 +5764,358 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
             .is_err()
     );
 }
+
+#[test]
+fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_alpha_vm() {
+    use semantic_vocabulary::{IeeeFloatComparisonOperation as Rel, IeeeFloatFormat, ScalarType};
+    use target_vocabulary::{
+        IeeeFloatArithmeticOperation as Op, NearestIeeeFloatArithmeticRealization,
+    };
+
+    let v = |n| ValueId::new(n).unwrap();
+    let f32_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
+    let f64_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+    let u64_closed = ClosedScalarType::try_from(ScalarType::Integer(
+        IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+    ))
+    .unwrap();
+    let real = |format, operation| NearestIeeeFloatArithmeticRealization {
+        operation,
+        format,
+        x86_scalar_fma: None,
+    };
+
+    let f32_samples: &[(u64, u32)] = &[
+        (u64::from(0.0f32.to_bits()), 0.0f32.to_bits()),
+        (
+            (0xDEAD_BEEFu64 << 32) | u64::from((-0.0f32).to_bits()),
+            (-0.0f32).to_bits(),
+        ),
+        (u64::from(1u32), 1u32),
+        (
+            (0x8000_0001u64 << 32) | u64::from(0x8000_0001u32),
+            0x8000_0001u32,
+        ),
+        (u64::from(0x007f_ffffu32), 0x007f_ffffu32),
+        (u64::from(0x807f_ffffu32), 0x807f_ffffu32),
+        (
+            u64::from(f32::MIN_POSITIVE.to_bits()),
+            f32::MIN_POSITIVE.to_bits(),
+        ),
+        (
+            u64::from((-f32::MIN_POSITIVE).to_bits()),
+            (-f32::MIN_POSITIVE).to_bits(),
+        ),
+        (u64::from(1.5f32.to_bits()), 1.5f32.to_bits()),
+        (u64::from((-2.5f32).to_bits()), (-2.5f32).to_bits()),
+        (u64::from(f32::INFINITY.to_bits()), f32::INFINITY.to_bits()),
+        (
+            u64::from(f32::NEG_INFINITY.to_bits()),
+            f32::NEG_INFINITY.to_bits(),
+        ),
+        (u64::from(0x7fc0_1234u32), 0x7fc0_1234u32),
+        (
+            (0xFFFF_FFFFu64 << 32) | u64::from(0xff80_0001u32),
+            0xff80_0001u32,
+        ),
+    ];
+
+    let f64_samples: &[u64] = &[
+        0.0f64.to_bits(),
+        (-0.0f64).to_bits(),
+        1u64,
+        0x8000_0000_0000_0001u64,
+        0x000f_ffff_ffff_ffffu64,
+        0x800f_ffff_ffff_ffffu64,
+        f64::MIN_POSITIVE.to_bits(),
+        (-f64::MIN_POSITIVE).to_bits(),
+        1.5f64.to_bits(),
+        (-2.5f64).to_bits(),
+        f64::INFINITY.to_bits(),
+        f64::NEG_INFINITY.to_bits(),
+        0x7ff8_0000_0000_1234u64,
+        0xfff0_0000_0000_0001u64,
+    ];
+
+    // 1. Predicates: IsNan, IsInfinite, IsFinite, IsNormal, IsSubnormal.
+    let predicates = [
+        Op::IsNan,
+        Op::IsInfinite,
+        Op::IsFinite,
+        Op::IsNormal,
+        Op::IsSubnormal,
+    ];
+    for op in predicates {
+        let mut s32 = selector();
+        s32.value_types = vec![(v(1), f32_closed), (v(2), ClosedScalarType::Boolean)];
+        s32.nearest_ieee_float_arithmetic(v(2), real(IeeeFloatFormat::Binary32, op), &[v(1)])
+            .unwrap();
+        for &(raw, bits) in f32_samples {
+            let x = f32::from_bits(bits);
+            let expected = match op {
+                Op::IsNan => x.is_nan(),
+                Op::IsInfinite => x.is_infinite(),
+                Op::IsFinite => x.is_finite(),
+                Op::IsNormal => x.is_normal(),
+                Op::IsSubnormal => x.is_subnormal(),
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                eval_selected_with_locals(&s32.code, &[(v(1), raw), (v(2), 99)], v(2), 1).unwrap(),
+                u64::from(expected),
+                "f32 {op:?} mismatch for bits={bits:#x}"
+            );
+        }
+
+        let mut s64 = selector();
+        s64.value_types = vec![(v(1), f64_closed), (v(2), ClosedScalarType::Boolean)];
+        s64.nearest_ieee_float_arithmetic(v(2), real(IeeeFloatFormat::Binary64, op), &[v(1)])
+            .unwrap();
+        for &bits in f64_samples {
+            let x = f64::from_bits(bits);
+            let expected = match op {
+                Op::IsNan => x.is_nan(),
+                Op::IsInfinite => x.is_infinite(),
+                Op::IsFinite => x.is_finite(),
+                Op::IsNormal => x.is_normal(),
+                Op::IsSubnormal => x.is_subnormal(),
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                eval_selected_with_locals(&s64.code, &[(v(1), bits), (v(2), 99)], v(2), 1).unwrap(),
+                u64::from(expected),
+                "f64 {op:?} mismatch for bits={bits:#x}"
+            );
+        }
+    }
+
+    // 2. Negate (exact IEEE 754 bit-level sign flip, normalizes f32 upper bits).
+    {
+        let mut s32 = selector();
+        s32.value_types = vec![(v(1), f32_closed), (v(2), f32_closed)];
+        s32.nearest_ieee_float_arithmetic(
+            v(2),
+            real(IeeeFloatFormat::Binary32, Op::Negate),
+            &[v(1)],
+        )
+        .unwrap();
+        for &(raw, bits) in f32_samples {
+            assert_eq!(
+                eval_selected_with_locals(&s32.code, &[(v(1), raw), (v(2), 0)], v(2), 1).unwrap(),
+                u64::from(bits ^ 0x8000_0000u32),
+                "f32 negate mismatch for bits={bits:#x}"
+            );
+        }
+
+        let mut s64 = selector();
+        s64.value_types = vec![(v(1), f64_closed), (v(2), f64_closed)];
+        s64.nearest_ieee_float_arithmetic(
+            v(2),
+            real(IeeeFloatFormat::Binary64, Op::Negate),
+            &[v(1)],
+        )
+        .unwrap();
+        for &bits in f64_samples {
+            assert_eq!(
+                eval_selected_with_locals(&s64.code, &[(v(1), bits), (v(2), 0)], v(2), 1).unwrap(),
+                bits ^ (1u64 << 63),
+                "f64 negate mismatch for bits={bits:#x}"
+            );
+        }
+    }
+
+    // 3. Minimum and Maximum (exact FloatSemantics::minimum / maximum across all 196 pairs).
+    for op in [Op::Minimum, Op::Maximum] {
+        let mut s32 = selector();
+        s32.value_types = vec![(v(1), f32_closed), (v(2), f32_closed), (v(3), f32_closed)];
+        s32.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary32, op), &[v(1), v(2)])
+            .unwrap();
+        for &(l_raw, l_bits) in f32_samples {
+            for &(r_raw, r_bits) in f32_samples {
+                let l = f32::from_bits(l_bits);
+                let r = f32::from_bits(r_bits);
+                let pick_left = if op == Op::Minimum { l < r } else { l > r };
+                let expected = u64::from(if pick_left { l_bits } else { r_bits });
+                assert_eq!(
+                    eval_selected_with_locals(
+                        &s32.code,
+                        &[(v(1), l_raw), (v(2), r_raw), (v(3), 0)],
+                        v(3),
+                        1
+                    )
+                    .unwrap(),
+                    expected,
+                    "f32 {op:?} mismatch for ({l_bits:#x}, {r_bits:#x})"
+                );
+            }
+        }
+
+        let mut s64 = selector();
+        s64.value_types = vec![(v(1), f64_closed), (v(2), f64_closed), (v(3), f64_closed)];
+        s64.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary64, op), &[v(1), v(2)])
+            .unwrap();
+        for &l_bits in f64_samples {
+            for &r_bits in f64_samples {
+                let l = f64::from_bits(l_bits);
+                let r = f64::from_bits(r_bits);
+                let pick_left = if op == Op::Minimum { l < r } else { l > r };
+                let expected = if pick_left { l_bits } else { r_bits };
+                assert_eq!(
+                    eval_selected_with_locals(
+                        &s64.code,
+                        &[(v(1), l_bits), (v(2), r_bits), (v(3), 0)],
+                        v(3),
+                        1
+                    )
+                    .unwrap(),
+                    expected,
+                    "f64 {op:?} mismatch for ({l_bits:#x}, {r_bits:#x})"
+                );
+            }
+        }
+    }
+
+    // 4. Compare and Classify via NearestIeeeFloatArithmetic.
+    {
+        let mut sc = selector();
+        sc.value_types = vec![
+            (v(1), f64_closed),
+            (v(2), f64_closed),
+            (v(3), ClosedScalarType::Boolean),
+        ];
+        sc.nearest_ieee_float_arithmetic(
+            v(3),
+            real(IeeeFloatFormat::Binary64, Op::Compare(Rel::Less)),
+            &[v(1), v(2)],
+        )
+        .unwrap();
+        assert_eq!(
+            eval_selected_with_locals(
+                &sc.code,
+                &[
+                    (v(1), (-2.5f64).to_bits()),
+                    (v(2), 1.5f64.to_bits()),
+                    (v(3), 0)
+                ],
+                v(3),
+                1
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            eval_selected_with_locals(
+                &sc.code,
+                &[
+                    (v(1), f64::NAN.to_bits()),
+                    (v(2), 1.5f64.to_bits()),
+                    (v(3), 9)
+                ],
+                v(3),
+                1
+            )
+            .unwrap(),
+            0
+        );
+
+        let mut sk = selector();
+        sk.value_types = vec![(v(1), f32_closed), (v(2), u64_closed)];
+        sk.nearest_ieee_float_arithmetic(
+            v(2),
+            real(IeeeFloatFormat::Binary32, Op::Classify),
+            &[v(1)],
+        )
+        .unwrap();
+        assert_eq!(
+            eval_selected_with_locals(
+                &sk.code,
+                &[
+                    (v(1), (0xFFFFu64 << 32) | u64::from(0xffc0_0001u32)),
+                    (v(2), 99)
+                ],
+                v(2),
+                1
+            )
+            .unwrap(),
+            0
+        );
+        assert_eq!(
+            eval_selected_with_locals(
+                &sk.code,
+                &[(v(1), u64::from((-0.0f32).to_bits())), (v(2), 99)],
+                v(2),
+                1
+            )
+            .unwrap(),
+            4 | (1 << 32)
+        );
+    }
+
+    // 5. Fail-closed validation checks.
+    let mut bad = selector();
+    bad.value_types = vec![
+        (v(1), u64_closed),
+        (v(2), f64_closed),
+        (v(3), f32_closed),
+        (v(4), ClosedScalarType::Boolean),
+    ];
+    // Wrong arity.
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(4),
+            real(IeeeFloatFormat::Binary64, Op::IsNan),
+            &[v(2), v(2)]
+        )
+        .is_err()
+    );
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(2),
+            real(IeeeFloatFormat::Binary64, Op::Minimum),
+            &[v(2)]
+        )
+        .is_err()
+    );
+    // Operand / result type mismatch.
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(4),
+            real(IeeeFloatFormat::Binary64, Op::IsNan),
+            &[v(1)]
+        )
+        .is_err()
+    );
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(2),
+            real(IeeeFloatFormat::Binary64, Op::IsNan),
+            &[v(2)]
+        )
+        .is_err()
+    );
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(3),
+            real(IeeeFloatFormat::Binary64, Op::Negate),
+            &[v(2)]
+        )
+        .is_err()
+    );
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(4),
+            real(IeeeFloatFormat::Binary64, Op::Classify),
+            &[v(2)]
+        )
+        .is_err()
+    );
+    // Unsupported arithmetic op fails closed.
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(2),
+            real(IeeeFloatFormat::Binary64, Op::Add),
+            &[v(2), v(2)]
+        )
+        .is_err()
+    );
+}
