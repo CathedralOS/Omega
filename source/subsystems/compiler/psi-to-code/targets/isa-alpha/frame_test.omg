@@ -1396,6 +1396,25 @@ machine test_bitwise_or_xor_ror_and_mneg()
 
     mutable code: [u8; 512];
 
+    // 0. SEL_OP_AND_RR, SEL_OP_AND_RI, and SEL_OP_AND_MASK.
+    op.opcode = |selected|::SEL_OP_AND_RR;
+    let len_and: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_and, alt_a, alt_5, 0u64);
+    check_ok(@code[..], len_and, pat, u64_max, pat);
+    check_ok(@code[..], len_and, i64_min + 42u64, i64_min, i64_min);
+    check_ok(@code[..], len_and, pat, alt_a, pat & alt_a);
+
+    op.opcode = |selected|::SEL_OP_AND_RI;
+    op.immediate_value = 65535u64;
+    let len_andi: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_andi, pat, 0u64, 52719u64);
+
+    op.opcode = |selected|::SEL_OP_AND_MASK;
+    op.immediate_value = 255u64;
+    let len_andm: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_andm, pat, 0u64, 239u64);
+    check_ok(@code[..], len_andm, i64_min + 7u64, 0u64, 7u64);
+
     // 1. SEL_OP_OR_RR and SEL_OP_OR_RI.
     op.opcode = |selected|::SEL_OP_OR_RR;
     let len_or: u64 = emit_one(@func, @op, @mutable code[..]);
