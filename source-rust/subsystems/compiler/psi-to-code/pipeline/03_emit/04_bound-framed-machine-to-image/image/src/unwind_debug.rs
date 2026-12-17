@@ -36,6 +36,7 @@ pub struct UnwindTable {
     frame_bytes: Vec<u32>,
     saved_register_masks: Vec<u32>,
     flags: Vec<u8>,
+    sort_order: Vec<usize>,
     dirty: bool,
     sorted: bool,
 }
@@ -50,6 +51,7 @@ impl UnwindTable {
             frame_bytes: Vec::new(),
             saved_register_masks: Vec::new(),
             flags: Vec::new(),
+            sort_order: Vec::new(),
             dirty: false,
             sorted: true,
         }
@@ -63,6 +65,7 @@ impl UnwindTable {
             frame_bytes: Vec::with_capacity(capacity),
             saved_register_masks: Vec::with_capacity(capacity),
             flags: Vec::with_capacity(capacity),
+            sort_order: Vec::new(),
             dirty: false,
             sorted: true,
         }
@@ -129,32 +132,52 @@ impl UnwindTable {
     }
 
     /// Sort entries by `code_start` in place if they were appended out of order.
+    /// Permutes all six SoA columns in place via cycle decomposition so column
+    /// backing allocations and capacities are preserved across `reset_dirty`.
     pub fn ensure_sorted_by_code_start(&mut self) {
-        if self.sorted || self.code_starts.len() <= 1 {
+        let len = self.code_starts.len();
+        if self.sorted || len <= 1 {
             self.sorted = true;
             return;
         }
-        let mut order: Vec<usize> = (0..self.len()).collect();
-        order.sort_unstable_by_key(|&index| self.code_starts[index]);
-        let old_starts = std::mem::replace(&mut self.code_starts, Vec::with_capacity(order.len()));
-        let old_lengths =
-            std::mem::replace(&mut self.code_lengths, Vec::with_capacity(order.len()));
-        let old_prologues =
-            std::mem::replace(&mut self.prologue_lengths, Vec::with_capacity(order.len()));
-        let old_frames = std::mem::replace(&mut self.frame_bytes, Vec::with_capacity(order.len()));
-        let old_masks = std::mem::replace(
-            &mut self.saved_register_masks,
-            Vec::with_capacity(order.len()),
-        );
-        let old_flags = std::mem::replace(&mut self.flags, Vec::with_capacity(order.len()));
-        for index in order {
-            self.code_starts.push(old_starts[index]);
-            self.code_lengths.push(old_lengths[index]);
-            self.prologue_lengths.push(old_prologues[index]);
-            self.frame_bytes.push(old_frames[index]);
-            self.saved_register_masks.push(old_masks[index]);
-            self.flags.push(old_flags[index]);
+        self.sort_order.clear();
+        self.sort_order.extend(0..len);
+        self.sort_order
+            .sort_unstable_by_key(|&index| self.code_starts[index]);
+        for start in 0..len {
+            let first_src = self.sort_order[start];
+            if first_src == start || first_src == usize::MAX {
+                continue;
+            }
+            let saved_start = self.code_starts[start];
+            let saved_length = self.code_lengths[start];
+            let saved_prologue = self.prologue_lengths[start];
+            let saved_frame = self.frame_bytes[start];
+            let saved_mask = self.saved_register_masks[start];
+            let saved_flags = self.flags[start];
+            let mut dst = start;
+            loop {
+                let src = self.sort_order[dst];
+                self.sort_order[dst] = usize::MAX;
+                if src == start {
+                    self.code_starts[dst] = saved_start;
+                    self.code_lengths[dst] = saved_length;
+                    self.prologue_lengths[dst] = saved_prologue;
+                    self.frame_bytes[dst] = saved_frame;
+                    self.saved_register_masks[dst] = saved_mask;
+                    self.flags[dst] = saved_flags;
+                    break;
+                }
+                self.code_starts[dst] = self.code_starts[src];
+                self.code_lengths[dst] = self.code_lengths[src];
+                self.prologue_lengths[dst] = self.prologue_lengths[src];
+                self.frame_bytes[dst] = self.frame_bytes[src];
+                self.saved_register_masks[dst] = self.saved_register_masks[src];
+                self.flags[dst] = self.flags[src];
+                dst = src;
+            }
         }
+        self.sort_order.clear();
         self.sorted = true;
     }
 
@@ -197,6 +220,7 @@ impl UnwindTable {
         self.frame_bytes.clear();
         self.saved_register_masks.clear();
         self.flags.clear();
+        self.sort_order.clear();
         self.dirty = false;
         self.sorted = true;
         cleared
@@ -454,5 +478,135 @@ mod tests {
         assert!(!table.is_dirty());
         assert!(table.is_empty());
         assert_eq!(table.reset_dirty(), 0);
+    }
+
+    #[test]
+    fn unwind_table_inplace_sort_handles_multi_cycles_and_preserves_column_buffers() {
+        let mut table = UnwindTable::with_capacity(8);
+        // 6 entries forming a fixed point (index 0), a 3-cycle (indices 1, 2, 3),
+        // and a 2-cycle (indices 4, 5) once sorted by code_start.
+        let entries = [
+            UnwindEntry {
+                code_start: 0x100,
+                code_length: 0x10,
+                prologue_length: 4,
+                frame_bytes: 16,
+                saved_register_mask: 0x01,
+                flags: 1,
+            },
+            UnwindEntry {
+                code_start: 0x400,
+                code_length: 0x40,
+                prologue_length: 16,
+                frame_bytes: 64,
+                saved_register_mask: 0x04,
+                flags: 4,
+            },
+            UnwindEntry {
+                code_start: 0x200,
+                code_length: 0x20,
+                prologue_length: 8,
+                frame_bytes: 32,
+                saved_register_mask: 0x02,
+                flags: 2,
+            },
+            UnwindEntry {
+                code_start: 0x300,
+                code_length: 0x30,
+                prologue_length: 12,
+                frame_bytes: 48,
+                saved_register_mask: 0x03,
+                flags: 3,
+            },
+            UnwindEntry {
+                code_start: 0x600,
+                code_length: 0x60,
+                prologue_length: 24,
+                frame_bytes: 96,
+                saved_register_mask: 0x06,
+                flags: 6,
+            },
+            UnwindEntry {
+                code_start: 0x500,
+                code_length: 0x50,
+                prologue_length: 20,
+                frame_bytes: 80,
+                saved_register_mask: 0x05,
+                flags: 5,
+            },
+        ];
+        for entry in entries {
+            table.push(entry);
+        }
+
+        let before_ptrs = (
+            table.code_starts.as_ptr(),
+            table.code_lengths.as_ptr(),
+            table.prologue_lengths.as_ptr(),
+            table.frame_bytes.as_ptr(),
+            table.saved_register_masks.as_ptr(),
+            table.flags.as_ptr(),
+        );
+        let before_caps = (
+            table.code_starts.capacity(),
+            table.code_lengths.capacity(),
+            table.prologue_lengths.capacity(),
+            table.frame_bytes.capacity(),
+            table.saved_register_masks.capacity(),
+            table.flags.capacity(),
+        );
+
+        table.ensure_sorted_by_code_start();
+        assert!(table.is_sorted());
+        assert_eq!(
+            (
+                table.code_starts.as_ptr(),
+                table.code_lengths.as_ptr(),
+                table.prologue_lengths.as_ptr(),
+                table.frame_bytes.as_ptr(),
+                table.saved_register_masks.as_ptr(),
+                table.flags.as_ptr(),
+            ),
+            before_ptrs
+        );
+        assert_eq!(
+            (
+                table.code_starts.capacity(),
+                table.code_lengths.capacity(),
+                table.prologue_lengths.capacity(),
+                table.frame_bytes.capacity(),
+                table.saved_register_masks.capacity(),
+                table.flags.capacity(),
+            ),
+            before_caps
+        );
+
+        let sorted: Vec<UnwindEntry> = table.iter().collect();
+        let expected_starts = [0x100, 0x200, 0x300, 0x400, 0x500, 0x600];
+        for (index, &expected_start) in expected_starts.iter().enumerate() {
+            let entry = sorted[index];
+            let rank = (index + 1) as u32;
+            assert_eq!(entry.code_start, expected_start);
+            assert_eq!(entry.code_length, rank * 0x10);
+            assert_eq!(entry.prologue_length, (rank * 4) as u16);
+            assert_eq!(entry.frame_bytes, rank * 16);
+            assert_eq!(entry.saved_register_mask, rank);
+            assert_eq!(entry.flags, rank as u8);
+        }
+
+        let sort_order_ptr = table.sort_order.as_ptr();
+        let sort_order_cap = table.sort_order.capacity();
+        assert_eq!(table.reset_dirty(), 6);
+        assert!(table.sort_order.is_empty());
+
+        // Second unsorted batch within existing capacity must reuse both columns and sort_order.
+        table.push(entries[4]);
+        table.push(entries[2]);
+        table.ensure_sorted_by_code_start();
+        assert_eq!(table.code_starts.as_ptr(), before_ptrs.0);
+        assert_eq!(table.sort_order.as_ptr(), sort_order_ptr);
+        assert_eq!(table.sort_order.capacity(), sort_order_cap);
+        assert_eq!(table.get(0).unwrap().code_start, 0x200);
+        assert_eq!(table.get(1).unwrap().code_start, 0x600);
     }
 }
