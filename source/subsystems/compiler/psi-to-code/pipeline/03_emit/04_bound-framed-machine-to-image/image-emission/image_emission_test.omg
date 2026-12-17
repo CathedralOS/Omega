@@ -1,6 +1,7 @@
 use callback_stack.omg as cs;
 use attribution_and_receipts.omg as ar;
 use final_image_validation.omg as fiv;
+use final_image_targets.omg as fit;
 use unwind_check.omg as uw;
 use image_emission.omg as ie;
 use {image_emission_body_footprint}/body_footprint.omg as ie_bf;
@@ -1273,4 +1274,410 @@ public machine test_image_emission_stage04_envelope(
     );
     require_ok(bad_scalar.status == |ie|::IE_ERR_RUNTIME_SCALAR_CUSTODY);
     require_ok(bufs.scratch_bytes.length == 192u64);
+}
+
+machine fit_put_u32_le(
+    buf: @mutable [u8],
+    off: u64,
+    v: u32
+)
+    requires buf.length >= 4u64 && off <= buf.length - 4u64
+{
+    buf[off] = (v & 0xffu32) as u8;
+    buf[off + 1u64] = ((v >> 8u32) & 0xffu32) as u8;
+    buf[off + 2u64] = ((v >> 16u32) & 0xffu32) as u8;
+    buf[off + 3u64] = ((v >> 24u32) & 0xffu32) as u8;
+}
+
+machine fit_put_u64_le(
+    buf: @mutable [u8],
+    off: u64,
+    v: u64
+)
+    requires buf.length >= 8u64 && off <= buf.length - 8u64
+{
+    fit_put_u32_le(buf, off, (v & 0xffffffffu64) as u32);
+    fit_put_u32_le(buf, off + 4u64, ((v >> 32u64) & 0xffffffffu64) as u32);
+}
+
+machine fit_adrp_word(
+    page_delta: u32
+) -> u32 {
+    let immlo: u32 = page_delta & 3u32;
+    let immhi: u32 = (page_delta >> 2u32) & 0x7ffffu32;
+    0x90000000u32 | (immlo << 29u32) | (immhi << 5u32)
+}
+
+machine fit_add_imm_word(
+    page_off: u32
+) -> u32 {
+    0x91000000u32 | ((page_off & 0xfffu32) << 10u32)
+}
+
+public machine test_final_image_code_descriptor_and_byte_literal_targets(
+    _bufs: @mutable IeTestBufs
+)
+    satisfies ImageEmissionTests::run
+    crashes? Trap
+{
+    // text_address = 0x10000, data_address = 0x12000, ns_text_offset = 0x10, ns_data_offset = 0x08
+    // Descriptor 0 (machine 1) at data_offset 0x00 -> final data offset 0x08 -> addr 0x12008
+    // Descriptor 1 (machine 3) at data_offset 0x10 -> final data offset 0x18 -> addr 0x12018
+    // x86 reloc at patch_offset 0x00 -> final text offset 0x10 -> rip_end = 0x10014; disp = 0x12008 - 0x10014 = 0x1FF4
+    // aarch64 reloc at page=0x08 (final 0x18, page 0x10000), add=0x0C (final 0x1C) -> target 0x12018: page_delta=2, off=0x018
+    // Byte literal pool at pool_text_offset 0x20 (4 bytes "ABCD"), final offset 0x30 -> addr 0x10030
+    // x86 literal reloc at patch_offset 0x14 -> final text offset 0x24 -> rip_end = 0x10028; target 0x10032 (pool_offset 2) -> disp = 0x0A
+    mutable final_text: [u8; 64];
+    fit_put_u32_le(@mutable final_text[..], 0x10u64, 0x00001ff4u32);
+    fit_put_u32_le(@mutable final_text[..], 0x18u64, fit_adrp_word(2u32));
+    fit_put_u32_le(@mutable final_text[..], 0x1cu64, fit_add_imm_word(0x018u32));
+    fit_put_u32_le(@mutable final_text[..], 0x24u64, 0x0000000au32);
+    final_text[0x30u64] = 65u8;
+    final_text[0x31u64] = 66u8;
+    final_text[0x32u64] = 67u8;
+    final_text[0x33u64] = 68u8;
+
+    mutable obj_text: [u8; 48];
+    obj_text[0x20u64] = 65u8;
+    obj_text[0x21u64] = 66u8;
+    obj_text[0x22u64] = 67u8;
+    obj_text[0x23u64] = 68u8;
+
+    // Functions: machine 1 at text_offset 0x00 -> addr 0x10010; machine 3 at text_offset 0x28 -> addr 0x10038
+    mutable final_data: [u8; 48];
+    fit_put_u64_le(@mutable final_data[..], 0x08u64, 0x10010u64);
+    fit_put_u64_le(@mutable final_data[..], 0x10u64, 0u64);
+    fit_put_u64_le(@mutable final_data[..], 0x18u64, 0x10038u64);
+
+    let functions: [|fit|::ObjectFunctionRow; 2] = [
+        |fit|::ObjectFunctionRow {
+            machine_id: 1u64,
+            symbol_handle: 1u64,
+            text_offset: 0x00u64,
+            byte_count: 0x20u64
+        },
+        |fit|::ObjectFunctionRow {
+            machine_id: 3u64,
+            symbol_handle: 2u64,
+            text_offset: 0x28u64,
+            byte_count: 0x10u64
+        }
+    ];
+    let descriptors: [|fit|::CodeDescriptorRow; 2] = [
+        |fit|::CodeDescriptorRow {
+            machine_id: 1u64,
+            data_offset: 0x00u64,
+            cell_start: 0u64,
+            cell_count: 2u64,
+            entries_valid: true
+        },
+        |fit|::CodeDescriptorRow {
+            machine_id: 3u64,
+            data_offset: 0x10u64,
+            cell_start: 2u64,
+            cell_count: 1u64,
+            entries_valid: true
+        }
+    ];
+    let cells: [|fit|::CodeDescriptorCellRow; 3] = [
+        |fit|::CodeDescriptorCellRow { has_machine: true, machine_id: 1u64 },
+        |fit|::CodeDescriptorCellRow { has_machine: false, machine_id: 0u64 },
+        |fit|::CodeDescriptorCellRow { has_machine: true, machine_id: 3u64 }
+    ];
+    let desc_addrs: [|fit|::CodeDescriptorAddressRow; 2] = [
+        |fit|::CodeDescriptorAddressRow {
+            has_source: true,
+            machine_id: 1u64,
+            fields: |fit|::ImageAddressSpec {
+                encoding_kind: |fit|::ADDR_ENC_X86_64_REL32,
+                patch_offset: 0x00u64,
+                page_offset_patch_offset: 0u64
+            }
+        },
+        |fit|::CodeDescriptorAddressRow {
+            has_source: true,
+            machine_id: 3u64,
+            fields: |fit|::ImageAddressSpec {
+                encoding_kind: |fit|::ADDR_ENC_AARCH64_PAGE,
+                patch_offset: 0x08u64,
+                page_offset_patch_offset: 0x0cu64
+            }
+        }
+    ];
+
+    require_ok(|fit|::validate_code_descriptor_targets(
+        @desc_addrs[..],
+        @descriptors[..],
+        @cells[..],
+        @functions[..],
+        0x10u64,
+        0x08u64,
+        0x10000u64,
+        0x12000u64,
+        @final_text[..],
+        @final_data[..]
+    ) == |fit|::FIT_OK);
+
+    // Negative twin 1: corrupt descriptor cell in final_data.
+    mutable bad_data: [u8; 48] = final_data;
+    fit_put_u64_le(@mutable bad_data[..], 0x08u64, 0x10099u64);
+    require_ok(|fit|::validate_code_descriptor_targets(
+        @desc_addrs[..],
+        @descriptors[..],
+        @cells[..],
+        @functions[..],
+        0x10u64,
+        0x08u64,
+        0x10000u64,
+        0x12000u64,
+        @final_text[..],
+        @bad_data[..]
+    ) == |fit|::FIT_ERR_CELL_MISMATCH);
+
+    // Negative twin 2: corrupt x86 relocation displacement.
+    mutable bad_text: [u8; 64] = final_text;
+    fit_put_u32_le(@mutable bad_text[..], 0x10u64, 0x00001ff5u32);
+    require_ok(|fit|::validate_code_descriptor_targets(
+        @desc_addrs[..],
+        @descriptors[..],
+        @cells[..],
+        @functions[..],
+        0x10u64,
+        0x08u64,
+        0x10000u64,
+        0x12000u64,
+        @bad_text[..],
+        @final_data[..]
+    ) == |fit|::FIT_ERR_ADDRESS_MISMATCH);
+
+    // Byte literal pool + address target positive & negative twins.
+    let lit_addrs: [|fit|::ByteLiteralAddressRow; 1] = [|fit|::ByteLiteralAddressRow { pool_offset: 2u64, fields: |fit|::ImageAddressSpec { encoding_kind: |fit|::ADDR_ENC_X86_64_REL32, patch_offset: 0x14u64, page_offset_patch_offset: 0u64 } }];
+    require_ok(|fit|::validate_byte_literal_address_targets(@obj_text[..], @final_text[..], 0x20u64, 4u64, @lit_addrs[..], 0x10u64, 0x10000u64) == |fit|::FIT_OK);
+
+    mutable bad_pool_text: [u8; 64] = final_text;
+    bad_pool_text[0x31u64] = 90u8;
+    require_ok(|fit|::validate_byte_literal_address_targets(@obj_text[..], @bad_pool_text[..], 0x20u64, 4u64, @lit_addrs[..], 0x10u64, 0x10000u64) == |fit|::FIT_ERR_POOL_BYTES_MISMATCH);
+}
+
+public machine test_final_image_native_code_layouts_and_inspection(
+    _bufs: @mutable IeTestBufs
+)
+    satisfies ImageEmissionTests::run
+    crashes? Trap
+{
+    // text_address = 0x20000, ns_text_offset = 0x100 -> base_text_address = 0x20100
+    // data_address = 0x24000, ns_data_offset = 0x10 -> descriptor at data_offset 0x00 -> final offset 0x10 -> addr 0x24010
+    // Header at 0x10: [entry = 0x20120, regions_ptr = 0x24028, count = 2]
+    // Region 0 at 0x28: [base = 0x20120, len = 0x18]
+    // Region 1 at 0x38: [base = 0x20140, len = 0x0c]
+    // x86 reloc at patch_offset 0x00 -> final text offset 0x100 -> rip_end = 0x20104; disp = 0x24010 - 0x20104 = 0x3F0C
+    mutable final_data: [u8; 80];
+    fit_put_u64_le(@mutable final_data[..], 0x10u64, 0x20120u64);
+    fit_put_u64_le(@mutable final_data[..], 0x18u64, 0x24028u64);
+    fit_put_u64_le(@mutable final_data[..], 0x20u64, 2u64);
+    fit_put_u64_le(@mutable final_data[..], 0x28u64, 0x20120u64);
+    fit_put_u64_le(@mutable final_data[..], 0x30u64, 0x18u64);
+    fit_put_u64_le(@mutable final_data[..], 0x38u64, 0x20140u64);
+    fit_put_u64_le(@mutable final_data[..], 0x40u64, 0x0cu64);
+
+    mutable final_text: [u8; 272];
+    fit_put_u32_le(@mutable final_text[..], 0x100u64, 0x00003f0cu32);
+
+    let layouts: [|fit|::NativeCodeLayoutRow; 1] = [|fit|::NativeCodeLayoutRow { machine_id: 5u64, data_offset: 0x00u64, entry_section_offset: 0x20u64, region_start: 0u64, region_count: 2u64 }];
+    let reg_offsets: [u64; 2] = [0x20u64, 0x40u64];
+    let reg_lengths: [u64; 2] = [0x18u64, 0x0cu64];
+    let layout_addrs: [|fit|::NativeCodeLayoutAddressRow; 1] = [|fit|::NativeCodeLayoutAddressRow { reference_kind: |fit|::REF_KIND_NATIVE_CODE_LAYOUT, machine_id: 5u64, fields: |fit|::ImageAddressSpec { encoding_kind: |fit|::ADDR_ENC_X86_64_REL32, patch_offset: 0x00u64, page_offset_patch_offset: 0u64 } }];
+
+    mutable out_layouts: [|fit|::LinkedNativeCodeLayoutRecord; 2];
+    mutable out_regions: [|fit|::LinkedNativeCodeRegionRecord; 4];
+
+    let res: |fit|::InspectLayoutsResult = |fit|::inspect_native_code_layouts(
+        999u64,
+        999u64,
+        1u64,
+        1u64,
+        true,
+        42u64,
+        @layouts[..],
+        @reg_offsets[..],
+        @reg_lengths[..],
+        @layout_addrs[..],
+        0x100u64,
+        0x10u64,
+        0x20000u64,
+        0x24000u64,
+        @final_text[..],
+        @final_data[..],
+        @mutable out_layouts[..],
+        @mutable out_regions[..]
+    );
+    require_ok(res.status == |fit|::FIT_OK && res.layout_count == 1u64 && res.region_count == 2u64);
+    require_ok(out_layouts[0u64].entry == 0x20120u64 && out_layouts[0u64].data_section_offset == 0x10u64);
+    require_ok(out_layouts[0u64].machine_id == 5u64 && out_layouts[0u64].private_function_id == 42u64);
+    require_ok(out_regions[0u64].base == 0x20120u64 && out_regions[0u64].length == 0x18u64);
+    require_ok(out_regions[1u64].base == 0x20140u64 && out_regions[1u64].length == 0x0cu64);
+
+    // Negative twin 1: PSI mismatch refused.
+    let bad_psi: |fit|::InspectLayoutsResult = |fit|::inspect_native_code_layouts(
+        999u64,
+        998u64,
+        1u64,
+        1u64,
+        false,
+        0u64,
+        @layouts[..],
+        @reg_offsets[..],
+        @reg_lengths[..],
+        @layout_addrs[..],
+        0x100u64,
+        0x10u64,
+        0x20000u64,
+        0x24000u64,
+        @final_text[..],
+        @final_data[..],
+        @mutable out_layouts[..],
+        @mutable out_regions[..]
+    );
+    require_ok(bad_psi.status == |fit|::FIT_ERR_ARTIFACT_TARGET_MISMATCH);
+
+    // Negative twin 2: wrong reference kind refused.
+    let bad_addrs: [|fit|::NativeCodeLayoutAddressRow; 1] = [|fit|::NativeCodeLayoutAddressRow { reference_kind: 0u8, machine_id: 5u64, fields: |fit|::ImageAddressSpec { encoding_kind: |fit|::ADDR_ENC_X86_64_REL32, patch_offset: 0x00u64, page_offset_patch_offset: 0u64 } }];
+    require_ok(|fit|::validate_native_code_layout_targets(
+        @layouts[..],
+        @reg_offsets[..],
+        @reg_lengths[..],
+        @bad_addrs[..],
+        0x100u64,
+        0x10u64,
+        0x20000u64,
+        0x24000u64,
+        @final_text[..],
+        @final_data[..]
+    ) == |fit|::FIT_ERR_WRONG_REF_KIND);
+}
+
+public machine test_final_image_callback_relocations_and_macho_imports(
+    _bufs: @mutable IeTestBufs
+)
+    satisfies ImageEmissionTests::run
+    crashes? Trap
+{
+    // text_address = 0x30000, ns_text_offset = 0x10
+    // Registrar function (machine 2) at text_offset 0x00, byte_count 0x30 -> final 0x10..0x40
+    // Callback 0 (x86_64): callback_symbol 9 at callback_symbol_offset 0x50 -> target 0x30050
+    //   relocation_offset = 0x04 -> final text offset 0x14 -> rip_end = 0x30018 -> disp = 0x38
+    // Callback 1 (aarch64): callback_symbol 10 at callback_symbol_offset 0x1040 -> target 0x31040
+    //   page_reloc = 0x10 (final 0x20, page 0x30000), page_off_reloc = 0x14 (final 0x24) -> page_delta = 1, off = 0x040
+    mutable final_text: [u8; 64];
+    fit_put_u32_le(@mutable final_text[..], 0x14u64, 0x00000038u32);
+    fit_put_u32_le(@mutable final_text[..], 0x20u64, fit_adrp_word(1u32));
+    fit_put_u32_le(@mutable final_text[..], 0x24u64, fit_add_imm_word(0x040u32));
+
+    let functions: [|fit|::ObjectFunctionRow; 1] = [|fit|::ObjectFunctionRow { machine_id: 2u64, symbol_handle: 1u64, text_offset: 0x00u64, byte_count: 0x30u64 }];
+    let calls: [|fit|::CallbackForeignCallRow; 1] = [|fit|::CallbackForeignCallRow { machine_id: 2u64, owner_kind: |fit|::OWNER_OPERATION, operation_id: 77u64, remapped_function_symbol: 1u64, has_remapped_symbol: true, callback_start: 0u64, callback_count: 2u64 }];
+    let callbacks: [|fit|::CallbackAddressRow; 2] = [
+        |fit|::CallbackAddressRow {
+            has_callback_symbol: true,
+            callback_symbol: 9u64,
+            callback_symbol_offset: 0x50u64,
+            encoding_kind: |fit|::ADDR_ENC_X86_64_REL32,
+            relocation_offset: 0x04u64,
+            page_offset_relocation_offset: 0u64
+        },
+        |fit|::CallbackAddressRow {
+            has_callback_symbol: true,
+            callback_symbol: 10u64,
+            callback_symbol_offset: 0x1040u64,
+            encoding_kind: |fit|::ADDR_ENC_AARCH64_PAGE,
+            relocation_offset: 0x10u64,
+            page_offset_relocation_offset: 0x14u64
+        }
+    ];
+    let relocs: [|fit|::ObjectRelocationRow; 3] = [
+        |fit|::ObjectRelocationRow {
+            symbol_handle: 9u64,
+            origin_is_semantic_op: true,
+            origin_function_symbol: 1u64,
+            origin_operation_id: 77u64,
+            section_kind: |fit|::SECTION_TEXT,
+            reloc_kind: |fit|::RELOC_X86_64_REL32,
+            offset: 0x14u64,
+            byte_width: 4u64,
+            addend: 0u64
+        },
+        |fit|::ObjectRelocationRow {
+            symbol_handle: 10u64,
+            origin_is_semantic_op: true,
+            origin_function_symbol: 1u64,
+            origin_operation_id: 77u64,
+            section_kind: |fit|::SECTION_TEXT,
+            reloc_kind: |fit|::RELOC_AARCH64_PAGE21,
+            offset: 0x20u64,
+            byte_width: 4u64,
+            addend: 0u64
+        },
+        |fit|::ObjectRelocationRow {
+            symbol_handle: 10u64,
+            origin_is_semantic_op: true,
+            origin_function_symbol: 1u64,
+            origin_operation_id: 77u64,
+            section_kind: |fit|::SECTION_TEXT,
+            reloc_kind: |fit|::RELOC_AARCH64_PAGEOFF12,
+            offset: 0x24u64,
+            byte_width: 4u64,
+            addend: 0u64
+        }
+    ];
+
+    require_ok(|fit|::validate_callback_relocation_targets(@calls[..], @callbacks[..], @functions[..], @relocs[..], 0x10u64, 0x30000u64, @final_text[..]) == |fit|::FIT_OK);
+
+    // Negative twin 1: non-operation owner refused.
+    mutable bad_calls: [|fit|::CallbackForeignCallRow; 1] = calls;
+    bad_calls[0u64].owner_kind = |fit|::OWNER_OTHER;
+    require_ok(|fit|::validate_callback_relocation_targets(@bad_calls[..], @callbacks[..], @functions[..], @relocs[..], 0x10u64, 0x30000u64, @final_text[..]) == |fit|::FIT_ERR_CALLBACK_OWNER);
+
+    // Negative twin 2: callback relocation escaping function byte_count refused.
+    mutable bad_cbs: [|fit|::CallbackAddressRow; 2] = callbacks;
+    bad_cbs[0u64].relocation_offset = 0x2eu64;
+    require_ok(|fit|::validate_callback_relocation_targets(@calls[..], @bad_cbs[..], @functions[..], @relocs[..], 0x10u64, 0x30000u64, @final_text[..]) == |fit|::FIT_ERR_CALLBACK_ESCAPES_FN);
+
+    // Negative twin 3: extra relocation on same symbol/origin breaks exact set check.
+    let extra_relocs: [|fit|::ObjectRelocationRow; 4] = [relocs[0u64], relocs[0u64], relocs[1u64], relocs[2u64]];
+    require_ok(|fit|::validate_callback_relocation_targets(@calls[..], @callbacks[..], @functions[..], @extra_relocs[..], 0x10u64, 0x30000u64, @final_text[..]) == |fit|::FIT_ERR_CALLBACK_RELOC_SET);
+
+    // Mach-O unique referenced import slot sizing (deduplicating repeated import handles).
+    let sym_kinds: [u8; 12] = [
+        |fit|::SYMBOL_DEFINED,
+        |fit|::SYMBOL_DEFINED,
+        |fit|::SYMBOL_IMPORT,
+        |fit|::SYMBOL_DEFINED,
+        |fit|::SYMBOL_DEFINED,
+        |fit|::SYMBOL_DEFINED,
+        |fit|::SYMBOL_DEFINED,
+        |fit|::SYMBOL_DEFINED,
+        |fit|::SYMBOL_DEFINED,
+        |fit|::SYMBOL_IMPORT,
+        |fit|::SYMBOL_IMPORT,
+        |fit|::SYMBOL_IMPORT
+    ];
+    mutable seen: [u8; 12];
+    // Relocs reference symbols 9 (twice in extra_relocs) and 10 (twice) -> 2 unique referenced imports.
+    // Base data len 13 -> aligned to 16 + 2 * 8 = 32.
+    let macho_res: |fit|::MachoImportPaddedResult = |fit|::macho_referenced_import_data_len(
+        |fit|::FORMAT_MACHO,
+        13u64,
+        @sym_kinds[..],
+        @extra_relocs[..],
+        @mutable seen[..]
+    );
+    require_ok(macho_res.status == |fit|::FIT_OK && macho_res.referenced_imports == 2u64 && macho_res.padded_data_len == 32u64);
+
+    let elf_res: |fit|::MachoImportPaddedResult = |fit|::macho_referenced_import_data_len(
+        |fit|::FORMAT_ELF,
+        13u64,
+        @sym_kinds[..],
+        @extra_relocs[..],
+        @mutable seen[..]
+    );
+    require_ok(elf_res.status == |fit|::FIT_OK && elf_res.referenced_imports == 0u64 && elf_res.padded_data_len == 13u64);
 }
