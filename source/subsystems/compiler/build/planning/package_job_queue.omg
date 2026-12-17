@@ -394,6 +394,316 @@ public machine spill_queue_complete_wave(
     }
 }
 
+// ---------------------------------------------------------------------------
+// O(V + E) intrusive u32 dependent-list spill scheduler (1:1 mirror of Rust
+// `wave_scheduler.rs::PackageJobQueue` spilled path)
+// ---------------------------------------------------------------------------
+
+public const EMPTY_DEPENDENT_U32: u32 = 4294967295u32;
+
+public data DependentEdgeNode [copy] {
+    dependent_id: u32;
+    next_node: u32;
+}
+
+public data IntrusiveSpillPackageJobQueue [copy] {
+    package_count: u64;
+    words_per_pkg: u64;
+    node_count: u64;
+    completed_count: u64;
+}
+
+public machine intrusive_spill_queue_init(
+    package_count: u64,
+    dep_words: @mutable [u64],
+    completed_words: @mutable [u64],
+    remaining_indegree: @mutable [u32],
+    dependent_head: @mutable [u32]
+) -> IntrusiveSpillPackageJobQueue {
+    let words_per_pkg: u64 = spill_words_per_package(package_count);
+    let total_dep_words: u64 = package_count *| words_per_pkg;
+    transition package_count < 4294967295u64 && words_per_pkg <= completed_words.length && total_dep_words <= dep_words.length && package_count <= remaining_indegree.length
+            && package_count <= dependent_head.length {
+        false -> IntrusiveSpillPackageJobQueue {
+                package_count: 0u64,
+                words_per_pkg: 0u64,
+                node_count: 0u64,
+                completed_count: 0u64
+            },
+        true -> {
+            zero_u64_slice(dep_words, 0u64, total_dep_words);
+            zero_u64_slice(completed_words, 0u64, words_per_pkg);
+            fill_u32_slice(remaining_indegree, 0u64, package_count, 0u32);
+            fill_u32_slice(dependent_head, 0u64, package_count, EMPTY_DEPENDENT_U32);
+            IntrusiveSpillPackageJobQueue {
+                package_count: package_count,
+                words_per_pkg: words_per_pkg,
+                node_count: 0u64,
+                completed_count: 0u64
+            }
+        }
+    }
+
+    machine zero_u64_slice(
+        words: @mutable [u64],
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= words.length
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            true -> {
+                words[slot] = 0u64;
+                zero_u64_slice(words, slot + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine fill_u32_slice(
+        items: @mutable [u32],
+        slot: u64,
+        limit: u64,
+        value: u32
+    )
+        requires slot <= limit && limit <= items.length
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            true -> {
+                items[slot] = value;
+                fill_u32_slice(items, slot + 1u64, limit, value)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine intrusive_spill_queue_add_dep(
+    queue: @mutable IntrusiveSpillPackageJobQueue,
+    dep_words: @mutable [u64],
+    completed_words: @[u64],
+    remaining_indegree: @mutable [u32],
+    dependent_head: @mutable [u32],
+    dependent_nodes: @mutable [DependentEdgeNode],
+    pkg_id: u64,
+    dep_id: u64
+) -> bool {
+    transition pkg_id < queue.package_count && dep_id < queue.package_count && pkg_id != dep_id && queue.package_count < 4294967295u64 && pkg_id < remaining_indegree.length
+            && dep_id < dependent_head.length {
+        false -> false,
+        true -> {
+            let word_offset: u64 = dep_id >> 6u64;
+            let bit_index: u64 = dep_id & 63u64;
+            let bit: u64 = 1u64 << bit_index;
+            let row_base: u64 = pkg_id *| queue.words_per_pkg;
+            let cell: u64 = row_base +| word_offset;
+            transition word_offset < queue.words_per_pkg && cell < dep_words.length && word_offset < completed_words.length {
+                false -> false,
+                true -> {
+                    transition (dep_words[cell] & bit) != 0u64 {
+                        true -> true,
+                        false -> {
+                            let cur_indeg: u32 = remaining_indegree[pkg_id];
+                            let node_idx: u64 = queue.node_count;
+                            transition node_idx < dependent_nodes.length && node_idx < 4294967295u64 && cur_indeg < 4294967295u32 {
+                                false -> false,
+                                true -> {
+                                    dep_words[cell] = dep_words[cell] | bit;
+                                    match (completed_words[word_offset] & bit) == 0u64 {
+                                        true -> {
+                                            remaining_indegree[pkg_id] = cur_indeg + 1u32;
+                                        },
+                                        false -> {}
+                                    };
+                                    let prev_head: u32 = dependent_head[dep_id];
+                                    dependent_nodes[node_idx] = DependentEdgeNode { dependent_id: pkg_id as u32, next_node: prev_head };
+                                    dependent_head[dep_id] = node_idx as u32;
+                                    queue.node_count = node_idx + 1u64;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine intrusive_spill_queue_next_wave(
+    queue: @IntrusiveSpillPackageJobQueue,
+    completed_words: @[u64],
+    remaining_indegree: @[u32],
+    out_wave: @mutable [u64]
+) -> WaveResult {
+    transition queue.completed_count >= queue.package_count {
+        true -> WaveResult { status: WAVE_STATUS_DONE, count: 0u64 },
+        false -> {
+            transition queue.package_count <= remaining_indegree.length {
+                false -> WaveResult { status: WAVE_STATUS_CAPACITY, count: 0u64 },
+                true -> {
+                    let res: WaveResult = scan_indegree_ready(queue, completed_words, remaining_indegree, 0u64, out_wave, 0u64);
+                    match {
+                        res.status != WAVE_STATUS_OK -> res,
+                        res.count == 0u64 -> WaveResult { status: WAVE_STATUS_CYCLE, count: 0u64 },
+                        _ -> res
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_indegree_ready(
+        queue: @IntrusiveSpillPackageJobQueue,
+        completed_words: @[u64],
+        remaining_indegree: @[u32],
+        pkg_id: u64,
+        out_wave: @mutable [u64],
+        written: u64
+    ) -> WaveResult
+        requires pkg_id <= queue.package_count && queue.package_count <= remaining_indegree.length
+        terminates by queue.package_count - pkg_id
+    {
+        transition pkg_id >= queue.package_count {
+            true -> WaveResult { status: WAVE_STATUS_OK, count: written },
+            false -> {
+                let word_offset: u64 = pkg_id >> 6u64;
+                let bit_index: u64 = pkg_id & 63u64;
+                let not_done: bool = word_offset < completed_words.length && (completed_words[word_offset] & (1u64 << bit_index)) == 0u64;
+                transition not_done && remaining_indegree[pkg_id] == 0u32 {
+                    true -> {
+                        transition written < out_wave.length {
+                            true -> {
+                                out_wave[written] = pkg_id;
+                                scan_indegree_ready(queue, completed_words, remaining_indegree, pkg_id + 1u64, out_wave, written + 1u64)
+                            },
+                            false -> WaveResult { status: WAVE_STATUS_CAPACITY, count: written }
+                        }
+                    },
+                    false -> scan_indegree_ready(queue, completed_words, remaining_indegree, pkg_id + 1u64, out_wave, written)
+                }
+            }
+        }
+    }
+}
+
+public machine intrusive_spill_queue_complete_wave(
+    queue: @mutable IntrusiveSpillPackageJobQueue,
+    completed_words: @mutable [u64],
+    remaining_indegree: @mutable [u32],
+    dependent_head: @[u32],
+    dependent_nodes: @[DependentEdgeNode],
+    wave: @[u64],
+    wave_count: u64
+) -> bool
+    requires wave_count <= wave.length
+{
+    mark_intrusive_step(queue, completed_words, remaining_indegree, dependent_head, dependent_nodes, wave, 0u64, wave_count)
+
+    machine unlock_dependents(
+        pkg_count: u64,
+        node_limit: u64,
+        remaining_indegree: @mutable [u32],
+        dependent_nodes: @[DependentEdgeNode],
+        node_cursor: u32,
+        budget: u64
+    ) -> bool
+        requires node_limit <= dependent_nodes.length
+        terminates by budget
+    {
+        transition node_cursor == EMPTY_DEPENDENT_U32 {
+            true -> true,
+            false -> {
+                transition budget == 0u64 {
+                    true -> false,
+                    false -> {
+                        let slot: u64 = node_cursor as u64;
+                        transition slot < node_limit {
+                            false -> false,
+                            true -> {
+                                let edge: DependentEdgeNode = dependent_nodes[slot];
+                                let dep_slot: u64 = edge.dependent_id as u64;
+                                transition dep_slot < pkg_count && dep_slot < remaining_indegree.length {
+                                    false -> false,
+                                    true -> {
+                                        let cur: u32 = remaining_indegree[dep_slot];
+                                        match cur > 0u32 {
+                                            true -> {
+                                                remaining_indegree[dep_slot] = cur - 1u32;
+                                            },
+                                            false -> {}
+                                        };
+                                        unlock_dependents(pkg_count, node_limit, remaining_indegree, dependent_nodes, edge.next_node, budget - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine mark_intrusive_step(
+        queue: @mutable IntrusiveSpillPackageJobQueue,
+        completed_words: @mutable [u64],
+        remaining_indegree: @mutable [u32],
+        dependent_head: @[u32],
+        dependent_nodes: @[DependentEdgeNode],
+        wave: @[u64],
+        idx: u64,
+        limit: u64
+    ) -> bool
+        requires idx <= limit && limit <= wave.length
+        terminates by limit - idx
+    {
+        transition idx >= limit {
+            true -> true,
+            false -> {
+                let pkg_id: u64 = wave[idx];
+                let word_offset: u64 = pkg_id >> 6u64;
+                let bit_index: u64 = pkg_id & 63u64;
+                transition pkg_id < queue.package_count && pkg_id < dependent_head.length && word_offset < completed_words.length && queue.node_count <= dependent_nodes.length {
+                    false -> false,
+                    true -> {
+                        let bit: u64 = 1u64 << bit_index;
+                        transition (completed_words[word_offset] & bit) == 0u64 {
+                            false -> mark_intrusive_step(queue, completed_words, remaining_indegree, dependent_head, dependent_nodes, wave, idx + 1u64, limit),
+                            true -> {
+                                completed_words[word_offset] = completed_words[word_offset] | bit;
+                                queue.completed_count = queue.completed_count +| 1u64;
+                                transition unlock_dependents(
+                                        queue.package_count,
+                                        queue.node_count,
+                                        remaining_indegree,
+                                        dependent_nodes,
+                                        dependent_head[pkg_id],
+                                        queue.node_count
+                                    ) {
+                                    false -> false,
+                                    true ->
+                                        mark_intrusive_step(
+                                            queue,
+                                            completed_words,
+                                            remaining_indegree,
+                                            dependent_head,
+                                            dependent_nodes,
+                                            wave,
+                                            idx + 1u64,
+                                            limit
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Wired facade over `build_package_review::validate_module_authority_inventory`.
 public machine review_package_module_authority(
     has_provider_instance_requirements: bool,

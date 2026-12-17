@@ -101,18 +101,22 @@ impl DependencyBits {
     }
 }
 
+const EMPTY_DEPENDENT: u32 = u32::MAX;
+
 /// Deterministic topological wave scheduler for package compilation jobs.
 ///
 /// - For `package_count <= 64`: tracks dependencies, completion, and scheduled
 ///   state in single `u64` masks (`(dep_mask & !completed_mask) == 0`).
 /// - For `package_count > 64`: transparently spills dependency bitsets to
-///   growable `Vec<u64>` and uses flat reverse-dependent adjacency + remaining
-///   in-degree counters so wave extraction remains O(V + E) with zero hard caps.
+///   growable `Vec<u64>` and uses flat intrusive `u32` reverse-dependent lists +
+///   remaining in-degree counters so wave extraction remains O(V + E) with zero
+///   per-package heap allocations or hard caps.
 #[derive(Debug, Clone)]
 pub struct PackageJobQueue {
     package_count: usize,
     dependencies: Vec<DependencyBits>,
-    dependents: Vec<Vec<u32>>,
+    dependent_head: Vec<u32>,
+    dependent_nodes: Vec<(u32, u32)>,
     initial_indegree: Vec<u32>,
     remaining_indegree: Vec<u32>,
     completed_inline: u64,
@@ -140,11 +144,12 @@ impl PackageJobQueue {
             dependencies: (0..package_count)
                 .map(|_| DependencyBits::empty(word_count))
                 .collect(),
-            dependents: if is_spilled {
-                vec![Vec::new(); package_count]
+            dependent_head: if is_spilled {
+                vec![EMPTY_DEPENDENT; package_count]
             } else {
                 Vec::new()
             },
+            dependent_nodes: Vec::new(),
             initial_indegree: vec![0; package_count],
             remaining_indegree: vec![0; package_count],
             completed_inline: 0,
@@ -162,6 +167,19 @@ impl PackageJobQueue {
             completed_count: 0,
             scheduled_count: 0,
         }
+    }
+
+    #[inline]
+    fn push_dependent(&mut self, dependency_index: usize, dependent_raw: u32) {
+        let node_index = u32::try_from(self.dependent_nodes.len())
+            .expect("wave scheduler dependent edge count fits in u32");
+        assert!(
+            node_index != EMPTY_DEPENDENT,
+            "wave scheduler dependent edge sentinel overflow"
+        );
+        let prev = self.dependent_head[dependency_index];
+        self.dependent_nodes.push((dependent_raw, prev));
+        self.dependent_head[dependency_index] = node_index;
     }
 
     #[inline]
@@ -199,7 +217,7 @@ impl PackageJobQueue {
         if was_inline && !self.is_inline_fast_path() {
             self.migrate_to_spilled(word_count);
         } else if !self.is_inline_fast_path() {
-            self.dependents.push(Vec::new());
+            self.dependent_head.push(EMPTY_DEPENDENT);
             if self.completed_spilled.len() < word_count {
                 self.completed_spilled.resize(word_count, 0);
                 self.scheduled_spilled.resize(word_count, 0);
@@ -233,7 +251,7 @@ impl PackageJobQueue {
                 self.remaining_indegree[dependent_index] += 1;
             }
             if !self.is_inline_fast_path() {
-                self.dependents[dependency_index].push(dependent.0);
+                self.push_dependent(dependency_index, dependent.0);
             }
         }
         Ok(())
@@ -363,10 +381,13 @@ impl PackageJobQueue {
             let bit = 1u64 << (index % 64);
             self.completed_spilled[word] |= bit;
             self.scheduled_spilled[word] |= bit;
-            for &dependent_raw in &self.dependents[index] {
+            let mut node = self.dependent_head[index];
+            while node != EMPTY_DEPENDENT {
+                let (dependent_raw, next) = self.dependent_nodes[node as usize];
                 let dep_slot = dependent_raw as usize;
                 self.remaining_indegree[dep_slot] =
                     self.remaining_indegree[dep_slot].saturating_sub(1);
+                node = next;
             }
         }
         self.completed_count += 1;
@@ -409,7 +430,8 @@ impl PackageJobQueue {
         self.completed_spilled[0] = self.completed_inline;
         self.scheduled_spilled[0] = self.scheduled_inline;
 
-        self.dependents = vec![Vec::new(); self.package_count];
+        self.dependent_head = vec![EMPTY_DEPENDENT; self.package_count];
+        self.dependent_nodes.clear();
         for dependent_index in 0..self.package_count {
             let mut mask = self.dependencies[dependent_index].inline_mask();
             let mut spilled = vec![0u64; word_count];
@@ -417,7 +439,7 @@ impl PackageJobQueue {
             self.dependencies[dependent_index] = DependencyBits::Spilled(spilled);
             while mask != 0 {
                 let dep_index = mask.trailing_zeros() as usize;
-                self.dependents[dep_index].push(dependent_index as u32);
+                self.push_dependent(dep_index, dependent_index as u32);
                 mask &= mask - 1;
             }
             debug_assert_eq!(
