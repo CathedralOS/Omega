@@ -1,3 +1,4 @@
+use read/proofs/numeric_policy.omg as policies;
 use service_ceilings.omg;
 use lower/build_prelude_lower.omg as prelude_lower;
 use read/typing/instance_types.omg;
@@ -120,125 +121,6 @@ data ExprValueMap {
     sym_policy: [u8; |tside|::MAX_TYPED_SYMBOLS];
 }
 
-machine policy_bytes_eq(
-    left: @[u8],
-    right: @[u8]
-) -> bool {
-    transition left.length == right.length {
-        false -> false,
-        true -> step(left, right, 0u64)
-    }
-
-    machine step(
-        left: @[u8],
-        right: @[u8],
-        index: u64
-    ) -> bool
-        requires left.length == right.length && index <= left.length
-        terminates by left.length - index
-    {
-        transition {
-            index == left.length -> true,
-            left[index] != right[index] -> false,
-            _ -> step(left, right, index + 1u64)
-        }
-    }
-}
-
-machine numeric_policy_from_bytes(
-    text: @[u8]
-) -> u8 {
-    match {
-        policy_bytes_eq(text, "Wrapping") -> 1u8,
-        policy_bytes_eq(text, "Saturating") -> 2u8,
-        policy_bytes_eq(text, "Trapping") -> 3u8,
-        _ -> 0u8
-    }
-}
-
-machine numeric_policy_from_constraint(
-    source: @[u8],
-    page: @|references|::TypeReferenceTable,
-    constraint: |references|::DomainConstraint
-) -> u8 {
-    let name: |references|::StaticName = constraint.name;
-    let qspan: |rel|::SyntaxSpan = name.qualifier.source_span.span;
-    let count: u64 = name.path.count as u64;
-    let first: u64 = name.path.start.arena_index as u64;
-    transition {
-        name.qualifier.kind != |ids|::IDENT_KIND_SOURCE_BACKED || qspan.start >= qspan.end || qspan.end > source.length -> 0u8,
-        !policy_bytes_eq(@source[qspan.start..qspan.end], "numeric_policy") -> 0u8,
-        count != 1u64 || first == 0u64 || first > page.names.length -> 0u8,
-        _ -> {
-            let leaf: |ids|::Identifier = page.names[first - 1u64];
-            let lspan: |rel|::SyntaxSpan = leaf.source_span.span;
-            match leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED && lspan.start < lspan.end && lspan.end <= source.length {
-                true -> numeric_policy_from_bytes(@source[lspan.start..lspan.end]),
-                false -> 0u8
-            }
-        }
-    }
-}
-
-machine numeric_policy_from_type_ref(
-    source: @[u8],
-    tables: @|trees|::SyntaxTreeTables,
-    handle: |rel|::PageHandle
-) -> u8 {
-    unwrap_ref(source, tables, handle, 4u64)
-
-    machine unwrap_ref(
-        source: @[u8],
-        tables: @|trees|::SyntaxTreeTables,
-        handle: |rel|::PageHandle,
-        fuel: u64
-    ) -> u8
-        terminates by fuel
-    {
-        let index: u64 = handle.arena_index as u64;
-        transition fuel == 0u64 || index == 0u64 || index > tables.type_references.count || index > tables.type_references.nodes.length {
-            true -> 0u8,
-            false -> {
-                let node: |references|::TypeReferenceNode = tables.type_references.nodes[index - 1u64];
-                transition node {
-                    |references|::TypeReferenceNode::Constrained { constraints,.. } -> {
-                        let first: u64 = constraints.start.arena_index as u64;
-                        let count: u64 = constraints.count as u64;
-                        transition first > 0u64 && count > 0u64 && first - 1u64 <= tables.type_references.constraints.length && count <= tables.type_references.constraints.length - (first - 1u64) {
-                            true -> scan_constraints(source, @tables.type_references, first - 1u64, count),
-                            false -> 0u8
-                        }
-                    },
-                    |references|::TypeReferenceNode::FixedArray { element_type,.. } -> unwrap_ref(source, tables, element_type, fuel - 1u64),
-                    |references|::TypeReferenceNode::Slice { element_type } -> unwrap_ref(source, tables, element_type, fuel - 1u64),
-                    |references|::TypeReferenceNode::Reference { referee,.. } -> unwrap_ref(source, tables, referee, fuel - 1u64),
-                    _ -> 0u8
-                }
-            }
-        }
-    }
-
-    machine scan_constraints(
-        source: @[u8],
-        page: @|references|::TypeReferenceTable,
-        slot: u64,
-        remaining: u64
-    ) -> u8
-        terminates by remaining
-    {
-        transition {
-            remaining == 0u64 || slot >= page.constraints.length -> 0u8,
-            _ -> {
-                let policy: u8 = numeric_policy_from_constraint(source, page, page.constraints[slot]);
-                transition policy != 0u8 {
-                    true -> policy,
-                    false -> scan_constraints(source, page, slot + 1u64, remaining - 1u64)
-                }
-            }
-        }
-    }
-}
-
 machine domain_symbol_from_type_ref(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -286,84 +168,6 @@ machine domain_symbol_from_type_ref(
                     }
                 },
                 _ -> 0u32
-            }
-        }
-    }
-}
-
-machine field_policy_from_symbol(
-    source: @[u8],
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    field_sym: u32
-) -> u8 {
-    let fslot: u64 = field_sym as u64;
-    transition fslot == 0u64 || fslot > resolved.symbol_decl_index.length || fslot > resolved.symbol_parent.length || fslot > resolved.symbol_kind.length {
-        true -> 0u8,
-        false -> {
-            let parent: u64 = resolved.symbol_parent[fslot - 1u64] as u64;
-            let is_variant: bool = match parent > 0u64 {
-                false -> false,
-                true -> {
-                    let pslot: u64 = parent - 1u64;
-                    match pslot < resolved.symbol_kind.length {
-                        true -> resolved.symbol_kind[pslot] == |rside|::KIND_VARIANT,
-                        false -> false
-                    }
-                }
-            };
-            let decl_idx: u64 = resolved.symbol_decl_index[fslot - 1u64] as u64;
-            let field: |decl|::DataField = match {
-                is_variant && decl_idx < tables.payload_field_count && decl_idx < tables.payload_fields.length -> tables.payload_fields[decl_idx],
-                !is_variant && decl_idx < tables.data_member_count && decl_idx < tables.data_members.length ->
-                    match tables.data_members[decl_idx] {
-                        |decl|::DataMember::Field { value } -> value,
-                        _ -> |decl|::DataField { .. }
-                    },
-                _ -> |decl|::DataField { .. }
-            };
-            numeric_policy_from_type_ref(source, tables, field.type_reference)
-        }
-    }
-}
-
-machine numeric_policy_from_type_id(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    ty: u32
-) -> u8 {
-    transition |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_POLICY_INTEGER {
-        false -> 0u8,
-        true -> {
-            let domain_sym: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
-            transition domain_sym > 0u64 && domain_sym <= resolved.symbol_name.length {
-                false -> 0u8,
-                true -> {
-                    let name_id: u64 = resolved.symbol_name[domain_sym - 1u64] as u64;
-                    transition name_id > 0u64 {
-                        false -> 0u8,
-                        true -> {
-                            let name_slot: u64 = name_id - 1u64;
-                            transition name_slot < resolved.names.starts.length && name_slot < resolved.names.lengths.length {
-                                false -> 0u8,
-                                true -> {
-                                    let start: u64 = resolved.names.starts[name_slot] as u64;
-                                    let len: u64 = resolved.names.lengths[name_slot] as u64;
-                                    transition start <= resolved.names.bytes.length && len > 0u64 && len <= resolved.names.bytes.length - start {
-                                        false -> 0u8,
-                                        true -> {
-                                            let stop: u64 = start + len;
-                                            transition start <= stop && stop <= resolved.names.bytes.length {
-                                                true -> numeric_policy_from_bytes(@resolved.names.bytes[start..stop]),
-                                                false -> 0u8
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
     }
@@ -2375,7 +2179,7 @@ machine finish_lower_expr(
                                     let name_policy: u8 = get_sym_policy(val_map, sym);
                                     val_map.expr_policy[slot] = match name_policy != 0u8 {
                                         true -> name_policy,
-                                        false -> numeric_policy_from_type_id(resolved, typed, expr_ty)
+                                        false -> |policies|::numeric_policy_from_type_id(resolved, typed, expr_ty)
                                     };
                                     let bound: u32 = predicate_value(val_map, sym);
                                     let sym_const: |pside|::ConstValue = |pside|::get_sym_const(prepared, sym);
@@ -2586,10 +2390,10 @@ machine finish_lower_expr(
                                     let is_domain_add: bool = |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD;
                                     let is_domain_remove: bool = |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_REMOVE;
                                     val_map.expr_policy[slot] = match {
-                                        is_domain_add -> numeric_policy_from_constraint(source, @tables.type_references, expression.semantic_domain),
+                                        is_domain_add -> |policies|::numeric_policy_from_constraint(source, @tables.type_references, expression.semantic_domain),
                                         is_domain_remove -> 0u8,
                                         _ -> {
-                                            let ty_policy: u8 = numeric_policy_from_type_id(resolved, typed, expr_ty);
+                                            let ty_policy: u8 = |policies|::numeric_policy_from_type_id(resolved, typed, expr_ty);
                                             match ty_policy != 0u8 {
                                                 true -> ty_policy,
                                                 false -> get_expr_policy(val_map, expression.value)
@@ -2634,10 +2438,10 @@ machine finish_lower_expr(
                                             && expr_ty == |tside|::TYPE_U64 {
                                         true -> |lpir|::append_inst(program, block_id, |lpir|::OP_COLLECTION_LENGTH, expr_ty, recv_val, 0, 0),
                                         false -> {
-                                            let fpol: u8 = field_policy_from_symbol(source, tables, resolved, typed.member_fields[slot]);
+                                            let fpol: u8 = |policies|::field_policy_from_symbol(source, tables, resolved, typed.member_fields[slot]);
                                             val_map.expr_policy[slot] = match fpol != 0u8 {
                                                 true -> fpol,
-                                                false -> numeric_policy_from_type_id(resolved, typed, expr_ty)
+                                                false -> |policies|::numeric_policy_from_type_id(resolved, typed, expr_ty)
                                             };
                                             let field_offset: u32 = member_field_offset(typed, prepared, slot, program);
                                             let variant: u64 = projection_case(typed, resolved, slot);
@@ -2691,7 +2495,7 @@ machine finish_lower_expr(
                                             let ipol: u8 = get_expr_policy(val_map, expression.collection);
                                             val_map.expr_policy[slot] = match ipol != 0u8 {
                                                 true -> ipol,
-                                                false -> numeric_policy_from_type_id(resolved, typed, expr_ty)
+                                                false -> |policies|::numeric_policy_from_type_id(resolved, typed, expr_ty)
                                             };
                                             let idx_val: u32 = get_expr_val(val_map, expression.index);
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_INDEX_READ, expr_ty, coll_val, idx_val, 0u64)
@@ -2807,7 +2611,11 @@ machine finish_lower_expr(
                                                                         val_map,
                                                                         program
                                                                     );
-                                                                    val_map.expr_policy[slot] = numeric_policy_from_type_id(resolved, typed, expr_ty);
+                                                                    val_map.expr_policy[slot] = |policies|::numeric_policy_from_type_id(
+                                                                        resolved,
+                                                                        typed,
+                                                                        expr_ty
+                                                                    );
                                                                     |lpir|::append_inst(
                                                                         program,
                                                                         block_id,
@@ -2846,7 +2654,7 @@ machine finish_lower_expr(
                                                         val_map,
                                                         program
                                                     );
-                                                    val_map.expr_policy[slot] = numeric_policy_from_type_id(resolved, typed, expr_ty);
+                                                    val_map.expr_policy[slot] = |policies|::numeric_policy_from_type_id(resolved, typed, expr_ty);
                                                     |lpir|::append_inst(program, block_id, opcode, expr_ty, id, args_start, value.arguments.count as u64)
                                                 }
                                             }
@@ -3964,13 +3772,13 @@ machine drain_lower_worklist(
                                                         false -> {
                                                             let local_sym: u32 = |rside|::local_symbol(resolved, stmt_slot);
                                                             let local_ty: u32 = instance_type(@val_map.substitutions, get_sym_type(typed, local_sym), program);
-                                                            let local_pol: u8 = numeric_policy_from_type_ref(source, tables, value.type_reference);
+                                                            let local_pol: u8 = |policies|::numeric_policy_from_type_ref(source, tables, value.type_reference);
                                                             set_sym_policy(
                                                                 val_map,
                                                                 local_sym,
                                                                 match local_pol != 0u8 {
                                                                     true -> local_pol,
-                                                                    false -> numeric_policy_from_type_id(resolved, typed, local_ty)
+                                                                    false -> |policies|::numeric_policy_from_type_id(resolved, typed, local_ty)
                                                                 }
                                                             );
                                                             let local_id: u32 = |lpir|::append_local(program, local_sym, local_ty, false, value.is_mutable);
@@ -4882,13 +4690,13 @@ machine lower_instance(
                 let param: |machines|::StateParameterNode = parameters.items[pslot];
                 let param_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, machine_sym, pslot as u32, |rside|::KIND_PARAMETER);
                 let param_ty: u32 = instance_type(@val_map.substitutions, get_sym_type(typed, param_sym), program);
-                let param_pol: u8 = numeric_policy_from_type_ref(source, tables, param.type_reference);
+                let param_pol: u8 = |policies|::numeric_policy_from_type_ref(source, tables, param.type_reference);
                 set_sym_policy(
                     val_map,
                     param_sym,
                     match param_pol != 0u8 {
                         true -> param_pol,
-                        false -> numeric_policy_from_type_id(resolved, typed, param_ty)
+                        false -> |policies|::numeric_policy_from_type_id(resolved, typed, param_ty)
                     }
                 );
                 transition |tside|::type_kind(@typed.pool, param_ty) == |tside|::TY_KIND_MATHEMATICAL_INTEGER {
@@ -4897,6 +4705,12 @@ machine lower_instance(
                         let writable_param: bool = param.is_mutable || (|tside|::type_kind(@typed.pool, param_ty) == |tside|::TY_KIND_REFERENCE
                             && !is_shared_reference_type(typed, param_ty));
                         let local_id: u32 = |lpir|::append_local(program, param_sym, param_ty, true, writable_param);
+                        match local_id > 0 && (local_id as u64) <= program.locals.length {
+                            true -> {
+                                program.locals[(local_id as u64) - 1].numeric_policy = get_sym_policy(val_map, param_sym);
+                            },
+                            false -> {}
+                        };
                         let dom_sym: u32 = domain_symbol_from_type_ref(source, tables, resolved, param.type_reference);
                         match dom_sym > 0u32 && (dom_sym as u64) <= program.domain_bounds.length && local_id > 0u32 && (local_id as u64) <= program.locals.length {
                             true -> {
