@@ -381,6 +381,7 @@ public machine init_side_table(
         seed_if_absent(resolved, |rside|::KIND_TRAIT, NS_TYPE, "MachineControl", true);
 
         // Built-in scalar/atomic types matching Rust Stage 02 STANDARD_BUILTIN_TYPES.
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "char", false);
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "i", false);
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "u", false);
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "Atomic", false);

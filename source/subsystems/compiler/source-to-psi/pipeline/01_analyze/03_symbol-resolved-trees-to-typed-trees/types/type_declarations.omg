@@ -130,6 +130,7 @@ machine builtin_type_id_for_name(
         |rside|::name_equals(names, name_id, "f32") -> |tside|::TYPE_F32,
         |rside|::name_equals(names, name_id, "f64") -> |tside|::TYPE_F64,
         |rside|::name_equals(names, name_id, "bool") -> |tside|::TYPE_BOOL,
+        |rside|::name_equals(names, name_id, "char") -> |tside|::TYPE_U32,
         |rside|::name_equals(names, name_id, "address") -> |tside|::TYPE_ADDRESS,
         |rside|::name_equals(names, name_id, "str") -> |tside|::TYPE_STR,
         |rside|::name_equals(names, name_id, "Never") -> |tside|::TYPE_NEVER,

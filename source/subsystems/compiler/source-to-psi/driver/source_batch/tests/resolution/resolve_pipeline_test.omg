@@ -1645,6 +1645,9 @@ public machine test_layout_queries_retain_their_checked_type_operands()
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @workspace, @mutable publication, @mutable bytes[..]);
     require_ok(accepted.ok && accepted.written > 0);
+    let character: @[u8] = "machine code(c: char) -> u32 { c } machine main() crashes? Trap { transition code(65u32) == 65u32 && size_of::<char>() == 4u64 && align_of::<char>() == 4u64 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(character, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
     let missing: @[u8] = "machine main() { let bytes: u64 = size_of::<Missing>(); }";
     require_ok(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::ResolveRefused);
 }
