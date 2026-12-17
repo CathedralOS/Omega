@@ -63,6 +63,9 @@ public machine test_policy_entry_requires_a_fixed_carrier_and_the_installed_doma
     let tagged: u32 = |types|::intern_type(@mutable workspace.typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_U64, domain, 0);
     check(|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, domain, tagged));
     check(!|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, domain +| 1, tagged));
+    check(!|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, 0, |types|::TYPE_U64));
+    workspace.resolved.symbol_parent[id - 1] = 4294967295u32;
+    check(!|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, domain, |types|::TYPE_U64));
 }
 
 public machine test_integer_predicates_require_the_installed_target_and_the_written_carrier()
