@@ -1323,19 +1323,28 @@ fn compile_product(
             &source.parsed.files,
         )
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    // Entry policies and exports share one proof scope. Publish each callable's
+    // own package before the entry contract supplies its fallback custody.
+    let has_entry_policy = entry_contract_inputs
+        .iter()
+        .any(|entry| entry.policy_machine.is_some());
+    if has_entry_policy || !prepared_product.policy.native_export_machines.is_empty() {
+        let fallback = entry_contract_inputs.first().map_or(
+            semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
+            |entry| entry.custody,
+        );
+        prepared_typed_trees_to_lowered_program::side_table_lowering::populate_side_table_proof_scope(
+            &mut elaboration,
+            fallback,
+            Some((&extra_root_machines, &source.parsed.files)),
+        );
+    }
     prepared_typed_trees_to_lowered_program::attach_side_table_program_entry_contracts(
         &mut elaboration,
         &entry_contract_inputs,
         target.address_type,
     )
     .map_err(|reason| vec![Diagnostic::error(reason)])?;
-    if !prepared_product.policy.native_export_machines.is_empty() {
-        prepared_typed_trees_to_lowered_program::side_table_lowering::populate_side_table_proof_scope(
-            &mut elaboration,
-            semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
-            None,
-        );
-    }
     if !prepared_provider_selections.is_empty() {
         let param_slices: Vec<Vec<Vec<&str>>> = prepared_provider_selections
             .iter()

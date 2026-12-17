@@ -265,6 +265,97 @@ public machine number() -> u64 { |nested|::number() }"#,
 }
 
 #[test]
+fn nested_dependency_ceilings_check_calls_in_the_leaf_package() {
+    // Only the inner edge changes. A root grant cannot authorize the leaf.
+    let kit = r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "kit" };
+    let leaf: DependencyDescription = |dependency|::from_source(Source::Path { location: "../leaf" });
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|process|::StandardOutput>(plan)];
+    _ = |dependency|::add(plan, leaf, @allowed[..]);
+}"#;
+    let scratch = project::stage(
+        "nested-output-ceiling",
+        &[
+            (
+                "build.omg",
+                r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use main.omg as application;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "consumer" };
+    let kit: DependencyDescription = |dependency|::from_source(Source::Path { location: "kit" });
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|process|::StandardOutput>(plan)];
+    _ = |dependency|::add(plan, kit, @allowed[..]);
+    Build::bind(plan, macos_arm64::ProgramEntry, |application|::main);
+}"#,
+            ),
+            (
+                "main.omg",
+                r#"use {kit}/value.omg;
+public machine main() crashes? Trap {
+    transition |value|::current() > 0i32 { true -> done(), _ -> fail() }
+    machine done() {}
+    machine fail() crashes Trap { crash Trap; }
+}"#,
+            ),
+            ("kit/build.omg", kit),
+            (
+                "kit/value.omg",
+                r#"use {leaf}/value.omg as nested;
+public machine current() -> i32 { |nested|::current() }"#,
+            ),
+            (
+                "leaf/build.omg",
+                r#"use {omega}/language/core/process/external_binding.omg as native;
+use value.omg as output;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "leaf" };
+    Build::bind_native::<|output|::Output::emit>(plan, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_putchar"
+        } });
+}"#,
+            ),
+            (
+                "leaf/value.omg",
+                r#"use {omega}/language/core/authority/process_authority.omg as process;
+public boundary trait Output {
+    machine emit(value: i32) -> i32 reaches |process|::StandardOutput;
+}
+public machine current() -> i32 { Output::emit(65i32) }"#,
+            ),
+        ],
+    );
+    let check = || {
+        project::status(&project::omega(
+            scratch.path(),
+            &[
+                "--check",
+                "--offline",
+                "--target",
+                "macos_arm64",
+                "build.omg",
+            ],
+        ))
+    };
+    let (accepted, report) = check();
+    assert!(accepted, "{report}");
+
+    let other = kit.replace("::StandardOutput", "::StandardInput");
+    project::write(scratch.path(), &[("kit/build.omg", &other)]);
+    let (accepted, report) = check();
+    assert!(
+        !accepted
+            && report.contains("dependency `leaf` exceeds its reach ceiling")
+            && report.contains("kit -> leaf")
+            && report.contains("Output::emit"),
+        "{report}"
+    );
+}
+
+#[test]
 fn a_build_cannot_register_a_library_for_its_own_activation() {
     let source = r#"use {omega}/build/dependency.omg;
 machine build(plan: @mutable BuildPlan) {
