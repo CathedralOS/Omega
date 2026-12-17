@@ -6,6 +6,13 @@ use {wire}/hashes/digest_encoder.omg as de;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {emit_native_pipeline}/emit_pipeline.omg as emit_pipe;
+use {native_image}/final_image_exports_and_layout.omg as img_exports;
+use {native_image}/imports_and_thunks.omg as img_thunks;
+use {native_image}/obj_verify.omg as img_verify;
+use {native_image}/placed_region_inventories.omg as img_inv;
+use {native_image}/relocations.omg as img_reloc;
+use {native_image}/symbol_digest_and_builder.omg as img_sym;
+use {native_image}/unwind_and_line_tables.omg as img_unwind;
 use {backend_native_artifact}/artifact_identity_v20.omg as na_aid;
 use {backend_native_artifact}/fragment_and_receipt_publication.omg as na_frp;
 use {backend_native_artifact}/hosted_builtins_and_settlement_identity.omg as na_hbsi;
@@ -427,4 +434,294 @@ public machine test_wired_stage04_emit_verify_and_publish_executable(
         @tgt_wire[..]
     );
     require_ok(bad_name.status == |s04_ep|::STAGE04_PUBLISH_ERR_RECEIPT_FAILED);
+}
+
+public machine test_wired_stage04_emit_and_verify_all_formats(
+    bufs: @mutable Stage04EmitPipelineBufs
+)
+    satisfies Stage04EmitPipelineBridgeTests::run
+    crashes? Trap
+{
+    // Seed a valid AArch64 bound program: r0 = 19; r1 = 23; r2 = r0 + r1; return r2.
+    bufs.bound.admitted = true;
+    bufs.bound.refusal_code = |bound_ir|::ALLOC_OK;
+    bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
+    bufs.bound.entry_machine_id = 1u64;
+    bufs.bound.function_count = 1u64;
+    bufs.bound.block_count = 1u64;
+    bufs.bound.instruction_count = 3u64;
+    bufs.bound.functions[0u64] = |bound_ir|::BoundFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 0u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        frame_size_bytes: 0u64,
+        ..
+    };
+    bufs.bound.blocks[0u64] = |bound_ir|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 3u64
+    };
+    bufs.bound.instructions[0u64] = |bound_ir|::BoundInstructionEntry {
+        opcode: 1u8,
+        destination_preg: 0u8,
+        source_left_preg: |bound_ir|::PHYS_REG_NONE,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        immediate_value: 19u64,
+        ..
+    };
+    bufs.bound.instructions[1u64] = |bound_ir|::BoundInstructionEntry {
+        opcode: 1u8,
+        destination_preg: 1u8,
+        source_left_preg: |bound_ir|::PHYS_REG_NONE,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        immediate_value: 23u64,
+        ..
+    };
+    bufs.bound.instructions[2u64] = |bound_ir|::BoundInstructionEntry {
+        opcode: 3u8,
+        destination_preg: 2u8,
+        source_left_preg: 0u8,
+        source_right_preg: 1u8,
+        ..
+    };
+    bufs.bound.terminators[0u64] = |bound_ir|::BoundTerminatorEntry { terminator_kind: 1u8, condition_preg: 2u8, .. };
+
+    // 1. Mach-O 64-bit (macOS AArch64): emit + in-place obj_verify
+    let macho_chk: |s04_ep|::Stage04VerifiedImage = |s04_ep|::stage04_emit_and_verify_native_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(macho_chk.status == |s04_ep|::STAGE04_VERIFY_OK);
+    require_ok(macho_chk.verified.format == |img_verify|::VERIFIED_FORMAT_MACHO64);
+    require_ok(macho_chk.verified.architecture == |target_profile_mod|::ARCH_AARCH64);
+    require_ok(macho_chk.verified.image_byte_count == macho_chk.emitted.image_byte_length);
+    require_ok(macho_chk.verified.region_count > 0u64);
+
+    // Negative twin: corrupting Mach-O magic fails closed in obj_verify
+    let saved_b0: u8 = bufs.image_output[0u64];
+    bufs.image_output[0u64] = 0u8;
+    let macho_len: u64 = macho_chk.emitted.image_byte_length;
+    match macho_len <= bufs.image_output.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let corrupt_v: |img_verify|::VerifiedImageResult = |s04_ep|::stage04_verify_binary_image(@bufs.image_output[0u64..macho_len]);
+            require_ok(corrupt_v.error == |img_verify|::VERIFY_ERR_INVALID_MAGIC);
+        }
+    };
+    bufs.image_output[0u64] = saved_b0;
+
+    // Negative twin: truncated 2-byte buffer fails closed
+    let trunc_v: |img_verify|::VerifiedImageResult = |s04_ep|::stage04_verify_binary_image(@bufs.image_output[0u64..2u64]);
+    require_ok(trunc_v.error == |img_verify|::VERIFY_ERR_TRUNCATED_HEADER);
+
+    // 2. ELF64 (Linux x86-64): emit + in-place obj_verify
+    bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_X86_64;
+    let elf_chk: |s04_ep|::Stage04VerifiedImage = |s04_ep|::stage04_emit_and_verify_native_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(elf_chk.status == |s04_ep|::STAGE04_VERIFY_OK);
+    require_ok(elf_chk.verified.format == |img_verify|::VERIFIED_FORMAT_ELF64);
+    require_ok(elf_chk.verified.architecture == |target_profile_mod|::ARCH_X86_64);
+    require_ok(elf_chk.verified.image_byte_count == elf_chk.emitted.image_byte_length);
+
+    // 3. PE32+ (Windows x86-64): emit + in-place obj_verify
+    let pe_chk: |s04_ep|::Stage04VerifiedImage = |s04_ep|::stage04_emit_and_verify_native_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(pe_chk.status == |s04_ep|::STAGE04_VERIFY_OK);
+    require_ok(pe_chk.verified.format == |img_verify|::VERIFIED_FORMAT_PE64);
+    require_ok(pe_chk.verified.architecture == |target_profile_mod|::ARCH_X86_64);
+    require_ok(pe_chk.verified.image_byte_count == pe_chk.emitted.image_byte_length);
+
+    // Negative twin: unsupported profile fails closed at emit gate
+    let bad_prof: |s04_ep|::Stage04VerifiedImage = |s04_ep|::stage04_emit_and_verify_native_image(
+        @bufs.bound,
+        99u8,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(bad_prof.status == |s04_ep|::STAGE04_VERIFY_ERR_EMIT_FAILED);
+}
+
+public machine test_wired_stage04_native_image_modules(
+    bufs: @mutable Stage04EmitPipelineBufs
+)
+    satisfies Stage04EmitPipelineBridgeTests::run
+    crashes? Trap
+{
+    // 1. placed_region_inventories: executable & data region placement + replay + fail-closed tamper
+    mutable zero32: [u8; 32];
+    let sym_pool: [u8; 8] = [109u8, 97u8, 105u8, 110u8, 100u8, 97u8, 116u8, 97u8];
+    mutable text_bytes: [u8; 8] = [0x90u8, 0x90u8, 0x90u8, 0xc3u8, 0xccu8, 0xccu8, 0xccu8, 0xccu8];
+    let exec_specs: [|img_inv|::FinalExecutableRegionSpec; 1] = [|img_inv|::FinalExecutableRegionSpec { origin: |img_inv|::EXEC_ORIGIN_COMPILER_FUNCTION, section_offset: 0u64, byte_count: 4u64, symbol_start: 0u64, symbol_len: 4u64, has_footprint: false, footprint_digest: zero32, footprint_report_fingerprint: 0u64, has_entry_effects: false, entry_effects_digest: zero32 }];
+    mutable order_scratch: [u64; 2];
+    mutable out_exec_regions: [|img_inv|::PlacedExecutableRegionRow; 2];
+    mutable out_gaps: [|img_inv|::PlacedRegionGapRow; 4];
+    let exec_sum: |img_inv|::PlacedInventorySummary = |s04_ep|::stage04_place_executable_regions(
+        @mutable bufs.enc,
+        0x401000u64,
+        @text_bytes[..],
+        @exec_specs[..],
+        @sym_pool[..],
+        @mutable order_scratch[..],
+        @mutable out_exec_regions[..],
+        @mutable out_gaps[..]
+    );
+    require_ok(exec_sum.status == |img_inv|::INV_OK);
+    require_ok(exec_sum.region_count == 1u64 && exec_sum.gap_count == 1u64);
+    require_ok(|s04_ep|::stage04_validate_placed_executable_regions(
+        @mutable bufs.enc,
+        @exec_sum,
+        @out_exec_regions[0u64..1u64],
+        @sym_pool[..],
+        @out_gaps[0u64..1u64],
+        @text_bytes[..]
+    ) == |img_inv|::INV_OK);
+    text_bytes[0u64] = 0xc3u8;
+    require_ok(|s04_ep|::stage04_validate_placed_executable_regions(
+        @mutable bufs.enc,
+        @exec_sum,
+        @out_exec_regions[0u64..1u64],
+        @sym_pool[..],
+        @out_gaps[0u64..1u64],
+        @text_bytes[..]
+    ) != |img_inv|::INV_OK);
+
+    let data_bytes: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];
+    let data_specs: [|img_inv|::FinalDataRegionSpec; 1] = [|img_inv|::FinalDataRegionSpec { origin: |img_inv|::DATA_ORIGIN_COMPILER_DATA, section_offset: 0u64, byte_count: 8u64, symbol_start: 4u64, symbol_len: 4u64 }];
+    mutable out_data_regions: [|img_inv|::PlacedDataRegionRow; 2];
+    let data_sum: |img_inv|::PlacedInventorySummary = |s04_ep|::stage04_place_data_regions(
+        @mutable bufs.enc,
+        0x402000u64,
+        @data_bytes[..],
+        @data_specs[..],
+        @sym_pool[..],
+        @mutable order_scratch[..],
+        @mutable out_data_regions[..],
+        @mutable out_gaps[..]
+    );
+    require_ok(data_sum.status == |img_inv|::INV_OK && data_sum.region_count == 1u64 && data_sum.gap_count == 0u64);
+    require_ok(|s04_ep|::stage04_validate_placed_data_regions(
+        @mutable bufs.enc,
+        @data_sum,
+        @out_data_regions[0u64..1u64],
+        @sym_pool[..],
+        @out_gaps[0u64..0u64],
+        @data_bytes[..]
+    ) == |img_inv|::INV_OK);
+
+    // 2. relocations: sliding-window patch + text relocation envelope positive & fail-closed
+    let encoded_text: [u8; 8] = [0xe8u8, 0u8, 0u8, 0u8, 0u8, 0xc3u8, 0x90u8, 0x90u8];
+    mutable patched_text: [u8; 8] = [0xe8u8, 0u8, 0u8, 0u8, 0u8, 0xc3u8, 0x90u8, 0x90u8];
+    mutable reloc_window: [u8; 16];
+    let patch_sites: [|img_reloc|::RelocationPatchSite; 1] = [|img_reloc|::RelocationPatchSite { kind: |img_reloc|::REL_KIND_X86_64_RELATIVE32, offset: 1u64, target_addr: 0x401020u64 }];
+    let sw_res: |img_reloc|::SlidingWindowResult = |s04_ep|::stage04_patch_relocations_sliding_window(
+        @mutable patched_text[..],
+        @mutable reloc_window[..],
+        0x401000u64,
+        |target_profile_mod|::ARCH_X86_64,
+        @patch_sites[..]
+    );
+    require_ok(sw_res.status == |img_reloc|::REL_OK && sw_res.patched_count == 1u64);
+    let env_relocs: [|img_reloc|::RelocationRecord; 1] = [|img_reloc|::RelocationRecord { section: |img_reloc|::SEC_TEXT, offset: 1u64, byte_width: 4u64, kind: |img_reloc|::REL_KIND_X86_64_RELATIVE32 }];
+    mutable span_scratch: [|img_reloc|::SpanEntry; 4];
+    require_ok(|s04_ep|::stage04_validate_final_text_relocation_envelope(@encoded_text[..], @patched_text[..], @env_relocs[..], @mutable span_scratch[..]) == |img_reloc|::REL_OK);
+    patched_text[5u64] = 0x90u8;
+    require_ok(|s04_ep|::stage04_validate_final_text_relocation_envelope(@encoded_text[..], @patched_text[..], @env_relocs[..], @mutable span_scratch[..]) == |img_reloc|::REL_ERR_OUTSIDE_ENVELOPE);
+
+    // 3. imports_and_thunks: canonical x86-64 slot thunk patch + validation + fail-closed tamper
+    mutable thunk_text: [u8; 8] = [0xffu8, 0x25u8, 0u8, 0u8, 0u8, 0u8, 0x90u8, 0x90u8];
+    require_ok(|s04_ep|::stage04_patch_slot_thunk(|target_profile_mod|::ARCH_X86_64, @mutable thunk_text[..], 0u64, 0x401000u64, 0x402000u64) == |img_thunks|::THUNK_OK);
+    let thunk_regions: [|img_thunks|::ThunkRegionRecord; 1] = [|img_thunks|::ThunkRegionRecord { origin: |img_thunks|::EXEC_ORIGIN_IMPORT_THUNK, section_offset: 0u64, byte_count: |img_thunks|::X86_64_SLOT_THUNK_BYTES, symbol_id: 7u32, footprint_hash: 99u64, has_footprint: true }];
+    require_ok(|s04_ep|::stage04_validate_slot_thunk(|target_profile_mod|::ARCH_X86_64, @thunk_text[..], 0u64, 7u32, 99u64, @thunk_regions[..]) == |img_thunks|::THUNK_OK);
+    thunk_text[0u64] = 0x90u8;
+    require_ok(|s04_ep|::stage04_validate_slot_thunk(|target_profile_mod|::ARCH_X86_64, @thunk_text[..], 0u64, 7u32, 99u64, @thunk_regions[..]) == |img_thunks|::THUNK_ERR_NOT_CANONICAL);
+
+    // 4. symbol_digest_and_builder + final_image_exports_and_layout
+    let main_handle: |img_thunks|::ImportSymbolHandle = |img_thunks|::ImportSymbolHandle { valid: true, slot: 0u32, generation: 1u32 };
+    let digest_syms: [|img_sym|::DigestSymbolRow; 1] = [|img_sym|::DigestSymbolRow { handle: main_handle, name_start: 0u64, name_len: 4u64, section: |img_sym|::BUILD_SEC_TEXT, offset: 0u64, size: 4u64, kind: |img_sym|::BUILD_SYM_FUNCTION }];
+    mutable sym_digest: [u8; 32];
+    require_ok(|s04_ep|::stage04_final_image_symbol_digest(
+        @mutable bufs.enc,
+        |target_profile_mod|::ARCH_X86_64,
+        |img_thunks|::OBJ_FMT_ELF,
+        8u64,
+        8u64,
+        main_handle,
+        @digest_syms[..],
+        @sym_pool[..],
+        @mutable sym_digest[..]
+    ));
+    require_ok(!|na_pi|::bytes32_eq(sym_digest, zero32));
+
+    let lay_rec: |img_exports|::FinalImageLayoutRecord = |img_exports|::FinalImageLayoutRecord {
+        text_address: 0x401000u64,
+        data_address: 0x402000u64,
+        bss_address: 0x403000u64
+    };
+    let sec_lu: |img_exports|::SectionAddressLookup = |s04_ep|::stage04_layout_section_address(lay_rec, |img_sym|::BUILD_SEC_TEXT);
+    require_ok(sec_lu.has_address && sec_lu.address == 0x401000u64);
+
+    let exports_ok: [|img_exports|::SharedLibraryExportRow; 1] = [|img_exports|::SharedLibraryExportRow { symbol_handle: main_handle, name_start: 0u64, name_length: 4u64, has_ordinal: false, ordinal: 0u16 }];
+    let exports_dup: [|img_exports|::SharedLibraryExportRow; 2] = [exports_ok[0u64], exports_ok[0u64]];
+    require_ok(|s04_ep|::stage04_validate_shared_library_exports(@digest_syms[..], 8u64, 8u64, @exports_ok[..], @sym_pool[..], false) == |img_exports|::EXPORT_VALID);
+    require_ok(|s04_ep|::stage04_validate_shared_library_exports(@digest_syms[..], 8u64, 8u64, @exports_dup[..], @sym_pool[..], false) == |img_exports|::EXPORT_ERR_DUPLICATE_NAME);
+
+    let regs: [|img_exports|::RegisterWireEntry; 1] = [|img_exports|::RegisterWireEntry { register_class: 0u8, register_index: 3u8 }];
+    mutable fp_dig: [u8; 32];
+    mutable eff_dig: [u8; 32];
+    |s04_ep|::stage04_state_footprint_evidence_digest(@mutable bufs.enc, @regs[..], 1u32, @mutable fp_dig[..]);
+    |s04_ep|::stage04_state_effects_evidence_digest(@mutable bufs.enc, @fp_dig[..], @regs[..], 1u32, @mutable eff_dig[..]);
+    require_ok(!|na_pi|::bytes32_eq(fp_dig, zero32));
+    require_ok(!|na_pi|::bytes32_eq(eff_dig, zero32));
+    require_ok(!|na_pi|::bytes32_eq(fp_dig, eff_dig));
+
+    // 5. unwind_and_line_tables: push, find_pc hit/miss, and dirty reset
+    mutable uw_state: |img_unwind|::UnwindTableState = |img_unwind|::unwind_table_init();
+    mutable uw_entries: [|img_unwind|::UnwindEntry; 4];
+    let uw0: |img_unwind|::UnwindEntry = |img_unwind|::UnwindEntry {
+        function_id: 1u64,
+        code_start: 0u32,
+        code_end: 32u32,
+        frame_bytes: 16u32,
+        saved_regs_mask: 0u32,
+        prolog_bytes: 4u16,
+        flags: |img_unwind|::UNWIND_FLAG_HAS_FP,
+        reserved: 0u32
+    };
+    require_ok(|s04_ep|::stage04_unwind_table_push(@mutable uw_state, @mutable uw_entries[..], uw0) == |img_unwind|::TABLE_OK);
+    let uw_hit: |img_unwind|::TableLookupResult = |s04_ep|::stage04_unwind_table_find_pc(@uw_state, @uw_entries[..], 12u32);
+    require_ok(uw_hit.found && uw_hit.index == 0u64);
+    let uw_miss: |img_unwind|::TableLookupResult = |s04_ep|::stage04_unwind_table_find_pc(@uw_state, @uw_entries[..], 64u32);
+    require_ok(!uw_miss.found);
+    |s04_ep|::stage04_unwind_table_reset(@mutable uw_state, @mutable uw_entries[..]);
+    require_ok(uw_state.count == 0u64);
+
+    mutable lm_state: |img_unwind|::LineMapTableState = |img_unwind|::line_map_init();
+    mutable lm_entries: [|img_unwind|::LineMapEntry; 4];
+    let lm0: |img_unwind|::LineMapEntry = |img_unwind|::LineMapEntry {
+        code_offset: 8u32,
+        file_id: 1u32,
+        line: 42u32,
+        column: 5u16,
+        flags: |img_unwind|::LINE_FLAG_IS_STMT
+    };
+    require_ok(|s04_ep|::stage04_line_map_push(@mutable lm_state, @mutable lm_entries[..], lm0) == |img_unwind|::TABLE_OK);
+    let lm_hit: |img_unwind|::TableLookupResult = |s04_ep|::stage04_line_map_find_pc(@lm_state, @lm_entries[..], 16u32);
+    require_ok(lm_hit.found && lm_hit.index == 0u64);
+    |s04_ep|::stage04_line_map_reset(@mutable lm_state, @mutable lm_entries[..]);
+    require_ok(lm_state.count == 0u64);
 }
