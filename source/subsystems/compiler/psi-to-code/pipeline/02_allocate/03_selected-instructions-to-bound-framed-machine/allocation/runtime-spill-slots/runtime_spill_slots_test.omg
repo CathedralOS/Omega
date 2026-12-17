@@ -1,6 +1,7 @@
 use runtime_spill_admission.omg as rsa;
 use runtime_spill_core.omg as rsc;
 use runtime_spill_slots.omg as sl;
+use runtime_spill_slots_entrypoints.omg as entry;
 
 public trait RuntimeSpillSlotsTests {
     machine run()
@@ -991,4 +992,15 @@ public machine test_multiword_merge_and_fail_closed()
     let oob_words: [u64; 2] = [1u64, 2u64];
     let bad_rep: u64 = |sl|::merge_reaching_words(@mutable parent_small[..], @oob_words[..]);
     require_ok(bad_rep == 65u64 && parent_small[0u64] == 0u64 && parent_small[64u64] == 64u64);
+}
+
+public machine test_wired_all_runtime_spill_slots_entrypoints()
+    satisfies RuntimeSpillSlotsTests::run
+    crashes? Trap
+{
+    let vr: |rsa|::SynthVreg = |entry|::runtime_spill_slots_empty_vreg();
+    require_ok(!vr.present);
+    require_ok(|entry|::runtime_spill_slots_is_scalar_float_scratch_def(|rsc|::INST_SCALAR_FLOAT_BINARY_REG, false, false));
+    let parents: [u64; 3] = [0u64, 0u64, 1u64];
+    require_ok(|entry|::runtime_spill_slots_uf_find(@parents[..], 2u64) == 0u64);
 }

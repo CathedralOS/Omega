@@ -1,0 +1,59 @@
+// Canonical facade entrypoints for the address_mode_fold package.
+// Wires all 3 sibling modules (address_mode_fold, common_base, x86_memory_alu_fold).
+
+use address_mode_fold.omg as amf;
+use common_base.omg as cb;
+use x86_memory_alu_fold.omg as xma;
+
+public machine address_mode_fold_offset_admitted(
+    arch: u8,
+    combined: u32,
+    scale: u32,
+    allow_unscaled_255: bool
+) -> bool
+    requires scale > 0u32
+{
+    |amf|::offset_admitted(arch, combined, scale, allow_unscaled_255)
+}
+
+public machine address_mode_fold_aarch64_common_base(
+    rows: @[|cb|::Instruction],
+    facts: @[|cb|::RegisterFacts],
+    settled: bool,
+    add_admitted: bool,
+    add_constraint: u32,
+    next_register: u32,
+    next_instruction: u32,
+    offsets: @mutable [|cb|::IndexOffset],
+    candidates: @mutable [|cb|::Candidate],
+    order: @mutable [u64],
+    uses: @mutable [u64],
+    output: @mutable [|cb|::Instruction]
+) -> |cb|::Result {
+    |cb|::fold_aarch64_common_base(
+        rows,
+        facts,
+        settled,
+        add_admitted,
+        add_constraint,
+        next_register,
+        next_instruction,
+        offsets,
+        candidates,
+        order,
+        uses,
+        output
+    )
+}
+
+public machine address_mode_fold_x86_memory_alu_block(
+    instructions: @mutable [|xma|::X86MemAluInst],
+    removed: @mutable [bool],
+    use_counts: @[u8],
+    multi_def: @[bool],
+    capabilities: |xma|::X86MemAluCapabilities,
+    terminator_kind: u8,
+    terminator_reads_flags: bool
+) -> |xma|::X86MemAluFoldSummary {
+    |xma|::fold_x86_memory_alu_block(instructions, removed, use_counts, multi_def, capabilities, terminator_kind, terminator_reads_flags)
+}

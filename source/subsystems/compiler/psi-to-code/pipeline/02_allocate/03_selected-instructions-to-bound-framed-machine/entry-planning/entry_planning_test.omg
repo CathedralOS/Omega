@@ -1,6 +1,8 @@
 use {backend_target}/target_profile.omg as tp;
 use bridge_values.omg as bv;
 use activation_and_imports.omg as ai;
+use entry_planning_envelope.omg as env;
+use entry_planning_entrypoints.omg as entry;
 
 public data EntryTestBufs {
     alloc: |bv|::FrameAllocator;
@@ -394,4 +396,25 @@ public machine test_entry_planning_fail_closed_guards(
         alignment: 16u64
     };
     require_ok(!|ai|::fixed_activation_fits(inverted_layout, 4096u64, 256u64));
+}
+
+public machine test_wired_all_entry_planning_entrypoints(
+    _bufs: @mutable EntryTestBufs
+)
+    satisfies EntryPlanningTests::run
+    crashes? Trap
+{
+    let layout: |ai|::FixedActivationLayout = |ai|::FixedActivationLayout {
+        status: |ai|::PLAN_OK,
+        argument_offset: 0u64,
+        result_offset: 8u64,
+        stack_bottom: 16u64,
+        stack_top: 128u64,
+        alignment: 16u64
+    };
+    require_ok(|entry|::entry_planning_fixed_activation_fits(layout, 4096u64, 256u64));
+    require_ok(|entry|::entry_planning_is_pow2_u16(16u16));
+    require_ok(!|entry|::entry_planning_is_pow2_u16(3u16));
+    let inp: |env|::EntryPlanningClosureInput = |entry|::entry_planning_default_valid_input();
+    require_ok(inp.bridge_align == 8u16);
 }

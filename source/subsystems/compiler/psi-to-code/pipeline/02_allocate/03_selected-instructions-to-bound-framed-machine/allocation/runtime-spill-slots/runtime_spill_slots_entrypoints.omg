@@ -1,0 +1,29 @@
+// Canonical facade entrypoints for the runtime_spill_slots package.
+// Wires all 3 sibling modules (runtime_spill_admission, runtime_spill_core, runtime_spill_slots).
+
+use runtime_spill_admission.omg as rsa;
+use runtime_spill_core.omg as rsc;
+use runtime_spill_slots.omg as sl;
+
+public machine runtime_spill_slots_empty_vreg(
+) -> |rsa|::SynthVreg {
+    |rsa|::empty_vreg()
+}
+
+public machine runtime_spill_slots_is_scalar_float_scratch_def(
+    inst_kind: u8,
+    has_op0: bool,
+    op0_is_ieee_float: bool
+) -> bool {
+    |rsc|::is_scalar_float_scratch_def(inst_kind, has_op0, op0_is_ieee_float)
+}
+
+public machine runtime_spill_slots_uf_find(
+    parent: @[u64],
+    member: u64
+) -> u64
+    requires member < parent.length
+    ensures result < parent.length
+{
+    |sl|::uf_find(parent, member)
+}

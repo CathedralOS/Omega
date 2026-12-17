@@ -1,6 +1,7 @@
 use cleanup_passes.omg as cp;
 use aarch64_bitops.omg as neon;
 use strength_reduce.omg as sr;
+use strength_reduce_and_cleanup_entrypoints.omg as entry;
 
 public trait StrengthReduceAndCleanupTests {
     machine run()
@@ -614,4 +615,20 @@ public machine test_unsigned_div_rem_3op_and_4op_mulhi_planner()
     require_true(!|sr|::plan_unsigned_div_rem_by_const(8u64, false, 4u8, 1u32, 1u32, 2u32, 3u32, 10u32, 20u32).ok);
     require_true(!|sr|::plan_unsigned_div_rem_by_const(3u64, false, 5u8, 1u32, 1u32, 2u32, 3u32, 10u32, 20u32).ok);
     require_true(!|sr|::plan_unsigned_div_rem_by_const(3u64, false, 4u8, 1u32, 1u32, 2u32, 3u32, 4294967290u32, 20u32).ok);
+}
+
+public machine test_wired_all_strength_reduce_and_cleanup_entrypoints()
+    satisfies StrengthReduceAndCleanupTests::run
+    crashes? Trap
+{
+    mutable row: |cp|::PackedInstRow;
+    mutable prods: [|cp|::ProducerEntry; 2];
+    let rw: |neon|::BitopRewrite = |entry|::strength_reduce_fold_packed_bitop(true, true, true, row, 0u32, @mutable prods[..], 1u32);
+    require_true(rw.transfer_first == |neon|::NO_TRANSFER);
+
+    mutable cmp_in: |cp|::CompareZeroBranchInput;
+    require_true(|entry|::strength_reduce_plan_compare_zero_branch_fusion(cmp_in) == 0u8);
+
+    require_true(|entry|::strength_reduce_mulhi_operand_count_supported(3u8));
+    require_true(!|entry|::strength_reduce_mulhi_operand_count_supported(5u8));
 }

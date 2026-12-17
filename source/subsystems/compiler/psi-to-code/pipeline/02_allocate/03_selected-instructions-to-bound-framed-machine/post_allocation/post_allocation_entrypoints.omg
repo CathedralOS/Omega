@@ -1,0 +1,24 @@
+// Canonical facade entrypoints for the post_allocation_opt package.
+// Wires all 3 sibling modules (optimization, plan, unit_liveness).
+
+use optimization.omg as opt;
+use plan.omg as pl;
+use unit_liveness.omg as ul;
+
+public machine post_allocation_may_preserve_clobbers_family(
+    family: u16
+) -> bool {
+    |opt|::may_preserve_clobbers_family(family)
+}
+
+public machine post_allocation_plan_ok(
+) -> |pl|::PlanStatus {
+    |pl|::plan_ok()
+}
+
+public machine post_allocation_extra_units_mask(
+    baseline_defs_or_clobbers: u64,
+    form_defs_or_clobbers: u64
+) -> u64 {
+    |ul|::extra_units_mask(baseline_defs_or_clobbers, form_defs_or_clobbers)
+}

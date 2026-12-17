@@ -1,0 +1,30 @@
+// Canonical facade entrypoints for the selected_analyses_precolored package.
+// Wires all 3 direct sibling modules (fixed_precolored_intervals,
+// fixed_precolored_segment_homes, fixed_precolored_split_requirements).
+
+use fixed_precolored_intervals.omg as fpi;
+use fixed_precolored_segment_homes.omg as fpsh;
+use fixed_precolored_split_requirements.omg as fpsr;
+
+public machine precolored_resolve_point(
+    c: |fpi|::FixedConstraintRow,
+    frags: @[|fpi|::LiveFragmentRow],
+    frag_len: u64
+) -> |fpi|::ResolvedPoint {
+    |fpi|::resolve_point(c, frags, frag_len)
+}
+
+public machine precolored_segment_placement_lowest_view(
+    bits: u64
+) -> u16 {
+    |fpsh|::segment_placement_lowest_view(bits)
+}
+
+public machine precolored_binary_search_u16_slice(
+    buf: @[u16],
+    start: u64,
+    len: u64,
+    needle: u16
+) -> bool {
+    |fpsr|::binary_search_u16_slice(buf, start, len, needle)
+}

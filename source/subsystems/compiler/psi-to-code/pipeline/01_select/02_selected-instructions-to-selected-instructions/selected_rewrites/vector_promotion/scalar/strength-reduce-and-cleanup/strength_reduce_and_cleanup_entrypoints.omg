@@ -1,0 +1,35 @@
+// Canonical facade entrypoints for the strength_reduce_and_cleanup package.
+// Wires all 3 sibling modules (aarch64_bitops, cleanup_passes, strength_reduce).
+
+use aarch64_bitops.omg as neon;
+use cleanup_passes.omg as cp;
+use strength_reduce.omg as sr;
+
+public machine strength_reduce_fold_packed_bitop(
+    is_aarch64: bool,
+    has_bsl_row: bool,
+    has_bic_row: bool,
+    row: |cp|::PackedInstRow,
+    position: u32,
+    producers: @mutable [|cp|::ProducerEntry],
+    generation: u32
+) -> |neon|::BitopRewrite
+    requires generation != 0u32
+    requires position != |neon|::NO_TRANSFER
+{
+    |neon|::fold_packed_bitop(is_aarch64, has_bsl_row, has_bic_row, row, position, producers, generation)
+}
+
+public machine strength_reduce_plan_compare_zero_branch_fusion(
+    inp: |cp|::CompareZeroBranchInput
+) -> u8 {
+    |cp|::plan_compare_zero_branch_fusion(inp)
+}
+
+public machine strength_reduce_mulhi_operand_count_supported(
+    operand_count: u8
+) -> bool
+    reaches none
+{
+    |sr|::mulhi_operand_count_supported(operand_count)
+}
