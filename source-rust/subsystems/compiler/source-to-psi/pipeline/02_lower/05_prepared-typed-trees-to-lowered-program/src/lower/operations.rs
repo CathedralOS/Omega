@@ -1265,21 +1265,28 @@ impl Lowering<'_> {
                 .map(|value| Reached::Value(Value::Scalar(value)))
             }
             ExpressionKind::Strict {
+                operation,
+                policy,
                 left: left_expression,
                 right,
-                ..
             } => {
                 // Byte views and payload-free sums use intrinsic storage equality.
                 if matches!(left_expression.result, Some(ValueType::Record(..))) {
-                    return self.structural_equal(left_expression, right, source);
+                    if policy.is_some() || !matches!(operation, Strict::Equal | Strict::NotEqual) {
+                        return Err(self.internal("a structural comparison requires == or !="));
+                    }
+                    let equal = continuing!(self.structural_equal(left_expression, right, source));
+                    if *operation == Strict::Equal {
+                        return Ok(Reached::Value(equal));
+                    }
+                    return self
+                        .negate_equality(equal, result, source)
+                        .map(Reached::Value);
                 }
                 // Fold `subject == true` (from Boolean transition arms) to
                 // `subject` so native lowering can fuse the branch comparison.
-                if let ExpressionKind::Strict {
-                    operation: Strict::Equal,
-                    policy: None,
-                    ..
-                } = &expression.kind
+                if *operation == Strict::Equal
+                    && policy.is_none()
                     && matches!(right.kind, ExpressionKind::Boolean(true))
                     && matches!(
                         left_expression.result,
@@ -1615,8 +1622,19 @@ impl Lowering<'_> {
         if strict != Strict::NotEqual {
             return self.emit(operation, result, kind);
         }
-        // Lower `!=` as `!(`==`)` since Terminal Psi has no inequality op.
-        let Value::Scalar(equal) = self.emit(operation, Some(ScalarType::Boolean), kind)? else {
+        let equal = self.emit(operation, Some(ScalarType::Boolean), kind)?;
+        self.negate_equality(equal, result, source)
+    }
+
+    /// Scalar and structural comparisons both implement inequality by
+    /// negating the completed equality once, after both operands ran.
+    fn negate_equality(
+        &mut self,
+        equal: Value,
+        result: Option<ScalarType>,
+        source: SourceOrigin,
+    ) -> Checked<Value> {
+        let Value::Scalar(equal) = equal else {
             return Err(self.internal("an equality produced no value"));
         };
         let negation = self.operation_identity(source);
