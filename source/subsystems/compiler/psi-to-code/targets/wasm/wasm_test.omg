@@ -1,3 +1,5 @@
+use emit.omg;
+use core_module.omg;
 use lowering/atomics_and_memory64.omg as am;
 use components/cabi_realloc.omg as cr;
 use lowering/cfg_stackifier.omg as cfg;
@@ -2046,4 +2048,37 @@ public machine test_private_arena_address_carriers(
     require_ok(bufs.module_bytes[10] == |am|::VALTYPE_I64 && bufs.module_bytes[12] == |mc|::CONST_OP_I64_CONST);
     let heap: |leb|::DecodeU64Result = |leb|::decode_i64_bits(@bufs.module_bytes[..], 21);
     require_ok(heap.status == |leb|::CODEC_OK && heap.value == layout.heap_base);
+}
+
+public machine test_component_allocator_uses_the_validated_private_memory(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    mutable state: |emit|::WasmWorkspace;
+    let cursor: |emit|::LowerFunctionResult = |emit|::LowerFunctionResult { .. };
+    let missing: |emit|::LowerFunctionResult = |emit|::lower_realloc(0, cursor, @mutable state);
+    require_ok(missing.status == |emit|::WASM_COMPILE_ERR_STACK_VALIDATION_FAILED);
+    state.memory = |emit|::LinearMemory::Private {
+        layout: |mav|::finalize_memory_layout(false, false, false, 0, 0)
+    };
+    state.val_type_count = 0;
+    let lowered: |emit|::LowerFunctionResult = |emit|::lower_realloc(0, cursor, @mutable state);
+    require_ok(lowered.status == |emit|::WASM_COMPILE_OK && lowered.ops_count == |cr|::CABI_REALLOC_OP_COUNT);
+    let name: @[u8] = "work";
+    require_ok(|core_module|::plan_exports(|emit|::CoreEntry::Component, 1, 0, "memory", @mutable state) == 0);
+    require_ok(|core_module|::plan_exports(|emit|::CoreEntry::Component, 1, 0, "cabi_realloc", @mutable state) == 0);
+    require_ok(|core_module|::plan_exports(|emit|::CoreEntry::Component, 1, 0, name, @mutable state) == 3);
+    require_ok(state.exports[0].kind == |mc|::EXPORT_KIND_MEMORY && state.exports[1].item_index == 1 && state.exports[2].item_index == 0);
+    let ty: |mc|::WasmFuncTypeSpan = state.func_types[0];
+    // The heap cursor is an address global. An unknown global and a
+    // reference to a second memory must both fail stack validation.
+    state.ops_pool[31].imm_u32 = 2;
+    let bad_global: u8 = |emit|::validate_function_wasm_ops(ty, 0, |cr|::CABI_REALLOC_LOCAL_COUNT, 0, |cr|::CABI_REALLOC_OP_COUNT, 0, @mutable state);
+    require_ok(bad_global == |vb|::VALIDATE_ERR_TYPE_MISMATCH);
+    state.ops_pool[31].imm_u32 = |am|::GLOBAL_HEAP_CURSOR;
+    state.ops_pool[99].imm1 = 1;
+    let bad_copy: u8 = |emit|::validate_function_wasm_ops(ty, 0, |cr|::CABI_REALLOC_LOCAL_COUNT, 0, |cr|::CABI_REALLOC_OP_COUNT, 0, @mutable state);
+    require_ok(bad_copy == |vb|::VALIDATE_ERR_TYPE_MISMATCH);
 }

@@ -9,6 +9,7 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_wasm}/components/component_model.omg as comp_model;
 use {backend_wasm}/components/component_validator.omg as comp_val;
+use {backend_wasm}/binary/leb128.omg as leb;
 use {backend_wasm}/binary/module_codec.omg;
 use {backend_wasm}/lowering/atomics_and_memory64.omg as atomics;
 use {backend_wasm}/binary/validator_binary.omg as validator;
@@ -1338,6 +1339,13 @@ public machine test_saved_psi_to_wasm_component_and_wit_interface(
     // Verify component binary contains kebab export `"compute-total-sum"` and embedded `"omega.wit"` custom section.
     let kebab_needle: [u8; 17] = "compute-total-sum";
     require_true(contains_subsequence(@buffers.component_output[0u64..comp_result.component_byte_length], @kebab_needle[..]));
+    // The embedded core exports its Canonical ABI memory and allocator.
+    // The public interface still exposes only the lifted function.
+    require_true(contains_subsequence(@buffers.component_output[..comp_result.component_byte_length], "cabi_realloc"));
+    require_true(backend.target.exports[0].kind == |module_codec|::EXPORT_KIND_MEMORY);
+    require_true(backend.target.exports[1].kind == |module_codec|::EXPORT_KIND_FUNC && backend.target.exports[1].item_index == 0);
+    require_true(backend.target.exports[2].kind == |module_codec|::EXPORT_KIND_FUNC && backend.target.exports[2].item_index == 1);
+    require_true(backend.target.func_types[1].param_count == 4 && backend.target.func_types[1].result_count == 1);
 
     // 2. Unit-returning component (`run_unit_task` -> `"run-unit-task": func();`).
     let published_unit: |canonical_publish|::CanonicalPublishResult = build_unit_entry_psiart_v4(buffers);
@@ -1541,8 +1549,12 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
     buffers.component_output[4u64] = |comp_model|::COMPONENT_VERSION_0;
     // Truncate component binary -> COMP_VAL_ERR_SECTION_TRUNCATED.
     require_true(|wasm_compiler|::validate_component_wasm_binary(@buffers.component_output[..], good_comp.component_byte_length - 1u64).status == |comp_val|::COMP_VAL_ERR_SECTION_TRUNCATED);
-    // Corrupt embedded core module magic byte (offset 10 is inside section 1 CoreModule payload) -> COMP_VAL_ERR_INVALID_CORE_MODULE.
-    buffers.component_output[10u64] = 0xFFu8;
+    // Corrupt the embedded module magic after the variable-length section size.
+    require_true(buffers.component_output[8] == |comp_model|::COMP_SECTION_CORE_MODULE);
+    let size: |leb|::DecodeU32Result = |leb|::decode_u32(@buffers.component_output[..good_comp.component_byte_length], 9);
+    require_true(size.status == |leb|::CODEC_OK && size.value >= 8 && size.next_cursor < good_comp.component_byte_length);
+    require_true(buffers.component_output[size.next_cursor] == 0);
+    buffers.component_output[size.next_cursor] = 0xFFu8;
     require_true(|wasm_compiler|::validate_component_wasm_binary(@buffers.component_output[..], good_comp.component_byte_length).status == |comp_val|::COMP_VAL_ERR_INVALID_CORE_MODULE);
 
     // 7. Missing entry machine (`CallableEntry::None`) fails closed.

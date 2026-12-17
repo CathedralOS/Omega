@@ -7,11 +7,13 @@ use lowering/atomics_and_memory64.omg as atomics;
 use lowering/cfg_stackifier.omg as stackifier;
 use lowering/cfg/structure.omg;
 use components/component_model.omg as comp_model;
+use components/cabi_realloc.omg as cabi;
 use components/component_validator.omg as comp_val;
 use binary/leb128.omg as leb;
 use lowering/lower_storage_and_scalar.omg as lower_scalar;
 use lowering/memory_layout.omg;
 use binary/module_codec.omg;
+use core_module.omg;
 use binary/memory_arena_and_validator.omg as arena;
 use binary/validator_binary.omg as validator;
 use components/wit_and_wasi_p2.omg as wit_p2;
@@ -50,7 +52,9 @@ const MAX_CORE_SCRATCH: u64 = 8192u64;
 // The caller provides storage for one core module and its optional component.
 public data WasmWorkspace {
     machine_func_map: |wasm_ids|::FlatIdMapTable;
-    // One additional function and type for the process entry wrapper.
+    memory: LinearMemory;
+    val_type_count: u64;
+    // One synthesized function and type for the process entry or allocator.
     func_types: [|module_codec|::WasmFuncTypeSpan; MAX_FUNCTIONS + 1];
     val_type_pool: [u8; 128];
     functions: [|module_codec|::WasmFunctionMeta; MAX_FUNCTIONS + 1];
@@ -68,7 +72,13 @@ public data WasmWorkspace {
     kebab_scratch: [u8; 128];
 }
 
+public data LinearMemory [copy] {
+    case Absent;
+    case Private(layout: |arena|::WasmMemoryLayout);
+}
+
 public data CoreEntry [copy] {
+    case Component;
     case Function;
     case Process(memory64: bool);
 }
@@ -505,7 +515,10 @@ machine plan_module_signatures(
     terminates by program.function_count - index
 {
     transition index < program.function_count {
-        false -> WASM_COMPILE_OK,
+        false -> {
+            workspace.val_type_count = cursor;
+            WASM_COMPILE_OK
+        },
         true -> {
             let f: |ir|::AbstractFunctionEntry = program.functions[index];
             let count: u64 = f.signature.scalar_params_len;
@@ -1382,6 +1395,88 @@ public machine validate_function_wasm_ops(
         |validator|::stack_push_val(@mutable state.stack_vals[..], after_left, result_type)
     }
 
+    machine mismatch(
+        stack: |validator|::StackCheckerState
+    ) -> |validator|::StackCheckerState {
+        |validator|::StackCheckerState {
+            status: |validator|::VALIDATE_ERR_TYPE_MISMATCH,
+            val_depth: stack.val_depth,
+            ctrl_depth: stack.ctrl_depth
+        }
+    }
+
+    machine check_access(
+        stack: |validator|::StackCheckerState,
+        kind: u8,
+        ty: u8,
+        state: @mutable WasmWorkspace
+    ) -> |validator|::StackCheckerState {
+        transition {
+            ty == 0 -> mismatch(stack),
+            kind == |atomics|::OP_LOCAL_GET || kind == |atomics|::OP_GLOBAL_GET || kind == |atomics|::OP_MEMORY_SIZE ->
+                |validator|::stack_push_val(@mutable state.stack_vals[..], stack, ty),
+            kind == |atomics|::OP_LOCAL_SET || kind == |atomics|::OP_GLOBAL_SET ->
+                |validator|::stack_pop_expect(@state.stack_vals[..], @state.ctrl_frames[..], stack, ty),
+            kind == |atomics|::OP_LOCAL_TEE || kind == |atomics|::OP_MEMORY_GROW -> check_unary_op(stack, ty, ty, state),
+            kind == |atomics|::OP_MEMORY_COPY -> {
+                let length: |validator|::StackCheckerState = |validator|::stack_pop_expect(@state.stack_vals[..], @state.ctrl_frames[..], stack, ty);
+                let source: |validator|::StackCheckerState = |validator|::stack_pop_expect(@state.stack_vals[..], @state.ctrl_frames[..], length, ty);
+                |validator|::stack_pop_expect(@state.stack_vals[..], @state.ctrl_frames[..], source, ty)
+            },
+            _ -> mismatch(stack)
+        }
+    }
+
+    machine check_memory(
+        stack: |validator|::StackCheckerState,
+        op: |atomics|::WasmOp,
+        state: @mutable WasmWorkspace
+    ) -> |validator|::StackCheckerState {
+        match state.memory {
+            LinearMemory::Absent -> mismatch(stack),
+            LinearMemory::Private { layout } -> {
+                let valid: bool = match op.kind {
+                    |atomics|::OP_MEMORY_COPY -> op.imm0 == 0 && op.imm1 == 0 && op.imm_len == 2 && op.prefix == |atomics|::PREFIX_MISC_FC && op.subopcode == 10,
+                    |atomics|::OP_GLOBAL_GET -> op.imm_u32 <= |atomics|::GLOBAL_HEAP_CURSOR,
+                    |atomics|::OP_GLOBAL_SET -> op.imm_u32 <= |atomics|::GLOBAL_HEAP_CURSOR,
+                    _ -> op.imm_u32 == 0
+                };
+                let ty: u8 = match layout.is_memory64 {
+                    true -> |atomics|::VALTYPE_I64,
+                    false -> |atomics|::VALTYPE_I32
+                };
+                match valid {
+                    true -> check_access(stack, op.kind, ty, state),
+                    false -> mismatch(stack)
+                }
+            }
+        }
+    }
+
+    machine open_frame(
+        stack: |validator|::StackCheckerState,
+        op: |atomics|::WasmOp,
+        state: @mutable WasmWorkspace
+    ) -> |validator|::StackCheckerState {
+        let kind: u8 = match op.kind {
+            |atomics|::OP_LOOP -> |validator|::CTRL_KIND_LOOP,
+            |atomics|::OP_IF -> |validator|::CTRL_KIND_IF,
+            _ -> |validator|::CTRL_KIND_BLOCK
+        };
+        let end: u8 = op.block_type;
+        let typed: bool = end != |atomics|::BLOCK_EMPTY;
+        transition typed && end != |atomics|::BLOCK_VAL_I32 && end != |atomics|::BLOCK_VAL_I64 {
+            true -> mismatch(stack),
+            false -> {
+                let operands: |validator|::StackCheckerState = match kind == |validator|::CTRL_KIND_IF {
+                    true -> |validator|::stack_pop_expect(@state.stack_vals[..], @state.ctrl_frames[..], stack, |atomics|::VALTYPE_I32),
+                    false -> stack
+                };
+                |validator|::stack_push_frame(@mutable state.stack_vals[..], @mutable state.ctrl_frames[..], operands, kind, false, 0, typed, end)
+            }
+        }
+    }
+
     machine step_ops(
         function_type: |module_codec|::WasmFuncTypeSpan,
         has_ret: bool,
@@ -1410,46 +1505,9 @@ public machine validate_function_wasm_ops(
                 let kind: u8 = instruction.kind;
                 let next_state: |validator|::StackCheckerState = match kind {
                     |atomics|::OP_UNREACHABLE -> |validator|::stack_mark_unreachable(@mutable state.ctrl_frames[..], checker_state),
-                    |atomics|::OP_LOOP ->
-                        |validator|::stack_push_frame(
-                            @mutable state.stack_vals[..],
-                            @mutable state.ctrl_frames[..],
-                            checker_state,
-                            |validator|::CTRL_KIND_LOOP,
-                            false,
-                            0u8,
-                            false,
-                            0u8
-                        ),
-                    |atomics|::OP_BLOCK ->
-                        |validator|::stack_push_frame(
-                            @mutable state.stack_vals[..],
-                            @mutable state.ctrl_frames[..],
-                            checker_state,
-                            |validator|::CTRL_KIND_BLOCK,
-                            false,
-                            0u8,
-                            false,
-                            0u8
-                        ),
-                    |atomics|::OP_IF -> {
-                        let after_cond: |validator|::StackCheckerState = |validator|::stack_pop_expect(
-                            @state.stack_vals[..],
-                            @state.ctrl_frames[..],
-                            checker_state,
-                            |atomics|::VALTYPE_I32
-                        );
-                        |validator|::stack_push_frame(
-                            @mutable state.stack_vals[..],
-                            @mutable state.ctrl_frames[..],
-                            after_cond,
-                            |validator|::CTRL_KIND_IF,
-                            false,
-                            0u8,
-                            false,
-                            0u8
-                        )
-                    },
+                    |atomics|::OP_LOOP -> open_frame(checker_state, instruction, state),
+                    |atomics|::OP_BLOCK -> open_frame(checker_state, instruction, state),
+                    |atomics|::OP_IF -> open_frame(checker_state, instruction, state),
                     |atomics|::OP_ELSE -> |validator|::stack_step_else(@mutable state.stack_vals[..], @mutable state.ctrl_frames[..], checker_state),
                     |atomics|::OP_END -> |validator|::stack_step_end(@mutable state.stack_vals[..], @state.ctrl_frames[..], checker_state),
                     |atomics|::OP_BR ->
@@ -1516,30 +1574,17 @@ public machine validate_function_wasm_ops(
                             }
                         }
                     },
-                    |atomics|::OP_LOCAL_GET -> {
-                        let local_value_type: u8 = local_val_type_at(function_type, loc_start, loc_count, instruction.imm_u32, state);
-                        match local_value_type == 0u8 {
-                            true ->
-                                |validator|::StackCheckerState {
-                                    status: |validator|::VALIDATE_ERR_TYPE_MISMATCH,
-                                    val_depth: checker_state.val_depth,
-                                    ctrl_depth: checker_state.ctrl_depth
-                                },
-                            false -> |validator|::stack_push_val(@mutable state.stack_vals[..], checker_state, local_value_type)
-                        }
-                    },
-                    |atomics|::OP_LOCAL_SET -> {
-                        let local_value_type: u8 = local_val_type_at(function_type, loc_start, loc_count, instruction.imm_u32, state);
-                        match local_value_type == 0u8 {
-                            true ->
-                                |validator|::StackCheckerState {
-                                    status: |validator|::VALIDATE_ERR_TYPE_MISMATCH,
-                                    val_depth: checker_state.val_depth,
-                                    ctrl_depth: checker_state.ctrl_depth
-                                },
-                            false -> |validator|::stack_pop_expect(@state.stack_vals[..], @state.ctrl_frames[..], checker_state, local_value_type)
-                        }
-                    },
+                    |atomics|::OP_LOCAL_GET ->
+                        check_access(checker_state, kind, local_val_type_at(function_type, loc_start, loc_count, instruction.imm_u32, state), state),
+                    |atomics|::OP_LOCAL_SET ->
+                        check_access(checker_state, kind, local_val_type_at(function_type, loc_start, loc_count, instruction.imm_u32, state), state),
+                    |atomics|::OP_LOCAL_TEE ->
+                        check_access(checker_state, kind, local_val_type_at(function_type, loc_start, loc_count, instruction.imm_u32, state), state),
+                    |atomics|::OP_GLOBAL_GET -> check_memory(checker_state, instruction, state),
+                    |atomics|::OP_GLOBAL_SET -> check_memory(checker_state, instruction, state),
+                    |atomics|::OP_MEMORY_SIZE -> check_memory(checker_state, instruction, state),
+                    |atomics|::OP_MEMORY_GROW -> check_memory(checker_state, instruction, state),
+                    |atomics|::OP_MEMORY_COPY -> check_memory(checker_state, instruction, state),
                     |atomics|::OP_I32_CONST -> |validator|::stack_push_val(@mutable state.stack_vals[..], checker_state, |atomics|::VALTYPE_I32),
                     |atomics|::OP_I64_CONST -> |validator|::stack_push_val(@mutable state.stack_vals[..], checker_state, |atomics|::VALTYPE_I64),
                     |atomics|::OP_I32_EQZ -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
@@ -1548,6 +1593,7 @@ public machine validate_function_wasm_ops(
                     |atomics|::OP_I32_WRAP_I64 -> check_unary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I64_EXTEND_I32_S -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I64, state),
                     |atomics|::OP_I64_EXTEND_I32_U -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I64, state),
+                    |atomics|::OP_I32_NE -> check_binary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I32_EQ -> check_binary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I32_LT_S -> check_binary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I32_LT_U -> check_binary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
@@ -1565,6 +1611,7 @@ public machine validate_function_wasm_ops(
                     |atomics|::OP_I64_NE -> check_binary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I64_EQ -> check_binary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I64_LT_S -> check_binary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32, state),
+                    |atomics|::OP_I64_GT_U -> check_binary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I64_LT_U -> check_binary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I64_LE_S -> check_binary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I64_LE_U -> check_binary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32, state),
@@ -1950,24 +1997,91 @@ machine lower_start(
                 },
                 false -> {}
             };
-            let empty: |module_codec|::WasmFuncTypeSpan = |module_codec|::WasmFuncTypeSpan { .. };
-            state.func_types[count] = empty;
-            state.functions[count] = |module_codec|::WasmFunctionMeta {
-                type_index: count as u32,
-                ops_start: start,
-                ops_count: length,
-                ..
-            };
-            let checked: u8 = validate_function_wasm_ops(empty, 0, 0, start, length, count, state);
-            LowerFunctionResult {
-                status: match checked == |validator|::VALIDATE_OK {
-                    true -> WASM_COMPILE_OK,
-                    false -> WASM_COMPILE_ERR_STACK_VALIDATION_FAILED
-                },
-                next_ops_cursor: start + length,
-                ops_count: length,
+            finish_synthesized(count, |module_codec|::WasmFuncTypeSpan { .. }, 0, 0, start, length, state)
+        }
+    }
+}
+
+// Synthetic functions share the typed body checker and section tables
+// with admitted functions. Their own index is outside the call domain.
+machine finish_synthesized(
+    index: u64,
+    signature: |module_codec|::WasmFuncTypeSpan,
+    locals: u64,
+    local_count: u64,
+    ops: u64,
+    op_count: u64,
+    state: @mutable WasmWorkspace
+) -> LowerFunctionResult
+    requires index <= MAX_FUNCTIONS
+        && locals <= MAX_LOCALS_POOL
+        && local_count <= MAX_LOCALS_POOL - locals
+        && ops <= MAX_OPS_POOL
+        && op_count <= MAX_OPS_POOL - ops
+{
+    let checked: u8 = validate_function_wasm_ops(signature, locals, local_count, ops, op_count, index, state);
+    transition checked == |validator|::VALIDATE_OK {
+        false -> LowerFunctionResult {
+                status: WASM_COMPILE_ERR_STACK_VALIDATION_FAILED,
                 validator_status: checked,
                 ..
+            },
+        true -> {
+            state.func_types[index] = signature;
+            state.functions[index] = |module_codec|::WasmFunctionMeta {
+                type_index: index as u32,
+                locals_start: locals,
+                locals_count: local_count,
+                ops_start: ops,
+                ops_count: op_count,
+                ..
+            };
+            LowerFunctionResult {
+                status: WASM_COMPILE_OK,
+                next_ops_cursor: ops + op_count,
+                next_locals_cursor: locals + local_count,
+                locals_count: local_count,
+                ops_count: op_count,
+                validator_status: checked
+            }
+        }
+    }
+}
+
+machine lower_realloc(
+    index: u64,
+    cursor: LowerFunctionResult,
+    state: @mutable WasmWorkspace
+) -> LowerFunctionResult
+    requires index <= MAX_FUNCTIONS
+{
+    let signature: |cabi|::CabiReallocSignature = |cabi|::cabi_realloc_signature();
+    let types: u64 = state.val_type_count;
+    let locals: u64 = cursor.next_locals_cursor;
+    let ops: u64 = cursor.next_ops_cursor;
+    let full: LowerFunctionResult = LowerFunctionResult { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. };
+    transition {
+        types > MAX_VAL_TYPES - |cabi|::CABI_REALLOC_PARAM_COUNT - |cabi|::CABI_REALLOC_RESULT_COUNT -> full,
+        locals > MAX_LOCALS_POOL - |cabi|::CABI_REALLOC_LOCAL_COUNT -> full,
+        ops > MAX_OPS_POOL - |cabi|::CABI_REALLOC_OP_COUNT -> full,
+        copy_bytes_bounded(@mutable state.val_type_pool[..], types, @signature.param_types[..], |cabi|::CABI_REALLOC_PARAM_COUNT).status != |leb|::CODEC_OK ->
+            full,
+        copy_bytes_bounded(@mutable state.locals_pool[..], locals, @signature.local_types[..], |cabi|::CABI_REALLOC_LOCAL_COUNT).status != |leb|::CODEC_OK ->
+            full,
+        _ -> {
+            let result_slot: u64 = types + |cabi|::CABI_REALLOC_PARAM_COUNT;
+            state.val_type_pool[result_slot] = signature.result_type;
+            state.val_type_count = result_slot + 1;
+            let span: |module_codec|::WasmFuncTypeSpan = |module_codec|::WasmFuncTypeSpan {
+                param_start: types,
+                param_count: |cabi|::CABI_REALLOC_PARAM_COUNT,
+                result_start: result_slot,
+                result_count: |cabi|::CABI_REALLOC_RESULT_COUNT
+            };
+            let body: |atomics|::EmitStreamResult = |cabi|::build_cabi_realloc_body(@mutable state.ops_pool[ops..]);
+            transition body.ok && body.count == |cabi|::CABI_REALLOC_OP_COUNT {
+                true -> finish_synthesized(index, span, locals, |cabi|::CABI_REALLOC_LOCAL_COUNT, ops, |cabi|::CABI_REALLOC_OP_COUNT, state),
+                false -> full
             }
         }
     }
@@ -1980,6 +2094,15 @@ public machine emit_program(
     workspace: @mutable WasmWorkspace,
     wasm_output: @mutable [u8]
 ) -> CompiledWasmModule {
+    workspace.memory = match mode {
+        CoreEntry::Function -> LinearMemory::Absent,
+        CoreEntry::Process { memory64 } -> LinearMemory::Private {
+                layout: |arena|::finalize_memory_layout(memory64, false, false, 0, 0)
+            },
+        CoreEntry::Component -> LinearMemory::Private {
+                layout: |arena|::finalize_memory_layout(false, false, false, 0, 0)
+            }
+    };
     let id: u64 = summary.entry_machine_id;
     |wasm_ids|::flat_id_map_reset(@mutable workspace.machine_func_map);
     transition {
@@ -1998,13 +2121,15 @@ public machine emit_program(
                 _ -> {
                     let lower_all: LowerFunctionResult = lower_all_machines_loop(summary, summary.function_count, 0, 0, 0, workspace);
                     let process_entry: bool = mode in CoreEntry::Process;
-                    let lowered: LowerFunctionResult = match lower_all.status == WASM_COMPILE_OK && process_entry && index < summary.function_count {
-                        true -> lower_start(index, summary.function_count, lower_all.next_ops_cursor, workspace),
-                        false -> lower_all
+                    let lowered: LowerFunctionResult = match {
+                        lower_all.status != WASM_COMPILE_OK -> lower_all,
+                        process_entry && index < summary.function_count -> lower_start(index, summary.function_count, lower_all.next_ops_cursor, workspace),
+                        mode in CoreEntry::Component -> lower_realloc(summary.function_count, lower_all, workspace),
+                        _ -> lower_all
                     };
-                    let emitted_count: u64 = match process_entry {
-                        true -> summary.function_count + 1,
-                        false -> summary.function_count
+                    let emitted_count: u64 = match mode in CoreEntry::Function {
+                        true -> summary.function_count,
+                        false -> summary.function_count + 1
                     };
                     transition lowered.status != WASM_COMPILE_OK {
                         true -> failed_module(lowered.status, lowered.validator_status),
@@ -2014,11 +2139,11 @@ public machine emit_program(
                                 true -> summary.function_count as u32,
                                 false -> entry_func_index
                             };
-                            let exports: u64 = plan_exports(mode, entry_export, export_name_bytes, workspace);
+                            let exports: u64 = |core_module|::plan_exports(mode, entry_export, summary.function_count as u32, export_name_bytes, workspace);
                             transition exports == 0 {
                                 true -> failed_module(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |validator|::VALIDATE_OK),
                                 false -> {
-                                    let encode_res: |leb|::EncodeResult = encode_core_module_sections(mode, emitted_count, exports, workspace, wasm_output);
+                                    let encode_res: |leb|::EncodeResult = |core_module|::encode(emitted_count, exports, workspace, wasm_output);
                                     transition encode_res.status != |leb|::CODEC_OK {
                                         true ->
                                             match encode_res.status == |leb|::CODEC_ERR_BUFFER_TOO_SMALL {
@@ -2112,133 +2237,6 @@ public machine emit_program(
                     }
                 }
             }
-        }
-    }
-
-    machine plan_exports(
-        mode: CoreEntry,
-        function_index: u32,
-        name: @[u8],
-        state: @mutable WasmWorkspace
-    ) -> u64 {
-        let process: bool = mode in CoreEntry::Process;
-        let memory: @[u8] = "memory";
-        let start: u64 = match process {
-            true -> memory.length,
-            false -> 0
-        };
-        let slot: u64 = match process {
-            true -> 1,
-            false -> 0
-        };
-        transition {
-            process && copy_bytes_bounded(@mutable state.name_pool[..], 0, memory, memory.length).status != |leb|::CODEC_OK -> 0,
-            copy_bytes_bounded(@mutable state.name_pool[..], start, name, name.length).status != |leb|::CODEC_OK -> 0,
-            slot >= state.exports.length -> 0,
-            _ -> {
-                match process {
-                    true -> {
-                        state.exports[0] = |module_codec|::WasmExportDesc {
-                            name_start: 0,
-                            name_len: memory.length,
-                            kind: |module_codec|::EXPORT_KIND_MEMORY,
-                            item_index: 0
-                        };
-                    },
-                    false -> {}
-                };
-                state.exports[slot] = |module_codec|::WasmExportDesc {
-                    name_start: start,
-                    name_len: name.length,
-                    kind: |module_codec|::EXPORT_KIND_FUNC,
-                    item_index: function_index
-                };
-                slot + 1
-            }
-        }
-    }
-
-    machine encode_process_memory(
-        mode: CoreEntry,
-        bytes: @mutable [u8],
-        cursor: |leb|::EncodeResult,
-        scratch: @mutable [u8]
-    ) -> |leb|::EncodeResult {
-        match mode {
-            CoreEntry::Function -> cursor,
-            CoreEntry::Process { memory64 } -> {
-                // Scalar programs have neither static blobs nor shared segments.
-                let layout: |arena|::WasmMemoryLayout = |arena|::finalize_memory_layout(memory64, false, false, 0, 0);
-                |arena|::encode_private_memory(layout, bytes, cursor.next_cursor, scratch)
-            }
-        }
-    }
-
-    machine encode_core_module_sections(
-        mode: CoreEntry,
-        function_count: u64,
-        export_count: u64,
-        state: @mutable WasmWorkspace,
-        out_bytes: @mutable [u8]
-    ) -> |leb|::EncodeResult {
-        mutable cursor: |leb|::EncodeResult = |module_codec|::encode_wasm_header(out_bytes, 0);
-        match cursor.status == |leb|::CODEC_OK {
-            true -> {
-                cursor = |module_codec|::encode_type_section(
-                    out_bytes,
-                    cursor.next_cursor,
-                    @mutable state.section_scratch[..],
-                    @state.func_types[..],
-                    function_count,
-                    @state.val_type_pool[..]
-                );
-            },
-            false -> {}
-        };
-        match cursor.status == |leb|::CODEC_OK {
-            true -> {
-                cursor = |module_codec|::encode_function_section(
-                    out_bytes,
-                    cursor.next_cursor,
-                    @mutable state.section_scratch[..],
-                    @state.functions[..],
-                    function_count
-                );
-            },
-            false -> {}
-        };
-        match cursor.status == |leb|::CODEC_OK {
-            true -> {
-                cursor = encode_process_memory(mode, out_bytes, cursor, @mutable state.section_scratch[..]);
-            },
-            false -> {}
-        };
-        match cursor.status == |leb|::CODEC_OK {
-            true -> {
-                cursor = |module_codec|::encode_export_section(
-                    out_bytes,
-                    cursor.next_cursor,
-                    @mutable state.section_scratch[..],
-                    @state.exports[..],
-                    export_count,
-                    @state.name_pool[..]
-                );
-            },
-            false -> {}
-        };
-        transition cursor.status == |leb|::CODEC_OK {
-            true ->
-                |module_codec|::encode_code_section(
-                    out_bytes,
-                    cursor.next_cursor,
-                    @mutable state.section_scratch[..],
-                    @mutable state.body_scratch[..],
-                    @state.functions[..],
-                    function_count,
-                    @state.locals_pool[..],
-                    @state.ops_pool[..]
-                ),
-            false -> cursor
         }
     }
 }
@@ -2482,7 +2480,7 @@ public machine emit_component(
                             // Encode privately until both the core and component validate.
                             mutable core_buffer: [u8; 8192];
                             let core_res: CompiledWasmModule = emit_program(
-                                CoreEntry::Function,
+                                CoreEntry::Component,
                                 @export_copy[..kebab_len],
                                 program,
                                 workspace,

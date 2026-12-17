@@ -1,0 +1,151 @@
+// Assemble the core module in section order after lowering and validating
+// every function, including the selected entry wrapper or ABI allocator.
+use emit.omg;
+use binary/leb128.omg as leb;
+use binary/memory_arena_and_validator.omg as arena;
+use binary/module_codec.omg;
+
+machine plan_exports(
+    mode: |emit|::CoreEntry,
+    entry: u32,
+    helper: u32,
+    name: @[u8],
+    state: @mutable |emit|::WasmWorkspace
+) -> u64 {
+    let memory: @[u8] = "memory";
+    let realloc: @[u8] = "cabi_realloc";
+    let has_memory: bool = state.memory in |emit|::LinearMemory::Private;
+    let component: bool = mode in |emit|::CoreEntry::Component;
+    let slot: u64 = match has_memory {
+        true -> 1,
+        false -> 0
+    };
+    let start: u64 = match has_memory {
+        true -> memory.length,
+        false -> 0
+    };
+    transition {
+        name.length == 0 || name.length > state.name_pool.length -> 0,
+        has_memory && (same(name, memory, 0) || !put(state, 0, 0, memory, |module_codec|::EXPORT_KIND_MEMORY, 0)) -> 0,
+        component && same(name, realloc, 0) -> 0,
+        !put(state, slot, start, name, |module_codec|::EXPORT_KIND_FUNC, entry) -> 0,
+        !component -> slot + 1,
+        put(state, slot + 1, start + name.length, realloc, |module_codec|::EXPORT_KIND_FUNC, helper) -> slot + 2,
+        _ -> 0
+    }
+
+    machine same(
+        left: @[u8],
+        right: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= left.length
+        terminates by left.length - i
+    {
+        transition {
+            left.length != right.length -> false,
+            i >= left.length -> true,
+            i >= right.length || left[i] != right[i] -> false,
+            _ -> same(left, right, i + 1)
+        }
+    }
+
+    machine put(
+        module: @mutable |emit|::WasmWorkspace,
+        slot: u64,
+        start: u64,
+        name: @[u8],
+        kind: u8,
+        item: u32
+    ) -> bool {
+        transition {
+            slot >= module.exports.length -> false,
+            |emit|::copy_bytes_bounded(@mutable module.name_pool[..], start, name, name.length).status != |leb|::CODEC_OK -> false,
+            _ -> {
+                module.exports[slot] = |module_codec|::WasmExportDesc {
+                    name_start: start,
+                    name_len: name.length,
+                    kind: kind,
+                    item_index: item
+                };
+                true
+            }
+        }
+    }
+}
+
+machine encode(
+    function_count: u64,
+    export_count: u64,
+    state: @mutable |emit|::WasmWorkspace,
+    out_bytes: @mutable [u8]
+) -> |leb|::EncodeResult {
+    mutable cursor: |leb|::EncodeResult = |module_codec|::encode_wasm_header(out_bytes, 0);
+    match cursor.status == |leb|::CODEC_OK {
+        true -> {
+            cursor = |module_codec|::encode_type_section(
+                out_bytes,
+                cursor.next_cursor,
+                @mutable state.section_scratch[..],
+                @state.func_types[..],
+                function_count,
+                @state.val_type_pool[..]
+            );
+        },
+        false -> {}
+    };
+    match cursor.status == |leb|::CODEC_OK {
+        true -> {
+            cursor = |module_codec|::encode_function_section(
+                out_bytes,
+                cursor.next_cursor,
+                @mutable state.section_scratch[..],
+                @state.functions[..],
+                function_count
+            );
+        },
+        false -> {}
+    };
+    match cursor.status == |leb|::CODEC_OK {
+        true -> {
+            cursor = match
+            state.memory {
+                |emit|::LinearMemory::Absent -> cursor, |emit|::LinearMemory::Private { layout } -> |arena|::encode_private_memory(
+                    layout,
+                    out_bytes,
+                    cursor.next_cursor,
+                    @mutable state.section_scratch[..]
+                )
+            }
+            ;
+        },
+        false -> {}
+    };
+    match cursor.status == |leb|::CODEC_OK {
+        true -> {
+            cursor = |module_codec|::encode_export_section(
+                out_bytes,
+                cursor.next_cursor,
+                @mutable state.section_scratch[..],
+                @state.exports[..],
+                export_count,
+                @state.name_pool[..]
+            );
+        },
+        false -> {}
+    };
+    transition cursor.status == |leb|::CODEC_OK {
+        true ->
+            |module_codec|::encode_code_section(
+                out_bytes,
+                cursor.next_cursor,
+                @mutable state.section_scratch[..],
+                @mutable state.body_scratch[..],
+                @state.functions[..],
+                function_count,
+                @state.locals_pool[..],
+                @state.ops_pool[..]
+            ),
+        false -> cursor
+    }
+}

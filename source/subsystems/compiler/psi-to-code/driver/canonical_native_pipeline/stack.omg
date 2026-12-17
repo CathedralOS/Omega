@@ -105,6 +105,7 @@ machine inspect(
     };
     let target: @[u8] = match mode {
         |wasm|::CoreEntry::Function -> "",
+        |wasm|::CoreEntry::Component -> "",
         |wasm|::CoreEntry::Process { memory64 as _ } -> |profiles|::profile_target_name(profile)
     };
     match |scalar_inspection|::inspect_program(
@@ -151,6 +152,7 @@ public machine compile_module(
     let status: u8 = inspect(artifact, limits, mode, ids, inspection, workspace);
     let name: @[u8] = match mode {
         |wasm|::CoreEntry::Function -> "main",
+        |wasm|::CoreEntry::Component -> "main",
         |wasm|::CoreEntry::Process { memory64 as _ } -> "_start"
     };
     transition status == |wasm|::WASM_COMPILE_OK {
@@ -170,7 +172,7 @@ public machine compile_component(
     component: @mutable [u8],
     wit: @mutable [u8]
 ) -> |wasm|::CompiledWasmComponent {
-    let status: u8 = inspect(artifact, limits, |wasm|::CoreEntry::Function, ids, inspection, workspace);
+    let status: u8 = inspect(artifact, limits, |wasm|::CoreEntry::Component, ids, inspection, workspace);
     transition status == |wasm|::WASM_COMPILE_OK {
         false -> |wasm|::CompiledWasmComponent { status: status, .. },
         true -> |wasm|::emit_component(@workspace.plan, package_name, export_name, @mutable workspace.target, component, wit)
