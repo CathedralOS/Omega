@@ -8,6 +8,10 @@
 // - Deterministic ascending package-ID wave extraction and fail-closed cycle
 //   detection (`WAVE_STATUS_CYCLE`) on both paths.
 
+use {build_package_review}/policy_and_preparations.omg as pr;
+use {build_planning_product}/checked_product.omg as cp;
+use {build_planning_source}/build_recheck.omg as br;
+
 public const INLINE_PACKAGE_LIMIT: u64 = 64u64;
 
 public const WAVE_STATUS_OK: u8 = 0u8;
@@ -388,4 +392,69 @@ public machine spill_queue_complete_wave(
             false -> {}
         }
     }
+}
+
+// Wired facade over `build_package_review::validate_module_authority_inventory`.
+public machine review_package_module_authority(
+    has_provider_instance_requirements: bool,
+    has_boundary_application_candidates: bool,
+    has_boundary_application_demands: bool,
+    has_interrupt_registrations: bool,
+    has_unretained_external_providers: bool,
+    has_unretained_callback_applications: bool,
+    has_service_register_access: bool
+) -> u8 {
+    |pr|::validate_module_authority_inventory(
+        has_provider_instance_requirements,
+        has_boundary_application_candidates,
+        has_boundary_application_demands,
+        has_interrupt_registrations,
+        has_unretained_external_providers,
+        has_unretained_callback_applications,
+        has_service_register_access
+    )
+}
+
+// Wired facade over `build_package_review::validate_build_config_inventory`.
+public machine review_build_config_inventory(
+    has_default_provider_selections: bool,
+    has_wire_compatibility_demands: bool,
+    has_grants: bool,
+    has_behavior_exclusions: bool
+) -> bool {
+    |pr|::validate_build_config_inventory(has_default_provider_selections, has_wire_compatibility_demands, has_grants, has_behavior_exclusions)
+}
+
+// Wired facade over `build_planning_product::plan_checked_targets`.
+public machine plan_product_checked_targets(
+    stage_deployments_mask: u16,
+    requested_mask: u16,
+    bound_entries_mask: u16,
+    is_application_or_shared_lib: bool
+) -> |cp|::TargetCheckPlan {
+    |cp|::plan_checked_targets(stage_deployments_mask, requested_mask, bound_entries_mask, is_application_or_shared_lib)
+}
+
+// Wired facade over `build_planning_source::product_owes_build_recheck`.
+public machine product_requires_build_recheck(
+    subject_validation: u8,
+    folded_under_providers: bool,
+    constant_reads: @[|br|::ConstantReadSummary],
+    read_count: u64
+) -> bool
+    requires read_count <= constant_reads.length
+{
+    |br|::product_owes_build_recheck(subject_validation, folded_under_providers, constant_reads, read_count)
+}
+
+// Wired facade over `build_planning_source::settle_product_recheck`.
+public machine settle_planned_product_recheck(
+    has_owed_token: bool,
+    owed_product_token: u64,
+    has_checked_result: bool,
+    checked_product_token: u64,
+    checked_succeeded: bool,
+    current_subject_validation: u8
+) -> |br|::SettleRecheckOutcome {
+    |br|::settle_product_recheck(has_owed_token, owed_product_token, has_checked_result, checked_product_token, checked_succeeded, current_subject_validation)
 }
