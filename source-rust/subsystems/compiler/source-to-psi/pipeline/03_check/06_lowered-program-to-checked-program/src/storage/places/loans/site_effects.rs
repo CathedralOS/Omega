@@ -376,9 +376,11 @@ impl<T> CleanupEffectTable<T> {
     }
 }
 
+const EMPTY_BLOCK_SLOT: u32 = u32::MAX;
+
 pub(super) struct PreparedSiteEffects {
-    pub(super) block_slot: Vec<Option<usize>>,
-    pub(super) block_op_offsets: Vec<usize>,
+    block_slot: Vec<u32>,
+    block_op_offsets: Vec<u32>,
     pub(super) release_ops: Vec<PreparedReleaseOp>,
     pub(super) op_effects: Vec<Option<PreparedOperationEffects>>,
     pub(super) term_effects: Vec<Option<PreparedOperationEffects>>,
@@ -404,17 +406,17 @@ impl PreparedSiteEffects {
         for block in &storage.lowered.blocks {
             max_block_slot = max_block_slot.max(index(block.id.get()) + 1);
         }
-        let mut block_slot = vec![None; max_block_slot];
+        let mut block_slot = vec![EMPTY_BLOCK_SLOT; max_block_slot];
         let mut block_op_offsets = Vec::with_capacity(storage.lowered.blocks.len());
         let mut total_ops = 0usize;
         let mut release_ops = Vec::new();
         for (block_idx, block) in storage.lowered.blocks.iter().enumerate() {
-            block_slot[index(block.id.get())] = Some(block_idx);
-            block_op_offsets.push(total_ops);
+            block_slot[index(block.id.get())] = u32::try_from(block_idx)
+                .ok()
+                .filter(|&slot| slot != EMPTY_BLOCK_SLOT)
+                .expect("block index fits in u32 slot");
+            block_op_offsets.push(u32::try_from(total_ops).expect("operation offset fits in u32"));
             total_ops += block.operations.len();
-            if !has_retained_loans {
-                continue;
-            }
             for (position, operation) in block.operations.iter().enumerate() {
                 if let terminal_psi::OperationKind::ReleaseReference { source, path } =
                     &operation.kind
@@ -451,7 +453,11 @@ impl PreparedSiteEffects {
     }
 
     pub(super) fn block_index(&self, block: semantic_vocabulary::BlockId) -> Option<usize> {
-        self.block_slot.get(index(block.get())).copied().flatten()
+        self.block_slot
+            .get(index(block.get()))
+            .copied()
+            .filter(|&slot| slot != EMPTY_BLOCK_SLOT)
+            .map(|slot| slot as usize)
     }
 
     pub(super) fn operation_effects<'a>(
@@ -461,7 +467,7 @@ impl PreparedSiteEffects {
         block_idx: usize,
         pos: u32,
     ) -> Checked<&PreparedOperationEffects> {
-        let slot = self.block_op_offsets[block_idx] + pos as usize;
+        let slot = self.block_op_offsets[block_idx] as usize + pos as usize;
         if self.op_effects[slot].is_none() {
             let block = &storage.lowered.blocks[block_idx];
             let operation = &block.operations[pos as usize];

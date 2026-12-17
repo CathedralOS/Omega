@@ -439,8 +439,9 @@ pub(crate) fn check_identity_table(
     .map_err(|error| {
         format!("mathematical kernel refused the machine's Identity table: {error:?}")
     })?;
+    const EMPTY_LICENSE_SLOT: u32 = u32::MAX;
     let mut licenses: Vec<License> = Vec::new();
-    let mut license_slot_by_decl: Vec<Option<usize>> = vec![None; declarations.signature.len()];
+    let mut license_slot_by_decl: Vec<u32> = vec![EMPTY_LICENSE_SLOT; declarations.signature.len()];
     let mut distributions: Vec<Distribution> = Vec::new();
     let mut unit_laws: Vec<TermHandle> = Vec::new();
     let mut declaration_suppliers: Vec<Option<(u32, u32)>> =
@@ -512,7 +513,8 @@ pub(crate) fn check_identity_table(
                     if let Some(license_index) = license_slot_by_decl
                         .get(operation_decl as usize)
                         .copied()
-                        .flatten()
+                        .filter(|&slot| slot != EMPTY_LICENSE_SLOT)
+                        .map(|slot| slot as usize)
                     {
                         licenses[license_index].commutes.get_or_insert(law_term);
                     } else {
@@ -523,8 +525,11 @@ pub(crate) fn check_identity_table(
                             associates: None,
                             commutes: Some(law_term),
                         });
-                        if let Some(slot) = license_slot_by_decl.get_mut(operation_decl as usize) {
-                            *slot = Some(license_index);
+                        if let Some(slot) = license_slot_by_decl.get_mut(operation_decl as usize)
+                            && let Ok(encoded) = u32::try_from(license_index)
+                            && encoded != EMPTY_LICENSE_SLOT
+                        {
+                            *slot = encoded;
                         }
                     }
                 }
@@ -532,7 +537,8 @@ pub(crate) fn check_identity_table(
                     if let Some(license_index) = license_slot_by_decl
                         .get(operation_decl as usize)
                         .copied()
-                        .flatten()
+                        .filter(|&slot| slot != EMPTY_LICENSE_SLOT)
+                        .map(|slot| slot as usize)
                     {
                         licenses[license_index]
                             .associates
@@ -545,8 +551,11 @@ pub(crate) fn check_identity_table(
                             associates: Some((law_term, left_nested_first)),
                             commutes: None,
                         });
-                        if let Some(slot) = license_slot_by_decl.get_mut(operation_decl as usize) {
-                            *slot = Some(license_index);
+                        if let Some(slot) = license_slot_by_decl.get_mut(operation_decl as usize)
+                            && let Ok(encoded) = u32::try_from(license_index)
+                            && encoded != EMPTY_LICENSE_SLOT
+                        {
+                            *slot = encoded;
                         }
                     }
                 }
