@@ -73,6 +73,35 @@ fn review_requires_the_cleanup_body_for_the_exact_record() {
     }
 }
 
+#[test]
+fn review_keeps_mathematical_and_runtime_arithmetic_distinct() {
+    review_signature(
+        "public machine pair(left: i64, right: i64)
+         requires embed(left) * embed(left) + embed(right) * embed(right) >= 2 * embed(left) * embed(right)
+         { }",
+        true,
+    );
+    review_signature(
+        "public machine weighted(left: u64, right: u64)
+         requires left * 2 == right * (right + 1)
+         { }",
+        false,
+    );
+    review_signature(
+        "public machine weighted(left: u64, right: u64)
+         requires left <= 100 && right <= 100
+         requires left * 2 == right * (right + 1)
+         { }",
+        true,
+    );
+    review_signature(
+        "public machine invalid(left: bool, right: i64)
+         requires embed(left) + 1 == embed(right)
+         { }",
+        false,
+    );
+}
+
 fn review_signature(api: &str, accepted: bool) {
     let build = r#"machine build(plan: @mutable BuildPlan) {
         plan.product = BuildProduct::Package { name: "signatures" };
