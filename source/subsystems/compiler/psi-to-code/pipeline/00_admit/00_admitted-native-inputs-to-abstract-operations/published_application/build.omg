@@ -1,0 +1,8 @@
+use published_application_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "admit_published_application" };
+    _ = builder.tests.group::<|test|::PublishedApplicationTests::run>();
+}

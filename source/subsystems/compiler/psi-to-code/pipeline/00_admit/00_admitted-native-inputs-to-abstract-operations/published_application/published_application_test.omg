@@ -1,0 +1,180 @@
+use published_application.omg as pa;
+
+public trait PublishedApplicationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_shared_library_export_resolution_and_anchor()
+    satisfies PublishedApplicationTests::run
+    crashes? Trap
+{
+    let data_rows: [|pa|::ExportedDataCandidate; 2] = [
+        |pa|::ExportedDataCandidate {
+            target_hash: 1u64,
+            declaration_path_hash: 100u64,
+            leaf_name_hash: 10u64,
+            data_id: 500u64
+        },
+        |pa|::ExportedDataCandidate {
+            target_hash: 2u64,
+            declaration_path_hash: 100u64,
+            leaf_name_hash: 10u64,
+            data_id: 501u64
+        }
+    ];
+    let machines: [|pa|::MachineExportCandidate; 3] = [
+        |pa|::MachineExportCandidate {
+            machine_id: 11u64,
+            has_exact_name: true,
+            exact_name_hash: 200u64,
+            leaf_name_hash: 20u64,
+            is_explicit_data_anchor: false,
+            is_unit_zero_param: false
+        },
+        |pa|::MachineExportCandidate {
+            machine_id: 12u64,
+            has_exact_name: true,
+            exact_name_hash: 300u64,
+            leaf_name_hash: 20u64,
+            is_explicit_data_anchor: false,
+            is_unit_zero_param: true
+        },
+        |pa|::MachineExportCandidate {
+            machine_id: 13u64,
+            has_exact_name: true,
+            exact_name_hash: 400u64,
+            leaf_name_hash: 40u64,
+            is_explicit_data_anchor: true,
+            is_unit_zero_param: false
+        }
+    ];
+
+    // 1. Unique data match for target 1.
+    let r_data: |pa|::ExportResolution = |pa|::resolve_shared_library_export(
+        1u64,
+        100u64,
+        100u64,
+        10u64,
+        false,
+        false,
+        @data_rows[..],
+        2u64,
+        @machines[..],
+        3u64
+    );
+    require_ok(r_data.status == |pa|::EXPORT_OK_DATA && r_data.resolved_id == 500u64);
+
+    // 2. Exact machine match wins over ambiguous leaf match (leaf 20 matches machines 11 and 12, exact 200 matches only 11).
+    let r_fn: |pa|::ExportResolution = |pa|::resolve_shared_library_export(1u64, 200u64, 200u64, 20u64, true, true, @data_rows[..], 2u64, @machines[..], 3u64);
+    require_ok(r_fn.status == |pa|::EXPORT_OK_FUNCTION && r_fn.resolved_id == 11u64);
+
+    // 3. Unqualified leaf 20 without exact match is ambiguous across machines 11 and 12 -> unresolved.
+    let r_ambig_leaf: |pa|::ExportResolution = |pa|::resolve_shared_library_export(
+        1u64,
+        999u64,
+        999u64,
+        20u64,
+        true,
+        true,
+        @data_rows[..],
+        2u64,
+        @machines[..],
+        3u64
+    );
+    require_ok(r_ambig_leaf.status == |pa|::EXPORT_ERR_UNRESOLVED);
+
+    // 4. Ambiguous match across both data (leaf 10) and machine (exact 200 via lookup_path_hash) fails closed.
+    let r_both: |pa|::ExportResolution = |pa|::resolve_shared_library_export(
+        1u64,
+        100u64,
+        200u64,
+        10u64,
+        false,
+        false,
+        @data_rows[..],
+        2u64,
+        @machines[..],
+        3u64
+    );
+    require_ok(r_both.status == |pa|::EXPORT_ERR_AMBIGUOUS_BOTH);
+
+    // 5. Data-only library anchor priority: explicit anchor (13) > unit zero-param (12) > first machine (11) > empty.
+    let a1: |pa|::AnchorSelection = |pa|::select_data_only_library_anchor(@machines[..], 3u64);
+    require_ok(a1.found && a1.machine_id == 13u64);
+    let a2: |pa|::AnchorSelection = |pa|::select_data_only_library_anchor(@machines[..], 2u64);
+    require_ok(a2.found && a2.machine_id == 12u64);
+    let a3: |pa|::AnchorSelection = |pa|::select_data_only_library_anchor(@machines[..], 1u64);
+    require_ok(a3.found && a3.machine_id == 11u64);
+    let a0: |pa|::AnchorSelection = |pa|::select_data_only_library_anchor(@machines[..], 0u64);
+    require_ok(!a0.found);
+}
+
+public machine test_published_entry_callbacks_component_and_auth()
+    satisfies PublishedApplicationTests::run
+    crashes? Trap
+{
+    // 1. Published native entry validation.
+    let ok_entry: |pa|::PublishedEntryCheck = |pa|::PublishedEntryCheck {
+        has_publication_metadata: true,
+        has_target_profile: true,
+        realization_program_matches: true,
+        nomination_program_matches: true,
+        nomination_target_matches: true
+    };
+    require_ok(|pa|::validate_published_native_entry(ok_entry) == |pa|::ENTRY_OK);
+    mutable bad_target: |pa|::PublishedEntryCheck = ok_entry;
+    bad_target.nomination_target_matches = false;
+    require_ok(|pa|::validate_published_native_entry(bad_target) == |pa|::ENTRY_ERR_TARGET_MISMATCH);
+    mutable bad_prog: |pa|::PublishedEntryCheck = ok_entry;
+    bad_prog.nomination_program_matches = false;
+    require_ok(|pa|::validate_published_native_entry(bad_prog) == |pa|::ENTRY_ERR_PROGRAM_MISMATCH);
+
+    // 2. Callback activation: unreached -> skip; interrupt registrar helper -> admitted without boundary;
+    // reached ordinary callback without boundary -> refused!
+    require_ok(|pa|::classify_callback_activation(|pa|::CallbackActivationInput {
+        operation_reached: false,
+        is_installed_interrupt_registrar: false,
+        entry_admitted: false,
+        has_boundary: false
+    }) == |pa|::CALLBACK_SKIP);
+    require_ok(|pa|::classify_callback_activation(|pa|::CallbackActivationInput {
+        operation_reached: true,
+        is_installed_interrupt_registrar: true,
+        entry_admitted: false,
+        has_boundary: false
+    }) == |pa|::CALLBACK_ADMIT_INTERRUPT_HELPER);
+    require_ok(|pa|::classify_callback_activation(|pa|::CallbackActivationInput {
+        operation_reached: true,
+        is_installed_interrupt_registrar: false,
+        entry_admitted: true,
+        has_boundary: true
+    }) == |pa|::CALLBACK_ADMIT_BOUNDARY_ENTRY);
+    require_ok(|pa|::classify_callback_activation(|pa|::CallbackActivationInput {
+        operation_reached: true,
+        is_installed_interrupt_registrar: false,
+        entry_admitted: true,
+        has_boundary: false
+    }) == |pa|::CALLBACK_ERR_MISSING_COMPOSITION_ROOT);
+
+    // 3. Component export binding and folded artifact authorization.
+    require_ok(|pa|::validate_component_export_binding(true, true) == |pa|::COMPONENT_OK);
+    require_ok(|pa|::validate_component_export_binding(false, true) == |pa|::COMPONENT_ERR_PROVIDER_MISMATCH);
+    require_ok(|pa|::validate_component_export_binding(true, false) == |pa|::COMPONENT_ERR_MISSING_DECLARATION);
+    require_ok(|pa|::classify_artifact_authorization(true, true) == |pa|::AUTH_REUSE_ORIGINAL);
+    require_ok(|pa|::classify_artifact_authorization(false, true) == |pa|::AUTH_CONTAINED_FOLDED);
+    require_ok(|pa|::classify_artifact_authorization(false, false) == |pa|::AUTH_HOST_FOLDED);
+}

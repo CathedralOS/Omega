@@ -1,0 +1,110 @@
+use plans.omg as nb;
+
+public trait NativeBindingsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine sample_supply(
+    target_profile: u8,
+    locator_kind: u8,
+    syscall_number: u64
+) -> |nb|::NativeBindingSupplySummary {
+    |nb|::NativeBindingSupplySummary {
+        requirement_identity_hash: 1001u64,
+        service_declaration_hi: 11u64,
+        service_declaration_lo: 22u64,
+        target_profile: target_profile,
+        locator_kind: locator_kind,
+        syscall_number: syscall_number,
+        import_locator_valid: true,
+        function_field_selector_valid: true,
+        evaluation_valid: true,
+        has_supplier_package: true,
+        has_author_identity: true,
+        usage_valid: true,
+        source_occurrence_digest: 55u64,
+        program_fingerprint: 77u64,
+        observation_digest: 99u64
+    }
+}
+
+public machine test_native_binding_target_and_contract_normalization()
+    satisfies NativeBindingsTests::run
+    crashes? Trap
+{
+    // 1. Mirrors `a_target_that_is_not_selected_still_refuses_its_invalid_locator`:
+    // Windows target with Linux syscall locator must fail closed.
+    let win_refused: |nb|::NormalizedBindingPlan = |nb|::normalize_native_binding_plan(
+        sample_supply(|nb|::TARGET_WINDOWS_X86_64, |nb|::LOCATOR_SYSCALL, 60u64),
+        1001u64,
+        11u64,
+        22u64
+    );
+    require_ok(win_refused.status == |nb|::BINDING_ERR_SYSCALL_TARGET_INAPPLICABLE);
+
+    // 2. Mirrors `a_native_locator_receipt_retains_its_authored_target`:
+    // LinuxArm64 syscall 60 retains LinuxArm64 target, mechanism, u32 number, schema v2, and origin.
+    let arm_ok: |nb|::NormalizedBindingPlan = |nb|::normalize_native_binding_plan(
+        sample_supply(|nb|::TARGET_LINUX_ARM64, |nb|::LOCATOR_SYSCALL, 60u64),
+        1001u64,
+        11u64,
+        22u64
+    );
+    require_ok(arm_ok.status == |nb|::BINDING_OK && arm_ok.authored_target == |nb|::TARGET_LINUX_ARM64 && arm_ok.locator_kind == |nb|::LOCATOR_SYSCALL
+        && arm_ok.syscall_number_u32 == 60u32 && arm_ok.receipt_schema_version == |nb|::RECEIPT_SCHEMA_VERSION && arm_ok.has_build_origin);
+
+    // 3. Mirrors `a_completed_build_binding_requires_its_own_callable_and_service_contract`:
+    // Different requirement or different/zero service contract must fail closed.
+    let arm_supply: |nb|::NativeBindingSupplySummary = sample_supply(|nb|::TARGET_LINUX_ARM64, |nb|::LOCATOR_SYSCALL, 60u64);
+    require_ok(|nb|::normalize_native_binding_plan(arm_supply, 2002u64, 11u64, 22u64).status == |nb|::BINDING_ERR_DIFFERENT_REQUIREMENT);
+    require_ok(|nb|::normalize_native_binding_plan(arm_supply, 0u64, 11u64, 22u64).status == |nb|::BINDING_ERR_DIFFERENT_REQUIREMENT);
+    require_ok(|nb|::normalize_native_binding_plan(arm_supply, 1001u64, 11u64, 23u64).status == |nb|::BINDING_ERR_DIFFERENT_SERVICE_CONTRACT);
+    require_ok(|nb|::normalize_native_binding_plan(arm_supply, 1001u64, 0u64, 0u64).status == |nb|::BINDING_ERR_DIFFERENT_SERVICE_CONTRACT);
+
+    // 4. Syscall number > u32::MAX, invalid foreign import, unknown locator kind, and missing receipt evidence fail closed.
+    let overflow_sysc: |nb|::NormalizedBindingPlan = |nb|::normalize_native_binding_plan(
+        sample_supply(|nb|::TARGET_LINUX_X86_64, |nb|::LOCATOR_SYSCALL, 4294967296u64),
+        1001u64,
+        11u64,
+        22u64
+    );
+    require_ok(overflow_sysc.status == |nb|::BINDING_ERR_SYSCALL_NUMBER_OVERFLOW);
+
+    let import_ok: |nb|::NormalizedBindingPlan = |nb|::normalize_native_binding_plan(
+        sample_supply(|nb|::TARGET_MACOS_ARM64, |nb|::LOCATOR_IMPORT, 0u64),
+        1001u64,
+        11u64,
+        22u64
+    );
+    require_ok(import_ok.status == |nb|::BINDING_OK && import_ok.authored_target == |nb|::TARGET_MACOS_ARM64);
+
+    mutable bad_import: |nb|::NativeBindingSupplySummary = sample_supply(|nb|::TARGET_MACOS_ARM64, |nb|::LOCATOR_IMPORT, 0u64);
+    bad_import.import_locator_valid = false;
+    require_ok(|nb|::normalize_native_binding_plan(bad_import, 1001u64, 11u64, 22u64).status == |nb|::BINDING_ERR_INVALID_IMPORT_LOCATOR);
+
+    let unknown_loc: |nb|::NormalizedBindingPlan = |nb|::normalize_native_binding_plan(
+        sample_supply(|nb|::TARGET_LINUX_X86_64, 99u8, 0u64),
+        1001u64,
+        11u64,
+        22u64
+    );
+    require_ok(unknown_loc.status == |nb|::BINDING_ERR_UNKNOWN_LOCATOR_KIND);
+
+    mutable bad_evidence: |nb|::NativeBindingSupplySummary = sample_supply(|nb|::TARGET_LINUX_X86_64, |nb|::LOCATOR_FUNCTION_FIELD, 0u64);
+    bad_evidence.observation_digest = 0u64;
+    require_ok(|nb|::normalize_native_binding_plan(bad_evidence, 1001u64, 11u64, 22u64).status == |nb|::BINDING_ERR_INVALID_RECEIPT_EVIDENCE);
+}

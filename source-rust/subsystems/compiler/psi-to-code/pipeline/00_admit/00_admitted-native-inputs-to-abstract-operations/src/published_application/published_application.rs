@@ -439,14 +439,13 @@ fn prepare_published_application<Publisher>(
 }
 
 fn add_component_calling(
-    artifact: &Arc<terminal_codec::CanonicalTerminalArtifact>,
+    program: &crate::calling_policy_plans::CallingProgram,
     profile: target::TargetProfile,
     boundary: semantic_vocabulary::BoundaryMachineId,
     calling: &mut Vec<calling_conventions::BoundaryCallingApplication>,
 ) -> Result<(), Vec<Diagnostic>> {
-    let program = crate::calling_policy_plans::CallingProgram::new(Arc::clone(artifact));
     let application = crate::calling_policy_plans::component_calling_application(
-        &program, profile, boundary, calling,
+        program, profile, boundary, calling,
     )
     .map_err(|reason| {
         vec![
@@ -526,27 +525,27 @@ fn project_root<Publisher>(
         .map(|(_, import)| import.clone())
         .collect();
     let mut calling = realization.calling_applications().to_vec();
+    let mut calling_program: Option<crate::calling_policy_plans::CallingProgram> = None;
     if let target_bound_proposal::NativeRootNomination::Component(export) = &root {
-        add_component_calling(artifact, profile, export.provider_boundary(), &mut calling)?;
+        let program = calling_program.get_or_insert_with(|| {
+            crate::calling_policy_plans::CallingProgram::new(Arc::clone(artifact))
+        });
+        add_component_calling(program, profile, export.provider_boundary(), &mut calling)?;
     }
     for import in &imports {
         for selected in import.calls() {
+            let program = calling_program.get_or_insert_with(|| {
+                crate::calling_policy_plans::CallingProgram::new(Arc::clone(artifact))
+            });
             add_component_calling(
-                artifact,
+                program,
                 profile,
                 selected.receiving_boundary(),
                 &mut calling,
             )?;
         }
     }
-    let mut calling_positions_by_commitment: Vec<([u8; 32], usize)> = calling
-        .iter()
-        .enumerate()
-        .map(|(position, application)| (application.commitment, position))
-        .collect();
-    if !calling_positions_by_commitment.is_sorted_by_key(|&(commitment, _)| commitment) {
-        calling_positions_by_commitment.sort_unstable_by_key(|&(commitment, _)| commitment);
-    }
+    let mut calling_positions_by_commitment: Option<Vec<([u8; 32], usize)>> = None;
     for callback in artifact
         .semantic_module()
         .interfaces
@@ -564,9 +563,11 @@ fn project_root<Publisher>(
         if callback.entry_admitted
             && let Some(boundary) = callback.boundary
         {
-            let program = crate::calling_policy_plans::CallingProgram::new(Arc::clone(artifact));
+            let program = calling_program.get_or_insert_with(|| {
+                crate::calling_policy_plans::CallingProgram::new(Arc::clone(artifact))
+            });
             let application = crate::calling_policy_plans::callback_inbound_calling_application(
-                &program,
+                program,
                 profile,
                 boundary,
                 &callback.calling_owner_application,
@@ -578,9 +579,20 @@ fn project_root<Publisher>(
                         .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
                 ]
             })?;
-            let first = calling_positions_by_commitment
-                .partition_point(|&(commitment, _)| commitment < application.commitment);
-            let exists = calling_positions_by_commitment[first..]
+            let positions = calling_positions_by_commitment.get_or_insert_with(|| {
+                let mut table: Vec<([u8; 32], usize)> = calling
+                    .iter()
+                    .enumerate()
+                    .map(|(position, entry)| (entry.commitment, position))
+                    .collect();
+                if !table.is_sorted_by_key(|&(commitment, _)| commitment) {
+                    table.sort_unstable_by_key(|&(commitment, _)| commitment);
+                }
+                table
+            });
+            let first =
+                positions.partition_point(|&(commitment, _)| commitment < application.commitment);
+            let exists = positions[first..]
                 .iter()
                 .take_while(|&&(commitment, _)| commitment == application.commitment)
                 .any(|&(_, position)| calling[position] == application);
@@ -588,7 +600,7 @@ fn project_root<Publisher>(
                 let position = calling.len();
                 let commitment = application.commitment;
                 calling.push(application);
-                calling_positions_by_commitment.insert(first, (commitment, position));
+                positions.insert(first, (commitment, position));
             }
         }
     }
