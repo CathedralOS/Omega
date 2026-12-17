@@ -1,10 +1,10 @@
 // Canonical Stage 03 `03_selected-instructions-to-bound-framed-machine`
-// allocation orchestration module composing all 21 modular Stage 03
+// allocation orchestration module composing all 22 modular Stage 03
 // sub-packages (call plans, cold-call split, entry planning, fixed occurrences,
 // fixed-view copy recovery, frame layout & protocol, chordal home assignment,
 // IPRA, origins/returns, post-allocation manifest & opt, preservation compute,
 // pressure/runtime rematerialization, runtime spill recovery/selection/slots/
-// spans/uses, and runtime split).
+// spans/uses, runtime split, and allocation traffic/spill-cost).
 
 use {native03_call_plans}/descriptor_input.omg as s3_cp;
 use {cold_call_split}/cold_call_split.omg as s3_ccs;
@@ -27,6 +27,9 @@ use {runtime_spill_slots}/runtime_spill_slots.omg as s3_rssl;
 use {runtime_spill_spans}/runtime_spill_spans.omg as s3_rssp;
 use {runtime_spill_uses}/dominance.omg as s3_rsu;
 use {stage03_runtime_split}/admission.omg as s3_rsplit;
+use {stage03_allocation_traffic}/spill_cost.omg as s3_sc;
+use {stage03_allocation_traffic}/schedule.omg as s3_tsch;
+use {stage03_allocation_traffic}/traffic.omg as s3_tr;
 
 public const STAGE03_OK: u64 = 0u64;
 public const STAGE03_ERR_CALL_PLAN_GUARD: u64 = 1u64;
@@ -199,6 +202,9 @@ public machine validate_stage03_allocation_envelope(
                                             let _merged_slot: u64 = |s3_rssl|::merge_reaching_mask(slot_parents, 0u64);
                                             let _has_home: bool = |s3_rssp|::surviving_home_exists_mask(alloc_views, 0u64);
                                             let _dom_reach: bool = |s3_rsu|::dominance_is_reachable(dom_ws, 0u64);
+                                            _ = |s3_sc|::is_direct_frame_access(|s3_sc|::INST_STORE64);
+                                            _ = |s3_tsch|::zero_traffic();
+                                            _ = |s3_tr|::is_copy_instruction_kind(|s3_sc|::INST_COPY_I64);
                                             Stage03AllocationEnvelopeResult {
                                                 status: STAGE03_OK,
                                                 import_recipe: recipe,

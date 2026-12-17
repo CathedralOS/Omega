@@ -1,0 +1,159 @@
+// 1:1 Omega port of:
+// - source-rust/.../03_selected-instructions-to-bound-framed-machine/src/spill_cost.rs
+//
+// Counts selected spill transfer bytes for completed allocations, matching
+// direct spill frame accesses and runtime-spill `FrameAddress` + access pairs
+// while failing closed on unresolved spill addresses or byte overflow.
+
+public const INST_OTHER: u8 = 0u8;
+public const INST_FRAME_ADDRESS: u8 = 1u8;
+public const INST_STORE64: u8 = 2u8;
+public const INST_LOAD64_FRAME: u8 = 3u8;
+public const INST_LOAD32_FRAME: u8 = 4u8;
+public const INST_LOAD64: u8 = 5u8;
+public const INST_PACKED_LOAD128: u8 = 6u8;
+public const INST_PACKED_LOAD256: u8 = 7u8;
+public const INST_PACKED_LOAD512: u8 = 8u8;
+public const INST_PACKED_STORE128: u8 = 9u8;
+public const INST_PACKED_STORE256: u8 = 10u8;
+public const INST_PACKED_STORE512: u8 = 11u8;
+public const INST_CALL: u8 = 12u8;
+public const INST_COPY_I64: u8 = 13u8;
+public const INST_COPY_F64: u8 = 14u8;
+public const INST_PACKED_COPY128: u8 = 15u8;
+public const INST_PACKED_COPY256: u8 = 16u8;
+public const INST_PACKED_COPY512: u8 = 17u8;
+
+public const NO_VREG: u32 = 4294967295u32;
+
+public data TrafficInstructionRow [copy] {
+    kind: u8;
+    is_spill_slot: bool;
+    slot_register: u32;
+    byte_offset: u32;
+    direct_access_bytes: u64;
+    direct_access_writes: bool;
+    first_def_vreg: u32;
+    first_use_vreg: u32;
+}
+
+public data IndirectTransferOutcome [copy] {
+    matched: bool;
+    writes: bool;
+    bytes: u64;
+}
+
+public data CandidateSpillBytesResult [copy] {
+    valid: bool;
+    total_bytes: u64;
+}
+
+public machine empty_traffic_instruction(
+) -> TrafficInstructionRow {
+    TrafficInstructionRow {
+        kind: INST_OTHER,
+        is_spill_slot: false,
+        slot_register: 0u32,
+        byte_offset: 0u32,
+        direct_access_bytes: 0u64,
+        direct_access_writes: false,
+        first_def_vreg: NO_VREG,
+        first_use_vreg: NO_VREG
+    }
+}
+
+public machine is_direct_frame_access(
+    kind: u8
+) -> bool {
+    kind == INST_STORE64 || kind == INST_LOAD64_FRAME || kind == INST_LOAD32_FRAME
+}
+
+// 1:1 with `spill_cost::indirect_transfer`:
+// matches only the address + zero-offset access pair emitted by runtime spill admission.
+public machine indirect_transfer(
+    address: TrafficInstructionRow,
+    next: TrafficInstructionRow
+) -> IndirectTransferOutcome {
+    let rejected: IndirectTransferOutcome = IndirectTransferOutcome { matched: false, writes: false, bytes: 0u64 };
+    match address.first_def_vreg == NO_VREG || next.first_use_vreg == NO_VREG || address.first_def_vreg != next.first_use_vreg || next.byte_offset != 0u32 {
+        true -> rejected,
+        false ->
+            match next.kind == INST_LOAD64 {
+                true -> IndirectTransferOutcome { matched: true, writes: false, bytes: 8u64 },
+                false ->
+                    match next.kind == INST_PACKED_LOAD128 {
+                        true -> IndirectTransferOutcome { matched: true, writes: false, bytes: 16u64 },
+                        false ->
+                            match next.kind == INST_PACKED_LOAD256 {
+                                true -> IndirectTransferOutcome { matched: true, writes: false, bytes: 32u64 },
+                                false ->
+                                    match next.kind == INST_PACKED_LOAD512 {
+                                        true -> IndirectTransferOutcome { matched: true, writes: false, bytes: 64u64 },
+                                        false ->
+                                            match next.kind == INST_PACKED_STORE128 {
+                                                true -> IndirectTransferOutcome { matched: true, writes: true, bytes: 16u64 },
+                                                false ->
+                                                    match next.kind == INST_PACKED_STORE256 {
+                                                        true -> IndirectTransferOutcome { matched: true, writes: true, bytes: 32u64 },
+                                                        false ->
+                                                            match next.kind == INST_PACKED_STORE512 {
+                                                                true -> IndirectTransferOutcome { matched: true, writes: true, bytes: 64u64 },
+                                                                false -> rejected
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// 1:1 with `spill_cost::candidate_bytes` over one block stream (instructions + terminator).
+public machine candidate_spill_bytes(
+    rows: @[TrafficInstructionRow],
+    row_count: u64
+) -> CandidateSpillBytesResult
+    requires row_count <= rows.length
+{
+    walk_rows(rows, row_count, 0u64, 0u64)
+
+    machine walk_rows(
+        rows: @[TrafficInstructionRow],
+        row_count: u64,
+        idx: u64,
+        total: u64
+    ) -> CandidateSpillBytesResult
+        requires row_count <= rows.length && idx <= row_count
+        terminates by row_count - idx
+    {
+        transition idx < row_count {
+            false -> CandidateSpillBytesResult { valid: true, total_bytes: total },
+            true -> {
+                let inst: TrafficInstructionRow = rows[idx];
+                match inst.kind == INST_FRAME_ADDRESS && inst.is_spill_slot {
+                    true ->
+                        match inst.byte_offset != 0u32 || idx + 1u64 >= row_count {
+                            true -> CandidateSpillBytesResult { valid: false, total_bytes: 0u64 },
+                            false -> {
+                                let xfer: IndirectTransferOutcome = indirect_transfer(inst, rows[idx + 1u64]);
+                                match !xfer.matched || xfer.bytes > 18446744073709551615u64 - total {
+                                    true -> CandidateSpillBytesResult { valid: false, total_bytes: 0u64 },
+                                    false -> walk_rows(rows, row_count, idx + 1u64, total + xfer.bytes)
+                                }
+                            }
+                        },
+                    false ->
+                        match is_direct_frame_access(inst.kind) && inst.is_spill_slot {
+                            false -> walk_rows(rows, row_count, idx + 1u64, total),
+                            true ->
+                                match inst.direct_access_bytes > 18446744073709551615u64 - total {
+                                    true -> CandidateSpillBytesResult { valid: false, total_bytes: 0u64 },
+                                    false -> walk_rows(rows, row_count, idx + 1u64, total + inst.direct_access_bytes)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}

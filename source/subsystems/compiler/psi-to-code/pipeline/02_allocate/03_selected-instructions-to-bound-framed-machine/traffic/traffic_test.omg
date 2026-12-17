@@ -1,0 +1,308 @@
+use spill_cost.omg as sc;
+use schedule.omg as sch;
+use traffic.omg as tr;
+
+public trait AllocationTrafficTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Independent exhaustive oracle over all 3^4 = 81 (retain/flush/bypass) action plans for a 4-request trace.
+machine simulate_plan(
+    requests: @[|sch|::SpillRequest],
+    idx: u64,
+    plan_rem: u64,
+    has_carried: bool,
+    carried_slot: u32,
+    carried_dirty: bool,
+    stores: u64,
+    reloads: u64
+) -> |sch|::TrafficCount
+    requires requests.length >= 4u64 && idx <= 4u64 && stores <= 16u64 && reloads <= 16u64
+    ensures result.stores <= 32u64 && result.reloads <= 32u64
+    terminates by 4u64 - idx
+{
+    let dirty_val: u64 = match has_carried && carried_dirty {
+        true -> 1u64,
+        false -> 0u64
+    };
+    transition idx < 4u64 {
+        false -> |sch|::TrafficCount { stores: stores + dirty_val, reloads: reloads },
+        true -> {
+            let req: |sch|::SpillRequest = requests[idx];
+            let action: u64 = plan_rem % 3u64;
+            let next_plan: u64 = plan_rem / 3u64;
+            let hit: bool = has_carried && carried_slot == req.slot;
+            let read_val: u64 = match !req.writes && !hit {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let op_dirty: bool = req.writes || (hit && carried_dirty);
+            let op_dirty_val: u64 = match op_dirty {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let evict_val: u64 = match !hit {
+                true -> dirty_val,
+                false -> 0u64
+            };
+            let next_reloads: u64 = match reloads + read_val <= 16u64 {
+                true -> reloads + read_val,
+                false -> 16u64
+            };
+            match action == 0u64 {
+                true -> {
+                    // Retain the active slot in the register.
+                    let next_stores: u64 = match stores + evict_val <= 16u64 {
+                        true -> stores + evict_val,
+                        false -> 16u64
+                    };
+                    simulate_plan(requests, idx + 1u64, next_plan, true, req.slot, op_dirty, next_stores, next_reloads)
+                },
+                false ->
+                    match action == 1u64 {
+                        true -> {
+                            // Flush to memory and leave register empty.
+                            let next_stores: u64 = match stores + evict_val + op_dirty_val <= 16u64 {
+                                true -> stores + evict_val + op_dirty_val,
+                                false -> 16u64
+                            };
+                            simulate_plan(requests, idx + 1u64, next_plan, false, 0u32, false, next_stores, next_reloads)
+                        },
+                        false -> {
+                            // Bypass: leave prior carried slot untouched on miss; flush on hit.
+                            let next_stores: u64 = match stores + op_dirty_val <= 16u64 {
+                                true -> stores + op_dirty_val,
+                                false -> 16u64
+                            };
+                            let next_has: bool = match hit {
+                                true -> false,
+                                false -> has_carried
+                            };
+                            let next_slot: u32 = match hit {
+                                true -> 0u32,
+                                false -> carried_slot
+                            };
+                            let next_dirty: bool = match hit {
+                                true -> false,
+                                false -> carried_dirty
+                            };
+                            simulate_plan(requests, idx + 1u64, next_plan, next_has, next_slot, next_dirty, next_stores, next_reloads)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine exhaustive_oracle_4(
+    requests: @[|sch|::SpillRequest],
+    plan: u64,
+    has_best: bool,
+    best_stores: u64,
+    best_reloads: u64
+) -> |sch|::TrafficCount
+    requires requests.length >= 4u64 && plan <= 81u64 && best_stores <= 32u64 && best_reloads <= 32u64
+    terminates by 81u64 - plan
+{
+    transition plan < 81u64 {
+        false -> |sch|::TrafficCount { stores: best_stores, reloads: best_reloads },
+        true -> {
+            let cand: |sch|::TrafficCount = simulate_plan(requests, 0u64, plan, false, 0u32, false, 0u64, 0u64);
+            let better: bool = !has_best || |sch|::traffic_better(cand.stores, cand.reloads, best_stores, best_reloads);
+            let next_s: u64 = match better {
+                true -> cand.stores,
+                false -> best_stores
+            };
+            let next_r: u64 = match better {
+                true -> cand.reloads,
+                false -> best_reloads
+            };
+            exhaustive_oracle_4(requests, plan + 1u64, true, next_s, next_r)
+        }
+    }
+}
+
+public machine test_spill_traffic_dp_and_exhaustive_oracle()
+    satisfies AllocationTrafficTests::run
+    crashes? Trap
+{
+    // 1. Dirty write-back + reload hit: W0 R0 saves both store-on-reload and reload -> optimum (1, 0) vs model (1, 1).
+    let wr: [|sch|::SpillRequest; 2] = [
+        |sch|::SpillRequest { slot: 0u32, writes: true },
+        |sch|::SpillRequest { slot: 0u32, writes: false }
+    ];
+    let wr_opt: |sch|::MinimumTrafficResult = |sch|::minimum_spill_traffic(@wr[..], 2u64);
+    require_ok(wr_opt.supported && wr_opt.optimum.stores == 1u64 && wr_opt.optimum.reloads == 0u64);
+
+    // 2. Dirty bypass: W0 W1 R0 — bypassing W1 keeps slot 0 dirty in register -> optimum (2, 0) vs model (2, 1).
+    let bypass: [|sch|::SpillRequest; 3] = [
+        |sch|::SpillRequest { slot: 0u32, writes: true },
+        |sch|::SpillRequest { slot: 1u32, writes: true },
+        |sch|::SpillRequest { slot: 0u32, writes: false }
+    ];
+    let by_opt: |sch|::MinimumTrafficResult = |sch|::minimum_spill_traffic(@bypass[..], 3u64);
+    require_ok(by_opt.supported && by_opt.optimum.stores == 2u64 && by_opt.optimum.reloads == 0u64);
+
+    // 3. Overwriting dirty slot kills prior store: W0 W0 -> optimum (1, 0).
+    let ww: [|sch|::SpillRequest; 2] = [
+        |sch|::SpillRequest { slot: 0u32, writes: true },
+        |sch|::SpillRequest { slot: 0u32, writes: true }
+    ];
+    let ww_opt: |sch|::MinimumTrafficResult = |sch|::minimum_spill_traffic(@ww[..], 2u64);
+    require_ok(ww_opt.supported && ww_opt.optimum.stores == 1u64 && ww_opt.optimum.reloads == 0u64);
+
+    // 4. Exhaustive agreement across all 256 4-request traces on 2 slots (mirrors Rust 2-slot exhaustive test).
+    require_ok(check_all_four_request_traces(0u64));
+
+    // 5. Window size limit: 256 supported, 257 unsupported (mirrors `oversized_window_has_no_minimum_reported`).
+    mutable big: [|sch|::SpillRequest; 257];
+    require_ok(|sch|::minimum_spill_traffic(@big[..], 256u64).supported);
+    require_ok(!|sch|::minimum_spill_traffic(@big[..], 257u64).supported);
+
+    machine check_all_four_request_traces(
+        pattern: u64
+    ) -> bool
+        requires pattern <= 256u64
+        terminates by 256u64 - pattern
+    {
+        transition pattern < 256u64 {
+            false -> true,
+            true -> {
+                let reqs: [|sch|::SpillRequest; 4] = [
+                    |sch|::SpillRequest {
+                        slot: (pattern & 1u64) as u32,
+                        writes: (pattern & 2u64) != 0u64
+                    },
+                    |sch|::SpillRequest {
+                        slot: ((pattern >> 2u64) & 1u64) as u32,
+                        writes: ((pattern >> 2u64) & 2u64) != 0u64
+                    },
+                    |sch|::SpillRequest {
+                        slot: ((pattern >> 4u64) & 1u64) as u32,
+                        writes: ((pattern >> 4u64) & 2u64) != 0u64
+                    },
+                    |sch|::SpillRequest {
+                        slot: ((pattern >> 6u64) & 1u64) as u32,
+                        writes: ((pattern >> 6u64) & 2u64) != 0u64
+                    }
+                ];
+                let dp: |sch|::MinimumTrafficResult = |sch|::minimum_spill_traffic(@reqs[..], 4u64);
+                let ref_opt: |sch|::TrafficCount = exhaustive_oracle_4(@reqs[..], 0u64, false, 0u64, 0u64);
+                match dp.supported && |sch|::traffic_eq(dp.optimum, ref_opt) {
+                    false -> false,
+                    true -> check_all_four_request_traces(pattern + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine test_block_traffic_and_indirect_spill_cost()
+    satisfies AllocationTrafficTests::run
+    crashes? Trap
+{
+    // 1. Mirrors `calls_break_carry_and_nonspill_slots_only_contribute_frame_bytes`.
+    let b1: [|sc|::TrafficInstructionRow; 4] = [
+        |sc|::TrafficInstructionRow {
+            kind: |sc|::INST_STORE64,
+            is_spill_slot: true,
+            slot_register: 4u32,
+            byte_offset: 0u32,
+            direct_access_bytes: 8u64,
+            direct_access_writes: true,
+            first_def_vreg: |sc|::NO_VREG,
+            first_use_vreg: |sc|::NO_VREG
+        },
+        |sc|::TrafficInstructionRow {
+            kind: |sc|::INST_CALL,
+            is_spill_slot: false,
+            slot_register: 0u32,
+            byte_offset: 0u32,
+            direct_access_bytes: 0u64,
+            direct_access_writes: false,
+            first_def_vreg: |sc|::NO_VREG,
+            first_use_vreg: |sc|::NO_VREG
+        },
+        |sc|::TrafficInstructionRow {
+            kind: |sc|::INST_LOAD64_FRAME,
+            is_spill_slot: true,
+            slot_register: 4u32,
+            byte_offset: 0u32,
+            direct_access_bytes: 8u64,
+            direct_access_writes: false,
+            first_def_vreg: |sc|::NO_VREG,
+            first_use_vreg: |sc|::NO_VREG
+        },
+        |sc|::TrafficInstructionRow {
+            kind: |sc|::INST_LOAD32_FRAME,
+            is_spill_slot: false,
+            slot_register: 0u32,
+            byte_offset: 0u32,
+            direct_access_bytes: 4u64,
+            direct_access_writes: false,
+            first_def_vreg: |sc|::NO_VREG,
+            first_use_vreg: |sc|::NO_VREG
+        }
+    ];
+    mutable t1: |tr|::TrafficTotals = |tr|::empty_traffic_totals();
+    |tr|::measure_block_traffic(@b1[..], 4u64, @mutable t1);
+    require_ok(t1.spill_bytes == 16u64 && t1.frame_bytes == 20u64 && t1.windows == 2u64);
+    require_ok(t1.model.stores == 1u64 && t1.model.reloads == 1u64 && |sch|::traffic_eq(t1.optimum, t1.model));
+    let cand1: |sc|::CandidateSpillBytesResult = |sc|::candidate_spill_bytes(@b1[..], 4u64);
+    require_ok(cand1.valid && cand1.total_bytes == 16u64);
+
+    // 2. Mirrors `indirect_spill_requires_matching_address_operand`.
+    let addr: |sc|::TrafficInstructionRow = |sc|::TrafficInstructionRow {
+        kind: |sc|::INST_FRAME_ADDRESS,
+        is_spill_slot: true,
+        slot_register: 3u32,
+        byte_offset: 0u32,
+        direct_access_bytes: 0u64,
+        direct_access_writes: false,
+        first_def_vreg: 1u32,
+        first_use_vreg: |sc|::NO_VREG
+    };
+    let packed_match: |sc|::TrafficInstructionRow = |sc|::TrafficInstructionRow {
+        kind: |sc|::INST_PACKED_LOAD256,
+        is_spill_slot: false,
+        slot_register: 0u32,
+        byte_offset: 0u32,
+        direct_access_bytes: 0u64,
+        direct_access_writes: false,
+        first_def_vreg: |sc|::NO_VREG,
+        first_use_vreg: 1u32
+    };
+    let packed_mismatch: |sc|::TrafficInstructionRow = |sc|::TrafficInstructionRow {
+        kind: |sc|::INST_PACKED_LOAD256,
+        is_spill_slot: false,
+        slot_register: 0u32,
+        byte_offset: 0u32,
+        direct_access_bytes: 0u64,
+        direct_access_writes: false,
+        first_def_vreg: |sc|::NO_VREG,
+        first_use_vreg: 2u32
+    };
+    let b2: [|sc|::TrafficInstructionRow; 4] = [addr, packed_match, addr, packed_mismatch];
+    mutable t2: |tr|::TrafficTotals = |tr|::empty_traffic_totals();
+    |tr|::measure_block_traffic(@b2[..], 4u64, @mutable t2);
+    require_ok(t2.unresolved == 1u64 && t2.spill_bytes == 32u64 && t2.spills.reloads == 1u64 && t2.windows == 0u64);
+
+    // Unresolved indirect address refuses candidate_spill_bytes; matched pair alone succeeds with 32 bytes.
+    require_ok(!|sc|::candidate_spill_bytes(@b2[..], 4u64).valid);
+    let cand2_ok: |sc|::CandidateSpillBytesResult = |sc|::candidate_spill_bytes(@b2[..], 2u64);
+    require_ok(cand2_ok.valid && cand2_ok.total_bytes == 32u64);
+}

@@ -31,49 +31,71 @@ impl Traffic {
     }
 }
 
+#[derive(Default)]
+pub(super) struct ScheduleScratch {
+    slots: Vec<u32>,
+    current: Vec<Option<Traffic>>,
+    next: Vec<Option<Traffic>>,
+}
+
 // State 0 is empty. Each slot gets two more states, clean then dirty.
 // Costs for equal states have identical continuations. Keep the cheaper prefix.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn minimum(requests: &[Request]) -> Option<Traffic> {
+    let mut scratch = ScheduleScratch::default();
+    minimum_with_scratch(requests, &mut scratch)
+}
+
+pub(super) fn minimum_with_scratch(
+    requests: &[Request],
+    scratch: &mut ScheduleScratch,
+) -> Option<Traffic> {
     if requests.len() > 256 {
         return None;
     }
-    let mut slots = requests
-        .iter()
-        .map(|request| request.slot)
-        .collect::<Vec<_>>();
-    slots.sort_unstable();
-    slots.dedup();
-    let mut current = vec![None; 1 + 2 * slots.len()];
-    let mut next = current.clone();
-    current[0] = Some(Traffic::default());
+    scratch.slots.clear();
+    scratch
+        .slots
+        .extend(requests.iter().map(|request| request.slot));
+    if !scratch.slots.is_sorted() {
+        scratch.slots.sort_unstable();
+    }
+    scratch.slots.dedup();
+    let state_count = 1 + 2 * scratch.slots.len();
+    scratch.current.clear();
+    scratch.current.resize(state_count, None);
+    scratch.next.clear();
+    scratch.next.resize(state_count, None);
+    scratch.current[0] = Some(Traffic::default());
     for request in requests {
-        let clean = 1 + 2 * slots.binary_search(&request.slot).ok()?;
-        next.fill(None);
-        for (state, &prefix) in current.iter().enumerate() {
+        let clean = 1 + 2 * scratch.slots.binary_search(&request.slot).ok()?;
+        scratch.next.fill(None);
+        for (state, &prefix) in scratch.current.iter().enumerate() {
             let Some(mut cost) = prefix else { continue };
             let hit = state == clean || state == clean + 1;
             if hit {
                 // Overwriting a dirty word kills its previous version. On a
                 // read the old word remains dirty until eviction or overwrite.
                 let retained = if request.writes { clean + 1 } else { state };
-                cost.offer(&mut next[retained]);
+                cost.offer(&mut scratch.next[retained]);
                 continue;
             }
             cost.reloads += usize::from(!request.writes);
             // Bypass the carry register. A write then goes straight to memory.
             let mut bypass = cost;
             bypass.stores += usize::from(request.writes);
-            bypass.offer(&mut next[state]);
+            bypass.offer(&mut scratch.next[state]);
             // Or replace its contents, writing back any dirty predecessor.
             cost.stores += usize::from(state != 0 && state.is_multiple_of(2));
-            cost.offer(&mut next[clean + usize::from(request.writes)]);
+            cost.offer(&mut scratch.next[clean + usize::from(request.writes)]);
         }
-        std::mem::swap(&mut current, &mut next);
+        std::mem::swap(&mut scratch.current, &mut scratch.next);
     }
-    current
-        .into_iter()
+    scratch
+        .current
+        .iter()
         .enumerate()
-        .filter_map(|(state, prefix)| {
+        .filter_map(|(state, &prefix)| {
             let mut cost = prefix?;
             cost.stores += usize::from(state != 0 && state.is_multiple_of(2));
             Some(cost)
