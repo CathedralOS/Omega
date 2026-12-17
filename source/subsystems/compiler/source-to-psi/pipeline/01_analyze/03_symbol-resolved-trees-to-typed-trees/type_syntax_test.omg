@@ -1962,6 +1962,35 @@ public machine test_predicate_reads_only_a_guarded_unique_payload()
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary { expression: disjunction };
     check(@tables, @resolved, @clauses, owner, a, b, subject, field, false);
 
+    // A payload read inside embed still needs the case guard outside the call.
+    let builtin_name: u32 = |rside|::intern_name(@mutable resolved.names, "embed");
+    let embed: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_BUILTIN_FUNCTION, |rside|::ROOT_SYMBOL, builtin_name, true, 0, 0, 0);
+    require_ok(embed != 0);
+    resolved.expr_syms[4] = embed;
+    tables.expressions.count = 7;
+    tables.expressions.handle_count = 1;
+    tables.expressions.expression_handles[0] = make_handle(3);
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { arguments: make_span(0, 1), .. }
+    };
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(4),
+            right: make_handle(4),
+            operator: |exprs|::BinaryOperator::Equal,
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    };
+    mutable guarded_call: |exprs|::TableBinaryExpression = guard;
+    guarded_call.right = make_handle(5);
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Binary { expression: guarded_call };
+    clauses.facts[0] = |machines|::ProofFact::Expression { value: make_handle(6) };
+    check(@tables, @resolved, @clauses, owner, a, b, subject, field, true);
+    guarded_call.operator = |exprs|::BinaryOperator::Or;
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Binary { expression: guarded_call };
+    check(@tables, @resolved, @clauses, owner, a, b, subject, field, false);
+
     machine check(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -1981,7 +2010,15 @@ public machine test_predicate_reads_only_a_guarded_unique_payload()
         |type_declarations|::set_sym_type(@mutable typed, a, ty);
         |type_declarations|::set_sym_type(@mutable typed, b, ty);
         |type_declarations|::set_sym_type(@mutable typed, subject, ty);
-        |type_declarations|::set_sym_type(@mutable typed, field, |tside|::TYPE_BOOL);
+        let embedded: bool = tables.expressions.nodes[4] in |exprs|::ExpressionNode::Call;
+        |type_declarations|::set_sym_type(
+            @mutable typed,
+            field,
+            match embedded {
+                true -> |tside|::TYPE_U64,
+                false -> |tside|::TYPE_BOOL
+            }
+        );
         match a > 0 && b > 0 && a as u64 <= typed.variant_owner.length && b as u64 <= typed.variant_owner.length {
             true -> {
                 typed.variant_owner[(a - 1) as u64] = owner;
@@ -1993,7 +2030,13 @@ public machine test_predicate_reads_only_a_guarded_unique_payload()
         };
         |typer|::type_domain_predicates("self in Choice::Last && self.ready", tables, resolved, clauses, make_span(0, 1), @mutable typed);
         transition accepted {
-            true -> require_ok(|tside|::is_ok(@typed) && typed.member_fields[3] == field && typed.expr_types[4] == |tside|::TYPE_BOOL),
+            true ->
+                require_ok(
+                    |tside|::is_ok(@typed) && typed.member_fields[3] == field && match embedded {
+                        true -> typed.expr_types[6] == |tside|::TYPE_BOOL,
+                        false -> typed.expr_types[4] == |tside|::TYPE_BOOL
+                    }
+                ),
             false -> require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNKNOWN_FIELD)
         }
     }

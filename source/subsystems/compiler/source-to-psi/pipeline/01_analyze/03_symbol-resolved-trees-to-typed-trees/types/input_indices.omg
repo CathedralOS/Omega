@@ -23,9 +23,22 @@ public machine snapshot(
                         true -> |types|::IndexValue::Literal { value: value.magnitude },
                         false -> |types|::IndexValue::Unknown
                     },
+                |exprs|::ExpressionNode::Member { value } -> {
+                    let capture: u32 = capture_index(expressions, value.receiver);
+                    match capture != 0 && id <= typed.member_fields.length && typed.member_fields[id - 1] != 0 && typed.expr_types[id - 1] == |types|::TYPE_U64 {
+                        true -> |types|::IndexValue::Input { symbol: typed.member_fields[id - 1], position: capture },
+                        false -> |types|::IndexValue::Unknown
+                    }
+                },
                 |exprs|::ExpressionNode::Name { .. } -> {
                     let binding: u64 = resolved.expr_syms[id - 1] as u64;
-                    binding_value(typed, binding)
+                    match |type_declarations|::lookup_symbol_kind(resolved, resolved.expr_syms[id - 1]) == |symbols|::KIND_GENERIC_PARAM && |type_declarations|::get_sym_type(
+                            typed,
+                            resolved.expr_syms[id - 1]
+                        ) == |types|::TYPE_U64 {
+                        true -> |types|::IndexValue::Input { symbol: resolved.expr_syms[id - 1], position: 0 },
+                        false -> binding_value(typed, binding)
+                    }
                 },
                 _ -> |types|::IndexValue::Unknown
             }
@@ -41,12 +54,77 @@ public machine snapshot(
     }
 }
 
+// A payload index denotes a field of one captured subject. Keep the
+// capture with the field so two matches cannot exchange their evidence.
+machine capture_index(
+    expressions: @|exprs|::ExpressionTable,
+    receiver: |rel|::PageHandle
+) -> u32 {
+    let row: u64 = receiver.arena_index as u64;
+    transition row > 0 && row <= expressions.count && row <= expressions.nodes.length {
+        false -> 0,
+        true ->
+            match expressions.nodes[row - 1] {
+                |exprs|::ExpressionNode::SavedSubject { value } -> {
+                    let original: |rel|::PageHandle = |exprs|::captured_subject(expressions, value.capture, receiver.generation);
+                    match original.arena_index != 0 && value.pattern_head.arena_index != 0 {
+                        true -> value.capture.arena_index,
+                        false -> 0
+                    }
+                },
+                _ -> 0
+            }
+    }
+}
+
+data Source [copy] {
+    case Call(operands: |rel|::PageHandleSpan);
+    case Payload(capture: u32);
+    case Construction(base: u64, count: u64);
+}
+
+public machine bind_projection(
+    expressions: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    receiver: |rel|::PageHandle,
+    declared: u32,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) -> u32 {
+    let empty: [u32; 1] = [0];
+    let capture: u32 = capture_index(expressions, receiver);
+    bind_indices(expressions, resolved, Source::Payload { capture: capture }, @empty[..0], declared, typed)
+}
+
+public machine bind_fields(
+    expressions: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    base: u64,
+    count: u64,
+    fields: @[u32],
+    declared: u32,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) -> u32 {
+    bind_indices(expressions, resolved, Source::Construction { base: base, count: count }, fields, declared, typed)
+}
+
 // Substitute by formal position. The public signature owns the index,
 // including when the implementation spells its parameters differently.
 public machine bind_result(
     expressions: @|exprs|::ExpressionTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     operands: |rel|::PageHandleSpan,
+    declared: u32,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) -> u32 {
+    let empty: [u32; 1] = [0];
+    bind_indices(expressions, resolved, Source::Call { operands: operands }, @empty[..0], declared, typed)
+}
+
+machine bind_indices(
+    expressions: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    source: Source,
+    fields: @[u32],
     declared: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) -> u32 {
@@ -61,7 +139,7 @@ public machine bind_result(
         },
         !needs_binding(@typed.pool, first, count) -> declared,
         _ -> {
-            substitute(expressions, resolved, operands, first, count, typed);
+            substitute(expressions, resolved, source, fields, first, count, typed);
             let owner: u32 = |types|::type_data_a(@typed.pool, declared);
             |type_declarations|::finish_instance(owner, start as u32, count as u32, typed)
         }
@@ -85,7 +163,8 @@ public machine bind_result(
     machine substitute(
         expressions: @|exprs|::ExpressionTable,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
-        operands: |rel|::PageHandleSpan,
+        source: Source,
+        fields: @[u32],
         first: u64,
         count: u64,
         typed: @mutable |types|::TypedSyntaxSideTable
@@ -98,18 +177,43 @@ public machine bind_result(
             _ -> {
                 let original: u32 = typed.pool.args[first];
                 let position: u32 = |types|::type_data_b(@typed.pool, original);
-                let handle: u64 = (operands.start.arena_index as u64) + (position as u64);
-                let bound: u32 = match {
-                    |types|::type_kind(@typed.pool, original) != |types|::TY_KIND_INPUT_INDEX -> original,
-                    operands.start.arena_index > 0 && position < operands.count -> capture_operand(expressions, resolved, handle, typed),
-                    _ -> {
-                        |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
-                        |types|::TYPE_NONE
+                let symbol: u32 = |types|::type_data_a(@typed.pool, original);
+                let bound: u32 = match |types|::type_kind(@typed.pool, original) == |types|::TY_KIND_INPUT_INDEX {
+                    false -> original,
+                    true -> {
+                        let field: bool = |type_declarations|::lookup_symbol_kind(resolved, symbol) == |symbols|::KIND_FIELD;
+                        let captured: |types|::IndexValue = match source {
+                            Source::Call { operands } -> {
+                                let handle: u64 = (operands.start.arena_index as u64) + (position as u64);
+                                match !field && operands.start.arena_index > 0 && position < operands.count {
+                                    true -> capture_operand(expressions, resolved, handle, typed),
+                                    false -> |types|::IndexValue::Unknown
+                                }
+                            },
+                            Source::Payload { capture } ->
+                                match field && position == 0 && capture != 0 {
+                                    true -> |types|::IndexValue::Input { symbol: symbol, position: capture },
+                                    false -> |types|::IndexValue::Unknown
+                                },
+                            Source::Construction { base, count as field_count } ->
+                                match field && position == 0 {
+                                    true -> capture_field(expressions, resolved, fields, base, field_count, symbol, typed),
+                                    false -> |types|::IndexValue::Unknown
+                                }
+                        };
+                        match captured {
+                            |types|::IndexValue::Input { symbol as binder,.. } ->
+                                match |type_declarations|::lookup_symbol_kind(resolved, binder) == |symbols|::KIND_GENERIC_PARAM {
+                                    true -> |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, binder, 0, 0),
+                                    false -> |type_declarations|::index_argument(typed, captured)
+                                },
+                            _ -> |type_declarations|::index_argument(typed, captured)
+                        }
                     }
                 };
                 transition {
                     bound == |types|::TYPE_NONE -> {},
-                    |types|::append_type_arg(@mutable typed.pool, bound) -> substitute(expressions, resolved, operands, first + 1, count - 1, typed),
+                    |types|::append_type_arg(@mutable typed.pool, bound) -> substitute(expressions, resolved, source, fields, first + 1, count - 1, typed),
                     _ -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0)
                 }
             }
@@ -120,17 +224,30 @@ public machine bind_result(
         expressions: @|exprs|::ExpressionTable,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         handle: u64,
-        typed: @mutable |types|::TypedSyntaxSideTable
-    ) -> u32 {
+        typed: @|types|::TypedSyntaxSideTable
+    ) -> |types|::IndexValue {
         transition handle > 0 && handle <= expressions.handle_count as u64 && handle <= expressions.expression_handles.length {
-            true -> {
-                let captured: |types|::IndexValue = snapshot(expressions, resolved, expressions.expression_handles[handle - 1], typed);
-                |type_declarations|::index_argument(typed, captured)
-            },
-            false -> {
-                |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
-                |types|::TYPE_NONE
-            }
+            true -> snapshot(expressions, resolved, expressions.expression_handles[handle - 1], typed),
+            false -> |types|::IndexValue::Unknown
+        }
+    }
+
+    machine capture_field(
+        expressions: @|exprs|::ExpressionTable,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        fields: @[u32],
+        base: u64,
+        count: u64,
+        symbol: u32,
+        typed: @|types|::TypedSyntaxSideTable
+    ) -> |types|::IndexValue
+        terminates by count
+    {
+        let slot: u64 = base +| (count -| 1);
+        transition {
+            count == 0 || count > fields.length || slot >= expressions.fields.length -> |types|::IndexValue::Unknown,
+            fields[count - 1] == symbol -> snapshot(expressions, resolved, expressions.fields[slot].value, typed),
+            _ -> capture_field(expressions, resolved, fields, base, count - 1, symbol, typed)
         }
     }
 }

@@ -1,0 +1,438 @@
+// An open implementation supplies a value, not just the value's carrier.
+// Match a forwarded trait argument by its declaration slot. Compare the
+// caller's two constant expressions before specializing a direct call.
+use types/type_declarations.omg as declarations;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg as refs;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+machine operand(
+    tables: @|trees|::SyntaxTreeTables,
+    arguments: |rel|::PageHandleSpan,
+    offset: u32
+) -> |rel|::PageHandle {
+    let index: u64 = (arguments.start.arena_index as u64) + (offset as u64);
+    let slot: u64 = index -| 1;
+    let empty: |rel|::PageHandle = |rel|::PageHandle { .. };
+    transition {
+        offset >= arguments.count || arguments.start.arena_index == 0 || arguments.start.generation != tables.text.sources[0].generation -> empty,
+        index == 0 || index >(tables.expressions.static_count as u64) -> empty,
+        slot >= tables.expressions.static_arguments.length -> empty,
+        _ -> {
+            let argument: |exprs|::StaticMachineArgument = tables.expressions.static_arguments[slot];
+            match argument {
+                |exprs|::StaticMachineArgument::TypeReference { type_reference } -> {
+                    let reference: u64 = type_reference.arena_index as u64;
+                    match reference > 0 && reference <= tables.type_references.count && reference <= tables.type_references.nodes.length && type_reference.generation == arguments.start.generation {
+                        true -> {
+                            let node: |refs|::TypeReferenceNode = tables.type_references.nodes[reference - 1];
+                            match node {
+                                |refs|::TypeReferenceNode::ConstExpression { expression } -> expression,
+                                _ -> empty
+                            }
+                        },
+                        false -> empty
+                    }
+                },
+                _ -> empty
+            }
+        }
+    }
+}
+
+public machine check(
+    bytes: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    arguments: |rel|::PageHandleSpan,
+    start: u64,
+    end: u64,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) {
+    let id: u64 = owner as u64;
+    transition {
+        id == 0 || id > resolved.type_parameters.length || arguments.count == 0 -> {},
+        resolved.generic_binders[id - 1].plain_types || resolved.type_parameters[id - 1].start.generation != tables.text.sources[0].generation -> {},
+        _ -> visit(bytes, tables, resolved, owner, resolved.type_parameters[id - 1], arguments, start, end, arguments.count, typed)
+    }
+
+    machine visit(
+        bytes: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner: u32,
+        formals: |rel|::PageHandleSpan,
+        arguments: |rel|::PageHandleSpan,
+        start: u64,
+        end: u64,
+        remaining: u32,
+        typed: @mutable |types|::TypedSyntaxSideTable
+    )
+        terminates by remaining
+    {
+        let index: u64 = (arguments.start.arena_index as u64) + (remaining as u64);
+        transition {
+            remaining == 0 || !|types|::is_ok(typed) -> {},
+            index < 2 || index - 2 >= tables.expressions.static_arguments.length || index - 2 >= resolved.static_syms.length ->
+                |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, start, end, owner, 0),
+            _ -> {
+                let provider: u32 = resolved.static_syms[index - 2];
+                let argument: |exprs|::StaticMachineArgument = tables.expressions.static_arguments[index - 2];
+                match argument {
+                    |exprs|::StaticMachineArgument::Name { application,.. } -> {
+                        let supplied: |rel|::PageHandle = operand(tables, application.arguments, 0);
+                        match supplied.arena_index != 0 && |declarations|::lookup_symbol_kind(resolved, provider) == |symbols|::KIND_CONFORMANCE {
+                            true -> {
+                                let formal: u64 = (formals.start.arena_index as u64) + (remaining as u64) -| 2;
+                                match application.arguments.count == 1 && application.lifetime_arguments.count == 0 && application.member.arena_index == 0
+                                        && formals.count == arguments.count && matches_provider(
+                                        bytes,
+                                        tables,
+                                        resolved,
+                                        owner,
+                                        formals,
+                                        formal,
+                                        arguments,
+                                        provider,
+                                        supplied,
+                                        typed
+                                    ) {
+                                    true -> {},
+                                    false -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, start, end, owner, provider)
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                visit(bytes, tables, resolved, owner, formals, arguments, start, end, remaining - 1, typed)
+            }
+        }
+    }
+}
+
+machine matches_provider(
+    bytes: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    formals: |rel|::PageHandleSpan,
+    formal: u64,
+    arguments: |rel|::PageHandleSpan,
+    provider: u32,
+    supplied: |rel|::PageHandle,
+    typed: @|types|::TypedSyntaxSideTable
+) -> bool {
+    let selected: u64 = provider as u64;
+    transition {
+        formal >= tables.generics.types.length || formal >= tables.generics.type_count as u64 || selected == 0 || selected > |symbols|::MAX_SYMBOLS -> false,
+        resolved.type_parameters[selected - 1].count != 1 || resolved.type_parameters[selected - 1].start.generation != tables.text.sources[0].generation ->
+            false,
+        _ -> {
+            let head: |symbols|::ImplementationHead = resolved.implementation_heads[selected - 1];
+            let binder: |decl|::TypeParameterKind = tables.generics.types[formal].kind;
+            let reference: u64 = match binder {
+                |decl|::TypeParameterKind::Const { type_reference } -> type_reference.arena_index as u64,
+                _ -> 0
+            };
+            transition {
+                reference == 0 || reference > tables.type_references.nodes.length || reference > resolved.type_syms.length || head.name == 0 || head.qualifier != 0 || head.subject_name == 0 ->
+                    false,
+                _ -> {
+                    let required: u32 = resolved.type_syms[reference - 1];
+                    let parameter: u32 = |symbols|::lookup_lexical(resolved, provider, head.subject_name, |symbols|::NS_TYPE);
+                    let node: |refs|::TypeReferenceNode = tables.type_references.nodes[reference - 1];
+                    let source: u64 = match node {
+                        |refs|::TypeReferenceNode::Generic { arguments as indices,.. } ->
+                            match indices.count == 1 {
+                                true -> |declarations|::domain_argument(@tables.type_references, indices, 0),
+                                false -> 0
+                            },
+                        _ -> 0
+                    };
+                    transition {
+                        |declarations|::lookup_symbol_kind(resolved, required) != |symbols|::KIND_TRAIT || |symbols|::lookup_lexical(resolved, provider, head.name, |symbols|::NS_TYPE) != required ->
+                            false,
+                        !|declarations|::binder_of(resolved, parameter, provider) || source == 0 || source > resolved.type_syms.length -> false,
+                        _ -> {
+                            let subject: u32 = resolved.type_syms[source - 1];
+                            let id: u64 = subject as u64;
+                            transition {
+                                !|declarations|::binder_of(resolved, subject, owner) || id == 0 || id > resolved.symbol_decl_index.length -> false,
+                                _ -> {
+                                    let position: u32 = argument_position(resolved, subject, formals);
+                                    let expected: |rel|::PageHandle = operand(tables, arguments, position);
+                                    let carrier: u32 = |declarations|::get_sym_type(typed, subject);
+                                    carrier != 0 && carrier == |declarations|::get_sym_type(typed, parameter) && same_value(
+                                        bytes,
+                                        tables,
+                                        resolved,
+                                        expected,
+                                        supplied,
+                                        carrier,
+                                        typed
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine argument_position(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    subject: u32,
+    formals: |rel|::PageHandleSpan
+) -> u32 {
+    let index: u64 = subject as u64;
+    transition index > 0 && index <= resolved.symbol_decl_index.length {
+        false -> formals.count,
+        true -> {
+            let parameter: u32 = resolved.symbol_decl_index[index - 1] +| 1;
+            match parameter >= formals.start.arena_index {
+                true -> parameter - formals.start.arena_index,
+                false -> formals.count
+            }
+        }
+    }
+}
+
+// Structural equality here is sufficient evidence for an open argument.
+// Unsupported operations cannot establish equality by sharing a result type.
+public machine same_value(
+    bytes: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    expected: |rel|::PageHandle,
+    supplied: |rel|::PageHandle,
+    carrier: u32,
+    typed: @|types|::TypedSyntaxSideTable
+) -> bool {
+    let left: u64 = expected.arena_index as u64;
+    let right: u64 = supplied.arena_index as u64;
+    transition {
+        expected.generation == 0 || expected.generation != supplied.generation || expected.generation != tables.text.sources[0].generation -> false,
+        left == 0 || left > tables.expressions.nodes.length || left > tables.expressions.count || right == 0 || right > tables.expressions.nodes.length || right > tables.expressions.count ->
+            false,
+        _ -> {
+            let other: |exprs|::ExpressionNode = tables.expressions.nodes[right - 1];
+            let initial: |exprs|::ExpressionNode = tables.expressions.nodes[left - 1];
+            match initial {
+                |exprs|::ExpressionNode::ArrayLiteral { elements } ->
+                    match other {
+                        |exprs|::ExpressionNode::ArrayLiteral { elements as actual } ->
+                            match |types|::array_length(@typed.pool, carrier) {
+                                |types|::FixedArrayLength::Literal { value } ->
+                                    value == elements.count as u64 && elements.count == actual.count && compare_elements(
+                                        tables,
+                                        resolved,
+                                        elements,
+                                        actual,
+                                        |types|::type_data_a(@typed.pool, carrier),
+                                        typed,
+                                        elements.count
+                                    ),
+                                _ -> false
+                            },
+                        _ -> false
+                    },
+                |exprs|::ExpressionNode::StructLiteral { value } ->
+                    match other {
+                        |exprs|::ExpressionNode::StructLiteral { value as actual } -> {
+                            let owner: u32 = |types|::type_data_a(@typed.pool, carrier);
+                            |types|::type_kind(@typed.pool, carrier) == |types|::TY_KIND_DATA && owner != 0 && left <= resolved.expr_syms.length
+                                && right <= resolved.expr_syms.length && resolved.expr_syms[left - 1] == owner && resolved.expr_syms[right - 1] == owner
+                                && !value.zero_omitted_fields && !actual.zero_omitted_fields && value.fields.count == actual.fields.count && compare_fields(
+                                bytes,
+                                tables,
+                                resolved,
+                                value.fields,
+                                actual.fields,
+                                owner,
+                                typed,
+                                value.fields.count
+                            )
+                        },
+                        _ -> false
+                    },
+                _ -> scalar(tables, resolved, expected, supplied, carrier, typed, tables.expressions.count)
+            }
+        }
+    }
+}
+
+machine compare_elements(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    expected: |rel|::PageHandleSpan,
+    supplied: |rel|::PageHandleSpan,
+    carrier: u32,
+    typed: @|types|::TypedSyntaxSideTable,
+    remaining: u32
+) -> bool
+    terminates by remaining
+{
+    let left: u64 = (expected.start.arena_index as u64) + (remaining as u64);
+    let right: u64 = (supplied.start.arena_index as u64) + (remaining as u64);
+    transition {
+        remaining == 0 -> true,
+        left < 2 || right < 2 || left - 2 >= tables.expressions.expression_handles.length || right - 2 >= tables.expressions.expression_handles.length -> false,
+        !scalar(tables, resolved, tables.expressions.expression_handles[left - 2], tables.expressions.expression_handles[right - 2], carrier, typed, tables.expressions.count) ->
+            false,
+        _ -> compare_elements(tables, resolved, expected, supplied, carrier, typed, remaining - 1)
+    }
+}
+
+machine field(
+    bytes: @[u8],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    item: |exprs|::TableStructLiteralField
+) -> u32 {
+    let start: u64 = item.name.source_span.span.start;
+    let end: u64 = item.name.source_span.span.end;
+    transition item.qualifier.kind == |ids|::IDENT_KIND_MISSING && item.name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= bytes.length {
+        false -> 0,
+        true -> |symbols|::find_child_by_name_and_kind(resolved, owner, |symbols|::lookup_name_id(@resolved.names, @bytes[start..end]), |symbols|::KIND_FIELD)
+    }
+}
+
+machine compare_fields(
+    bytes: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    expected: |rel|::PageHandleSpan,
+    supplied: |rel|::PageHandleSpan,
+    owner: u32,
+    typed: @|types|::TypedSyntaxSideTable,
+    remaining: u32
+) -> bool
+    terminates by remaining
+{
+    let left: u64 = (expected.start.arena_index as u64) + (remaining as u64);
+    let right: u64 = (supplied.start.arena_index as u64) + (remaining as u64);
+    transition {
+        remaining == 0 -> true,
+        left < 2 || right < 2 || left - 2 >= tables.expressions.fields.length || right - 2 >= tables.expressions.fields.length -> false,
+        _ -> {
+            let formal: |exprs|::TableStructLiteralField = tables.expressions.fields[left - 2];
+            let actual: |exprs|::TableStructLiteralField = tables.expressions.fields[right - 2];
+            let symbol: u32 = field(bytes, resolved, owner, formal);
+            transition {
+                symbol == 0 || symbol != field(bytes, resolved, owner, actual) -> false,
+                !scalar(tables, resolved, formal.value, actual.value, |declarations|::get_sym_type(typed, symbol), typed, tables.expressions.count) -> false,
+                _ -> compare_fields(bytes, tables, resolved, expected, supplied, owner, typed, remaining - 1)
+            }
+        }
+    }
+}
+
+data Pair [copy] {
+    expected: |rel|::PageHandle;
+    supplied: |rel|::PageHandle;
+}
+
+machine scalar(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    expected: |rel|::PageHandle,
+    supplied: |rel|::PageHandle,
+    carrier: u32,
+    typed: @|types|::TypedSyntaxSideTable,
+    fuel: u64
+) -> bool {
+    mutable stack: [Pair; |exprs|::EXPRESSION_CAPACITY];
+    stack[0] = Pair { expected: expected, supplied: supplied };
+    compare(tables, resolved, @mutable stack[..], 1, carrier, typed, fuel)
+
+    machine compare(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        stack: @mutable [Pair],
+        count: u64,
+        carrier: u32,
+        typed: @|types|::TypedSyntaxSideTable,
+        fuel: u64
+    ) -> bool
+        terminates by fuel
+    {
+        transition {
+            count == 0 -> true,
+            count > stack.length || fuel == 0 -> false,
+            _ -> {
+                let pair: Pair = stack[count - 1];
+                let left: u64 = pair.expected.arena_index as u64;
+                let right: u64 = pair.supplied.arena_index as u64;
+                transition {
+                    pair.expected.generation != pair.supplied.generation || pair.expected.generation != tables.text.sources[0].generation -> false,
+                    left == 0 || left > tables.expressions.nodes.length || left > tables.expressions.count || right == 0 || right > tables.expressions.nodes.length || right > tables.expressions.count ->
+                        false,
+                    _ -> {
+                        let other: |exprs|::ExpressionNode = tables.expressions.nodes[right - 1];
+                        let initial: |exprs|::ExpressionNode = tables.expressions.nodes[left - 1];
+                        let next: u64 = match initial {
+                            |exprs|::ExpressionNode::Name { .. } -> {
+                                match left <= resolved.expr_syms.length && right <= resolved.expr_syms.length && other in |exprs|::ExpressionNode::Name {
+                                    false -> count,
+                                    true -> {
+                                        let symbol: u32 = resolved.expr_syms[left - 1];
+                                        let kind: u8 = |declarations|::lookup_symbol_kind(resolved, symbol);
+                                        match symbol != 0 && symbol == resolved.expr_syms[right - 1] && (kind == |symbols|::KIND_GENERIC_PARAM
+                                                || kind == |symbols|::KIND_CONSTANT) && carrier != 0 && carrier == |declarations|::get_sym_type(typed, symbol) {
+                                            true -> count - 1,
+                                            false -> count
+                                        }
+                                    }
+                                }
+                            },
+                            |exprs|::ExpressionNode::Integer { value,.. } ->
+                                match other {
+                                    |exprs|::ExpressionNode::Integer { value as actual,.. } ->
+                                        match |types|::is_int_type(@typed.pool, carrier) && !value.is_large && !actual.is_large && !value.has_landing
+                                                && !actual.has_landing && value.negative == actual.negative && value.magnitude == actual.magnitude {
+                                            true -> count - 1,
+                                            false -> count
+                                        },
+                                    _ -> count
+                                },
+                            |exprs|::ExpressionNode::Binary { expression } ->
+                                match other {
+                                    |exprs|::ExpressionNode::Binary { expression as actual } -> {
+                                        let same: bool = (expression.operator in |exprs|::BinaryOperator::Add && actual.operator in |exprs|::BinaryOperator::Add)
+                                            || (expression.operator in |exprs|::BinaryOperator::Subtract && actual.operator in |exprs|::BinaryOperator::Subtract)
+                                            || (expression.operator in |exprs|::BinaryOperator::Multiply && actual.operator in |exprs|::BinaryOperator::Multiply);
+                                        match count < stack.length && same && expression.policy == |numeric|::ARITH_EXACT && actual.policy == |numeric|::ARITH_EXACT
+                                                && !expression.negation && !actual.negation {
+                                            true -> {
+                                                stack[count - 1] = Pair { expected: expression.left, supplied: actual.left };
+                                                stack[count] = Pair { expected: expression.right, supplied: actual.right };
+                                                count + 1
+                                            },
+                                            false -> count
+                                        }
+                                    },
+                                    _ -> count
+                                },
+                            _ -> count
+                        };
+                        transition next == count {
+                            true -> false,
+                            false -> compare(tables, resolved, stack, next, carrier, typed, fuel - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
