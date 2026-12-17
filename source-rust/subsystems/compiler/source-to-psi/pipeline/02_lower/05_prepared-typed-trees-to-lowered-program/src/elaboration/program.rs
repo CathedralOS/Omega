@@ -90,6 +90,7 @@ pub fn lower_generic(
 
 /// Lowers side-table-produced bodies, signatures, records, callable contracts/descriptors,
 /// and boundary declarations into canonical Terminal Psi (`Elaboration`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_side_table_program(
     entry: MachineId,
     bodies: &IdTable<MachineId, Body>,
@@ -97,6 +98,8 @@ pub(crate) fn lower_side_table_program(
     records: &IdTable<StructuralTypeId, RecordType>,
     callables: &callables::CallableNamespace,
     boundaries: &declare::boundaries::BoundaryNamespace,
+    field_openings: &read::field_openings::FieldOpenings,
+    schemas: &[terminal_psi::TerminalPackageSchema],
     publication: terminal_codec::TerminalPublication,
 ) -> Checked<Elaboration> {
     let mut machine_signatures = signatures.clone();
@@ -117,7 +120,7 @@ pub(crate) fn lower_side_table_program(
         machines: &machine_signatures,
         boundaries,
     };
-    lower_program(
+    lower_program_with_parallel(
         Some(entry),
         bodies,
         &components,
@@ -132,6 +135,8 @@ pub(crate) fn lower_side_table_program(
         publication,
         None,
         None,
+        Some((field_openings, schemas)),
+        worker_budget::current_workers() > 1,
     )
     .and_then(PreparedProgram::into_check_form)
 }
@@ -233,6 +238,7 @@ pub(crate) fn lower_program<'source>(
         publication,
         typed_source,
         declarations,
+        declarations.map(|program| (&program.field_openings, program.package_schemas.as_slice())),
         worker_budget::current_workers() > 1,
     )
 }
@@ -392,6 +398,10 @@ pub(super) fn lower_program_with_parallel<'source>(
     publication: terminal_codec::TerminalPublication,
     typed_source: Option<&'source TypedTrees>,
     declarations: Option<&read::Program<'source>>,
+    packages: Option<(
+        &read::field_openings::FieldOpenings,
+        &[terminal_psi::TerminalPackageSchema],
+    )>,
     parallel: bool,
 ) -> Checked<PreparedProgram<'source>> {
     let diagnostic = entry.unwrap_or_else(|| MachineId::new(1).expect("1 is nonzero"));
@@ -503,8 +513,8 @@ pub(super) fn lower_program_with_parallel<'source>(
         typed_source,
         identities,
     )?;
-    if let Some(program) = declarations {
-        declared.records.field_openings = program.field_openings.clone();
+    if let Some((openings, _)) = packages {
+        declared.records.field_openings.clone_from(openings);
     }
     let outcomes = body::outcome::outcomes(
         bodies,
@@ -940,12 +950,8 @@ pub(super) fn lower_program_with_parallel<'source>(
             })
             .collect()
     });
-    if let Some(source) = declarations {
-        module
-            .execution
-            .packages
-            .schemas
-            .clone_from(&source.package_schemas);
+    if let Some((_, schemas)) = packages {
+        module.execution.packages.schemas.extend_from_slice(schemas);
         if module.execution.packages.schemas.len() > 1
             && !module
                 .execution

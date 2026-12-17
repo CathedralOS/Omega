@@ -187,7 +187,11 @@ impl<'a> Lowering<'a> {
         }
         // Capturing visits the destination before the right-hand side and
         // retains each selector's exact SSA value in the existing Step roster.
-        let projected = self.records.field_openings.get(destination.source).cloned();
+        let projected = self
+            .records
+            .field_openings
+            .get(self.id, destination.source)
+            .cloned();
         let opened_type = projected.as_ref().and(destination.result);
         let (root, steps, place, expected) =
             continuing!(self.capture_place_as(destination, opened_type));

@@ -137,7 +137,10 @@ impl<'a> Lowering<'a> {
         }
         // A hidden field has one declared storage type. Each extraction
         // produces the type belonging to the opening of this package value.
-        let projection = match (self.records.field_openings.get(source), at.path.last()) {
+        let projection = match (
+            self.records.field_openings.get(self.id, source),
+            at.path.last(),
+        ) {
             (Some(projection), Some(Step::Field { owner, field })) => {
                 let stored = self
                     .record_type(*owner)?

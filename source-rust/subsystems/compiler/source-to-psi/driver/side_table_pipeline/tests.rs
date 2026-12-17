@@ -3494,6 +3494,65 @@ fn reflection_capacity_and_wire_protocol_twins() {
     }
 }
 
+fn assert_side_table_twins(sample: &str, positive: &str, negative: &str) {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let publish = |case: &str| {
+        let path = format!("samples/spec/language/{sample}/{case}/main.omg");
+        publish_additive_sample_entry_for_parity(&root, &path, &library, true, "main")
+    };
+    let invalid = publish(negative)
+        .err()
+        .unwrap_or_else(|| panic!("{sample} invalid twin published"));
+    let refused = invalid.iter().any(|diagnostic| match sample {
+        "some_package_lifetime" => diagnostic.message.contains("package fields must agree"),
+        "open_index_distributivity" => diagnostic.message.contains("domain indices must match"),
+        _ => matches!(
+            diagnostic.refusal_kind,
+            Some(diagnostics::RefusalKind::Checking(
+                diagnostics::CheckingRefusalKind::UnprovedCallRequirement
+            ))
+        ),
+    });
+    assert!(
+        refused,
+        "{sample} refused for the wrong reason: {invalid:?}"
+    );
+    let artifact =
+        publish(positive).unwrap_or_else(|errors| panic!("{sample} failed to publish: {errors:?}"));
+    assert_sealed_psi_artifact(&artifact);
+    let outcome = execute_sealed_psi_artifact(&artifact);
+    assert!(
+        matches!(
+            outcome,
+            SealedPsiExecutionOutcome::Executed(
+                terminal_interpreter::TerminalExecutionStatus::Complete(_)
+            )
+        ),
+        "{sample} did not complete: {outcome:?}"
+    );
+}
+
+#[test]
+fn static_binding_named_const_callable_family() {
+    assert_side_table_twins("named_const_callable_family", "local", "invalid_local");
+}
+
+#[test]
+fn static_binding_machine_tuple_dispatch() {
+    assert_side_table_twins("machine_tuple_dispatch", "local", "invalid_local");
+}
+
+#[test]
+fn static_binding_some_package_lifetime() {
+    assert_side_table_twins("some_package_lifetime", "valid", "invalid");
+}
+
+#[test]
+fn static_binding_open_index_distributivity() {
+    assert_side_table_twins("open_index_distributivity", "local", "invalid_local");
+}
+
 #[test]
 fn side_table_conformance_const_and_static_callback_twins() {
     let root = repo_root();

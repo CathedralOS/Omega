@@ -270,7 +270,12 @@ impl<'a> Lowering<'a> {
         let leaf = self.step(at.place, step)?;
         let mut steps = at.path;
         steps.push(step);
-        if let Some(projection) = self.records.field_openings.get(expression.source).cloned() {
+        if let Some(projection) = self
+            .records
+            .field_openings
+            .get(self.id, expression.source)
+            .cloned()
+        {
             self.readable_contents(at.root, &steps, expression.source)?;
             if self.element_view_projection(at.root, &steps)?.is_some() {
                 return Err(self.internal(

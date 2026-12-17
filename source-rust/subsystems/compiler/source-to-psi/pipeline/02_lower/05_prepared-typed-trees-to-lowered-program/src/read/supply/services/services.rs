@@ -22,6 +22,33 @@ mod witness_stubs;
 
 pub(in crate::read) use policies::Policy;
 
+/// Preserve the selected field path when a private body invokes a callable
+/// through a formal record, including a field of an opened package.
+pub(crate) fn projected_invocations(
+    machine: MachineId,
+    signature: &crate::body::Signature,
+    body: &crate::body::Body,
+    records: &arena::IdTable<semantic_vocabulary::StructuralTypeId, crate::body::RecordType>,
+    invocations: &mut Vec<terminal_psi::TerminalCallableInvocation>,
+) -> Checked<()> {
+    let calls = call_collector::CallCollector::for_body(machine, signature, body, records)?;
+    for selection in calls
+        .sites
+        .iter()
+        .flat_map(|site| &site.selected_parameters)
+    {
+        if let Invocation::ProjectedParameter { parameter, path } = selection
+            .invocation(&[], false)
+            .ok_or_else(|| foreign(machine, "the selected reference has no callable value"))?
+        {
+            invocations.push(
+                terminal_psi::TerminalCallableInvocation::ProjectedParameter { parameter, path },
+            );
+        }
+    }
+    Ok(())
+}
+
 pub(in crate::read) fn service(
     typed: &TypedTrees,
     context: MachineId,

@@ -186,6 +186,8 @@ pub(crate) struct SideTableContext<'a> {
     pub record_metadata: IdTable<StructuralTypeId, LoweredRecordMetadata>,
     /// Lowered `RecordType` table ready for `elaboration::lower_generic`.
     pub records: IdTable<StructuralTypeId, RecordType>,
+    pub package_schemas: Vec<terminal_psi::TerminalPackageSchema>,
+    pub field_openings: crate::read::field_openings::FieldOpenings,
     /// Ordered list of machines/states/specializations to lower.
     pub machine_plans: Vec<LoweredMachinePlan>,
     /// Flat lookup from `ItemHandle` to lowered `MachineId` (covers nested machines inside
@@ -277,6 +279,8 @@ impl<'a> SideTableContext<'a> {
             next_field_id: 1,
             next_case_id: 1,
             record_metadata: IdTable::default(),
+            package_schemas: Vec::new(),
+            field_openings: Default::default(),
             records: IdTable::default(),
             machine_plans: Vec::new(),
             item_to_machine: Vec::new(),
@@ -4115,7 +4119,11 @@ impl<'a> SideTableContext<'a> {
         let mut erased = Vec::new();
         let shape_result = self.lower_data_shape(machine_id, definition, type_args, &mut erased);
         self.active_type_parameters = prev_active_tparams;
-        self.active_some_witnesses.truncate(prev_witnesses_len);
+        let witnesses: Vec<_> = self
+            .active_some_witnesses
+            .drain(prev_witnesses_len..)
+            .map(|(_, witness)| witness)
+            .collect();
         let (shape, field_names, case_names, case_field_names) = shape_result?;
         if let StorageShape::Record(fields) = &shape {
             for parameter in &type_params {
@@ -4147,6 +4155,13 @@ impl<'a> SideTableContext<'a> {
             has_erased_lifetimes: self.data_has_erased_lifetimes(definition),
             erased,
         });
+        if !witnesses.is_empty() {
+            self.package_schemas
+                .push(terminal_psi::TerminalPackageSchema {
+                    record: record_id,
+                    witnesses,
+                });
+        }
         self.record_metadata.push(LoweredRecordMetadata {
             field_names,
             case_names,

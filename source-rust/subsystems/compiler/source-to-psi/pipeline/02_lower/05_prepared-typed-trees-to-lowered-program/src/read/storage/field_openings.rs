@@ -78,7 +78,32 @@ impl FieldOpenings {
         self.entries.is_empty()
     }
 
-    pub(crate) fn get(&self, source: SourceOrigin) -> Option<&FieldOpening> {
+    // Frozen syntax keeps the authored range instead of a typed expression
+    // handle. Each lowering uses just one key space, scoped to its machine.
+    pub(crate) fn record_projection(
+        &mut self,
+        machine: MachineId,
+        source: SourceOrigin,
+        opening: FieldOpening,
+    ) -> bool {
+        let SourceOrigin::Authored(span) = source else {
+            return false;
+        };
+        let (Ok(start), Ok(end)) = (u32::try_from(span.span.start), u32::try_from(span.span.end))
+        else {
+            return false;
+        };
+        self.record_key((machine, start, end), opening)
+    }
+
+    pub(crate) fn get(&self, machine: MachineId, source: SourceOrigin) -> Option<&FieldOpening> {
+        if let SourceOrigin::Authored(span) = source {
+            return self.get_key((
+                machine,
+                span.span.start.try_into().ok()?,
+                span.span.end.try_into().ok()?,
+            ));
+        }
         let (_, SourceNode::Expression(expression)) = source.node()? else {
             return None;
         };
@@ -96,7 +121,10 @@ impl FieldOpenings {
         expression: ExpressionHandle,
         opening: FieldOpening,
     ) -> bool {
-        let key = Self::key(member, expression);
+        self.record_key(Self::key(member, expression), opening)
+    }
+
+    fn record_key(&mut self, key: FieldOpeningKey, opening: FieldOpening) -> bool {
         if self.slots.is_empty() {
             if let Some(entry_index) = self
                 .entries
