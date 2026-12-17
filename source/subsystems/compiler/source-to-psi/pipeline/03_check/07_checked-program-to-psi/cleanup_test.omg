@@ -1,4 +1,7 @@
 use cleanup.omg;
+use production/boolean_edges.omg as edges;
+use production/field_projection.omg as projection;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
 use publish_canonical_psiart_test.omg as fixtures;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
@@ -75,4 +78,66 @@ public machine test_return_transfers_one_root_and_settles_remaining_call_results
     input.cleanup_action_count = 0;
     |fixtures|::require_ok(|cleanup|::return_discards(input, |cleanup|::BlockRoots { .. }, 0, 0, true));
     |fixtures|::require_ok(input.cleanup_action_count == 2 && input.cleanup_actions[0].place_id == 4 && input.cleanup_actions[1].place_id == 3);
+}
+
+public machine test_short_circuit_carries_roots_only_along_continuing_edges(
+    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
+)
+    satisfies CleanupTests::run
+    crashes? Trap
+{
+    // The right-hand tests are allocated in reverse order. Both early
+    // exits can be reached again after evaluating the last condition.
+    mutable program: |ir|::LoweredProgram;
+    program.block_count = 5;
+    |ir|::set_block_terminator(@mutable program, 1, |ir|::TERM_BRANCH, 1, 0, 5, 3);
+    |ir|::set_block_terminator(@mutable program, 2, |ir|::TERM_RETURN, 0, 0, 0, 0);
+    |ir|::set_block_terminator(@mutable program, 3, |ir|::TERM_CRASH, 0, 0, 0, 0);
+    |ir|::set_block_terminator(@mutable program, 4, |ir|::TERM_BRANCH, 3, 0, 2, 3);
+    |ir|::set_block_terminator(@mutable program, 5, |ir|::TERM_BRANCH, 2, 0, 2, 4);
+    mutable layout: |edges|::Layout;
+    |fixtures|::require_ok(|edges|::plan(@program, 0, 5, @mutable layout) == 5);
+    |fixtures|::require_ok(layout.order[0] == 0 && layout.order[1] == 4 && layout.order[2] == 3);
+    |fixtures|::require_ok(|edges|::block_id(@layout, 2) == 4 && |edges|::block_id(@layout, 3) == 5);
+
+    let input: @mutable |codec|::CanonicalPublishInput = @mutable bufs.workspace.input;
+    input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        descriptor_cleanup: true,
+        no_code_affine_cleanup: true,
+        ..
+    };
+    input.structural_type_count = 1;
+    mutable flow: |cleanup|::ParameterFlow;
+    mutable locals: [|projection|::Place; 1];
+    mutable moves: [u32; 1];
+    let entry: |cleanup|::BlockRoots = |cleanup|::enter(@mutable flow, 0, 0, 0);
+    |fixtures|::require_ok(|codec|::push_structural_call(input, 1, 1, 1, 0, 0, false) == 1);
+    |fixtures|::require_ok(|cleanup|::carry(input, entry, @mutable flow, 5) && |cleanup|::carry(input, entry, @mutable flow, 3));
+    |fixtures|::require_ok(|cleanup|::branch_discards(input, @program, @locals[..], @moves[..], 0, 0, 0, 5, 3, true, entry, @mutable flow));
+    |fixtures|::require_ok(input.block_exts[0].cleanup_count == 0 && input.block_exts[0].cleanup_count_false == 1);
+    |fixtures|::require_ok(input.cleanup_action_count == 1 && input.cleanup_actions[0].place_id == 1);
+
+    let middle: |cleanup|::BlockRoots = |cleanup|::enter(@mutable flow, 4, 0, 0);
+    let next: u64 = input.op_count;
+    |fixtures|::require_ok(|codec|::push_structural_call(input, 2, 1, 2, 0, 0, false) == 2);
+    |fixtures|::require_ok(|cleanup|::carry(input, middle, @mutable flow, 2) && |cleanup|::carry(input, middle, @mutable flow, 4));
+    |fixtures|::require_ok(|cleanup|::branch_discards(input, @program, @locals[..], @moves[..], next, 1, 0, 2, 4, true, middle, @mutable flow));
+    |fixtures|::require_ok(input.block_exts[1].cleanup_count == 2 && input.block_exts[1].cleanup_count_false == 0);
+    |fixtures|::require_ok(input.cleanup_actions[1].place_id == 2 && input.cleanup_actions[2].place_id == 1);
+
+    let last: |cleanup|::BlockRoots = |cleanup|::enter(@mutable flow, 3, 0, 0);
+    let end: u64 = input.op_count;
+    |fixtures|::require_ok(|cleanup|::carry(input, last, @mutable flow, 2) && |cleanup|::carry(input, last, @mutable flow, 3));
+    |fixtures|::require_ok(|cleanup|::branch_discards(input, @program, @locals[..], @moves[..], end, 2, 0, 2, 3, true, last, @mutable flow));
+    |fixtures|::require_ok(input.block_exts[2].cleanup_count == 2 && input.block_exts[2].cleanup_count_false == 2);
+    |fixtures|::require_ok(input.cleanup_action_count == 5 && input.cleanup_actions[3].place_id == 2 && input.cleanup_actions[4].place_id == 1);
+    |fixtures|::require_ok(!|cleanup|::carry(input, last, @mutable flow, 4));
+
+    // A cycle retains its original block ids, even after a partial sort.
+    |ir|::set_block_terminator(@mutable program, 4, |ir|::TERM_JUMP, 0, 0, 5, 0);
+    |fixtures|::require_ok(|edges|::plan(@program, 0, 5, @mutable layout) == 5);
+    |fixtures|::require_ok(layout.order[1] == 1 && |edges|::block_id(@layout, 4) == 4);
 }

@@ -13,11 +13,10 @@ use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 // Parameter slots are local to the machine's mixed declaration. Each
 // source edge carries the slots already consumed before the next block.
 // Returning from one arm never updates the entry of the other arm.
-// A nonempty span denotes the predecessor operations whose intact
-// locals must remain available until a terminal successor returns.
+// Preserve only the live roots, newest first. A later arm can establish
+// more locals or transfer a root without affecting its sibling.
 public data InheritedLocals [copy] {
-    first: u64;
-    end: u64;
+    places: [u16; |codec|::CANONICAL_MAX_CLEANUP_ACTIONS];
     count: u64;
 }
 
@@ -131,8 +130,8 @@ public machine carry(
 }
 
 // Empty exits can settle on the branch. An arm that still uses a
-// resident needs it through the last operation on that arm. Only
-// single-predecessor returns can inherit the entire outstanding set.
+// resident inherits it independently, including through short-circuit
+// tests. Only carry into a single-predecessor block that can settle it.
 public machine branch_discards(
     input: @mutable |codec|::CanonicalPublishInput,
     program: @|ir|::LoweredProgram,
@@ -144,42 +143,89 @@ public machine branch_discards(
     yes: u64,
     no: u64,
     scalar_or_unit: bool,
+    roots: BlockRoots,
     flow: @mutable ParameterFlow
 ) -> bool {
     let start: u64 = input.cleanup_action_count;
     let end: u64 = input.op_count;
+    mutable pending: InheritedLocals;
+    let settle_yes: bool = terminal(program, base, yes);
+    let settle_no: bool = terminal(program, base, no);
     transition {
-        first > end || end > input.ops.length || !collect(input, first, end, 0) -> false,
+        first > end || end > input.ops.length || !collect(input, first, end, 0) || !settle_inherited(input, roots, 0) -> false,
         start == input.cleanup_action_count -> true,
         transfers(program, locals, moves, input, base, yes, start) && transfers(program, locals, moves, input, base, no, start) -> {
             input.cleanup_action_count = start;
             true
         },
         !scalar_or_unit -> false,
-        terminal(program, base, yes) && terminal(program, base, no) -> write_discards(input, block_index, start, false, true),
-        !return_arm(program, base, yes, flow) || !return_arm(program, base, no, flow) -> false,
-        yes == 0 || no == 0 || yes > flow.inherited.length || no > flow.inherited.length -> false,
+        (!settle_yes || !settle_no) && !remember(input, start, @mutable pending, 0) -> false,
+        !settle_yes && !inherit(program, base, yes, flow, pending) -> false,
+        !settle_no && !inherit(program, base, no, flow, pending) -> false,
+        settle_yes || settle_no -> write_discards(input, block_index, start, false, settle_yes, settle_no),
         _ -> {
-            let pending: InheritedLocals = InheritedLocals {
-                first: first,
-                end: end,
-                count: input.cleanup_action_count -| start
-            };
-            flow.inherited[yes - 1] = pending;
-            flow.inherited[no - 1] = pending;
             input.cleanup_action_count = start;
             true
         }
     }
 
-    machine return_arm(
+    machine inherit(
         program: @|ir|::LoweredProgram,
         base: u64,
         target: u64,
-        flow: @ParameterFlow
+        flow: @mutable ParameterFlow,
+        pending: InheritedLocals
     ) -> bool {
-        base < program.blocks.length && target > 0 && target <= program.blocks.length - base && target <= flow.joined.length && !flow.joined[target -1]
-            && program.blocks[base + target -1].terminator_kind == |ir|::TERM_RETURN
+        let index: u64 = target -| 1;
+        let block: u64 = base +| index;
+        transition {
+            target == 0 || block >= program.blocks.length -> false,
+            _ -> {
+                let kind: u8 = program.blocks[block].terminator_kind;
+                transition {
+                    kind != |ir|::TERM_RETURN && kind != |ir|::TERM_BRANCH -> false,
+                    index >= |scalar|::MAX_BLOCKS -> false,
+                    _ -> {
+                        let joined: bool = flow.joined[index];
+                        transition joined {
+                            true -> false,
+                            false -> {
+                                flow.inherited[index] = pending;
+                                true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine remember(
+        input: @|codec|::CanonicalPublishInput,
+        index: u64,
+        pending: @mutable InheritedLocals,
+        count: u64
+    ) -> bool
+        requires count <= pending.places.length
+        terminates by pending.places.length - count
+    {
+        transition {
+            index == input.cleanup_action_count -> {
+                pending.count = count;
+                true
+            },
+            index >= input.cleanup_actions.length || count >= pending.places.length -> false,
+            _ -> {
+                let place: u64 = input.cleanup_actions[index].place_id;
+                transition place == 0 || place > 65535 {
+                    true -> false,
+                    false -> {
+                        pending.places[count] = place as u16;
+                        remember(input, index + 1, pending, count + 1)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -291,7 +337,9 @@ machine terminal(
         base >= program.blocks.length || target == 0 || target > program.blocks.length - base -> false,
         _ -> {
             let row: |ir|::LoweredBlock = program.blocks[base + target -1];
-            row.inst_count == 0 && (row.terminator_kind == |ir|::TERM_RETURN || row.terminator_kind == |ir|::TERM_CRASH)
+            // A value return still reads its operand. Settle that arm at
+            // the return, after evaluating the returned value.
+            row.inst_count == 0 && ((row.terminator_kind == |ir|::TERM_RETURN && row.term_val_a == 0) || row.terminator_kind == |ir|::TERM_CRASH)
         }
     }
 }
@@ -317,21 +365,43 @@ public machine return_discards(
         structural_result && returned == 0 -> false,
         first > end || end > input.ops.length -> false,
         !collect(input, first, end, returned) -> false,
-        roots.inherited.count != 0 && (structural_result || !settle_inherited(input, roots.inherited)) -> false,
+        roots.inherited.count != 0 && (structural_result || !settle_inherited(input, roots, 0)) -> false,
         !parameters(input, first, end, roots, param_count, returned) -> false,
         start == input.cleanup_action_count -> true,
-        _ -> write_discards(input, block_index, start, structural_result, false)
+        _ -> write_discards(input, block_index, start, structural_result, true, false)
     }
 }
 
-// A transfer in either arm requires separate ownership evidence.
-// Never let a sibling's transfer silently shorten this cleanup list.
+// Inherited places already passed discard_root at their definition.
+// A call may consume them only with the checked argument positions
+// verified by transfers on both edges. A wire argument alone is not
+// evidence that this source arm moved the resident.
 machine settle_inherited(
     input: @mutable |codec|::CanonicalPublishInput,
-    inherited: InheritedLocals
-) -> bool {
-    let start: u64 = input.cleanup_action_count;
-    inherited.first < inherited.end && inherited.end <= input.op_count && collect(input, inherited.first, inherited.end, 0) && input.cleanup_action_count -| start == inherited.count
+    roots: BlockRoots,
+    index: u64
+) -> bool
+    requires index <= roots.inherited.places.length
+    terminates by roots.inherited.places.length - index
+{
+    transition {
+        index == roots.inherited.count -> true,
+        index >= roots.inherited.places.length -> false,
+        _ -> {
+            let place: u64 = roots.inherited.places[index] as u64;
+            let at: u64 = input.cleanup_action_count;
+            transition {
+                place == 0 -> false,
+                transferred(input, place, roots.first_arg, input.struct_arg_count) -> false,
+                at >= input.cleanup_actions.length -> false,
+                _ -> {
+                    input.cleanup_actions[at] = |codec|::PublishedCleanupAction { tag: 1, place_id: place, .. };
+                    input.cleanup_action_count = at + 1;
+                    settle_inherited(input, roots, index + 1)
+                }
+            }
+        }
+    }
 }
 
 machine write_discards(
@@ -339,7 +409,8 @@ machine write_discards(
     block_index: u64,
     start: u64,
     structural_result: bool,
-    conditional: bool
+    settle_yes: bool,
+    settle_no: bool
 ) -> bool {
     let slot: u64 = input.block_ext_count;
     transition {
@@ -362,13 +433,19 @@ machine write_discards(
             input.block_exts[slot] = |codec|::PublishedBlockExt {
                 block_slot: block_index as u32,
                 has_cleanup_override: true,
-                first_cleanup: start as u32,
-                cleanup_count: (input.cleanup_action_count -| start) as u32,
-                first_cleanup_false: match conditional {
+                first_cleanup: match settle_yes {
                     true -> start as u32,
                     false -> 0
                 },
-                cleanup_count_false: match conditional {
+                cleanup_count: match settle_yes {
+                    true -> (input.cleanup_action_count -| start) as u32,
+                    false -> 0
+                },
+                first_cleanup_false: match settle_no {
+                    true -> start as u32,
+                    false -> 0
+                },
+                cleanup_count_false: match settle_no {
                     true -> (input.cleanup_action_count -| start) as u32,
                     false -> 0
                 },

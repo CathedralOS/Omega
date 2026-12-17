@@ -3589,14 +3589,18 @@ machine translate_program(
                 }
             },
             true -> {
-                transition workspace.input.blocks.count >= |scalar_body|::MAX_BLOCKS || block_offset >= |scalar_body|::MAX_BLOCKS {
+                let source_offset: u64 = match block_offset < workspace.layout.order.length {
+                    true -> workspace.layout.order[block_offset],
+                    false -> block_count
+                };
+                transition workspace.input.blocks.count >= |scalar_body|::MAX_BLOCKS || source_offset >= block_count || source_offset >= |scalar_body|::MAX_BLOCKS {
                     true -> block_state_error(CANONICAL_PUB_CAPACITY),
                     false -> {
-                        let lowered_block: |lowered_ir|::LoweredBlock = program.blocks[block_start + block_offset];
+                        let lowered_block: |lowered_ir|::LoweredBlock = program.blocks[block_start + source_offset];
                         let source_first_op: u64 = workspace.input.op_count;
                         let roots: |cleanup|::BlockRoots = |cleanup|::enter(
                             @mutable workspace.ownership,
-                            block_offset,
+                            source_offset,
                             state.first_storage,
                             workspace.input.struct_arg_count
                         );
@@ -3605,7 +3609,7 @@ machine translate_program(
                         // An earlier block need not dominate this one.
                         workspace.block_byte_values = zero_value::<[u64; 256]>();
                         mutable start: MachineBlockState = state;
-                        start.entry_block = state.entry_block && block_offset == 0;
+                        start.entry_block = state.entry_block && source_offset == 0;
                         start.segment_op = source_first_op;
                         start.segment_param = workspace.input.blocks.param_count;
                         start.forwarded_return = match shape.referent != 0 && lowered_block.terminator_kind == |lowered_ir|::TERM_RETURN {
@@ -3817,6 +3821,7 @@ machine translate_program(
                                                         true_target,
                                                         false_target,
                                                         shape.storage == 0,
+                                                        roots,
                                                         @mutable workspace.ownership
                                                     ) {
                                                     true -> block_state_error(CANONICAL_PUB_INVALID_CFG),
