@@ -9,6 +9,7 @@ use retained_product_selections::CapturedNativeDeclaration;
 use std::sync::Arc;
 use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+#[cfg(feature = "legacy-typed-trees")]
 use typed_trees::TypedTrees;
 
 /// Side-table counterpart of [`NativeBuildSupply`] pairing a

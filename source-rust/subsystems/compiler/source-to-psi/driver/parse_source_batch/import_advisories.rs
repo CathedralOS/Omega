@@ -37,6 +37,7 @@ impl FileImportAdvisories {
         usage.used |= used;
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn observe_build(
         &mut self,
         stage: &ParsedStageSources,

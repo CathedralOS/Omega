@@ -5,6 +5,7 @@
 
 use application_identity::callback_declarations::PrivateCallbackSlotSelection;
 use application_identity::const_value::{DecodedCanonicalConstValue, decode_declaration_value};
+#[cfg(feature = "legacy-typed-trees")]
 use checked_program_to_psi::AcceptedTerminalSource;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use language_core::core_vocabulary::CoreVocabulary;
@@ -22,6 +23,7 @@ use symbols::SymbolHandle;
 use syntax_trees::item::Item;
 use syntax_trees::types::TypeReferenceNode as SyntaxTypeReferenceNode;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+#[cfg(feature = "legacy-typed-trees")]
 use typed_trees::TypedTrees;
 use typed_trees::source_state::data::DataMember;
 use typed_trees::source_state::expression::StaticMachineArgument;
@@ -588,6 +590,7 @@ pub fn materialize_exported_constants_from_side_tables(
     Ok(objects)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) fn validate_exported_data_const(
     typed: &TypedTrees,
     symbol: SymbolHandle,
@@ -648,6 +651,7 @@ pub(crate) fn is_program_entry_slot(slot: &str, targets: &[SourceTarget]) -> boo
             .any(|target| target.entry_slot_for_binding(slot).is_some())
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// Partition `Build::bind` requests into target `ProgramEntry` root bindings
 /// and `PrivateCallbackSlot` bindings (permitted when the Product declares
 /// foreign shared-library exports).
@@ -710,6 +714,7 @@ pub(crate) fn partition_root_and_callback_bindings(
     Ok((program_entries, bindings))
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn resolve_private_callback_binding(
     typed: &TypedTrees,
     request: &ProductEntryBinding,
@@ -933,6 +938,7 @@ fn resolve_private_callback_binding(
     })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// Pure-data shared libraries export only immutable `CLayout`/`LayoutStorage`
 /// constants and may have zero exported machines or callbacks (including when
 /// constants are pure record literals with no `evaluation_entry` machine).
@@ -977,6 +983,7 @@ pub(crate) fn ensure_data_only_shared_library_anchor(
     Some(symbol)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// Verify after Stage 06 checking that every exported foreign function and
 /// every bound private callback (whether bound via `Build::bind` or
 /// `Build::select_provider`) obeys the foreign-entry contract: no unwinding
@@ -1059,6 +1066,7 @@ pub(crate) fn validate_foreign_callable_contracts(
     Ok(())
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn check_foreign_callable_contract<'a>(
     accepted: &AcceptedTerminalSource,
     module: &terminal_psi::TerminalModule,
@@ -1107,6 +1115,7 @@ fn check_foreign_callable_contract<'a>(
     Ok(())
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// Encode every exported `CLayout`/`LayoutStorage` constant into target-ordered
 /// initialized data bytes and resolve each `PrivateCallbackSlot` demand to its
 /// Build-bound checked callback machine (via `Build::bind` or
@@ -1153,6 +1162,7 @@ pub(crate) fn materialize_exported_constants(
     Ok((objects, callback_roots))
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn encode_exported_constant(
     typed: &TypedTrees,
     export: &AdmittedNativeExportConstant,
@@ -1267,6 +1277,7 @@ fn encode_exported_constant(
     })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn resolve_private_callback_machine_from_providers(
     program: &TypedTrees,
     requirement_identity: &str,

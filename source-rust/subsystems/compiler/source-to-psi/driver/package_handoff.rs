@@ -150,6 +150,7 @@ impl crate::ProductDeclarations {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn capture_providers<'a>(
     typed: &crate::source_state::TypedTrees,
     selected: impl Iterator<Item = &'a crate::compile_product::provider_declarations::ProviderSelection>,

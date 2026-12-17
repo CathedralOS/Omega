@@ -20,6 +20,7 @@ use crate::declaration_selection::DescribedProductSchema;
 use crate::declaration_selection::product_operands::{
     ProductStaticEnvironment, ProductStaticOperandGraph,
 };
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::TypedTrees;
 use semantic_vocabulary::ProgramEntrySourceCatalog;
 use source_text::SourceSpan;
@@ -273,6 +274,7 @@ fn path_text<'path>(path: &'path [u8], role: &str) -> Result<&'path str, String>
     Ok(name)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// The one declaration among `declarations` that `path` selects from
 /// `occurrence`. `missing` and `hidden` finish the two refusals: nothing of
 /// that path exists, or something does and cannot be named from here.

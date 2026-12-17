@@ -7,6 +7,7 @@ use super::authored_requests::{
 use crate::declaration_selection::{
     BuildOperation, ExecutedProductSelection, ProductDeclarationRequest, ProductOperandRole,
 };
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::TypedTrees;
 use crate::source_state::data::DataMember;
 use crate::source_state::opaque_representations::{
@@ -228,6 +229,7 @@ struct InertCarrierScratch {
     checked: Vec<TypeReferenceHandle>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// Every runtime field and every case can own storage, even if a particular
 /// handler never inspects it. Independently owned cleanup cannot migrate
 /// from the carrier to the opaque value.
@@ -339,6 +341,7 @@ fn inert_carrier(
     Ok(())
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn form(
     typed: &TypedTrees,
     declarations: &ProductDeclarationLookup<'_>,
@@ -464,6 +467,7 @@ fn form(
     })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub fn collect_opaque_representations(
     typed: &TypedTrees,
     activation: Option<SymbolHandle>,

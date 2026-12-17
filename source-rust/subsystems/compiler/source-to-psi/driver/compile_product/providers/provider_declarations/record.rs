@@ -4,6 +4,7 @@ use super::{ProviderPlanningContext, ProviderSelectionIdentity, identity};
 use crate::declaration_selection::{
     BuildOperation, ExecutedProductSelection, ProductDeclarationRequest, ProductOperandRole,
 };
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::TypedTrees;
 use crate::source_state::product_operand::ProductDeclarationLookup;
 use diagnostics::{Diagnostic, DriverRefusalKind};
@@ -267,6 +268,7 @@ pub(super) fn validate_provider_for_slot_from_side_tables(
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// Evaluate any computed operation-record constants referenced as Build
 /// providers and materialize each evaluated record as its checked conformance.
 pub(crate) fn evaluate_computed_provider_constants(
@@ -334,6 +336,7 @@ pub(crate) fn evaluate_computed_provider_constants(
     Ok(())
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// Collect and evaluate any computed provider constants named by `declared` or
 /// `executed` Build requests of `operation`.
 pub(crate) fn evaluate_provider_request_constants(
@@ -442,6 +445,7 @@ pub(super) fn for_slot(
     Ok((provider, record_constants))
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// The application of its trait a provider satisfies: the one typed
 /// preparation retained for an applied provider, the declared one for a
 /// provider with no parameters of its own.

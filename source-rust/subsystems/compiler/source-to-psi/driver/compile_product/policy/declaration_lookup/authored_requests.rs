@@ -3,6 +3,7 @@
 use crate::declaration_selection::{
     BuildOperation, ExecutedProductSelection, ProductDeclarationRequest,
 };
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::TypedTrees;
 use crate::source_state::product_operand::{
     ProductRequestAuthors, ProductSelectionOccurrence, collect_product_selection_occurrences,
@@ -159,6 +160,7 @@ pub(crate) fn has_operation(
 
 type OccurrenceKey = (usize, usize, usize);
 
+#[cfg(feature = "legacy-typed-trees")]
 fn key(typed: &TypedTrees, request: &ProductDeclarationRequest) -> OccurrenceKey {
     let span = typed.symbols.rejoin_product_occurrence(request.source_span);
     (span.source_id.0, span.span.start, span.span.end)
@@ -176,6 +178,7 @@ pub fn refusal(
     ]
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn authored_owner(
     typed: &TypedTrees,
     occurrences: &[(OccurrenceKey, ProductSelectionOccurrence)],

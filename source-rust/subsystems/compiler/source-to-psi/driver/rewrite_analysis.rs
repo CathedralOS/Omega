@@ -40,7 +40,9 @@ use terminal_psi::{
 use terminal_semantics::callable_values::{
     CallableValueQuery, resolve_callable_value, terminal_callable_values,
 };
+#[cfg(feature = "legacy-typed-trees")]
 use typed_trees::source_state::FrozenTypedTrees;
+#[cfg(feature = "legacy-typed-trees")]
 use typed_trees::source_state::signature::{AuthoredInvocationTarget, SignatureContractKind};
 
 pub use source_text::{SourceId as RewriteSourceId, Span as RewriteSpan};
@@ -1189,6 +1191,7 @@ fn decide_call_marker_strip(acc: &CallSiteAccum) -> Option<(bool, bool)> {
     (strip_suspend || strip_block).then_some((strip_suspend, strip_block))
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn analyze_call_markers(
     typed: &FrozenTypedTrees,
     forms: &[PreparedForm<'_>],
@@ -1561,6 +1564,7 @@ fn mark_unknown_all(
     all_invokes[i] = true;
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn analyze_machine_clauses(
     typed: &FrozenTypedTrees,
     forms: &[PreparedForm<'_>],

@@ -2,6 +2,7 @@
 //! declaration spans against the receiving sources and requires the same identity.
 
 use crate::declaration_selection::{ProductDeclarationOperand, ProductOperandRole};
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::{TypedTrees, product_operand::ProductOperandApplication};
 use arena::Handle;
 use diagnostics::{Diagnostic, DriverRefusalKind};
@@ -9,6 +10,7 @@ use retained_product_selections::RetainedProductApplication;
 use std::sync::Arc;
 use symbols::SymbolHandle;
 
+#[cfg(feature = "legacy-typed-trees")]
 /// Save the prepared arguments and the identity the compiler gave this application.
 pub(in super::super) fn capture(
     typed: &TypedTrees,
@@ -169,6 +171,7 @@ pub fn rejoin_retained_application_graph_from_side_tables(
     Ok(graph)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// Use the receiving program's declaration locations to rebuild the application
 /// and check its identity.
 pub(in super::super) fn prepare(

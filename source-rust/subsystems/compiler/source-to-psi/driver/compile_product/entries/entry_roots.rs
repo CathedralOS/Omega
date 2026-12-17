@@ -2,9 +2,11 @@
 use crate::RootBinding;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use prepared_source::side_table::{PreparedSideTable, SpecId};
+#[cfg(feature = "legacy-typed-trees")]
 use prepared_source::{EntryApplication, PreparedTypedTrees};
 use std::borrow::Cow;
 use symbol_resolved_trees::side_table::SymbolId;
+#[cfg(feature = "legacy-typed-trees")]
 use typed_trees::TypedTrees;
 
 /// Resolved root entry binding anchored to a Stage 02 [`SymbolId`] rather than
@@ -384,6 +386,7 @@ impl ProductRoots {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn binding_for(
     typed: &TypedTrees,
     slot: &str,

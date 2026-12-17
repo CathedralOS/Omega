@@ -36,6 +36,7 @@ pub struct SourceAdmission<'request> {
 
 /// Accepts the pre-Psi04 typed frontier. Preparing an already specialized
 /// frontier again is not part of this boundary.
+#[cfg(feature = "legacy-typed-trees")]
 pub struct SourcePreparationRequest<'request> {
     pub program: crate::source_state::TypedTrees,
     pub admission: SourceAdmission<'request>,

@@ -112,6 +112,7 @@ pub struct TypedStageCounts {
 }
 
 impl TypedStageCounts {
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn from_typed_trees(typed: &typed_trees::TypedTrees) -> Self {
         let expression_count = typed.expression_table.expression_count() as u64;
         let statement_count = typed.statement_table.statement_count() as u64;
@@ -174,6 +175,7 @@ pub struct PreparedStageCounts {
 }
 
 impl PreparedStageCounts {
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn from_prepared_trees(prepared: &prepared_source::PreparedTypedTrees) -> Self {
         let typed = prepared.trees();
         Self {
@@ -295,6 +297,7 @@ impl FrontendStageStats {
         self.resolved = ResolvedStageCounts::from_side_table(resolved);
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn record_typed(&mut self, typed: &typed_trees::TypedTrees) {
         self.typed = TypedStageCounts::from_typed_trees(typed);
     }
@@ -303,6 +306,7 @@ impl FrontendStageStats {
         self.typed = TypedStageCounts::from_side_table(typed);
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn record_prepared(&mut self, prepared: &prepared_source::PreparedTypedTrees) {
         self.prepared = PreparedStageCounts::from_prepared_trees(prepared);
     }
