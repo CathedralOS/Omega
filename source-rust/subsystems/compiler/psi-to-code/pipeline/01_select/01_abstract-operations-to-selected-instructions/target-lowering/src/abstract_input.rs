@@ -87,6 +87,7 @@ use optimization_unit::{AcceptedObligationFact, PsiOptimizationUnit};
 use verified_optimization_input::VerifiedPsiOptimizationInput;
 
 const OBLIGATION_COORDINATE_INLINE_LIMIT: usize = 16;
+const OBLIGATION_COORDINATE_EMPTY_SLOT: u32 = u32::MAX;
 
 type ObligationCoordinate = (
     optimization_unit::AcceptedObligationOwner,
@@ -96,7 +97,7 @@ type ObligationCoordinate = (
 #[derive(Default)]
 struct ObligationCoordinateSet {
     entries: Vec<ObligationCoordinate>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl ObligationCoordinateSet {
@@ -123,29 +124,36 @@ impl ObligationCoordinateSet {
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_obligation_coordinate(coordinate) as usize) & slot_mask;
         loop {
-            match slots[slot_position] {
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push(coordinate);
-                    slots[slot_position] = Some(entry_index);
-                    return true;
-                }
-                Some(entry_index) if self.entries[entry_index] == coordinate => return false,
-                Some(_) => slot_position = (slot_position + 1) & slot_mask,
+            let slot_value = slots[slot_position];
+            if slot_value == OBLIGATION_COORDINATE_EMPTY_SLOT {
+                let entry_index = self.entries.len();
+                let compact_index =
+                    u32::try_from(entry_index).expect("obligation coordinate count fits in u32");
+                debug_assert_ne!(compact_index, OBLIGATION_COORDINATE_EMPTY_SLOT);
+                self.entries.push(coordinate);
+                slots[slot_position] = compact_index;
+                return true;
             }
+            if self.entries[slot_value as usize] == coordinate {
+                return false;
+            }
+            slot_position = (slot_position + 1) & slot_mask;
         }
     }
 
     fn rebuild_slots(&mut self, slot_capacity: usize) {
-        let mut slots = vec![None; slot_capacity].into_boxed_slice();
+        let mut slots = vec![OBLIGATION_COORDINATE_EMPTY_SLOT; slot_capacity].into_boxed_slice();
         let slot_mask = slot_capacity - 1;
         for (entry_index, &entry_coordinate) in self.entries.iter().enumerate() {
+            let compact_index =
+                u32::try_from(entry_index).expect("obligation coordinate count fits in u32");
+            debug_assert_ne!(compact_index, OBLIGATION_COORDINATE_EMPTY_SLOT);
             let mut slot_position =
                 (mix_obligation_coordinate(entry_coordinate) as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != OBLIGATION_COORDINATE_EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = compact_index;
         }
         self.slots = Some(slots);
     }
