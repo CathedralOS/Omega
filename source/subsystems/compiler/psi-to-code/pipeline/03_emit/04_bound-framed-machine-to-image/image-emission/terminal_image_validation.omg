@@ -1,0 +1,943 @@
+// Top-level Stage 03 `validate_terminal_image` orchestrator mirroring
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/image/final_image_validation/final_image_validation.rs` (lines 18–293) 1:1.
+//
+// Composes `final_image_validation.omg` and `final_image_targets.omg` to verify:
+// - Ordinary image root & Mach-O loader/fixup/import-pairing invariants
+// - Exact import/relocation counts, section/inventory agreement, data placement,
+//   and zero unclassified gaps (`|fiv|::validate_layout_and_counts`)
+// - Placed compiler-function region count and exact 1:1 binding for root
+//   functions, private callback functions, and remapped private helpers
+// - Entry shim surface dispatch (`Physical`, `Receiver`, `Unit`)
+// - Final text/data relocation envelopes, Mach-O unique referenced import slot
+//   sizing (`|fit|::macho_referenced_import_data_len`), and image data relocations
+// - Per-namespace code descriptor, native code layout, byte-literal, and
+//   callback relocation targets (`|fit|::validate_*_targets`).
+
+use final_image_validation.omg as fiv;
+use final_image_targets.omg as fit;
+
+// ---------------------------------------------------------------------------
+// Orchestrator status codes
+// ---------------------------------------------------------------------------
+
+public const TIV_OK: u8 = 0u8;
+public const TIV_ERR_NOT_ORDINARY_ROOT: u8 = 1u8;
+public const TIV_ERR_MACHO_LOADER_MAPPING: u8 = 2u8;
+public const TIV_ERR_MACHO_OBJECT_FIXUPS: u8 = 3u8;
+public const TIV_ERR_MACHO_IMPORT_PAIRING: u8 = 4u8;
+public const TIV_ERR_LAYOUT_OR_COUNTS: u8 = 5u8;
+public const TIV_ERR_EXEC_INVENTORY: u8 = 6u8;
+public const TIV_ERR_DATA_INVENTORY: u8 = 7u8;
+public const TIV_ERR_ENTRY_EFFECTS: u8 = 8u8;
+public const TIV_ERR_COMPILER_REGION_COUNT: u8 = 9u8;
+public const TIV_ERR_ROOT_FUNCTION_REGION: u8 = 10u8;
+public const TIV_ERR_PRIVATE_IDENTITY_BINDING: u8 = 11u8;
+public const TIV_ERR_PRIVATE_SPAN_DRIFT: u8 = 12u8;
+public const TIV_ERR_PRIVATE_FUNCTION_REGION: u8 = 13u8;
+public const TIV_ERR_PRIVATE_HELPER_REMAP: u8 = 14u8;
+public const TIV_ERR_PRIVATE_HELPER_OVERFLOW: u8 = 15u8;
+public const TIV_ERR_PRIVATE_HELPER_REGION: u8 = 16u8;
+public const TIV_ERR_ENTRY_SHIM: u8 = 17u8;
+public const TIV_ERR_TEXT_RELOC_ENVELOPE: u8 = 18u8;
+public const TIV_ERR_DATA_BYTE_COUNT: u8 = 19u8;
+public const TIV_ERR_MACHO_IMPORT_DATA_LEN: u8 = 20u8;
+public const TIV_ERR_DATA_RELOC_ENVELOPE: u8 = 21u8;
+public const TIV_ERR_IMAGE_DATA_RELOCS: u8 = 22u8;
+public const TIV_ERR_CODE_DESCRIPTOR_TARGETS: u8 = 23u8;
+public const TIV_ERR_NATIVE_LAYOUT_TARGETS: u8 = 24u8;
+public const TIV_ERR_BYTE_LITERAL_TARGETS: u8 = 25u8;
+public const TIV_ERR_CALLBACK_TARGETS: u8 = 26u8;
+public const TIV_ERR_OVERFLOW: u8 = 27u8;
+
+// ---------------------------------------------------------------------------
+// Tag constants mirroring Rust enums
+// ---------------------------------------------------------------------------
+
+// FinalExecutableRegionOrigin
+public const REGION_ORIGIN_COMPILER_FUNCTION: u8 = 0u8;
+public const REGION_ORIGIN_OTHER: u8 = 1u8;
+
+// EntrySurface family
+public const ENTRY_SURFACE_NONE: u8 = 0u8;
+public const ENTRY_SURFACE_PHYSICAL: u8 = 1u8;
+public const ENTRY_SURFACE_RECEIVER: u8 = 2u8;
+public const ENTRY_SURFACE_UNIT: u8 = 3u8;
+
+const U64_MAX: u64 = 18446744073709551615u64;
+
+// ---------------------------------------------------------------------------
+// Input & result records
+// ---------------------------------------------------------------------------
+
+public data PlacedExecutableRegionRow [copy] {
+    origin_kind: u8;
+    symbol_id: u64;
+    section_offset: u64;
+    byte_count: u64;
+}
+
+public data PrivateHelperRow [copy] {
+    machine_id: u64;
+    has_remapped_symbol: bool;
+    remapped_symbol_id: u64;
+    text_offset: u64;
+    byte_count: u64;
+}
+
+public data PrivateFunctionValidationRow [copy] {
+    has_object_symbol_binding: bool;
+    object_symbol_handle: u64;
+    object_symbol_id: u64;
+    object_symbol_offset: u64;
+    object_symbol_size: u64;
+    fn_symbol_handle: u64;
+    fn_text_offset: u64;
+    fn_byte_count: u64;
+    private_text_offset: u64;
+    body_entry_machine: u64;
+    body_function_count: u64;
+    has_entry_bridge: bool;
+    helper_start: u64;
+    helper_count: u64;
+}
+
+public data NamespaceTargetsSlice [copy] {
+    ns_text_offset: u64;
+    ns_data_offset: u64;
+    has_code_descriptor_pool: bool;
+    cd_addr_start: u64;
+    cd_addr_count: u64;
+    cd_desc_start: u64;
+    cd_desc_count: u64;
+    has_native_layout_pool: bool;
+    nl_layout_start: u64;
+    nl_layout_count: u64;
+    nl_addr_start: u64;
+    nl_addr_count: u64;
+    has_byte_literal_pool: bool;
+    bl_pool_text_offset: u64;
+    bl_pool_byte_count: u64;
+    bl_addr_start: u64;
+    bl_addr_count: u64;
+    cb_call_start: u64;
+    cb_call_count: u64;
+    fn_start: u64;
+    fn_count: u64;
+}
+
+public data TerminalImageValidationInput [copy] {
+    is_ordinary_image_root: bool;
+    object_format: u8;
+    macho_loader_mapping_ok: bool;
+    macho_object_fixups_ok: bool;
+    macho_import_binding_pairing_ok: bool;
+    final_image_imports: u64;
+    final_image_relocations: u64;
+    text_address: u64;
+    exec_text_address: u64;
+    exec_text_byte_count: u64;
+    data_address: u64;
+    data_inv_address: u64;
+    data_inv_byte_count: u64;
+    exec_gap_count: u64;
+    data_gap_count: u64;
+    exec_inventory_ok: bool;
+    data_inventory_ok: bool;
+    entry_effects_ok: bool;
+    entry_surface_kind: u8;
+    entry_shim_valid: bool;
+    final_text_reloc_envelope_ok: bool;
+    output_data_bytes: u64;
+    base_data_bytes_len: u64;
+    final_data_reloc_envelope_ok: bool;
+    image_data_relocations_ok: bool;
+}
+
+public data TerminalImageValidationResult [copy] {
+    status: u8;
+    sub_status: u8;
+    expected_imports: u64;
+    expected_compiler_regions: u64;
+    padded_data_len: u64;
+}
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+machine count_import_symbols_loop(
+    symbol_kinds: @[u8],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= symbol_kinds.length && acc <= idx
+    terminates by symbol_kinds.length - idx
+{
+    transition idx < symbol_kinds.length {
+        false -> acc,
+        true -> {
+            let next_acc: u64 = match symbol_kinds[idx] == |fit|::SYMBOL_IMPORT {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_import_symbols_loop(symbol_kinds, idx + 1u64, next_acc)
+        }
+    }
+}
+
+machine count_compiler_regions_loop(
+    regions: @[PlacedExecutableRegionRow],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= regions.length && acc <= idx
+    terminates by regions.length - idx
+{
+    transition idx < regions.length {
+        false -> acc,
+        true -> {
+            let next_acc: u64 = match regions[idx].origin_kind == REGION_ORIGIN_COMPILER_FUNCTION {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_compiler_regions_loop(regions, idx + 1u64, next_acc)
+        }
+    }
+}
+
+machine count_matching_compiler_region_loop(
+    regions: @[PlacedExecutableRegionRow],
+    symbol_id: u64,
+    section_offset: u64,
+    byte_count: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= regions.length && acc <= idx
+    terminates by regions.length - idx
+{
+    transition idx < regions.length {
+        false -> acc,
+        true -> {
+            let r: PlacedExecutableRegionRow = regions[idx];
+            let hit: bool = r.origin_kind == REGION_ORIGIN_COMPILER_FUNCTION && r.symbol_id == symbol_id && r.section_offset == section_offset
+                && r.byte_count == byte_count;
+            let next_acc: u64 = match hit {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_matching_compiler_region_loop(regions, symbol_id, section_offset, byte_count, idx + 1u64, next_acc)
+        }
+    }
+}
+
+data ExpectedRegionCountRes [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine sum_private_expected_regions_loop(
+    privates: @[PrivateFunctionValidationRow],
+    idx: u64,
+    acc: u64
+) -> ExpectedRegionCountRes
+    requires idx <= privates.length
+    terminates by privates.length - idx
+{
+    transition idx < privates.length {
+        false -> ExpectedRegionCountRes { ok: true, count: acc },
+        true -> {
+            let p: PrivateFunctionValidationRow = privates[idx];
+            let bridge_inc: u64 = match p.has_entry_bridge {
+                true -> 1u64,
+                false -> 0u64
+            };
+            match p.body_function_count <= U64_MAX - bridge_inc {
+                false -> ExpectedRegionCountRes { ok: false, count: 0u64 },
+                true -> {
+                    let add: u64 = p.body_function_count + bridge_inc;
+                    match acc <= U64_MAX - add {
+                        false -> ExpectedRegionCountRes { ok: false, count: 0u64 },
+                        true -> sum_private_expected_regions_loop(privates, idx + 1u64, acc + add)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_root_function_regions_loop(
+    root_functions: @[|fit|::ObjectFunctionRow],
+    regions: @[PlacedExecutableRegionRow],
+    idx: u64
+) -> u8
+    requires idx <= root_functions.length
+    terminates by root_functions.length - idx
+{
+    transition idx < root_functions.length {
+        false -> TIV_OK,
+        true -> {
+            let f: |fit|::ObjectFunctionRow = root_functions[idx];
+            let matching: u64 = count_matching_compiler_region_loop(regions, f.symbol_handle, f.text_offset, f.byte_count, 0u64, 0u64);
+            match matching != 1u64 {
+                true -> TIV_ERR_ROOT_FUNCTION_REGION,
+                false -> validate_root_function_regions_loop(root_functions, regions, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_private_helpers_loop(
+    helpers: @[PrivateHelperRow],
+    regions: @[PlacedExecutableRegionRow],
+    private_text_offset: u64,
+    body_entry_machine: u64,
+    has_entry_bridge: bool,
+    start: u64,
+    slot: u64,
+    count: u64
+) -> u8
+    requires start <= helpers.length && count <= helpers.length - start && slot <= count
+    terminates by count - slot
+{
+    transition slot < count {
+        false -> TIV_OK,
+        true -> {
+            let h: PrivateHelperRow = helpers[start + slot];
+            let should_check: bool = h.machine_id != body_entry_machine || has_entry_bridge;
+            match !should_check {
+                true -> validate_private_helpers_loop(helpers, regions, private_text_offset, body_entry_machine, has_entry_bridge, start, slot + 1u64, count),
+                false ->
+                    match !h.has_remapped_symbol {
+                        true -> TIV_ERR_PRIVATE_HELPER_REMAP,
+                        false ->
+                            match private_text_offset <= U64_MAX - h.text_offset {
+                                false -> TIV_ERR_PRIVATE_HELPER_OVERFLOW,
+                                true -> {
+                                    let off: u64 = private_text_offset + h.text_offset;
+                                    let m: u64 = count_matching_compiler_region_loop(regions, h.remapped_symbol_id, off, h.byte_count, 0u64, 0u64);
+                                    match m != 1u64 {
+                                        true -> TIV_ERR_PRIVATE_HELPER_REGION,
+                                        false ->
+                                            validate_private_helpers_loop(
+                                                helpers,
+                                                regions,
+                                                private_text_offset,
+                                                body_entry_machine,
+                                                has_entry_bridge,
+                                                start,
+                                                slot + 1u64,
+                                                count
+                                            )
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine validate_single_private_helpers(
+    p: PrivateFunctionValidationRow,
+    helpers: @[PrivateHelperRow],
+    regions: @[PlacedExecutableRegionRow]
+) -> u8 {
+    match p.helper_start <= helpers.length && p.helper_count <= helpers.length - p.helper_start {
+        false -> TIV_ERR_PRIVATE_HELPER_REGION,
+        true ->
+            validate_private_helpers_loop(
+                helpers,
+                regions,
+                p.private_text_offset,
+                p.body_entry_machine,
+                p.has_entry_bridge,
+                p.helper_start,
+                0u64,
+                p.helper_count
+            )
+    }
+}
+
+machine validate_private_functions_loop(
+    privates: @[PrivateFunctionValidationRow],
+    helpers: @[PrivateHelperRow],
+    regions: @[PlacedExecutableRegionRow],
+    idx: u64
+) -> u8
+    requires idx <= privates.length
+    terminates by privates.length - idx
+{
+    transition idx < privates.length {
+        false -> TIV_OK,
+        true -> {
+            let p: PrivateFunctionValidationRow = privates[idx];
+            match !p.has_object_symbol_binding {
+                true -> TIV_ERR_PRIVATE_IDENTITY_BINDING,
+                false ->
+                    match p.object_symbol_handle != p.fn_symbol_handle || p.object_symbol_offset != p.fn_text_offset || p.object_symbol_size != p.fn_byte_count {
+                        true -> TIV_ERR_PRIVATE_SPAN_DRIFT,
+                        false -> {
+                            let m: u64 = count_matching_compiler_region_loop(regions, p.object_symbol_id, p.fn_text_offset, p.fn_byte_count, 0u64, 0u64);
+                            match m != 1u64 {
+                                true -> TIV_ERR_PRIVATE_FUNCTION_REGION,
+                                false -> {
+                                    let hst: u8 = validate_single_private_helpers(p, helpers, regions);
+                                    match hst != TIV_OK {
+                                        true -> hst,
+                                        false -> validate_private_functions_loop(privates, helpers, regions, idx + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+data TargetCheckStatus [copy] {
+    status: u8;
+    sub_status: u8;
+}
+
+machine check_ns_code_descriptors(
+    ns: NamespaceTargetsSlice,
+    cd_addrs: @[|fit|::CodeDescriptorAddressRow],
+    cd_descs: @[|fit|::CodeDescriptorRow],
+    cd_cells: @[|fit|::CodeDescriptorCellRow],
+    all_fns: @[|fit|::ObjectFunctionRow],
+    text_address: u64,
+    data_address: u64,
+    final_text: @[u8],
+    final_data: @[u8]
+) -> TargetCheckStatus {
+    match !ns.has_code_descriptor_pool {
+        true -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 },
+        false ->
+            match ns.cd_addr_start <= cd_addrs.length && ns.cd_addr_count <= cd_addrs.length - ns.cd_addr_start && ns.cd_desc_start <= cd_descs.length
+                    && ns.cd_desc_count <= cd_descs.length - ns.cd_desc_start && ns.fn_start <= all_fns.length && ns.fn_count <= all_fns.length - ns.fn_start {
+                false -> TargetCheckStatus {
+                        status: TIV_ERR_CODE_DESCRIPTOR_TARGETS,
+                        sub_status: |fit|::FIT_ERR_TRUNCATED
+                    },
+                true -> {
+                    let st: u8 = |fit|::validate_code_descriptor_targets(
+                        cd_addrs[ns.cd_addr_start..(ns.cd_addr_start + ns.cd_addr_count)],
+                        cd_descs[ns.cd_desc_start..(ns.cd_desc_start + ns.cd_desc_count)],
+                        cd_cells,
+                        all_fns[ns.fn_start..(ns.fn_start + ns.fn_count)],
+                        ns.ns_text_offset,
+                        ns.ns_data_offset,
+                        text_address,
+                        data_address,
+                        final_text,
+                        final_data
+                    );
+                    match st != |fit|::FIT_OK {
+                        true -> TargetCheckStatus { status: TIV_ERR_CODE_DESCRIPTOR_TARGETS, sub_status: st },
+                        false -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 }
+                    }
+                }
+            }
+    }
+}
+
+machine check_ns_native_layouts(
+    ns: NamespaceTargetsSlice,
+    nl_layouts: @[|fit|::NativeCodeLayoutRow],
+    nl_reg_offsets: @[u64],
+    nl_reg_lengths: @[u64],
+    nl_addrs: @[|fit|::NativeCodeLayoutAddressRow],
+    text_address: u64,
+    data_address: u64,
+    final_text: @[u8],
+    final_data: @[u8]
+) -> TargetCheckStatus {
+    match !ns.has_native_layout_pool {
+        true -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 },
+        false ->
+            match ns.nl_layout_start <= nl_layouts.length && ns.nl_layout_count <= nl_layouts.length - ns.nl_layout_start && ns.nl_addr_start <= nl_addrs.length
+                    && ns.nl_addr_count <= nl_addrs.length - ns.nl_addr_start {
+                false -> TargetCheckStatus {
+                        status: TIV_ERR_NATIVE_LAYOUT_TARGETS,
+                        sub_status: |fit|::FIT_ERR_TRUNCATED
+                    },
+                true -> {
+                    let st: u8 = |fit|::validate_native_code_layout_targets(
+                        nl_layouts[ns.nl_layout_start..(ns.nl_layout_start + ns.nl_layout_count)],
+                        nl_reg_offsets,
+                        nl_reg_lengths,
+                        nl_addrs[ns.nl_addr_start..(ns.nl_addr_start + ns.nl_addr_count)],
+                        ns.ns_text_offset,
+                        ns.ns_data_offset,
+                        text_address,
+                        data_address,
+                        final_text,
+                        final_data
+                    );
+                    match st != |fit|::FIT_OK {
+                        true -> TargetCheckStatus { status: TIV_ERR_NATIVE_LAYOUT_TARGETS, sub_status: st },
+                        false -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 }
+                    }
+                }
+            }
+    }
+}
+
+machine check_ns_byte_literals(
+    ns: NamespaceTargetsSlice,
+    object_text: @[u8],
+    final_text: @[u8],
+    bl_addrs: @[|fit|::ByteLiteralAddressRow],
+    exec_text_address: u64
+) -> TargetCheckStatus {
+    match !ns.has_byte_literal_pool {
+        true -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 },
+        false ->
+            match ns.bl_addr_start <= bl_addrs.length && ns.bl_addr_count <= bl_addrs.length - ns.bl_addr_start {
+                false -> TargetCheckStatus {
+                        status: TIV_ERR_BYTE_LITERAL_TARGETS,
+                        sub_status: |fit|::FIT_ERR_TRUNCATED
+                    },
+                true -> {
+                    let st: u8 = |fit|::validate_byte_literal_address_targets(
+                        object_text,
+                        final_text,
+                        ns.bl_pool_text_offset,
+                        ns.bl_pool_byte_count,
+                        bl_addrs[ns.bl_addr_start..(ns.bl_addr_start + ns.bl_addr_count)],
+                        ns.ns_text_offset,
+                        exec_text_address
+                    );
+                    match st != |fit|::FIT_OK {
+                        true -> TargetCheckStatus { status: TIV_ERR_BYTE_LITERAL_TARGETS, sub_status: st },
+                        false -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 }
+                    }
+                }
+            }
+    }
+}
+
+machine check_ns_callbacks(
+    ns: NamespaceTargetsSlice,
+    cb_calls: @[|fit|::CallbackForeignCallRow],
+    cb_addrs: @[|fit|::CallbackAddressRow],
+    all_fns: @[|fit|::ObjectFunctionRow],
+    relocations: @[|fit|::ObjectRelocationRow],
+    exec_text_address: u64,
+    final_text: @[u8]
+) -> TargetCheckStatus {
+    match ns.cb_call_count == 0u64 {
+        true -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 },
+        false ->
+            match ns.cb_call_start <= cb_calls.length && ns.cb_call_count <= cb_calls.length - ns.cb_call_start && ns.fn_start <= all_fns.length
+                    && ns.fn_count <= all_fns.length - ns.fn_start {
+                false -> TargetCheckStatus {
+                        status: TIV_ERR_CALLBACK_TARGETS,
+                        sub_status: |fit|::FIT_ERR_TRUNCATED
+                    },
+                true -> {
+                    let st: u8 = |fit|::validate_callback_relocation_targets(
+                        cb_calls[ns.cb_call_start..(ns.cb_call_start + ns.cb_call_count)],
+                        cb_addrs,
+                        all_fns[ns.fn_start..(ns.fn_start + ns.fn_count)],
+                        relocations,
+                        ns.ns_text_offset,
+                        exec_text_address,
+                        final_text
+                    );
+                    match st != |fit|::FIT_OK {
+                        true -> TargetCheckStatus { status: TIV_ERR_CALLBACK_TARGETS, sub_status: st },
+                        false -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 }
+                    }
+                }
+            }
+    }
+}
+
+machine validate_namespaces_loop(
+    namespaces: @[NamespaceTargetsSlice],
+    cd_addrs: @[|fit|::CodeDescriptorAddressRow],
+    cd_descs: @[|fit|::CodeDescriptorRow],
+    cd_cells: @[|fit|::CodeDescriptorCellRow],
+    nl_layouts: @[|fit|::NativeCodeLayoutRow],
+    nl_reg_offsets: @[u64],
+    nl_reg_lengths: @[u64],
+    nl_addrs: @[|fit|::NativeCodeLayoutAddressRow],
+    bl_addrs: @[|fit|::ByteLiteralAddressRow],
+    cb_calls: @[|fit|::CallbackForeignCallRow],
+    cb_addrs: @[|fit|::CallbackAddressRow],
+    all_fns: @[|fit|::ObjectFunctionRow],
+    relocations: @[|fit|::ObjectRelocationRow],
+    object_text: @[u8],
+    final_text: @[u8],
+    final_data: @[u8],
+    text_address: u64,
+    exec_text_address: u64,
+    data_address: u64,
+    idx: u64
+) -> TargetCheckStatus
+    requires idx <= namespaces.length
+    terminates by namespaces.length - idx
+{
+    transition idx < namespaces.length {
+        false -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 },
+        true -> {
+            let ns: NamespaceTargetsSlice = namespaces[idx];
+            let s1: TargetCheckStatus = check_ns_code_descriptors(ns, cd_addrs, cd_descs, cd_cells, all_fns, text_address, data_address, final_text, final_data);
+            match s1.status != TIV_OK {
+                true -> s1,
+                false -> {
+                    let s2: TargetCheckStatus = check_ns_native_layouts(
+                        ns,
+                        nl_layouts,
+                        nl_reg_offsets,
+                        nl_reg_lengths,
+                        nl_addrs,
+                        text_address,
+                        data_address,
+                        final_text,
+                        final_data
+                    );
+                    match s2.status != TIV_OK {
+                        true -> s2,
+                        false -> {
+                            let s3: TargetCheckStatus = check_ns_byte_literals(ns, object_text, final_text, bl_addrs, exec_text_address);
+                            match s3.status != TIV_OK {
+                                true -> s3,
+                                false -> {
+                                    let s4: TargetCheckStatus = check_ns_callbacks(ns, cb_calls, cb_addrs, all_fns, relocations, exec_text_address, final_text);
+                                    match s4.status != TIV_OK {
+                                        true -> s4,
+                                        false ->
+                                            validate_namespaces_loop(
+                                                namespaces,
+                                                cd_addrs,
+                                                cd_descs,
+                                                cd_cells,
+                                                nl_layouts,
+                                                nl_reg_offsets,
+                                                nl_reg_lengths,
+                                                nl_addrs,
+                                                bl_addrs,
+                                                cb_calls,
+                                                cb_addrs,
+                                                all_fns,
+                                                relocations,
+                                                object_text,
+                                                final_text,
+                                                final_data,
+                                                text_address,
+                                                exec_text_address,
+                                                data_address,
+                                                idx + 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Top-level `validate_terminal_image` orchestrator
+// ---------------------------------------------------------------------------
+
+public machine validate_terminal_image(
+    input: @TerminalImageValidationInput,
+    symbol_kinds: @[u8],
+    relocations: @[|fit|::ObjectRelocationRow],
+    placed_regions: @[PlacedExecutableRegionRow],
+    root_functions: @[|fit|::ObjectFunctionRow],
+    private_functions: @[PrivateFunctionValidationRow],
+    private_helpers: @[PrivateHelperRow],
+    namespaces: @[NamespaceTargetsSlice],
+    cd_addrs: @[|fit|::CodeDescriptorAddressRow],
+    cd_descs: @[|fit|::CodeDescriptorRow],
+    cd_cells: @[|fit|::CodeDescriptorCellRow],
+    nl_layouts: @[|fit|::NativeCodeLayoutRow],
+    nl_reg_offsets: @[u64],
+    nl_reg_lengths: @[u64],
+    nl_addrs: @[|fit|::NativeCodeLayoutAddressRow],
+    bl_addrs: @[|fit|::ByteLiteralAddressRow],
+    cb_calls: @[|fit|::CallbackForeignCallRow],
+    cb_addrs: @[|fit|::CallbackAddressRow],
+    all_fns: @[|fit|::ObjectFunctionRow],
+    object_text: @[u8],
+    final_text: @[u8],
+    final_data: @[u8],
+    import_seen_scratch: @mutable [u8]
+) -> TerminalImageValidationResult {
+    match !input.is_ordinary_image_root {
+        true ->
+            TerminalImageValidationResult {
+                status: TIV_ERR_NOT_ORDINARY_ROOT,
+                sub_status: 0u8,
+                expected_imports: 0u64,
+                expected_compiler_regions: 0u64,
+                padded_data_len: 0u64
+            },
+        false -> {
+            let expected_imports: u64 = count_import_symbols_loop(symbol_kinds, 0u64, 0u64);
+            let macho_err: u8 = match input.object_format == |fit|::FORMAT_MACHO {
+                false -> TIV_OK,
+                true ->
+                    match !input.macho_loader_mapping_ok {
+                        true -> TIV_ERR_MACHO_LOADER_MAPPING,
+                        false ->
+                            match !input.macho_object_fixups_ok {
+                                true -> TIV_ERR_MACHO_OBJECT_FIXUPS,
+                                false ->
+                                    match !input.macho_import_binding_pairing_ok {
+                                        true -> TIV_ERR_MACHO_IMPORT_PAIRING,
+                                        false -> TIV_OK
+                                    }
+                            }
+                    }
+            };
+            match macho_err != TIV_OK {
+                true ->
+                    TerminalImageValidationResult {
+                        status: macho_err,
+                        sub_status: 0u8,
+                        expected_imports: expected_imports,
+                        expected_compiler_regions: 0u64,
+                        padded_data_len: 0u64
+                    },
+                false -> {
+                    let layout_st: u8 = |fiv|::validate_layout_and_counts(
+                        expected_imports,
+                        relocations.length,
+                        input.final_image_imports,
+                        input.final_image_relocations,
+                        input.text_address,
+                        final_text.length,
+                        input.exec_text_address,
+                        input.exec_text_byte_count,
+                        input.data_address,
+                        final_data.length,
+                        input.data_inv_address,
+                        input.data_inv_byte_count,
+                        input.exec_gap_count,
+                        input.data_gap_count
+                    );
+                    match layout_st != |fiv|::FIV_OK {
+                        true ->
+                            TerminalImageValidationResult {
+                                status: TIV_ERR_LAYOUT_OR_COUNTS,
+                                sub_status: layout_st,
+                                expected_imports: expected_imports,
+                                expected_compiler_regions: 0u64,
+                                padded_data_len: 0u64
+                            },
+                        false ->
+                            match !input.exec_inventory_ok {
+                                true ->
+                                    TerminalImageValidationResult {
+                                        status: TIV_ERR_EXEC_INVENTORY,
+                                        sub_status: 0u8,
+                                        expected_imports: expected_imports,
+                                        expected_compiler_regions: 0u64,
+                                        padded_data_len: 0u64
+                                    },
+                                false ->
+                                    match !input.data_inventory_ok {
+                                        true ->
+                                            TerminalImageValidationResult {
+                                                status: TIV_ERR_DATA_INVENTORY,
+                                                sub_status: 0u8,
+                                                expected_imports: expected_imports,
+                                                expected_compiler_regions: 0u64,
+                                                padded_data_len: 0u64
+                                            },
+                                        false ->
+                                            match !input.entry_effects_ok {
+                                                true ->
+                                                    TerminalImageValidationResult {
+                                                        status: TIV_ERR_ENTRY_EFFECTS,
+                                                        sub_status: 0u8,
+                                                        expected_imports: expected_imports,
+                                                        expected_compiler_regions: 0u64,
+                                                        padded_data_len: 0u64
+                                                    },
+                                                false -> {
+                                                    let shim_inc: u64 = match input.entry_surface_kind != ENTRY_SURFACE_NONE {
+                                                        true -> 1u64,
+                                                        false -> 0u64
+                                                    };
+                                                    let priv_sum: ExpectedRegionCountRes = sum_private_expected_regions_loop(private_functions, 0u64, 0u64);
+                                                    match !priv_sum.ok || root_functions.length > U64_MAX - priv_sum.count || (root_functions.length + priv_sum.count) > U64_MAX - shim_inc {
+                                                        true ->
+                                                            TerminalImageValidationResult {
+                                                                status: TIV_ERR_OVERFLOW,
+                                                                sub_status: 0u8,
+                                                                expected_imports: expected_imports,
+                                                                expected_compiler_regions: 0u64,
+                                                                padded_data_len: 0u64
+                                                            },
+                                                        false -> {
+                                                            let exp_regions: u64 = root_functions.length + priv_sum.count + shim_inc;
+                                                            let actual_regions: u64 = count_compiler_regions_loop(placed_regions, 0u64, 0u64);
+                                                            match actual_regions != exp_regions {
+                                                                true ->
+                                                                    TerminalImageValidationResult {
+                                                                        status: TIV_ERR_COMPILER_REGION_COUNT,
+                                                                        sub_status: 0u8,
+                                                                        expected_imports: expected_imports,
+                                                                        expected_compiler_regions: exp_regions,
+                                                                        padded_data_len: 0u64
+                                                                    },
+                                                                false -> {
+                                                                    let root_st: u8 = validate_root_function_regions_loop(root_functions, placed_regions, 0u64);
+                                                                    match root_st != TIV_OK {
+                                                                        true ->
+                                                                            TerminalImageValidationResult {
+                                                                                status: root_st,
+                                                                                sub_status: 0u8,
+                                                                                expected_imports: expected_imports,
+                                                                                expected_compiler_regions: exp_regions,
+                                                                                padded_data_len: 0u64
+                                                                            },
+                                                                        false -> {
+                                                                            let priv_st: u8 = validate_private_functions_loop(
+                                                                                private_functions,
+                                                                                private_helpers,
+                                                                                placed_regions,
+                                                                                0u64
+                                                                            );
+                                                                            match priv_st != TIV_OK {
+                                                                                true ->
+                                                                                    TerminalImageValidationResult {
+                                                                                        status: priv_st,
+                                                                                        sub_status: 0u8,
+                                                                                        expected_imports: expected_imports,
+                                                                                        expected_compiler_regions: exp_regions,
+                                                                                        padded_data_len: 0u64
+                                                                                    },
+                                                                                false ->
+                                                                                    match input.entry_surface_kind != ENTRY_SURFACE_NONE && !input.entry_shim_valid {
+                                                                                        true ->
+                                                                                            TerminalImageValidationResult {
+                                                                                                status: TIV_ERR_ENTRY_SHIM,
+                                                                                                sub_status: 0u8,
+                                                                                                expected_imports: expected_imports,
+                                                                                                expected_compiler_regions: exp_regions,
+                                                                                                padded_data_len: 0u64
+                                                                                            },
+                                                                                        false ->
+                                                                                            match !input.final_text_reloc_envelope_ok {
+                                                                                                true ->
+                                                                                                    TerminalImageValidationResult {
+                                                                                                        status: TIV_ERR_TEXT_RELOC_ENVELOPE,
+                                                                                                        sub_status: 0u8,
+                                                                                                        expected_imports: expected_imports,
+                                                                                                        expected_compiler_regions: exp_regions,
+                                                                                                        padded_data_len: 0u64
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    match input.output_data_bytes != final_data.length {
+                                                                                                        true ->
+                                                                                                            TerminalImageValidationResult {
+                                                                                                                status: TIV_ERR_DATA_BYTE_COUNT,
+                                                                                                                sub_status: 0u8,
+                                                                                                                expected_imports: expected_imports,
+                                                                                                                expected_compiler_regions: exp_regions,
+                                                                                                                padded_data_len: 0u64
+                                                                                                            },
+                                                                                                        false -> {
+                                                                                                            let macho_pad: |fit|::MachoImportPaddedResult = |fit|::macho_referenced_import_data_len(
+                                                                                                                input.object_format,
+                                                                                                                input.base_data_bytes_len,
+                                                                                                                symbol_kinds,
+                                                                                                                relocations,
+                                                                                                                import_seen_scratch
+                                                                                                            );
+                                                                                                            match macho_pad.status != |fit|::FIT_OK {
+                                                                                                                true ->
+                                                                                                                    TerminalImageValidationResult {
+                                                                                                                        status: TIV_ERR_MACHO_IMPORT_DATA_LEN,
+                                                                                                                        sub_status: macho_pad.status,
+                                                                                                                        expected_imports: expected_imports,
+                                                                                                                        expected_compiler_regions: exp_regions,
+                                                                                                                        padded_data_len: 0u64
+                                                                                                                    },
+                                                                                                                false ->
+                                                                                                                    match !input.final_data_reloc_envelope_ok {
+                                                                                                                        true ->
+                                                                                                                            TerminalImageValidationResult {
+                                                                                                                                status: TIV_ERR_DATA_RELOC_ENVELOPE,
+                                                                                                                                sub_status: 0u8,
+                                                                                                                                expected_imports: expected_imports,
+                                                                                                                                expected_compiler_regions: exp_regions,
+                                                                                                                                padded_data_len: macho_pad.padded_data_len
+                                                                                                                            },
+                                                                                                                        false ->
+                                                                                                                            match !input.image_data_relocations_ok {
+                                                                                                                                true ->
+                                                                                                                                    TerminalImageValidationResult {
+                                                                                                                                        status: TIV_ERR_IMAGE_DATA_RELOCS,
+                                                                                                                                        sub_status: 0u8,
+                                                                                                                                        expected_imports: expected_imports,
+                                                                                                                                        expected_compiler_regions: exp_regions,
+                                                                                                                                        padded_data_len: macho_pad.padded_data_len
+                                                                                                                                    },
+                                                                                                                                false -> {
+                                                                                                                                    let ns_res: TargetCheckStatus = validate_namespaces_loop(
+                                                                                                                                        namespaces,
+                                                                                                                                        cd_addrs,
+                                                                                                                                        cd_descs,
+                                                                                                                                        cd_cells,
+                                                                                                                                        nl_layouts,
+                                                                                                                                        nl_reg_offsets,
+                                                                                                                                        nl_reg_lengths,
+                                                                                                                                        nl_addrs,
+                                                                                                                                        bl_addrs,
+                                                                                                                                        cb_calls,
+                                                                                                                                        cb_addrs,
+                                                                                                                                        all_fns,
+                                                                                                                                        relocations,
+                                                                                                                                        object_text,
+                                                                                                                                        final_text,
+                                                                                                                                        final_data,
+                                                                                                                                        input.text_address,
+                                                                                                                                        input.exec_text_address,
+                                                                                                                                        input.data_address,
+                                                                                                                                        0u64
+                                                                                                                                    );
+                                                                                                                                    TerminalImageValidationResult {
+                                                                                                                                        status: ns_res.status,
+                                                                                                                                        sub_status: ns_res.sub_status,
+                                                                                                                                        expected_imports: expected_imports,
+                                                                                                                                        expected_compiler_regions: exp_regions,
+                                                                                                                                        padded_data_len: macho_pad.padded_data_len
+                                                                                                                                    }
+                                                                                                                                }
+                                                                                                                            }
+                                                                                                                    }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

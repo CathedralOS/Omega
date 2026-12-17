@@ -2,6 +2,7 @@ use callback_stack.omg as cs;
 use attribution_and_receipts.omg as ar;
 use final_image_validation.omg as fiv;
 use final_image_targets.omg as fit;
+use terminal_image_validation.omg as tiv;
 use unwind_check.omg as uw;
 use image_emission.omg as ie;
 use {image_emission_body_footprint}/body_footprint.omg as ie_bf;
@@ -1680,4 +1681,293 @@ public machine test_final_image_callback_relocations_and_macho_imports(
         @mutable seen[..]
     );
     require_ok(elf_res.status == |fit|::FIT_OK && elf_res.referenced_imports == 0u64 && elf_res.padded_data_len == 13u64);
+}
+
+public machine test_validate_terminal_image_end_to_end(
+    _bufs: @mutable IeTestBufs
+)
+    satisfies ImageEmissionTests::run
+    crashes? Trap
+{
+    // Mach-O image with:
+    // - 1 root function (sym 0, off 0x00, size 0x20)
+    // - 1 private callback function (sym 1, off 0x20, size 0x10) with entry bridge + 1 body fn (helper at private_text_offset 0x20 + 0x10 = 0x30, remapped sym 2, size 0x10)
+    // - 1 entry shim (unit surface) -> expected_compiler_regions = 1 + (1 + 1) + 1 = 4
+    // - 1 import symbol (sym 3) referenced by 1 relocation; base_data = 5 bytes -> aligned 8 + 8 = 16 bytes
+    // - Byte literal pool in root namespace at pool_text_offset 0x40 (4 bytes "OMGA"), x86 reloc at 0x04 -> rip_end = 0x10008, target = 0x10040 -> disp = 0x38
+    mutable obj_text: [u8; 80];
+    obj_text[0x40u64] = 79u8;
+    obj_text[0x41u64] = 77u8;
+    obj_text[0x42u64] = 71u8;
+    obj_text[0x43u64] = 65u8;
+
+    mutable final_text: [u8; 80];
+    fit_put_u32_le(@mutable final_text[..], 0x04u64, 0x00000038u32);
+    final_text[0x40u64] = 79u8;
+    final_text[0x41u64] = 77u8;
+    final_text[0x42u64] = 71u8;
+    final_text[0x43u64] = 65u8;
+
+    mutable final_data: [u8; 16];
+    final_data[0u64] = 1u8;
+
+    let sym_kinds: [u8; 4] = [
+        |fit|::SYMBOL_DEFINED,
+        |fit|::SYMBOL_DEFINED,
+        |fit|::SYMBOL_DEFINED,
+        |fit|::SYMBOL_IMPORT
+    ];
+    let relocs: [|fit|::ObjectRelocationRow; 1] = [|fit|::ObjectRelocationRow { symbol_handle: 3u64, origin_is_semantic_op: false, origin_function_symbol: 0u64, origin_operation_id: 0u64, section_kind: |fit|::SECTION_TEXT, reloc_kind: |fit|::RELOC_X86_64_REL32, offset: 0x08u64, byte_width: 4u64, addend: 0u64 }];
+    let placed_regions: [|tiv|::PlacedExecutableRegionRow; 5] = [
+        |tiv|::PlacedExecutableRegionRow {
+            origin_kind: |tiv|::REGION_ORIGIN_COMPILER_FUNCTION,
+            symbol_id: 0u64,
+            section_offset: 0x00u64,
+            byte_count: 0x20u64
+        },
+        |tiv|::PlacedExecutableRegionRow {
+            origin_kind: |tiv|::REGION_ORIGIN_COMPILER_FUNCTION,
+            symbol_id: 1u64,
+            section_offset: 0x20u64,
+            byte_count: 0x10u64
+        },
+        |tiv|::PlacedExecutableRegionRow {
+            origin_kind: |tiv|::REGION_ORIGIN_COMPILER_FUNCTION,
+            symbol_id: 2u64,
+            section_offset: 0x30u64,
+            byte_count: 0x10u64
+        },
+        |tiv|::PlacedExecutableRegionRow {
+            origin_kind: |tiv|::REGION_ORIGIN_COMPILER_FUNCTION,
+            symbol_id: 99u64,
+            section_offset: 0x44u64,
+            byte_count: 0x0cu64
+        },
+        |tiv|::PlacedExecutableRegionRow {
+            origin_kind: |tiv|::REGION_ORIGIN_OTHER,
+            symbol_id: 100u64,
+            section_offset: 0x40u64,
+            byte_count: 0x04u64
+        }
+    ];
+    let root_fns: [|fit|::ObjectFunctionRow; 1] = [|fit|::ObjectFunctionRow { machine_id: 1u64, symbol_handle: 0u64, text_offset: 0x00u64, byte_count: 0x20u64 }];
+    let priv_fns: [|tiv|::PrivateFunctionValidationRow; 1] = [|tiv|::PrivateFunctionValidationRow { has_object_symbol_binding: true, object_symbol_handle: 1u64, object_symbol_id: 1u64, object_symbol_offset: 0x20u64, object_symbol_size: 0x10u64, fn_symbol_handle: 1u64, fn_text_offset: 0x20u64, fn_byte_count: 0x10u64, private_text_offset: 0x20u64, body_entry_machine: 10u64, body_function_count: 1u64, has_entry_bridge: true, helper_start: 0u64, helper_count: 1u64 }];
+    let priv_helpers: [|tiv|::PrivateHelperRow; 1] = [|tiv|::PrivateHelperRow { machine_id: 10u64, has_remapped_symbol: true, remapped_symbol_id: 2u64, text_offset: 0x10u64, byte_count: 0x10u64 }];
+    let namespaces: [|tiv|::NamespaceTargetsSlice; 1] = [|tiv|::NamespaceTargetsSlice { ns_text_offset: 0u64, ns_data_offset: 0u64, has_code_descriptor_pool: false, cd_addr_start: 0u64, cd_addr_count: 0u64, cd_desc_start: 0u64, cd_desc_count: 0u64, has_native_layout_pool: false, nl_layout_start: 0u64, nl_layout_count: 0u64, nl_addr_start: 0u64, nl_addr_count: 0u64, has_byte_literal_pool: true, bl_pool_text_offset: 0x40u64, bl_pool_byte_count: 4u64, bl_addr_start: 0u64, bl_addr_count: 1u64, cb_call_start: 0u64, cb_call_count: 0u64, fn_start: 0u64, fn_count: 1u64 }];
+    let bl_addrs: [|fit|::ByteLiteralAddressRow; 1] = [|fit|::ByteLiteralAddressRow { pool_offset: 0u64, fields: |fit|::ImageAddressSpec { encoding_kind: |fit|::ADDR_ENC_X86_64_REL32, patch_offset: 0x04u64, page_offset_patch_offset: 0u64 } }];
+
+    let empty_cd_addrs: [|fit|::CodeDescriptorAddressRow; 0] = [];
+    let empty_cd_descs: [|fit|::CodeDescriptorRow; 0] = [];
+    let empty_cd_cells: [|fit|::CodeDescriptorCellRow; 0] = [];
+    let empty_nl_layouts: [|fit|::NativeCodeLayoutRow; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_nl_addrs: [|fit|::NativeCodeLayoutAddressRow; 0] = [];
+    let empty_cb_calls: [|fit|::CallbackForeignCallRow; 0] = [];
+    let empty_cb_addrs: [|fit|::CallbackAddressRow; 0] = [];
+    mutable seen_imports: [u8; 4];
+
+    mutable inp: |tiv|::TerminalImageValidationInput = |tiv|::TerminalImageValidationInput {
+        is_ordinary_image_root: true,
+        object_format: |fit|::FORMAT_MACHO,
+        macho_loader_mapping_ok: true,
+        macho_object_fixups_ok: true,
+        macho_import_binding_pairing_ok: true,
+        final_image_imports: 1u64,
+        final_image_relocations: 1u64,
+        text_address: 0x10000u64,
+        exec_text_address: 0x10000u64,
+        exec_text_byte_count: 80u64,
+        data_address: 0x12000u64,
+        data_inv_address: 0x12000u64,
+        data_inv_byte_count: 16u64,
+        exec_gap_count: 0u64,
+        data_gap_count: 0u64,
+        exec_inventory_ok: true,
+        data_inventory_ok: true,
+        entry_effects_ok: true,
+        entry_surface_kind: |tiv|::ENTRY_SURFACE_UNIT,
+        entry_shim_valid: true,
+        final_text_reloc_envelope_ok: true,
+        output_data_bytes: 16u64,
+        base_data_bytes_len: 5u64,
+        final_data_reloc_envelope_ok: true,
+        image_data_relocations_ok: true
+    };
+
+    let ok_res: |tiv|::TerminalImageValidationResult = |tiv|::validate_terminal_image(
+        @inp,
+        @sym_kinds[..],
+        @relocs[..],
+        @placed_regions[..],
+        @root_fns[..],
+        @priv_fns[..],
+        @priv_helpers[..],
+        @namespaces[..],
+        @empty_cd_addrs[..],
+        @empty_cd_descs[..],
+        @empty_cd_cells[..],
+        @empty_nl_layouts[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_nl_addrs[..],
+        @bl_addrs[..],
+        @empty_cb_calls[..],
+        @empty_cb_addrs[..],
+        @root_fns[..],
+        @obj_text[..],
+        @final_text[..],
+        @final_data[..],
+        @mutable seen_imports[..]
+    );
+    require_ok(ok_res.status == |tiv|::TIV_OK && ok_res.expected_imports == 1u64 && ok_res.expected_compiler_regions == 4u64 && ok_res.padded_data_len == 16u64);
+
+    // Negative twin 1: non-ordinary image root refused.
+    inp.is_ordinary_image_root = false;
+    let r_root: |tiv|::TerminalImageValidationResult = |tiv|::validate_terminal_image(
+        @inp,
+        @sym_kinds[..],
+        @relocs[..],
+        @placed_regions[..],
+        @root_fns[..],
+        @priv_fns[..],
+        @priv_helpers[..],
+        @namespaces[..],
+        @empty_cd_addrs[..],
+        @empty_cd_descs[..],
+        @empty_cd_cells[..],
+        @empty_nl_layouts[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_nl_addrs[..],
+        @bl_addrs[..],
+        @empty_cb_calls[..],
+        @empty_cb_addrs[..],
+        @root_fns[..],
+        @obj_text[..],
+        @final_text[..],
+        @final_data[..],
+        @mutable seen_imports[..]
+    );
+    require_ok(r_root.status == |tiv|::TIV_ERR_NOT_ORDINARY_ROOT);
+    inp.is_ordinary_image_root = true;
+
+    // Negative twin 2: Mach-O import pairing failure refused.
+    inp.macho_import_binding_pairing_ok = false;
+    let r_macho: |tiv|::TerminalImageValidationResult = |tiv|::validate_terminal_image(
+        @inp,
+        @sym_kinds[..],
+        @relocs[..],
+        @placed_regions[..],
+        @root_fns[..],
+        @priv_fns[..],
+        @priv_helpers[..],
+        @namespaces[..],
+        @empty_cd_addrs[..],
+        @empty_cd_descs[..],
+        @empty_cd_cells[..],
+        @empty_nl_layouts[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_nl_addrs[..],
+        @bl_addrs[..],
+        @empty_cb_calls[..],
+        @empty_cb_addrs[..],
+        @root_fns[..],
+        @obj_text[..],
+        @final_text[..],
+        @final_data[..],
+        @mutable seen_imports[..]
+    );
+    require_ok(r_macho.status == |tiv|::TIV_ERR_MACHO_IMPORT_PAIRING);
+    inp.macho_import_binding_pairing_ok = true;
+
+    // Negative twin 3: unclassified gap bubbles FIV_ERR_UNCLASSIFIED_GAP.
+    inp.exec_gap_count = 1u64;
+    let r_gap: |tiv|::TerminalImageValidationResult = |tiv|::validate_terminal_image(
+        @inp,
+        @sym_kinds[..],
+        @relocs[..],
+        @placed_regions[..],
+        @root_fns[..],
+        @priv_fns[..],
+        @priv_helpers[..],
+        @namespaces[..],
+        @empty_cd_addrs[..],
+        @empty_cd_descs[..],
+        @empty_cd_cells[..],
+        @empty_nl_layouts[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_nl_addrs[..],
+        @bl_addrs[..],
+        @empty_cb_calls[..],
+        @empty_cb_addrs[..],
+        @root_fns[..],
+        @obj_text[..],
+        @final_text[..],
+        @final_data[..],
+        @mutable seen_imports[..]
+    );
+    require_ok(r_gap.status == |tiv|::TIV_ERR_LAYOUT_OR_COUNTS && r_gap.sub_status == |fiv|::FIV_ERR_UNCLASSIFIED_GAP);
+    inp.exec_gap_count = 0u64;
+
+    // Negative twin 4: private function span drift refused.
+    mutable bad_priv: [|tiv|::PrivateFunctionValidationRow; 1] = priv_fns;
+    bad_priv[0u64].object_symbol_size = 0x14u64;
+    let r_priv: |tiv|::TerminalImageValidationResult = |tiv|::validate_terminal_image(
+        @inp,
+        @sym_kinds[..],
+        @relocs[..],
+        @placed_regions[..],
+        @root_fns[..],
+        @bad_priv[..],
+        @priv_helpers[..],
+        @namespaces[..],
+        @empty_cd_addrs[..],
+        @empty_cd_descs[..],
+        @empty_cd_cells[..],
+        @empty_nl_layouts[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_nl_addrs[..],
+        @bl_addrs[..],
+        @empty_cb_calls[..],
+        @empty_cb_addrs[..],
+        @root_fns[..],
+        @obj_text[..],
+        @final_text[..],
+        @final_data[..],
+        @mutable seen_imports[..]
+    );
+    require_ok(r_priv.status == |tiv|::TIV_ERR_PRIVATE_SPAN_DRIFT);
+
+    // Negative twin 5: corrupted byte-literal address target bubbles FIT_ERR_ADDRESS_MISMATCH.
+    mutable bad_final_text: [u8; 80] = final_text;
+    fit_put_u32_le(@mutable bad_final_text[..], 0x04u64, 0x00000039u32);
+    let r_bl: |tiv|::TerminalImageValidationResult = |tiv|::validate_terminal_image(
+        @inp,
+        @sym_kinds[..],
+        @relocs[..],
+        @placed_regions[..],
+        @root_fns[..],
+        @priv_fns[..],
+        @priv_helpers[..],
+        @namespaces[..],
+        @empty_cd_addrs[..],
+        @empty_cd_descs[..],
+        @empty_cd_cells[..],
+        @empty_nl_layouts[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_nl_addrs[..],
+        @bl_addrs[..],
+        @empty_cb_calls[..],
+        @empty_cb_addrs[..],
+        @root_fns[..],
+        @obj_text[..],
+        @bad_final_text[..],
+        @final_data[..],
+        @mutable seen_imports[..]
+    );
+    require_ok(r_bl.status == |tiv|::TIV_ERR_BYTE_LITERAL_TARGETS && r_bl.sub_status == |fit|::FIT_ERR_ADDRESS_MISMATCH);
 }
