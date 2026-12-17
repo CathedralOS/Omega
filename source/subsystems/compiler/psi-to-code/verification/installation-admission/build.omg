@@ -7,5 +7,10 @@ machine build(
     builder.product = BuildProduct::Package { name: "installation_admission" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bound-installations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "conditions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_control_and_spills" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_expressions" }));
     _ = builder.tests.group::<|iat|::InstallationAdmissionTests::run, |iat|::with_installation_admission_bufs>();
 }

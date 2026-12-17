@@ -1,6 +1,12 @@
 // Check the physical guard roster against the admitted callback and interrupt entries.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/installation-admission/admit_installation_guards.rs` 1:1.
 
+use {wire}/codec_bytes.omg as wire_cb;
+use {backend_target}/target_profile.omg as tp;
+use {bound_installations}/bound_installations.omg as bound_inst;
+use {installation_conditions}/interrupt_stack.omg as cond_stack;
+use {installation_conditions}/review.omg as cond_review;
+
 public const GUARD_OK: u32 = 0u32;
 public const GUARD_ERR_FOREIGN_PROGRAM: u32 = 1u32;
 public const GUARD_ERR_EXECUTION_DIFFERS: u32 = 2u32;
@@ -592,6 +598,88 @@ public machine admit_planned_guards(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data BoundGuardAdmissionOutcome [copy] {
+    status: u32;
+    helper_status: u8;
+    stack_requirement_index: u64;
+    required_stack_bytes: u64;
+    review_profile_tag: u16;
+}
+
+// Wires `bound_installations` (`require_helper`, `find_unique_stack_requirement`)
+// and `installation_conditions` (`requirement_required_bytes`, `review` profile tag
+// round-trip) into one fail-closed guard admission check.
+public machine admit_bound_interrupt_helper_and_stack_requirement(
+    helpers: @[|bound_inst|::BoundInterruptHelper],
+    stack_keys: @[|bound_inst|::StackRequirementKey],
+    stack_requirements: @[|cond_stack|::InstalledInterruptStackRequirement],
+    machine_id: u64,
+    operation_id: u64,
+    helper_kind: u8,
+    placement_index: u64,
+    target_profile: u8
+) -> BoundGuardAdmissionOutcome {
+    let helper_status: u8 = |bound_inst|::require_helper(helpers, machine_id, operation_id, helper_kind);
+    match helper_status != |bound_inst|::REQUIRE_OK {
+        true ->
+            BoundGuardAdmissionOutcome {
+                status: GUARD_ERR_UNMATCHED_OR_INVALID_REQ,
+                helper_status: helper_status,
+                stack_requirement_index: 0u64,
+                required_stack_bytes: 0u64,
+                review_profile_tag: |cond_review|::INVALID_PROFILE_TAG
+            },
+        false -> {
+            let review_tag: u16 = |cond_review|::profile_to_review_tag(target_profile);
+            let round_trip_profile: u8 = |cond_review|::review_tag_to_profile(review_tag);
+            match review_tag == |cond_review|::INVALID_PROFILE_TAG || round_trip_profile != target_profile {
+                true ->
+                    BoundGuardAdmissionOutcome {
+                        status: GUARD_ERR_FOREIGN_PROGRAM,
+                        helper_status: helper_status,
+                        stack_requirement_index: 0u64,
+                        required_stack_bytes: 0u64,
+                        review_profile_tag: review_tag
+                    },
+                false -> {
+                    let found: |wire_cb|::OptU64 = |bound_inst|::find_unique_stack_requirement(stack_keys, machine_id, operation_id, placement_index);
+                    match !found.some || found.value >= stack_requirements.length {
+                        true ->
+                            BoundGuardAdmissionOutcome {
+                                status: GUARD_ERR_UNMATCHED_OR_INVALID_REQ,
+                                helper_status: helper_status,
+                                stack_requirement_index: 0u64,
+                                required_stack_bytes: 0u64,
+                                review_profile_tag: review_tag
+                            },
+                        false -> {
+                            let req_bytes: |tp|::OptU64 = |cond_stack|::requirement_required_bytes(@stack_requirements[found.value]);
+                            match !req_bytes.some {
+                                true ->
+                                    BoundGuardAdmissionOutcome {
+                                        status: GUARD_ERR_UNMATCHED_OR_INVALID_REQ,
+                                        helper_status: helper_status,
+                                        stack_requirement_index: found.value,
+                                        required_stack_bytes: 0u64,
+                                        review_profile_tag: review_tag
+                                    },
+                                false ->
+                                    BoundGuardAdmissionOutcome {
+                                        status: GUARD_OK,
+                                        helper_status: helper_status,
+                                        stack_requirement_index: found.value,
+                                        required_stack_bytes: req_bytes.value,
+                                        review_profile_tag: review_tag
+                                    }
                             }
                         }
                     }

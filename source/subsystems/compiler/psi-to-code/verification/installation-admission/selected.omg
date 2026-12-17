@@ -2,6 +2,9 @@
 // privileged termination verification, and fault-origin classification.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/installation-admission/src/selected/{selected.rs,control.rs,fault_origins.rs}` 1:1.
 
+use {installation_admission_selected_control_and_spills}/selected_control_and_spills.omg as ctrl_spills;
+use {installation_admission_selected_expressions}/selected_expressions.omg as sel_exprs;
+
 public const SEL_OK: u32 = 0u32;
 public const SEL_ERR_INVALID_BLOCK_ARENA: u32 = 1u32;
 public const SEL_ERR_BRANCH_LEAVES_FUNCTION: u32 = 2u32;
@@ -716,6 +719,100 @@ public machine classify_fault_operation(
                     transition (is_privileged) {
                         true -> FAULT_OP_PRIVILEGED,
                         false -> FAULT_OP_OTHER
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data SelectedSpillExpressionOutcome [copy] {
+    status: u32;
+    control_status: u64;
+    spill_writer_status: u64;
+    resolved_store_id: u64;
+    operand_status: u64;
+    operand_vreg: u64;
+    expressions_equivalent: bool;
+}
+
+// Wires `installation_admission_selected_control_and_spills` (`build_control_graph`,
+// `compute_spill_entries`, `resolve_spill_writer`) and
+// `installation_admission_selected_expressions` (`lookup_unique_operand`, `expr_eq`)
+// into one fail-closed selected-code verification helper.
+public machine verify_selected_control_spill_and_expression_equivalence(
+    blocks: @[|ctrl_spills|::SelectedBlockInput],
+    block_count: u64,
+    entry_block: u64,
+    raw_positions: @[|ctrl_spills|::InstrPos],
+    pos_count: u64,
+    last_stores: @[u64],
+    reload_block: u64,
+    stores_in_reload_block: @[|ctrl_spills|::BlockStore],
+    store_count: u64,
+    load_pos: u64,
+    operands: @[|sel_exprs|::InstrOperand],
+    operand_count: u64,
+    target_operand_index: u64,
+    expr_arena: @|sel_exprs|::ExprArena,
+    lhs_expr_id: u64,
+    rhs_expr_id: u64
+) -> SelectedSpillExpressionOutcome {
+    let graph: |ctrl_spills|::ControlGraph = |ctrl_spills|::build_control_graph(blocks, block_count, entry_block, raw_positions, pos_count);
+    match graph.status != |ctrl_spills|::SCS_OK {
+        true ->
+            SelectedSpillExpressionOutcome {
+                status: SEL_ERR_INVALID_BLOCK_ARENA,
+                control_status: graph.status,
+                spill_writer_status: 0u64,
+                resolved_store_id: 0u64,
+                operand_status: 0u64,
+                operand_vreg: 0u64,
+                expressions_equivalent: false
+            },
+        false -> {
+            let flow: |ctrl_spills|::SpillFlowResult = |ctrl_spills|::compute_spill_entries(blocks, block_count, entry_block, last_stores);
+            let writer: |ctrl_spills|::ResolvedWriter = |ctrl_spills|::resolve_spill_writer(@flow, reload_block, stores_in_reload_block, store_count, load_pos);
+            match writer.status != |ctrl_spills|::SCS_OK {
+                true ->
+                    SelectedSpillExpressionOutcome {
+                        status: SEL_ERR_UNMATCHED_PHYSICAL_INSTR,
+                        control_status: graph.status,
+                        spill_writer_status: writer.status,
+                        resolved_store_id: 0u64,
+                        operand_status: 0u64,
+                        operand_vreg: 0u64,
+                        expressions_equivalent: false
+                    },
+                false -> {
+                    let lookup: |sel_exprs|::OperandLookup = |sel_exprs|::lookup_unique_operand(operands, operand_count, target_operand_index);
+                    match lookup.status != |sel_exprs|::EXPR_OK {
+                        true ->
+                            SelectedSpillExpressionOutcome {
+                                status: SEL_ERR_UNMATCHED_PHYSICAL_INSTR,
+                                control_status: graph.status,
+                                spill_writer_status: writer.status,
+                                resolved_store_id: writer.store_id,
+                                operand_status: lookup.status,
+                                operand_vreg: 0u64,
+                                expressions_equivalent: false
+                            },
+                        false -> {
+                            let eq: bool = |sel_exprs|::expr_eq(expr_arena, lhs_expr_id, rhs_expr_id, |sel_exprs|::MAX_EQ_DEPTH);
+                            let final_status: u32 = match eq {
+                                true -> SEL_OK,
+                                false -> SEL_ERR_TRAP_REALIZATION_DIFFERS
+                            };
+                            SelectedSpillExpressionOutcome {
+                                status: final_status,
+                                control_status: graph.status,
+                                spill_writer_status: writer.status,
+                                resolved_store_id: writer.store_id,
+                                operand_status: lookup.status,
+                                operand_vreg: lookup.virtual_register,
+                                expressions_equivalent: eq
+                            }
+                        }
                     }
                 }
             }

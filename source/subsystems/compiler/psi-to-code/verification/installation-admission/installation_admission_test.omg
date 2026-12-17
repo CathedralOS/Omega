@@ -1,3 +1,9 @@
+use {backend_target}/target_profile.omg as tp;
+use {bound_installations}/bound_installations.omg as bound_inst;
+use {installation_conditions}/interrupt_stack.omg as cond_stack;
+use {installation_conditions}/review.omg as cond_review;
+use {installation_admission_selected_control_and_spills}/selected_control_and_spills.omg as ctrl_spills;
+use {installation_admission_selected_expressions}/selected_expressions.omg as sel_exprs;
 use admit_installation_guards.omg as grd;
 use arrival.omg as arr;
 use authority.omg as auth;
@@ -504,5 +510,171 @@ public machine test_sorted_cpu_footprint_two_pointer_merge(
     require_true(bad_kind_dense.status == |cp|::CPU_ERR_UNKNOWN_UNIT);
     let unit_zero: [u64; 1] = [0u64];
     let bad_kind_sorted: |cp|::FinishFootprintOutcome = |cp|::finish_sorted_cpu_footprint(@bufs.cpu_model[0u64..1u64], @unit_zero[..], @empty[..], 0u32, 0u32);
-    require_true(bad_kind_sorted.status == |cp|::CPU_ERR_UNKNOWN_UNIT)
+    require_true(bad_kind_sorted.status == |cp|::CPU_ERR_UNKNOWN_UNIT);
+}
+
+public machine test_wired_bound_installations_conditions_control_and_expressions(
+    bufs: @mutable InstallationAdmissionBufs
+)
+    satisfies InstallationAdmissionTests::run
+    crashes? Trap
+{
+    let _touch_entries: u64 = bufs.entries.length;
+
+    // 1. `bound_installations` + `installation_conditions` wired through `admit_bound_interrupt_helper_and_stack_requirement`.
+    let helpers: [|bound_inst|::BoundInterruptHelper; 1] = [|bound_inst|::BoundInterruptHelper { machine_id: 7u64, operation_id: 19u64, kind: |bound_inst|::INTERRUPT_OP_CONTEXT, refusal_code: |bound_inst|::REQUIRE_OK }];
+    let stack_keys: [|bound_inst|::StackRequirementKey; 1] = [|bound_inst|::StackRequirementKey { installation_machine: 7u64, operation_id: 19u64, placement_index: 2u64, required_bytes: 512u64 }];
+    mutable stack_reqs: [|cond_stack|::InstalledInterruptStackRequirement; 1];
+    stack_reqs[0u64].installation_machine = 7u64;
+    stack_reqs[0u64].operation = 19u64;
+    stack_reqs[0u64].placement_index = 2u64;
+    stack_reqs[0u64].body_bytes = 256u64;
+    stack_reqs[0u64].bridge_bytes = 64u32;
+    stack_reqs[0u64].call_stack_bias = 32u32;
+    stack_reqs[0u64].has_arrival = true;
+    stack_reqs[0u64].arrival.domain_bytes = 512u64;
+
+    // Positive: valid helper + valid review profile (`PROFILE_LINUX_X64`) + unique stack requirement (`max(352, 512) == 512`).
+    let admitted: |grd|::BoundGuardAdmissionOutcome = |grd|::admit_bound_interrupt_helper_and_stack_requirement(
+        @helpers[..],
+        @stack_keys[..],
+        @stack_reqs[..],
+        7u64,
+        19u64,
+        |bound_inst|::INTERRUPT_OP_CONTEXT,
+        2u64,
+        |tp|::PROFILE_LINUX_X64
+    );
+    require_true(admitted.status == |grd|::GUARD_OK && admitted.helper_status == |bound_inst|::REQUIRE_OK && admitted.stack_requirement_index == 0u64
+        && admitted.required_stack_bytes == 512u64 && admitted.review_profile_tag != |cond_review|::INVALID_PROFILE_TAG);
+
+    // Negative 1: requesting INTERRUPT_OP_INSTALL as a helper fails closed (`REQUIRE_ERR_INSTALL_NOT_HELPER`).
+    let bad_kind: |grd|::BoundGuardAdmissionOutcome = |grd|::admit_bound_interrupt_helper_and_stack_requirement(
+        @helpers[..],
+        @stack_keys[..],
+        @stack_reqs[..],
+        7u64,
+        19u64,
+        |bound_inst|::INTERRUPT_OP_INSTALL,
+        2u64,
+        |tp|::PROFILE_LINUX_X64
+    );
+    require_true(bad_kind.status == |grd|::GUARD_ERR_UNMATCHED_OR_INVALID_REQ && bad_kind.helper_status == |bound_inst|::REQUIRE_ERR_INSTALL_NOT_HELPER);
+
+    // Negative 2: invalid target profile (`PROFILE_NONE`) fails closed (`GUARD_ERR_FOREIGN_PROGRAM`).
+    let bad_profile: |grd|::BoundGuardAdmissionOutcome = |grd|::admit_bound_interrupt_helper_and_stack_requirement(
+        @helpers[..],
+        @stack_keys[..],
+        @stack_reqs[..],
+        7u64,
+        19u64,
+        |bound_inst|::INTERRUPT_OP_CONTEXT,
+        2u64,
+        |tp|::PROFILE_NONE
+    );
+    require_true(bad_profile.status == |grd|::GUARD_ERR_FOREIGN_PROGRAM && bad_profile.review_profile_tag == |cond_review|::INVALID_PROFILE_TAG);
+
+    // Negative 3: unmatched placement index fails closed (`GUARD_ERR_UNMATCHED_OR_INVALID_REQ`).
+    let bad_placement: |grd|::BoundGuardAdmissionOutcome = |grd|::admit_bound_interrupt_helper_and_stack_requirement(
+        @helpers[..],
+        @stack_keys[..],
+        @stack_reqs[..],
+        7u64,
+        19u64,
+        |bound_inst|::INTERRUPT_OP_CONTEXT,
+        9u64,
+        |tp|::PROFILE_LINUX_X64
+    );
+    require_true(bad_placement.status == |grd|::GUARD_ERR_UNMATCHED_OR_INVALID_REQ);
+
+    // 2. `selected_control_and_spills` + `selected_expressions` wired through `verify_selected_control_spill_and_expression_equivalence`.
+    mutable cfg_blocks: [|ctrl_spills|::SelectedBlockInput; 2];
+    cfg_blocks[0u64].block_id = 0u64;
+    cfg_blocks[0u64].succ_count = 1u64;
+    cfg_blocks[0u64].succs[0u64] = 1u64;
+    cfg_blocks[1u64].block_id = 1u64;
+    cfg_blocks[1u64].succ_count = 0u64;
+
+    let raw_positions: [|ctrl_spills|::InstrPos; 2] = [
+        |ctrl_spills|::InstrPos { instr_id: 10u64, block_idx: 0u64, pos_idx: 0u64 },
+        |ctrl_spills|::InstrPos { instr_id: 20u64, block_idx: 1u64, pos_idx: 0u64 }
+    ];
+    let last_stores: [u64; 2] = [10u64, 0u64];
+    let reload_stores: [|ctrl_spills|::BlockStore; 1] = [|ctrl_spills|::BlockStore { position: 0u64, store_id: 10u64 }];
+    let operands: [|sel_exprs|::InstrOperand; 2] = [
+        |sel_exprs|::InstrOperand { operand_index: 0u64, virtual_register: 42u64 },
+        |sel_exprs|::InstrOperand { operand_index: 1u64, virtual_register: 99u64 }
+    ];
+
+    mutable expr_arena: |sel_exprs|::ExprArena;
+    let p_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_parameter(@mutable expr_arena, 3u64);
+    let c_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_constant(@mutable expr_arena, 16u64);
+    let off_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_offset(@mutable expr_arena, p_a.node_id, 16u64);
+    let off_b: |sel_exprs|::ExprRef = |sel_exprs|::expr_offset(@mutable expr_arena, p_a.node_id, 16u64);
+    let off_diff: |sel_exprs|::ExprRef = |sel_exprs|::expr_offset(@mutable expr_arena, p_a.node_id, 32u64);
+    require_true(p_a.status == |sel_exprs|::EXPR_OK && c_a.status == |sel_exprs|::EXPR_OK && off_a.status == |sel_exprs|::EXPR_OK && off_b.status == |sel_exprs|::EXPR_OK
+        && off_diff.status == |sel_exprs|::EXPR_OK);
+
+    // Positive: valid CFG + resolved spill writer 10 + unique operand vreg 42 + equivalent offset expressions -> SEL_OK.
+    let sel_ok: |sel|::SelectedSpillExpressionOutcome = |sel|::verify_selected_control_spill_and_expression_equivalence(
+        @cfg_blocks[..],
+        2u64,
+        0u64,
+        @raw_positions[..],
+        2u64,
+        @last_stores[..],
+        1u64,
+        @reload_stores[0u64..0u64],
+        0u64,
+        0u64,
+        @operands[..],
+        2u64,
+        0u64,
+        @expr_arena,
+        off_a.node_id,
+        off_b.node_id
+    );
+    require_true(sel_ok.status == |sel|::SEL_OK && sel_ok.resolved_store_id == 10u64 && sel_ok.operand_vreg == 42u64 && sel_ok.expressions_equivalent);
+
+    // Negative 4: non-equivalent expression fails closed with SEL_ERR_TRAP_REALIZATION_DIFFERS.
+    let sel_diff: |sel|::SelectedSpillExpressionOutcome = |sel|::verify_selected_control_spill_and_expression_equivalence(
+        @cfg_blocks[..],
+        2u64,
+        0u64,
+        @raw_positions[..],
+        2u64,
+        @last_stores[..],
+        1u64,
+        @reload_stores[0u64..0u64],
+        0u64,
+        0u64,
+        @operands[..],
+        2u64,
+        0u64,
+        @expr_arena,
+        off_a.node_id,
+        off_diff.node_id
+    );
+    require_true(sel_diff.status == |sel|::SEL_ERR_TRAP_REALIZATION_DIFFERS && !sel_diff.expressions_equivalent);
+
+    // Negative 5: missing operand index fails closed with SEL_ERR_UNMATCHED_PHYSICAL_INSTR.
+    let sel_missing_op: |sel|::SelectedSpillExpressionOutcome = |sel|::verify_selected_control_spill_and_expression_equivalence(
+        @cfg_blocks[..],
+        2u64,
+        0u64,
+        @raw_positions[..],
+        2u64,
+        @last_stores[..],
+        1u64,
+        @reload_stores[0u64..0u64],
+        0u64,
+        0u64,
+        @operands[..],
+        2u64,
+        5u64,
+        @expr_arena,
+        off_a.node_id,
+        off_b.node_id
+    );
+    require_true(sel_missing_op.status == |sel|::SEL_ERR_UNMATCHED_PHYSICAL_INSTR && sel_missing_op.operand_status == |sel_exprs|::ERR_OPERAND_NOT_UNIQUE);
 }
