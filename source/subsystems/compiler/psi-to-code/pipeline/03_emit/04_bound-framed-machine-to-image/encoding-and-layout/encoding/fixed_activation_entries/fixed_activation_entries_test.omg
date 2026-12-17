@@ -141,3 +141,100 @@ public machine test_split_switch_prepare_and_lease_lifecycle()
     assert_true(hdr.phase == |fae|::PHASE_READY && hdr.pending_publication == 0u64 && hdr.reply_destination == 0u64 && hdr.lease_payload == 0u64
         && hdr.lease_tag == 0u64 && hdr.execution_stack_top == 0u64);
 }
+
+public machine test_aarch64_fixed_activation_binary_encoders()
+    satisfies FixedActivationEntriesTests::run
+    crashes? Trap
+{
+    let layout: |fae|::FixedControlLayout = |fae|::FixedControlLayout {
+        phase: 0u32,
+        worker_context: 16u32,
+        caller_context: 256u32,
+        pending_publication: 496u32,
+        reply_destination: 504u32,
+        reply_type: 512u32,
+        reply_size: 520u32,
+        lease_payload: 528u32,
+        lease_tag: 536u32,
+        execution_stack_top: 544u32,
+        backing_base: 552u32,
+        backing_length: 560u32,
+        vector_offset: 112u32,
+        fp_control_offset: 176u32
+    };
+    mutable out: [u8; 256];
+
+    // 1. encode_aarch64_lease_get: 7 words = 28 bytes.
+    let lg: |fae|::SliceEmitResult = |fae|::encode_aarch64_lease_get(layout, @mutable out[..]);
+    assert_true(lg.ok && lg.len == 28u64);
+    assert_true(|fae|::slice_read_u32_le(@out[..], 0u64) == 0xf9400000u32); // ldr x0, [x0]
+    assert_true(|fae|::slice_read_u32_le(@out[..], 4u64) == 0x39400009u32); // ldrb w9, [x0, #0]
+    assert_true(|fae|::slice_read_u32_le(@out[..], 16u64) == 0xd4200000u32); // brk #0
+    assert_true(|fae|::slice_read_u32_le(@out[..], 20u64) == (0xf9400000u32 | ((528u32 >> 3u32) << 10u32))); // ldr x0, [x0, #528]
+    assert_true(|fae|::slice_read_u32_le(@out[..], 24u64) == 0xd65f03c0u32); // ret
+
+    // 2. encode_aarch64_open_lease: 20 words = 80 bytes (failure label at 72).
+    let ol: |fae|::SliceEmitResult = |fae|::encode_aarch64_open_lease(layout, @mutable out[..]);
+    assert_true(ol.ok && ol.len == 80u64);
+    // null_owner at offset 0 -> failure at 72 => +18 words: 0xb4000000 | (18 << 5).
+    assert_true(|fae|::slice_read_u32_le(@out[..], 0u64) == (0xb4000000u32 | (18u32 << 5u32)));
+    assert_true(|fae|::slice_read_u32_le(@out[..], 68u64) == 0xd65f03c0u32); // success ret
+    assert_true(|fae|::slice_read_u32_le(@out[..], 72u64) == 0xd2e00000u32); // movz x0, #0
+    assert_true(|fae|::slice_read_u32_le(@out[..], 76u64) == 0xd65f03c0u32); // failure ret
+
+    // 3. encode_aarch64_resume_lease: 28 words = 112 bytes (trap at 108, copy_loop at 88, back at 100 -> -3 words).
+    let rl: |fae|::SliceEmitResult = |fae|::encode_aarch64_resume_lease(layout, @mutable out[..]);
+    assert_true(rl.ok && rl.len == 112u64);
+    // skip_copy at 84 -> done_copy at 104 => +5 words.
+    assert_true(|fae|::slice_read_u32_le(@out[..], 84u64) == (0xb4000002u32 | (5u32 << 5u32)));
+    // back at 100 -> copy_loop at 88 => -3 words (0x7fffd).
+    assert_true(|fae|::slice_read_u32_le(@out[..], 100u64) == (0x54000001u32 | (0x7fffdu32 << 5u32)));
+    assert_true(|fae|::slice_read_u32_le(@out[..], 104u64) == 0xd65f03c0u32); // ret
+    assert_true(|fae|::slice_read_u32_le(@out[..], 108u64) == 0xd4200000u32); // brk #0
+
+    // 4. encode_aarch64_resume: 29 words = 116 bytes.
+    let rs: |fae|::SliceEmitResult = |fae|::encode_aarch64_resume(layout, @mutable out[..]);
+    assert_true(rs.ok && rs.len == 116u64);
+    // failure at 108 -> null_anchor at 0 => +27 words.
+    assert_true(|fae|::slice_read_u32_le(@out[..], 0u64) == (0xb4000001u32 | (27u32 << 5u32)));
+    assert_true(|fae|::slice_read_u32_le(@out[..], 104u64) == 0xd65f03c0u32); // success ret
+    assert_true(|fae|::slice_read_u32_le(@out[..], 112u64) == 0xd65f03c0u32); // failure ret
+
+    // 5. encode_aarch64_prepare: with and without argument copy.
+    let p0: |fae|::SliceEmitResult = |fae|::encode_aarch64_prepare(layout, 4096u32, 16u32, 576u32, 0u32, @mutable out[..]);
+    assert_true(p0.ok && p0.len >= 100u64 && p0.len <= 200u64 && (p0.len & 3u64) == 0u64);
+    let p0_ret_ok: bool = match p0.len >= 4u64 && p0.len <= 200u64 {
+        true -> |fae|::slice_read_u32_le(@out[..], p0.len - 4u64) == 0xd65f03c0u32,
+        false -> false
+    };
+    assert_true(p0_ret_ok);
+
+    let p16: |fae|::SliceEmitResult = |fae|::encode_aarch64_prepare(layout, 4096u32, 16u32, 576u32, 16u32, @mutable out[..]);
+    let p16_ok: bool = match p0.len <= 200u64 {
+        true -> p16.ok && p16.len == p0.len + 32u64,
+        false -> false
+    };
+    assert_true(p16_ok);
+
+    // 6. Negative twins: non-power-of-two alignment, unaligned u64 layout offset, tiny output buffer.
+    assert_true(!|fae|::encode_aarch64_prepare(layout, 4096u32, 12u32, 576u32, 0u32, @mutable out[..]).ok);
+    mutable tiny: [u8; 20];
+    assert_true(!|fae|::encode_aarch64_lease_get(layout, @mutable tiny[..]).ok);
+    let bad_layout: |fae|::FixedControlLayout = |fae|::FixedControlLayout {
+        phase: 0u32,
+        worker_context: 16u32,
+        caller_context: 256u32,
+        pending_publication: 496u32,
+        reply_destination: 504u32,
+        reply_type: 512u32,
+        reply_size: 520u32,
+        lease_payload: 529u32,
+        lease_tag: 536u32,
+        execution_stack_top: 544u32,
+        backing_base: 552u32,
+        backing_length: 560u32,
+        vector_offset: 112u32,
+        fp_control_offset: 176u32
+    };
+    assert_true(!|fae|::encode_aarch64_lease_get(bad_layout, @mutable out[..]).ok);
+}

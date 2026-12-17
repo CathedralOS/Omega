@@ -605,3 +605,489 @@ public machine apply_resume_lease(
         }
     }
 }
+
+public data FixedControlLayout [copy] {
+    phase: u32;
+    worker_context: u32;
+    caller_context: u32;
+    pending_publication: u32;
+    reply_destination: u32;
+    reply_type: u32;
+    reply_size: u32;
+    lease_payload: u32;
+    lease_tag: u32;
+    execution_stack_top: u32;
+    backing_base: u32;
+    backing_length: u32;
+    vector_offset: u32;
+    fp_control_offset: u32;
+}
+
+public data SliceEmitResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+machine slice_write_u32_le(
+    out: @mutable [u8],
+    offset: u64,
+    v: u32
+)
+    requires out.length >= 4u64 && offset <= out.length - 4u64
+{
+    out[offset] = (v & 255u32) as u8;
+    out[offset + 1u64] = ((v >> 8u32) & 255u32) as u8;
+    out[offset + 2u64] = ((v >> 16u32) & 255u32) as u8;
+    out[offset + 3u64] = ((v >> 24u32) & 255u32) as u8;
+}
+
+public machine slice_read_u32_le(
+    out: @[u8],
+    offset: u64
+) -> u32 {
+    match out.length >= 4u64 && offset <= out.length - 4u64 {
+        false -> 0u32,
+        true -> (out[offset] as u32) | ((out[offset + 1u64] as u32) << 8u32) | ((out[offset + 2u64] as u32) << 16u32) | ((out[offset + 3u64] as u32) << 24u32)
+    }
+}
+
+machine slice_push_u32(
+    out: @mutable [u8],
+    cur: SliceEmitResult,
+    insn: u32
+) -> SliceEmitResult {
+    match !cur.ok || out.length < 4u64 || cur.len > out.length - 4u64 {
+        true -> SliceEmitResult { ok: false, len: cur.len },
+        false -> {
+            slice_write_u32_le(out, cur.len, insn);
+            SliceEmitResult { ok: true, len: cur.len + 4u64 }
+        }
+    }
+}
+
+machine slice_patch_branch19(
+    out: @mutable [u8],
+    offset: u64,
+    destination: u64
+) -> bool {
+    match (offset & 3u64) != 0u64 || (destination & 3u64) != 0u64 || out.length < 4u64 || offset > out.length - 4u64 {
+        true -> false,
+        false -> {
+            let base: u32 = slice_read_u32_le(@out[..], offset);
+            let cleared: u32 = base & 0xff00001fu32;
+            match destination >= offset {
+                true -> {
+                    let words: u64 = (destination - offset) >> 2u64;
+                    match words >= 0x40000u64 {
+                        true -> false,
+                        false -> {
+                            slice_write_u32_le(out, offset, cleared | (((words as u32) & 0x7ffffu32) << 5u32));
+                            true
+                        }
+                    }
+                },
+                false -> {
+                    let words: u64 = (offset - destination) >> 2u64;
+                    match words > 0x40000u64 {
+                        true -> false,
+                        false -> {
+                            let enc: u32 = ((0x80000u64 - words) & 0x7ffffu64) as u32;
+                            slice_write_u32_le(out, offset, cleared | (enc << 5u32));
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slice_mov_imm64_hw(
+    out: @mutable [u8],
+    cur: SliceEmitResult,
+    rd: u32,
+    imm: u64,
+    hw: u32,
+    emitted: bool
+) -> SliceEmitResult
+    requires hw <= 4u32
+    terminates by 4u32 - hw
+{
+    transition hw < 4u32 {
+        false -> cur,
+        true -> {
+            let shift: u64 = (hw * 16u32) as u64;
+            let chunk: u32 = ((imm >> shift) & 0xffffu64) as u32;
+            match chunk != 0u32 || (hw == 3u32 && !emitted) {
+                false -> slice_mov_imm64_hw(out, cur, rd, imm, hw + 1u32, emitted),
+                true -> {
+                    let op: u32 = match emitted {
+                        false -> 0xd2800000u32,
+                        true -> 0xf2800000u32
+                    };
+                    let next: SliceEmitResult = slice_push_u32(out, cur, op | (hw << 21u32) | (chunk << 5u32) | (rd & 31u32));
+                    slice_mov_imm64_hw(out, next, rd, imm, hw + 1u32, true)
+                }
+            }
+        }
+    }
+}
+
+machine slice_mov_imm64(
+    out: @mutable [u8],
+    cur: SliceEmitResult,
+    rd: u32,
+    imm: u64
+) -> SliceEmitResult {
+    slice_mov_imm64_hw(out, cur, rd, imm, 0u32, false)
+}
+
+machine slice_ldr_u64(
+    out: @mutable [u8],
+    cur: SliceEmitResult,
+    rt: u32,
+    rn: u32,
+    offset: u32
+) -> SliceEmitResult {
+    let imm12: u32 = offset >> 3u32;
+    match !cur.ok || (offset & 7u32) != 0u32 || imm12 >= 4096u32 {
+        true -> SliceEmitResult { ok: false, len: cur.len },
+        false -> slice_push_u32(out, cur, 0xf9400000u32 | ((imm12 & 0xfffu32) << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32))
+    }
+}
+
+machine slice_str_u64(
+    out: @mutable [u8],
+    cur: SliceEmitResult,
+    rt: u32,
+    rn: u32,
+    offset: u32
+) -> SliceEmitResult {
+    let imm12: u32 = offset >> 3u32;
+    match !cur.ok || (offset & 7u32) != 0u32 || imm12 >= 4096u32 {
+        true -> SliceEmitResult { ok: false, len: cur.len },
+        false -> slice_push_u32(out, cur, 0xf9000000u32 | ((imm12 & 0xfffu32) << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32))
+    }
+}
+
+machine slice_ldrb_u8(
+    out: @mutable [u8],
+    cur: SliceEmitResult,
+    rt: u32,
+    rn: u32,
+    offset: u32
+) -> SliceEmitResult {
+    match !cur.ok || offset >= 4096u32 {
+        true -> SliceEmitResult { ok: false, len: cur.len },
+        false -> slice_push_u32(out, cur, 0x39400000u32 | (offset << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32))
+    }
+}
+
+machine slice_strb_u8(
+    out: @mutable [u8],
+    cur: SliceEmitResult,
+    rt: u32,
+    rn: u32,
+    offset: u32
+) -> SliceEmitResult {
+    match !cur.ok || offset >= 4096u32 {
+        true -> SliceEmitResult { ok: false, len: cur.len },
+        false -> slice_push_u32(out, cur, 0x39000000u32 | (offset << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32))
+    }
+}
+
+machine slice_set_phase(
+    out: @mutable [u8],
+    cur: SliceEmitResult,
+    owner_reg: u32,
+    layout: FixedControlLayout,
+    phase: u8
+) -> SliceEmitResult {
+    let s1: SliceEmitResult = slice_mov_imm64(out, cur, 9u32, phase as u64);
+    slice_strb_u8(out, s1, 9u32, owner_reg, layout.phase)
+}
+
+machine slice_expect_phase(
+    out: @mutable [u8],
+    cur: SliceEmitResult,
+    owner_reg: u32,
+    layout: FixedControlLayout,
+    phase: u8
+) -> SliceEmitResult {
+    let s1: SliceEmitResult = slice_ldrb_u8(out, cur, 9u32, owner_reg, layout.phase);
+    let s2: SliceEmitResult = slice_push_u32(out, s1, 0xf100001fu32 | (((phase as u32) & 0xfffu32) << 10u32) | (9u32 << 5u32));
+    let s3: SliceEmitResult = slice_push_u32(out, s2, 0x54000040u32 | AARCH64_COND_EQ);
+    slice_push_u32(out, s3, 0xd4200000u32)
+}
+
+// Mirrors `aarch64.rs::encode_lease_get`.
+public machine encode_aarch64_lease_get(
+    layout: FixedControlLayout,
+    out: @mutable [u8]
+) -> SliceEmitResult {
+    let s0: SliceEmitResult = SliceEmitResult { ok: true, len: 0u64 };
+    let s1: SliceEmitResult = slice_ldr_u64(out, s0, 0u32, 0u32, 0u32);
+    let s2: SliceEmitResult = slice_expect_phase(out, s1, 0u32, layout, PHASE_LEASED);
+    let s3: SliceEmitResult = slice_ldr_u64(out, s2, 0u32, 0u32, layout.lease_payload);
+    slice_push_u32(out, s3, 0xd65f03c0u32)
+}
+
+// Mirrors `aarch64.rs::encode_open_lease`.
+public machine encode_aarch64_open_lease(
+    layout: FixedControlLayout,
+    out: @mutable [u8]
+) -> SliceEmitResult {
+    let s0: SliceEmitResult = SliceEmitResult { ok: true, len: 0u64 };
+    let null_owner: u64 = s0.len;
+    let s1: SliceEmitResult = slice_push_u32(out, s0, 0xb4000000u32);
+    let null_anchor: u64 = s1.len;
+    let s2: SliceEmitResult = slice_push_u32(out, s1, 0xb4000001u32);
+    let s3: SliceEmitResult = slice_ldrb_u8(out, s2, 9u32, 0u32, layout.phase);
+    let s4: SliceEmitResult = slice_push_u32(out, s3, 0xf100001fu32 | ((PHASE_PARKED as u32) << 10u32) | (9u32 << 5u32));
+    let wrong_phase: u64 = s4.len;
+    let s5: SliceEmitResult = slice_push_u32(out, s4, 0x54000000u32 | AARCH64_COND_NE);
+    let s6: SliceEmitResult = slice_ldr_u64(out, s5, 9u32, 0u32, layout.pending_publication);
+    let s7: SliceEmitResult = slice_push_u32(out, s6, 0xeb00001fu32 | (1u32 << 16u32) | (9u32 << 5u32));
+    let wrong_anchor: u64 = s7.len;
+    let s8: SliceEmitResult = slice_push_u32(out, s7, 0x54000000u32 | AARCH64_COND_NE);
+    let s9: SliceEmitResult = slice_ldr_u64(out, s8, 9u32, 0u32, layout.reply_type);
+    let s10: SliceEmitResult = slice_push_u32(out, s9, 0xeb00001fu32 | (2u32 << 16u32) | (9u32 << 5u32));
+    let wrong_type: u64 = s10.len;
+    let s11: SliceEmitResult = slice_push_u32(out, s10, 0x54000000u32 | AARCH64_COND_NE);
+    let s12: SliceEmitResult = slice_ldr_u64(out, s11, 9u32, 0u32, layout.lease_tag);
+    let s13: SliceEmitResult = slice_push_u32(out, s12, 0xeb00001fu32 | (3u32 << 16u32) | (9u32 << 5u32));
+    let wrong_tag: u64 = s13.len;
+    let s14: SliceEmitResult = slice_push_u32(out, s13, 0x54000000u32 | AARCH64_COND_NE);
+    let s15: SliceEmitResult = slice_set_phase(out, s14, 0u32, layout, PHASE_LEASED);
+    let s16: SliceEmitResult = slice_mov_imm64(out, s15, 0u32, 1u64);
+    let s17: SliceEmitResult = slice_push_u32(out, s16, 0xd65f03c0u32);
+    let failure: u64 = s17.len;
+    let s18: SliceEmitResult = slice_mov_imm64(out, s17, 0u32, 0u64);
+    let s19: SliceEmitResult = slice_push_u32(out, s18, 0xd65f03c0u32);
+    match !s19.ok {
+        true -> SliceEmitResult { ok: false, len: 0u64 },
+        false -> {
+            let p0: bool = slice_patch_branch19(out, null_owner, failure);
+            let p1: bool = slice_patch_branch19(out, null_anchor, failure);
+            let p2: bool = slice_patch_branch19(out, wrong_phase, failure);
+            let p3: bool = slice_patch_branch19(out, wrong_anchor, failure);
+            let p4: bool = slice_patch_branch19(out, wrong_type, failure);
+            let p5: bool = slice_patch_branch19(out, wrong_tag, failure);
+            match p0 && p1 && p2 && p3 && p4 && p5 {
+                true -> s19,
+                false -> SliceEmitResult { ok: false, len: 0u64 }
+            }
+        }
+    }
+}
+
+// Mirrors `aarch64.rs::encode_resume_lease`.
+public machine encode_aarch64_resume_lease(
+    layout: FixedControlLayout,
+    out: @mutable [u8]
+) -> SliceEmitResult {
+    let s0: SliceEmitResult = SliceEmitResult { ok: true, len: 0u64 };
+    let s1: SliceEmitResult = slice_expect_phase(out, s0, 0u32, layout, PHASE_LEASED);
+    let s2: SliceEmitResult = slice_ldr_u64(out, s1, 9u32, 0u32, layout.reply_type);
+    let s3: SliceEmitResult = slice_push_u32(out, s2, 0xeb00001fu32 | (3u32 << 16u32) | (9u32 << 5u32));
+    let wrong_type: u64 = s3.len;
+    let s4: SliceEmitResult = slice_push_u32(out, s3, 0x54000000u32 | AARCH64_COND_NE);
+    let s5: SliceEmitResult = slice_ldr_u64(out, s4, 9u32, 0u32, layout.reply_size);
+    let s6: SliceEmitResult = slice_push_u32(out, s5, 0xeb00001fu32 | (2u32 << 16u32) | (9u32 << 5u32));
+    let wrong_size: u64 = s6.len;
+    let s7: SliceEmitResult = slice_push_u32(out, s6, 0x54000000u32 | AARCH64_COND_NE);
+    let s8: SliceEmitResult = slice_ldr_u64(out, s7, 9u32, 0u32, layout.lease_tag);
+    let s9: SliceEmitResult = slice_push_u32(out, s8, 0xeb00001fu32 | (4u32 << 16u32) | (9u32 << 5u32));
+    let wrong_tag: u64 = s9.len;
+    let s10: SliceEmitResult = slice_push_u32(out, s9, 0x54000000u32 | AARCH64_COND_NE);
+
+    let s11: SliceEmitResult = slice_set_phase(out, s10, 0u32, layout, PHASE_READY);
+    let s12: SliceEmitResult = slice_ldr_u64(out, s11, 12u32, 0u32, layout.reply_destination);
+    let s13: SliceEmitResult = slice_str_u64(out, s12, 31u32, 0u32, layout.pending_publication);
+    let s14: SliceEmitResult = slice_str_u64(out, s13, 31u32, 0u32, layout.reply_destination);
+    let s15: SliceEmitResult = slice_str_u64(out, s14, 31u32, 0u32, layout.lease_payload);
+    let s16: SliceEmitResult = slice_str_u64(out, s15, 31u32, 0u32, layout.lease_tag);
+    let s17: SliceEmitResult = slice_str_u64(out, s16, 31u32, 0u32, layout.execution_stack_top);
+
+    let skip_copy: u64 = s17.len;
+    let s18: SliceEmitResult = slice_push_u32(out, s17, 0xb4000002u32);
+    let copy_loop: u64 = s18.len;
+    let s19: SliceEmitResult = slice_push_u32(out, s18, 0x38401400u32 | (1u32 << 5u32) | 11u32);
+    let s20: SliceEmitResult = slice_push_u32(out, s19, 0x38001400u32 | (12u32 << 5u32) | 11u32);
+    let s21: SliceEmitResult = slice_push_u32(out, s20, 0xf1000400u32 | (2u32 << 5u32) | 2u32);
+    let back: u64 = s21.len;
+    let s22: SliceEmitResult = slice_push_u32(out, s21, 0x54000000u32 | AARCH64_COND_NE);
+    let done_copy: u64 = s22.len;
+    let s23: SliceEmitResult = slice_push_u32(out, s22, 0xd65f03c0u32);
+    let trap: u64 = s23.len;
+    let s24: SliceEmitResult = slice_push_u32(out, s23, 0xd4200000u32);
+    match !s24.ok {
+        true -> SliceEmitResult { ok: false, len: 0u64 },
+        false -> {
+            let p0: bool = slice_patch_branch19(out, back, copy_loop);
+            let p1: bool = slice_patch_branch19(out, skip_copy, done_copy);
+            let p2: bool = slice_patch_branch19(out, wrong_type, trap);
+            let p3: bool = slice_patch_branch19(out, wrong_size, trap);
+            let p4: bool = slice_patch_branch19(out, wrong_tag, trap);
+            match p0 && p1 && p2 && p3 && p4 {
+                true -> s24,
+                false -> SliceEmitResult { ok: false, len: 0u64 }
+            }
+        }
+    }
+}
+
+// Mirrors `aarch64.rs::encode_resume`.
+public machine encode_aarch64_resume(
+    layout: FixedControlLayout,
+    out: @mutable [u8]
+) -> SliceEmitResult {
+    let s0: SliceEmitResult = SliceEmitResult { ok: true, len: 0u64 };
+    let null_anchor: u64 = s0.len;
+    let s1: SliceEmitResult = slice_push_u32(out, s0, 0xb4000001u32);
+    let s2: SliceEmitResult = slice_ldrb_u8(out, s1, 9u32, 0u32, layout.phase);
+    let s3: SliceEmitResult = slice_push_u32(out, s2, 0xf100001fu32 | ((PHASE_PARKED as u32) << 10u32) | (9u32 << 5u32));
+    let wrong_phase: u64 = s3.len;
+    let s4: SliceEmitResult = slice_push_u32(out, s3, 0x54000000u32 | AARCH64_COND_NE);
+    let s5: SliceEmitResult = slice_ldr_u64(out, s4, 9u32, 0u32, layout.pending_publication);
+    let s6: SliceEmitResult = slice_push_u32(out, s5, 0xeb00001fu32 | (1u32 << 16u32) | (9u32 << 5u32));
+    let wrong_anchor: u64 = s6.len;
+    let s7: SliceEmitResult = slice_push_u32(out, s6, 0x54000000u32 | AARCH64_COND_NE);
+    let s8: SliceEmitResult = slice_ldr_u64(out, s7, 9u32, 0u32, layout.reply_type);
+    let s9: SliceEmitResult = slice_push_u32(out, s8, 0xeb00001fu32 | (4u32 << 16u32) | (9u32 << 5u32));
+    let wrong_type: u64 = s9.len;
+    let s10: SliceEmitResult = slice_push_u32(out, s9, 0x54000000u32 | AARCH64_COND_NE);
+    let s11: SliceEmitResult = slice_ldr_u64(out, s10, 9u32, 0u32, layout.reply_size);
+    let s12: SliceEmitResult = slice_push_u32(out, s11, 0xeb00001fu32 | (3u32 << 16u32) | (9u32 << 5u32));
+    let wrong_size: u64 = s12.len;
+    let s13: SliceEmitResult = slice_push_u32(out, s12, 0x54000000u32 | AARCH64_COND_NE);
+    let s14: SliceEmitResult = slice_ldr_u64(out, s13, 9u32, 0u32, layout.lease_tag);
+    let wrong_lease: u64 = s14.len;
+    let s15: SliceEmitResult = slice_push_u32(out, s14, 0xb5000009u32);
+
+    let s16: SliceEmitResult = slice_set_phase(out, s15, 0u32, layout, PHASE_READY);
+    let s17: SliceEmitResult = slice_ldr_u64(out, s16, 12u32, 0u32, layout.reply_destination);
+    let s18: SliceEmitResult = slice_str_u64(out, s17, 31u32, 0u32, layout.pending_publication);
+    let s19: SliceEmitResult = slice_str_u64(out, s18, 31u32, 0u32, layout.reply_destination);
+    let skip_copy: u64 = s19.len;
+    let s20: SliceEmitResult = slice_push_u32(out, s19, 0xb4000003u32);
+    let copy_loop: u64 = s20.len;
+    let s21: SliceEmitResult = slice_push_u32(out, s20, 0x38401400u32 | (2u32 << 5u32) | 11u32);
+    let s22: SliceEmitResult = slice_push_u32(out, s21, 0x38001400u32 | (12u32 << 5u32) | 11u32);
+    let s23: SliceEmitResult = slice_push_u32(out, s22, 0xf1000400u32 | (3u32 << 5u32) | 3u32);
+    let back: u64 = s23.len;
+    let s24: SliceEmitResult = slice_push_u32(out, s23, 0x54000000u32 | AARCH64_COND_NE);
+    let done_copy: u64 = s24.len;
+    let s25: SliceEmitResult = slice_mov_imm64(out, s24, 0u32, 1u64);
+    let s26: SliceEmitResult = slice_push_u32(out, s25, 0xd65f03c0u32);
+    let failure: u64 = s26.len;
+    let s27: SliceEmitResult = slice_mov_imm64(out, s26, 0u32, 0u64);
+    let s28: SliceEmitResult = slice_push_u32(out, s27, 0xd65f03c0u32);
+    match !s28.ok {
+        true -> SliceEmitResult { ok: false, len: 0u64 },
+        false -> {
+            let p0: bool = slice_patch_branch19(out, back, copy_loop);
+            let p1: bool = slice_patch_branch19(out, skip_copy, done_copy);
+            let p2: bool = slice_patch_branch19(out, null_anchor, failure);
+            let p3: bool = slice_patch_branch19(out, wrong_phase, failure);
+            let p4: bool = slice_patch_branch19(out, wrong_anchor, failure);
+            let p5: bool = slice_patch_branch19(out, wrong_type, failure);
+            let p6: bool = slice_patch_branch19(out, wrong_size, failure);
+            let p7: bool = slice_patch_branch19(out, wrong_lease, failure);
+            match p0 && p1 && p2 && p3 && p4 && p5 && p6 && p7 {
+                true -> s28,
+                false -> SliceEmitResult { ok: false, len: 0u64 }
+            }
+        }
+    }
+}
+
+// Mirrors `aarch64.rs::encode_prepare`.
+public machine encode_aarch64_prepare(
+    layout: FixedControlLayout,
+    stack_top: u32,
+    alignment: u32,
+    argument_offset: u32,
+    argument_bytes: u32,
+    out: @mutable [u8]
+) -> SliceEmitResult {
+    match alignment == 0u32 || (alignment & (alignment - 1u32)) != 0u32 {
+        true -> SliceEmitResult { ok: false, len: 0u64 },
+        false -> {
+            let s0: SliceEmitResult = SliceEmitResult { ok: true, len: 0u64 };
+            let rej_null: u64 = s0.len;
+            let s1: SliceEmitResult = slice_push_u32(out, s0, 0xb4000000u32);
+            let s2: SliceEmitResult = slice_push_u32(out, s1, 0xaa0003e0u32 | 9u32);
+            let s3: SliceEmitResult = slice_push_u32(out, s2, 0xab000000u32 | (1u32 << 16u32) | 10u32);
+            let rej_end: u64 = s3.len;
+            let s4: SliceEmitResult = slice_push_u32(out, s3, 0x54000000u32 | AARCH64_COND_CS);
+            let align_m1: u64 = (alignment - 1u32) as u64;
+            let s5: SliceEmitResult = slice_mov_imm64(out, s4, 11u32, align_m1);
+            let s6: SliceEmitResult = slice_push_u32(out, s5, 0xab000000u32 | (11u32 << 16u32));
+            let rej_align: u64 = s6.len;
+            let s7: SliceEmitResult = slice_push_u32(out, s6, 0x54000000u32 | AARCH64_COND_CS);
+            let neg_align: u64 = MAX_U64 - align_m1;
+            let s8: SliceEmitResult = slice_mov_imm64(out, s7, 11u32, neg_align);
+            let s9: SliceEmitResult = slice_push_u32(out, s8, 0x8a000000u32 | (11u32 << 16u32));
+            let s10: SliceEmitResult = slice_push_u32(out, s9, 0xeb000000u32 | (10u32 << 5u32) | 10u32);
+            let rej_rem: u64 = s10.len;
+            let s11: SliceEmitResult = slice_push_u32(out, s10, 0x54000000u32 | AARCH64_COND_CC);
+            let s12: SliceEmitResult = slice_mov_imm64(out, s11, 11u32, stack_top as u64);
+            let s13: SliceEmitResult = slice_push_u32(out, s12, 0xeb00001fu32 | (11u32 << 16u32) | (10u32 << 5u32));
+            let rej_top: u64 = s13.len;
+            let s14: SliceEmitResult = slice_push_u32(out, s13, 0x54000000u32 | AARCH64_COND_CC);
+
+            let s15: SliceEmitResult = slice_str_u64(out, s14, 9u32, 0u32, layout.backing_base);
+            let s16: SliceEmitResult = slice_str_u64(out, s15, 1u32, 0u32, layout.backing_length);
+            let s17: SliceEmitResult = slice_set_phase(out, s16, 0u32, layout, PHASE_READY);
+            let s18: SliceEmitResult = slice_str_u64(out, s17, 31u32, 0u32, layout.worker_context);
+            let s19: SliceEmitResult = slice_str_u64(out, s18, 31u32, 0u32, layout.pending_publication);
+            let s20: SliceEmitResult = slice_str_u64(out, s19, 31u32, 0u32, layout.reply_destination);
+            let s21: SliceEmitResult = slice_str_u64(out, s20, 31u32, 0u32, layout.reply_type);
+            let s22: SliceEmitResult = slice_str_u64(out, s21, 31u32, 0u32, layout.reply_size);
+            let s23: SliceEmitResult = slice_str_u64(out, s22, 31u32, 0u32, layout.lease_payload);
+            let s24: SliceEmitResult = slice_str_u64(out, s23, 31u32, 0u32, layout.lease_tag);
+            let s25: SliceEmitResult = slice_str_u64(out, s24, 31u32, 0u32, layout.execution_stack_top);
+
+            let s_after_arg: SliceEmitResult = match argument_bytes == 0u32 {
+                true -> s25,
+                false -> {
+                    let a0: SliceEmitResult = slice_mov_imm64(out, s25, 11u32, argument_offset as u64);
+                    let a1: SliceEmitResult = slice_push_u32(out, a0, 0x8b000000u32 | (11u32 << 16u32) | 12u32);
+                    let a2: SliceEmitResult = slice_push_u32(out, a1, 0xaa0003e0u32 | (2u32 << 16u32) | 13u32);
+                    let a3: SliceEmitResult = slice_mov_imm64(out, a2, 14u32, argument_bytes as u64);
+                    let copy_loop: u64 = a3.len;
+                    let a4: SliceEmitResult = slice_push_u32(out, a3, 0x38401400u32 | (13u32 << 5u32) | 15u32);
+                    let a5: SliceEmitResult = slice_push_u32(out, a4, 0x38001400u32 | (12u32 << 5u32) | 15u32);
+                    let a6: SliceEmitResult = slice_push_u32(out, a5, 0xf1000400u32 | (14u32 << 5u32) | 14u32);
+                    let back: u64 = a6.len;
+                    let a7: SliceEmitResult = slice_push_u32(out, a6, 0x54000000u32 | AARCH64_COND_NE);
+                    match a7.ok && slice_patch_branch19(out, back, copy_loop) {
+                        true -> a7,
+                        false -> SliceEmitResult { ok: false, len: 0u64 }
+                    }
+                }
+            };
+            let s26: SliceEmitResult = slice_push_u32(out, s_after_arg, 0xaa0003e0u32 | 2u32);
+            let s27: SliceEmitResult = slice_mov_imm64(out, s26, 0u32, 1u64);
+            let s28: SliceEmitResult = slice_push_u32(out, s27, 0xd65f03c0u32);
+            let failure: u64 = s28.len;
+            let s29: SliceEmitResult = slice_mov_imm64(out, s28, 0u32, 0u64);
+            let s30: SliceEmitResult = slice_push_u32(out, s29, 0xd65f03c0u32);
+            match !s30.ok {
+                true -> SliceEmitResult { ok: false, len: 0u64 },
+                false -> {
+                    let p0: bool = slice_patch_branch19(out, rej_null, failure);
+                    let p1: bool = slice_patch_branch19(out, rej_end, failure);
+                    let p2: bool = slice_patch_branch19(out, rej_align, failure);
+                    let p3: bool = slice_patch_branch19(out, rej_rem, failure);
+                    let p4: bool = slice_patch_branch19(out, rej_top, failure);
+                    match p0 && p1 && p2 && p3 && p4 {
+                        true -> s30,
+                        false -> SliceEmitResult { ok: false, len: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
