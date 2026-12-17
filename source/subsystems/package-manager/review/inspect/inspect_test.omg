@@ -11,6 +11,7 @@ use policy_authority_render.omg as par;
 use policy_sections_render.omg as psr;
 use policy_baseline_render.omg as pbr;
 use policy_rendering.omg as pol;
+use inspect_packages.omg as ipkg;
 
 public data ReviewInspectTestBufs {
     out_buf: [u8; 2048];
@@ -2808,4 +2809,399 @@ public machine test_render_policy_baseline_summary_verbose_and_refusals(
     assert_true(bad_nat_out.failed);
     assert_true(bad_nat_out.error_code == |pbr|::REPORT_ERR_NATIVE_BINDING_INVALID);
     assert_true(bufs.out_buf.length == 2048u64);
+}
+
+public machine test_inspect_packages_transaction_and_sources_orchestration(
+    bufs: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap
+{
+    let pool_mut: @mutable [u8] = @mutable bufs.secondary_out_buf[0u64..512u64];
+    let s_arm: |ren|::TextSpan = inspect_copy_pool(pool_mut, 0u64, "linux_arm64");
+    let s_x64: |ren|::TextSpan = inspect_copy_pool(pool_mut, 32u64, "linux_x86_64");
+    let s_mac: |ren|::TextSpan = inspect_copy_pool(pool_mut, 64u64, "macos_arm64");
+    let s_win: |ren|::TextSpan = inspect_copy_pool(pool_mut, 96u64, "windows_x86_64");
+    let s_root: |ren|::TextSpan = inspect_copy_pool(pool_mut, 128u64, "/workspace/app");
+    let s_other: |ren|::TextSpan = inspect_copy_pool(pool_mut, 160u64, "/workspace/other");
+    let s_drift: |ren|::TextSpan = inspect_copy_pool(pool_mut, 192u64, "executed source graph differs from the accepted graph");
+    let s_app: |ren|::TextSpan = inspect_copy_pool(pool_mut, 260u64, "app");
+    let pool: @[u8] = @bufs.secondary_out_buf[0u64..512u64];
+
+    let t_arm: |ipkg|::TargetIdentityEntry = |ipkg|::TargetIdentityEntry { target_id: 1u32, identity_span: s_arm };
+    let t_x64: |ipkg|::TargetIdentityEntry = |ipkg|::TargetIdentityEntry { target_id: 2u32, identity_span: s_x64 };
+    let t_mac: |ipkg|::TargetIdentityEntry = |ipkg|::TargetIdentityEntry { target_id: 3u32, identity_span: s_mac };
+    let t_win: |ipkg|::TargetIdentityEntry = |ipkg|::TargetIdentityEntry { target_id: 4u32, identity_span: s_win };
+
+    let accepted: [|ipkg|::TargetIdentityEntry; 3] = [t_arm, t_x64, t_mac];
+    let empty_req: [|ipkg|::TargetIdentityEntry; 1] = [t_x64];
+    mutable selected_buf: [|ipkg|::TargetIdentityEntry; 16];
+
+    // 1a. Empty request with accepted lock selects all accepted targets.
+    let sel_acc: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets(
+        @empty_req[0u64..0u64],
+        true,
+        @accepted[0u64..3u64],
+        true,
+        t_x64,
+        pool,
+        @mutable selected_buf
+    );
+    assert_true(sel_acc.status == |ipkg|::INSPECT_OK && sel_acc.count == 3u64);
+    assert_true(selected_buf[0u64].target_id == 1u32 && selected_buf[1u64].target_id == 2u32 && selected_buf[2u64].target_id == 3u32);
+
+    // 1b. Empty request without lock selects host target, or refuses when host is unsupported.
+    let sel_host: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets(
+        @empty_req[0u64..0u64],
+        false,
+        @accepted[0u64..0u64],
+        true,
+        t_x64,
+        pool,
+        @mutable selected_buf
+    );
+    assert_true(sel_host.status == |ipkg|::INSPECT_OK && sel_host.count == 1u64 && selected_buf[0u64].target_id == 2u32);
+    let sel_no_host: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets(
+        @empty_req[0u64..0u64],
+        false,
+        @accepted[0u64..0u64],
+        false,
+        t_x64,
+        pool,
+        @mutable selected_buf
+    );
+    assert_true(sel_no_host.status == |ipkg|::INSPECT_ERR_NO_HOST_PROFILE);
+
+    // 1c. Unsorted multi-target request sorts canonically by identity bytes.
+    let unsorted_req: [|ipkg|::TargetIdentityEntry; 3] = [t_mac, t_arm, t_x64];
+    let sel_sorted: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets(
+        @unsorted_req[0u64..3u64],
+        true,
+        @accepted[0u64..3u64],
+        true,
+        t_x64,
+        pool,
+        @mutable selected_buf
+    );
+    assert_true(sel_sorted.status == |ipkg|::INSPECT_OK && sel_sorted.count == 3u64);
+    assert_true(selected_buf[0u64].target_id == 1u32 && selected_buf[1u64].target_id == 2u32 && selected_buf[2u64].target_id == 3u32);
+
+    // 1d. Duplicate target (non-adjacent before sort) refused.
+    let dup_req: [|ipkg|::TargetIdentityEntry; 3] = [t_x64, t_arm, t_x64];
+    let sel_dup: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets(
+        @dup_req[0u64..3u64],
+        true,
+        @accepted[0u64..3u64],
+        true,
+        t_x64,
+        pool,
+        @mutable selected_buf
+    );
+    assert_true(sel_dup.status == |ipkg|::INSPECT_ERR_DUPLICATE_TARGET);
+
+    // 1e. Target absent from accepted lock refused with exact offending target_id.
+    let missing_req: [|ipkg|::TargetIdentityEntry; 2] = [t_x64, t_win];
+    let sel_missing: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets(
+        @missing_req[0u64..2u64],
+        true,
+        @accepted[0u64..3u64],
+        true,
+        t_x64,
+        pool,
+        @mutable selected_buf
+    );
+    assert_true(sel_missing.status == |ipkg|::INSPECT_ERR_TARGET_NOT_IN_LOCK && sel_missing.offending_target_id == 4u32);
+
+    // 2. Capture mode, offline policy, and root source custody checks.
+    assert_true(|ipkg|::select_root_capture_mode(|ipkg|::SNAPSHOT_CAPTURE_NONE) == |ipkg|::CAPTURE_MODE_DISCOVERED);
+    assert_true(|ipkg|::select_root_capture_mode(|ipkg|::SNAPSHOT_CAPTURE_SCOPED) == |ipkg|::CAPTURE_MODE_SCOPED);
+    assert_true(|ipkg|::select_root_capture_mode(|ipkg|::SNAPSHOT_CAPTURE_PACKAGE_INVENTORY) == |ipkg|::CAPTURE_MODE_ENTIRE_TREE);
+    assert_true(|ipkg|::select_root_capture_mode(|ipkg|::SNAPSHOT_CAPTURE_REQUIRED_SOURCES) == |ipkg|::CAPTURE_MODE_ENTIRE_TREE);
+    assert_true(|ipkg|::select_git_acquisition_mode(true) == |ipkg|::GIT_ACQ_OFFLINE);
+    assert_true(|ipkg|::select_git_acquisition_mode(false) == |ipkg|::GIT_ACQ_ALLOW_FETCH);
+
+    let ctx_ok: [u8; 32] = inspect_make_digest(0x41u8);
+    let ctx_bad: [u8; 32] = inspect_make_digest(0x42u8);
+    let root_ok: |ipkg|::RootSourceRequestSummary = |ipkg|::RootSourceRequestSummary {
+        is_external_local: true,
+        requested_root: s_root,
+        source_context: ctx_ok
+    };
+    let root_wrong_path: |ipkg|::RootSourceRequestSummary = |ipkg|::RootSourceRequestSummary {
+        is_external_local: true,
+        requested_root: s_other,
+        source_context: ctx_ok
+    };
+    let root_wrong_ctx: |ipkg|::RootSourceRequestSummary = |ipkg|::RootSourceRequestSummary {
+        is_external_local: true,
+        requested_root: s_root,
+        source_context: ctx_bad
+    };
+    assert_true(|ie|::inspect_validate_resolved_sources_root(pool, @root_ok, s_root, @ctx_ok) == |ipkg|::INSPECT_OK);
+    assert_true(|ie|::inspect_validate_resolved_sources_root(pool, @root_wrong_path, s_root, @ctx_ok) == |ipkg|::INSPECT_ERR_FOREIGN_PROJECT_SOURCES);
+    assert_true(|ie|::inspect_validate_resolved_sources_root(pool, @root_wrong_ctx, s_root, @ctx_ok) == |ipkg|::INSPECT_ERR_FOREIGN_PROJECT_SOURCES);
+
+    // 3. Full prepared inspection lifecycle: begin -> review_target x 2 -> finish.
+    let build_d: [u8; 32] = inspect_make_digest(0x11u8);
+    let lock_d: [u8; 32] = inspect_make_digest(0x22u8);
+    let changed_d: [u8; 32] = inspect_make_digest(0x99u8);
+    let two_req: [|ipkg|::TargetIdentityEntry; 2] = [t_x64, t_arm];
+    mutable state: |ipkg|::PreparedInspectionState;
+
+    // 3a. Foreign accepted root pins rejected at prepare.
+    let bad_begin: |ipkg|::BeginInspectionResult = |ie|::inspect_begin_prepared(
+        777u64,
+        false,
+        false,
+        @build_d,
+        true,
+        @lock_d,
+        @two_req[0u64..2u64],
+        true,
+        @accepted[0u64..3u64],
+        true,
+        @root_wrong_path,
+        s_root,
+        @ctx_ok,
+        true,
+        t_x64,
+        2048u64,
+        pool,
+        @mutable state
+    );
+    assert_true(bad_begin.status == |ipkg|::INSPECT_ERR_FOREIGN_ROOT_PINS);
+
+    // 3b. Valid prepare admits 2 canonically sorted targets: [t_arm, t_x64].
+    let ok_begin: |ipkg|::BeginInspectionResult = |ie|::inspect_begin_prepared(
+        777u64,
+        false,
+        true,
+        @build_d,
+        true,
+        @lock_d,
+        @two_req[0u64..2u64],
+        true,
+        @accepted[0u64..3u64],
+        true,
+        @root_ok,
+        s_root,
+        @ctx_ok,
+        true,
+        t_x64,
+        2048u64,
+        pool,
+        @mutable state
+    );
+    assert_true(ok_begin.status == |ipkg|::INSPECT_OK && ok_begin.target_count == 2u64);
+    assert_true(state.targets[0u64].target_id == 1u32 && state.targets[1u64].target_id == 2u32);
+
+    let empty_span: |ren|::TextSpan = |ren|::TextSpan { start: 0u64, len: 0u64 };
+    let root_lineage: |ren|::SourceLineageView = |ren|::SourceLineageView {
+        kind: |ren|::LINEAGE_EXTERNAL_LOCAL,
+        git_transport: 0u8,
+        has_a: false,
+        a: s_root,
+        b: empty_span,
+        has_port: false,
+        port: 0u16,
+        c: empty_span,
+        digest: build_d
+    };
+    let root_graph: |prr|::GraphSummary = |prr|::GraphSummary {
+        root_name: s_app,
+        root_digest: build_d,
+        root_lineage: root_lineage,
+        root_role: |prr|::ROOT_ROLE_APPLICATION,
+        package_offset: 0u64,
+        package_count: 0u64,
+        edge_offset: 0u64,
+        edge_count: 0u64
+    };
+    mutable dummy_pkgs: [|prr|::GraphPackageNode; 1];
+    mutable dummy_edges: [|prr|::GraphEdgeRow; 1];
+    mutable dummy_steps: [|prr|::InspectionPathStep; 1];
+    mutable dummy_acc_occ: [|prr|::AcceptedOccurrenceRow; 1];
+    mutable dummy_hist: [|prr|::AcceptedHistoricalRow; 1];
+    mutable dummy_fresh: [|prr|::FreshReviewOccurrenceRow; 1];
+    mutable dummy_stages: [|prr|::PreparationStageRow; 1];
+    mutable dummy_reach: [|prr|::PreparationReachEntry; 1];
+    mutable dummy_settled: [|ren|::TextSpan; 1];
+    mutable dummy_sealed: [|prep|::SealedOutputEntry; 1];
+    let base_report_in: |prr|::PackageInspectionReportInput = |prr|::PackageInspectionReportInput {
+        target_identity: s_arm,
+        has_accepted: true,
+        accepted_target_matches: true,
+        accepted_graph: root_graph,
+        has_fresh: true,
+        requires_review: true,
+        fresh_graph: root_graph,
+        has_unavailable: false,
+        unavailable_reason: s_drift,
+        verbose: false
+    };
+
+    // 3c. Out-of-order target (t_x64 before t_arm) refused.
+    let bad_order_in: |ipkg|::TargetSourcesReviewInput = |ipkg|::TargetSourcesReviewInput {
+        target: t_x64,
+        sources_available: true,
+        sources_identity_token: 777u64,
+        has_accepted_baseline: true,
+        local_graph_matches: true,
+        fresh_review_succeeded: true,
+        target_requires_decision: true,
+        unavailable_reason_span: s_drift,
+        has_explicit_unavailable_reason: false
+    };
+    let bad_order_res: |ipkg|::ReviewTargetResult = |ie|::inspect_review_target(
+        @mutable state,
+        @bad_order_in,
+        base_report_in,
+        @dummy_pkgs[0u64..0u64],
+        @dummy_edges[0u64..0u64],
+        @dummy_steps[0u64..0u64],
+        @dummy_acc_occ[0u64..0u64],
+        @dummy_hist[0u64..0u64],
+        @dummy_fresh[0u64..0u64],
+        @dummy_stages[0u64..0u64],
+        @dummy_reach[0u64..0u64],
+        @dummy_settled[0u64..0u64],
+        @dummy_sealed[0u64..0u64],
+        pool,
+        @mutable bufs.out_buf[0u64..2048u64]
+    );
+    assert_true(bad_order_res.status == |ipkg|::INSPECT_ERR_TARGET_ORDER_MISMATCH);
+
+    // 3d. Foreign inspection sources token refused.
+    let bad_tok_in: |ipkg|::TargetSourcesReviewInput = |ipkg|::TargetSourcesReviewInput {
+        target: t_arm,
+        sources_available: true,
+        sources_identity_token: 999u64,
+        has_accepted_baseline: true,
+        local_graph_matches: true,
+        fresh_review_succeeded: true,
+        target_requires_decision: true,
+        unavailable_reason_span: s_drift,
+        has_explicit_unavailable_reason: false
+    };
+    let bad_tok_res: |ipkg|::ReviewTargetResult = |ie|::inspect_review_target(
+        @mutable state,
+        @bad_tok_in,
+        base_report_in,
+        @dummy_pkgs[0u64..0u64],
+        @dummy_edges[0u64..0u64],
+        @dummy_steps[0u64..0u64],
+        @dummy_acc_occ[0u64..0u64],
+        @dummy_hist[0u64..0u64],
+        @dummy_fresh[0u64..0u64],
+        @dummy_stages[0u64..0u64],
+        @dummy_reach[0u64..0u64],
+        @dummy_settled[0u64..0u64],
+        @dummy_sealed[0u64..0u64],
+        pool,
+        @mutable bufs.out_buf[0u64..2048u64]
+    );
+    assert_true(bad_tok_res.status == |ipkg|::INSPECT_ERR_FOREIGN_INSPECTION_SOURCES);
+
+    // 3e. Target 0 (linux_arm64): fresh findings succeed with requires_decision=true.
+    let ok_t0_in: |ipkg|::TargetSourcesReviewInput = |ipkg|::TargetSourcesReviewInput {
+        target: t_arm,
+        sources_available: true,
+        sources_identity_token: 777u64,
+        has_accepted_baseline: true,
+        local_graph_matches: true,
+        fresh_review_succeeded: true,
+        target_requires_decision: true,
+        unavailable_reason_span: s_drift,
+        has_explicit_unavailable_reason: false
+    };
+    let t0_res: |ipkg|::ReviewTargetResult = |ie|::inspect_review_target(
+        @mutable state,
+        @ok_t0_in,
+        base_report_in,
+        @dummy_pkgs[0u64..0u64],
+        @dummy_edges[0u64..0u64],
+        @dummy_steps[0u64..0u64],
+        @dummy_acc_occ[0u64..0u64],
+        @dummy_hist[0u64..0u64],
+        @dummy_fresh[0u64..0u64],
+        @dummy_stages[0u64..0u64],
+        @dummy_reach[0u64..0u64],
+        @dummy_settled[0u64..0u64],
+        @dummy_sealed[0u64..0u64],
+        pool,
+        @mutable bufs.out_buf[0u64..2048u64]
+    );
+    assert_true(t0_res.status == |ipkg|::INSPECT_OK && !t0_res.degraded_by_graph_drift && t0_res.section_bytes > 0u64);
+    assert_true(state.completed_targets == 1u64 && state.complete && state.requires_decision);
+
+    // Premature finish before all targets completed refused.
+    let early_fin: |ipkg|::PackageInspectionOutcome = |ie|::inspect_finish(@state, @build_d, true, @lock_d);
+    assert_true(early_fin.status == |ipkg|::INSPECT_ERR_INCOMPLETE_TARGETS);
+
+    // 3f. Target 1 (linux_x86_64): mutable-local-graph drift degrades fresh findings cleanly.
+    let drift_t1_in: |ipkg|::TargetSourcesReviewInput = |ipkg|::TargetSourcesReviewInput {
+        target: t_x64,
+        sources_available: true,
+        sources_identity_token: 777u64,
+        has_accepted_baseline: true,
+        local_graph_matches: false,
+        fresh_review_succeeded: true,
+        target_requires_decision: false,
+        unavailable_reason_span: s_drift,
+        has_explicit_unavailable_reason: true
+    };
+    let t1_res: |ipkg|::ReviewTargetResult = |ie|::inspect_review_target(
+        @mutable state,
+        @drift_t1_in,
+        base_report_in,
+        @dummy_pkgs[0u64..0u64],
+        @dummy_edges[0u64..0u64],
+        @dummy_steps[0u64..0u64],
+        @dummy_acc_occ[0u64..0u64],
+        @dummy_hist[0u64..0u64],
+        @dummy_fresh[0u64..0u64],
+        @dummy_stages[0u64..0u64],
+        @dummy_reach[0u64..0u64],
+        @dummy_settled[0u64..0u64],
+        @dummy_sealed[0u64..0u64],
+        pool,
+        @mutable bufs.out_buf[0u64..2048u64]
+    );
+    assert_true(t1_res.status == |ipkg|::INSPECT_OK && t1_res.degraded_by_graph_drift);
+    match t0_res.section_bytes <= 2048u64 && t1_res.section_bytes <= 2048u64 {
+        true -> {
+            assert_true(t1_res.total_report_bytes == t0_res.section_bytes + t1_res.section_bytes);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    assert_true(state.completed_targets == 2u64 && !state.complete && state.requires_decision);
+
+    // Verify rendered multi-target report contains both sections.
+    let total_len: u64 = t1_res.total_report_bytes;
+    match total_len <= 2048u64 {
+        true -> {
+            let rendered: @[u8] = @bufs.out_buf[0u64..total_len];
+            assert_true(inspect_contains_bytes(rendered, "target linux_arm64\n"));
+            assert_true(inspect_contains_bytes(rendered, "fresh-analysis complete\nrequires-review true\n"));
+            assert_true(inspect_contains_bytes(rendered, "target linux_x86_64\n"));
+            assert_true(inspect_contains_bytes(rendered, "fresh-analysis unavailable: \"executed source graph differs from the accepted graph\"\n"));
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // 3g. Finish refuses changed build.omg or omega.lock, and succeeds on exact match.
+    let bad_fin_build: |ipkg|::PackageInspectionOutcome = |ie|::inspect_finish(@state, @changed_d, true, @lock_d);
+    assert_true(bad_fin_build.status == |ipkg|::INSPECT_ERR_PROJECT_FILES_CHANGED);
+    let bad_fin_lock: |ipkg|::PackageInspectionOutcome = |ie|::inspect_finish(@state, @build_d, true, @changed_d);
+    assert_true(bad_fin_lock.status == |ipkg|::INSPECT_ERR_PROJECT_FILES_CHANGED);
+    let bad_fin_missing_lock: |ipkg|::PackageInspectionOutcome = |ie|::inspect_finish(@state, @build_d, false, @lock_d);
+    assert_true(bad_fin_missing_lock.status == |ipkg|::INSPECT_ERR_PROJECT_FILES_CHANGED);
+
+    let ok_fin: |ipkg|::PackageInspectionOutcome = |ie|::inspect_finish(@state, @build_d, true, @lock_d);
+    assert_true(ok_fin.status == |ipkg|::INSPECT_OK && !ok_fin.complete && ok_fin.requires_decision);
+    assert_true(ok_fin.completed_targets == 2u64 && ok_fin.report_len == total_len);
 }
