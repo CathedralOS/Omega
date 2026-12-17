@@ -1,0 +1,48 @@
+// Unified entrypoints for all 5 `psi_tokens` modules:
+// `compact`, `delimiters`, `keywords`, `punctuation`, and `token_stream`.
+
+use compact.omg;
+use delimiters.omg as delim;
+use keywords.omg as kw;
+use punctuation.omg as punct;
+use token_stream.omg as ts;
+
+// 1. compact.omg
+public machine tokens_compact_is_trivia(
+    code: u8
+) -> bool {
+    |compact|::compact_is_trivia(code)
+}
+
+// 2. delimiters.omg
+public machine tokens_scan_top_level(
+    kinds: @[u8],
+    delimiter: u8,
+    scope: |delim|::ScanScope
+) -> u64
+    ensures result <= kinds.length
+{
+    |delim|::scan_top_level(kinds, delimiter, scope)
+}
+
+// 3. keywords.omg
+public machine tokens_keyword_from_lexeme(
+    lexeme: @[u8]
+) -> |kw|::KeywordMatch {
+    |kw|::keyword_from_lexeme(lexeme)
+}
+
+// 4. punctuation.omg
+public machine tokens_punctuation_matching_prefix(
+    src: @[u8]
+) -> |punct|::PunctuationMatch {
+    |punct|::punctuation_matching_prefix(src)
+}
+
+// 5. token_stream.omg
+public machine tokens_spelling(
+    source: @[u8],
+    span: |compact|::TokenSpan
+) -> @[u8] {
+    |ts|::spelling(source, span)
+}

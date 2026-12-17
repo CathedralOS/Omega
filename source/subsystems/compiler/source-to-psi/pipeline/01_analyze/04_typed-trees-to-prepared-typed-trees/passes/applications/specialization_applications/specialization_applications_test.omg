@@ -3,6 +3,7 @@ use provider_method_dispatch.omg;
 use declaration_copy.omg;
 use application_dispatch.omg;
 use argument_and_overload_substitution.omg;
+use specialization_applications_entrypoints.omg as sae;
 
 public trait Stage04SpecializationApplicationsTests {
     machine run()
@@ -1259,4 +1260,38 @@ public machine test_callable_parameter_gates_and_open_application_deferral()
     assert_equal_bool(|application_dispatch|::should_defer_open_application(false, true, false), true);
     assert_equal_bool(|application_dispatch|::should_defer_open_application(false, false, true), true);
     assert_equal_bool(|application_dispatch|::should_defer_open_application(false, false, false), false);
+}
+
+public machine test_wired_all_specialization_applications_entrypoints()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    // 1. application_dispatch.omg
+    assert_equal_bool(|sae|::spec_app_should_defer_open_application(true, false, false), true);
+    assert_equal_bool(|sae|::spec_app_should_defer_open_application(false, false, false), false);
+
+    // 2. argument_and_overload_substitution.omg
+    let args: [u32; 2] = [10u32, 20u32];
+    let params: [u32; 1] = [20u32];
+    mutable fwd: [|argument_and_overload_substitution|::ForwardedMachineBinder; 2];
+    assert_equal_u64(|sae|::spec_app_collect_forwarded_machine_binders(@args[..], @params[..], @mutable fwd[..]), 1u64);
+    let empty_params: [u32; 0] = [];
+    assert_equal_u64(|sae|::spec_app_collect_forwarded_machine_binders(@args[..], @empty_params[..], @mutable fwd[..]), 0u64);
+
+    // 3. declaration_copy.omg (positive member vs fail-closed missing member)
+    let bound: [u32; 3] = [3u32, 7u32, 11u32];
+    assert_equal_bool(|sae|::spec_app_is_bound_parameter(@bound[..], 7u32), true);
+    assert_equal_bool(|sae|::spec_app_is_bound_parameter(@bound[..], 8u32), false);
+
+    // 4. provider_method_dispatch.omg (fail-closed empty prepared list)
+    let empty_prep: [|provider_method_dispatch|::PreparedMemberPair; 0] = [];
+    assert_equal_bool(|sae|::spec_app_is_member_requirement_prepared(@empty_prep[..], 1u32, 2u32), false);
+
+    // 5. width_and_value_substitution.omg (positive ready vs fail-closed arity mismatch)
+    let empty_kinds: [u32; 0] = [];
+    assert_equal_u32(|sae|::spec_app_classify_requirement_binder_eligibility(@empty_kinds[..], 0u32), |width_and_value_substitution|::REQUIREMENT_BIND_READY);
+    assert_equal_u32(
+        |sae|::spec_app_classify_requirement_binder_eligibility(@empty_kinds[..], 1u32),
+        |width_and_value_substitution|::REQUIREMENT_BIND_ARITY_MISMATCH
+    );
 }

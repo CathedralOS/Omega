@@ -1,0 +1,64 @@
+// Unified entrypoints for all 6 `source_to_psi_demands_and_frontier` modules:
+// `compile_time_invocations`, `demand_order`, `demanded_values`,
+// `demands`, `frontier`, and `typed_invocation`.
+
+use compile_time_invocations.omg as cti;
+use demand_order.omg as ord;
+use demanded_values.omg as dv;
+use demands.omg as dem;
+use frontier.omg as fr;
+use typed_invocation.omg as ti;
+
+// 1. compile_time_invocations.omg
+public machine daf_driver_refusal_is_none(
+    refusal: |cti|::DriverRefusalTag
+) -> bool
+    reaches none
+{
+    |cti|::driver_refusal_is_none(refusal)
+}
+
+// 2. demand_order.omg
+public machine daf_demand_order_needs_bounds(
+    order: @|ord|::DemandOrderState,
+    value_index: u64
+) -> |ord|::NeedSliceBounds
+    reaches none
+{
+    |ord|::demand_order_needs_bounds(order, value_index)
+}
+
+// 3. demanded_values.omg
+public machine daf_value_kind_waits_for_itself(
+    kind: u8
+) -> bool
+    reaches none
+{
+    |dv|::value_kind_waits_for_itself(kind)
+}
+
+// 4. demands.omg
+public machine daf_symbol_key_is_valid(
+    symbol: |dem|::SymbolKey
+) -> bool
+    reaches none
+{
+    |dem|::symbol_key_is_valid(symbol)
+}
+
+// 5. frontier.omg
+public machine daf_frontier_ok(
+) -> |fr|::FrontierError
+    reaches none
+{
+    |fr|::frontier_ok()
+}
+
+// 6. typed_invocation.omg
+public machine daf_typed_invocation_refusal_is_none(
+    refusal: |ti|::TypedInvocationRefusal
+) -> bool
+    reaches none
+{
+    |ti|::typed_invocation_refusal_is_none(refusal)
+}

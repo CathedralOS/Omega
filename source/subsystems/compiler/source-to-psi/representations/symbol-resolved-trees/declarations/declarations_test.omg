@@ -11,6 +11,7 @@ use declaration_selection.omg as ds;
 use source_selections.omg as ss;
 use span_index.omg as si;
 use flat_span_positions.omg as fsp;
+use declarations_entrypoints.omg as dep;
 
 public data DeclarationsTestBufs {
     rows_a: [|ss|::AuthoredDeclarationSelection; 16];
@@ -45,8 +46,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -123,8 +123,7 @@ machine append_pool(
                 buf[pos + i] = src[i];
                 copy_loop(buf, pos, src, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -682,8 +681,7 @@ public machine test_flat_span_positions_inline_spill_rehash_and_duplicate_reject
                 assert_true(|fsp|::fsp_push_position(map, mk_span(idx * 4u64, idx * 4u64 + 2u64), idx as u32));
                 fill_spans(map, idx + 1u64, limit)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -718,8 +716,54 @@ public machine test_flat_span_positions_inline_spill_rehash_and_duplicate_reject
                     }
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
+}
+
+public machine test_wired_all_declarations_entrypoints(
+    bufs: @mutable DeclarationsTestBufs
+)
+    satisfies SourceDeclarationsTests::run
+    crashes? Trap
+{
+    let _p: @mutable |si|::SpanIndex = @mutable bufs.span_index;
+
+    // 1. declaration_selection.omg
+    let intr: |ds|::AuthoredDeclarationSelectionIntrinsic = |dep|::decl_intrinsic_simple(1u8);
+    assert_true(intr.kind == 1u8);
+
+    // 2. domain_contracts.omg
+    assert_true(|dep|::decl_domain_semantic_roles_is_empty(|dc|::domain_semantic_roles_empty()));
+
+    // 3. flat_span_positions.omg
+    let sp_a: |st|::SourceSpan = mk_span(4u64, 12u64);
+    let sp_b: |st|::SourceSpan = mk_span(4u64, 12u64);
+    let sp_c: |st|::SourceSpan = mk_span(4u64, 16u64);
+    assert_true(|dep|::decl_fsp_hash_span(sp_a) == |dep|::decl_fsp_hash_span(sp_b));
+
+    // 4. machine_contracts.omg
+    let simple_mode: |mc|::MachineSupplyMode = |mc|::machine_supply_mode_simple(0u8);
+    assert_true(!|dep|::decl_machine_supply_is_boundary(simple_mode));
+
+    // 5. product_operands.omg (positive `|foo|` qualifier vs fail-closed plain text)
+    let q_ok: |cu|::TextSpan = |dep|::decl_parse_file_qualifier_alias("|foo|");
+    let q_bad: |cu|::TextSpan = |dep|::decl_parse_file_qualifier_alias("foo");
+    assert_true(q_ok.len == 3u64 && q_ok.start == 1u64);
+    assert_true(q_bad.len == 0u64);
+
+    // 6. source_selections.omg (positive retained occurrence vs fail-closed past frontier)
+    let sr: |ss|::SuffixRebase = |ss|::SuffixRebase {
+        source_frontier: 4u64,
+        source_end: 8u64,
+        destination_frontier: 10u64
+    };
+    let ret_ok: |ss|::OptionalOccurrence = |dep|::decl_suffix_retain_base(sr, 2u64);
+    let ret_none: |ss|::OptionalOccurrence = |dep|::decl_suffix_retain_base(sr, 6u64);
+    assert_true(ret_ok.found && ret_ok.occurrence_id == 2u64);
+    assert_true(!ret_none.found);
+
+    // 7. span_index.omg
+    assert_true(|dep|::decl_span_eq(sp_a, sp_b));
+    assert_true(!|dep|::decl_span_eq(sp_a, sp_c));
 }
