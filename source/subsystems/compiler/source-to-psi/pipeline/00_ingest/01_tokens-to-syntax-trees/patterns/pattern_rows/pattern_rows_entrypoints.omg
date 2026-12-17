@@ -1,0 +1,29 @@
+// Canonical package entrypoint facade for patterns/pattern_rows.
+// Wires dispatch_subjects and pattern_rows through one package boundary.
+
+use {psi_tokens}/compact.omg as tokens;
+use {source_parser_token_input}/token_input.omg as input;
+use dispatch_subjects.omg;
+use pattern_rows.omg;
+
+public machine pattern_rows_begin_dispatch_subjects(
+    stream: @|tokens|::CompactTokenStream,
+    header: |input|::ParserCursor
+) -> |dispatch_subjects|::SubjectStep {
+    |dispatch_subjects|::begin_dispatch_subjects(stream, header)
+}
+
+public machine pattern_rows_needs_arm_duplicate_check(
+    binding_count: u64,
+    proof_selector_count: u64
+) -> bool {
+    |pattern_rows|::needs_arm_duplicate_check(binding_count, proof_selector_count)
+}
+
+public machine pattern_rows_validate_arm_bindings(
+    source: @[u8],
+    fields: @[|tokens|::TokenSpan],
+    selectors: @[|tokens|::TokenSpan]
+) -> |pattern_rows|::BindingCheck {
+    |pattern_rows|::validate_arm_bindings(source, fields, selectors)
+}

@@ -1,0 +1,34 @@
+// Canonical package entrypoint facade for 01_tokens-to-syntax-trees/assembly.
+// Wires assembly_contracts and signature_and_fact_clauses through one package boundary.
+
+use assembly_contracts.omg;
+use signature_and_fact_clauses.omg as signature_clauses;
+
+public machine stage01_assembly_is_instruction_end(
+    token_kind: u32
+) -> bool {
+    |assembly_contracts|::is_assembly_instruction_end(token_kind)
+}
+
+public machine stage01_assembly_label_starts(
+    first_is_name_like: bool,
+    second_token_kind: u32
+) -> bool {
+    |assembly_contracts|::assembly_label_starts(first_is_name_like, second_token_kind)
+}
+
+public machine stage01_assembly_validate_signature_clauses(
+    has_named_binding: bool,
+    proposition_count: u32,
+    suspends_clause_count: u32,
+    blocks_clause_count: u32,
+    terminates_opt_out_count: u32
+) -> u32 {
+    |signature_clauses|::validate_signature_clauses(has_named_binding, proposition_count, suspends_clause_count, blocks_clause_count, terminates_opt_out_count)
+}
+
+public machine stage01_assembly_classify_membership_fact_rhs(
+    token_kinds: @[u32]
+) -> u32 {
+    |signature_clauses|::classify_membership_fact_rhs(token_kinds)
+}

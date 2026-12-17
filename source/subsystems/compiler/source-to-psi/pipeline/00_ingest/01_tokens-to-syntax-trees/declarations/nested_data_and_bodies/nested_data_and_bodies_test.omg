@@ -4,6 +4,7 @@ use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use nested_data_scopes.omg;
+use nested_data_and_bodies_entrypoints.omg as entrypoints;
 
 public trait Stage01NestedDataAndBodiesTests {
     machine run()
@@ -303,4 +304,21 @@ public machine test_data_family_member_summary_and_item_prefix()
     assert_true(|nested_data_scopes|::classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_LESS, false) == |nested_data_scopes|::ITEM_PREFIX_CONFORMANCE_COLON_OR_GENERIC);
     assert_true(|nested_data_scopes|::classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_COLON, false) == |nested_data_scopes|::ITEM_PREFIX_CONFORMANCE_COLON_OR_GENERIC);
     assert_true(|nested_data_scopes|::classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_OTHER, false) == |nested_data_scopes|::ITEM_PREFIX_NONE);
+}
+
+public machine test_wired_all_nested_data_and_bodies_entrypoints()
+    satisfies Stage01NestedDataAndBodiesTests::run
+    crashes? Trap
+{
+    mutable stream: |tokens|::CompactTokenStream;
+    stream.finished = true;
+    let empty_src: [u8; 0] = [];
+    let empty_kinds: [u8; 0] = [];
+    assert_true(!|entrypoints|::nested_data_assembly_prefix(@empty_src[..], @stream, @empty_kinds[..], 0u64));
+    assert_true(|entrypoints|::nested_data_classify_body_member_start(@empty_src[..], @stream, 0u64, 0u64) == |bodies|::BODY_MEMBER_STATEMENT);
+    stream.kinds[0u64] = |delimiters|::RIGHT_BRACE;
+    stream.token_len = 1u64;
+    assert_true(|entrypoints|::nested_data_classify_body_member_start(@empty_src[..], @stream, 0u64, 1u64) == |bodies|::BODY_MEMBER_END_OF_BODY);
+    assert_true(|entrypoints|::nested_data_classify_family_shape(0u64) == |nested_data_scopes|::DATA_FAMILY_SINGLE_ITEM);
+    assert_true(|entrypoints|::nested_data_classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_SATISFIES, false) == |nested_data_scopes|::ITEM_PREFIX_CONFORMANCE_SATISFIES);
 }

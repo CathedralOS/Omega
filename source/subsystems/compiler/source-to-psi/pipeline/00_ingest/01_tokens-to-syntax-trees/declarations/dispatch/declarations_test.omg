@@ -4,6 +4,7 @@ use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use item_dispatch.omg as items;
 use traits_and_conformances.omg;
+use declarations_dispatch_entrypoints.omg as entrypoints;
 
 public trait Stage01DeclarationsTests {
     machine run()
@@ -225,4 +226,15 @@ public machine test_trait_method_and_conformance_validation()
     assert_true(|traits_and_conformances|::should_rename_synthetic_entry_state(@entry_word[0u64..5u64], false));
     assert_true(!|traits_and_conformances|::should_rename_synthetic_entry_state(@entry_word[0u64..5u64], true));
     assert_true(!|traits_and_conformances|::should_rename_synthetic_entry_state(@custom_word[0u64..5u64], false));
+}
+
+public machine test_wired_all_declarations_dispatch_entrypoints()
+    satisfies Stage01DeclarationsTests::run
+    crashes? Trap
+{
+    let other_word: [u8; 3] = [120u8, 121u8, 122u8];
+    assert_true(|entrypoints|::declarations_dispatch_classify_top_level_item_word(0u8, @other_word[..]) == |items|::ITEM_WORD_OTHER);
+    assert_true(|entrypoints|::declarations_dispatch_validate_trait_method_clauses(true, false, 128u64, 1u32, true, true) == |traits_and_conformances|::TRAIT_METHOD_OK);
+    assert_true(|entrypoints|::declarations_dispatch_validate_conformance_inline_machine(false, false, false, false) == |traits_and_conformances|::CONFORMANCE_MEMBER_OK);
+    assert_true(|entrypoints|::declarations_dispatch_validate_conformance_inline_machine(true, false, false, false) == |traits_and_conformances|::CONFORMANCE_MEMBER_BOUND_REACHES_REFUSED);
 }
