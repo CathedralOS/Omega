@@ -975,8 +975,6 @@ machine retain_embedding(
                 false -> a
             };
             transition {
-                result_id == 0 || result_id > resolved.result_owner.length || result_id > typed.expr_types.length || input == 0 || input > resolved.result_owner.length || input > resolved.expr_syms.length || input > typed.expr_types.length ->
-                    false,
                 row.sym_id == 0 || resolved.result_owner[result_id - 1] != row.sym_id || typed.expr_types[result_id - 1] != row.return_type || resolved.result_owner[input - 1] != 0 ->
                     false,
                 _ -> {

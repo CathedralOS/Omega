@@ -630,10 +630,7 @@ public machine ensure_called_prelude_machines(
                 match resolved.symbol_parent[slot] == parent && resolved.symbol_kind[slot] == |rside|::KIND_FIELD {
                     true -> {
                         let field_sym: u32 = (slot + 1u64) as u32;
-                        let field_ty: u32 = match slot < |tside|::MAX_TYPED_SYMBOLS {
-                            true -> typed.sym_types[slot],
-                            false -> |tside|::TYPE_NONE
-                        };
+                        let field_ty: u32 = typed.sym_types[slot];
                         let fslot: u64 = program.field_count;
                         match fslot < program.fields.length {
                             true -> {

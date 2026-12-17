@@ -323,7 +323,6 @@ machine applied_operand(
         row.commit == 0 || id >= typed.boundary_applications.length || |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE -> 0,
         |types|::type_data_c(@typed.pool, signature) != |types|::TYPE_UNIT || (targeted && count != 3) || (!targeted && count != 2) -> 0,
         argument_at >= (typed.pool.args_count as u64) || argument_at >= typed.pool.args.length -> 0,
-        first >= typed.pool.args.length || next >= typed.pool.args.length -> 0,
         typed.pool.args[first] != |types|::TYPE_U64 || (targeted && typed.pool.args[next] != |types|::TYPE_U64) -> 0,
         _ -> {
             let app: |types|::BoundaryApplication = typed.boundary_applications[id];
