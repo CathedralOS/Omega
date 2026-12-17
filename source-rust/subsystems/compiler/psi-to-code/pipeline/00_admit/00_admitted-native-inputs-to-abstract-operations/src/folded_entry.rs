@@ -247,16 +247,16 @@ fn selected_bodies(
     semantic_vocabulary::BoundaryMachineId,
     semantic_vocabulary::MachineId,
 )> {
-    let mut selected: Vec<_> = rows
-        .iter()
-        .flat_map(|row| &row.candidates)
-        .map(|candidate| {
-            (
+    let capacity: usize = rows.iter().map(|row| row.candidates.len()).sum();
+    let mut selected = Vec::with_capacity(capacity);
+    for row in rows {
+        for candidate in &row.candidates {
+            selected.push((
                 candidate.conformance.boundary,
                 candidate.conformance.candidate,
-            )
-        })
-        .collect();
+            ));
+        }
+    }
     if selected.len() > 1 {
         if !selected.is_sorted() {
             selected.sort_unstable();

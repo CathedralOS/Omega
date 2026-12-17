@@ -10,6 +10,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calling_policy_plans" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calling_policy_plans/calling-policy-selection" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "execution-scope" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "folded_entry" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "abstract_lowering/folded-entry-and-settlements" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "abstract_lowering/machine-and-scalar-lowering" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "native_bindings" }));

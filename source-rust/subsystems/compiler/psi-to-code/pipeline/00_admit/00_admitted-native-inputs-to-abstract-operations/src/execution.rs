@@ -379,7 +379,9 @@ pub(super) fn selected_boundary_implementations(
         });
     }
     if bindings.len() > 1 {
-        bindings.sort_unstable();
+        if !bindings.is_sorted() {
+            bindings.sort_unstable();
+        }
         bindings.dedup();
     }
     Ok(bindings)
