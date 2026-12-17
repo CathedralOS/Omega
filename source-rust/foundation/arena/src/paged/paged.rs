@@ -27,6 +27,7 @@ impl<T> From<Arena<T>> for ArenaPage<T> {
 
 impl<T> Deref for ArenaPage<T> {
     type Target = Arena<T>;
+    #[inline]
     fn deref(&self) -> &Arena<T> {
         match self {
             Self::Owned(arena) => arena,
@@ -239,6 +240,7 @@ impl<T: Default> PagedArenaSet<T> {
     /// Moves a set holding one never-rewritten page to `generation`, so a
     /// page produced in one forest can be adopted by another without copying
     /// its rows. `visit` moves the handles each row stores.
+    #[inline]
     pub fn relocate_single_page(
         &mut self,
         generation: u32,
@@ -587,6 +589,7 @@ impl<T: Default> PagedArenaSet<T> {
         self.page(span.start())?.span(span)
     }
 
+    #[inline]
     #[track_caller]
     pub fn span_or_empty(&self, span: HandleSpan<T>) -> &[T] {
         match self.span(span) {
@@ -595,6 +598,7 @@ impl<T: Default> PagedArenaSet<T> {
         }
     }
 
+    #[inline]
     pub fn span_mut(&mut self, span: HandleSpan<T>) -> Option<&mut [T]> {
         if span.is_empty() {
             return Some(&mut []);
@@ -602,6 +606,7 @@ impl<T: Default> PagedArenaSet<T> {
         self.page_mut(span.start())?.span_mut(span)
     }
 
+    #[inline]
     #[track_caller]
     pub fn span_mut_or_empty(&mut self, span: HandleSpan<T>) -> &mut [T] {
         match self.span_mut(span) {
@@ -737,10 +742,12 @@ impl<T: Default> PagedArenaSet<T> {
         &mut self.additional_pages[page_index].1
     }
 
+    #[inline]
     fn page(&self, handle: Handle<T>) -> Option<&Arena<T>> {
         self.page_for_generation(handle.generation())
     }
 
+    #[inline]
     fn page_mut(&mut self, handle: Handle<T>) -> Option<&mut Arena<T>> {
         self.page_for_generation_mut(handle.generation())
     }
