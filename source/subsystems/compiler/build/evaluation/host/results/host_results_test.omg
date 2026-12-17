@@ -3,6 +3,9 @@ use filesystem_and_bindings_dispatch.omg;
 use network_and_files.omg;
 use program_installation.omg;
 use program_result.omg;
+use binding_tickets.omg as hr_bt;
+use service_catalog.omg as hr_sc;
+use host_results_entrypoints.omg as hr_ep;
 
 public trait BuildEvaluationHostResultsTests {
     machine run()
@@ -544,4 +547,39 @@ public machine test_program_installation_admission_delegation_and_dispatch()
     );
     require_true(late_fail_res.status == |program_installation|::DELEGATE_ERR_UNGRANTED_PATH && late_fail_res.count == 0u64);
     require_true(clean_del_out[0u64].child_path_id == 7777u64);
+}
+
+public machine test_wired_all_host_results_entrypoints()
+    satisfies BuildEvaluationHostResultsTests::run
+    crashes? Trap
+{
+    // 1. binding_tickets + service_catalog
+    mutable act: |hr_bt|::Activation;
+    act.count = 0u64;
+    |hr_ep|::hr_discard_unissued_pairs(@mutable act, 0u64);
+    require_true(act.count == 0u64);
+    mutable cat: |hr_sc|::Catalog;
+    cat.count = 0u64;
+    require_true(|hr_ep|::hr_service_catalog_identity(@cat, 1u64) == 0u32);
+
+    // 2. file_result + filesystem_and_bindings_dispatch
+    require_true(|hr_ep|::hr_operation_requires_file_operand(|file_result|::FILESYSTEM_OPERATION_READ_FILE));
+    require_true(!|hr_ep|::hr_operation_requires_file_operand(|file_result|::FILESYSTEM_OPERATION_OPEN_FILE));
+    require_true(|hr_ep|::hr_is_installed_filesystem_operation(|filesystem_and_bindings_dispatch|::FS_ACTION_READ_FILE));
+    require_true(!|hr_ep|::hr_is_installed_filesystem_operation(255u8));
+
+    // 3. network_and_files + program_installation + program_result
+    require_true(|hr_ep|::hr_validate_datagram_send(true, 16u64, 64u16) == |network_and_files|::DATAGRAM_SEND_OK);
+    require_true(|hr_ep|::hr_validate_datagram_send(false, 16u64, 64u16) != |network_and_files|::DATAGRAM_SEND_OK);
+    require_true(|hr_ep|::hr_select_used_table_mode(1u64, false, false) == |program_installation|::USED_TABLE_LAUNCHED);
+    require_true(|hr_ep|::hr_select_used_table_mode(0u64, false, false) == |program_installation|::USED_TABLE_EMPTY);
+    let shape: |program_result|::LauncherResultShape = |program_result|::LauncherResultShape {
+        status: 0u8,
+        exited_case: 10u64,
+        status_field: 11u64,
+        failed_case: 20u64,
+        abnormal_case: 30u64,
+        timeout_case: 40u64
+    };
+    require_true(|hr_ep|::hr_select_run_status_case(shape, 0u8) == 10u64);
 }

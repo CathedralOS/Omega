@@ -7,6 +7,9 @@ use imports_and_thunks.omg as it;
 use symbol_digest_and_builder.omg as sdb;
 use final_image_exports_and_layout.omg as fel;
 use placed_region_inventories.omg as pri;
+use obj_verify.omg as ov;
+use unwind_and_line_tables.omg as ult;
+use image_entrypoints.omg as img_ep;
 
 public data ImageTestBufs {
     enc: |de|::DomainDigestEncoder;
@@ -1395,4 +1398,39 @@ public machine test_placed_executable_and_data_region_inventories(
             require_ok(ov_sum.status == |pri|::INV_ERR_OVERLAP_OR_ORDER);
         }
     };
+}
+
+public machine test_wired_all_stage04_image_entrypoints(
+    bufs: @mutable ImageTestBufs
+)
+    satisfies ImageTests::run
+    crashes? Trap
+{
+    // 1. dirty_buffer + region_extent + unwind_and_line_tables
+    let dr: |db|::DirtyRangeState = |img_ep|::img_dirty_range_init();
+    require_ok(dr.dirty_end == 0u64);
+    require_ok(|img_ep|::img_align_to_u64(17u64, 16u64) == 32u64);
+    let ue: |ult|::UnwindEntry = |img_ep|::img_unwind_entry_zero();
+    require_ok(ue.frame_bytes == 0u32);
+
+    // 2. final_image_exports_and_layout + imports_and_thunks + relocations
+    let lay: |fel|::FinalImageLayoutRecord = |fel|::FinalImageLayoutRecord {
+        text_address: 0x401000u64,
+        data_address: 0x402000u64,
+        bss_address: 0x403000u64
+    };
+    let lookup_bad: |fel|::SectionAddressLookup = |img_ep|::img_layout_section_address(lay, 255u8);
+    require_ok(!lookup_bad.has_address);
+    require_ok(|img_ep|::img_slot_thunk_byte_count(|tp|::ARCH_AARCH64) > 0u64);
+    require_ok(|img_ep|::img_slot_thunk_byte_count(255u8) == 0u64);
+    require_ok(!|img_ep|::img_relocation_kind_arch_ok(255u8, |tp|::ARCH_AARCH64));
+
+    // 3. obj_verify + placed_region_inventories + symbol_digest_and_builder
+    let empty_bytes: [u8; 0] = [];
+    let ov_res: |ov|::VerifiedImageResult = |img_ep|::img_verify_binary_image(@empty_bytes[..]);
+    require_ok(ov_res.error != 0u8);
+    require_ok(|img_ep|::img_inv_digest32_eq(bufs.digest_a, bufs.digest_a));
+    let empty_secs: [|sdb|::ObjectSectionRow; 0] = [];
+    let stats: |sdb|::SectionStats = |img_ep|::img_section_size_and_alignment(@empty_secs[..], 0u8);
+    require_ok(stats.size == 0u64);
 }

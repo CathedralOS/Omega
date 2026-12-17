@@ -1,0 +1,115 @@
+// Canonical entrypoint facade for `build_execution_inputs`, wiring all 12
+// direct modules (`build_imports`, `checked_units`, `execution_and_snapshot`,
+// `installed_core`, `installed_library`, `installed_math`, `installed_prelude`,
+// `installed_wire_and_crypto`, `local_sources`, `prelude_sources`,
+// `restricted_requests`, and `successor_sources`).
+
+use {build_inputs_declarations_and_library}/build_library.omg as vocabulary;
+use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
+use {compiler_build_inputs_source_consumption}/source_consumption.omg as sc;
+use {compiler_build_inputs_source_consumption}/source_provenance.omg as sp;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use {wire}/hashes/digest_encoder.omg as dde;
+use build_imports.omg as bei_imp;
+use checked_units.omg as bei_cu;
+use execution_and_snapshot.omg as bei_es;
+use installed_core.omg as bei_core;
+use installed_library.omg as bei_lib;
+use installed_math.omg as bei_math;
+use installed_prelude.omg as bei_pre;
+use installed_wire_and_crypto.omg as bei_wc;
+use local_sources.omg as bei_loc;
+use prelude_sources.omg as bei_ps;
+use restricted_requests.omg as bei_rr;
+use successor_sources.omg as bei_ss;
+
+public machine bei_reset_imports(
+    imports: @mutable |bei_imp|::EntryImports
+) {
+    |bei_imp|::reset(imports);
+}
+
+public machine bei_leaf_build_commitment(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    root: |provenance|::PackageKeyIdentity,
+    roster: @[|entries|::PackageBuildEntryRow],
+    files: @[|custody|::SourceFile],
+    pool: @[u8],
+    units: @mutable [|sp|::ConsumedSourceUnitRow],
+    segments: @mutable [|sp|::SegmentSpan],
+    starts: @mutable [u64],
+    lengths: @mutable [u64]
+) -> |sc|::ConsumptionCommitmentResult {
+    |bei_cu|::leaf_build_commitment(enc, root, roster, files, pool, units, segments, starts, lengths)
+}
+
+public machine bei_network_is_granted(
+    net: |bei_es|::BuildNetworkState
+) -> bool {
+    |bei_es|::network_is_granted(net)
+}
+
+public machine bei_installed_core_path(
+    index: u64
+) -> @[u8] {
+    |bei_core|::path(index)
+}
+
+public machine bei_installed_library_path(
+    index: u64
+) -> @[u8] {
+    |bei_lib|::path(index)
+}
+
+public machine bei_installed_math_exponential(
+) -> @[u8] {
+    |bei_math|::exponential_bytes()
+}
+
+public machine bei_installed_prelude_unit_path(
+    slot: u64
+) -> @[u8] {
+    |bei_pre|::unit_path(slot)
+}
+
+public machine bei_installed_wire_bytes(
+) -> @[u8] {
+    |bei_wc|::wire_bytes()
+}
+
+public machine bei_local_sources_begin(
+    path: @[u8],
+    imports: @mutable |bei_imp|::EntryImports
+) -> bool {
+    |bei_loc|::begin(path, imports)
+}
+
+public machine bei_bind_prelude(
+    decision: |vocabulary|::BuildPreludeDecision,
+    entry_source_id: u64,
+    files: @[|custody|::SourceFile],
+    bytes: @[u8]
+) -> |bei_ps|::PreludeSources {
+    |bei_ps|::bind_prelude(decision, entry_source_id, files, bytes)
+}
+
+public machine bei_classify_grant_root(
+    row: |bei_rr|::FilesystemGrantRootRow,
+    has_scope_captured: bool,
+    scope_captured_id: u64
+) -> |bei_rr|::RestrictedGrantRow {
+    |bei_rr|::classify_grant_root(row, has_scope_captured, scope_captured_id)
+}
+
+public machine bei_select_successor(
+    path: @[u8],
+    slot: u64,
+    entries_flags: @[bool],
+    files: @[|custody|::SourceFile],
+    pool: @[u8],
+    request_count: u64,
+    chain: @mutable |bei_ss|::ClosedChain
+) -> |bei_ss|::Selection {
+    |bei_ss|::select(path, slot, entries_flags, files, pool, request_count, chain)
+}
