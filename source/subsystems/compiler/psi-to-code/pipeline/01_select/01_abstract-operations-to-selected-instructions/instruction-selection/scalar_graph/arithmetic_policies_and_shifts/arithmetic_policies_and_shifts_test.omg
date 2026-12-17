@@ -1,6 +1,7 @@
 use arithmetic_policies_and_shifts.omg as aps;
 use immediate_folding.omg as imf;
 use conversion_alias_plan.omg as cap;
+use integer_arithmetic_lowering.omg as ial;
 
 public trait ArithmeticPoliciesAndShiftsTests {
     machine run()
@@ -524,4 +525,281 @@ public machine test_conversion_alias_plan_analysis()
             result_type: result_type
         }
     }
+}
+
+machine default_int_keys(
+) -> |ial|::IntKeys {
+    |ial|::IntKeys {
+        materialize_i64: 1u32,
+        copy_i64: 2u32,
+        extend_integer_word: 3u32,
+        add_i64: 4u32,
+        subtract_i64: 5u32,
+        multiply_i64: 6u32,
+        divide_i64: 7u32,
+        divide_u64: 8u32,
+        remainder_i64: 9u32,
+        remainder_u64: 10u32,
+        shift_i64: 11u32,
+        add_i64_immediate: 12u32,
+        subtract_i64_immediate: 13u32,
+        compare_i64: 14u32,
+        sat_add_u64: 15u32,
+        sat_add_clamped: 16u32,
+        sat_sub_clamped: 17u32,
+        sat_sub_unsigned: 18u32,
+        sat_mul_u64: 19u32,
+        sat_mul_clamped: 20u32,
+        sat_div_signed: 21u32,
+        trapping_key: 22u32,
+        has_trapping_key: true
+    }
+}
+
+machine default_int_state(
+    arch: u8
+) -> |ial|::IntBuilderState {
+    |ial|::IntBuilderState {
+        arch: arch,
+        keys: default_int_keys(),
+        inst_len: 0u64,
+        vreg_len: 2u64
+    }
+}
+
+machine default_int_req(
+    op: |ial|::IntOpKind,
+    ty: |aps|::ScalarTypeDesc
+) -> |ial|::IntArithRequest {
+    |ial|::IntArithRequest {
+        op: op,
+        result_value_id: 100u64,
+        result_type: ty,
+        left_vreg: 0u64,
+        left_type: ty,
+        right_vreg: 1u64,
+        right_type: ty,
+        const_val: |imf|::ConstantInteger { is_negative: false, magnitude: 0u64 },
+        has_right_const: false,
+        right_const: |imf|::ConstantInteger { is_negative: false, magnitude: 0u64 },
+        has_bitwise_source: false,
+        bitwise_source_vreg: 0u64,
+        has_bitwise_imm_mask: false,
+        bitwise_imm_mask: 0u64,
+        bit_op: |ial|::BitOpKind::TrailingZeros,
+        sat_op: |ial|::SatOpKind::Add,
+        trap_op: |ial|::TrapOpKind::Add,
+        trap_carrier: |ial|::SatCarrier::U64,
+        trap_source_carrier: |ial|::SatCarrier::U64,
+        exact_op: |ial|::ExactBinOp::Add,
+        obligation_id: 7u64,
+        nonnegative_dividend: false,
+        has_remainder_mask: false,
+        remainder_mask: 0u64,
+        caps: |imf|::ImmediateCapabilities {
+            architecture: |imf|::ARCH_X86_64,
+            add_i64_immediate: true,
+            subtract_i64_immediate: true,
+            compare_i64_immediate: true
+        }
+    }
+}
+
+machine int_kind_tag(
+    k: |ial|::IntInstKind
+) -> u64 {
+    match k {
+        |ial|::IntInstKind::MaterializeI64 -> 1u64,
+        |ial|::IntInstKind::CopyI64 -> 2u64,
+        |ial|::IntInstKind::ZextU8 -> 3u64,
+        |ial|::IntInstKind::ZextU16 -> 4u64,
+        |ial|::IntInstKind::ZextU32 -> 5u64,
+        |ial|::IntInstKind::SextI8 -> 6u64,
+        |ial|::IntInstKind::SextI16 -> 7u64,
+        |ial|::IntInstKind::SextI32 -> 8u64,
+        |ial|::IntInstKind::ExtendIntegerWord -> 9u64,
+        |ial|::IntInstKind::BitwiseAndI64 -> 10u64,
+        |ial|::IntInstKind::BitwiseOrI64 -> 11u64,
+        |ial|::IntInstKind::BitwiseXorI64 -> 12u64,
+        |ial|::IntInstKind::BitwiseNotI64 -> 13u64,
+        |ial|::IntInstKind::BitwiseAndI64Mask -> 14u64,
+        |ial|::IntInstKind::BitwiseAndI64Immediate -> 15u64,
+        |ial|::IntInstKind::BitwiseOrI64Immediate -> 16u64,
+        |ial|::IntInstKind::BitwiseXorI64Immediate -> 17u64,
+        |ial|::IntInstKind::TrailingZerosU64 -> 18u64,
+        |ial|::IntInstKind::TrailingZerosU32 -> 19u64,
+        |ial|::IntInstKind::LeadingZerosU64 -> 20u64,
+        |ial|::IntInstKind::LeadingZerosU32 -> 21u64,
+        |ial|::IntInstKind::SwapBytesU64 -> 22u64,
+        |ial|::IntInstKind::SwapBytesU32 -> 23u64,
+        |ial|::IntInstKind::SaturatingAdd -> 24u64,
+        |ial|::IntInstKind::SaturatingSubtract -> 25u64,
+        |ial|::IntInstKind::SaturatingMultiply -> 26u64,
+        |ial|::IntInstKind::SaturatingDivide -> 27u64,
+        |ial|::IntInstKind::SaturatingRemainder -> 28u64,
+        |ial|::IntInstKind::TrappingInteger -> 29u64,
+        |ial|::IntInstKind::WrappingAddI64 -> 30u64,
+        |ial|::IntInstKind::WrappingSubtractI64 -> 31u64,
+        |ial|::IntInstKind::WrappingMultiplyI64 -> 32u64,
+        |ial|::IntInstKind::WrappingDivideI64 -> 33u64,
+        |ial|::IntInstKind::WrappingRemainderI64 -> 34u64,
+        |ial|::IntInstKind::WrappingShiftLeftI64 -> 35u64,
+        |ial|::IntInstKind::WrappingShiftRightI64 -> 36u64,
+        |ial|::IntInstKind::WrappingShiftRightU64 -> 37u64,
+        |ial|::IntInstKind::ShiftLeftI64Immediate -> 38u64,
+        |ial|::IntInstKind::ShiftRightI64Immediate -> 39u64,
+        |ial|::IntInstKind::ShiftRightU64Immediate -> 40u64,
+        |ial|::IntInstKind::ExactAddI64 -> 41u64,
+        |ial|::IntInstKind::ExactSubtractI64 -> 42u64,
+        |ial|::IntInstKind::ExactMultiplyI64 -> 43u64,
+        |ial|::IntInstKind::ExactDivideI64 -> 44u64,
+        |ial|::IntInstKind::ExactDivideU64 -> 45u64,
+        |ial|::IntInstKind::ExactRemainderI64 -> 46u64,
+        |ial|::IntInstKind::ExactRemainderU64 -> 47u64,
+        |ial|::IntInstKind::ExactAddI64Immediate -> 48u64,
+        |ial|::IntInstKind::ExactSubtractI64Immediate -> 49u64,
+        |ial|::IntInstKind::ExactShiftLeftI64 -> 50u64,
+        |ial|::IntInstKind::ExactShiftRightI64 -> 51u64,
+        |ial|::IntInstKind::ExactShiftRightU64 -> 52u64,
+        |ial|::IntInstKind::MaterializeBoolI64Lt -> 53u64,
+        |ial|::IntInstKind::MaterializeBoolU64Lt -> 54u64
+    }
+}
+
+public machine test_value_slots_saturation_and_shift_count_lowering()
+    satisfies ArithmeticPoliciesAndShiftsTests::run
+    crashes? Trap
+{
+    // 1. Exact Rust `value_slots::tests::sparse_values_do_not_expand_the_dense_prefix`.
+    mutable vals: [u64; 6] = [1u64, 3u64, 65535u64, 65536u64, 4294967297u64, |imf|::U64_MAX];
+    mutable handles: [u16; 16];
+    let idx: |ial|::ValueSlotIndex = |ial|::build_value_slots(@mutable vals[..], 6u64, @mutable handles[..]);
+    assert_true(idx.handle_len == 3u64 && idx.dense_count == 2u64);
+    assert_true(handles[0u64] == 1u16 && handles[1u64] == 0u16 && handles[2u64] == 2u16);
+    assert_true(|ial|::lookup_value_slot(idx, @mutable handles[..], @mutable vals[..], 6u64, 1u64).slot == 0u64);
+    assert_true(|ial|::lookup_value_slot(idx, @mutable handles[..], @mutable vals[..], 6u64, 3u64).slot == 1u64);
+    assert_true(|ial|::lookup_value_slot(idx, @mutable handles[..], @mutable vals[..], 6u64, 65535u64).slot == 2u64);
+    assert_true(|ial|::lookup_value_slot(idx, @mutable handles[..], @mutable vals[..], 6u64, 65536u64).slot == 3u64);
+    assert_true(|ial|::lookup_value_slot(idx, @mutable handles[..], @mutable vals[..], 6u64, 4294967297u64).slot == 4u64);
+    assert_true(|ial|::lookup_value_slot(idx, @mutable handles[..], @mutable vals[..], 6u64, |imf|::U64_MAX).slot == 5u64);
+    assert_true(!|ial|::lookup_value_slot(idx, @mutable handles[..], @mutable vals[..], 6u64, 2u64).found);
+    assert_true(!|ial|::lookup_value_slot(idx, @mutable handles[..], @mutable vals[..], 6u64, 65534u64).found);
+
+    // Sparse-only input produces empty dense prefix and still finds via binary search.
+    mutable sparse_vals: [u64; 4] = [65535u64, 65536u64, 4294967297u64, |imf|::U64_MAX];
+    let s_idx: |ial|::ValueSlotIndex = |ial|::build_value_slots(@mutable sparse_vals[..], 4u64, @mutable handles[..]);
+    assert_true(s_idx.handle_len == 0u64 && s_idx.dense_count == 0u64);
+    let s_hit: |ial|::ValueSlotLookup = |ial|::lookup_value_slot(s_idx, @mutable handles[..], @mutable sparse_vals[..], 4u64, 65535u64);
+    assert_true(s_hit.found && s_hit.slot == 0u64);
+
+    // 2. Saturation word clamp IR emission (signed i12 = 13 insts; unsigned u12 = 7 insts).
+    mutable st: |ial|::IntBuilderState = default_int_state(|imf|::ARCH_AARCH64);
+    mutable insts: [|ial|::IntInst; 48];
+    mutable vregs: [|ial|::IntVreg; 64];
+    let clamp_i12: |ial|::IntVregRes = |ial|::emit_clamp_saturating_word(@mutable st, @mutable insts[..], @mutable vregs[..], 0u64, true, 12u64, 10u64);
+    assert_true(|ial|::int_status_is_ok(clamp_i12.status) && st.inst_len == 13u64);
+    assert_true(int_kind_tag(insts[2u64].kind) == int_kind_tag(|ial|::IntInstKind::MaterializeBoolI64Lt));
+
+    st.inst_len = 0u64;
+    let clamp_u12: |ial|::IntVregRes = |ial|::emit_clamp_saturating_word(@mutable st, @mutable insts[..], @mutable vregs[..], 0u64, false, 12u64, 11u64);
+    assert_true(|ial|::int_status_is_ok(clamp_u12.status) && st.inst_len == 7u64);
+    assert_true(int_kind_tag(insts[2u64].kind) == int_kind_tag(|ial|::IntInstKind::MaterializeBoolU64Lt));
+
+    // 3. Wrapping shift count reduction: power-of-two u16 -> single BitwiseAndI64Mask(4);
+    //    non-power-of-two signed i24 -> sign-bias XOR + fold(32) + fold(16) + corr + recip mul + shr36 + mul + sub.
+    st.inst_len = 0u64;
+    let sh_u16: |ial|::IntVregRes = |ial|::emit_wrapping_shift_count(@mutable st, @mutable insts[..], @mutable vregs[..], 1u64, false, 16u64, 12u64);
+    assert_true(|ial|::int_status_is_ok(sh_u16.status) && st.inst_len == 1u64);
+    assert_true(int_kind_tag(insts[0u64].kind) == int_kind_tag(|ial|::IntInstKind::BitwiseAndI64Mask) && insts[0u64].imm_u64 == 4u64);
+
+    st.inst_len = 0u64;
+    st.vreg_len = 2u64;
+    let sh_i24: |ial|::IntVregRes = |ial|::emit_wrapping_shift_count(@mutable st, @mutable insts[..], @mutable vregs[..], 1u64, true, 24u64, 13u64);
+    assert_true(|ial|::int_status_is_ok(sh_i24.status) && st.inst_len == 20u64);
+    assert_true(int_kind_tag(insts[1u64].kind) == int_kind_tag(|ial|::IntInstKind::BitwiseXorI64));
+    assert_true(int_kind_tag(insts[19u64].kind) == int_kind_tag(|ial|::IntInstKind::WrappingSubtractI64));
+}
+
+public machine test_integer_arithmetic_emission_lowering()
+    satisfies ArithmeticPoliciesAndShiftsTests::run
+    crashes? Trap
+{
+    mutable st: |ial|::IntBuilderState = default_int_state(|imf|::ARCH_X86_64);
+    mutable insts: [|ial|::IntInst; 48];
+    mutable vregs: [|ial|::IntVreg; 64];
+    let ty_bool: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_BOOL, signed: false, bits: 1u64 };
+    let ty_u8: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: false, bits: 8u64 };
+    let ty_i12: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: true, bits: 12u64 };
+    let ty_u64: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: false, bits: 64u64 };
+    let ty_i64: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: true, bits: 64u64 };
+
+    // 1. Constant validation: Bool=2 rejected, Bool=1 accepted.
+    mutable c_bad: |ial|::IntArithRequest = default_int_req(|ial|::IntOpKind::Constant, ty_bool);
+    c_bad.const_val = |imf|::ConstantInteger { is_negative: false, magnitude: 2u64 };
+    assert_true(!|ial|::int_status_is_ok(|ial|::emit_integer_arithmetic(c_bad, @mutable st, @mutable insts[..], @mutable vregs[..]).status));
+
+    c_bad.const_val = |imf|::ConstantInteger { is_negative: false, magnitude: 1u64 };
+    assert_true(|ial|::int_status_is_ok(|ial|::emit_integer_arithmetic(c_bad, @mutable st, @mutable insts[..], @mutable vregs[..]).status));
+    assert_true(st.inst_len == 1u64 && int_kind_tag(insts[0u64].kind) == int_kind_tag(|ial|::IntInstKind::MaterializeI64));
+
+    // 2. BitwiseAnd mask fold, BitwiseNot unsigned u8 normalization, BitOp TrailingZerosU64.
+    st.inst_len = 0u64;
+    mutable bw: |ial|::IntArithRequest = default_int_req(|ial|::IntOpKind::BitwiseAnd, ty_u64);
+    bw.has_bitwise_imm_mask = true;
+    bw.bitwise_imm_mask = 255u64;
+    assert_true(|ial|::int_status_is_ok(|ial|::emit_integer_arithmetic(bw, @mutable st, @mutable insts[..], @mutable vregs[..]).status));
+    assert_true(st.inst_len == 1u64 && int_kind_tag(insts[0u64].kind) == int_kind_tag(|ial|::IntInstKind::BitwiseAndI64Mask) && insts[0u64].imm_u64 == 8u64);
+
+    st.inst_len = 0u64;
+    let bnot: |ial|::IntArithRequest = default_int_req(|ial|::IntOpKind::BitwiseNot, ty_u8);
+    assert_true(|ial|::int_status_is_ok(|ial|::emit_integer_arithmetic(bnot, @mutable st, @mutable insts[..], @mutable vregs[..]).status));
+    assert_true(st.inst_len == 2u64);
+    assert_true(int_kind_tag(insts[0u64].kind) == int_kind_tag(|ial|::IntInstKind::BitwiseNotI64));
+    assert_true(int_kind_tag(insts[1u64].kind) == int_kind_tag(|ial|::IntInstKind::ZextU8));
+
+    st.inst_len = 0u64;
+    mutable bop: |ial|::IntArithRequest = default_int_req(|ial|::IntOpKind::BitOp, ty_u64);
+    bop.bit_op = |ial|::BitOpKind::TrailingZeros;
+    assert_true(|ial|::int_status_is_ok(|ial|::emit_integer_arithmetic(bop, @mutable st, @mutable insts[..], @mutable vregs[..]).status));
+    assert_true(st.inst_len == 1u64 && int_kind_tag(insts[0u64].kind) == int_kind_tag(|ial|::IntInstKind::TrailingZerosU64));
+
+    // 3. Partial-width signed TrappingBinary Remainder on i12:
+    //    emits TrappingInteger(Divide, I64) + CopyI64 + signed range check (Mat + Add + Sub) + TrappingInteger(Remainder) + CopyI64 + CopyI64 = 8 insts.
+    st.inst_len = 0u64;
+    st.vreg_len = 2u64;
+    mutable tr_rem: |ial|::IntArithRequest = default_int_req(|ial|::IntOpKind::TrappingBinary, ty_i12);
+    tr_rem.trap_op = |ial|::TrapOpKind::Remainder;
+    tr_rem.trap_carrier = |ial|::SatCarrier::I64;
+    assert_true(|ial|::int_status_is_ok(|ial|::emit_integer_arithmetic(tr_rem, @mutable st, @mutable insts[..], @mutable vregs[..]).status));
+    assert_true(st.inst_len == 8u64);
+    assert_true(int_kind_tag(insts[0u64].kind) == int_kind_tag(|ial|::IntInstKind::TrappingInteger));
+    assert_true(int_kind_tag(insts[5u64].kind) == int_kind_tag(|ial|::IntInstKind::TrappingInteger));
+
+    // 4. ExactBinary: add(-5) -> ExactSubtractI64Immediate(5); signed nonneg rem 16 -> BitwiseAndI64Mask(4); x86 ExactDivideU64 -> ZeroHighHalf + Div + Copy.
+    st.inst_len = 0u64;
+    st.vreg_len = 2u64;
+    mutable ex_add: |ial|::IntArithRequest = default_int_req(|ial|::IntOpKind::ExactBinary, ty_i64);
+    ex_add.exact_op = |ial|::ExactBinOp::Add;
+    ex_add.has_right_const = true;
+    ex_add.right_const = |imf|::ConstantInteger { is_negative: true, magnitude: 5u64 };
+    assert_true(|ial|::int_status_is_ok(|ial|::emit_integer_arithmetic(ex_add, @mutable st, @mutable insts[..], @mutable vregs[..]).status));
+    assert_true(st.inst_len == 1u64 && int_kind_tag(insts[0u64].kind) == int_kind_tag(|ial|::IntInstKind::ExactSubtractI64Immediate) && insts[0u64].imm_u64 == 5u64);
+
+    st.inst_len = 0u64;
+    mutable ex_rem: |ial|::IntArithRequest = default_int_req(|ial|::IntOpKind::ExactBinary, ty_i64);
+    ex_rem.exact_op = |ial|::ExactBinOp::Remainder;
+    ex_rem.nonnegative_dividend = true;
+    ex_rem.has_right_const = true;
+    ex_rem.right_const = |imf|::ConstantInteger { is_negative: false, magnitude: 16u64 };
+    assert_true(|ial|::int_status_is_ok(|ial|::emit_integer_arithmetic(ex_rem, @mutable st, @mutable insts[..], @mutable vregs[..]).status));
+    assert_true(st.inst_len == 1u64 && int_kind_tag(insts[0u64].kind) == int_kind_tag(|ial|::IntInstKind::BitwiseAndI64Mask) && insts[0u64].imm_u64 == 4u64);
+
+    st.inst_len = 0u64;
+    mutable ex_div: |ial|::IntArithRequest = default_int_req(|ial|::IntOpKind::ExactBinary, ty_u64);
+    ex_div.exact_op = |ial|::ExactBinOp::Divide;
+    assert_true(|ial|::int_status_is_ok(|ial|::emit_integer_arithmetic(ex_div, @mutable st, @mutable insts[..], @mutable vregs[..]).status));
+    assert_true(st.inst_len == 3u64);
+    assert_true(int_kind_tag(insts[0u64].kind) == int_kind_tag(|ial|::IntInstKind::MaterializeI64) && insts[0u64].imm_u64 == 0u64);
+    assert_true(int_kind_tag(insts[1u64].kind) == int_kind_tag(|ial|::IntInstKind::ExactDivideU64) && insts[1u64].operand_count == 4u8);
+    assert_true(int_kind_tag(insts[2u64].kind) == int_kind_tag(|ial|::IntInstKind::CopyI64));
 }
