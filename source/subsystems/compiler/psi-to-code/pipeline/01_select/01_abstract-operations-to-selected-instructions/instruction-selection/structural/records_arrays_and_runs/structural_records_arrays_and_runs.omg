@@ -376,10 +376,7 @@ public machine compute_split_run(
         false -> count
     };
     let stride: u64 = length / safe_count;
-    let prod: u64 = match stride <= length {
-        true -> stride * cut,
-        false -> length
-    };
+    let prod: u64 = stride * cut;
     let left_len: u64 = match count == 0u64 {
         true -> 0u64,
         false ->
