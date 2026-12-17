@@ -1,0 +1,36 @@
+// Parent facade wiring `catalogs`, `evidence_and_signatures`, and
+// `reach_and_proof_declarations` into `psi_callable_encoding`.
+
+use {psi_callable_encoding_catalogs}/catalogs.omg as cat;
+use {psi_callable_encoding_evidence_signatures}/evidence.omg as ev;
+use {psi_callable_encoding_evidence_signatures}/signatures.omg as sig;
+use {psi_callable_encoding_reach_and_proof_declarations}/reach_wire_codec.omg as reach;
+
+public machine catalog_bounded_count_valid(
+    bytes: @[u8],
+    min_elem_bytes: u64
+) -> bool {
+    let result: |cat|::ReadU32 = |cat|::read_bounded_count(bytes, 0u64, min_elem_bytes);
+    result.code == |cat|::OK
+}
+
+public machine evidence_lane_kind_roundtrip_ok(
+    lane_kind: u8
+) -> bool {
+    mutable buffer: [u8; 4];
+    let write_cursor: |sig|::WireCursor = |ev|::encode_lane_kind(@mutable buffer[..], 0u64, lane_kind);
+    match write_cursor.code == |sig|::OK {
+        false -> false,
+        true -> {
+            let decoded: |sig|::ReadU8 = |ev|::decode_lane_kind(@buffer[..], 0u64);
+            decoded.code == |sig|::OK && decoded.value == lane_kind
+        }
+    }
+}
+
+public machine reach_call_site_decode_ok(
+    bytes: @[u8]
+) -> bool {
+    let decoded: |reach|::CallSite = |reach|::decode_call_site(bytes, 0u64);
+    decoded.ok
+}

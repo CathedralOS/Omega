@@ -1,0 +1,35 @@
+// Parent facade wiring `const_and_framing`, `display_and_package_apps`,
+// `type_identity_grammar`, and `type_identity_index` into
+// `psi_application_identity`.
+
+use {psi_application_identity_const_and_framing}/const_value_framing.omg as cvf;
+use {psi_application_identity_display_and_package_apps}/callable_display_parser.omg as cdp;
+use {psi_application_identity_type_identity_grammar}/type_identity_grammar.omg as tig;
+use {psi_application_identity_type_identity_index}/type_identity_index.omg as tii;
+
+public machine framing_is_canonical_decimal(
+    spelling: @[u8]
+) -> bool {
+    |cvf|::is_canonical_decimal(spelling)
+}
+
+public machine display_call_bounds_ok(
+    bytes: @[u8]
+) -> bool {
+    let bounds: |cdp|::CallBoundsResult = |cdp|::parse_call_bounds(bytes);
+    bounds.ok
+}
+
+public machine grammar_source_type_valid(
+    description: @[u8]
+) -> bool {
+    let parsed: |tig|::ParseResult = |tig|::validate_source_type_description(description);
+    parsed.status == |tig|::ERR_OK
+}
+
+public machine index_array_length_valid(
+    text: @[u8]
+) -> bool {
+    let parsed: |tii|::ParseResult = |tii|::parse_array_length(text);
+    parsed.status == |tii|::ERR_OK
+}
