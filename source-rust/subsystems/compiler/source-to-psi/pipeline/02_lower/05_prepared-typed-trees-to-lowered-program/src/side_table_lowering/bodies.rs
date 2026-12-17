@@ -22,10 +22,7 @@ use syntax_trees::statement::{
 use terminal_check_tables::{Checked, Construct};
 use typed_trees::side_table::TypeId;
 
-use super::context::{
-    LoweredMachinePlan, MachineSource, ResolvedSideTableCall, SideTableContext,
-    SideTableRootBinding,
-};
+use super::context::{LoweredMachinePlan, MachineSource, ResolvedSideTableCall, SideTableContext};
 use super::declarations::substitute_generic_param_type;
 use crate::body::{
     ArmGuard, AssemblyGraphBlock, AssemblyGraphExit, AtomicAccess, AtomicOperation, Body,
@@ -1431,7 +1428,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
     }
 
-    fn adapt_call_argument(
+    pub(super) fn adapt_call_argument(
         &mut self,
         arg_handle: ExpressionHandle,
         mut arg_expr: Expression,
@@ -2777,21 +2774,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .map(|ident| ident.as_str(self.context.syntax))
                     .collect::<Vec<_>>()
                     .join("::");
-                self.context.root_bindings.push(SideTableRootBinding {
-                    machine: self.machine_id,
+                let call_origin = SourceOrigin::of(root_binding.source_span);
+                super::build_ops::emit_root_binding(
+                    self,
+                    root_binding.receiver,
                     slot_path,
                     implementation_path,
-                    span: root_binding.source_span,
-                });
-                if root_binding.implementation_operand.is_valid() {
-                    let operand_expr =
-                        self.lower_expression(root_binding.implementation_operand)?;
-                    out.push(Statement::Evaluate {
-                        expression: operand_expr,
-                        discards_result: true,
-                    });
-                }
-                Ok(())
+                    root_binding.implementation_operand,
+                    root_binding.source_span,
+                    call_origin,
+                    out,
+                )
             }
             StatementNode::Assembly(assembly_handle) => {
                 let graph = self
@@ -4969,6 +4962,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     self.try_lower_storage_location_call(&call, result_type, source)?
                 {
                     return Ok(loc_expr);
+                }
+                if let Some(build_expr) = super::build_ops::try_lower_designated_build_expression(
+                    self,
+                    handle,
+                    &call,
+                    result_type,
+                    source,
+                )? {
+                    return Ok(build_expr);
                 }
                 let target_name = call.target.as_str(self.context.syntax).to_owned();
                 let call_path = extract_call_path(self.context, call.receiver, &target_name);

@@ -1168,6 +1168,124 @@ machine build(builder: @mutable BuildPlan) {
     }
 
     #[test]
+    fn side_table_build_bind_emits_protocol_calls_and_records_root_binding_request() {
+        let mut files = SourceMap::default();
+        let prelude = r#"
+public data Build {}
+public data BuildProduct<'storage> {
+    case Unselected;
+    case Application(name: @'storage [u8]);
+}
+public data BuildPackageRoot {
+    case Current;
+}
+public data BuildDirectories {}
+public data BuildPlan<'storage> {
+    product: BuildProduct<'storage>;
+    package_root: BuildPackageRoot;
+    directories: BuildDirectories;
+}
+public boundary trait BuildBindingOperations {
+    machine prepare(builder: @BuildPlan) -> u64 reaches none;
+    machine bind(activation: u64) reaches none;
+}
+"#;
+        let build_text = r#"
+use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "demo_app" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}
+"#;
+        let main_text = "public machine main() -> u64 reaches none { 0 }
+";
+        let build_id = files
+            .add_checked_instance(
+                "package/build.omg".into(),
+                build_text,
+                "package".into(),
+                None,
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .source_id;
+        let prelude_id = files
+            .add_checked_instance(
+                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
+                prelude,
+                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
+                None,
+                SourceOrigin::Toolchain,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .source_id;
+        let main_id = files
+            .add_checked_instance(
+                "package/main.omg".into(),
+                main_text,
+                "package".into(),
+                None,
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
+        let parsed = ParsedStageSources::parse(
+            Arc::new(files),
+            vec![build_id, prelude_id, main_id],
+            Vec::new(),
+        )
+        .expect("parse Build::bind sample");
+        let build_name_offset = build_text
+            .find("machine build")
+            .expect("build machine declaration")
+            + "machine ".len();
+        let stage = BuildStageSource {
+            parsed,
+            build_sources: vec![build_id],
+            pending_imports: Vec::new(),
+            entry: SourceSpan::new(
+                build_id,
+                Span::new(build_name_offset, build_name_offset + "build".len()),
+            ),
+        };
+        let mut timings = CompileTimings::default();
+        let judgment = stage
+            .compile_side_table_with_timings(&mut timings)
+            .expect("compile Build::bind sample via additive side tables");
+        let evaluated = evaluate_side_table_build_invocation(
+            SideTableBuildEvaluationRequest {
+                preceding_entries: Vec::new(),
+                execution_purpose:
+                    artifacts::compile_timings::counters::BuildExecutionPurpose::Source,
+                root_path: Path::new("."),
+                invocation: judgment.invocation,
+                package_inputs: None,
+                anonymous_source: None,
+                generated_source_custody: &[],
+                source_acquisition: None,
+                needs_owner_check: false,
+                execution: BuildExecutionInputs::default(),
+                artifact_only: false,
+                default_source: false,
+            },
+            &mut timings,
+        )
+        .expect("execute compiled Build::bind invocation");
+        assert_eq!(evaluated.configuration.root_binding_requests.len(), 1);
+        let binding = &evaluated.configuration.root_binding_requests[0];
+        assert_eq!(binding.slot, "linux_x86_64::ProgramEntry");
+        assert_eq!(
+            binding.implementation,
+            source_compiler::representations::declaration_selection::RootBindingSelection::AuthoredPath(
+                "|app|::main".to_owned()
+            )
+        );
+    }
+
+    #[test]
     fn live_prepare_build_evaluation_and_stage_entrypoint_route_via_side_tables() {
         let source = r#"
 machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
