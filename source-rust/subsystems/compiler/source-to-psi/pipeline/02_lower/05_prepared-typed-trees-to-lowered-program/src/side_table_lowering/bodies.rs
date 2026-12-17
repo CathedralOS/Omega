@@ -2429,6 +2429,27 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         self.lower_expression_into(handle, Default::default(), None)
     }
 
+    fn lower_collection_index(&mut self, handle: ExpressionHandle) -> Checked<Expression> {
+        let index = self.lower_expression(handle)?;
+        let index_type = ValueType::plain(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
+        ));
+        if index.result != Some(index_type)
+            && matches!(
+                index.result.and_then(ValueType::scalar),
+                Some(ScalarType::Integer(_))
+            )
+        {
+            return Ok(Expression {
+                call_context: None,
+                source: index.source,
+                kind: ExpressionKind::Cast(Box::new(index)),
+                result: Some(index_type),
+            });
+        }
+        Ok(index)
+    }
+
     fn lower_expression_into(
         &mut self,
         handle: ExpressionHandle,
@@ -2786,12 +2807,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     *self.context.syntax.expressions.expression(indexed.index)
                 {
                     let start = if range.start.is_valid() {
-                        Some(Box::new(self.lower_expression(range.start)?))
+                        Some(Box::new(self.lower_collection_index(range.start)?))
                     } else {
                         None
                     };
                     let end = if range.end.is_valid() {
-                        Some(Box::new(self.lower_expression(range.end)?))
+                        Some(Box::new(self.lower_collection_index(range.end)?))
                     } else {
                         None
                     };
@@ -2866,25 +2887,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     });
                 }
 
-                let raw_index = self.lower_expression(indexed.index)?;
-                let u64_ty = ValueType::plain(ScalarType::Integer(
-                    IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
-                ));
-                let index = if raw_index.result != Some(u64_ty)
-                    && matches!(
-                        raw_index.result.and_then(ValueType::scalar),
-                        Some(ScalarType::Integer(_))
-                    ) {
-                    let index_source = raw_index.source;
-                    Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Cast(Box::new(raw_index)),
-                        result: Some(u64_ty),
-                        source: index_source,
-                    }
-                } else {
-                    raw_index
-                };
+                let index = self.lower_collection_index(indexed.index)?;
                 match base_shape {
                     StorageShape::ByteSequence(_) => {
                         let u8_scalar = ScalarType::Integer(
@@ -6759,6 +6762,44 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         Ok(None)
     }
 
+    fn lower_prepared_integer(
+        value: i128,
+        default_sign: IntegerSign,
+        result_type: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Option<Expression> {
+        let carrier = result_type.unwrap_or_else(|| {
+            let default_type = IntegerType::new(default_sign, 64).expect("64-bit integer");
+            ValueType::plain(ScalarType::Integer(default_type))
+        });
+        let (kind, result) = match carrier.scalar()? {
+            scalar @ ScalarType::IeeeFloat(format) => {
+                let ieee = match format {
+                    IeeeFloatFormat::Binary32 => IeeeFloatValue::Binary32((value as f32).to_bits()),
+                    IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64((value as f64).to_bits()),
+                };
+                (ExpressionKind::Float(ieee), ValueType::plain(scalar))
+            }
+            ScalarType::Integer(integer_type) => {
+                // Keep the operation when the folded result cannot inhabit this carrier.
+                // An enclosing cast can still supply a signed type for `0 - 1`, while
+                // unsigned subtraction must retain its exact arithmetic obligation.
+                let integer = IntegerValue::for_sign(integer_type.sign(), value).ok()?;
+                if !integer_type.admits(integer) {
+                    return None;
+                }
+                (ExpressionKind::Integer(integer), carrier)
+            }
+            _ => return None,
+        };
+        Some(Expression {
+            call_context: None,
+            kind,
+            result: Some(result),
+            source,
+        })
+    }
+
     fn lower_prepared_const(
         &self,
         const_value: PreparedConstValue,
@@ -6766,68 +6807,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         source: SourceOrigin,
     ) -> Checked<Option<Expression>> {
         match const_value {
-            PreparedConstValue::Uint(value) => {
-                let effective_type = result_type.unwrap_or_else(|| {
-                    let default_u64 = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
-                    ValueType::plain(ScalarType::Integer(default_u64))
-                });
-                if let Some(ScalarType::IeeeFloat(format)) = effective_type.scalar() {
-                    let ieee = match format {
-                        IeeeFloatFormat::Binary32 => {
-                            IeeeFloatValue::Binary32((value as f32).to_bits())
-                        }
-                        IeeeFloatFormat::Binary64 => {
-                            IeeeFloatValue::Binary64((value as f64).to_bits())
-                        }
-                    };
-                    return Ok(Some(Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Float(ieee),
-                        result: Some(ValueType::plain(ScalarType::IeeeFloat(format))),
-                        source,
-                    }));
-                }
-                let int_val = match effective_type.scalar().and_then(|s| s.as_integer()) {
-                    Some(int_ty) if int_ty.sign() == IntegerSign::Signed => {
-                        IntegerValue::Signed(i128::from(value))
-                    }
-                    _ => IntegerValue::Unsigned(u128::from(value)),
-                };
-                Ok(Some(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Integer(int_val),
-                    result: Some(effective_type),
-                    source,
-                }))
-            }
-            PreparedConstValue::Int(value) => {
-                let effective_type = result_type.unwrap_or_else(|| {
-                    let default_i64 = IntegerType::new(IntegerSign::Signed, 64).expect("i64");
-                    ValueType::plain(ScalarType::Integer(default_i64))
-                });
-                if let Some(ScalarType::IeeeFloat(format)) = effective_type.scalar() {
-                    let ieee = match format {
-                        IeeeFloatFormat::Binary32 => {
-                            IeeeFloatValue::Binary32((value as f32).to_bits())
-                        }
-                        IeeeFloatFormat::Binary64 => {
-                            IeeeFloatValue::Binary64((value as f64).to_bits())
-                        }
-                    };
-                    return Ok(Some(Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Float(ieee),
-                        result: Some(ValueType::plain(ScalarType::IeeeFloat(format))),
-                        source,
-                    }));
-                }
-                Ok(Some(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Integer(IntegerValue::Signed(i128::from(value))),
-                    result: Some(effective_type),
-                    source,
-                }))
-            }
+            PreparedConstValue::Uint(value) => Ok(Self::lower_prepared_integer(
+                i128::from(value),
+                IntegerSign::Unsigned,
+                result_type,
+                source,
+            )),
+            PreparedConstValue::Int(value) => Ok(Self::lower_prepared_integer(
+                i128::from(value),
+                IntegerSign::Signed,
+                result_type,
+                source,
+            )),
             PreparedConstValue::Bool(value) => Ok(Some(Expression {
                 call_context: None,
                 kind: ExpressionKind::Boolean(value),
