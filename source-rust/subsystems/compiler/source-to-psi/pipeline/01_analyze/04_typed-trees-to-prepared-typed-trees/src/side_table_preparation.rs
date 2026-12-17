@@ -2569,14 +2569,23 @@ fn evaluate_const_expression_inner(
         ExpressionNode::Integer(literal) => {
             let expr_type = typed.expression_type(expression_slot);
             let is_signed = expr_type.is_some_and(|type_id| {
-                typed
-                    .type_pool
-                    .row(type_id)
+                unwrap_carrier_type_row(type_id, typed)
                     .is_some_and(|row| row.kind == TypeKind::Int && row.data_first == 1)
             });
+            let bit_width = expr_type.and_then(|type_id| integer_carrier_bit_width(type_id, typed));
             if is_signed || literal.is_negative() {
                 if let Some(signed_value) = literal.value_i64() {
                     Some(PreparedConstValue::Int(signed_value))
+                } else if let Some(encoded) = encode_wide_integer_literal(literal, true, bit_width)
+                {
+                    let value_id =
+                        prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded));
+                    if spec_const_env.is_empty() {
+                        prepared.record_expression_const(expression_slot, value_id);
+                    }
+                    prepared.metrics.const_folded_count =
+                        prepared.metrics.const_folded_count.saturating_add(1);
+                    return Some(value_id);
                 } else {
                     if require_const {
                         let (span_start, span_end) = expression_span_bounds(syntax, expression);
@@ -2592,6 +2601,15 @@ fn evaluate_const_expression_inner(
                 }
             } else if let Some(unsigned_value) = literal.value_u64() {
                 Some(PreparedConstValue::Uint(unsigned_value))
+            } else if let Some(encoded) = encode_wide_integer_literal(literal, false, bit_width) {
+                let value_id =
+                    prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded));
+                if spec_const_env.is_empty() {
+                    prepared.record_expression_const(expression_slot, value_id);
+                }
+                prepared.metrics.const_folded_count =
+                    prepared.metrics.const_folded_count.saturating_add(1);
+                return Some(value_id);
             } else {
                 if require_const {
                     let (span_start, span_end) = expression_span_bounds(syntax, expression);
@@ -3574,6 +3592,56 @@ fn integer_carrier_bit_width(type_id: TypeId, typed: &TypedSideTable) -> Option<
         Some(row.data_second)
     } else {
         None
+    }
+}
+
+fn encode_wide_integer_literal(
+    literal: &numeric_literals::IntegerLiteral,
+    is_signed: bool,
+    bit_width: Option<u32>,
+) -> Option<String> {
+    let width = bit_width.or_else(|| {
+        literal
+            .landing()
+            .and_then(|landing| landing.landed_type.bit_width())
+            .and_then(|bits| u32::try_from(bits).ok())
+    })?;
+    if width <= 64 || width > 128 {
+        return None;
+    }
+    let magnitude = literal.magnitude_u128()?;
+    let signed = is_signed
+        || literal.is_negative()
+        || literal
+            .landing()
+            .is_some_and(|landing| landing.landed_type.is_signed());
+    if signed {
+        let signed_value = if literal.is_negative() {
+            if magnitude == (i128::MAX as u128) + 1 {
+                i128::MIN
+            } else {
+                -i128::try_from(magnitude).ok()?
+            }
+        } else {
+            i128::try_from(magnitude).ok()?
+        };
+        if width < 128 {
+            let min_val = -(1i128 << (width - 1));
+            let max_val = (1i128 << (width - 1)) - 1;
+            if signed_value < min_val || signed_value > max_val {
+                return None;
+            }
+        }
+        Some(format!("i:{signed_value}"))
+    } else {
+        if width < 128 && magnitude >= (1u128 << width) {
+            return None;
+        }
+        if let Ok(signed_fits) = i128::try_from(magnitude) {
+            Some(format!("i:{signed_fits}"))
+        } else {
+            Some(format!("u:{magnitude}"))
+        }
     }
 }
 
@@ -6349,5 +6417,86 @@ fn visit_expression_tree(
                 visit_expression_tree(syntax, arm.value, visit);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod wide_integer_const_tests {
+    use super::encode_wide_integer_literal;
+    use numeric_literals::{IntegerLanding, IntegerLiteral, IntegerRadix, LandedIntegerType};
+    use numerics::arithmetic::ArithmeticDomain;
+
+    fn landing(name: &str) -> IntegerLanding {
+        IntegerLanding {
+            landed_type: LandedIntegerType::from_name(name).expect("valid integer landing"),
+            domain: ArithmeticDomain::Exact,
+        }
+    }
+
+    #[test]
+    fn encodes_wide_u128_and_i128_literals_and_rejects_narrow_or_overflowing_ones() {
+        let opt_all_mask =
+            IntegerLiteral::from_parts(false, IntegerRadix::Decimal, "1180591620717411303422")
+                .expect("u128")
+                .with_landing(landing("u128"));
+        assert_eq!(
+            encode_wide_integer_literal(&opt_all_mask, false, Some(128)).as_deref(),
+            Some("i:1180591620717411303422")
+        );
+        assert_eq!(
+            encode_wide_integer_literal(&opt_all_mask, false, None).as_deref(),
+            Some("i:1180591620717411303422")
+        );
+        assert_eq!(
+            encode_wide_integer_literal(&opt_all_mask, false, Some(64)),
+            None
+        );
+
+        let u128_max = IntegerLiteral::from_parts(
+            false,
+            IntegerRadix::Decimal,
+            "340282366920938463463374607431768211455",
+        )
+        .expect("u128 max")
+        .with_landing(landing("u128"));
+        assert_eq!(
+            encode_wide_integer_literal(&u128_max, false, Some(128)).as_deref(),
+            Some("u:340282366920938463463374607431768211455")
+        );
+
+        let i128_min = IntegerLiteral::from_parts(
+            true,
+            IntegerRadix::Decimal,
+            "170141183460469231731687303715884105728",
+        )
+        .expect("i128 min")
+        .with_landing(landing("i128"));
+        assert_eq!(
+            encode_wide_integer_literal(&i128_min, true, Some(128)).as_deref(),
+            Some("i:-170141183460469231731687303715884105728")
+        );
+
+        let i128_pos_overflow = IntegerLiteral::from_parts(
+            false,
+            IntegerRadix::Decimal,
+            "170141183460469231731687303715884105728",
+        )
+        .expect("i128 overflow")
+        .with_landing(landing("i128"));
+        assert_eq!(
+            encode_wide_integer_literal(&i128_pos_overflow, true, Some(128)),
+            None
+        );
+
+        let u96_overflow = IntegerLiteral::from_parts(
+            false,
+            IntegerRadix::Decimal,
+            "79228162514264337593543950336",
+        )
+        .expect("2^96");
+        assert_eq!(
+            encode_wide_integer_literal(&u96_overflow, false, Some(96)),
+            None
+        );
     }
 }
