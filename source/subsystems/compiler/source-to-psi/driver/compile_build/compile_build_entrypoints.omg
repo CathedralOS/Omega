@@ -1,0 +1,26 @@
+// Parent facade wiring `build_imports_and_source_activation` into
+// `compiler_driver_compile_build`.
+
+use {compiler_driver_build_imports_and_source_activation}/deferred_build_imports.omg as dbi;
+
+public machine cb_span_key_less(
+    left_source: u64,
+    left_start: u64,
+    left_end: u64,
+    right_source: u64,
+    right_start: u64,
+    right_end: u64
+) -> bool {
+    |dbi|::span_key_less(
+        |dbi|::DeclarationSpanKey {
+            source_id: left_source,
+            span_start: left_start,
+            span_end: left_end
+        },
+        |dbi|::DeclarationSpanKey {
+            source_id: right_source,
+            span_start: right_start,
+            span_end: right_end
+        }
+    )
+}

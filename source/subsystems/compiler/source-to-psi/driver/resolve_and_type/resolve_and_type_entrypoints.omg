@@ -1,0 +1,14 @@
+// Parent facade wiring `stage_source_and_native_bindings` into
+// `compiler_driver_resolve_and_type`.
+
+use {compiler_driver_stage_source_and_native_bindings}/native_bindings.omg as nb;
+
+public machine rt_attach_single_native_binding_status(
+    selection_id: u64,
+    has_evaluation: bool,
+    evaluation_id: u64
+) -> u8 {
+    let ids: [u64; 1] = [selection_id];
+    mutable table: |nb|::NativeBuildSupplyTable;
+    |nb|::attach_native_bindings(@ids[..], has_evaluation, evaluation_id, @mutable table)
+}
