@@ -1,4 +1,7 @@
 use psi_core_envelope.omg as env;
+use {psi_access_capabilities}/capabilities.omg as caps;
+use {psi_machine_primitives}/atomic.omg as atom;
+use {psi_proof_evidence}/proof_evidence.omg as pev;
 use {psi_default_integer_layouts}/default_integer_layouts.omg as dil;
 
 public trait PsiCoreEnvelopeTests {
@@ -43,4 +46,12 @@ public machine test_psi_core_envelope()
     // psi_verify: default host and contained verification policies enforce published v4, portable scope, and scalar closure.
     require_ok(|env|::psi_core_default_verify_requires_published(false));
     require_ok(|env|::psi_core_default_verify_requires_published(true));
+
+    // Additional positive and negative twins through psi_core_envelope forwarders.
+    require_ok(|env|::psi_core_access_tag_admits(|caps|::ACCESS_SHARED_BORROW, |caps|::ACCESS_MUTABLE_BORROW));
+    require_ok(!|env|::psi_core_access_tag_admits(|caps|::ACCESS_MUTABLE_BORROW, |caps|::ACCESS_SHARED_BORROW));
+    require_ok(|env|::psi_core_ordering_valid_for_load(|atom|::ORDER_RECEIVE));
+    require_ok(!|env|::psi_core_ordering_valid_for_load(|atom|::ORDER_PUBLISH));
+    require_ok(|env|::psi_core_proof_system_marker_valid(|pev|::PROOF_SYSTEM_MARKER_CURRENT));
+    require_ok(!|env|::psi_core_proof_system_marker_valid(0u16));
 }
