@@ -820,3 +820,175 @@ public machine test_runtime_spill_admission_store_synthesis_and_streams()
     bad_p.transfer_kind = |rsa|::TRANSFER_GPR_WORD_DIRECT_FRAME;
     require_ok(|rsa|::synthesize_store(bad_p, 15u32, 4u32, 30u32, 10u32).status == |rsa|::ADM_ERR_INVALID_TRANSFER_KIND);
 }
+
+machine init_identity_parent(
+    parent: @mutable [u64],
+    idx: u64
+)
+    requires idx <= parent.length
+    terminates by parent.length - idx
+{
+    transition idx < parent.length {
+        false -> {},
+        true -> {
+            parent[idx] = idx;
+            init_identity_parent(parent, idx + 1u64)
+        }
+    }
+}
+
+public machine test_multiword_reaching_definitions()
+    satisfies RuntimeSpillSlotsTests::run
+    crashes? Trap
+{
+    // 1. Multi-word diamond + loop CFG (2 words per block -> 128 definitions):
+    // B0 (def 0) -> B2; B1 (def 64) -> B2; B2 (no def) -> B3; B3 (no def) -> B2.
+    let last_def: [u32; 4] = [0u32, 64u32, |sl|::NO_DEF, |sl|::NO_DEF];
+    let succ_offsets: [u64; 5] = [0u64, 1u64, 2u64, 3u64, 4u64];
+    let succ_targets: [u64; 4] = [2u64, 2u64, 3u64, 2u64];
+    mutable entry_words: [u64; 8] = [9u64, 9u64, 9u64, 9u64, 9u64, 9u64, 9u64, 9u64];
+    mutable state_scratch: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable queued: [bool; 4] = [false, false, false, false];
+    mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    require_ok(|sl|::compute_reaching_entries_multiword(
+        @last_def[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        2u64,
+        @mutable entry_words[..],
+        @mutable state_scratch[..],
+        @mutable queued[..],
+        @mutable queue[..],
+        32u64
+    ));
+    require_ok(entry_words[0u64] == 0u64 && entry_words[1u64] == 0u64);
+    require_ok(entry_words[2u64] == 0u64 && entry_words[3u64] == 0u64);
+    require_ok(entry_words[4u64] == 1u64 && entry_words[5u64] == 1u64);
+    require_ok(entry_words[6u64] == 1u64 && entry_words[7u64] == 1u64);
+
+    // 2. Three-word CFG: B0 (def 63) -> B2, B1 (def 130 -> word 2 bit 2) -> B2, B2 -> B3.
+    let last_def3: [u32; 4] = [63u32, 130u32, |sl|::NO_DEF, |sl|::NO_DEF];
+    mutable entry_words3: [u64; 12] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    require_ok(|sl|::compute_reaching_entries_multiword(
+        @last_def3[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        3u64,
+        @mutable entry_words3[..],
+        @mutable state_scratch[..],
+        @mutable queued[..],
+        @mutable queue[..],
+        32u64
+    ));
+    require_ok(entry_words3[9u64] == (1u64 << 63u64) && entry_words3[10u64] == 0u64 && entry_words3[11u64] == 4u64);
+
+    // 3. Single-word fast path via compute_reaching_entries_multiword(words=1).
+    let single_def: [u32; 4] = [0u32, 63u32, |sl|::NO_DEF, |sl|::NO_DEF];
+    mutable single_entries: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    require_ok(|sl|::compute_reaching_entries_multiword(
+        @single_def[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        1u64,
+        @mutable single_entries[..],
+        @mutable state_scratch[..],
+        @mutable queued[..],
+        @mutable queue[..],
+        32u64
+    ));
+    require_ok(single_entries[3u64] == (1u64 | (1u64 << 63u64)));
+
+    // 4. replace_reaching_words positive + negative twin.
+    require_ok(|sl|::replace_reaching_words(@mutable state_scratch[..], 3u64, 130u64));
+    require_ok(state_scratch[0u64] == 0u64 && state_scratch[1u64] == 0u64 && state_scratch[2u64] == 4u64);
+    require_ok(!|sl|::replace_reaching_words(@mutable state_scratch[..], 2u64, 130u64));
+    require_ok(!|sl|::replace_reaching_words(@mutable state_scratch[..], 0u64, 0u64));
+}
+
+public machine test_multiword_merge_and_fail_closed()
+    satisfies RuntimeSpillSlotsTests::run
+    crashes? Trap
+{
+    let last_def: [u32; 4] = [0u32, 64u32, |sl|::NO_DEF, |sl|::NO_DEF];
+    let succ_offsets: [u64; 5] = [0u64, 1u64, 2u64, 3u64, 4u64];
+    let succ_targets: [u64; 4] = [2u64, 2u64, 3u64, 2u64];
+    mutable entry_words: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable state_scratch: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable queued: [bool; 4] = [false, false, false, false];
+    mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // 1. merge_reaching_words unions defs 0 and 64 across word boundary while leaving def 100 separate.
+    mutable parent: [u64; 131];
+    init_identity_parent(@mutable parent[..], 0u64);
+    let b3_words: [u64; 2] = [1u64, 1u64];
+    let rep: u64 = |sl|::merge_reaching_words(@mutable parent[..], @b3_words[..]);
+    require_ok(rep == 0u64);
+    require_ok(|sl|::uf_find(@parent[..], 0u64) == |sl|::uf_find(@parent[..], 64u64));
+    require_ok(|sl|::uf_find(@parent[..], 100u64) == 100u64);
+
+    // 2. Fail-closed negative twins:
+    let oob_def: [u32; 4] = [0u32, 128u32, |sl|::NO_DEF, |sl|::NO_DEF];
+    require_ok(!|sl|::compute_reaching_entries_multiword(
+        @oob_def[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        2u64,
+        @mutable entry_words[..],
+        @mutable state_scratch[..],
+        @mutable queued[..],
+        @mutable queue[..],
+        32u64
+    ));
+    require_ok(!|sl|::compute_reaching_entries_multiword(
+        @last_def[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        0u64,
+        @mutable entry_words[..],
+        @mutable state_scratch[..],
+        @mutable queued[..],
+        @mutable queue[..],
+        32u64
+    ));
+    require_ok(!|sl|::compute_reaching_entries_multiword(
+        @last_def[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        2u64,
+        @mutable entry_words[0u64..6u64],
+        @mutable state_scratch[..],
+        @mutable queued[..],
+        @mutable queue[..],
+        32u64
+    ));
+    require_ok(!|sl|::compute_reaching_entries_multiword(
+        @last_def[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        2u64,
+        @mutable entry_words[..],
+        @mutable state_scratch[..],
+        @mutable queued[..],
+        @mutable queue[..],
+        1u64
+    ));
+    mutable parent_small: [u64; 65];
+    init_identity_parent(@mutable parent_small[..], 0u64);
+    let oob_words: [u64; 2] = [1u64, 2u64];
+    let bad_rep: u64 = |sl|::merge_reaching_words(@mutable parent_small[..], @oob_words[..]);
+    require_ok(bad_rep == 65u64 && parent_small[0u64] == 0u64 && parent_small[64u64] == 64u64);
+}

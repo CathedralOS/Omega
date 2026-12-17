@@ -775,24 +775,30 @@ pub(crate) fn assign(
         }
         successors.push(row);
     }
-    let mut last_definitions = vec![None; block_count];
+    let mut last_definitions = vec![reaching::NO_LAST_DEFINITION; block_count];
     for &block_index in &def_blocks {
-        last_definitions[block_index] = anchored
+        if let Some(def) = anchored
             .block_slice(block_index)
             .last()
             .map(|&(_, def)| def)
-            .or_else(|| boundary.block_slice(block_index).last().copied());
+            .or_else(|| boundary.block_slice(block_index).last().copied())
+        {
+            last_definitions[block_index] = u32::try_from(def)
+                .ok()
+                .filter(|&id| id != reaching::NO_LAST_DEFINITION)
+                .expect("definition index fits in u32");
+        }
     }
     let entries =
         reaching::DefinitionEntries::compute_with(definitions.len(), &last_definitions, |block| {
             successors[block].as_slice().iter().map(|&pos| pos as usize)
         });
-    fn union(parent: &mut [usize], left: usize, right: usize) {
+    fn union(parent: &mut [u32], left: usize, right: usize) {
         let left = find(parent, left);
         let right = find(parent, right);
-        parent[left] = right;
+        parent[left] = right as u32;
     }
-    fn merge(parent: &mut [usize], state: &[u64]) -> Option<usize> {
+    fn merge(parent: &mut [u32], state: &[u64]) -> Option<usize> {
         let mut members = reaching::members(state);
         let first = members.next()?;
         for other in members {
@@ -801,7 +807,9 @@ pub(crate) fn assign(
         Some(first)
     }
     const NO_WINDOW: u32 = u32::MAX;
-    let mut parent: Vec<usize> = (0..definitions.len()).collect();
+    let mut parent: Vec<u32> = (0..definitions.len())
+        .map(|definition| u32::try_from(definition).expect("definition index fits in u32"))
+        .collect();
     let mut window_uses = Vec::new();
     let mut window_of_end: Vec<u32> = vec![NO_WINDOW; block_count];
     let mut state = entries.scratch();
@@ -1219,15 +1227,16 @@ pub(crate) fn assign(
     assignment
 }
 
-fn find(parent: &mut [usize], member: usize) -> usize {
+fn find(parent: &mut [u32], member: usize) -> usize {
     let mut root = member;
-    while parent[root] != root {
-        root = parent[root];
+    while parent[root] as usize != root {
+        root = parent[root] as usize;
     }
+    let root_u32 = root as u32;
     let mut next = member;
-    while parent[next] != next {
-        let up = parent[next];
-        parent[next] = root;
+    while parent[next] as usize != next {
+        let up = parent[next] as usize;
+        parent[next] = root_u32;
         next = up;
     }
     root
