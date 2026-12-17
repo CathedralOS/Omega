@@ -348,8 +348,16 @@ fn static_path(path: &[Segment]) -> Vec<AffineSegment> {
     path.iter().copied().map(AffineSegment::Static).collect()
 }
 
-fn to_static_path(path: &[AffineSegment]) -> Option<Vec<Segment>> {
-    path.iter().map(|segment| segment.as_static()).collect()
+fn to_static_path_into(path: &[AffineSegment], output: &mut Vec<Segment>) -> bool {
+    output.clear();
+    output.reserve(path.len());
+    for segment in path {
+        let Some(static_segment) = segment.as_static() else {
+            return false;
+        };
+        output.push(static_segment);
+    }
+    true
 }
 
 fn static_index_relation(left: IndexSelector, right: IndexSelector) -> IndexRelation {

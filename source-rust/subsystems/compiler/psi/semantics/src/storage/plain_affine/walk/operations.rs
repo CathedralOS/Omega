@@ -1013,21 +1013,21 @@ impl<'a> Analysis<'a> {
         held: &Region,
         joined: &Region,
     ) -> Result<bool, Error> {
-        let mut vacant = Vec::new();
-        joined.vacancies(&mut Vec::new(), &mut vacant);
-        for path in vacant {
-            let tip = if path.is_empty() {
-                Some(ty)
-            } else {
-                affine_path_tip(self.type_index, ty, &path).map(|declaration| declaration.id)
-            };
-            if let Some(tip) = tip
-                && self.holds_live_linear(tip, &held.view_affine(&path))?
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        Ok(joined
+            .try_visit_vacancies(&mut Vec::new(), &mut |path| {
+                let tip = if path.is_empty() {
+                    Some(ty)
+                } else {
+                    affine_path_tip(self.type_index, ty, path).map(|declaration| declaration.id)
+                };
+                if let Some(tip) = tip
+                    && self.holds_live_linear(tip, &held.view_affine(path))?
+                {
+                    return Ok(std::ops::ControlFlow::Break(()));
+                }
+                Ok(std::ops::ControlFlow::Continue(()))
+            })?
+            .is_break())
     }
 
     /// Ending a wrapper does not end any intact linear component inside it.
@@ -1299,18 +1299,17 @@ impl<'a> Analysis<'a> {
         if region.whole {
             return Ok(vec![TerminalAffineCleanupAction::DiscardRoot(place)]);
         }
-        let mut paths = Vec::new();
-        region.vacancies(&mut Vec::new(), &mut paths);
-        if paths.iter().any(Vec::is_empty) {
+        if !region.base {
             return Ok(vec![TerminalAffineCleanupAction::RetireHome(place)]);
         }
-        let mut moved = Vec::with_capacity(paths.len());
-        for path in paths {
-            let Some(static_path) = to_static_path(&path) else {
+        let mut moved = Vec::new();
+        let mut static_path = Vec::new();
+        region.try_for_each_vacancy(&mut Vec::new(), &mut |path| {
+            if !to_static_path_into(path, &mut static_path) {
                 return Err(Error::unsupported(
                     "runtime-indexed partial disposal has no static residual schedule",
                 ));
-            };
+            }
             let storage = crate::canonical_structural_storage_path(
                 self.type_index,
                 info.structural_type,
@@ -1318,7 +1317,8 @@ impl<'a> Analysis<'a> {
             )
             .ok_or(Error::malformed("moved region has no typed storage path"))?;
             moved.push(storage);
-        }
+            Ok(())
+        })?;
         if moved.len() > 1 && !moved.windows(2).all(|pair| pair[0] < pair[1]) {
             moved.sort_unstable();
             moved.dedup();
@@ -1390,15 +1390,14 @@ impl<'a> Analysis<'a> {
             });
         }
         let missing = |region: &Region| {
-            let mut paths = Vec::new();
-            region.vacancies(&mut Vec::new(), &mut paths);
-            let mut storage_paths = Vec::with_capacity(paths.len());
-            for path in paths {
-                let Some(static_path) = to_static_path(&path) else {
+            let mut storage_paths = Vec::new();
+            let mut static_path = Vec::new();
+            region.try_for_each_vacancy(&mut Vec::new(), &mut |path| {
+                if !to_static_path_into(path, &mut static_path) {
                     return Err(Error::unsupported(
                         "runtime-indexed partial reconvergence has no static residual schedule",
                     ));
-                };
+                }
                 let storage = crate::canonical_structural_storage_path(
                     self.type_index,
                     info.structural_type,
@@ -1406,7 +1405,8 @@ impl<'a> Analysis<'a> {
                 )
                 .ok_or(Error::malformed("moved region has no typed storage path"))?;
                 storage_paths.push(storage);
-            }
+                Ok(())
+            })?;
             if storage_paths.len() > 1 && !storage_paths.windows(2).all(|pair| pair[0] < pair[1]) {
                 storage_paths.sort_unstable();
                 storage_paths.dedup();
@@ -1424,15 +1424,14 @@ impl<'a> Analysis<'a> {
                     "affine reconvergence changes a nominal component partition",
                 ));
             }
-            let mut scopes = Vec::new();
-            joined.vacancies(&mut Vec::new(), &mut scopes);
             let mut actions = Vec::new();
-            for scope in scopes {
-                let Some(static_scope) = to_static_path(&scope) else {
+            let mut static_scope = Vec::new();
+            joined.try_for_each_vacancy(&mut Vec::new(), &mut |scope| {
+                if !to_static_path_into(scope, &mut static_scope) {
                     return Err(Error::unsupported(
                         "runtime-indexed partial reconvergence has no static residual schedule",
                     ));
-                };
+                }
                 let selected = crate::canonical_structural_path_tip(
                     self.type_index,
                     info.structural_type,
@@ -1452,12 +1451,13 @@ impl<'a> Analysis<'a> {
                 self.dispose_components(
                     place,
                     selected.id,
-                    &held.view_affine(&scope),
+                    &held.view_affine(scope),
                     path,
                     max_residuals,
                     &mut actions,
                 )?;
-            }
+                Ok(())
+            })?;
             return Ok(actions);
         }
         let moved_missing = missing(held)?;
