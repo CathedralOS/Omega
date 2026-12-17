@@ -1,7 +1,11 @@
-// Parent facade wiring `stage06_storage_places` (which itself wires all 11
+// Parent facade wiring all 3 direct modules (`generic_storage`, `loan_tables`,
+// `owned_cleanup`) and `stage06_storage_places` (which itself wires all 11
 // storage leaf subpackages) into `stage06_storage`.
 
 use {stage06_storage_places}/storage_entrypoints.omg as places;
+use generic_storage.omg as gsto;
+use loan_tables.omg as lt;
+use owned_cleanup.omg as own;
 
 public machine places_backing_is_plain_byte(
     has_requires: bool,
@@ -32,4 +36,56 @@ public machine places_structure_has_declaration(
     query_id: u64
 ) -> bool {
     |places|::structure_has_declaration_at_id(declared_id, query_id)
+}
+
+// Wires direct module `generic_storage`.
+public machine storage_validate_generic_storage(
+    types: @[|gsto|::StructuralTypeMeta],
+    type_count: u64,
+    sources: @[|gsto|::GenericStorageSource],
+    source_count: u64,
+    generic_binders: @[u64],
+    binder_count: u64,
+    scratch_declared: @mutable [u64]
+) -> u64
+    requires type_count <= types.length
+    requires source_count <= sources.length
+    requires source_count <= scratch_declared.length
+    requires binder_count <= generic_binders.length
+{
+    |gsto|::validate_generic_storage(types, type_count, sources, source_count, generic_binders, binder_count, scratch_declared)
+}
+
+// Wires direct module `loan_tables`.
+public machine storage_lookup_action_cohort_range(
+    action_keys: @[|lt|::ActionCohortKey],
+    action_offsets: @[u64],
+    key_count: u64,
+    target_edge: u64,
+    target_ord: u32
+) -> |lt|::SliceRange
+    requires key_count <= action_keys.length
+    requires key_count < action_offsets.length
+{
+    |lt|::lookup_action_cohort_range(action_keys, action_offsets, key_count, target_edge, target_ord)
+}
+
+// Wires direct module `owned_cleanup`.
+public machine storage_materialize_owned_cleanups(
+    actions: @[|own|::CleanupActionRow],
+    action_count: u64,
+    types: @[|own|::CleanupTypeTarget],
+    type_count: u64,
+    machines: @[|own|::CleanupMachineMeta],
+    machine_count: u64,
+    existing_sites: @[|own|::ExistingCleanupSite],
+    site_count: u64,
+    out_rows: @mutable [|own|::MaterializedCleanupRow]
+) -> |own|::MaterializeCleanupsOut
+    requires action_count <= actions.length
+    requires type_count <= types.length
+    requires machine_count <= machines.length
+    requires site_count <= existing_sites.length
+{
+    |own|::materialize_owned_cleanups(actions, action_count, types, type_count, machines, machine_count, existing_sites, site_count, out_rows)
 }

@@ -226,4 +226,9 @@ public machine test_wired_formation_and_obligation_checks_entrypoints()
     expect_true(|entrypoints|::obligation_map_binding_error_to_refusal(1u64) == 1u64);
     expect_true(|entrypoints|::obligation_map_binding_error_to_refusal(2u64) == 2u64);
     expect_true(|entrypoints|::obligation_map_binding_error_to_refusal(3u64) == 3u64);
+
+    // Direct modules `machine_batch` and `machine_inputs` via facade.
+    expect_true(|entrypoints|::obligation_compute_batch_priority(4u64, 2u64, 3u64) > |entrypoints|::obligation_compute_batch_priority(0u64, 0u64, 0u64));
+    let mut_rows: [|inputs|::MachineInputRow; 1] = [|inputs|::MachineInputRow { .. }];
+    expect_true(|entrypoints|::obligation_lookup_machine_input(@mut_rows[..], 0u64, 7u64).found == 0u8);
 }

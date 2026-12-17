@@ -1,9 +1,26 @@
-// Parent facade wiring `stage06_verdict_checks` into `stage06_verdict`.
+// Parent facade wiring direct module `verdict_planning` and
+// `stage06_verdict_checks` into `stage06_verdict`.
 
 use {stage06_verdict_checks}/verdict.omg as vc_verdict;
+use verdict_planning.omg as vp;
 
 public machine verdict_checks_reference_end_reason(
     error_kind: u8
 ) -> u8 {
     |vc_verdict|::reference_end_refusal_reason(error_kind)
+}
+
+// Wires direct module `verdict_planning`.
+public machine verdict_planning_reference_end_reason(
+    detail_kind: u8
+) -> u8 {
+    |vp|::reference_end_refusal_reason(detail_kind)
+}
+
+public machine verdict_schedule_witness_buckets(
+    block_counts: @[u64],
+    small: @mutable [|vp|::WitnessTask],
+    large: @mutable [|vp|::WitnessTask]
+) -> |vp|::ScheduleCounts {
+    |vp|::schedule_witness_buckets(block_counts, small, large)
 }

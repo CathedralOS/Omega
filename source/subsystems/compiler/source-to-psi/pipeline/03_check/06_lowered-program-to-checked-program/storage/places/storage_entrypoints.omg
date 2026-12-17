@@ -15,6 +15,9 @@ use {stage06_storage_reaching}/lattice_and_solver.omg as s_reach_lat;
 use {stage06_storage_reads}/observations.omg as s_reads;
 use {stage06_storage_structure}/shapes.omg as s_struct;
 use {stage06_storage_views}/byte_views_and_predicates.omg as s_views;
+use leaves.omg as lf;
+use lineage.omg as lin;
+use projected_callables.omg as pc;
 
 public machine backing_is_plain_byte_element(
     has_requires: bool,
@@ -117,4 +120,40 @@ public machine views_structural_access_covers(
     requested_access: u64
 ) -> bool {
     |s_views|::structural_access_covers(available_access, requested_access)
+}
+
+// Wires direct module `lineage`.
+public machine places_seg_field(
+    field_id: u64
+) -> |lin|::Segment {
+    |lin|::seg_field(field_id)
+}
+
+// Wires direct module `leaves`.
+public machine places_inline_array_element(
+    decls: @[|lf|::TypeDecl],
+    fields: @[|lf|::FieldDecl],
+    cases: @[|lf|::CaseDecl],
+    elem_type: u64,
+    memo: @mutable [u8]
+) -> |lf|::InlineCheckResult
+    requires decls.length <= memo.length
+{
+    |lf|::inline_array_element(decls, fields, cases, elem_type, memo)
+}
+
+// Wires direct module `projected_callables`.
+public machine places_merge_sorted_origin_sets(
+    destination_count: u64,
+    destination_items: @[u32],
+    source_count: u64,
+    source_items: @[u32],
+    output_items: @mutable [u32]
+) -> |pc|::SortedOriginMergeResult
+    requires destination_count <= 65536u64
+    requires source_count <= 65536u64
+    requires destination_count <= destination_items.length
+    requires source_count <= source_items.length
+{
+    |pc|::merge_sorted_origin_sets(destination_count, destination_items, source_count, source_items, output_items)
 }

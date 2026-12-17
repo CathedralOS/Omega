@@ -1,8 +1,10 @@
-// Parent facade wiring `stage06_verdict_publication`
-// (`advisories_and_math`, `verdict_publication`) into `stage06_publication`.
+// Parent facade wiring direct module `publication` and
+// `stage06_verdict_publication` (`advisories_and_math`, `verdict_publication`)
+// into `stage06_publication`.
 
 use {stage06_verdict_publication}/advisories_and_math.omg as vp_adv;
 use {stage06_verdict_publication}/verdict_publication.omg as vp_pub;
+use publication.omg as pub;
 
 public machine verdict_classify_goal_form_provision(
     cause: u64,
@@ -36,4 +38,20 @@ public machine verdict_merge_uniform_arg_state(
     let slot: |vp_pub|::UniformArgSlot = |vp_pub|::UniformArgSlot { state: initial_state, value_id: initial_value };
     let merged: |vp_pub|::UniformArgSlot = |vp_pub|::merge_uniform_arg_slot(slot, has_arg, incoming_value);
     merged.state
+}
+
+// Wires direct module `publication`.
+public machine pub_goal_form_provision_code(
+    cause: u8,
+    has_obligation: bool
+) -> u64 {
+    |pub|::goal_form_provision_code(cause, has_obligation)
+}
+
+public machine pub_optimization_recheck_becomes_defect(
+    is_error: bool,
+    has_exceeded_provision: bool,
+    kind: u8
+) -> bool {
+    |pub|::optimization_recheck_becomes_defect(is_error, has_exceeded_provision, kind)
 }

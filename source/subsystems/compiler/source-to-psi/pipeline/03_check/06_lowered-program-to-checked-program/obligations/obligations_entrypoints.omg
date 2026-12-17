@@ -6,6 +6,8 @@ use {stage06_formation}/clause_applications.omg as f_clauses;
 use {stage06_formation}/content_projections.omg as f_proj;
 use {stage06_obligation_checks}/batch_and_inputs.omg as c_batch;
 use {stage06_obligation_checks}/formation_and_extents.omg as c_extents;
+use machine_batch.omg as mb;
+use machine_inputs.omg as mi;
 
 public machine formation_check_expression_depth(
     depth: u64
@@ -79,4 +81,24 @@ public machine obligation_map_binding_error_to_refusal(
     error_kind: u64
 ) -> u64 {
     |c_extents|::map_binding_error_to_refusal(error_kind)
+}
+
+// Wires direct module `machine_batch`.
+public machine obligation_compute_batch_priority(
+    obligations_count: u64,
+    join_obligations_count: u64,
+    block_count: u64
+) -> u64 {
+    |mb|::compute_priority(obligations_count, join_obligations_count, block_count)
+}
+
+// Wires direct module `machine_inputs`.
+public machine obligation_lookup_machine_input(
+    inputs: @[|mi|::MachineInputRow],
+    machine_count: u64,
+    machine_id: u64
+) -> |mi|::InputLookup
+    requires machine_count <= inputs.length
+{
+    |mi|::lookup_machine_input(inputs, machine_count, machine_id)
 }
