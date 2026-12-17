@@ -6113,7 +6113,7 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
     assert!(
         bad.nearest_ieee_float_arithmetic(
             v(2),
-            real(IeeeFloatFormat::Binary64, Op::Add),
+            real(IeeeFloatFormat::Binary64, Op::Divide),
             &[v(2), v(2)]
         )
         .is_err()
@@ -6585,6 +6585,187 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
                 }
             ),
             &[v(2)]
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn ieee_float_add_and_subtract_execute_on_alpha_vm() {
+    use semantic_vocabulary::IeeeFloatFormat;
+    use target_vocabulary::{
+        IeeeFloatArithmeticOperation as Op, NearestIeeeFloatArithmeticRealization,
+    };
+
+    let v = |n| ValueId::new(n).unwrap();
+    let f32_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
+    let f64_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+    let real = |format, operation| NearestIeeeFloatArithmeticRealization {
+        operation,
+        format,
+        x86_scalar_fma: None,
+    };
+
+    // 22 tricky f32 values covering signed zeros, dirty upper bits, min/max subnormals,
+    // min/2*min normals, 1.0, 1.0+1ulp, 0.5ulp, 0.25ulp, tiny sticky bits, f32::MAX,
+    // f32::MAX half-ulp overflow boundary, +/-Inf, and qNaN/sNaN -> 484 pairs x 2 ops = 968 runs.
+    let f32_samples: &[(u64, u32)] = &[
+        (u64::from(0.0f32.to_bits()), 0.0f32.to_bits()),
+        (
+            (0xDEAD_BEEFu64 << 32) | u64::from((-0.0f32).to_bits()),
+            (-0.0f32).to_bits(),
+        ),
+        (u64::from(1u32), 1u32),
+        (u64::from(0x8000_0001u32), 0x8000_0001u32),
+        (u64::from(0x007f_ffffu32), 0x007f_ffffu32),
+        (u64::from(0x807f_ffffu32), 0x807f_ffffu32),
+        (
+            u64::from(f32::MIN_POSITIVE.to_bits()),
+            f32::MIN_POSITIVE.to_bits(),
+        ),
+        (
+            u64::from((-f32::MIN_POSITIVE).to_bits()),
+            (-f32::MIN_POSITIVE).to_bits(),
+        ),
+        (
+            u64::from((2.0f32 * f32::MIN_POSITIVE).to_bits()),
+            (2.0f32 * f32::MIN_POSITIVE).to_bits(),
+        ),
+        (u64::from(1.0f32.to_bits()), 1.0f32.to_bits()),
+        (u64::from((-1.0f32).to_bits()), (-1.0f32).to_bits()),
+        (u64::from(0x3f80_0001u32), 0x3f80_0001u32), // 1.0 + 1 ulp (odd LSB)
+        (u64::from(0x3380_0000u32), 0x3380_0000u32), // 2^-24 (0.5 ulp at 1.0)
+        (u64::from(0x3380_0001u32), 0x3380_0001u32), // 2^-24 + tiny sticky
+        (u64::from(0x3300_0000u32), 0x3300_0000u32), // 2^-25 (0.25 ulp at 1.0)
+        (u64::from(0xb300_0000u32), 0xb300_0000u32), // -2^-25
+        (u64::from(1.5e-30f32.to_bits()), 1.5e-30f32.to_bits()), // far sticky bit
+        (u64::from(f32::MAX.to_bits()), f32::MAX.to_bits()),
+        (u64::from((-f32::MAX).to_bits()), (-f32::MAX).to_bits()),
+        (u64::from(0x7380_0000u32), 0x7380_0000u32), // 2^104 = 0.5 ulp at f32::MAX (overflows!)
+        (u64::from(f32::INFINITY.to_bits()), f32::INFINITY.to_bits()),
+        (
+            u64::from(f32::NEG_INFINITY.to_bits()),
+            f32::NEG_INFINITY.to_bits(),
+        ),
+        (u64::from(0x7fc0_0001u32), 0x7fc0_0001u32),
+        (
+            (0xFFFF_FFFFu64 << 32) | u64::from(0xff80_0001u32),
+            0xff80_0001u32,
+        ),
+    ];
+
+    // 24 tricky f64 values covering the exact same boundaries in binary64 -> 576 pairs x 2 ops = 1,152 runs.
+    let f64_samples: &[u64] = &[
+        0.0f64.to_bits(),
+        (-0.0f64).to_bits(),
+        1u64,
+        0x8000_0000_0000_0001u64,
+        0x000f_ffff_ffff_ffffu64,
+        0x800f_ffff_ffff_ffffu64,
+        f64::MIN_POSITIVE.to_bits(),
+        (-f64::MIN_POSITIVE).to_bits(),
+        (2.0f64 * f64::MIN_POSITIVE).to_bits(),
+        1.0f64.to_bits(),
+        (-1.0f64).to_bits(),
+        0x3ff0_0000_0000_0001u64, // 1.0 + 1 ulp (odd LSB)
+        0x3ca0_0000_0000_0000u64, // 2^-53 (0.5 ulp at 1.0)
+        0x3ca0_0000_0000_0001u64, // 2^-53 + tiny sticky
+        0x3c90_0000_0000_0000u64, // 2^-54 (0.25 ulp at 1.0)
+        0xbc90_0000_0000_0000u64, // -2^-54
+        1.0e-100f64.to_bits(),    // far sticky bit
+        f64::MAX.to_bits(),
+        (-f64::MAX).to_bits(),
+        0x7ca0_0000_0000_0000u64, // 2^970 = 0.5 ulp at f64::MAX (overflows!)
+        f64::INFINITY.to_bits(),
+        f64::NEG_INFINITY.to_bits(),
+        0x7ff8_0000_0000_0001u64,
+        0xfff0_0000_0000_0001u64,
+    ];
+
+    for op in [Op::Add, Op::Subtract] {
+        let mut s32 = selector();
+        s32.value_types = vec![(v(1), f32_closed), (v(2), f32_closed), (v(3), f32_closed)];
+        s32.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary32, op), &[v(1), v(2)])
+            .unwrap();
+        for &(l_raw, l_bits) in f32_samples {
+            for &(r_raw, r_bits) in f32_samples {
+                let actual = eval_selected_with_locals(
+                    &s32.code,
+                    &[(v(1), l_raw), (v(2), r_raw), (v(3), 0)],
+                    v(3),
+                    1,
+                )
+                .unwrap();
+                let l = f32::from_bits(l_bits);
+                let r = f32::from_bits(r_bits);
+                let expected = if op == Op::Add { l + r } else { l - r };
+                if expected.is_nan() {
+                    assert!(
+                        actual < (1u64 << 32) && f32::from_bits(actual as u32).is_nan(),
+                        "f32 {op:?} expected NaN for ({l_bits:#x}, {r_bits:#x}), got {actual:#x}"
+                    );
+                } else {
+                    assert_eq!(
+                        actual,
+                        u64::from(expected.to_bits()),
+                        "f32 {op:?} mismatch for ({l_bits:#x}, {r_bits:#x})"
+                    );
+                }
+            }
+        }
+
+        let mut s64 = selector();
+        s64.value_types = vec![(v(1), f64_closed), (v(2), f64_closed), (v(3), f64_closed)];
+        s64.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary64, op), &[v(1), v(2)])
+            .unwrap();
+        for &l_bits in f64_samples {
+            for &r_bits in f64_samples {
+                let actual = eval_selected_with_locals(
+                    &s64.code,
+                    &[(v(1), l_bits), (v(2), r_bits), (v(3), 0)],
+                    v(3),
+                    1,
+                )
+                .unwrap();
+                let l = f64::from_bits(l_bits);
+                let r = f64::from_bits(r_bits);
+                let expected = if op == Op::Add { l + r } else { l - r };
+                if expected.is_nan() {
+                    assert!(
+                        f64::from_bits(actual).is_nan(),
+                        "f64 {op:?} expected NaN for ({l_bits:#x}, {r_bits:#x}), got {actual:#x}"
+                    );
+                } else {
+                    assert_eq!(
+                        actual,
+                        expected.to_bits(),
+                        "f64 {op:?} mismatch for ({l_bits:#x}, {r_bits:#x})"
+                    );
+                }
+            }
+        }
+    }
+
+    // Fail-closed arity & type checks for Add/Subtract.
+    let mut bad = selector();
+    bad.value_types = vec![(v(1), f32_closed), (v(2), f64_closed), (v(3), f64_closed)];
+    assert!(
+        bad.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary64, Op::Add), &[v(2)])
+            .is_err()
+    );
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(3),
+            real(IeeeFloatFormat::Binary64, Op::Subtract),
+            &[v(1), v(2)]
+        )
+        .is_err()
+    );
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(1),
+            real(IeeeFloatFormat::Binary64, Op::Add),
+            &[v(2), v(3)]
         )
         .is_err()
     );
