@@ -946,6 +946,250 @@ impl Selector<'_> {
         ]);
     }
 
+    fn emit_add_sub(
+        &mut self,
+        destination: ValueId,
+        format: IeeeFloatFormat,
+        left: ValueId,
+        right: ValueId,
+        subtract: bool,
+    ) {
+        let (prec, inf_exp, inf, qnan, sign_bit) = match format {
+            IeeeFloatFormat::Binary32 => (
+                23u32,
+                255u64,
+                0x7f80_0000u64,
+                0x7fc0_0000u64,
+                0x8000_0000u64,
+            ),
+            IeeeFloatFormat::Binary64 => (
+                52u32,
+                2047u64,
+                0x7ff0_0000_0000_0000u64,
+                0x7ff8_0000_0000_0000u64,
+                1u64 << 63,
+            ),
+        };
+        let implicit = 1u64 << prec;
+
+        self.emit_split_ieee_float(Value(left), format, TEMP1, TEMP2, None);
+        self.emit_split_ieee_float(Value(right), format, TEMP3, TEMP4, None);
+        if subtract {
+            self.code.extend([
+                Instruction::Imm(SCRATCH, 1),
+                Instruction::Sub(SCRATCH, TEMP3),
+                Instruction::Mov(TEMP3, SCRATCH),
+            ]);
+        }
+
+        let return_nan = self.label();
+        let do_swap = self.label();
+        let ordered = self.label();
+        let a_is_inf = self.label();
+        let both_inf = self.label();
+        let both_zero = self.label();
+        let return_a = self.label();
+        let set_same = self.label();
+        let got_same = self.label();
+        let a_sub = self.label();
+        let a_unpacked = self.label();
+        let b_sub = self.label();
+        let b_unpacked = self.label();
+        let sticky_only = self.label();
+        let align_loop = self.label();
+        let align_div = self.label();
+        let set_sticky = self.label();
+        let aligned = self.label();
+        let do_sub = self.label();
+        let add_sticky = self.label();
+        let norm_loop = self.label();
+        let check_exp = self.label();
+        let pack_round = self.label();
+        let check_ovf = self.label();
+        let pack_sub = self.label();
+        let return_inf = self.label();
+        let apply_sign = self.label();
+        let return_pos_zero = self.label();
+        let done = self.label();
+
+        // NaN check before ordering.
+        self.code.extend([
+            Instruction::Imm(SCRATCH, inf),
+            Instruction::JumpLess(SCRATCH, TEMP2, return_nan),
+            Instruction::JumpLess(SCRATCH, TEMP4, return_nan),
+            // Order so `TEMP2 >= TEMP4` (`|a| >= |b|`).
+            Instruction::JumpLess(TEMP2, TEMP4, do_swap),
+            Instruction::Jump(ordered),
+            Instruction::Label(do_swap),
+            Instruction::Mov(SCRATCH, TEMP1),
+            Instruction::Mov(TEMP1, TEMP3),
+            Instruction::Mov(TEMP3, SCRATCH),
+            Instruction::Mov(SCRATCH, TEMP2),
+            Instruction::Mov(TEMP2, TEMP4),
+            Instruction::Mov(TEMP4, SCRATCH),
+            Instruction::Label(ordered),
+            // Special cases: Infinity and Zero.
+            Instruction::Imm(SCRATCH, inf),
+            Instruction::JumpEqual(TEMP2, SCRATCH, a_is_inf),
+            Instruction::JumpZero(TEMP2, both_zero),
+            Instruction::JumpZero(TEMP4, return_a),
+            // Record `TEMP3 = (s_a == s_b ? 1 : 0)`, keeping `TEMP1 = res_sign = s_a`.
+            Instruction::JumpEqual(TEMP1, TEMP3, set_same),
+            Instruction::Imm(TEMP3, 0),
+            Instruction::Jump(got_same),
+            Instruction::Label(set_same),
+            Instruction::Imm(TEMP3, 1),
+            Instruction::Label(got_same),
+            // Unpack `a` into `TEMP5 = exp_a (>= 1)`, `TEMP2 = sig_a * 8`.
+            Instruction::Imm(SCRATCH, implicit),
+            Instruction::Mov(TEMP5, TEMP2),
+            Instruction::Div(TEMP5, SCRATCH),
+            Instruction::Mod(TEMP2, SCRATCH),
+            Instruction::JumpZero(TEMP5, a_sub),
+            Instruction::Add(TEMP2, SCRATCH),
+            Instruction::Jump(a_unpacked),
+            Instruction::Label(a_sub),
+            Instruction::Imm(TEMP5, 1),
+            Instruction::Label(a_unpacked),
+            Instruction::Imm(SCRATCH, 8),
+            Instruction::Mul(TEMP2, SCRATCH),
+            // Unpack `b` into `TEMP6 = exp_b (>= 1)`, `TEMP4 = sig_b * 8`.
+            Instruction::Imm(SCRATCH, implicit),
+            Instruction::Mov(TEMP6, TEMP4),
+            Instruction::Div(TEMP6, SCRATCH),
+            Instruction::Mod(TEMP4, SCRATCH),
+            Instruction::JumpZero(TEMP6, b_sub),
+            Instruction::Add(TEMP4, SCRATCH),
+            Instruction::Jump(b_unpacked),
+            Instruction::Label(b_sub),
+            Instruction::Imm(TEMP6, 1),
+            Instruction::Label(b_unpacked),
+            Instruction::Imm(SCRATCH, 8),
+            Instruction::Mul(TEMP4, SCRATCH),
+            // Align `b` by `diff = exp_a - exp_b` (`TEMP6`) with sticky bit in bit 0.
+            Instruction::Mov(SCRATCH, TEMP5),
+            Instruction::Sub(SCRATCH, TEMP6),
+            Instruction::Mov(TEMP6, SCRATCH),
+            Instruction::JumpZero(TEMP6, aligned),
+            Instruction::Imm(SCRATCH, u64::from(prec) + 2),
+            Instruction::JumpLess(SCRATCH, TEMP6, sticky_only),
+            Instruction::Imm(TEMP7, 1),
+            Instruction::Imm(RIGHT_SCRATCH, 1),
+            Instruction::Label(align_loop),
+            Instruction::JumpZero(TEMP6, align_div),
+            Instruction::Add(TEMP7, TEMP7),
+            Instruction::Sub(TEMP6, RIGHT_SCRATCH),
+            Instruction::Jump(align_loop),
+            Instruction::Label(align_div),
+            Instruction::Mov(SCRATCH, TEMP4),
+            Instruction::Mod(SCRATCH, TEMP7),
+            Instruction::Div(TEMP4, TEMP7),
+            Instruction::JumpZero(SCRATCH, aligned),
+            Instruction::Mov(SCRATCH, TEMP4),
+            Instruction::Imm(RIGHT_SCRATCH, 2),
+            Instruction::Mod(SCRATCH, RIGHT_SCRATCH),
+            Instruction::JumpZero(SCRATCH, set_sticky),
+            Instruction::Jump(aligned),
+            Instruction::Label(set_sticky),
+            Instruction::Imm(SCRATCH, 1),
+            Instruction::Add(TEMP4, SCRATCH),
+            Instruction::Jump(aligned),
+            Instruction::Label(sticky_only),
+            Instruction::Imm(TEMP4, 1),
+            Instruction::Label(aligned),
+            // Combine significands.
+            Instruction::JumpZero(TEMP3, do_sub),
+            // Same sign: add and handle 1-bit right-shift carry with sticky.
+            Instruction::Add(TEMP2, TEMP4),
+            Instruction::Imm(SCRATCH, implicit << 4),
+            Instruction::JumpLess(TEMP2, SCRATCH, pack_round),
+            Instruction::Mov(SCRATCH, TEMP2),
+            Instruction::Imm(RIGHT_SCRATCH, 2),
+            Instruction::Mod(SCRATCH, RIGHT_SCRATCH),
+            Instruction::Div(TEMP2, RIGHT_SCRATCH),
+            Instruction::Imm(AUXILIARY, 1),
+            Instruction::Add(TEMP5, AUXILIARY),
+            Instruction::JumpZero(SCRATCH, pack_round),
+            Instruction::Mov(SCRATCH, TEMP2),
+            Instruction::Mod(SCRATCH, RIGHT_SCRATCH),
+            Instruction::JumpZero(SCRATCH, add_sticky),
+            Instruction::Jump(pack_round),
+            Instruction::Label(add_sticky),
+            Instruction::Add(TEMP2, AUXILIARY),
+            Instruction::Jump(pack_round),
+            // Opposite signs: subtract and normalize left while `sig < 8 * implicit && exp > 1`.
+            Instruction::Label(do_sub),
+            Instruction::Sub(TEMP2, TEMP4),
+            Instruction::JumpZero(TEMP2, return_pos_zero),
+            Instruction::Imm(AUXILIARY, implicit << 3),
+            Instruction::Imm(RIGHT_SCRATCH, 1),
+            Instruction::Label(norm_loop),
+            Instruction::JumpLess(TEMP2, AUXILIARY, check_exp),
+            Instruction::Jump(pack_round),
+            Instruction::Label(check_exp),
+            Instruction::JumpEqual(TEMP5, RIGHT_SCRATCH, pack_round),
+            Instruction::Add(TEMP2, TEMP2),
+            Instruction::Sub(TEMP5, RIGHT_SCRATCH),
+            Instruction::Jump(norm_loop),
+            // Pack and round-to-nearest-even (`mant = sig / 8`, `grs = sig % 8`, `half = 4`).
+            Instruction::Label(pack_round),
+            Instruction::Imm(SCRATCH, 8),
+            Instruction::Mov(TEMP4, TEMP2),
+            Instruction::Div(TEMP4, SCRATCH),
+            Instruction::Mov(TEMP6, TEMP2),
+            Instruction::Mod(TEMP6, SCRATCH),
+            Instruction::Imm(TEMP7, 4),
+        ]);
+        self.emit_round_nearest_even(TEMP4, TEMP6, TEMP7);
+        self.code.extend([
+            Instruction::Imm(SCRATCH, implicit << 1),
+            Instruction::JumpLess(TEMP4, SCRATCH, check_ovf),
+            Instruction::Imm(TEMP4, implicit),
+            Instruction::Imm(SCRATCH, 1),
+            Instruction::Add(TEMP5, SCRATCH),
+            Instruction::Label(check_ovf),
+            Instruction::Imm(SCRATCH, inf_exp - 1),
+            Instruction::JumpLess(SCRATCH, TEMP5, return_inf),
+            Instruction::Imm(SCRATCH, implicit),
+            Instruction::JumpLess(TEMP4, SCRATCH, pack_sub),
+            Instruction::Sub(TEMP4, SCRATCH),
+            Instruction::Mul(TEMP5, SCRATCH),
+            Instruction::Add(TEMP5, TEMP4),
+            Instruction::Jump(apply_sign),
+            Instruction::Label(pack_sub),
+            Instruction::Mov(TEMP5, TEMP4),
+            Instruction::Jump(apply_sign),
+            // Special exits.
+            Instruction::Label(a_is_inf),
+            Instruction::JumpEqual(TEMP4, SCRATCH, both_inf),
+            Instruction::Jump(return_inf),
+            Instruction::Label(both_inf),
+            Instruction::JumpEqual(TEMP1, TEMP3, return_inf),
+            Instruction::Jump(return_nan),
+            Instruction::Label(both_zero),
+            Instruction::Mul(TEMP1, TEMP3),
+            Instruction::Imm(TEMP5, 0),
+            Instruction::Jump(apply_sign),
+            Instruction::Label(return_a),
+            Instruction::Mov(TEMP5, TEMP2),
+            Instruction::Jump(apply_sign),
+            Instruction::Label(return_inf),
+            Instruction::Imm(TEMP5, inf),
+            Instruction::Label(apply_sign),
+            Instruction::Mov(Value(destination), TEMP5),
+            Instruction::JumpZero(TEMP1, done),
+            Instruction::Imm(SCRATCH, sign_bit),
+            Instruction::Add(Value(destination), SCRATCH),
+            Instruction::Jump(done),
+            Instruction::Label(return_nan),
+            Instruction::Imm(Value(destination), qnan),
+            Instruction::Jump(done),
+            Instruction::Label(return_pos_zero),
+            Instruction::Imm(Value(destination), 0),
+            Instruction::Label(done),
+        ]);
+    }
+
     pub(super) fn nearest_ieee_float_arithmetic(
         &mut self,
         destination: ValueId,
@@ -966,6 +1210,34 @@ impl Selector<'_> {
             ),
         };
         match realization.operation {
+            Op::Add | Op::Subtract => {
+                let [left, right] = *arguments else {
+                    return Err("Alpha IEEE float add/subtract requires 2 arguments".into());
+                };
+                self.check_scalar_type(
+                    left,
+                    expected_float,
+                    "Alpha IEEE float add/subtract left operand type mismatch",
+                )?;
+                self.check_scalar_type(
+                    right,
+                    expected_float,
+                    "Alpha IEEE float add/subtract right operand type mismatch",
+                )?;
+                self.check_scalar_type(
+                    destination,
+                    expected_float,
+                    "Alpha IEEE float add/subtract result type mismatch",
+                )?;
+                self.emit_add_sub(
+                    destination,
+                    format,
+                    left,
+                    right,
+                    realization.operation == Op::Subtract,
+                );
+                Ok(())
+            }
             Op::IsNan | Op::IsInfinite | Op::IsFinite | Op::IsNormal | Op::IsSubnormal => {
                 let [argument] = *arguments else {
                     return Err("Alpha IEEE float predicate requires 1 argument".into());
