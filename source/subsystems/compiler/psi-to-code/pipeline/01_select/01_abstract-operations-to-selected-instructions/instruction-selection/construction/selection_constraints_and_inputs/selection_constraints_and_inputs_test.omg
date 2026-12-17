@@ -1,6 +1,7 @@
 use selection_constraints_and_inputs.omg as sci;
 use caller_ranges.omg as cr;
 use caller_ranges_forwarding.omg as fwd;
+use scalar_graph_builder.omg as sgb;
 
 public trait SelectionConstraintsAndInputsTests {
     machine run()
@@ -1658,4 +1659,750 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
             false -> {}
         };
     }
+}
+
+machine sg_op_spec(
+    idx: u64,
+    access: u64,
+    cls: u64,
+    fixed_view: u64,
+    early_clobber: bool
+) -> |sci|::ConstraintOperandSpec {
+    |sci|::ConstraintOperandSpec {
+        operand: idx,
+        access: access,
+        class_id: cls,
+        fixed_view: fixed_view,
+        has_tied: false,
+        early_clobber: early_clobber
+    }
+}
+
+machine sg_row1(
+    key: u64,
+    a0: |sci|::ConstraintOperandSpec
+) -> |sgb|::SgConstraintRow {
+    mutable r: |sgb|::SgConstraintRow;
+    r.key = key;
+    r.op_count = 1u64;
+    r.ops[0u64] = a0;
+    r
+}
+
+machine sg_row2(
+    key: u64,
+    a0: |sci|::ConstraintOperandSpec,
+    a1: |sci|::ConstraintOperandSpec
+) -> |sgb|::SgConstraintRow {
+    mutable r: |sgb|::SgConstraintRow;
+    r.key = key;
+    r.op_count = 2u64;
+    r.ops[0u64] = a0;
+    r.ops[1u64] = a1;
+    r
+}
+
+machine sg_row3(
+    key: u64,
+    a0: |sci|::ConstraintOperandSpec,
+    a1: |sci|::ConstraintOperandSpec,
+    a2: |sci|::ConstraintOperandSpec
+) -> |sgb|::SgConstraintRow {
+    mutable r: |sgb|::SgConstraintRow;
+    r.key = key;
+    r.op_count = 3u64;
+    r.ops[0u64] = a0;
+    r.ops[1u64] = a1;
+    r.ops[2u64] = a2;
+    r
+}
+
+machine default_sg_keys(
+) -> |sgb|::SgKeys {
+    |sgb|::SgKeys {
+        copy_i64: 1u64,
+        copy_float64: 2u64,
+        has_copy_float64: true,
+        float64_to_vec128: 3u64,
+        incoming_float: 4u64,
+        integer_carrier: 5u64,
+        extend_integer_word: 6u64,
+        materialize_i64: 7u64,
+        compare_i64: 8u64,
+        materialize_boolean: 9u64,
+        add_i64: 10u64,
+        subtract_i64: 11u64,
+        multiply_i64: 12u64,
+        shift_i64: 13u64,
+        frame_address: 14u64,
+        address_offset: 15u64,
+        load64: 16u64,
+        store64: 17u64,
+        add_shifted_left_i64: 18u64,
+        crash: 19u64,
+        has_privileged_crash: true,
+        privileged_crash: 20u64
+    }
+}
+
+machine default_sg_config(
+    arch: u64
+) -> |sgb|::SgBuilderConfig {
+    |sgb|::SgBuilderConfig {
+        arch: arch,
+        target_id: 1u64,
+        has_installed_entry: false,
+        installed_entry_target: 1u64,
+        gpr_class: 0u64,
+        float64_class: 1u64,
+        vec128_class: 2u64,
+        has_exec_owner: true,
+        exec_owner_view: 77u64,
+        exec_owner_class: 0u64,
+        exec_owner_callee_saved: true,
+        allow_vector128_copy: true,
+        aarch64_neon_baseline: arch == |sgb|::ARCH_AARCH64,
+        normalize_entry_integers: true,
+        keys: default_sg_keys()
+    }
+}
+
+machine build_default_sg_catalog(
+    out: @mutable [|sgb|::SgConstraintRow]
+)
+    requires out.length >= 22u64
+{
+    let u: u64 = |sci|::ACCESS_USE;
+    let d: u64 = |sci|::ACCESS_DEF;
+    let nv: u64 = |sci|::NO_VIEW;
+    out[0u64] = sg_row2(1u64, sg_op_spec(0u64, u, 0u64, nv, false), sg_op_spec(1u64, d, 0u64, nv, false));
+    out[1u64] = sg_row2(2u64, sg_op_spec(0u64, u, 1u64, nv, false), sg_op_spec(1u64, d, 1u64, nv, false));
+    out[2u64] = sg_row2(3u64, sg_op_spec(0u64, u, 1u64, nv, false), sg_op_spec(1u64, d, 2u64, nv, false));
+    out[3u64] = sg_row2(4u64, sg_op_spec(0u64, u, 1u64, nv, false), sg_op_spec(1u64, d, 0u64, nv, false));
+    out[4u64] = sg_row2(5u64, sg_op_spec(0u64, u, 0u64, nv, false), sg_op_spec(1u64, d, 0u64, nv, false));
+    out[5u64] = sg_row2(6u64, sg_op_spec(0u64, u, 0u64, nv, false), sg_op_spec(1u64, d, 0u64, nv, false));
+    out[6u64] = sg_row1(7u64, sg_op_spec(0u64, d, 0u64, nv, false));
+    out[7u64] = sg_row2(8u64, sg_op_spec(0u64, u, 0u64, nv, false), sg_op_spec(1u64, u, 0u64, nv, false));
+    out[8u64] = sg_row1(9u64, sg_op_spec(0u64, d, 0u64, nv, false));
+    out[9u64] = sg_row3(10u64, sg_op_spec(0u64, u, 0u64, nv, false), sg_op_spec(1u64, u, 0u64, nv, false), sg_op_spec(2u64, d, 0u64, nv, false));
+    out[10u64] = sg_row3(11u64, sg_op_spec(0u64, u, 0u64, nv, false), sg_op_spec(1u64, u, 0u64, nv, false), sg_op_spec(2u64, d, 0u64, nv, false));
+    out[11u64] = sg_row3(12u64, sg_op_spec(0u64, u, 0u64, nv, false), sg_op_spec(1u64, u, 0u64, nv, false), sg_op_spec(2u64, d, 0u64, nv, false));
+    // shift_i64 has pinned shift count in operand 1 (like x86 RCX = fixed_view 55)!
+    out[12u64] = sg_row3(13u64, sg_op_spec(0u64, u, 0u64, nv, false), sg_op_spec(1u64, u, 0u64, 55u64, false), sg_op_spec(2u64, d, 0u64, nv, false));
+    out[13u64] = sg_row1(14u64, sg_op_spec(0u64, d, 0u64, nv, false));
+    out[14u64] = sg_row2(15u64, sg_op_spec(0u64, u, 0u64, nv, false), sg_op_spec(1u64, d, 0u64, nv, false));
+    out[15u64] = sg_row2(16u64, sg_op_spec(0u64, u, 0u64, nv, false), sg_op_spec(1u64, d, 0u64, nv, false));
+    // store64 with early-clobber scratch!
+    out[16u64] = sg_row2(17u64, sg_op_spec(0u64, u, 0u64, nv, false), sg_op_spec(1u64, d, 0u64, nv, true));
+    out[17u64] = sg_row3(18u64, sg_op_spec(0u64, u, 0u64, nv, false), sg_op_spec(1u64, u, 0u64, nv, false), sg_op_spec(2u64, d, 0u64, nv, false));
+    out[18u64] = sg_row2(21u64, sg_op_spec(0u64, u, 0u64, nv, false), sg_op_spec(1u64, d, 0u64, nv, false));
+    // AtomicFence (0 operands)
+    mutable fence_row: |sgb|::SgConstraintRow;
+    fence_row.key = 22u64;
+    fence_row.op_count = 0u64;
+    out[19u64] = fence_row;
+    out[20u64] = sg_row1(19u64, sg_op_spec(0u64, u, 0u64, nv, false));
+    out[21u64] = sg_row1(20u64, sg_op_spec(0u64, u, 0u64, nv, false));
+}
+
+machine get_sg_reg(
+    regs: @[|sgb|::SgReg],
+    idx: u64
+) -> |sgb|::SgReg
+    crashes? Trap
+{
+    match idx < regs.length {
+        true -> regs[idx],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine get_sg_inst(
+    insts: @[|sgb|::SgInst],
+    idx: u64
+) -> |sgb|::SgInst
+    crashes? Trap
+{
+    match idx < insts.length {
+        true -> insts[idx],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_scalar_graph_builder_emit_cse_sequence_and_constraints()
+    satisfies SelectionConstraintsAndInputsTests::run
+    crashes? Trap
+{
+    mutable catalog: [|sgb|::SgConstraintRow; 24];
+    build_default_sg_catalog(@mutable catalog[..]);
+
+    mutable st: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|sgb|::ARCH_X86_64));
+    mutable regs: [|sgb|::SgReg; 64];
+    mutable insts: [|sgb|::SgInst; 64];
+    mutable calls: [|sgb|::SgCallRecord; 8];
+    mutable foreigns: [|sgb|::SgForeignRecord; 4];
+    mutable gpr_defs: [|sgb|::SgScalarDef; 16];
+    mutable f64_defs: [|sgb|::SgScalarDef; 16];
+    mutable wide_defs: [|sgb|::SgWideDef; 16];
+    mutable edge_works: [|sgb|::SgEdgeWork; 8];
+
+    // 1. ValueDefinitionTable: first-definition-wins!
+    assert_true(|sgb|::push_scalar_def(@mutable gpr_defs[..], 3u64, 10u64, 1u64, |sgb|::SCALAR_TYPE_U64));
+    assert_true(|sgb|::push_scalar_def(@mutable gpr_defs[..], 3u64, 99u64, 2u64, |sgb|::SCALAR_TYPE_U64));
+    let d3: |sgb|::SgScalarDef = |sgb|::get_scalar_def(@gpr_defs[..], 3u64);
+    assert_true(d3.present && d3.reg_id == 10u64 && d3.def_site == 1u64);
+    assert_true(|sgb|::push_wide_def(@mutable wide_defs[..], 4u64, 7u64, 3u64, 128u64));
+    assert_true(|sgb|::push_wide_def(@mutable wide_defs[..], 4u64, 88u64, 4u64, 128u64));
+    assert_true(|sgb|::get_wide_def(@wide_defs[..], 4u64).slot_id == 7u64);
+
+    // 2. crash_form + max_add_shifted_left + edge_work_at.
+    let cf_norm: |sgb|::SgCrashForm = |sgb|::crash_form(st.cfg);
+    assert_true(cf_norm.ok && cf_norm.key == 19u64);
+    mutable priv_cfg: |sgb|::SgBuilderConfig = st.cfg;
+    priv_cfg.has_installed_entry = true;
+    priv_cfg.installed_entry_target = 1u64;
+    let cf_priv: |sgb|::SgCrashForm = |sgb|::crash_form(priv_cfg);
+    assert_true(cf_priv.ok && cf_priv.key == 20u64);
+    priv_cfg.installed_entry_target = 2u64;
+    assert_true(!|sgb|::crash_form(priv_cfg).ok);
+    assert_true(|sgb|::max_add_shifted_left(|sgb|::ARCH_X86_64) == 3u64 && |sgb|::max_add_shifted_left(|sgb|::ARCH_AARCH64) == 4u64);
+    let ew0: u64 = |sgb|::edge_work_at(@mutable st, @mutable edge_works[..], 42u64);
+    let ew0_again: u64 = |sgb|::edge_work_at(@mutable st, @mutable edge_works[..], 42u64);
+    assert_true(ew0 == 0u64 && ew0_again == 0u64 && st.edge_work_len == 1u64);
+
+    // 3. BlockAddressTable CSE: hits within same block, clears on block switch and on AtomicFence!
+    st.has_open_block = true;
+    st.open_block_id = 1u64;
+    |sgb|::record_scaled_index(@mutable st, 0u64, 8u64, 5u64);
+    |sgb|::record_indexed_address(@mutable st, 1u64, 5u64, 6u64);
+    |sgb|::record_scaled_address(@mutable st, 1u64, 0u64, 8u64, 7u64);
+    |sgb|::record_offset_address(@mutable st, 1u64, 16u64, 8u64);
+    assert_true(|sgb|::lookup_scaled_index(@mutable st, 0u64, 8u64).found && |sgb|::lookup_scaled_index(@mutable st, 0u64, 8u64).reg_id == 5u64);
+    assert_true(|sgb|::lookup_indexed_address(@mutable st, 1u64, 5u64).reg_id == 6u64);
+    assert_true(|sgb|::lookup_scaled_address(@mutable st, 1u64, 0u64, 8u64).reg_id == 7u64);
+    assert_true(|sgb|::lookup_offset_address(@mutable st, 1u64, 16u64).reg_id == 8u64);
+    st.open_block_id = 2u64;
+    assert_true(!|sgb|::lookup_offset_address(@mutable st, 1u64, 16u64).found);
+    |sgb|::record_offset_address(@mutable st, 1u64, 16u64, 9u64);
+    assert_true(|sgb|::lookup_offset_address(@mutable st, 1u64, 16u64).reg_id == 9u64);
+    let empty_ops: [u64; 0] = [];
+    assert_true(|sgb|::builder_emit(
+        @mutable st,
+        @mutable regs[..],
+        @mutable insts[..],
+        @catalog[..],
+        @calls[..],
+        0u64,
+        @foreigns[0u64..0u64],
+        |sgb|::SgInstKind::AtomicFence,
+        22u64,
+        @empty_ops[..],
+        0u64,
+        0u64,
+        |sgb|::empty_provenance()
+    ));
+    assert_true(!|sgb|::lookup_offset_address(@mutable st, 1u64, 16u64).found);
+
+    // 4. ValueSequence: constant + word_unary (ShiftLeftI64Immediate -> extend_integer_word)
+    //    + word_binary (WrappingShiftRightU64 -> shift_i64 with pinned op1 -> auto-copies InstructionResult input!)
+    //    + compare (only first inst carries work settlement!).
+    mutable p_work: |sgb|::SgProvenance = |sgb|::value_provenance(10u64);
+    p_work.work_count = 1u64;
+    p_work.works[0u64] = 999u64;
+    mutable seq: |sgb|::ValueSequence = |sgb|::ValueSequence { value_id: 10u64, def_site: 5u64, prov: p_work };
+    let r_c1: u64 = |sgb|::seq_constant(
+        @mutable seq,
+        @mutable st,
+        @mutable regs[..],
+        @mutable insts[..],
+        @catalog[..],
+        @calls[..],
+        0u64,
+        @foreigns[0u64..0u64],
+        42u64
+    );
+    let r_sh: u64 = |sgb|::seq_word_unary(
+        @mutable seq,
+        @mutable st,
+        @mutable regs[..],
+        @mutable insts[..],
+        @catalog[..],
+        @calls[..],
+        0u64,
+        @foreigns[0u64..0u64],
+        |sgb|::SgInstKind::ShiftLeftI64Immediate,
+        r_c1,
+        2u64
+    );
+    // inst 1 = MaterializeI64 (has work_count == 1), inst 2 = ShiftLeftI64Immediate (work_count == 0, key == extend_integer_word == 6).
+    assert_true(insts[1u64].prov.work_count == 1u64 && insts[2u64].prov.work_count == 0u64 && insts[2u64].key == 6u64);
+    assert_true(get_sg_reg(@regs[..], r_c1).origin_inst == 1u64 && get_sg_reg(@regs[..], r_sh).origin_inst == 2u64 && st.pending_origin_len == 0u64);
+
+    // WrappingShiftRightU64 has fixed_view=55 on op1 -> emit_integer inserts CopyI64 for r_c1 before shift!
+    let pre_shift_inst: u64 = st.inst_len;
+    let r_shr: u64 = |sgb|::seq_word_binary(
+        @mutable seq,
+        @mutable st,
+        @mutable regs[..],
+        @mutable insts[..],
+        @catalog[..],
+        @calls[..],
+        0u64,
+        @foreigns[0u64..0u64],
+        |sgb|::SgInstKind::WrappingShiftRightU64,
+        r_sh,
+        r_c1
+    );
+    assert_true(pre_shift_inst < 60u64 && st.inst_len == pre_shift_inst + 2u64);
+    assert_true(get_sg_inst(@insts[..], pre_shift_inst).key == 1u64);
+    match pre_shift_inst < 63u64 {
+        true -> {
+            assert_true(get_sg_inst(@insts[..], pre_shift_inst + 1u64).key == 13u64);
+            assert_true(get_sg_reg(@regs[..], r_shr).origin_inst == pre_shift_inst + 1u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    let r_cmp: u64 = |sgb|::seq_compare(
+        @mutable seq,
+        @mutable st,
+        @mutable regs[..],
+        @mutable insts[..],
+        @catalog[..],
+        @calls[..],
+        0u64,
+        @foreigns[0u64..0u64],
+        r_sh,
+        r_shr
+    );
+    assert_true(get_sg_reg(@regs[..], r_cmp).scalar_type == |sgb|::SCALAR_TYPE_BOOL);
+
+    // 5. Store64 attaches early-clobber scratch via |sci|::build_store_registers.
+    let s_ops: [u64; 1] = [r_c1];
+    let s_id: u64 = st.inst_len;
+    assert_true(|sgb|::builder_emit(
+        @mutable st,
+        @mutable regs[..],
+        @mutable insts[..],
+        @catalog[..],
+        @calls[..],
+        0u64,
+        @foreigns[0u64..0u64],
+        |sgb|::SgInstKind::Store64,
+        17u64,
+        @s_ops[..],
+        0u64,
+        0u64,
+        |sgb|::empty_provenance()
+    ));
+    let s_inst: |sgb|::SgInst = get_sg_inst(@insts[..], s_id);
+    assert_true(s_inst.operand_count == 2u64 && s_inst.operands[1u64].early_clobber);
+
+    // 6. Suspension-crossing DirectCall inserts ActivationOwner right after leading Use operands!
+    let call_id: u64 = st.inst_len;
+    calls[0u64] = |sgb|::SgCallRecord { instruction_id: call_id, has_suspension_crossing: true };
+    let r_call_res: u64 = |sgb|::alloc_result_register(@mutable st, @mutable regs[..], 11u64, 6u64, |sgb|::SCALAR_TYPE_U64);
+    let call_ops: [u64; 2] = [r_c1, r_call_res];
+    assert_true(|sgb|::builder_emit(
+        @mutable st,
+        @mutable regs[..],
+        @mutable insts[..],
+        @catalog[..],
+        @calls[..],
+        1u64,
+        @foreigns[0u64..0u64],
+        |sgb|::SgInstKind::DirectCall,
+        21u64,
+        @call_ops[..],
+        0u64,
+        0u64,
+        |sgb|::empty_provenance()
+    ));
+    let c_inst: |sgb|::SgInst = get_sg_inst(@insts[..], call_id);
+    assert_true(st.has_activation_owner && c_inst.operand_count == 3u64);
+    assert_true(c_inst.operands[1u64].vreg == st.activation_owner_reg && c_inst.operands[1u64].fixed_view == 77u64);
+    assert_true(c_inst.operands[2u64].vreg == r_call_res && get_sg_reg(@regs[..], r_call_res).origin_inst == call_id);
+
+    // 7. emit_integer rejects ActivationOwner passed to a pinned fixed-view input (fail-closed!).
+    mutable bad_st: |sgb|::SgBuilderState = st;
+    let bad_shift_ops: [u64; 3] = [r_sh, st.activation_owner_reg, r_c1];
+    assert_true(!|sgb|::builder_emit_integer(
+        @mutable bad_st,
+        @mutable regs[..],
+        @mutable insts[..],
+        @catalog[..],
+        @calls[..],
+        0u64,
+        @foreigns[0u64..0u64],
+        |sgb|::SgInstKind::WrappingShiftRightU64,
+        13u64,
+        @bad_shift_ops[..],
+        0u64,
+        0u64,
+        |sgb|::empty_provenance()
+    ));
+    assert_true(bad_st.error_code == |sgb|::SG_ERR_CUSTODY);
+
+    // 8. resolve_or_materialize_gpr materializes Float64 def into GPR via IncomingFloatTransfer!
+    assert_true(|sgb|::push_scalar_def(@mutable f64_defs[..], 5u64, r_c1, 9u64, |sgb|::SCALAR_TYPE_F64));
+    let mat_id: u64 = st.inst_len;
+    let mat: |sgb|::SgScalarDef = |sgb|::resolve_or_materialize_gpr(
+        @mutable st,
+        @mutable regs[..],
+        @mutable insts[..],
+        @catalog[..],
+        @calls[..],
+        0u64,
+        @foreigns[0u64..0u64],
+        @gpr_defs[..],
+        @f64_defs[..],
+        5u64
+    );
+    assert_true(mat.present && get_sg_inst(@insts[..], mat_id).key == 4u64 && get_sg_reg(@regs[..], mat.reg_id).origin_inst == mat_id);
+}
+
+public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
+    satisfies SelectionConstraintsAndInputsTests::run
+    crashes? Trap
+{
+    mutable catalog: [|sgb|::SgConstraintRow; 24];
+    build_default_sg_catalog(@mutable catalog[..]);
+
+    // 1. collect_remainder_masks & block_containing_operation.
+    let src_ops: [|sgb|::SgSourceConstOp; 3] = [
+        |sgb|::SgSourceConstOp {
+            block_id: 1u64,
+            op_id: 100u64,
+            is_unsigned_const: true,
+            value_id: 1u64,
+            divisor: 16u64
+        },
+        |sgb|::SgSourceConstOp {
+            block_id: 1u64,
+            op_id: 101u64,
+            is_unsigned_const: true,
+            value_id: 2u64,
+            divisor: 12u64
+        },
+        |sgb|::SgSourceConstOp {
+            block_id: 2u64,
+            op_id: 102u64,
+            is_unsigned_const: true,
+            value_id: 3u64,
+            divisor: 64u64
+        }
+    ];
+    mutable masks: [|sgb|::RemainderMaskEntry; 4];
+    let n_masks: u64 = |sgb|::collect_remainder_masks(true, @src_ops[..], @mutable masks[..]);
+    assert_true(n_masks == 2u64 && masks[0u64].value_id == 1u64 && masks[0u64].mask == 15u64 && masks[1u64].mask == 63u64);
+    let blk_hit: |sgb|::SgLookupReg = |sgb|::block_containing_operation(@src_ops[..], 102u64);
+    assert_true(blk_hit.found && blk_hit.reg_id == 2u64);
+
+    // 2. Hardware Syscall entry (rcx + r11 via |sci|::find_unique_fixed_input_constraint, rsp via FrameAddress(ActivationBase)).
+    let views: [|sci|::RegViewBinding; 5] = [
+        |sci|::RegViewBinding { register_id: |sci|::REG_X86_RCX, fixed_view: 30u64 },
+        |sci|::RegViewBinding { register_id: |sci|::REG_X86_R11, fixed_view: 40u64 },
+        |sci|::RegViewBinding { register_id: 1u64, fixed_view: 10u64 },
+        |sci|::RegViewBinding { register_id: 2u64, fixed_view: 20u64 },
+        |sci|::RegViewBinding { register_id: 3u64, fixed_view: 31u64 }
+    ];
+    let fixed_inputs: [|sci|::FixedInputConstraint; 5] = [
+        |sci|::FixedInputConstraint {
+            machine_id: 7u64,
+            source_value: 0u64,
+            parameter_index: 0u64,
+            register_id: |sci|::REG_X86_RCX,
+            fixed_view: 30u64
+        },
+        |sci|::FixedInputConstraint {
+            machine_id: 7u64,
+            source_value: 1u64,
+            parameter_index: 1u64,
+            register_id: |sci|::REG_X86_R11,
+            fixed_view: 40u64
+        },
+        |sci|::FixedInputConstraint {
+            machine_id: 8u64,
+            source_value: 0u64,
+            parameter_index: 0u64,
+            register_id: 1u64,
+            fixed_view: 10u64
+        },
+        |sci|::FixedInputConstraint {
+            machine_id: 8u64,
+            source_value: 1u64,
+            parameter_index: 1u64,
+            register_id: 2u64,
+            fixed_view: 20u64
+        },
+        |sci|::FixedInputConstraint {
+            machine_id: 8u64,
+            source_value: 2u64,
+            parameter_index: 2u64,
+            register_id: 3u64,
+            fixed_view: 31u64
+        }
+    ];
+    let syscall_params: [|sgb|::SgEntryParamSpec; 3] = [
+        |sgb|::SgEntryParamSpec {
+            param_index: 0u64,
+            value_id: 0u64,
+            def_site: 1u64,
+            scalar_type: |sgb|::SCALAR_TYPE_U64,
+            is_required: true,
+            is_wide: false,
+            is_stack: false,
+            is_single_reg_zero: true,
+            shape_matches: true,
+            register_id: |sci|::REG_X86_RCX,
+            is_entry_vec_only: false,
+            is_plan_float64: false,
+            needs_carrier_norm: false
+        },
+        |sgb|::SgEntryParamSpec {
+            param_index: 1u64,
+            value_id: 1u64,
+            def_site: 2u64,
+            scalar_type: |sgb|::SCALAR_TYPE_U64,
+            is_required: true,
+            is_wide: false,
+            is_stack: false,
+            is_single_reg_zero: true,
+            shape_matches: true,
+            register_id: |sci|::REG_X86_R11,
+            is_entry_vec_only: false,
+            is_plan_float64: false,
+            needs_carrier_norm: false
+        },
+        |sgb|::SgEntryParamSpec {
+            param_index: 2u64,
+            value_id: 2u64,
+            def_site: 3u64,
+            scalar_type: |sgb|::SCALAR_TYPE_U64,
+            is_required: true,
+            is_wide: false,
+            is_stack: false,
+            is_single_reg_zero: true,
+            shape_matches: true,
+            register_id: 0u64,
+            is_entry_vec_only: false,
+            is_plan_float64: false,
+            needs_carrier_norm: false
+        }
+    ];
+    mutable st_sys: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|sgb|::ARCH_X86_64));
+    mutable regs: [|sgb|::SgReg; 32];
+    mutable insts: [|sgb|::SgInst; 32];
+    mutable calls: [|sgb|::SgCallRecord; 4];
+    mutable foreigns: [|sgb|::SgForeignRecord; 2];
+    mutable gpr_defs: [|sgb|::SgScalarDef; 16];
+    mutable f64_defs: [|sgb|::SgScalarDef; 16];
+    mutable wide_defs: [|sgb|::SgWideDef; 16];
+    mutable live_floats: [|sgb|::SgLiveFloatEntry; 8];
+
+    assert_true(|sgb|::select_entry_parameters(
+        @mutable st_sys,
+        7u64,
+        |sgb|::HW_KIND_SYSCALL,
+        @syscall_params[..],
+        @fixed_inputs[..],
+        5u64,
+        @views[..],
+        @mutable regs[..],
+        @mutable insts[..],
+        @catalog[..],
+        @calls[..],
+        0u64,
+        @foreigns[0u64..0u64],
+        @mutable gpr_defs[..],
+        @mutable f64_defs[..],
+        @mutable live_floats[..]
+    ));
+    assert_true(st_sys.inst_len == 3u64 && insts[0u64].key == 1u64 && insts[1u64].key == 1u64 && insts[2u64].key == 14u64 && insts[2u64].imm0 == |sgb|::FRAME_SLOT_ACTIVATION_BASE);
+    assert_true(|sgb|::get_scalar_def(@gpr_defs[..], 0u64).present && |sgb|::get_scalar_def(@gpr_defs[..], 2u64).present);
+
+    // Non-x86_64 hardware entry fails closed.
+    mutable st_arm_hw: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|sgb|::ARCH_AARCH64));
+    assert_true(!|sgb|::select_entry_parameters(
+        @mutable st_arm_hw,
+        7u64,
+        |sgb|::HW_KIND_SYSCALL,
+        @syscall_params[..],
+        @fixed_inputs[..],
+        5u64,
+        @views[..],
+        @mutable regs[..],
+        @mutable insts[..],
+        @catalog[..],
+        @calls[..],
+        0u64,
+        @foreigns[0u64..0u64],
+        @mutable gpr_defs[..],
+        @mutable f64_defs[..],
+        @mutable live_floats[..]
+    ));
+
+    // 3. Normal ABI entry: Vec128 bridge + CopyFloat64 + IntegerCarrierTransfer, plus block params (wide/f64/gpr) & elision provenance.
+    mutable st_abi: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|sgb|::ARCH_AARCH64));
+    mutable gpr_defs2: [|sgb|::SgScalarDef; 16];
+    mutable f64_defs2: [|sgb|::SgScalarDef; 16];
+    mutable wide_defs2: [|sgb|::SgWideDef; 16];
+    let abi_params: [|sgb|::SgEntryParamSpec; 3] = [
+        |sgb|::SgEntryParamSpec {
+            param_index: 0u64,
+            value_id: 0u64,
+            def_site: 1u64,
+            scalar_type: |sgb|::SCALAR_TYPE_F64,
+            is_required: true,
+            is_wide: false,
+            is_stack: false,
+            is_single_reg_zero: true,
+            shape_matches: true,
+            register_id: 1u64,
+            is_entry_vec_only: true,
+            is_plan_float64: false,
+            needs_carrier_norm: false
+        },
+        |sgb|::SgEntryParamSpec {
+            param_index: 1u64,
+            value_id: 1u64,
+            def_site: 2u64,
+            scalar_type: |sgb|::SCALAR_TYPE_F64,
+            is_required: true,
+            is_wide: false,
+            is_stack: false,
+            is_single_reg_zero: true,
+            shape_matches: true,
+            register_id: 2u64,
+            is_entry_vec_only: false,
+            is_plan_float64: true,
+            needs_carrier_norm: false
+        },
+        |sgb|::SgEntryParamSpec {
+            param_index: 2u64,
+            value_id: 2u64,
+            def_site: 3u64,
+            scalar_type: |sgb|::SCALAR_TYPE_SUB_INT,
+            is_required: true,
+            is_wide: false,
+            is_stack: false,
+            is_single_reg_zero: true,
+            shape_matches: true,
+            register_id: 3u64,
+            is_entry_vec_only: false,
+            is_plan_float64: false,
+            needs_carrier_norm: true
+        }
+    ];
+    assert_true(|sgb|::select_entry_parameters(
+        @mutable st_abi,
+        8u64,
+        |sgb|::HW_KIND_NONE,
+        @abi_params[..],
+        @fixed_inputs[..],
+        5u64,
+        @views[..],
+        @mutable regs[..],
+        @mutable insts[..],
+        @catalog[..],
+        @calls[..],
+        0u64,
+        @foreigns[0u64..0u64],
+        @mutable gpr_defs2[..],
+        @mutable f64_defs2[..],
+        @mutable live_floats[..]
+    ));
+    assert_true(st_abi.live_float_len == 1u64 && insts[0u64].key == 3u64);
+    assert_true(|sgb|::get_scalar_def(@f64_defs2[..], 1u64).present && insts[1u64].key == 2u64);
+    assert_true(|sgb|::get_scalar_def(@gpr_defs2[..], 2u64).present && insts[2u64].key == 5u64);
+
+    let blk_params: [|sgb|::SgBlockParamSpec; 3] = [
+        |sgb|::SgBlockParamSpec {
+            block_id: 1u64,
+            param_index: 0u64,
+            value_id: 3u64,
+            def_site: 10u64,
+            scalar_type: |sgb|::SCALAR_TYPE_WIDE,
+            wide_bit_width: 128u64,
+            wide_slot_id: 4u64,
+            is_required: true,
+            is_plan_float64: false
+        },
+        |sgb|::SgBlockParamSpec {
+            block_id: 1u64,
+            param_index: 1u64,
+            value_id: 4u64,
+            def_site: 11u64,
+            scalar_type: |sgb|::SCALAR_TYPE_F64,
+            wide_bit_width: 0u64,
+            wide_slot_id: 0u64,
+            is_required: true,
+            is_plan_float64: true
+        },
+        |sgb|::SgBlockParamSpec {
+            block_id: 1u64,
+            param_index: 2u64,
+            value_id: 5u64,
+            def_site: 12u64,
+            scalar_type: |sgb|::SCALAR_TYPE_U64,
+            wide_bit_width: 0u64,
+            wide_slot_id: 0u64,
+            is_required: true,
+            is_plan_float64: false
+        }
+    ];
+    assert_true(|sgb|::register_block_parameters(
+        @mutable st_abi,
+        @blk_params[..],
+        @mutable regs[..],
+        @mutable gpr_defs2[..],
+        @mutable f64_defs2[..],
+        @mutable wide_defs2[..]
+    ));
+    assert_true(|sgb|::get_wide_def(@wide_defs2[..], 3u64).slot_id == 4u64);
+    assert_true(|sgb|::get_scalar_def(@f64_defs2[..], 4u64).present && |sgb|::get_scalar_def(@gpr_defs2[..], 5u64).present);
+
+    // Dead/absorbed op provenance merges into next emitted instruction and clears pending_prov.
+    |sgb|::forward_dead_or_absorbed_operation(@mutable st_abi, 555u64, true, 777u64, true, 888u64);
+    let next_id: u64 = st_abi.inst_len;
+    let r_next: u64 = |sgb|::alloc_result_register(@mutable st_abi, @mutable regs[..], 6u64, 13u64, |sgb|::SCALAR_TYPE_U64);
+    let m_ops: [u64; 1] = [r_next];
+    assert_true(|sgb|::builder_emit(
+        @mutable st_abi,
+        @mutable regs[..],
+        @mutable insts[..],
+        @catalog[..],
+        @calls[..],
+        0u64,
+        @foreigns[0u64..0u64],
+        |sgb|::SgInstKind::MaterializeI64,
+        7u64,
+        @m_ops[..],
+        1u64,
+        0u64,
+        |sgb|::value_provenance(6u64)
+    ));
+    let next_inst: |sgb|::SgInst = get_sg_inst(@insts[..], next_id);
+    assert_true(next_inst.prov.op_count == 1u64 && next_inst.prov.ops[0u64] == 555u64 && next_inst.prov.ob_count == 1u64 && next_inst.prov.obs[0u64] == 777u64
+        && st_abi.pending_prov.op_count == 0u64);
+
+    // 4. verify_ids_are_positions, validate_structural_block_param_ids, and plan_post_selection_passes.
+    let good_blocks: [|sgb|::SgSelectedBlockSummary; 2] = [
+        |sgb|::SgSelectedBlockSummary { id: 0u64, inst_start: 0u64, inst_len: 2u64 },
+        |sgb|::SgSelectedBlockSummary { id: 1u64, inst_start: 2u64, inst_len: 2u64 }
+    ];
+    assert_true(|sgb|::verify_ids_are_positions(@good_blocks[..], @regs[..], st_abi.reg_len));
+    let dup_ids: [u64; 2] = [2u64, 2u64];
+    let ok_ids: [u64; 2] = [1u64, 3u64];
+    assert_true(|sgb|::validate_structural_block_param_ids(@ok_ids[..]) && !|sgb|::validate_structural_block_param_ids(@dup_ids[..]));
+
+    mutable passes: [u64; 14];
+    assert_true(|sgb|::plan_post_selection_passes(default_sg_config(|sgb|::ARCH_AARCH64), @mutable passes[..]) == 13u64 && passes[11u64] == |sgb|::PASS_SLP_VECTORIZE);
+    assert_true(|sgb|::plan_post_selection_passes(default_sg_config(|sgb|::ARCH_X86_64), @mutable passes[..]) == 12u64 && passes[11u64] == |sgb|::PASS_AUTO_VECTORIZE);
 }
