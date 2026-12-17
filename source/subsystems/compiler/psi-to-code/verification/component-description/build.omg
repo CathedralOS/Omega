@@ -6,5 +6,6 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "component_description" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "retained_plan" }));
     _ = builder.tests.group::<|cdtest|::ComponentDescriptionTests::run, |cdtest|::with_component_description_bufs>();
 }

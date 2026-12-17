@@ -3,6 +3,7 @@
 // Uses flat sorted roster comparisons directly over `records.omg::ComponentDescription`.
 
 use records.omg as r;
+use {component_description_retained_plan}/retained_plan.omg as rp;
 
 public const VER_OK: u8 = 0u8;
 public const VER_UNBOUND_ASSUMPTION: u8 = 1u8;
@@ -19,6 +20,7 @@ public const VER_INCONSISTENT_PROVIDER: u8 = 11u8;
 public const VER_UNSEALED_PROVIDER: u8 = 12u8;
 public const VER_INVALID_AUTHORITY_EVIDENCE: u8 = 13u8;
 public const VER_MALFORMED_DESCRIPTION: u8 = 14u8;
+public const VER_SMUGGLED_PROVIDER_REQUIREMENT: u8 = 15u8;
 
 public machine digest32_is_zero(
     d: @[u8]
@@ -983,4 +985,301 @@ public machine verify_outgoing_boundary_evidence(
             }
         }
     }
+}
+
+/// Called boundary requirement sealed to a specific provider plan digest
+/// (`verification.rs:935-947`).
+public data SealedRequirementRow [copy] {
+    requirement_id: u64;
+    plan_digest: [u8; 32];
+}
+
+/// Module provider candidate eligible to discharge an uncalled requirement
+/// through a checked-adapter export (`verification.rs::is_checked_export`).
+public data CheckedExportCandidate [copy] {
+    requirement_id: u64;
+    provider_id: u64;
+    candidate_machine_id: u64;
+    has_package: u64;
+    package_id: u64;
+    body_matches_candidate: bool;
+}
+
+machine plan_contains_requirement(
+    plan: @|rp|::ProviderPlanInput,
+    row_count: u64,
+    requirement_id: u64,
+    row_index: u64
+) -> bool
+    requires row_count <= |rp|::MAX_PLAN_ROWS && row_index <= row_count
+    terminates by row_count - row_index
+{
+    transition row_index < row_count {
+        false -> false,
+        true ->
+            match plan.rows[row_index].requirement_id == requirement_id {
+                true -> true,
+                false -> plan_contains_requirement(plan, row_count, requirement_id, row_index + 1u64)
+            }
+    }
+}
+
+machine claimed_requirements_valid_subset(
+    plan: @|rp|::ProviderPlanInput,
+    row_count: u64,
+    claimed_requirements: @[u64],
+    claim_index: u64
+) -> bool
+    requires row_count <= |rp|::MAX_PLAN_ROWS && claim_index <= claimed_requirements.length
+    terminates by claimed_requirements.length - claim_index
+{
+    transition claim_index < claimed_requirements.length {
+        false -> true,
+        true -> {
+            let current_requirement: u64 = claimed_requirements[claim_index];
+            let strictly_ascending: bool = match claim_index > 0u64 {
+                true -> claimed_requirements[claim_index - 1u64] < current_requirement,
+                false -> true
+            };
+            match !strictly_ascending || !plan_contains_requirement(plan, row_count, current_requirement, 0u64) {
+                true -> false,
+                false -> claimed_requirements_valid_subset(plan, row_count, claimed_requirements, claim_index + 1u64)
+            }
+        }
+    }
+}
+
+machine binary_search_u64_sorted(
+    sorted_values: @[u64],
+    needle: u64,
+    low: u64,
+    high: u64
+) -> bool
+    requires low <= high && high <= sorted_values.length
+    terminates by high - low
+{
+    transition low < high {
+        false -> false,
+        true -> {
+            let mid: u64 = low + (high - low) / 2u64;
+            match mid >= low && mid < high && high - (mid + 1u64) < high - low && mid - low < high - low {
+                true -> {
+                    let mid_value: u64 = sorted_values[mid];
+                    match mid_value == needle {
+                        true -> true,
+                        false ->
+                            match mid_value < needle {
+                                true -> binary_search_u64_sorted(sorted_values, needle, mid + 1u64, high),
+                                false -> binary_search_u64_sorted(sorted_values, needle, low, mid)
+                            }
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine find_called_sealed_status(
+    called_sealed: @[SealedRequirementRow],
+    requirement_id: u64,
+    expected_digest: @[u8],
+    entry_index: u64
+) -> u8
+    requires expected_digest.length == 32u64 && entry_index <= called_sealed.length
+    terminates by called_sealed.length - entry_index
+{
+    // Returns: 0 = not called, 1 = called and sealed to expected_digest, 2 = called with mismatched digest.
+    transition entry_index < called_sealed.length {
+        false -> 0u8,
+        true -> {
+            let row: SealedRequirementRow = called_sealed[entry_index];
+            match row.requirement_id == requirement_id {
+                true ->
+                    match digest32_eq(@row.plan_digest[..], expected_digest) {
+                        true -> 1u8,
+                        false -> 2u8
+                    },
+                false -> find_called_sealed_status(called_sealed, requirement_id, expected_digest, entry_index + 1u64)
+            }
+        }
+    }
+}
+
+machine count_matching_checked_exports(
+    plan: @|rp|::ProviderPlanInput,
+    row: |rp|::RetainedPlanRow,
+    checked_exports: @[CheckedExportCandidate],
+    candidate_index: u64,
+    match_count: u64
+) -> u64
+    requires candidate_index <= checked_exports.length && match_count <= candidate_index
+    terminates by checked_exports.length - candidate_index
+{
+    transition candidate_index < checked_exports.length {
+        false -> match_count,
+        true -> {
+            let candidate: CheckedExportCandidate = checked_exports[candidate_index];
+            let matches_candidate: bool = candidate.body_matches_candidate && candidate.requirement_id == row.requirement_id && candidate.provider_id == plan.provider_id
+                && candidate.candidate_machine_id == row.adapter_machine_id && candidate.has_package == row.has_adapter_package && candidate.package_id == row.adapter_package_id;
+            let next_count: u64 = match matches_candidate {
+                true -> match_count + 1u64,
+                false -> match_count
+            };
+            count_matching_checked_exports(plan, row, checked_exports, candidate_index + 1u64, next_count)
+        }
+    }
+}
+
+/// 1:1 port of `verification.rs::is_checked_export`: an uncalled provider row
+/// is admitted only when it carries a checked adapter whose package matches
+/// both `plan.provider_package` and `plan.origin_package`, and uniquely matches
+/// one verified provider candidate on the module.
+public machine is_checked_export(
+    plan: @|rp|::ProviderPlanInput,
+    row: |rp|::RetainedPlanRow,
+    checked_exports: @[CheckedExportCandidate]
+) -> bool {
+    let adapter_valid: bool = row.has_checked_adapter != 0u64 && plan.provider_id != 0u64 && plan.has_provider_package == row.has_adapter_package
+        && plan.provider_package_id == row.adapter_package_id && plan.has_origin_package == row.has_adapter_package && plan.origin_package_id == row.adapter_package_id;
+    match adapter_valid {
+        false -> false,
+        true -> count_matching_checked_exports(plan, row, checked_exports, 0u64, 0u64) == 1u64
+    }
+}
+
+/// 1:1 port of `verification.rs:896-965` over an authenticated
+/// `retained_plan::ProviderPlanInput`: verifies the provider's digest is
+/// non-zero, claimed requirements form a non-empty strictly ascending subset of
+/// the committed plan, and every claimed row is either called-and-sealed to
+/// `provider_plan_digest` or uniquely backed by a checked-adapter export.
+public machine verify_retained_provider_plan_closure(
+    plan: @|rp|::ProviderPlanInput,
+    provider_plan_digest: @[u8],
+    claimed_requirements: @[u64],
+    called_sealed: @[SealedRequirementRow],
+    checked_exports: @[CheckedExportCandidate]
+) -> u8
+    requires provider_plan_digest.length == 32u64
+{
+    match plan.status != |rp|::STATUS_OK || plan.row_count > |rp|::MAX_PLAN_ROWS || digest32_is_zero(provider_plan_digest) || claimed_requirements.length == 0u64 {
+        true -> VER_INCONSISTENT_PROVIDER,
+        false ->
+            match !claimed_requirements_valid_subset(plan, plan.row_count, claimed_requirements, 0u64) {
+                true -> VER_INCONSISTENT_PROVIDER,
+                false -> verify_claimed_rows(plan, plan.row_count, provider_plan_digest, claimed_requirements, called_sealed, checked_exports, 0u64)
+            }
+    }
+
+    machine verify_claimed_rows(
+        plan: @|rp|::ProviderPlanInput,
+        row_count: u64,
+        provider_plan_digest: @[u8],
+        claimed_requirements: @[u64],
+        called_sealed: @[SealedRequirementRow],
+        checked_exports: @[CheckedExportCandidate],
+        row_index: u64
+    ) -> u8
+        requires row_count <= |rp|::MAX_PLAN_ROWS && provider_plan_digest.length == 32u64 && row_index <= row_count
+        terminates by row_count - row_index
+    {
+        transition row_index < row_count {
+            false -> VER_OK,
+            true -> {
+                let row: |rp|::RetainedPlanRow = plan.rows[row_index];
+                match !binary_search_u64_sorted(claimed_requirements, row.requirement_id, 0u64, claimed_requirements.length) {
+                    true -> verify_claimed_rows(plan, row_count, provider_plan_digest, claimed_requirements, called_sealed, checked_exports, row_index + 1u64),
+                    false -> {
+                        let called_status: u8 = find_called_sealed_status(called_sealed, row.requirement_id, provider_plan_digest, 0u64);
+                        match called_status {
+                            1u8 ->
+                                verify_claimed_rows(
+                                    plan,
+                                    row_count,
+                                    provider_plan_digest,
+                                    claimed_requirements,
+                                    called_sealed,
+                                    checked_exports,
+                                    row_index + 1u64
+                                ),
+                            2u8 -> VER_UNSEALED_PROVIDER,
+                            _ ->
+                                match is_checked_export(plan, row, checked_exports) {
+                                    true ->
+                                        verify_claimed_rows(
+                                            plan,
+                                            row_count,
+                                            provider_plan_digest,
+                                            claimed_requirements,
+                                            called_sealed,
+                                            checked_exports,
+                                            row_index + 1u64
+                                        ),
+                                    false -> VER_SMUGGLED_PROVIDER_REQUIREMENT
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// End-to-end entry wiring `retained_plan::read_provider_plan_input` directly
+/// into `verify_retained_provider_plan_closure`.
+public machine verify_retained_provider_plan_input(
+    header: |rp|::ProviderPlanHeader,
+    methods: @[|rp|::MethodSchema],
+    method_count: u64,
+    entry_claims: @[|rp|::EntryClaim],
+    entry_claim_total: u64,
+    result_claims: @[|rp|::ResultClaim],
+    result_claim_total: u64,
+    memberships: @[|rp|::DomainMembership],
+    membership_total: u64,
+    invocations: @[|rp|::SyncInvocation],
+    invocation_total: u64,
+    premises: @[|rp|::ProgressPremise],
+    premise_total: u64,
+    calling_apps: @[|rp|::CallingApplication],
+    calling_app_total: u64,
+    raw_rows: @[|rp|::RawProviderRow],
+    row_count: u64,
+    provider_plan_digest: @[u8],
+    claimed_requirements: @[u64],
+    called_sealed: @[SealedRequirementRow],
+    checked_exports: @[CheckedExportCandidate]
+) -> u8
+    requires method_count <= |rp|::MAX_METHODS
+        && method_count <= methods.length
+        && entry_claim_total <= entry_claims.length
+        && result_claim_total <= result_claims.length
+        && membership_total <= memberships.length
+        && invocation_total <= invocations.length
+        && premise_total <= premises.length
+        && calling_app_total <= calling_apps.length
+        && row_count <= |rp|::MAX_PLAN_ROWS
+        && row_count <= raw_rows.length
+        && provider_plan_digest.length == 32u64
+{
+    let plan: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(
+        header,
+        methods,
+        method_count,
+        entry_claims,
+        entry_claim_total,
+        result_claims,
+        result_claim_total,
+        memberships,
+        membership_total,
+        invocations,
+        invocation_total,
+        premises,
+        premise_total,
+        calling_apps,
+        calling_app_total,
+        raw_rows,
+        row_count
+    );
+    verify_retained_provider_plan_closure(@plan, provider_plan_digest, claimed_requirements, called_sealed, checked_exports)
 }
