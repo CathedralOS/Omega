@@ -1,3 +1,4 @@
+use read/binary_operators.omg as binary;
 // Normalize scalar comparisons in requires and ensures clauses.
 // A fact outside this fragment stays an obligation at each call. In particular,
 // neither branch of a disjunction is an assumption about the parameter.
@@ -2034,6 +2035,89 @@ machine float_endpoint_for_expr(
     }
 }
 
+// A domain removal preserves the carrier. No other conversion is an
+// identity on a contract input. Keep all overloaded operations residual.
+machine scalar_name(
+    tables: @|trees|::SyntaxTreeTables,
+    slot: u64
+) -> u64 {
+    let name: u64 = unwrap_domain_removal(tables, slot);
+    transition {
+        name >= tables.expressions.nodes.length || name > slot || !(tables.expressions.nodes[name] in |exprs|::ExpressionNode::Name) ->
+            tables.expressions.nodes.length,
+        name == slot -> name,
+        slot >= tables.expressions.nodes.length -> tables.expressions.nodes.length,
+        _ ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Cast { expression } if expression.value.generation == tables.text.sources[0].generation -> name,
+                _ -> tables.expressions.nodes.length
+            }
+    }
+}
+
+machine input_local(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    row: |ir|::LoweredMachine,
+    slot: u64
+) -> u32 {
+    let name: u64 = scalar_name(tables, slot);
+    transition {
+        name >= tables.expressions.nodes.length || name >= resolved.expr_syms.length || name >= resolved.result_owner.length -> 0,
+        resolved.result_owner[name] != 0 || resolved.expr_syms[name] == 0 -> 0,
+        _ -> {
+            let local: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, resolved.expr_syms[name]);
+            let id: u64 = local as u64;
+            transition {
+                id == 0 || id > program.locals.length || id >(program.local_count as u64) -> 0,
+                !program.locals[id - 1].is_param || program.locals[id - 1].is_mutable -> 0,
+                name == slot && program.locals[id - 1].numeric_policy != 0 -> 0,
+                _ -> local
+            }
+        }
+    }
+}
+
+machine retain_result_binary(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    target: Target,
+    variable: u64,
+    term: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    transition target {
+        Target::Machine { machine_index, postcondition } if postcondition -> {
+            let name: u64 = scalar_name(tables, variable);
+            let pair: Pair = primitive_pair(tables, typed, term);
+            transition {
+                !pair.valid || pair.suffix > 3 || name >= tables.expressions.nodes.length || name >= resolved.result_owner.length -> false,
+                machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length || machine_index >= program.result_binary.length || machine_index >= program.guarantees.length ->
+                    false,
+                program.result_binary[machine_index].left != 0 -> false,
+                _ -> {
+                    let row: |ir|::LoweredMachine = program.machines[machine_index];
+                    let op: u8 = |binary|::opcode(pair.operator);
+                    let left: u32 = input_local(tables, resolved, program, row, pair.left);
+                    let right: u32 = input_local(tables, resolved, program, row, pair.right);
+                    transition {
+                        row.sym_id == 0 || resolved.result_owner[name] != row.sym_id || left == 0 || right == 0 -> false,
+                        op < |ir|::OP_ADD || op > |ir|::OP_GE -> false,
+                        _ -> {
+                            program.result_binary[machine_index] = |ir|::ResultBinary { left: left, right: right, op: op, suffix: pair.suffix };
+                            program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
+                            true
+                        }
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
 machine retain_result_param_equality(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -2359,7 +2443,7 @@ machine compare(
         false -> 0
     };
     transition {
-        variable >= resolved.expr_syms.length || variable >= resolved.result_owner.length || variable >= tables.expressions.nodes.length || constant >= prepared.expr_const.length ->
+        variable >= resolved.expr_syms.length || variable >= resolved.result_owner.length || variable >= tables.expressions.nodes.length || constant >= tables.expressions.nodes.length || constant >= prepared.expr_const.length ->
             false,
         sufficient_case == 0 && comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0 && operator in |exprs|::BinaryOperator::Equal && prepared.expr_const[constant].kind == |pside|::CONST_UINT && prepared.expr_const[constant].u64_val == 0 && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Binary ->
             retain_multiple(tables, resolved, typed, prepared, target, variable, program),
@@ -2377,6 +2461,8 @@ machine compare(
             },
         receiver == 0 && operator in |exprs|::BinaryOperator::Equal && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member && prepared.expr_const[constant].kind != |pside|::CONST_UINT ->
             result_field_identity(tables, resolved, typed, prepared, target, variable, constant, program),
+        sufficient_case == 0 && comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0 && operator in |exprs|::BinaryOperator::Equal && tables.expressions.nodes[constant] in |exprs|::ExpressionNode::Binary && retain_result_binary(tables, resolved, typed, target, variable, constant, program) ->
+            true,
         receiver == 0 && operator in |exprs|::BinaryOperator::Equal && prepared.expr_const[constant].kind == |pside|::CONST_NONE && retain_result_param_equality(tables, resolved, typed, target, variable, constant, program) ->
             true,
         prepared.expr_const[constant].kind == |pside|::CONST_BOOL -> {
@@ -3442,6 +3528,18 @@ machine binary_pair(
     typed: @|tside|::TypedSyntaxSideTable,
     slot: u64
 ) -> Pair {
+    let pair: Pair = primitive_pair(tables, typed, slot);
+    match pair.suffix == 0 {
+        true -> pair,
+        false -> Pair { .. }
+    }
+}
+
+machine primitive_pair(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    slot: u64
+) -> Pair {
     transition slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < typed.call_targets.length && typed.call_targets[slot] == 0 {
         false -> Pair { .. },
         true ->
@@ -3450,13 +3548,15 @@ machine binary_pair(
                     let left: u64 = expression.left.arena_index as u64;
                     let right: u64 = expression.right.arena_index as u64;
                     let generation: u32 = tables.text.sources[0].generation;
-                    match !expression.negation && expression.policy == |numeric|::ARITH_EXACT && left > 0 && right > 0 && left <= slot && right <= slot
-                            && expression.left.generation == generation && expression.right.generation == generation {
-                        true -> Pair {
+                    match !expression.negation && left > 0 && right > 0 && left <= slot && right <= slot && expression.left.generation == generation
+                            && expression.right.generation == generation {
+                        true ->
+                            Pair {
                                 valid: true,
                                 left: left - 1,
                                 right: right - 1,
-                                operator: expression.operator
+                                operator: expression.operator,
+                                suffix: |binary|::written_suffix(expression.policy)
                             },
                         false -> Pair { .. }
                     }
@@ -3467,6 +3567,7 @@ machine binary_pair(
 }
 
 data Pair [copy] {
+    suffix: u64;
     valid: bool;
     left: u64;
     right: u64;

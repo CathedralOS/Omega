@@ -22,6 +22,7 @@
 //     implementation row selection.
 
 use ranking_arithmetic.omg;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
 use {compiler_foundation}/declaration-identity/builtin.omg;
@@ -2729,17 +2730,26 @@ machine nullary_case(
     }
 }
 
-machine contract_embedding(
+machine contract_intrinsic(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     slot: u64
 ) -> bool {
     transition {
         slot >= typed.expr_types.length || slot >= typed.call_targets.length || slot >= resolved.expr_syms.length -> false,
+        typed.call_targets[slot] == 0 || typed.call_targets[slot] != resolved.expr_syms[slot] -> false,
+        typed.expr_types[slot] == |tside|::TYPE_BOOL -> {
+            // Stage 05 evaluates these predicates on the written type argument
+            // of each specialization. A non-integer remains a proof obligation.
+            let declaration: |vocabulary|::CoreVocabularyResult = |rside|::symbol_vocabulary(resolved, typed.call_targets[slot]);
+            let query: u8 = declaration.vocab.sub;
+            declaration.found && declaration.vocab.tag == |vocabulary|::CV_INTEGER_CARRIER && (query == |vocabulary|::INT_CARRIER_IS_INTEGER || query == |vocabulary|::INT_CARRIER_IS_SIGNED
+                || query == |vocabulary|::INT_CARRIER_IS_UNSIGNED || query == |vocabulary|::INT_CARRIER_IS_FIXED)
+        },
         |tside|::type_kind(@typed.pool, typed.expr_types[slot]) != |tside|::TY_KIND_MATHEMATICAL_INTEGER -> false,
         _ -> {
             let selected: u32 = typed.call_targets[slot];
-            selected != 0 && selected == resolved.expr_syms[slot] && selected == |rside|::find_direct_child_in_namespace(
+            selected == |rside|::find_direct_child_in_namespace(
                 resolved,
                 |rside|::ROOT_SYMBOL,
                 |rside|::lookup_name_id(@resolved.names, "embed"),
@@ -3006,9 +3016,9 @@ machine finish_prep_expr(
                         |exprs|::ExpressionNode::Call { value } -> {
                             match {
                                 require_const -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
-                                // The argument was prepared by the ordinary worklist. A
-                                // contract embedding itself has no runtime specialization.
-                                !(context in ExpressionUse::Runtime) && contract_embedding(resolved, typed, expr_slot) -> {},
+                                // The worklist prepares operands normally. Proof intrinsics
+                                // in contracts do not demand a runtime body.
+                                !(context in ExpressionUse::Runtime) && contract_intrinsic(resolved, typed, expr_slot) -> {},
                                 |rside|::is_selection(resolved.call_routes[expr_slot]) -> {
                                     prepared.calls[expr_slot].target = |pside|::CallTarget::Selection { request: typed.selection_ids[expr_slot] };
                                 },

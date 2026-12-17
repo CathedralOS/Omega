@@ -1,0 +1,44 @@
+// One interpretation of written primitive operations for bodies and contracts.
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {stage05_requirement_applications_and_policy}/policy.omg as s5_policy;
+
+public machine opcode(
+    operator: |exprs|::BinaryOperator
+) -> u8 {
+    match operator {
+        |exprs|::BinaryOperator::Add -> |lpir|::OP_ADD,
+        |exprs|::BinaryOperator::Subtract -> |lpir|::OP_SUB,
+        |exprs|::BinaryOperator::Multiply -> |lpir|::OP_MUL,
+        |exprs|::BinaryOperator::Divide -> |lpir|::OP_DIV,
+        |exprs|::BinaryOperator::Modulo -> |lpir|::OP_MOD,
+        |exprs|::BinaryOperator::BitwiseAnd -> |lpir|::OP_BIT_AND,
+        |exprs|::BinaryOperator::BitwiseOr -> |lpir|::OP_BIT_OR,
+        |exprs|::BinaryOperator::BitwiseXor -> |lpir|::OP_BIT_XOR,
+        |exprs|::BinaryOperator::ShiftLeft -> |lpir|::OP_SHL,
+        |exprs|::BinaryOperator::ShiftRight -> |lpir|::OP_SHR,
+        |exprs|::BinaryOperator::Equal -> |lpir|::OP_EQ,
+        |exprs|::BinaryOperator::NotEqual -> |lpir|::OP_NE,
+        |exprs|::BinaryOperator::Less -> |lpir|::OP_LT,
+        |exprs|::BinaryOperator::LessOrEqual -> |lpir|::OP_LE,
+        |exprs|::BinaryOperator::Greater -> |lpir|::OP_GT,
+        |exprs|::BinaryOperator::GreaterOrEqual -> |lpir|::OP_GE,
+        |exprs|::BinaryOperator::And -> |lpir|::OP_LOG_AND,
+        |exprs|::BinaryOperator::Or -> |lpir|::OP_LOG_OR
+    }
+}
+
+// The syntax tree carries ArithmeticDomain, while the executable policy
+// uses zero for an unwritten suffix (Rust policy.rs::suffix).
+public machine written_suffix(
+    domain: u8
+) -> u64 {
+    match {
+        domain == |numeric|::ARITH_EXACT -> |s5_policy|::classify_suffix(0),
+        domain == |numeric|::ARITH_WRAPPING -> |s5_policy|::classify_suffix(1),
+        domain == |numeric|::ARITH_SATURATING -> |s5_policy|::classify_suffix(2),
+        domain == |numeric|::ARITH_TRAPPING -> |s5_policy|::classify_suffix(3),
+        _ -> 4
+    }
+}

@@ -1,4 +1,4 @@
-// Prove a returned record field equals an immutable input. Start with no
+// Prove result equations over immutable inputs. Start with no
 // assumptions at the block boundary. Follow only definitions in this block,
 // stopping at an unmodelled effect instead of reusing a pre-write fact.
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -15,6 +15,8 @@ public machine proves(
     transition {
         owner >= program.result_fields.length || owner >= program.machines.length -> false,
         !proves_embedding(program, typed, owner, block) -> false,
+        owner >= program.result_binary.length -> false,
+        program.result_binary[owner].left != 0 && !proves_binary(program, typed, program.machines[owner], block, program.result_binary[owner]) -> false,
         program.result_fields[owner].parameter == 0 -> true,
         end == 0 || end > program.insts.length || end >(program.inst_count as u64) || end <= start || start + (block.inst_count as u64) != end -> false,
         _ -> {
@@ -37,6 +39,88 @@ public machine proves(
                     }
                 }
             }
+        }
+    }
+}
+
+// Erase only casts that preserve the precise carrier. Even a narrowing
+// followed by a widening can change the value of a parameter.
+machine definition(
+    program: @|ir|::LoweredProgram,
+    start: u64,
+    value: u64,
+    carrier: u32
+) -> u64
+    terminates by value
+{
+    transition value == 0 || value <= start || value > program.insts.length || value >(program.inst_count as u64) {
+        true -> 0,
+        false -> {
+            let inst: |ir|::LoweredInst = program.insts[value - 1];
+            let previous: u64 = inst.arg_a as u64;
+            transition {
+                inst.type_id != carrier -> 0,
+                inst.op != |ir|::OP_CAST -> value,
+                inst.imm_u64 == 0 && previous < value -> definition(program, start, previous, carrier),
+                _ -> 0
+            }
+        }
+    }
+}
+
+machine reads_input(
+    program: @|ir|::LoweredProgram,
+    row: |ir|::LoweredMachine,
+    start: u64,
+    before: u64,
+    value: u32,
+    parameter: u32,
+    carrier: u32
+) -> bool {
+    let id: u64 = parameter as u64;
+    let first: u64 = row.param_start as u64;
+    let at: u64 = definition(program, start, value as u64, carrier);
+    transition {
+        id == 0 || id <= first || id > first + (row.param_count as u64) || id > program.locals.length || id >(program.local_count as u64) -> false,
+        !program.locals[id - 1].is_param || program.locals[id - 1].is_mutable || program.locals[id - 1].type_id != carrier -> false,
+        (value as u64) >= before || at == 0 || at > program.insts.length -> false,
+        _ -> {
+            let inst: |ir|::LoweredInst = program.insts[at - 1];
+            (inst.op == |ir|::OP_PARAM || inst.op == |ir|::OP_LOAD_LOCAL) && inst.arg_a == parameter
+        }
+    }
+}
+
+machine proves_binary(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    row: |ir|::LoweredMachine,
+    block: |ir|::LoweredBlock,
+    goal: |ir|::ResultBinary
+) -> bool {
+    let start: u64 = block.inst_start as u64;
+    let end: u64 = block.term_val_a as u64;
+    let at: u64 = definition(program, start, end, row.return_type);
+    let left: u64 = goal.left as u64;
+    transition {
+        at == 0 || at > program.insts.length || end > start + (block.inst_count as u64) || left == 0 || left > program.locals.length -> false,
+        goal.op < |ir|::OP_ADD || goal.op > |ir|::OP_GE || goal.suffix > 3 -> false,
+        _ -> {
+            let carrier: u32 = program.locals[left - 1].type_id;
+            let inst: |ir|::LoweredInst = program.insts[at - 1];
+            let result_type: u32 = match goal.op >= |ir|::OP_EQ {
+                true -> |types|::TYPE_BOOL,
+                false -> carrier
+            };
+            integer(typed, carrier) && result_type == row.return_type && inst.op == goal.op && inst.imm_u64 == goal.suffix && reads_input(
+                program,
+                row,
+                start,
+                at,
+                inst.arg_a,
+                goal.left,
+                carrier
+            ) && reads_input(program, row, start, at, inst.arg_b, goal.right, carrier)
         }
     }
 }

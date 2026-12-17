@@ -659,7 +659,8 @@ public machine emit(
         true -> program.comparison_count,
         false -> program.comparisons.length
     };
-    transition machine_slot >= program.guarantees.length || machine_slot >= program.result_ranges.length || machine_slot >= program.residual_ensures.length {
+    transition machine_slot >= program.result_binary.length || machine_slot >= program.guarantees.length || machine_slot >= program.result_ranges.length
+            || machine_slot >= program.residual_ensures.length {
         true -> invalid,
         false -> {
             let req_ok: bool = emit_param_ranges(program, param_start, 0u64, param_count, local_val, local_types, first_req, input) && emit_param_comparisons(
@@ -719,6 +720,10 @@ public machine emit(
                                         false -> invalid
                                     },
                                 declared_mask != 0u8 && interval in |ir|::EntryRange::Unrestricted -> make_emitted(first_req, req_count, first_ens, 0u64, false),
+                                // The scalar wire cannot express a binary result equation.
+                                // Publish no identity for the proved computation.
+                                interval in |ir|::EntryRange::Unrestricted && program.result_binary[machine_slot].left != 0 ->
+                                    make_emitted(first_req, req_count, first_ens, 0u64, false),
                                 interval in |ir|::EntryRange::Unrestricted && block_count == 1 && block_ext_count == 0 ->
                                     match emit_parameter_identity(
                                             program,
