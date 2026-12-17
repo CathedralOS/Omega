@@ -3435,3 +3435,854 @@ public machine cover_certificate(
         _ -> cover_certify_forest(class_count, classes, choices, child_edges, roots, ws, oracle_ws)
     }
 }
+
+// =========================================================================
+// Unbounded flat intrusive-u32 NOLTIS overlap-removal tiling (`noltis.rs` 1:1)
+// Lifts `NOLTIS_MAX_CLASSES = 32` and replaces the dense `[u64; 1024]` matrix
+// with O(V + E) flat intrusive `u32` cover lists (`cover_head`, `cover_counts`,
+// `cover_nodes`) over caller-supplied slices.
+// =========================================================================
+
+public const NOLTIS_MAX_U32_CLASSES: u64 = 4294967294u64;
+
+public data NoltisCoverNode [copy] {
+    root: u32;
+    next: u32;
+}
+
+public data NoltisIntrusiveResult [copy] {
+    ok: bool;
+    total_bytes: u64;
+    cover_node_count: u64;
+}
+
+data IntrusiveCoverEval [copy] {
+    ok: bool;
+    overlap: i64;
+    separate: i64;
+}
+
+machine init_u32_slice_loop(
+    buf: @mutable [u32],
+    limit: u64,
+    value: u32,
+    idx: u64
+)
+    requires limit <= buf.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> {},
+        true -> {
+            buf[idx] = value;
+            init_u32_slice_loop(buf, limit, value, idx + 1u64)
+        }
+    }
+}
+
+machine init_bool_slice_loop(
+    buf: @mutable [bool],
+    limit: u64,
+    value: bool,
+    idx: u64
+)
+    requires limit <= buf.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> {},
+        true -> {
+            buf[idx] = value;
+            init_bool_slice_loop(buf, limit, value, idx + 1u64)
+        }
+    }
+}
+
+machine sum_children_costs_unbounded_loop(
+    class_count: u64,
+    child_edges: @[u32],
+    children_start: u64,
+    children_len: u64,
+    costs: @[i64],
+    skip_has: bool,
+    skip_node: u64,
+    offset: u64,
+    acc: i64
+) -> i64
+    requires class_count <= costs.length && offset <= children_len
+    terminates by children_len - offset
+{
+    transition offset < children_len {
+        false -> acc,
+        true ->
+            match children_start <= child_edges.length && offset < child_edges.length - children_start {
+                false -> acc,
+                true -> {
+                    let child: u64 = child_edges[children_start + offset] as u64;
+                    let next_acc: i64 = match (!skip_has || child != skip_node) && child < class_count {
+                        true -> sat_add_i64(acc, costs[child]),
+                        false -> acc
+                    };
+                    sum_children_costs_unbounded_loop(
+                        class_count,
+                        child_edges,
+                        children_start,
+                        children_len,
+                        costs,
+                        skip_has,
+                        skip_node,
+                        offset + 1u64,
+                        next_acc
+                    )
+                }
+            }
+    }
+}
+
+machine pick_best_tile_unbounded_loop(
+    class_count: u64,
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    interior: @[u32],
+    choices_start: u64,
+    choices_len: u64,
+    costs: @[i64],
+    fixed: @[bool],
+    reverse_ties: bool,
+    offset: u64,
+    best: TilePick
+) -> TilePick
+    requires class_count <= costs.length && class_count <= fixed.length && offset <= choices_len
+    terminates by choices_len - offset
+{
+    transition offset < choices_len {
+        false -> best,
+        true ->
+            match choices_start <= choices.length && offset < choices.length - choices_start && choices_start <= interior.length && offset < interior.length - choices_start {
+                false -> best,
+                true -> {
+                    let global_idx: u64 = choices_start + offset;
+                    let ch: |bo|::OracleChoice = choices[global_idx];
+                    let swallowed: u32 = interior[global_idx];
+                    let allowed: bool = ch.has_bytes && (swallowed == NOLTIS_NONE_U32 || ((swallowed as u64) < class_count && !fixed[swallowed as u64]));
+                    let next_best: TilePick = match allowed {
+                        false -> best,
+                        true -> {
+                            let inputs_cost: i64 = sum_children_costs_unbounded_loop(
+                                class_count,
+                                child_edges,
+                                ch.children_start as u64,
+                                ch.children_len as u64,
+                                costs,
+                                false,
+                                0u64,
+                                0u64,
+                                0i64
+                            );
+                            let total_cost: i64 = sat_add_i64(ch.bytes as i64, inputs_cost);
+                            let prio: u64 = match reverse_ties {
+                                true -> choices_len - offset,
+                                false -> offset
+                            };
+                            let better: bool = !best.found || total_cost < best.cost || (total_cost == best.cost && prio < best.priority);
+                            match better {
+                                true -> TilePick {
+                                        found: true,
+                                        cost: total_cost,
+                                        priority: prio,
+                                        choice_index: offset
+                                    },
+                                false -> best
+                            }
+                        }
+                    };
+                    pick_best_tile_unbounded_loop(
+                        class_count,
+                        choices,
+                        child_edges,
+                        interior,
+                        choices_start,
+                        choices_len,
+                        costs,
+                        fixed,
+                        reverse_ties,
+                        offset + 1u64,
+                        next_best
+                    )
+                }
+            }
+    }
+}
+
+machine noltis_dp_unbounded_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    interior: @[u32],
+    fixed: @[bool],
+    reverse_ties: bool,
+    root: u64,
+    costs: @mutable [i64],
+    best_choice: @mutable [u32]
+) -> bool
+    requires class_count <= NOLTIS_MAX_U32_CLASSES && class_count <= classes.length
+    requires class_count <= fixed.length && class_count <= costs.length && class_count <= best_choice.length
+    requires root <= class_count
+    terminates by class_count - root
+{
+    transition root < class_count {
+        false -> true,
+        true -> {
+            let span: |bo|::OracleClassSpan = classes[root];
+            let pick: TilePick = pick_best_tile_unbounded_loop(
+                class_count,
+                choices,
+                child_edges,
+                interior,
+                span.choices_start as u64,
+                span.choices_len as u64,
+                costs,
+                fixed,
+                reverse_ties,
+                0u64,
+                TilePick { found: false, cost: 0i64, priority: 0u64, choice_index: 0u64 }
+            );
+            match pick.found && pick.choice_index <= NOLTIS_MAX_U32_CLASSES {
+                false -> false,
+                true -> {
+                    costs[root] = pick.cost;
+                    best_choice[root] = pick.choice_index as u32;
+                    noltis_dp_unbounded_loop(class_count, classes, choices, child_edges, interior, fixed, reverse_ties, root + 1u64, costs, best_choice)
+                }
+            }
+        }
+    }
+}
+
+machine push_u32_roots_loop(
+    class_count: u64,
+    roots: @[u32],
+    idx: u64,
+    pending_len: u64,
+    pending: @mutable [u32]
+) -> u64
+    requires idx <= roots.length && pending_len <= pending.length
+    ensures result <= pending.length
+    terminates by roots.length - idx
+{
+    transition idx < roots.length {
+        false -> pending_len,
+        true -> {
+            let r: u32 = roots[idx];
+            match (r as u64) < class_count && pending_len < pending.length {
+                false -> pending.length,
+                true -> {
+                    pending[pending_len] = r;
+                    push_u32_roots_loop(class_count, roots, idx + 1u64, pending_len + 1u64, pending)
+                }
+            }
+        }
+    }
+}
+
+data PushChildrenResult [copy] {
+    ok: bool;
+    next_len: u64;
+}
+
+machine push_u32_children_loop(
+    class_count: u64,
+    child_edges: @[u32],
+    children_start: u64,
+    children_len: u64,
+    offset: u64,
+    pending_len: u64,
+    pending: @mutable [u32]
+) -> PushChildrenResult
+    requires offset <= children_len && pending_len <= pending.length
+    ensures result.next_len <= pending.length
+    terminates by children_len - offset
+{
+    transition offset < children_len {
+        false -> PushChildrenResult { ok: true, next_len: pending_len },
+        true ->
+            match children_start <= child_edges.length && offset < child_edges.length - children_start {
+                false -> PushChildrenResult { ok: false, next_len: pending_len },
+                true -> {
+                    let child: u32 = child_edges[children_start + offset];
+                    match (child as u64) < class_count && pending_len < pending.length {
+                        false -> PushChildrenResult { ok: false, next_len: pending_len },
+                        true -> {
+                            pending[pending_len] = child;
+                            push_u32_children_loop(class_count, child_edges, children_start, children_len, offset + 1u64, pending_len + 1u64, pending)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine push_intrusive_cover_node(
+    target: u64,
+    root_u32: u32,
+    class_count: u64,
+    node_count: u64,
+    cover_head: @mutable [u32],
+    cover_counts: @mutable [u32],
+    cover_nodes: @mutable [NoltisCoverNode]
+) -> bool
+    requires class_count <= cover_head.length && class_count <= cover_counts.length
+{
+    match target < class_count && node_count < cover_nodes.length && node_count < NOLTIS_MAX_U32_CLASSES && cover_counts[target] < 4294967295u32 {
+        false -> false,
+        true -> {
+            let prev: u32 = cover_head[target];
+            cover_nodes[node_count] = NoltisCoverNode { root: root_u32, next: prev };
+            cover_head[target] = node_count as u32;
+            cover_counts[target] = cover_counts[target] + 1u32;
+            true
+        }
+    }
+}
+
+machine noltis_select_intrusive_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    interior: @[u32],
+    best_choice: @[u32],
+    plan_choice: @mutable [u32],
+    cover_head: @mutable [u32],
+    cover_counts: @mutable [u32],
+    cover_nodes: @mutable [NoltisCoverNode],
+    pending: @mutable [u32],
+    pending_len: u64,
+    node_count: u64,
+    total_bytes: u64,
+    steps_left: u64
+) -> NoltisIntrusiveResult
+    requires class_count <= NOLTIS_MAX_U32_CLASSES && class_count <= classes.length
+    requires class_count <= best_choice.length && class_count <= plan_choice.length
+    requires class_count <= cover_head.length && class_count <= cover_counts.length
+    requires pending_len <= pending.length
+    terminates by steps_left
+{
+    transition pending_len == 0u64 {
+        true -> NoltisIntrusiveResult {
+                ok: true,
+                total_bytes: total_bytes,
+                cover_node_count: node_count
+            },
+        false ->
+            match steps_left == 0u64 {
+                true -> NoltisIntrusiveResult { ok: false, total_bytes: 0u64, cover_node_count: node_count },
+                false -> {
+                    let next_pending_len: u64 = pending_len - 1u64;
+                    let root_u32: u32 = pending[next_pending_len];
+                    let root: u64 = root_u32 as u64;
+                    match root < class_count {
+                        false -> NoltisIntrusiveResult { ok: false, total_bytes: 0u64, cover_node_count: node_count },
+                        true ->
+                            match plan_choice[root] != NOLTIS_NONE_U32 {
+                                true ->
+                                    noltis_select_intrusive_loop(
+                                        class_count,
+                                        classes,
+                                        choices,
+                                        child_edges,
+                                        interior,
+                                        best_choice,
+                                        plan_choice,
+                                        cover_head,
+                                        cover_counts,
+                                        cover_nodes,
+                                        pending,
+                                        next_pending_len,
+                                        node_count,
+                                        total_bytes,
+                                        steps_left - 1u64
+                                    ),
+                                false -> {
+                                    let chosen_u32: u32 = best_choice[root];
+                                    let chosen: u64 = chosen_u32 as u64;
+                                    let span: |bo|::OracleClassSpan = classes[root];
+                                    let choices_start: u64 = span.choices_start as u64;
+                                    let choices_len: u64 = span.choices_len as u64;
+                                    let global_idx: u64 = choices_start + chosen;
+                                    match chosen < choices_len && global_idx < choices.length && global_idx < interior.length && node_count < 4294967292u64 {
+                                        false -> NoltisIntrusiveResult { ok: false, total_bytes: 0u64, cover_node_count: node_count },
+                                        true -> {
+                                            let ch: |bo|::OracleChoice = choices[global_idx];
+                                            plan_choice[root] = chosen_u32;
+                                            let next_bytes: u64 = match (ch.bytes as u64) <= |bo|::ORACLE_MAX_U64 - total_bytes {
+                                                true -> total_bytes + (ch.bytes as u64),
+                                                false -> |bo|::ORACLE_MAX_U64
+                                            };
+                                            match push_intrusive_cover_node(root, root_u32, class_count, node_count, cover_head, cover_counts, cover_nodes) {
+                                                false -> NoltisIntrusiveResult { ok: false, total_bytes: 0u64, cover_node_count: node_count },
+                                                true -> {
+                                                    let nc1: u64 = node_count + 1u64;
+                                                    let swallowed: u32 = interior[global_idx];
+                                                    let nc2: u64 = match swallowed == NOLTIS_NONE_U32 {
+                                                        true -> nc1,
+                                                        false ->
+                                                            match push_intrusive_cover_node(
+                                                                    swallowed as u64,
+                                                                    root_u32,
+                                                                    class_count,
+                                                                    nc1,
+                                                                    cover_head,
+                                                                    cover_counts,
+                                                                    cover_nodes
+                                                                ) {
+                                                                true -> nc1 + 1u64,
+                                                                false -> NOLTIS_NONE_U64
+                                                            }
+                                                    };
+                                                    match nc2 == NOLTIS_NONE_U64 {
+                                                        true -> NoltisIntrusiveResult { ok: false, total_bytes: 0u64, cover_node_count: node_count },
+                                                        false -> {
+                                                            let pushed: PushChildrenResult = push_u32_children_loop(
+                                                                class_count,
+                                                                child_edges,
+                                                                ch.children_start as u64,
+                                                                ch.children_len as u64,
+                                                                0u64,
+                                                                next_pending_len,
+                                                                pending
+                                                            );
+                                                            match pushed.ok {
+                                                                false -> NoltisIntrusiveResult { ok: false, total_bytes: 0u64, cover_node_count: nc2 },
+                                                                true ->
+                                                                    noltis_select_intrusive_loop(
+                                                                        class_count,
+                                                                        classes,
+                                                                        choices,
+                                                                        child_edges,
+                                                                        interior,
+                                                                        best_choice,
+                                                                        plan_choice,
+                                                                        cover_head,
+                                                                        cover_counts,
+                                                                        cover_nodes,
+                                                                        pending,
+                                                                        pushed.next_len,
+                                                                        nc2,
+                                                                        next_bytes,
+                                                                        steps_left - 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine noltis_tile_intrusive_u32(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    interior: @[u32],
+    roots: @[u32],
+    fixed: @[bool],
+    reverse_ties: bool,
+    costs: @mutable [i64],
+    best_choice: @mutable [u32],
+    plan_choice: @mutable [u32],
+    cover_head: @mutable [u32],
+    cover_counts: @mutable [u32],
+    cover_nodes: @mutable [NoltisCoverNode],
+    pending: @mutable [u32]
+) -> NoltisIntrusiveResult {
+    let fail_res: NoltisIntrusiveResult = NoltisIntrusiveResult { ok: false, total_bytes: 0u64, cover_node_count: 0u64 };
+    let dims_ok: bool = class_count <= NOLTIS_MAX_U32_CLASSES && class_count <= classes.length && class_count <= fixed.length && class_count <= costs.length
+        && class_count <= best_choice.length && class_count <= plan_choice.length && class_count <= cover_head.length && class_count <= cover_counts.length
+        && roots.length <= pending.length;
+    match dims_ok {
+        false -> fail_res,
+        true ->
+            match noltis_dp_unbounded_loop(class_count, classes, choices, child_edges, interior, fixed, reverse_ties, 0u64, costs, best_choice) {
+                false -> fail_res,
+                true -> {
+                    init_u32_slice_loop(plan_choice, class_count, NOLTIS_NONE_U32, 0u64);
+                    init_u32_slice_loop(cover_head, class_count, NOLTIS_NONE_U32, 0u64);
+                    init_u32_slice_loop(cover_counts, class_count, 0u32, 0u64);
+                    let init_pending: u64 = push_u32_roots_loop(class_count, roots, 0u64, 0u64, pending);
+                    match init_pending != roots.length {
+                        true -> fail_res,
+                        false -> {
+                            let step_budget: u64 = match child_edges.length <= |bo|::ORACLE_MAX_U64 - roots.length {
+                                true -> roots.length + child_edges.length,
+                                false -> |bo|::ORACLE_MAX_U64
+                            };
+                            noltis_select_intrusive_loop(
+                                class_count,
+                                classes,
+                                choices,
+                                child_edges,
+                                interior,
+                                best_choice,
+                                plan_choice,
+                                cover_head,
+                                cover_counts,
+                                cover_nodes,
+                                pending,
+                                init_pending,
+                                0u64,
+                                0u64,
+                                step_budget
+                            )
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine best_cut_choice_unbounded_loop(
+    class_count: u64,
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    choices_start: u64,
+    choices_len: u64,
+    target_node: u64,
+    costs: @[i64],
+    offset: u64,
+    best: PricePick
+) -> PricePick
+    requires class_count <= costs.length && offset <= choices_len
+    terminates by choices_len - offset
+{
+    transition offset < choices_len {
+        false -> best,
+        true ->
+            match choices_start <= choices.length && offset < choices.length - choices_start {
+                false -> best,
+                true -> {
+                    let ch: |bo|::OracleChoice = choices[choices_start + offset];
+                    let has_node: bool = ch.has_bytes && choice_contains_child_loop(
+                        child_edges,
+                        ch.children_start as u64,
+                        ch.children_len as u64,
+                        target_node,
+                        0u64
+                    );
+                    let next_best: PricePick = match has_node {
+                        false -> best,
+                        true -> {
+                            let other_inputs: i64 = sum_children_costs_unbounded_loop(
+                                class_count,
+                                child_edges,
+                                ch.children_start as u64,
+                                ch.children_len as u64,
+                                costs,
+                                true,
+                                target_node,
+                                0u64,
+                                0i64
+                            );
+                            let cut_cost: i64 = sat_add_i64(ch.bytes as i64, other_inputs);
+                            match !best.found || cut_cost < best.cost {
+                                true -> PricePick { found: true, cost: cut_cost, choice_index: offset },
+                                false -> best
+                            }
+                        }
+                    };
+                    best_cut_choice_unbounded_loop(class_count, choices, child_edges, choices_start, choices_len, target_node, costs, offset + 1u64, next_best)
+                }
+            }
+    }
+}
+
+machine evaluate_intrusive_covers_loop(
+    class_count: u64,
+    node: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    costs: @[i64],
+    plan_choice: @[u32],
+    cover_nodes: @[NoltisCoverNode],
+    node_limit: u64,
+    cursor: u32,
+    budget: u64,
+    overlap: i64,
+    separate: i64
+) -> IntrusiveCoverEval
+    requires class_count <= classes.length && class_count <= costs.length && class_count <= plan_choice.length
+    requires node_limit <= cover_nodes.length
+    terminates by budget
+{
+    transition cursor == NOLTIS_NONE_U32 {
+        true -> IntrusiveCoverEval { ok: true, overlap: overlap, separate: separate },
+        false ->
+            match budget == 0u64 {
+                true -> IntrusiveCoverEval { ok: false, overlap: overlap, separate: separate },
+                false -> {
+                    let slot: u64 = cursor as u64;
+                    match slot < node_limit {
+                        false -> IntrusiveCoverEval { ok: false, overlap: overlap, separate: separate },
+                        true -> {
+                            let cnode: NoltisCoverNode = cover_nodes[slot];
+                            let root: u64 = cnode.root as u64;
+                            match root < class_count && plan_choice[root] != NOLTIS_NONE_U32 {
+                                false -> IntrusiveCoverEval { ok: false, overlap: overlap, separate: separate },
+                                true -> {
+                                    let span: |bo|::OracleClassSpan = classes[root];
+                                    let choices_start: u64 = span.choices_start as u64;
+                                    let choices_len: u64 = span.choices_len as u64;
+                                    let sel_idx: u64 = plan_choice[root] as u64;
+                                    let global_idx: u64 = choices_start + sel_idx;
+                                    match sel_idx < choices_len && global_idx < choices.length {
+                                        false -> IntrusiveCoverEval { ok: false, overlap: overlap, separate: separate },
+                                        true -> {
+                                            let selected: |bo|::OracleChoice = choices[global_idx];
+                                            let next_overlap: i64 = sat_add_i64(overlap, selected.bytes as i64);
+                                            match root == node {
+                                                true ->
+                                                    evaluate_intrusive_covers_loop(
+                                                        class_count,
+                                                        node,
+                                                        classes,
+                                                        choices,
+                                                        child_edges,
+                                                        costs,
+                                                        plan_choice,
+                                                        cover_nodes,
+                                                        node_limit,
+                                                        cnode.next,
+                                                        budget - 1u64,
+                                                        next_overlap,
+                                                        separate
+                                                    ),
+                                                false -> {
+                                                    let cut_pick: PricePick = best_cut_choice_unbounded_loop(
+                                                        class_count,
+                                                        choices,
+                                                        child_edges,
+                                                        choices_start,
+                                                        choices_len,
+                                                        node,
+                                                        costs,
+                                                        0u64,
+                                                        PricePick { found: false, cost: 0i64, choice_index: 0u64 }
+                                                    );
+                                                    match cut_pick.found {
+                                                        false -> IntrusiveCoverEval { ok: false, overlap: next_overlap, separate: separate },
+                                                        true -> {
+                                                            let outside: i64 = sum_children_costs_unbounded_loop(
+                                                                class_count,
+                                                                child_edges,
+                                                                selected.children_start as u64,
+                                                                selected.children_len as u64,
+                                                                costs,
+                                                                false,
+                                                                0u64,
+                                                                0u64,
+                                                                0i64
+                                                            );
+                                                            let delta: i64 = sat_sub_i64(cut_pick.cost, outside);
+                                                            let next_separate: i64 = sat_add_i64(separate, delta);
+                                                            evaluate_intrusive_covers_loop(
+                                                                class_count,
+                                                                node,
+                                                                classes,
+                                                                choices,
+                                                                child_edges,
+                                                                costs,
+                                                                plan_choice,
+                                                                cover_nodes,
+                                                                node_limit,
+                                                                cnode.next,
+                                                                budget - 1u64,
+                                                                next_overlap,
+                                                                next_separate
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine noltis_decide_fixed_intrusive_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    costs: @[i64],
+    plan_choice: @[u32],
+    cover_head: @[u32],
+    cover_counts: @[u32],
+    cover_nodes: @[NoltisCoverNode],
+    node_limit: u64,
+    node: u64,
+    fixed: @mutable [bool]
+) -> bool
+    requires class_count <= classes.length && class_count <= costs.length && class_count <= plan_choice.length
+    requires class_count <= cover_head.length && class_count <= cover_counts.length && class_count <= fixed.length
+    requires node_limit <= cover_nodes.length && node <= class_count
+    terminates by class_count - node
+{
+    transition node < class_count {
+        false -> true,
+        true ->
+            match cover_counts[node] < 2u32 {
+                true ->
+                    noltis_decide_fixed_intrusive_loop(
+                        class_count,
+                        classes,
+                        choices,
+                        child_edges,
+                        costs,
+                        plan_choice,
+                        cover_head,
+                        cover_counts,
+                        cover_nodes,
+                        node_limit,
+                        node + 1u64,
+                        fixed
+                    ),
+                false -> {
+                    let ev: IntrusiveCoverEval = evaluate_intrusive_covers_loop(
+                        class_count,
+                        node,
+                        classes,
+                        choices,
+                        child_edges,
+                        costs,
+                        plan_choice,
+                        cover_nodes,
+                        node_limit,
+                        cover_head[node],
+                        node_limit,
+                        0i64,
+                        costs[node]
+                    );
+                    match ev.ok {
+                        false -> false,
+                        true -> {
+                            fixed[node] = ev.separate < ev.overlap;
+                            noltis_decide_fixed_intrusive_loop(
+                                class_count,
+                                classes,
+                                choices,
+                                child_edges,
+                                costs,
+                                plan_choice,
+                                cover_head,
+                                cover_counts,
+                                cover_nodes,
+                                node_limit,
+                                node + 1u64,
+                                fixed
+                            )
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine noltis_run_intrusive_u32(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    interior: @[u32],
+    roots: @[u32],
+    reverse_ties: bool,
+    fixed: @mutable [bool],
+    costs: @mutable [i64],
+    best_choice: @mutable [u32],
+    plan_choice: @mutable [u32],
+    cover_head: @mutable [u32],
+    cover_counts: @mutable [u32],
+    cover_nodes: @mutable [NoltisCoverNode],
+    pending: @mutable [u32]
+) -> NoltisIntrusiveResult {
+    let fail_res: NoltisIntrusiveResult = NoltisIntrusiveResult { ok: false, total_bytes: 0u64, cover_node_count: 0u64 };
+    let dims_ok: bool = class_count <= NOLTIS_MAX_U32_CLASSES && class_count <= classes.length && class_count <= fixed.length && class_count <= costs.length
+        && class_count <= best_choice.length && class_count <= plan_choice.length && class_count <= cover_head.length && class_count <= cover_counts.length
+        && roots.length <= pending.length;
+    match dims_ok {
+        false -> fail_res,
+        true -> {
+            init_bool_slice_loop(fixed, class_count, false, 0u64);
+            let first: NoltisIntrusiveResult = noltis_tile_intrusive_u32(
+                class_count,
+                classes,
+                choices,
+                child_edges,
+                interior,
+                roots,
+                fixed,
+                reverse_ties,
+                costs,
+                best_choice,
+                plan_choice,
+                cover_head,
+                cover_counts,
+                cover_nodes,
+                pending
+            );
+            match first.ok && first.cover_node_count <= cover_nodes.length {
+                false -> fail_res,
+                true ->
+                    match noltis_decide_fixed_intrusive_loop(
+                            class_count,
+                            classes,
+                            choices,
+                            child_edges,
+                            costs,
+                            plan_choice,
+                            cover_head,
+                            cover_counts,
+                            cover_nodes,
+                            first.cover_node_count,
+                            0u64,
+                            fixed
+                        ) {
+                        false -> fail_res,
+                        true ->
+                            noltis_tile_intrusive_u32(
+                                class_count,
+                                classes,
+                                choices,
+                                child_edges,
+                                interior,
+                                roots,
+                                fixed,
+                                reverse_ties,
+                                costs,
+                                best_choice,
+                                plan_choice,
+                                cover_head,
+                                cover_counts,
+                                cover_nodes,
+                                pending
+                            )
+                    }
+            }
+        }
+    }
+}
