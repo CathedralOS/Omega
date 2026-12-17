@@ -1,4 +1,5 @@
 use logical_inventory.omg as inv;
+use logical_inventory_and_assembly_entrypoints.omg as entrypoints;
 use stage_assembly.omg as asm;
 
 public trait LogicalInventoryAndAssemblyTests {
@@ -495,4 +496,22 @@ machine push_str(
             }
         }
     }
+}
+
+public machine test_wired_logical_inventory_and_assembly_entrypoints()
+    satisfies LogicalInventoryAndAssemblyTests::run
+    crashes? Trap
+{
+    let pool: [u8; 4] = [97u8, 98u8, 97u8, 98u8];
+    let s1: |inv|::TextSpan = |inv|::TextSpan { offset: 0u64, len: 2u64 };
+    let s2: |inv|::TextSpan = |inv|::TextSpan { offset: 2u64, len: 2u64 };
+    let s3: |inv|::TextSpan = |inv|::TextSpan { offset: 1u64, len: 2u64 };
+    require_true(|entrypoints|::spans_equal(@pool[..], s1, s2));
+    require_true(!|entrypoints|::spans_equal(@pool[..], s1, s3));
+
+    let rows: [u64; 3] = [10u64, 20u64, 30u64];
+    let hit: |asm|::SortedSearchU64 = |entrypoints|::search_sorted_u64(@rows[..], 3u64, 20u64);
+    let miss: |asm|::SortedSearchU64 = |entrypoints|::search_sorted_u64(@rows[..], 3u64, 25u64);
+    require_true(hit.found && hit.index == 1u64);
+    require_true(!miss.found);
 }

@@ -1,4 +1,5 @@
 use canonical_fs.omg as cfs;
+use source_entry_and_canonical_fs_entrypoints.omg as entrypoints;
 use stage_entry_roots.omg as entry;
 
 public trait SourceEntryAndCanonicalFsTests {
@@ -286,4 +287,18 @@ public machine test_stage_entry_roots_and_spelling()
     require_true(be_miss.status == |entry|::ENTRY_ERR_BUILD_SOURCE_NOT_ALLOWED);
     let be_none: |entry|::BuildEntryResolveOutcome = |entry|::resolve_build_entry(false, 10u64, @sel_rows[..], 2u64);
     require_true(be_none.status == |entry|::ENTRY_NONE);
+}
+
+public machine test_wired_source_entry_and_canonical_fs_entrypoints()
+    satisfies SourceEntryAndCanonicalFsTests::run
+    crashes? Trap
+{
+    require_true(|entrypoints|::require_canonical_mode(|cfs|::CANONICAL_FILE_MODE, |cfs|::CANONICAL_FILE_MODE) == |cfs|::CFS_OK);
+    require_true(|entrypoints|::require_canonical_mode(511u32, |cfs|::CANONICAL_FILE_MODE) == |cfs|::CFS_ERR_NONCANONICAL_MODE);
+
+    let pool: [u8; 6] = [97u8, 47u8, 98u8, 97u8, 47u8, 99u8];
+    let left: |entry|::TextSpan = |entry|::TextSpan { offset: 0u64, len: 3u64 };
+    let right: |entry|::TextSpan = |entry|::TextSpan { offset: 3u64, len: 3u64 };
+    require_true(|entrypoints|::same_file_spelling(@pool[..], left, left, 47u8));
+    require_true(!|entrypoints|::same_file_spelling(@pool[..], left, right, 47u8));
 }

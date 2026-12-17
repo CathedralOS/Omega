@@ -1,0 +1,22 @@
+// Unified package entrypoints for compiler build provider and native bindings.
+use native_bindings.omg;
+use provider_selections.omg;
+
+public machine validate_native_build_outputs(
+    package_id: u32,
+    decls: @[|native_bindings|::NativeDeclarationRecord],
+    intents: @[|native_bindings|::NativeIntentRecord],
+    has_evaluation: bool,
+    eval_valid: bool
+) -> u8 {
+    |native_bindings|::validate_native_build_outputs(package_id, decls, intents, has_evaluation, eval_valid)
+}
+
+public machine collect_reached_source_seeds(
+    entries: @[|provider_selections|::ProviderSeedEntry],
+    package_sliced: bool,
+    selected_paths: @[u32],
+    out_seeds: @mutable [u32]
+) -> u64 {
+    |provider_selections|::collect_reached_source_seeds(entries, package_sliced, selected_paths, out_seeds)
+}

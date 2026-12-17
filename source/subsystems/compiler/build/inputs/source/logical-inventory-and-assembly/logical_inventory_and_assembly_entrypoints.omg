@@ -1,0 +1,22 @@
+// Unified package entrypoints for compiler build logical inventory and assembly.
+use logical_inventory.omg;
+use stage_assembly.omg;
+
+public machine spans_equal(
+    pool: @[u8],
+    a: |logical_inventory|::TextSpan,
+    b: |logical_inventory|::TextSpan
+) -> bool {
+    |logical_inventory|::spans_equal(pool, a, b)
+}
+
+public machine search_sorted_u64(
+    rows: @[u64],
+    len: u64,
+    target: u64
+) -> |stage_assembly|::SortedSearchU64
+    requires len <= rows.length
+    ensures result.index <= len
+{
+    |stage_assembly|::search_sorted_u64(rows, len, target)
+}

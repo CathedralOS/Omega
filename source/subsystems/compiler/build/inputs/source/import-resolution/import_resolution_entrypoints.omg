@@ -1,0 +1,16 @@
+// Unified package entrypoints for compiler build import resolution.
+use file_imports.omg;
+use import_bindings.omg;
+
+public machine is_build_file(
+    root_is_omega: bool,
+    relative: @[u8]
+) -> bool {
+    |file_imports|::is_build_file(root_is_omega, relative)
+}
+
+public machine scope_order(
+    scope: u8
+) -> u8 {
+    |import_bindings|::scope_order(scope)
+}

@@ -1,0 +1,19 @@
+// Unified package entrypoints for compiler build package entries and bindings.
+use package_bindings.omg;
+use package_build_entries.omg;
+
+public machine validate_bind_build_entries(
+    binding: |package_bindings|::PackageSourceBindingRow,
+    capture_verification_ok: bool
+) -> u8 {
+    |package_bindings|::validate_bind_build_entries(binding, capture_verification_ok)
+}
+
+public machine verify_build_entries_capture(
+    name_bytes: @[u8],
+    entries: @[|package_build_entries|::PackageBuildEntryRow],
+    entry_count: u64,
+    captured_files: @[|package_build_entries|::CapturedBuildFileRow]
+) -> u8 {
+    |package_build_entries|::verify_build_entries_capture(name_bytes, entries, entry_count, captured_files)
+}

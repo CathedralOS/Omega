@@ -1,5 +1,6 @@
 use file_imports.omg as fi;
 use import_bindings.omg as ib;
+use import_resolution_entrypoints.omg as entrypoints;
 
 public trait ImportResolutionTests {
     machine run()
@@ -418,4 +419,18 @@ public machine test_import_bindings_and_pending_resolution()
     let bad_scope_imp: [|ib|::ResolvedImportRow; 1] = [|ib|::ResolvedImportRow { importer_source_id: 10u64, importer_scope: 99u8, ordinal: 0u64, target_file_id: 2u64, alias_id: 7u64, has_package_alias: false, package_alias_id: 0u64 }];
     let r_bs: |ib|::RetainBindingsResult = |ib|::retain_import_bindings(@sources_ok[..], @bad_scope_imp[..], @mutable out_sentinel[..]);
     require_true(r_bs.status == |ib|::RETAIN_ERR_MISSING_SELECTED_SOURCE && r_bs.count == 0u64 && out_sentinel[0u64].importer_source_id == 999u64);
+}
+
+public machine test_wired_import_resolution_entrypoints()
+    satisfies ImportResolutionTests::run
+    crashes? Trap
+{
+    let build_rel: [u8; 10] = "build/a.mg";
+    let src_rel: [u8; 8] = "src/a.mg";
+    require_true(|entrypoints|::is_build_file(true, @build_rel[..]));
+    require_true(!|entrypoints|::is_build_file(true, @src_rel[..]));
+    require_true(!|entrypoints|::is_build_file(false, @build_rel[..]));
+
+    require_true(|entrypoints|::scope_order(|fi|::SCOPE_PRODUCT) == 0u8);
+    require_true(|entrypoints|::scope_order(|fi|::SCOPE_BUILD) == 1u8);
 }

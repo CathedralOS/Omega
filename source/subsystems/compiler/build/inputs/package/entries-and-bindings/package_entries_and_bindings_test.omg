@@ -1,6 +1,7 @@
 use {wire}/hashes/digest_encoder.omg as dde;
-use package_build_entries.omg as entries;
 use package_bindings.omg as bindings;
+use package_build_entries.omg as entries;
+use package_entries_and_bindings_entrypoints.omg as entrypoints;
 
 public trait BuildPackageEntriesAndBindingsTests {
     machine run()
@@ -409,4 +410,22 @@ public machine test_stream_sorted_package_entries()
             _ -> matches_digest(expected, actual, index + 1)
         }
     }
+}
+
+public machine test_wired_package_entries_and_bindings_entrypoints()
+    satisfies BuildPackageEntriesAndBindingsTests::run
+    crashes? Trap
+{
+    mutable row_ok: |bindings|::PackageSourceBindingRow;
+    row_ok.has_captured_source = true;
+    mutable row_no_cap: |bindings|::PackageSourceBindingRow;
+    row_no_cap.has_captured_source = false;
+    assert_true(|entrypoints|::validate_bind_build_entries(row_ok, true) == |bindings|::BINDING_OK);
+    assert_true(|entrypoints|::validate_bind_build_entries(row_no_cap, true) == |bindings|::BINDING_ERR_REQUIRES_CAPTURED_PACKAGE);
+
+    let empty_bytes: [u8; 0] = [];
+    let empty_entries: [|entries|::PackageBuildEntryRow; 0] = [];
+    let empty_captured: [|entries|::CapturedBuildFileRow; 0] = [];
+    assert_true(|entrypoints|::verify_build_entries_capture(@empty_bytes[..], @empty_entries[..], 0u64, @empty_captured[..]) == |entries|::BUILD_ENTRIES_OK);
+    assert_true(|entrypoints|::verify_build_entries_capture(@empty_bytes[..], @empty_entries[..], 1u64, @empty_captured[..]) == |entries|::BUILD_ENTRIES_ERR_CAPTURE_MISMATCH);
 }

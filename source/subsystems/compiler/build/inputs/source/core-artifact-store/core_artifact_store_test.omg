@@ -1,6 +1,7 @@
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as dde;
 use core_artifact_store.omg as cas;
+use core_artifact_store_entrypoints.omg as entrypoints;
 use declaration_queries.omg as dq;
 
 public trait CoreArtifactStoreTests {
@@ -360,4 +361,25 @@ public machine test_selected_declaration_source_key_v2_and_refusals()
     );
     let after_short: [u8; 32] = |dde|::dde_finish(@enc);
     require_true(!k_short.ok && bytes_eq(@before_guard[..], @after_short[..]));
+}
+
+public machine test_wired_core_artifact_store_entrypoints()
+    satisfies CoreArtifactStoreTests::run
+    crashes? Trap
+{
+    mutable enc: |dde|::DomainDigestEncoder;
+    let domain: [u8; 4] = [116u8, 101u8, 115u8, 116u8];
+    let pool: [u8; 2] = [97u8, 98u8];
+    let segs: [|cas|::ByteSegment; 1] = [|cas|::ByteSegment { start: 0u64, len: 2u64 }];
+    let h_ok: |cas|::DomainHashResult = |entrypoints|::blake3_hash_domain_chunked(@mutable enc, @domain[..], @pool[..], @segs[..], 4u64);
+    let bad_segs: [|cas|::ByteSegment; 1] = [|cas|::ByteSegment { start: 10u64, len: 2u64 }];
+    let h_bad: |cas|::DomainHashResult = |entrypoints|::blake3_hash_domain_chunked(@mutable enc, @domain[..], @pool[..], @bad_segs[..], 4u64);
+    require_true(h_ok.ok && !h_bad.ok);
+
+    let qual: [u8; 6] = [124u8, 97u8, 124u8, 58u8, 58u8, 98u8];
+    let bare: [u8; 2] = [97u8, 98u8];
+    let a_hit: |dq|::AliasSpanResult = |entrypoints|::extract_qualified_alias(@qual[..]);
+    let a_miss: |dq|::AliasSpanResult = |entrypoints|::extract_qualified_alias(@bare[..]);
+    require_true(a_hit.has_alias && a_hit.start == 1u64 && a_hit.len == 1u64);
+    require_true(!a_miss.has_alias);
 }

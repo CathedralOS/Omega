@@ -1,0 +1,19 @@
+// Unified package entrypoints for compiler build source entry and canonical filesystem.
+use canonical_fs.omg;
+use stage_entry_roots.omg;
+
+public machine require_canonical_mode(
+    raw_mode: u32,
+    expected: u32
+) -> u8 {
+    |canonical_fs|::require_canonical_mode(raw_mode, expected)
+}
+
+public machine same_file_spelling(
+    pool: @[u8],
+    left: |stage_entry_roots|::TextSpan,
+    right: |stage_entry_roots|::TextSpan,
+    main_separator: u8
+) -> bool {
+    |stage_entry_roots|::same_file_spelling(pool, left, right, main_separator)
+}

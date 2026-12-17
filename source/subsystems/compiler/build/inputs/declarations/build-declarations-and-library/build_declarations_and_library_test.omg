@@ -1,4 +1,5 @@
 use build_declarations.omg as bd;
+use build_declarations_and_library_entrypoints.omg as entrypoints;
 use build_library.omg as bl;
 use toolchain_library.omg as toolchain;
 
@@ -450,4 +451,23 @@ public machine test_toolchain_library_discovery_and_once_select()
 
     mutable bad_cell: |toolchain|::ToolchainOnceCell = |toolchain|::ToolchainOnceCell { state: 99u8, selected_root_id: 100u64 };
     require_true(|toolchain|::toolchain_once_select(@mutable bad_cell, 100u64) == |toolchain|::TOOLCHAIN_ERR_DISCOVERY_ALREADY_FAILED);
+}
+
+public machine test_wired_build_declarations_and_library_entrypoints()
+    satisfies BuildDeclarationsAndLibraryTests::run
+    crashes? Trap
+{
+    require_true(|entrypoints|::build_declaration_canonical_tag(|bd|::BUILD_DECL_PACKAGE) == |bd|::BUILD_DECL_PACKAGE);
+    require_true(|entrypoints|::build_declaration_canonical_tag(99u8) == 255u8);
+
+    let roots: [|bl|::SourceRootSummary; 1] = [|bl|::SourceRootSummary { source_id: 7u64, has_build_machine: true, declares_build_data: false }];
+    let prelude_yes: |bl|::BuildPreludeDecision = |entrypoints|::prepare_build_prelude(@roots[..], true, 7u64);
+    let empty_roots: [|bl|::SourceRootSummary; 0] = [];
+    let prelude_no: |bl|::BuildPreludeDecision = |entrypoints|::prepare_build_prelude(@empty_roots[..], true, 7u64);
+    require_true(prelude_yes.inject && !prelude_no.inject);
+
+    let anc: [bool; 1] = [false];
+    let rec_ok: |toolchain|::DevRootRecovery = |entrypoints|::toolchain_recover_development_root(true, true, @anc[..]);
+    let rec_miss: |toolchain|::DevRootRecovery = |entrypoints|::toolchain_recover_development_root(false, false, @anc[..]);
+    require_true(rec_ok.kind != rec_miss.kind);
 }
