@@ -17,6 +17,9 @@ public data BudgetTestBufs {
     report_state: |wb|::EventReportState;
     captured_events: |wb|::EventCountTable;
     drained_events: |wb|::EventCountTable;
+    lineage_arena: |wb|::LineageArena;
+    lineage_queue: |wb|::LineageWorkQueue;
+    join_slot: |wb|::JoinSlotState;
 }
 
 public data BudgetTestFn = machine(bufs: @mutable BudgetTestBufs) crashes? Trap;
@@ -396,4 +399,86 @@ public machine test_experiment_and_event_report_counts(
     require_ok(bufs.drained_events.rows[1u64].machine_id == 2u64 && bufs.drained_events.rows[1u64].event_tag == 30u64 && bufs.drained_events.rows[1u64].count == 2u64);
     require_ok(bufs.drained_events.rows[2u64].machine_id == 5u64 && bufs.drained_events.rows[2u64].event_tag == 20u64 && bufs.drained_events.rows[2u64].count == 1u64);
     |wb|::end_event_report(@mutable bufs.report_state);
+}
+
+public machine test_lineage_descendant_stealing_epoch_skip_and_join_slot(
+    bufs: @mutable BudgetTestBufs
+)
+    satisfies WorkerBudgetTests::run
+    crashes? Trap
+{
+    // 1. Build lineage hierarchy: root(1) -> child_a(2) -> grand_a(3), and sibling root -> child_b(4).
+    |wb|::lineage_arena_init(@mutable bufs.lineage_arena);
+    let root: |wb|::LineageSpawnResult = |wb|::lineage_spawn_child(@mutable bufs.lineage_arena, false, 0u64);
+    let child_a: |wb|::LineageSpawnResult = |wb|::lineage_spawn_child(@mutable bufs.lineage_arena, true, root.node_index);
+    let grand_a: |wb|::LineageSpawnResult = |wb|::lineage_spawn_child(@mutable bufs.lineage_arena, true, child_a.node_index);
+    let child_b: |wb|::LineageSpawnResult = |wb|::lineage_spawn_child(@mutable bufs.lineage_arena, true, root.node_index);
+    require_ok(root.ok && child_a.ok && grand_a.ok && child_b.ok);
+    require_ok(|wb|::lineage_is_descendant_of(@bufs.lineage_arena, grand_a.node_index, root.lineage_id));
+    require_ok(|wb|::lineage_is_descendant_of(@bufs.lineage_arena, grand_a.node_index, child_a.lineage_id));
+    require_ok(!|wb|::lineage_is_descendant_of(@bufs.lineage_arena, child_b.node_index, child_a.lineage_id));
+    require_ok(!|wb|::lineage_is_descendant_of(@bufs.lineage_arena, root.node_index, child_a.lineage_id));
+
+    // 2. Enqueue detached task, sibling task (child_b), ancestor task (root), and two descendant tasks (child_a, grand_a).
+    |wb|::lineage_queue_init(@mutable bufs.lineage_queue);
+    require_ok(|wb|::lineage_queue_push_one(@mutable bufs.lineage_queue, 100u64, false, 0u64));
+    require_ok(|wb|::lineage_queue_push_one(@mutable bufs.lineage_queue, 200u64, true, child_b.node_index));
+    require_ok(|wb|::lineage_queue_push_one(@mutable bufs.lineage_queue, 300u64, true, child_a.node_index));
+    require_ok(|wb|::lineage_queue_push_one(@mutable bufs.lineage_queue, 400u64, true, root.node_index));
+    let batch_push: |wb|::PushManyResult = |wb|::lineage_queue_push_many(@mutable bufs.lineage_queue, 500u64, 2u64, true, grand_a.node_index);
+    require_ok(batch_push.pushed == 2u64 && batch_push.notify_all && bufs.lineage_queue.len == 6u64);
+
+    // Waiting inside `child_a` must steal LIFO descendants (501, 500, 300) and NEVER steal root(400), sibling(200), or detached(100).
+    let d1: |wb|::DescendantPopResult = |wb|::lineage_queue_try_pop_descendant_of(@mutable bufs.lineage_queue, @bufs.lineage_arena, child_a.lineage_id, 0u64);
+    require_ok(d1.found && d1.task_id == 501u64 && !d1.skipped_by_epoch);
+    let d2: |wb|::DescendantPopResult = |wb|::lineage_queue_try_pop_descendant_of(
+        @mutable bufs.lineage_queue,
+        @bufs.lineage_arena,
+        child_a.lineage_id,
+        d1.next_missed_epoch
+    );
+    require_ok(d2.found && d2.task_id == 500u64);
+    let d3: |wb|::DescendantPopResult = |wb|::lineage_queue_try_pop_descendant_of(
+        @mutable bufs.lineage_queue,
+        @bufs.lineage_arena,
+        child_a.lineage_id,
+        d2.next_missed_epoch
+    );
+    require_ok(d3.found && d3.task_id == 300u64);
+
+    // Next attempt misses and caches `push_epoch`; subsequent poll with same epoch hits fast-path skip.
+    let miss1: |wb|::DescendantPopResult = |wb|::lineage_queue_try_pop_descendant_of(
+        @mutable bufs.lineage_queue,
+        @bufs.lineage_arena,
+        child_a.lineage_id,
+        d3.next_missed_epoch
+    );
+    require_ok(!miss1.found && !miss1.skipped_by_epoch && miss1.next_missed_epoch == bufs.lineage_queue.push_epoch);
+    let miss2: |wb|::DescendantPopResult = |wb|::lineage_queue_try_pop_descendant_of(
+        @mutable bufs.lineage_queue,
+        @bufs.lineage_arena,
+        child_a.lineage_id,
+        miss1.next_missed_epoch
+    );
+    require_ok(!miss2.found && miss2.skipped_by_epoch);
+
+    // Remaining non-descendant tasks stay in FIFO order for idle workers: 100, 200, 400.
+    let f1: |wb|::PopLineageTaskResult = |wb|::lineage_queue_pop_front(@mutable bufs.lineage_queue);
+    let f2: |wb|::PopLineageTaskResult = |wb|::lineage_queue_pop_front(@mutable bufs.lineage_queue);
+    let f3: |wb|::PopLineageTaskResult = |wb|::lineage_queue_pop_front(@mutable bufs.lineage_queue);
+    require_ok(f1.found && f1.task_id == 100u64 && !f1.has_lineage);
+    require_ok(f2.found && f2.task_id == 200u64 && f2.has_lineage);
+    require_ok(f3.found && f3.task_id == 400u64 && bufs.lineage_queue.len == 0u64);
+
+    // 3. JoinSlot mutual exclusion: caller reclaim vs worker claim.
+    |wb|::join_slot_init(@mutable bufs.join_slot);
+    require_ok(|wb|::join_slot_caller_reclaim(@mutable bufs.join_slot));
+    require_ok(!|wb|::join_slot_worker_claim(@mutable bufs.join_slot));
+
+    |wb|::join_slot_init(@mutable bufs.join_slot);
+    require_ok(|wb|::join_slot_worker_claim(@mutable bufs.join_slot));
+    require_ok(!|wb|::join_slot_caller_reclaim(@mutable bufs.join_slot));
+    require_ok(!bufs.join_slot.done);
+    |wb|::join_slot_worker_finish(@mutable bufs.join_slot);
+    require_ok(bufs.join_slot.done);
 }

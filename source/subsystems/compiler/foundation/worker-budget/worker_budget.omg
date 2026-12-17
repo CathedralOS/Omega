@@ -954,3 +954,384 @@ public machine end_experiment(
     state.experiment.companion_kind = 0u32;
     state.experiment.companion_value = 0u64;
 }
+
+// ---- TaskLineage, LIFO descendant-only stealing, push_epoch fast-path, and JoinSlot ----
+
+public const LINEAGE_NODE_CAP: u64 = 64u64;
+public const LINEAGE_QUEUE_CAP: u64 = 64u64;
+
+public data LineageNode [copy] {
+    id: u64;
+    parent_index: u64;
+    has_parent: bool;
+}
+
+public data LineageArena [copy] {
+    len: u64;
+    next_id: u64;
+    nodes: [LineageNode; 64];
+}
+
+public data LineageSpawnResult [copy] {
+    ok: bool;
+    node_index: u64;
+    lineage_id: u64;
+}
+
+public data LineageTaskEntry [copy] {
+    task_id: u64;
+    has_lineage: bool;
+    lineage_node_index: u64;
+}
+
+public data LineageWorkQueue [copy] {
+    len: u64;
+    push_epoch: u64;
+    entries: [LineageTaskEntry; 64];
+}
+
+public data PushManyResult [copy] {
+    pushed: u64;
+    notify_all: bool;
+}
+
+public data PopLineageTaskResult [copy] {
+    found: bool;
+    task_id: u64;
+    has_lineage: bool;
+    lineage_node_index: u64;
+}
+
+public data DescendantPopResult [copy] {
+    found: bool;
+    task_id: u64;
+    lineage_node_index: u64;
+    next_missed_epoch: u64;
+    skipped_by_epoch: bool;
+}
+
+public data JoinSlotState [copy] {
+    claimed_by_worker: bool;
+    reclaimed_by_caller: bool;
+    done: bool;
+}
+
+public machine lineage_arena_init(
+    arena: @mutable LineageArena
+) {
+    arena.len = 0u64;
+    arena.next_id = 1u64;
+}
+
+// Mirrors `next_child_lineage`: assigns monotonic non-zero lineage ID linked to parent.
+public machine lineage_spawn_child(
+    arena: @mutable LineageArena,
+    has_parent: bool,
+    parent_index: u64
+) -> LineageSpawnResult {
+    let parent_valid: bool = !has_parent || parent_index < arena.len;
+    match arena.len < LINEAGE_NODE_CAP && arena.next_id < 18446744073709551615u64 && parent_valid {
+        false -> LineageSpawnResult { ok: false, node_index: 0u64, lineage_id: 0u64 },
+        true -> {
+            let idx: u64 = arena.len;
+            let id: u64 = arena.next_id;
+            arena.nodes[idx] = LineageNode {
+                id: id,
+                parent_index: match has_parent {
+                    true -> parent_index,
+                    false -> 0u64
+                },
+                has_parent: has_parent
+            };
+            arena.len = idx + 1u64;
+            arena.next_id = id + 1u64;
+            LineageSpawnResult { ok: true, node_index: idx, lineage_id: id }
+        }
+    }
+}
+
+machine lineage_ancestor_walk(
+    arena: @LineageArena,
+    cursor_index: u64,
+    ancestor_id: u64,
+    remaining_steps: u64
+) -> bool
+    requires arena.len <= LINEAGE_NODE_CAP
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || cursor_index >= arena.len {
+        true -> false,
+        false -> {
+            let node: LineageNode = arena.nodes[cursor_index];
+            match node.id == ancestor_id {
+                true -> true,
+                false ->
+                    match node.has_parent {
+                        true -> lineage_ancestor_walk(arena, node.parent_index, ancestor_id, remaining_steps - 1u64),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `TaskLineage::is_descendant_of`.
+public machine lineage_is_descendant_of(
+    arena: @LineageArena,
+    node_index: u64,
+    ancestor_id: u64
+) -> bool {
+    match arena.len <= LINEAGE_NODE_CAP && node_index < arena.len {
+        true -> lineage_ancestor_walk(arena, node_index, ancestor_id, arena.len),
+        false -> false
+    }
+}
+
+public machine lineage_queue_init(
+    queue: @mutable LineageWorkQueue
+) {
+    queue.len = 0u64;
+    queue.push_epoch = 1u64;
+}
+
+// Mirrors `PoolState::push_one`: appends entry and advances `push_epoch`.
+public machine lineage_queue_push_one(
+    queue: @mutable LineageWorkQueue,
+    task_id: u64,
+    has_lineage: bool,
+    lineage_node_index: u64
+) -> bool {
+    match queue.len < LINEAGE_QUEUE_CAP && queue.push_epoch < 18446744073709551615u64 {
+        false -> false,
+        true -> {
+            queue.entries[queue.len] = LineageTaskEntry {
+                task_id: task_id,
+                has_lineage: has_lineage,
+                lineage_node_index: lineage_node_index
+            };
+            queue.len = queue.len + 1u64;
+            queue.push_epoch = queue.push_epoch + 1u64;
+            true
+        }
+    }
+}
+
+machine push_many_entries_loop(
+    queue: @mutable LineageWorkQueue,
+    current_task_id: u64,
+    has_lineage: bool,
+    lineage_node_index: u64,
+    remaining: u64
+)
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {},
+        false -> {
+            let slot: u64 = queue.len;
+            match slot < LINEAGE_QUEUE_CAP {
+                true -> {
+                    queue.entries[slot] = LineageTaskEntry {
+                        task_id: current_task_id,
+                        has_lineage: has_lineage,
+                        lineage_node_index: lineage_node_index
+                    };
+                    queue.len = slot + 1u64;
+                    let next_task_id: u64 = match current_task_id < 18446744073709551615u64 {
+                        true -> current_task_id + 1u64,
+                        false -> current_task_id
+                    };
+                    push_many_entries_loop(queue, next_task_id, has_lineage, lineage_node_index, remaining - 1u64)
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+// Mirrors `PoolState::push_many`: enqueues a batch, advances `push_epoch` once,
+// and signals `notify_all` iff more than one task was pushed.
+public machine lineage_queue_push_many(
+    queue: @mutable LineageWorkQueue,
+    first_task_id: u64,
+    count: u64,
+    has_lineage: bool,
+    lineage_node_index: u64
+) -> PushManyResult {
+    match count == 0u64 {
+        true -> PushManyResult { pushed: 0u64, notify_all: false },
+        false ->
+            match queue.len <= LINEAGE_QUEUE_CAP && count <= LINEAGE_QUEUE_CAP - queue.len && queue.push_epoch < 18446744073709551615u64 {
+                false -> PushManyResult { pushed: 0u64, notify_all: false },
+                true -> {
+                    push_many_entries_loop(queue, first_task_id, has_lineage, lineage_node_index, count);
+                    queue.push_epoch = queue.push_epoch + 1u64;
+                    PushManyResult { pushed: count, notify_all: count > 1u64 }
+                }
+            }
+    }
+}
+
+machine shift_lineage_queue_left(
+    queue: @mutable LineageWorkQueue,
+    pos: u64,
+    last_index: u64
+)
+    requires last_index < LINEAGE_QUEUE_CAP
+    requires pos <= last_index
+    terminates by last_index - pos
+{
+    match pos >= last_index {
+        true -> {},
+        false -> {
+            queue.entries[pos] = queue.entries[pos + 1u64];
+            shift_lineage_queue_left(queue, pos + 1u64, last_index)
+        }
+    }
+}
+
+// FIFO pop used by idle pool workers (`PoolState::pop_or_wait`).
+public machine lineage_queue_pop_front(
+    queue: @mutable LineageWorkQueue
+) -> PopLineageTaskResult {
+    match queue.len > 0u64 && queue.len <= LINEAGE_QUEUE_CAP {
+        false -> PopLineageTaskResult {
+                found: false,
+                task_id: 0u64,
+                has_lineage: false,
+                lineage_node_index: 0u64
+            },
+        true -> {
+            let entry: LineageTaskEntry = queue.entries[0u64];
+            let last_index: u64 = queue.len - 1u64;
+            shift_lineage_queue_left(queue, 0u64, last_index);
+            queue.len = last_index;
+            PopLineageTaskResult {
+                found: true,
+                task_id: entry.task_id,
+                has_lineage: entry.has_lineage,
+                lineage_node_index: entry.lineage_node_index
+            }
+        }
+    }
+}
+
+machine find_lifo_descendant_loop(
+    queue: @LineageWorkQueue,
+    arena: @LineageArena,
+    ancestor_id: u64,
+    remaining_count: u64
+) -> EventLookup
+    requires remaining_count <= queue.len && queue.len <= LINEAGE_QUEUE_CAP
+    terminates by remaining_count
+{
+    match remaining_count == 0u64 {
+        true -> EventLookup { found: false, index: 0u64 },
+        false -> {
+            let idx: u64 = remaining_count - 1u64;
+            let entry: LineageTaskEntry = queue.entries[idx];
+            match entry.has_lineage && lineage_is_descendant_of(arena, entry.lineage_node_index, ancestor_id) {
+                true -> EventLookup { found: true, index: idx },
+                false -> find_lifo_descendant_loop(queue, arena, ancestor_id, idx)
+            }
+        }
+    }
+}
+
+// Mirrors `PoolState::try_pop_descendant_of`:
+// - fast-path skips when empty or when `push_epoch == last_missed_epoch`
+// - LIFO scans from back to front for a descendant of `ancestor_id`
+// - refuses to steal ancestor, sibling, or detached tasks (preventing OnceLock/Mutex re-entry)
+// - records `push_epoch` into `next_missed_epoch` on miss.
+public machine lineage_queue_try_pop_descendant_of(
+    queue: @mutable LineageWorkQueue,
+    arena: @LineageArena,
+    ancestor_id: u64,
+    last_missed_epoch: u64
+) -> DescendantPopResult {
+    match queue.len == 0u64 || queue.len > LINEAGE_QUEUE_CAP {
+        true -> DescendantPopResult {
+                found: false,
+                task_id: 0u64,
+                lineage_node_index: 0u64,
+                next_missed_epoch: last_missed_epoch,
+                skipped_by_epoch: false
+            },
+        false ->
+            match queue.push_epoch == last_missed_epoch {
+                true ->
+                    DescendantPopResult {
+                        found: false,
+                        task_id: 0u64,
+                        lineage_node_index: 0u64,
+                        next_missed_epoch: last_missed_epoch,
+                        skipped_by_epoch: true
+                    },
+                false -> {
+                    let hit: EventLookup = find_lifo_descendant_loop(queue, arena, ancestor_id, queue.len);
+                    match hit.found && hit.index < queue.len {
+                        false ->
+                            DescendantPopResult {
+                                found: false,
+                                task_id: 0u64,
+                                lineage_node_index: 0u64,
+                                next_missed_epoch: queue.push_epoch,
+                                skipped_by_epoch: false
+                            },
+                        true -> {
+                            let entry: LineageTaskEntry = queue.entries[hit.index];
+                            let last_index: u64 = queue.len - 1u64;
+                            shift_lineage_queue_left(queue, hit.index, last_index);
+                            queue.len = last_index;
+                            DescendantPopResult {
+                                found: true,
+                                task_id: entry.task_id,
+                                lineage_node_index: entry.lineage_node_index,
+                                next_missed_epoch: last_missed_epoch,
+                                skipped_by_epoch: false
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `JoinSlot` reclamation & worker-claim handoff in `worker_budget::join`.
+public machine join_slot_init(
+    slot: @mutable JoinSlotState
+) {
+    slot.claimed_by_worker = false;
+    slot.reclaimed_by_caller = false;
+    slot.done = false;
+}
+
+public machine join_slot_worker_claim(
+    slot: @mutable JoinSlotState
+) -> bool {
+    match !slot.claimed_by_worker && !slot.reclaimed_by_caller {
+        true -> {
+            slot.claimed_by_worker = true;
+            true
+        },
+        false -> false
+    }
+}
+
+public machine join_slot_caller_reclaim(
+    slot: @mutable JoinSlotState
+) -> bool {
+    match !slot.claimed_by_worker && !slot.reclaimed_by_caller {
+        true -> {
+            slot.reclaimed_by_caller = true;
+            true
+        },
+        false -> false
+    }
+}
+
+public machine join_slot_worker_finish(
+    slot: @mutable JoinSlotState
+) {
+    slot.done = true;
+}
