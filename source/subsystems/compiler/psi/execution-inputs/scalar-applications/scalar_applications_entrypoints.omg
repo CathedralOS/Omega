@@ -1,0 +1,99 @@
+// Package facade wiring all 7 canonical `psi_scalar_applications` modules:
+// `abi_storage`, `completion`, `conditions`, `entry_checks`, `identity_bytes`,
+// `observations`, and `scalar_applications`.
+
+use abi_storage.omg as abi;
+use completion.omg as comp;
+use conditions.omg as cond;
+use entry_checks.omg as ec;
+use identity_bytes.omg as idb;
+use observations.omg as obs;
+use scalar_applications.omg as sa;
+
+public machine sa_new_calling_abi_storage_demand(
+    terminal_hash: u64,
+    target_hash: u64,
+    declaration_id: u64,
+    declaration_key_hash: u64,
+    signatures: @[|abi|::CallingAbiSignatureRow],
+    extent_pool: @[u64],
+    out: @mutable |abi|::CallingAbiStorageDemand
+) -> u8 {
+    |abi|::new_calling_abi_storage_demand(terminal_hash, target_hash, declaration_id, declaration_key_hash, signatures, extent_pool, out)
+}
+
+public machine sa_init_closure(
+    artifact_hash: u64,
+    custody_hash: u64,
+    kind: u8,
+    primary_has_target: bool,
+    primary_target_hash: u64,
+    range_count: u64,
+    predicate_count: u64,
+    completion_count: u64,
+    out: @mutable |comp|::ScalarClosureState
+) -> u8 {
+    |comp|::init_closure(artifact_hash, custody_hash, kind, primary_has_target, primary_target_hash, range_count, predicate_count, completion_count, out)
+}
+
+public machine sa_is_sorted_u64(
+    items: @[u64]
+) -> bool {
+    |cond|::is_sorted_u64(items)
+}
+
+public machine sa_obs_eq(
+    a: |ec|::ObservationRef,
+    b: |ec|::ObservationRef
+) -> bool {
+    |ec|::obs_eq(a, b)
+}
+
+public machine sa_encode_integer_type_key(
+    buf: @mutable [u8],
+    off: u64,
+    key: |idb|::IntegerTypeKey
+) -> |idb|::EncodeIdentityResult {
+    |idb|::encode_integer_type_key(buf, off, key)
+}
+
+public machine sa_init_observations(
+    artifact_hash: u64,
+    custody_hash: u64,
+    has_target: bool,
+    target_terminal_hash: u64,
+    target_hash: u64,
+    provider_custody_hash: u64,
+    has_folded_target: bool,
+    folded_target_hash: u64,
+    provider_folded_has_target: bool,
+    provider_folded_target_hash: u64,
+    has_target_layout: bool,
+    app_count: u64,
+    out: @mutable |obs|::ScalarObservationsState
+) -> u8 {
+    |obs|::init_observations(
+        artifact_hash,
+        custody_hash,
+        has_target,
+        target_terminal_hash,
+        target_hash,
+        provider_custody_hash,
+        has_folded_target,
+        folded_target_hash,
+        provider_folded_has_target,
+        provider_folded_target_hash,
+        has_target_layout,
+        app_count,
+        out
+    )
+}
+
+public machine sa_build_completed_scalar_conditions(
+    ranges: @[u64],
+    predicates: @[u64],
+    completions: @[u64],
+    out: @mutable |sa|::CompletedScalarConditions
+) -> bool {
+    |sa|::build_completed_scalar_conditions(ranges, predicates, completions, out)
+}
