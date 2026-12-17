@@ -69,24 +69,32 @@ fn hash_residence_occurrence(occurrence: &ResidenceOccurrence) -> u64 {
     arena::BuildIndexHasher.hash_one(occurrence)
 }
 
+const EMPTY_SLOT: u32 = u32::MAX;
+
 #[derive(Default)]
 struct OccurrenceInterner {
     entries: Vec<ResidenceOccurrence>,
     hashes: Vec<u64>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl OccurrenceInterner {
     #[cold]
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let mask = slot_count - 1;
         for (entry_index, &entry_hash) in self.hashes.iter().enumerate() {
+            let entry_slot =
+                u32::try_from(entry_index).expect("occurrence interner exceeded u32 limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "occurrence interner exceeded u32 limit"
+            );
             let mut slot_index = (entry_hash as usize) & mask;
-            while slots[slot_index].is_some() {
+            while slots[slot_index] != EMPTY_SLOT {
                 slot_index = (slot_index + 1) & mask;
             }
-            slots[slot_index] = Some(entry_index);
+            slots[slot_index] = entry_slot;
         }
         self.slots = Some(slots);
     }
@@ -123,23 +131,27 @@ impl OccurrenceInterner {
         let mask = slots.len() - 1;
         let mut slot_index = (hash as usize) & mask;
         loop {
-            match slots[slot_index] {
-                Some(entry_index) => {
-                    if self.hashes[entry_index] == hash && self.entries[entry_index] == occurrence {
-                        return (entry_index, false);
-                    }
-                    slot_index = (slot_index + 1) & mask;
-                }
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push(occurrence);
-                    self.hashes.push(hash);
-                    pred_head.push(u32::MAX);
-                    visited.push(false);
-                    slots[slot_index] = Some(entry_index);
-                    return (entry_index, true);
-                }
+            let entry_slot = slots[slot_index];
+            if entry_slot == EMPTY_SLOT {
+                let entry_index = self.entries.len();
+                let next_slot =
+                    u32::try_from(entry_index).expect("occurrence interner exceeded u32 limit");
+                assert!(
+                    next_slot != EMPTY_SLOT,
+                    "occurrence interner exceeded u32 limit"
+                );
+                self.entries.push(occurrence);
+                self.hashes.push(hash);
+                pred_head.push(u32::MAX);
+                visited.push(false);
+                slots[slot_index] = next_slot;
+                return (entry_index, true);
             }
+            let entry_index = entry_slot as usize;
+            if self.hashes[entry_index] == hash && self.entries[entry_index] == occurrence {
+                return (entry_index, false);
+            }
+            slot_index = (slot_index + 1) & mask;
         }
     }
 }

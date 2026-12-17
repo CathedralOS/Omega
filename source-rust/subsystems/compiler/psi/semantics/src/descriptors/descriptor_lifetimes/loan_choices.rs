@@ -422,6 +422,8 @@ fn hash_loan_choice_location(location: &LoanChoiceLocation) -> u64 {
     arena::BuildIndexHasher.hash_one(location)
 }
 
+const EMPTY_SLOT: u32 = u32::MAX;
+
 /// Append-only node buffer paired with an inline-16 -> open-addressed lookup
 /// index so `build_loan_choice` avoids O(N^2) sorted-vector shifts during BFS
 /// and resolves grounding edges in O(1), sorting once on completion.
@@ -429,20 +431,26 @@ fn hash_loan_choice_location(location: &LoanChoiceLocation) -> u64 {
 struct LoanChoiceNodeTable {
     nodes: Vec<(LoanChoiceLocation, LoanChoice)>,
     hashes: Vec<u64>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl LoanChoiceNodeTable {
     #[cold]
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let mask = slot_count - 1;
         for (node_index, &node_hash) in self.hashes.iter().enumerate() {
+            let node_slot =
+                u32::try_from(node_index).expect("loan choice node table exceeded u32 limit");
+            assert!(
+                node_slot != EMPTY_SLOT,
+                "loan choice node table exceeded u32 limit"
+            );
             let mut slot_index = (node_hash as usize) & mask;
-            while slots[slot_index].is_some() {
+            while slots[slot_index] != EMPTY_SLOT {
                 slot_index = (slot_index + 1) & mask;
             }
-            slots[slot_index] = Some(node_index);
+            slots[slot_index] = node_slot;
         }
         self.slots = Some(slots);
     }
@@ -462,7 +470,11 @@ impl LoanChoiceNodeTable {
         let mask = slots.len() - 1;
         let mut slot_index = (hash as usize) & mask;
         loop {
-            let node_index = slots[slot_index]?;
+            let node_slot = slots[slot_index];
+            if node_slot == EMPTY_SLOT {
+                return None;
+            }
+            let node_index = node_slot as usize;
             if self.hashes[node_index] == hash && self.nodes[node_index].0 == *location {
                 return Some(node_index);
             }
@@ -487,13 +499,19 @@ impl LoanChoiceNodeTable {
             self.rebuild_slots(slots.len() * 2);
             return;
         }
+        let node_slot =
+            u32::try_from(node_index).expect("loan choice node table exceeded u32 limit");
+        assert!(
+            node_slot != EMPTY_SLOT,
+            "loan choice node table exceeded u32 limit"
+        );
         let slots = self.slots.as_mut().expect("promoted slots exist");
         let mask = slots.len() - 1;
         let mut slot_index = (hash as usize) & mask;
-        while slots[slot_index].is_some() {
+        while slots[slot_index] != EMPTY_SLOT {
             slot_index = (slot_index + 1) & mask;
         }
-        slots[slot_index] = Some(node_index);
+        slots[slot_index] = node_slot;
     }
 
     fn into_sorted_nodes(mut self) -> Vec<(LoanChoiceLocation, LoanChoice)> {

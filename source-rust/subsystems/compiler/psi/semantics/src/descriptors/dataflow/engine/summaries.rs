@@ -1442,25 +1442,33 @@ fn hash_written_effect_key(parameter: usize, steps: &[DescriptorContentsStep]) -
     hasher.finish()
 }
 
+const EMPTY_SLOT: u32 = u32::MAX;
+
 struct WrittenEffectSlots {
     hashes: Vec<u64>,
-    slots: Box<[Option<usize>]>,
+    slots: Box<[u32]>,
 }
 
 impl WrittenEffectSlots {
-    fn place_slot(slots: &mut [Option<usize>], hash: u64, entry_index: usize) {
+    fn place_slot(slots: &mut [u32], hash: u64, entry_index: usize) {
+        let entry_slot =
+            u32::try_from(entry_index).expect("written effect slots table exceeded u32 limit");
+        assert!(
+            entry_slot != EMPTY_SLOT,
+            "written effect slots table exceeded u32 limit"
+        );
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
-        while slots[slot_position].is_some() {
+        while slots[slot_position] != EMPTY_SLOT {
             slot_position = (slot_position + 1) & mask;
         }
-        slots[slot_position] = Some(entry_index);
+        slots[slot_position] = entry_slot;
     }
 
     fn from_entries<V>(entries: &[(usize, Vec<DescriptorContentsStep>, V)]) -> Self {
         let capacity = entries.len().saturating_mul(2).max(32).next_power_of_two();
         let mut hashes = Vec::with_capacity(entries.len());
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
         for (entry_index, (parameter, steps, _)) in entries.iter().enumerate() {
             let hash = hash_written_effect_key(*parameter, steps);
             hashes.push(hash);
@@ -1471,7 +1479,7 @@ impl WrittenEffectSlots {
 
     fn grow(&mut self) {
         let new_capacity = self.slots.len().saturating_mul(2);
-        let mut slots = vec![None; new_capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; new_capacity].into_boxed_slice();
         for (entry_index, &hash) in self.hashes.iter().enumerate() {
             Self::place_slot(&mut slots, hash, entry_index);
         }
@@ -1488,7 +1496,11 @@ impl WrittenEffectSlots {
         let mask = self.slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            let entry_index = self.slots[slot_position]?;
+            let entry_slot = self.slots[slot_position];
+            if entry_slot == EMPTY_SLOT {
+                return None;
+            }
+            let entry_index = entry_slot as usize;
             if self.hashes[entry_index] == hash
                 && entries[entry_index].0 == parameter
                 && entries[entry_index].1.as_slice() == steps

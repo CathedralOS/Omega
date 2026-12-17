@@ -24,6 +24,7 @@ mod storage_queries;
 // Storage resolutions are not kept here: nearly every resolution asks a new
 // cut and location, so a kept answer would cost more than it saves.
 const ANALYSIS_MACHINE_TABLE_INLINE_LIMIT: usize = 16;
+const EMPTY_SLOT: u32 = u32::MAX;
 
 #[inline]
 fn machine_id_hash(identity: MachineId) -> u64 {
@@ -34,7 +35,7 @@ fn machine_id_hash(identity: MachineId) -> u64 {
 #[derive(Default)]
 struct StorageQueries {
     machines: Vec<MachineStorageQueries>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 type IncomingSources = Option<Vec<DescriptorSourceOrigin>>;
@@ -58,7 +59,11 @@ impl StorageQueries {
             let mask = slots.len() - 1;
             let mut slot_position = (machine_id_hash(identity) as usize) & mask;
             loop {
-                let row_position = slots[slot_position]?;
+                let entry_slot = slots[slot_position];
+                if entry_slot == EMPTY_SLOT {
+                    return None;
+                }
+                let row_position = entry_slot as usize;
                 if self.machines[row_position].identity == identity {
                     return Some(row_position);
                 }
@@ -72,14 +77,20 @@ impl StorageQueries {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let mask = slot_count - 1;
         for (row_position, row) in self.machines.iter().enumerate() {
+            let entry_slot =
+                u32::try_from(row_position).expect("storage queries table exceeded u32 limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "storage queries table exceeded u32 limit"
+            );
             let mut slot_position = (machine_id_hash(row.identity) as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(row_position);
+            slots[slot_position] = entry_slot;
         }
         self.slots = Some(slots);
     }
@@ -91,13 +102,19 @@ impl StorageQueries {
                 self.rebuild_slots(next_slot_count);
                 return;
             }
+            let entry_slot =
+                u32::try_from(row_position).expect("storage queries table exceeded u32 limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "storage queries table exceeded u32 limit"
+            );
             let mask = slots.len() - 1;
             let mut slot_position =
                 (machine_id_hash(self.machines[row_position].identity) as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(row_position);
+            slots[slot_position] = entry_slot;
         } else if self.machines.len() > ANALYSIS_MACHINE_TABLE_INLINE_LIMIT {
             let initial_slot_count = (self.machines.len() * 2).next_power_of_two().max(64);
             self.rebuild_slots(initial_slot_count);
@@ -163,7 +180,7 @@ pub(super) struct PreparedFlowTable {
         MachineId,
         std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
     )>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl PreparedFlowTable {
@@ -172,7 +189,11 @@ impl PreparedFlowTable {
             let mask = slots.len() - 1;
             let mut slot_position = (machine_id_hash(identity) as usize) & mask;
             loop {
-                let row_position = slots[slot_position]?;
+                let entry_slot = slots[slot_position];
+                if entry_slot == EMPTY_SLOT {
+                    return None;
+                }
+                let row_position = entry_slot as usize;
                 if self.rows[row_position].0 == identity {
                     return Some(row_position);
                 }
@@ -186,14 +207,20 @@ impl PreparedFlowTable {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let mask = slot_count - 1;
         for (row_position, (candidate, _)) in self.rows.iter().enumerate() {
+            let entry_slot =
+                u32::try_from(row_position).expect("prepared flow table exceeded u32 limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "prepared flow table exceeded u32 limit"
+            );
             let mut slot_position = (machine_id_hash(*candidate) as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(row_position);
+            slots[slot_position] = entry_slot;
         }
         self.slots = Some(slots);
     }
@@ -205,12 +232,18 @@ impl PreparedFlowTable {
                 self.rebuild_slots(next_slot_count);
                 return;
             }
+            let entry_slot =
+                u32::try_from(row_position).expect("prepared flow table exceeded u32 limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "prepared flow table exceeded u32 limit"
+            );
             let mask = slots.len() - 1;
             let mut slot_position = (machine_id_hash(self.rows[row_position].0) as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(row_position);
+            slots[slot_position] = entry_slot;
         } else if self.rows.len() > ANALYSIS_MACHINE_TABLE_INLINE_LIMIT {
             let initial_slot_count = (self.rows.len() * 2).next_power_of_two().max(64);
             self.rebuild_slots(initial_slot_count);

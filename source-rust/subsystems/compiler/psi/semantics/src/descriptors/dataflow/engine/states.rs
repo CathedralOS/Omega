@@ -1573,6 +1573,7 @@ mod rank_tests {
 }
 
 const PRUNED_EDGE_INLINE_LIMIT: usize = 16;
+const EMPTY_SLOT: u32 = u32::MAX;
 
 fn hash_pruned_edge_key(key: (DescriptorPosition, usize)) -> u64 {
     use std::hash::BuildHasher as _;
@@ -1582,7 +1583,7 @@ fn hash_pruned_edge_key(key: (DescriptorPosition, usize)) -> u64 {
 #[derive(Default)]
 struct PrunedEdgeTable {
     entries: Vec<((DescriptorPosition, usize), State)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl PrunedEdgeTable {
@@ -1619,31 +1620,43 @@ impl PrunedEdgeTable {
         let mask = slots.len() - 1;
         let mut slot_position = (hash_pruned_edge_key(key) as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) if self.entries[entry_index].0 == key => {
-                    self.entries[entry_index].1 = state;
-                    return;
-                }
-                Some(_) => slot_position = (slot_position + 1) & mask,
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push((key, state));
-                    slots[slot_position] = Some(entry_index);
-                    return;
-                }
+            let entry_slot = slots[slot_position];
+            if entry_slot == EMPTY_SLOT {
+                let entry_index = self.entries.len();
+                let next_slot =
+                    u32::try_from(entry_index).expect("pruned edge table exceeded u32 limit");
+                assert!(
+                    next_slot != EMPTY_SLOT,
+                    "pruned edge table exceeded u32 limit"
+                );
+                self.entries.push((key, state));
+                slots[slot_position] = next_slot;
+                return;
             }
+            let entry_index = entry_slot as usize;
+            if self.entries[entry_index].0 == key {
+                self.entries[entry_index].1 = state;
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
         for (entry_index, &(entry_key, _)) in self.entries.iter().enumerate() {
+            let entry_slot =
+                u32::try_from(entry_index).expect("pruned edge table exceeded u32 limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "pruned edge table exceeded u32 limit"
+            );
             let mut slot_position = (hash_pruned_edge_key(entry_key) as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = entry_slot;
         }
         self.slots = Some(slots);
     }
