@@ -2847,12 +2847,22 @@ impl<'input> SideTableTyper<'input> {
         };
 
         let mut provided_methods: Vec<String> = Vec::new();
-        for member in self.ast.items.conformance_members(conformance.members) {
+        for (ordinal, member) in self
+            .ast
+            .items
+            .conformance_members(conformance.members)
+            .iter()
+            .enumerate()
+        {
             match member {
                 ConformanceMember::Machine(machine)
                 | ConformanceMember::TraitDefault { machine, .. }
                 | ConformanceMember::Synthesized(machine) => {
                     let sig_ty = self.lower_machine_signature(machine, conf_sym);
+                    if let Some(member) = self.resolved.conformance_member_symbol(conf_sym, ordinal)
+                    {
+                        self.bind_symbol_type(member, sig_ty);
+                    }
                     let method_name = machine.name.as_str(self.ast).to_owned();
                     provided_methods.push(method_name.clone());
                     if let Some(conf_alias) = &alias_name {
@@ -8387,7 +8397,13 @@ impl<'input> SideTableTyper<'input> {
         let mut inherited_method = None;
         let mut trait_method_generic_owner: Option<u32> = None;
         let callee_type = if let Some(symbol) = target_symbol {
-            self.lookup_local(Some(symbol), callee_name)
+            // A qualified call cannot select a local merely because the leaf matches.
+            let local_name = if qualified_owner_hint.is_some() {
+                ""
+            } else {
+                callee_name
+            };
+            self.lookup_local(Some(symbol), local_name)
                 .map(|entry| entry.type_id)
                 .or_else(|| {
                     // Unqualified sibling state transition targets (e.g. `open(pcm, frames)` inside

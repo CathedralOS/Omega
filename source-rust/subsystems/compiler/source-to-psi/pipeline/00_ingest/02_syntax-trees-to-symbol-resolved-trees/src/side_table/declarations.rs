@@ -999,7 +999,12 @@ fn index_item(
                 &conformance.lifetime_parameters,
                 conformance.type_parameters,
             );
-            for member in ast.items.conformance_members(conformance.members) {
+            for (ordinal, member) in ast
+                .items
+                .conformance_members(conformance.members)
+                .iter()
+                .enumerate()
+            {
                 match member {
                     ConformanceMember::Machine(machine)
                     | ConformanceMember::TraitDefault { machine, .. }
@@ -1012,6 +1017,11 @@ fn index_item(
                             source_id,
                             conformance.is_public,
                             None,
+                        );
+                        sink.side_table.bind_conformance_member(
+                            conformance_symbol,
+                            ordinal,
+                            member_sym,
                         );
                         index_type_parameters(
                             ast,

@@ -6,6 +6,73 @@
 use crate::program;
 
 #[test]
+fn qualified_conformance_calls_keep_the_selected_member() {
+    let provider = r#"
+        public trait Ops {
+            machine first(value: u8) -> u8 reaches none;
+            machine second(value: u8) -> u8 reaches none;
+        }
+        public Vector satisfies Ops {
+            machine first(value: u8) -> u8 { value }
+            machine second(value: u8) -> u8 { 7u8 }
+        }
+    "#;
+    let entry = r#"
+        use provider.omg as engine;
+        machine main() crashes? Trap {
+            let second: bool = true;
+            let value: u8 = |engine|::Vector::second(3u8);
+            transition second && value == 7u8 && |engine|::Vector::first(4u8) == 4u8 {
+                true -> done(), false -> bad()
+            }
+            machine done() {}
+            machine bad() crashes Trap { crash Trap; }
+        }
+    "#;
+    program::assert_files_silent_return(&[("main.omg", entry), ("provider.omg", provider)]);
+    let conflicting = entry.replace(
+        "machine main()",
+        "trait Local { machine second(value: bool) -> u8 reaches none; }
+         Vector satisfies Local { machine second(value: bool) -> u8 { 0u8 } }
+         machine main()",
+    );
+    let conflicting = conflicting.replace(
+        "transition second &&",
+        "transition Vector::second(true) == 0u8 && second &&",
+    );
+    program::assert_files_silent_return(&[("main.omg", &conflicting), ("provider.omg", provider)]);
+    let default_provider = provider
+        .replace(
+            "second(value: u8) -> u8 reaches none;",
+            "second(value: u8) -> u8 reaches none { 7u8 }",
+        )
+        .replace("machine second(value: u8) -> u8 { 7u8 }", "");
+    program::assert_files_silent_return(&[
+        ("main.omg", &conflicting),
+        ("provider.omg", &default_provider),
+    ]);
+    let wrong_argument = conflicting.replace("second(3u8)", "second(true)");
+    let missing = provider.replace("second", "other");
+    for (main, imported, expected) in [
+        (wrong_argument.as_str(), provider, "TypeMismatch"),
+        (
+            conflicting.as_str(),
+            missing.as_str(),
+            "UndeclaredIdentifier",
+        ),
+    ] {
+        let (result, report) = program::invoke_files(
+            &[("main.omg", main), ("provider.omg", imported)],
+            &["--check"],
+        );
+        assert!(
+            !result.status.success() && report.contains(expected),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn instantiated_trait_defaults_unify_equal_implementations_and_reject_divergent_ones() {
     let positive = r#"
 trait Metric {
