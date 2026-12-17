@@ -2310,7 +2310,15 @@ machine prepare_call_expression(
                 call_value.arity != 0 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, callee_sym),
                 !layout_operand(tables, resolved, typed, call_value) || typed.expr_types[expr_slot] != |tside|::TYPE_U64 || !permits_call_wait(typed, caller, callee_sym, call_value.operational_acknowledgement, false) ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, callee_sym),
-                _ -> {}
+                (callee_sym as u64) > resolved.symbol_name.length ->
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, span_start, span_end, callee_sym),
+                _ -> {
+                    let name: u32 = resolved.symbol_name[(callee_sym - 1) as u64];
+                    prepared.calls[expr_slot].target = |pside|::CallTarget::Layout {
+                        type_argument: call_value.machine_arguments.start.arena_index,
+                        alignment: |rside|::name_equals(@resolved.names, name, "align_of")
+                    };
+                }
             }
         },
         // Integer embeddings in a content projection are proof terms. They

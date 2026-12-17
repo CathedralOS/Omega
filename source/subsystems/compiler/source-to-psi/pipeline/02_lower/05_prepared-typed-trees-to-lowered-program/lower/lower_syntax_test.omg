@@ -2357,6 +2357,7 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     };
     typed.expr_types[0] = |tside|::TYPE_U64;
 
+    prepared.calls[1].target = |pside|::CallTarget::Layout { type_argument: 1, alignment: false };
     // Expr 1: Call size_of::<u64>()
     typed.static_types[0] = |tside|::TYPE_U64;
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
@@ -3094,6 +3095,7 @@ public machine test_unqualified_size_of_and_aliased_machine_value_twins()
         ..
     };
     tables.expressions.count = 3u64;
+    prepared.calls[1].target = |pside|::CallTarget::Layout { type_argument: 1, alignment: false };
     typed.static_types[0] = plain_data_ty;
     typed.expr_types[1] = |tside|::TYPE_U64;
     typed.expr_types[2] = alias_data_ty;
@@ -3116,6 +3118,17 @@ public machine test_unqualified_size_of_and_aliased_machine_value_twins()
     |lowerer|::lower_machine(src, "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, main_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program) && program.inst_count >= 2u32);
     require_ok(program.insts[0].op == |lpir|::OP_MACHINE_VALUE && program.insts[1].op == |lpir|::OP_SIZE_OF && program.insts[1].arg_a == plain_data_ty);
+
+    // Lowering must obey the prepared operation even if the bytes spell size_of.
+    prepared.calls[1].target = |pside|::CallTarget::Layout { type_argument: 1, alignment: true };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(src, "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, main_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.insts[1].op == |lpir|::OP_ALIGN_OF && program.insts[1].arg_a == plain_data_ty);
+    prepared.calls[1].target = |pside|::CallTarget::Missing;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(src, "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, main_sym, @mutable program);
+    require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
+    prepared.calls[1].target = |pside|::CallTarget::Layout { type_argument: 1, alignment: false };
 
     // Negative twin: machine name typed with non-callable `Plain` refuses LOWER_REFUSAL_UNRESOLVED_CALL fail-closed.
     typed.expr_types[2] = plain_data_ty;

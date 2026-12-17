@@ -1328,82 +1328,36 @@ machine atomic_call_receiver(
     }
 }
 
-machine layout_query_kind(
-    source: @[u8],
-    tables: @|trees|::SyntaxTreeTables,
-    value: |exprs|::TableCallExpression
-) -> u8 {
-    let idx: u64 = value.callee.arena_index as u64;
-    transition value.arguments.count == 0u32 && idx > 0u64 && idx <= tables.expressions.count && idx <= tables.expressions.nodes.length {
-        false -> 0u8,
-        true ->
-            match tables.expressions.nodes[idx - 1u64] {
-                |exprs|::ExpressionNode::Name { name, members,.. } -> {
-                    let arena: @|ids|::IdentifierTextArena = @tables.expressions.path_text;
-                    match members.count == 0u32 {
-                        true ->
-                            match {
-                                ident_matches(source, arena, name, "size_of") -> 1u8,
-                                ident_matches(source, arena, name, "align_of") -> 2u8,
-                                _ -> 0u8
-                            },
-                        false -> {
-                            let midx: u64 = members.start.arena_index as u64;
-                            match members.count == 1u32 && midx > 0u64 && midx <= (tables.expressions.path_count as u64) {
-                                false -> 0u8,
-                                true -> {
-                                    let mslot: u64 = midx - 1u64;
-                                    match mslot < tables.expressions.path_members.length {
-                                        false -> 0u8,
-                                        true -> {
-                                            let ident: |ids|::Identifier = tables.expressions.path_members[mslot];
-                                            match {
-                                                ident_matches(source, arena, ident, "size_of") -> 1u8,
-                                                ident_matches(source, arena, ident, "align_of") -> 2u8,
-                                                _ -> 0u8
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                _ -> 0u8
-            }
-    }
-}
-
-machine layout_query_type(
-    tables: @|trees|::SyntaxTreeTables,
+// Preparation owns query recognition. This stage substitutes the selected
+// type operand just like any other static type in this specialization.
+machine emit_layout_query(
     typed: @|tside|::TypedSyntaxSideTable,
-    value: |exprs|::TableCallExpression,
+    type_argument: u32,
+    alignment: bool,
+    result_type: u32,
     val_map: @ExprValueMap,
+    block_id: u32,
+    span_start: u64,
+    span_end: u64,
     program: @mutable |lpir|::LoweredProgram
 ) -> u32 {
-    let arg_span: |rel|::PageHandleSpan = match value.machine_arguments.count == 1u32 {
-        true -> value.machine_arguments,
-        false -> {
-            let idx: u64 = value.callee.arena_index as u64;
-            match idx > 0u64 && idx <= tables.expressions.count && idx <= tables.expressions.nodes.length {
-                true ->
-                    match tables.expressions.nodes[idx - 1u64] {
-                        |exprs|::ExpressionNode::Name { application,.. } -> application.arguments,
-                        _ -> |rel|::PageHandleSpan { .. }
-                    },
-                false -> |rel|::PageHandleSpan { .. }
-            }
-        }
+    let index: u64 = type_argument as u64;
+    let subject: u32 = match index > 0 && index <= typed.static_types.length {
+        true -> typed.static_types[index - 1],
+        false -> |tside|::TYPE_NONE
     };
-    let arg_idx: u64 = arg_span.start.arena_index as u64;
-    transition arg_span.count == 1u32 && arg_idx > 0u64 && arg_idx <= typed.static_types.length {
-        false -> |tside|::TYPE_NONE,
+    transition subject == |tside|::TYPE_NONE || result_type != |tside|::TYPE_U64 {
         true -> {
-            let raw_ty: u32 = typed.static_types[arg_idx - 1u64];
-            transition raw_ty == |tside|::TYPE_NONE {
-                true -> |tside|::TYPE_NONE,
-                false -> instance_type(@val_map.substitutions, raw_ty, program)
-            }
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL, span_start, span_end, 0);
+            |lpir|::VALUE_NONE
+        },
+        false -> {
+            let queried: u32 = instance_type(@val_map.substitutions, subject, program);
+            let op: u8 = match alignment {
+                true -> |lpir|::OP_ALIGN_OF,
+                false -> |lpir|::OP_SIZE_OF
+            };
+            |lpir|::append_inst(program, block_id, op, result_type, queried, 0, 0)
         }
     }
 }
@@ -2657,6 +2611,8 @@ machine finish_lower_expr(
                                 |exprs|::ExpressionNode::Call { value } -> {
                                     let target: |pside|::CallTarget = selected_target(prepared, val_map.owner_spec, slot);
                                     match target {
+                                        |pside|::CallTarget::Layout { type_argument, alignment } ->
+                                            emit_layout_query(typed, type_argument, alignment, expr_ty, val_map, block_id, span_start, span_end, program),
                                         |pside|::CallTarget::Selection { request } ->
                                             emit_selection(tables, typed, prepared, block_id, request, expr_ty, val_map, program),
                                         _ -> {
@@ -2667,7 +2623,6 @@ machine finish_lower_expr(
                                             };
                                             match id == 0 {
                                                 true -> {
-                                                    let lq_kind: u8 = layout_query_kind(source, tables, value);
                                                     let atomic_op: u32 = atomic_op_code(source, tables, typed, value.callee, value.arguments.count);
                                                     let is_value_call: bool = target in |pside|::CallTarget::Value;
                                                     let ind_sig: u32 = match target {
@@ -2675,28 +2630,6 @@ machine finish_lower_expr(
                                                         _ -> indirect_callable_machine_type(typed, value, val_map, program)
                                                     };
                                                     match {
-                                                        !is_value_call && lq_kind != 0u8 && expr_ty == |tside|::TYPE_U64 -> {
-                                                            let queried_ty: u32 = layout_query_type(tables, typed, value, val_map, program);
-                                                            match queried_ty == |tside|::TYPE_NONE {
-                                                                true -> {
-                                                                    |lpir|::record_refusal(
-                                                                        program,
-                                                                        |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL,
-                                                                        span_start,
-                                                                        span_end,
-                                                                        0u32
-                                                                    );
-                                                                    |lpir|::VALUE_NONE
-                                                                },
-                                                                false -> {
-                                                                    let lq_op: u8 = match lq_kind == 1u8 {
-                                                                        true -> |lpir|::OP_SIZE_OF,
-                                                                        false -> |lpir|::OP_ALIGN_OF
-                                                                    };
-                                                                    |lpir|::append_inst(program, block_id, lq_op, |tside|::TYPE_U64, queried_ty, 0u32, 0u64)
-                                                                }
-                                                            }
-                                                        },
                                                         !is_value_call && atomic_op != 0u32 -> {
                                                             let recv_h: |rel|::PageHandle = atomic_call_receiver(tables, value.callee);
                                                             let recv_val: u32 = get_expr_val(val_map, recv_h);
