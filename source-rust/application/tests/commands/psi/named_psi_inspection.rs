@@ -409,6 +409,15 @@ fn source_machine<'a>(
 }
 
 #[test]
+fn published_source_declarations_allow_a_virtual_build_owner() {
+    let project = TemporaryDirectory::create("psi-virtual-build", false).unwrap();
+    let root = project.path();
+    std::fs::write(root.join("main.omg"), "public data Token { id: u64; }").unwrap();
+    let checked = omega(root).args(["--check", "main.omg"]).output().unwrap();
+    assert!(checked.status.success(), "{checked:?}");
+}
+
+#[test]
 fn published_source_declarations_distinguish_same_named_imports() {
     let project = TemporaryDirectory::create("psi-source-owners", false).unwrap();
     let saved = TemporaryDirectory::create("psi-owned-artifact", false).unwrap();

@@ -1271,19 +1271,31 @@ pub(super) fn nominal_source(
         ),
         other => other,
     };
-    let owner = match package {
-        Some(key) => byte_atom(OwnerForm::Package, &key.digest()),
-        None => byte_atom(
-            OwnerForm::ToolchainSource,
-            &sources
-                .toolchain_source_identity_digest(source)
-                .map_err(|_| missing())?,
+    let (owner, filename) = match package {
+        Some(key) => (
+            byte_atom(OwnerForm::Package, &key.digest()),
+            file.logical_filename().map_err(|_| missing())?,
         ),
+        None => {
+            // Virtual toolchain entries are their own roots. Their canonical
+            // consumed path still names the unit even when strip_prefix
+            // would leave an empty filename.
+            let unit = source_admission::source_identity::consumed_source_unit_with_digest(
+                file,
+                false,
+                sources.content_digest(source).ok_or_else(missing)?,
+            )
+            .map_err(|_| missing())?;
+            let digest = sources
+                .toolchain_source_identity_digest(source)
+                .map_err(|_| missing())?;
+            (
+                byte_atom(OwnerForm::ToolchainSource, &digest),
+                unit.relative_path().join("/"),
+            )
+        }
     };
-    let path = format!(
-        "{}::{name}",
-        file.logical_filename().map_err(|_| missing())?
-    );
+    let path = format!("{filename}::{name}");
     Ok(NominalSource {
         package,
         owner,
