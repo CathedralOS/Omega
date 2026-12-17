@@ -63,6 +63,7 @@ public const LOCK_WIRE_ERR_CHILD_COMPILATION: u64 = 9u64;
 public const LOCK_WIRE_ERR_CHILD_DECISIONS: u64 = 10u64;
 public const LOCK_WIRE_ERR_CHILD_SOURCE: u64 = 11u64;
 public const LOCK_WIRE_ERR_OCCURRENCE_COVERAGE: u64 = 12u64;
+public const LOCK_WIRE_ERR_SOURCE_GRAPH_MISMATCH: u64 = 13u64;
 
 const ASCII_LF: u8 = 10u8;
 const ASCII_SPACE: u8 = 32u8;
@@ -121,6 +122,18 @@ public data LockSourceVerifyResult [copy] {
     status: u64;
     detail_code: u64;
     header: |scw|::WireSubjectHeader;
+    pool_used: u64;
+}
+
+public data LockSourceCatalogVerifyResult [copy] {
+    status: u64;
+    detail_code: u64;
+    header: |scw|::WireSubjectHeader;
+    catalog_count: u64;
+    total_packages: u64;
+    total_authored: u64;
+    total_services: u64;
+    total_edges: u64;
     pool_used: u64;
 }
 
@@ -1360,10 +1373,94 @@ machine source_verify_err(
     }
 }
 
+machine source_catalog_verify_err(
+    status: u64,
+    detail_code: u64
+) -> LockSourceCatalogVerifyResult
+    ensures result.pool_used == 0u64
+{
+    LockSourceCatalogVerifyResult {
+        status: status,
+        detail_code: detail_code,
+        header: zero_value::<|scw|::WireSubjectHeader>(),
+        catalog_count: 0u64,
+        total_packages: 0u64,
+        total_authored: 0u64,
+        total_services: 0u64,
+        total_edges: 0u64,
+        pool_used: 0u64
+    }
+}
+
 // Deep-verifies a recovered target's canonical `source` (`omega-source-closure 8`)
-// section directly from its zero-copy span in `lock_text`, enforcing target-profile
-// agreement (`source.target_profile() == target_record.target_id`) and the
-// `occurrence_count <= package_count * 2` ceiling from `lockfile/text/reader.rs`.
+// section including 0..=N catalog dependencies directly from its zero-copy span
+// in `lock_text`, enforcing target-profile agreement and `occurrence_count <= package_count * 2`.
+public machine verify_recovered_target_source_with_catalog(
+    lock_text: @[u8],
+    target_record: @LockTargetWireRecord,
+    source_limits: |scw|::WireLimits,
+    packages_out: @mutable [|scw|::WirePackageEntry],
+    authored_out: @mutable [|scw|::WireAuthoredUse],
+    services_out: @mutable [|scw|::WireSpan],
+    edges_out: @mutable [|scw|::WireEdgeEntry],
+    catalogs_out: @mutable [|scw|::WireCatalogDependency],
+    pool_out: @mutable [u8]
+) -> LockSourceCatalogVerifyResult
+    ensures result.pool_used <= pool_out.length
+{
+    let src_off: u64 = target_record.source_offset;
+    let src_len: u64 = target_record.source_length;
+    transition src_off <= lock_text.length && src_len <= lock_text.length - src_off {
+        false -> source_catalog_verify_err(LOCK_WIRE_ERR_INVALID_FRAMING, 0u64),
+        true -> {
+            let src_slice: @[u8] = slice_span(lock_text, src_off, src_len);
+            let src_res: |scw|::SourceClosureCatalogRecoveryResult = |scw|::recover_and_verify_source_closure_v8_with_catalog(
+                src_slice,
+                source_limits,
+                packages_out,
+                authored_out,
+                services_out,
+                edges_out,
+                catalogs_out,
+                pool_out
+            );
+            transition src_res.status != |scw|::SCW_OK {
+                true -> source_catalog_verify_err(LOCK_WIRE_ERR_CHILD_SOURCE, src_res.status),
+                false -> {
+                    transition src_res.header.target_id != target_record.target_id {
+                        true -> source_catalog_verify_err(LOCK_WIRE_ERR_TARGET_MISMATCH, 0u64),
+                        false -> {
+                            let pkg_count: u64 = src_res.header.package_count;
+                            let occ_count: u64 = target_record.occurrence_count;
+                            let occ_exceeds_two_purposes: bool = match occ_count > pkg_count {
+                                false -> false,
+                                true -> occ_count - pkg_count > pkg_count
+                            };
+                            transition occ_exceeds_two_purposes {
+                                true -> source_catalog_verify_err(LOCK_WIRE_ERR_COUNT_LIMIT, 0u64),
+                                false ->
+                                    LockSourceCatalogVerifyResult {
+                                        status: LOCK_WIRE_OK,
+                                        detail_code: 0u64,
+                                        header: src_res.header,
+                                        catalog_count: src_res.catalog_count,
+                                        total_packages: src_res.total_packages,
+                                        total_authored: src_res.total_authored,
+                                        total_services: src_res.total_services,
+                                        total_edges: src_res.total_edges,
+                                        pool_used: src_res.pool_used
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Deep-verifies a recovered target's canonical `source` (`omega-source-closure 8`,
+// `catalog-dependencies 0`) section directly from its zero-copy span in `lock_text`.
 public machine verify_recovered_target_source_section(
     lock_text: @[u8],
     target_record: @LockTargetWireRecord,
@@ -1376,48 +1473,26 @@ public machine verify_recovered_target_source_section(
 ) -> LockSourceVerifyResult
     ensures result.pool_used <= pool_out.length
 {
-    let src_off: u64 = target_record.source_offset;
-    let src_len: u64 = target_record.source_length;
-    transition src_off <= lock_text.length && src_len <= lock_text.length - src_off {
-        false -> source_verify_err(LOCK_WIRE_ERR_INVALID_FRAMING, 0u64),
-        true -> {
-            let src_slice: @[u8] = slice_span(lock_text, src_off, src_len);
-            let src_res: |scw|::SourceClosureRecoveryResult = |scw|::recover_and_verify_source_closure_v8(
-                src_slice,
-                source_limits,
-                packages_out,
-                authored_out,
-                services_out,
-                edges_out,
-                pool_out
-            );
-            transition src_res.status != |scw|::SCW_OK {
-                true -> source_verify_err(LOCK_WIRE_ERR_CHILD_SOURCE, src_res.status),
-                false -> {
-                    transition src_res.header.target_id != target_record.target_id {
-                        true -> source_verify_err(LOCK_WIRE_ERR_TARGET_MISMATCH, 0u64),
-                        false -> {
-                            let pkg_count: u64 = src_res.header.package_count;
-                            let occ_count: u64 = target_record.occurrence_count;
-                            let occ_exceeds_two_purposes: bool = match occ_count > pkg_count {
-                                false -> false,
-                                true -> occ_count - pkg_count > pkg_count
-                            };
-                            transition occ_exceeds_two_purposes {
-                                true -> source_verify_err(LOCK_WIRE_ERR_COUNT_LIMIT, 0u64),
-                                false ->
-                                    LockSourceVerifyResult {
-                                        status: LOCK_WIRE_OK,
-                                        detail_code: 0u64,
-                                        header: src_res.header,
-                                        pool_used: src_res.pool_used
-                                    }
-                            }
-                        }
-                    }
-                }
+    mutable no_catalogs: [|scw|::WireCatalogDependency; 0] = [];
+    let res: LockSourceCatalogVerifyResult = verify_recovered_target_source_with_catalog(
+        lock_text,
+        target_record,
+        source_limits,
+        packages_out,
+        authored_out,
+        services_out,
+        edges_out,
+        @mutable no_catalogs[..],
+        pool_out
+    );
+    transition res.status != LOCK_WIRE_OK {
+        true -> source_verify_err(res.status, res.detail_code),
+        false -> LockSourceVerifyResult {
+                status: LOCK_WIRE_OK,
+                detail_code: 0u64,
+                header: res.header,
+                pool_used: res.pool_used
             }
-        }
     }
 }
 
@@ -1431,5 +1506,61 @@ public machine verify_occurrence_package_coverage(
     transition occurrence_record.package_index < source_header.package_count {
         true -> LOCK_WIRE_OK,
         false -> LOCK_WIRE_ERR_OCCURRENCE_COVERAGE
+    }
+}
+
+machine verify_targets_same_source_graph_loop(
+    lock_text: @[u8],
+    first_source: @[u8],
+    targets: @[LockTargetWireRecord],
+    target_index: u64,
+    target_count: u64
+) -> u64
+    requires target_count <= targets.length
+    requires target_index <= target_count
+    terminates by target_count - target_index
+{
+    transition target_index < target_count {
+        false -> LOCK_WIRE_OK,
+        true -> {
+            let rec: LockTargetWireRecord = targets[target_index];
+            let off: u64 = rec.source_offset;
+            let len: u64 = rec.source_length;
+            transition off <= lock_text.length && len <= lock_text.length - off {
+                false -> LOCK_WIRE_ERR_INVALID_FRAMING,
+                true -> {
+                    let cur_source: @[u8] = slice_span(lock_text, off, len);
+                    transition |scw|::canonical_same_source_graph(first_source, cur_source) {
+                        false -> LOCK_WIRE_ERR_SOURCE_GRAPH_MISMATCH,
+                        true -> verify_targets_same_source_graph_loop(lock_text, first_source, targets, target_index + 1u64, target_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Enforces `first.source.same_source_graph(&target.source)` across every target
+// entry in a recovered `omega_lock 4` envelope (`lockfile/text/reader.rs:47-52`).
+// Assumes each target's `source` section has been canonically verified.
+public machine verify_recovered_targets_same_source_graph(
+    lock_text: @[u8],
+    targets: @[LockTargetWireRecord],
+    target_count: u64
+) -> u64 {
+    transition target_count == 0u64 || target_count > targets.length {
+        true -> LOCK_WIRE_ERR_EMPTY_TARGETS,
+        false -> {
+            let first: LockTargetWireRecord = targets[0u64];
+            let f_off: u64 = first.source_offset;
+            let f_len: u64 = first.source_length;
+            transition f_off <= lock_text.length && f_len <= lock_text.length - f_off {
+                false -> LOCK_WIRE_ERR_INVALID_FRAMING,
+                true -> {
+                    let first_slice: @[u8] = slice_span(lock_text, f_off, f_len);
+                    verify_targets_same_source_graph_loop(lock_text, first_slice, targets, 1u64, target_count)
+                }
+            }
+        }
     }
 }
