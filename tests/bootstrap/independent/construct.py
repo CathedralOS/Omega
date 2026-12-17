@@ -2298,7 +2298,7 @@ CLI_DEPENDENCIES = {
         'native_abstract_operations', 'function_identity', 'operation_operands', 'target_vocabulary',
     ),
     'canonical_native_pipeline': (
-        'wire', 'backend_wasm',
+        'wire', 'backend_wasm', 'psi_default_integer_layouts',
         'function_identity', 'native_optimization_unit', 'operation_operands',
         'aggregate_array_and_zeroed_inputs', 'local_slot_forwarding',
         'allocate_native_pipeline', 'backend_target', 'bound_framed_machine', 'emit_native_pipeline',

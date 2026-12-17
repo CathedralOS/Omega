@@ -59,7 +59,7 @@ machine local_scalar(
     transition {
         value.tag == |places|::SCALAR_BOOLEAN -> true,
         value.tag != |places|::SCALAR_INTEGER -> false,
-        value.sub_tag == |places|::INT_WIRE_UNSIGNED || value.sub_tag == |places|::INT_WIRE_SIGNED -> bits == 8 || bits == 16 || bits == 32 || bits == 64,
+        value.sub_tag == |places|::INT_WIRE_UNSIGNED || value.sub_tag == |places|::INT_WIRE_SIGNED -> bits > 0 && bits <= 64,
         _ -> false
     }
 }
