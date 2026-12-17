@@ -24,6 +24,7 @@ pub(crate) fn lower_declarations_and_signatures(
     entry_specialization: Option<SpecId>,
     extra_root_symbols: &[u32],
     provider_conformance_symbols: &[u32],
+    seed_primary_file: bool,
 ) -> Checked<IdTable<MachineId, Signature>> {
     let bootstrap_machine = MachineId::new(1).expect("entry machine id");
 
@@ -217,7 +218,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 &machine_sources,
                 extra_root_symbols,
                 provider_conformance_symbols,
-                entry_specialization.is_none(),
+                seed_primary_file,
             ))
         } else {
             None
@@ -1017,10 +1018,24 @@ fn lower_machine_signature_inner(
                 raw_type_id,
                 &spec_type_args,
             );
+            // A direct mutable slice parameter carries borrow access on the
+            // parameter itself rather than inside the slice type (canonical
+            // `ElementView { access: None }` / `BorrowedView { access: None }`),
+            // matching `terminal_semantics::view_descriptor_parameter` and
+            // native `target-lowering` ABI expectations.
+            let parameter_type_id = if context.slice_reference_access(concrete_type_id)
+                == Some(language_core::ReferenceAccess::Mutable)
+                && let Some(ref_row) = context.typed.type_pool.row(concrete_type_id)
+                && let Some(inner_slice_id) = TypeId::new(ref_row.data_first)
+            {
+                inner_slice_id
+            } else {
+                concrete_type_id
+            };
             let Some(mut value_type) = context.lower_type_for_reference(
                 machine_id,
                 param.type_reference,
-                concrete_type_id,
+                parameter_type_id,
                 &spec_type_args,
             )?
             else {
@@ -3684,8 +3699,9 @@ mod decl_tests {
             .expect("register specialization");
 
         let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
-        let signatures = lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[])
-            .expect("multi-param generic specialization must lower cleanly");
+        let signatures =
+            lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[], true)
+                .expect("multi-param generic specialization must lower cleanly");
 
         let (_, sig) = signatures.iter().next().expect("lowered visit machine");
         assert_eq!(sig.parameters.len(), 2);
@@ -3784,8 +3800,9 @@ mod decl_tests {
             .expect("register specialization");
 
         let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
-        let signatures = lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[])
-            .expect("value type parameter machine must lower cleanly");
+        let signatures =
+            lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[], true)
+                .expect("value type parameter machine must lower cleanly");
 
         let (_, sig) = signatures.iter().next().expect("lowered read_at signature");
         assert_eq!(
@@ -4009,7 +4026,7 @@ mod decl_tests {
             &build_typed,
             &build_prepared,
         );
-        let _ = lower_declarations_and_signatures(&mut build_ctx, None, &[], &[])
+        let _ = lower_declarations_and_signatures(&mut build_ctx, None, &[], &[], true)
             .expect("build prelude declarations must lower cleanly");
         assert!(
             build_ctx.boundary_for_name("Build::service").is_some(),
@@ -4144,8 +4161,9 @@ mod decl_tests {
             .expect("register specialization");
 
         let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
-        let signatures = lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[])
-            .expect("borrowed slice signature must lower cleanly");
+        let signatures =
+            lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[], true)
+                .expect("borrowed slice signature must lower cleanly");
 
         let (_, sig) = signatures.iter().next().expect("lowered bound signature");
         assert_eq!(sig.parameters.len(), 3);
@@ -4239,7 +4257,7 @@ mod decl_tests {
             .expect("register imported spec");
 
         let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
-        let signatures = lower_declarations_and_signatures(&mut context, None, &[], &[])
+        let signatures = lower_declarations_and_signatures(&mut context, None, &[], &[], true)
             .expect("primary source machine without main must lower cleanly");
 
         assert_eq!(

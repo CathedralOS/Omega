@@ -15,7 +15,9 @@ use diagnostics::{Diagnostic, DriverRefusalKind};
 use lowered_program_to_checked_program::{ProofWorkPolicy, judge_publication};
 use optimization::PsiOptimizationSelections;
 use prepared_source::side_table::{PreparedCallTarget, SpecId};
-use prepared_typed_trees_to_lowered_program::{SideTableLoweringInput, lower_from_side_tables};
+use prepared_typed_trees_to_lowered_program::{
+    SideTableLoweringInput, lower_from_side_tables_entry_only,
+};
 use terminal_check_tables::compilation::CompilationForPublication;
 use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::{PreparedCompilation, RootPurpose, TerminalCompilation};
@@ -113,7 +115,7 @@ pub fn lower_side_table_invocation(
             })
             .collect());
     }
-    lower_from_side_tables(SideTableLoweringInput {
+    lower_from_side_tables_entry_only(SideTableLoweringInput {
         syntax: context.syntax,
         dense_index: context.dense_index,
         resolved: context.resolved,

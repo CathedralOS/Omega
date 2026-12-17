@@ -8639,6 +8639,7 @@ mod contract_tests {
                 None,
                 &[],
                 &[],
+                true,
             )
             .expect("declarations should lower");
             context
@@ -8892,6 +8893,7 @@ mod contract_tests {
                 Some(spec_id),
                 &[],
                 &[],
+                true,
             )
             .expect("declarations should lower");
             let (_, sig) = signatures.iter().next().expect("apply signature");
