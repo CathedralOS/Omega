@@ -1,5 +1,6 @@
 use evidence_and_imports.omg;
 use member_and_public_namespaces.omg;
+use namespace_validation_entrypoints.omg as ep;
 
 public trait Stage02NamespaceValidationTests {
     machine run()
@@ -454,4 +455,33 @@ public machine test_evidence_collection_fails_closed_on_capacity_and_bounds()
         @mutable ordered[..]
     );
     assert_equal_bool(bad_root.overflow, true);
+}
+
+public machine test_wired_all_namespace_validation_entrypoints()
+    satisfies Stage02NamespaceValidationTests::run
+    crashes? Trap
+{
+    // evidence_and_imports.omg through facade
+    assert_equal_bool(|ep|::should_register_file_import(true, false, false), true);
+    assert_equal_bool(|ep|::should_register_file_import(false, false, false), false);
+
+    // member_and_public_namespaces.omg through facade
+    mutable members: [|member_and_public_namespaces|::DataMemberEntryRow; 2];
+    members[0u64] = |member_and_public_namespaces|::DataMemberEntryRow {
+        owner_symbol: 1u32,
+        member_name_hash: 10u64,
+        member_kind: |member_and_public_namespaces|::MEMBER_KIND_CASE,
+        source_start: 1u32
+    };
+    members[1u64] = |member_and_public_namespaces|::DataMemberEntryRow {
+        owner_symbol: 1u32,
+        member_name_hash: 10u64,
+        member_kind: |member_and_public_namespaces|::MEMBER_KIND_ATTACHED_DOMAIN,
+        source_start: 20u32
+    };
+    mutable collisions: [|member_and_public_namespaces|::MemberCollisionDiagnostic; 2];
+    assert_equal_u32(|ep|::reject_member_collisions(@mutable members[..], @mutable collisions[..]), 1u32);
+
+    members[1u64].member_name_hash = 20u64;
+    assert_equal_u32(|ep|::reject_member_collisions(@mutable members[..], @mutable collisions[..]), 0u32);
 }

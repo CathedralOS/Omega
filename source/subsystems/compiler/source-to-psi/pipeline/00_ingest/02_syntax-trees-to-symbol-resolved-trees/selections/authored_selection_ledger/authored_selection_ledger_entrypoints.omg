@@ -1,0 +1,127 @@
+// Unified package entrypoints for `02_syntax-trees-to-symbol-resolved-trees/selections/authored_selection_ledger`.
+// Wires `selection_reconciliation_and_groups.omg` and `statement_selections.omg` behind a single package facade.
+
+use selection_reconciliation_and_groups.omg as srg;
+use statement_selections.omg as ss;
+
+// --- selection_reconciliation_and_groups.omg ---
+
+public machine reconcile_copy_targets(
+    custody_table: @[|srg|::SymbolCustodyRow],
+    retained: |srg|::CandidateTargetValue,
+    candidate: |srg|::CandidateTargetValue
+) -> |srg|::ReconcileResult {
+    |srg|::reconcile_copy_targets(custody_table, retained, candidate)
+}
+
+public machine group_expression_candidates(
+    custody_table: @[|srg|::SymbolCustodyRow],
+    candidates: @[|srg|::ExpressionCandidateRow],
+    groups_out: @mutable [|srg|::GroupedOccurrenceRow]
+) -> |srg|::GroupingResult {
+    |srg|::group_expression_candidates(custody_table, candidates, groups_out)
+}
+
+public machine resolve_trait_operation_record_fields(
+    root_trait_index: u32,
+    traits: @[|srg|::TraitClosureNode],
+    trait_members: @[|srg|::TraitClosureMemberRow],
+    parent_trait_indices: @[u32],
+    visited_traits: @mutable [u64],
+    seen_members: @mutable [u64],
+    work_stack: @mutable [u32],
+    closure_scratch: @mutable [|srg|::ClosureMemberEntry],
+    fields: @mutable [|srg|::OperationRecordFieldRow]
+) -> |srg|::FieldResolutionSummary {
+    |srg|::resolve_trait_operation_record_fields(
+        root_trait_index,
+        traits,
+        trait_members,
+        parent_trait_indices,
+        visited_traits,
+        seen_members,
+        work_stack,
+        closure_scratch,
+        fields
+    )
+}
+
+public machine finalize_normalized_static_operands(
+    occurrences: @mutable [|srg|::RecordedSelectionOccurrence],
+    operands: @[|srg|::NormalizedStaticOperandRow]
+) -> |srg|::StaticOperandFinalizeResult {
+    |srg|::finalize_normalized_static_operands(occurrences, operands)
+}
+
+public machine should_record_authored_call_candidate(
+    input: |srg|::CallCandidateFilterInput
+) -> bool {
+    |srg|::should_record_authored_call_candidate(input)
+}
+
+public machine plan_static_argument_candidate_scan(
+    machine_argument_count: u64,
+    target_symbol_valid: bool,
+    target_selects_product_declarations: bool
+) -> |srg|::StaticArgScanDecision {
+    |srg|::plan_static_argument_candidate_scan(machine_argument_count, target_symbol_valid, target_selects_product_declarations)
+}
+
+// --- statement_selections.omg ---
+
+public machine machine_ordinal_in_selection_cohort(
+    ordinal: u32,
+    first_machine: u32,
+    has_seeded_completed: bool,
+    is_in_seeded_completed: bool
+) -> bool {
+    |ss|::machine_ordinal_in_selection_cohort(ordinal, first_machine, has_seeded_completed, is_in_seeded_completed)
+}
+
+public machine call_statement_needs_authored_selection(
+    ack_is_source_origin: bool,
+    is_source_special_form: bool,
+    already_has_selection: bool,
+    span_start: u32,
+    span_end: u32
+) -> bool {
+    |ss|::call_statement_needs_authored_selection(ack_is_source_origin, is_source_special_form, already_has_selection, span_start, span_end)
+}
+
+public machine transition_target_needs_authored_selection(
+    is_named_target: bool,
+    already_has_selection: bool,
+    span_start: u32,
+    span_end: u32
+) -> bool {
+    |ss|::transition_target_needs_authored_selection(is_named_target, already_has_selection, span_start, span_end)
+}
+
+public machine call_needs_static_site_collection(
+    machine_arg_count: u32,
+    existing_selection_count: u32
+) -> bool {
+    |ss|::call_needs_static_site_collection(machine_arg_count, existing_selection_count)
+}
+
+public machine validate_conformance_reference_selection(
+    has_authored_span: bool,
+    realization_symbol_valid: bool
+) -> bool {
+    |ss|::validate_conformance_reference_selection(has_authored_span, realization_symbol_valid)
+}
+
+public machine lookup_existing_statement_occurrence(
+    entries: @[|ss|::ExistingSelectionEntry],
+    query: |ss|::ExistingLookupQuery
+) -> |ss|::ExistingLookupResult {
+    |ss|::lookup_existing_statement_occurrence(entries, query)
+}
+
+public machine append_unique_occurrence(
+    buf: @mutable [u32],
+    len: u32,
+    occurrence: u32
+) -> u32 {
+    |ss|::append_unique_occurrence(buf, len, occurrence)
+}

@@ -1,0 +1,73 @@
+// Unified package entrypoints for `02_syntax-trees-to-symbol-resolved-trees/names/namespace_validation`.
+// Wires `evidence_and_imports.omg` and `member_and_public_namespaces.omg` behind a single package facade.
+
+use evidence_and_imports.omg as eai;
+use member_and_public_namespaces.omg as mpn;
+
+// --- evidence_and_imports.omg ---
+
+public machine select_machine_entry_state(
+    states: @[|eai|::MachineStateNameRow],
+    machine_leaf_name_hash: u64,
+    implicit_entry_name_hash: u64
+) -> u32 {
+    |eai|::select_machine_entry_state(states, machine_leaf_name_hash, implicit_entry_name_hash)
+}
+
+public machine should_register_file_import(
+    has_non_product_qualifier: bool,
+    has_code_qualifier: bool,
+    is_build_dependency_scope: bool
+) -> bool {
+    |eai|::should_register_file_import(has_non_product_qualifier, has_code_qualifier, is_build_dependency_scope)
+}
+
+public machine collect_evidence_requirements(
+    root_trait_index: u32,
+    traits: @[|eai|::EvidenceTraitNode],
+    requirements: @[|eai|::EvidenceRequirementRow],
+    parent_trait_indices: @[u32],
+    visited_traits: @mutable [u64],
+    work_stack: @mutable [u32],
+    ordered_out: @mutable [|eai|::EvidenceRequirementRow]
+) -> |eai|::EvidenceCollectionResult {
+    |eai|::collect_evidence_requirements(root_trait_index, traits, requirements, parent_trait_indices, visited_traits, work_stack, ordered_out)
+}
+
+public machine align_evidence_child_to_requirement(
+    binder_children: @[|eai|::BinderChildRow],
+    ordered_requirements: @[|eai|::EvidenceRequirementRow],
+    requirement_count: u64,
+    target_child_symbol: u32
+) -> |eai|::EvidenceAlignmentResult {
+    |eai|::align_evidence_child_to_requirement(binder_children, ordered_requirements, requirement_count, target_child_symbol)
+}
+
+// --- member_and_public_namespaces.omg ---
+
+public machine reject_member_collisions(
+    members: @mutable [|mpn|::DataMemberEntryRow],
+    collisions_out: @mutable [|mpn|::MemberCollisionDiagnostic]
+) -> u32 {
+    |mpn|::reject_member_collisions(members, collisions_out)
+}
+
+public machine reject_private_types_in_public_signatures(
+    private_symbol_bitmap: @[u64],
+    symbol_custody: @[|mpn|::PublicInterfaceSymbolCustody],
+    type_nodes: @[|mpn|::PublicInterfaceTypeNode],
+    child_argument_nodes: @[u32],
+    public_roots: @[|mpn|::PublicInterfaceRootRow],
+    work_stack: @mutable [u32],
+    exposures_out: @mutable [|mpn|::PrivateExposureDiagnostic]
+) -> |mpn|::PrivateExposureResult {
+    |mpn|::reject_private_types_in_public_signatures(
+        private_symbol_bitmap,
+        symbol_custody,
+        type_nodes,
+        child_argument_nodes,
+        public_roots,
+        work_stack,
+        exposures_out
+    )
+}

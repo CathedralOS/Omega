@@ -1,5 +1,6 @@
 use selection_reconciliation_and_groups.omg;
 use statement_selections.omg as ss;
+use authored_selection_ledger_entrypoints.omg as ep;
 
 public trait Stage02AuthoredSelectionLedgerTests {
     machine run()
@@ -624,4 +625,21 @@ public machine test_rejects_group_and_trait_closure_capacity_truncation()
         @mutable fields[..]
     );
     assert_equal_u32(f_res.status, |selection_reconciliation_and_groups|::FIELD_RESOLVE_CLOSURE_CAPACITY);
+}
+
+public machine test_wired_all_authored_selection_ledger_entrypoints()
+    satisfies Stage02AuthoredSelectionLedgerTests::run
+    crashes? Trap
+{
+    // selection_reconciliation_and_groups.omg through facade
+    let scan_yes: |selection_reconciliation_and_groups|::StaticArgScanDecision = |ep|::plan_static_argument_candidate_scan(2u64, true, true);
+    let scan_no: |selection_reconciliation_and_groups|::StaticArgScanDecision = |ep|::plan_static_argument_candidate_scan(0u64, true, true);
+    assert_equal_bool(scan_yes.should_scan_static_arguments, true);
+    assert_equal_bool(scan_no.should_scan_static_arguments, false);
+
+    // statement_selections.omg through facade
+    assert_equal_bool(|ep|::call_needs_static_site_collection(2u32, 0u32), true);
+    assert_equal_bool(|ep|::call_needs_static_site_collection(0u32, 0u32), false);
+    assert_equal_bool(|ep|::validate_conformance_reference_selection(true, true), true);
+    assert_equal_bool(|ep|::validate_conformance_reference_selection(true, false), false);
 }

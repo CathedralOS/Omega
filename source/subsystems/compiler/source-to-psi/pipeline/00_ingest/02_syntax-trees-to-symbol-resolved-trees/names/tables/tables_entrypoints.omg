@@ -1,0 +1,91 @@
+// Unified package entrypoints for `02_syntax-trees-to-symbol-resolved-trees/names/tables`.
+// Wires `handle_map.omg` and `spelled_integers.omg` behind a single package facade.
+
+use handle_map.omg as hm;
+use spelled_integers.omg as si;
+
+// --- handle_map.omg ---
+
+public machine hkey_eq(
+    a: |hm|::HandleKey,
+    b: |hm|::HandleKey
+) -> bool {
+    |hm|::hkey_eq(a, b)
+}
+
+public machine hkey_lt(
+    a: |hm|::HandleKey,
+    b: |hm|::HandleKey
+) -> bool {
+    |hm|::hkey_lt(a, b)
+}
+
+public machine hkey_le(
+    a: |hm|::HandleKey,
+    b: |hm|::HandleKey
+) -> bool {
+    |hm|::hkey_le(a, b)
+}
+
+public machine hm_init(
+    map: @mutable |hm|::HandleMap
+) {
+    |hm|::hm_init(map);
+}
+
+public machine hm_get(
+    map: @|hm|::HandleMap,
+    key: |hm|::HandleKey
+) -> |hm|::HandleMapLookup {
+    |hm|::hm_get(map, key)
+}
+
+public machine hm_insert(
+    map: @mutable |hm|::HandleMap,
+    key: |hm|::HandleKey,
+    value: u64
+) -> |hm|::HandleMapInsertResult {
+    |hm|::hm_insert(map, key, value)
+}
+
+public machine hm_finalize_in_place(
+    map: @mutable |hm|::HandleMap
+) {
+    |hm|::hm_finalize_in_place(map);
+}
+
+// --- spelled_integers.omg ---
+
+public machine carrier_eq(
+    a: |si|::FixedIntCarrier,
+    b: |si|::FixedIntCarrier
+) -> bool {
+    |si|::carrier_eq(a, b)
+}
+
+public machine carrier_lt(
+    a: |si|::FixedIntCarrier,
+    b: |si|::FixedIntCarrier
+) -> bool {
+    |si|::carrier_lt(a, b)
+}
+
+public machine carrier_has_fixed_roster_slot(
+    bits: u64
+) -> bool {
+    |si|::carrier_has_fixed_roster_slot(bits)
+}
+
+public machine si_init(
+    spelled: @mutable |si|::SpelledIntegers
+) {
+    |si|::si_init(spelled);
+}
+
+public machine si_record_name(
+    spelled: @mutable |si|::SpelledIntegers,
+    buf: @[u8],
+    len: u64
+) {
+    |si|::si_record_name(spelled, buf, len);
+}

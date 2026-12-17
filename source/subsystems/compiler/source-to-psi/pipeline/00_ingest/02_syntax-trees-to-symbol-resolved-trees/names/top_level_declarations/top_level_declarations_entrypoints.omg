@@ -1,0 +1,127 @@
+// Unified package entrypoints for `02_syntax-trees-to-symbol-resolved-trees/names/top_level_declarations`.
+// Wires `declaration_child_matching.omg` and `machine_satisfaction_and_origins.omg` behind a single package facade.
+
+use declaration_child_matching.omg as dcm;
+use machine_satisfaction_and_origins.omg as mso;
+
+// --- declaration_child_matching.omg ---
+
+public machine expected_trait_or_callable_binder_kind(
+    binder_kind: u32
+) -> u32 {
+    |dcm|::expected_trait_or_callable_binder_kind(binder_kind)
+}
+
+public machine expected_machine_binder_kind(
+    binder_kind: u32
+) -> u32 {
+    |dcm|::expected_machine_binder_kind(binder_kind)
+}
+
+public machine match_next_child_of_kind(
+    children: @[|dcm|::ChildSymbolRow],
+    cursor: u64,
+    expected_kind: u32,
+    skip_nested_machines: bool
+) -> |dcm|::ChildCursorMatchResult {
+    |dcm|::match_next_child_of_kind(children, cursor, expected_kind, skip_nested_machines)
+}
+
+public machine validate_trait_refinement_edge(
+    refinement_bitmap: @[u64],
+    target_trait_symbol: u32,
+    is_refines_clause: bool
+) -> u32 {
+    |dcm|::validate_trait_refinement_edge(refinement_bitmap, target_trait_symbol, is_refines_clause)
+}
+
+public machine template_subjects_init(
+    table: @mutable |dcm|::TemplateSubjectTable
+) {
+    |dcm|::template_subjects_init(table);
+}
+
+public machine template_subjects_get(
+    table: @|dcm|::TemplateSubjectTable,
+    name_id: u64
+) -> u32 {
+    |dcm|::template_subjects_get(table, name_id)
+}
+
+public machine template_subjects_insert(
+    table: @mutable |dcm|::TemplateSubjectTable,
+    name_id: u64,
+    subject_symbol: u32
+) -> bool {
+    |dcm|::template_subjects_insert(table, name_id, subject_symbol)
+}
+
+// --- machine_satisfaction_and_origins.omg ---
+
+public machine is_data_owned_machine_refused(
+    has_attached_data: bool,
+    source_is_selected: bool,
+    body_is_present: bool,
+    is_toolchain_origin: bool,
+    is_provider_defaults: bool
+) -> bool {
+    |mso|::is_data_owned_machine_refused(has_attached_data, source_is_selected, body_is_present, is_toolchain_origin, is_provider_defaults)
+}
+
+public machine classify_machine_satisfaction_target(
+    has_requirement_segment: bool,
+    is_requirement_family: bool,
+    exact_machine_symbol: u32,
+    exact_machine_is_top_level_requirement: bool,
+    resolved_trait_symbol: u32,
+    trait_is_transparent_refinement: bool,
+    names_operator: bool,
+    trait_has_matching_state: bool
+) -> |mso|::MachineSatisfactionClassification {
+    |mso|::classify_machine_satisfaction_target(
+        has_requirement_segment,
+        is_requirement_family,
+        exact_machine_symbol,
+        exact_machine_is_top_level_requirement,
+        resolved_trait_symbol,
+        trait_is_transparent_refinement,
+        names_operator,
+        trait_has_matching_state
+    )
+}
+
+public machine lookup_unique_generic_data_template(
+    templates: @[|mso|::MachineTemplateSpanRow],
+    source_id: u32,
+    span_start: u32,
+    span_end: u32
+) -> |mso|::TemplateOriginLookupResult {
+    |mso|::lookup_unique_generic_data_template(templates, source_id, span_start, span_end)
+}
+
+public machine plan_machine_satisfaction_work(
+    has_requirement: bool,
+    has_top_level_requirements: bool,
+    arg_count: u64,
+    target_is_trait: bool
+) -> |mso|::SatisfactionWorkPlan {
+    |mso|::plan_machine_satisfaction_work(has_requirement, has_top_level_requirements, arg_count, target_is_trait)
+}
+
+public machine should_merge_owner_type_parameters(
+    has_owner: bool,
+    owner_type_param_count: u64
+) -> bool {
+    |mso|::should_merge_owner_type_parameters(has_owner, owner_type_param_count)
+}
+
+public machine bind_generic_data_origin_in_place(
+    templates: @[|mso|::MachineTemplateSpanRow],
+    is_source_backed: bool,
+    source_id: u32,
+    span_start: u32,
+    span_end: u32,
+    attached_data_symbol: u32
+) -> |mso|::InPlaceOriginBinding {
+    |mso|::bind_generic_data_origin_in_place(templates, is_source_backed, source_id, span_start, span_end, attached_data_symbol)
+}

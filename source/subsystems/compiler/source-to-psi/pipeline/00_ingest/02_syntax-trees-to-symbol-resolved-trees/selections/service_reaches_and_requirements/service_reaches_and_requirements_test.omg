@@ -1,5 +1,6 @@
 use service_reaches.omg;
 use signature_free_requirements.omg;
+use service_reaches_and_requirements_entrypoints.omg as ep;
 
 public trait Stage02ServiceReachesAndRequirementsTests {
     machine run()
@@ -448,4 +449,33 @@ public machine test_signature_free_leaf_fast_path_and_early_stop()
     assert_equal_u32(early_stop.overload_owner_trait_symbol, 201u32);
     // Bit 3 (Grandparent) must remain unmarked (0) because early stop halted at Parent.
     assert_equal_u64((visited_bitmap[0u64] >> 3u64) & 1u64, 0u64);
+}
+
+public machine test_wired_all_service_reaches_and_requirements_entrypoints()
+    satisfies Stage02ServiceReachesAndRequirementsTests::run
+    crashes? Trap
+{
+    // service_reaches.omg through facade
+    assert_equal_u32(|ep|::validate_service_application(false, false, false), |service_reaches|::REACH_OK);
+    assert_equal_u32(|ep|::validate_service_application(false, true, false), |service_reaches|::REACH_ERR_APPLIED_NON_GENERIC_SERVICE);
+    assert_equal_u32(|ep|::validate_service_application(true, false, false), |service_reaches|::REACH_ERR_BARE_GENERIC_SERVICE);
+
+    // signature_free_requirements.omg through facade
+    let empty_traits: [|signature_free_requirements|::TraitNodeRow; 0] = [];
+    let empty_reqs: [|signature_free_requirements|::TraitRequirementRow; 0] = [];
+    let empty_parents: [u32; 0] = [];
+    mutable visited: [u64; 1] = [0u64];
+    mutable stack: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let bad_path: |signature_free_requirements|::SignatureFreeResolutionOutcome = |ep|::resolve_signature_free_requirement(
+        0u32,
+        |signature_free_requirements|::TRAIT_LOOKUP_NOT_FOUND,
+        0u32,
+        1u64,
+        @empty_traits[..],
+        @empty_reqs[..],
+        @empty_parents[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    );
+    assert_equal_u32(bad_path.status, |signature_free_requirements|::SIGFREE_ERR_INVALID_PATH);
 }

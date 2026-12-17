@@ -1,0 +1,44 @@
+// Unified package entrypoints for `02_syntax-trees-to-symbol-resolved-trees/names/runtime_callables_and_predicates`.
+// Wires `runtime_callable_scopes_and_types.omg` and `type_predicates.omg` behind a single package facade.
+
+use runtime_callable_scopes_and_types.omg as rcs;
+use type_predicates.omg as tp;
+
+// --- runtime_callable_scopes_and_types.omg ---
+
+public machine bind_runtime_callable_scopes(
+    scopes: @[|rcs|::CallableScopeRow],
+    pending: @[|rcs|::PendingContractScopeRow],
+    contracts: @mutable [|rcs|::RuntimeCallableContractRow]
+) -> |rcs|::ScopeBindResult {
+    |rcs|::bind_runtime_callable_scopes(scopes, pending, contracts)
+}
+
+public machine collect_callable_inherited_parameters(
+    contracts: @[|rcs|::RuntimeCallableContractRow],
+    target_contract_index: u32,
+    declarations: @[|rcs|::DeclarationScopeNode],
+    parameter_pool: @[u32],
+    visited_bitmap: @mutable [u64],
+    output_parameters: @mutable [u32]
+) -> |rcs|::OwnerParameterWalkResult {
+    |rcs|::collect_callable_inherited_parameters(contracts, target_contract_index, declarations, parameter_pool, visited_bitmap, output_parameters)
+}
+
+// --- type_predicates.omg ---
+
+public machine has_type_role(
+    expressions: @[|tp|::PredicateExpressionRow],
+    type_parameter_bitmap: @[u64],
+    expression_index: u32
+) -> bool {
+    |tp|::has_type_role(expressions, type_parameter_bitmap, expression_index)
+}
+
+public machine retain_type_predicate_operands(
+    expressions: @mutable [|tp|::PredicateExpressionRow],
+    candidate_expressions: @[u32],
+    type_parameter_bitmap: @[u64]
+) -> |tp|::TypePredicateRetainResult {
+    |tp|::retain_type_predicate_operands(expressions, candidate_expressions, type_parameter_bitmap)
+}
