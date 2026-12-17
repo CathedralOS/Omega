@@ -330,6 +330,69 @@ public machine test_typed_build_candidates_require_selected_machine_signatures()
     };
 }
 
+public machine test_select_build_machine_from_side_table_interval()
+    satisfies BuildExecutionInputsTests::run
+    crashes? Trap
+{
+    // Mirrors Rust `#19449`: two machines (`helper` and `build`) in one source;
+    // selects unique `build` directly from side tables without `TypedTrees`.
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |symbols|::init_side_table(@mutable resolved);
+    |types|::init_typed_side_table(@mutable typed);
+    let helper_name: u32 = |symbols|::intern_name(@mutable resolved.names, "helper");
+    let build_name: u32 = |symbols|::intern_name(@mutable resolved.names, "build");
+    let helper_sym: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, helper_name, false, 0, 8, 14);
+    let build_sym: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, build_name, false, 0, 41, 46);
+    mutable selection: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+
+    match helper_sym > 0 && build_sym > 0 && (helper_sym as u64) <= |symbols|::MAX_SYMBOLS && (build_sym as u64) <= |symbols|::MAX_SYMBOLS && (build_sym as u64) <= |types|::MAX_TYPED_SYMBOLS {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let helper_slot: u64 = (helper_sym - 1u32) as u64;
+            let build_slot: u64 = (build_sym - 1u32) as u64;
+            let sig: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, 0, 0, |types|::TYPE_UNIT);
+            typed.sym_types[helper_slot] = sig;
+            typed.sym_types[build_slot] = sig;
+            resolved.machine_name_spans[helper_slot] = |rel|::SyntaxSourceSpan {
+                source_id: 3u64,
+                span: |rel|::SyntaxSpan { start: 8, end: 14 }
+            };
+            resolved.machine_name_spans[build_slot] = |rel|::SyntaxSourceSpan {
+                source_id: 3u64,
+                span: |rel|::SyntaxSpan { start: 41, end: 46 }
+            };
+
+            // Positive: unique match selects `build_sym`.
+            let hit: |es|::BuildMachineSelectResult = |es|::select_build_machine_from_side_table_interval(@resolved, @typed, @selection, 3u64, 41u64, 46u64);
+            require_true(hit.status == |es|::ADMIT_OK && hit.symbol_id == build_sym as u64);
+
+            // Negative twin 1: non-matching span fails closed.
+            let miss: |es|::BuildMachineSelectResult = |es|::select_build_machine_from_side_table_interval(@resolved, @typed, @selection, 3u64, 0u64, 1u64);
+            require_true(miss.status == |es|::ADMIT_ERR_NO_MATCH && miss.symbol_id == 0u64);
+
+            // Negative twin 2: explicit selection excluding source 3 fails closed.
+            selection.kind = |sources|::SEL_EXPLICIT;
+            selection.flag_len = 8;
+            selection.flags[3] = false;
+            require_true(|es|::select_build_machine_from_side_table_interval(@resolved, @typed, @selection, 3u64, 41u64, 46u64).status == |es|::ADMIT_ERR_NO_MATCH);
+            selection.flags[3] = true;
+            require_true(|es|::select_build_machine_from_side_table_interval(@resolved, @typed, @selection, 3u64, 41u64, 46u64).status == |es|::ADMIT_OK);
+
+            // Negative twin 3: duplicate matching span fails closed as ambiguous.
+            resolved.machine_name_spans[helper_slot] = resolved.machine_name_spans[build_slot];
+            require_true(|es|::select_build_machine_from_side_table_interval(@resolved, @typed, @selection, 3u64, 41u64, 46u64).status == |es|::ADMIT_ERR_AMBIGUOUS);
+
+            // Negative twin 4: typing refusal fails closed.
+            resolved.machine_name_spans[helper_slot].span = |rel|::SyntaxSpan { start: 8, end: 14 };
+            typed.refusal.kind = |types|::TYPE_REFUSAL_TYPE_MISMATCH;
+            require_true(|es|::select_build_machine_from_side_table_interval(@resolved, @typed, @selection, 3u64, 41u64, 46u64).status == |es|::ADMIT_ERR_NO_MATCH);
+        }
+    };
+}
+
 public machine test_prelude_selects_only_admitted_build_sources()
     satisfies BuildExecutionInputsTests::run
     crashes? Trap
