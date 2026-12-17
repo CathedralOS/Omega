@@ -46,8 +46,8 @@ const MAX_LOCALS_POOL: u64 = 512u64;
 const MAX_OPS_POOL: u64 = 2048u64;
 const MAX_PARAMETERS: u64 = |ir|::MAX_ABSTRACT_CALL_ARGS;
 const MAX_LOCAL_VALUES: u64 = MAX_LOCALS_POOL + MAX_PARAMETERS;
-const MAX_ARGUMENTS: u64 = 256u64;
-const MAX_CORE_SCRATCH: u64 = 8192u64;
+public const MAX_ARGUMENTS: u64 = 256u64;
+public const MAX_CORE_SCRATCH: u64 = 8192u64;
 
 // The caller provides storage for one core module and its optional component.
 public data WasmWorkspace {

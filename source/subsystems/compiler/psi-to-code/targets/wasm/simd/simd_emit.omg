@@ -4630,31 +4630,27 @@ public machine emit_packed_integer_ternary(
             let high_alloc: ScratchAllocOutcome = allocate_chained_local(allocated_local_types, low_alloc, |simd|::VALTYPE_V128);
             match high_alloc.ok {
                 false -> fail_emit(SIMD_STATUS_LOCAL_CAPACITY_EXCEEDED, start_cursor, scratch, out_bytes.length, allocated_local_types.length),
-                _ ->
-                    match chunk_count <= 4u64 {
-                        true -> {
-                            let stream: SimdByteStream = emit_dot_add_chunk_loop(
-                                out_bytes,
-                                stream_start(start_cursor, out_bytes.length),
-                                first_pointer,
-                                second_pointer,
-                                third_pointer,
-                                destination_pointer,
-                                first_alloc.local_index,
-                                second_alloc.local_index,
-                                low_alloc.local_index,
-                                high_alloc.local_index,
-                                first_ext_low,
-                                first_ext_high,
-                                second_ext_low,
-                                second_ext_high,
-                                0u64,
-                                chunk_count
-                            );
-                            finish_emit(stream, high_alloc.next_local_index, high_alloc.allocated_local_count, out_bytes.length, allocated_local_types.length)
-                        },
-                        _ -> fail_emit(SIMD_STATUS_UNKNOWN_OPERATION, start_cursor, scratch, out_bytes.length, allocated_local_types.length)
-                    }
+                _ -> {
+                    let stream: SimdByteStream = emit_dot_add_chunk_loop(
+                        out_bytes,
+                        stream_start(start_cursor, out_bytes.length),
+                        first_pointer,
+                        second_pointer,
+                        third_pointer,
+                        destination_pointer,
+                        first_alloc.local_index,
+                        second_alloc.local_index,
+                        low_alloc.local_index,
+                        high_alloc.local_index,
+                        first_ext_low,
+                        first_ext_high,
+                        second_ext_low,
+                        second_ext_high,
+                        0u64,
+                        chunk_count
+                    );
+                    finish_emit(stream, high_alloc.next_local_index, high_alloc.allocated_local_count, out_bytes.length, allocated_local_types.length)
+                }
             }
         },
         _ -> fail_emit(SIMD_STATUS_UNKNOWN_OPERATION, start_cursor, scratch, out_bytes.length, allocated_local_types.length)
