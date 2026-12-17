@@ -448,7 +448,11 @@ fn source_machine<'a>(
 fn scalar_publication_interns_only_the_selected_declaration_in_wire_order() {
     let project = TemporaryDirectory::create("psi-scalar-order", false).unwrap();
     let root = project.path();
-    std::fs::write(root.join("main.omg"), "machine compute(x: u64) -> u64 { x }").unwrap();
+    std::fs::write(
+        root.join("main.omg"),
+        "machine compute(x: u64) -> u64 { x }",
+    )
+    .unwrap();
     let path = root.join("compute.psi");
     let output = inspect(root, "main.omg", "compute", &path);
     assert!(output.status.success(), "{output:?}");
@@ -465,7 +469,33 @@ fn scalar_publication_interns_only_the_selected_declaration_in_wire_order() {
         row.parameter_types[0],
         row.callable,
     ];
-    assert!(fields.windows(2).all(|pair| pair[0] < pair[1]), "{fields:?}");
+    assert!(
+        fields.windows(2).all(|pair| pair[0] < pair[1]),
+        "{fields:?}"
+    );
+}
+
+#[test]
+fn selected_machine_precedes_peers_in_their_original_order() {
+    let project = TemporaryDirectory::create("psi-selected-order", false).unwrap();
+    let root = project.path();
+    std::fs::write(
+        root.join("main.omg"),
+        "machine left(x: u64) -> u64 { x }\n\
+         machine right(x: u64) -> u64 { x +% 1u64 }\n\
+         machine compute(x: u64) -> u64 { left(right(x)) }",
+    )
+    .unwrap();
+    let path = root.join("compute.psi");
+    let output = inspect(root, "main.omg", "compute", &path);
+    assert!(output.status.success(), "{output:?}");
+    let saved = CanonicalTerminalArtifact::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+    let module = saved.semantic_module();
+    let selected = source_machine(module, "main.omg::compute").id;
+    assert_eq!(module.entry, Some(TargetMachineCallable::Machine(selected)));
+    assert_eq!(selected.get(), 1);
+    assert_eq!(source_machine(module, "main.omg::left").id.get(), 2);
+    assert_eq!(source_machine(module, "main.omg::right").id.get(), 3);
 }
 
 #[test]

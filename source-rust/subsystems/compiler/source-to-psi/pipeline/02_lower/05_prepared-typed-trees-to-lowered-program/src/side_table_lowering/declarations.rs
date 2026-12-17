@@ -535,7 +535,15 @@ pub(crate) fn lower_declarations_and_signatures(
     }
     if context.prepared.specialization_count() > 0 {
         let reachable_sources = reachable_info.as_ref().map(|info| &info.sources);
-        for spec_slot in 0..context.prepared.specialization_count() {
+        // A selected entry owns the first machine ID in the published module.
+        // Keep every peer in preparation order and use the original SpecIds
+        // for reachability, state plans and calls.
+        let count = context.prepared.specialization_count();
+        let selected = entry_specialization
+            .map(SpecId::zero_based_index)
+            .filter(|&slot| slot < count);
+        let peers = (0..count).filter(|&slot| Some(slot) != selected);
+        for spec_slot in selected.into_iter().chain(peers) {
             let spec_id = SpecId::from_zero_based(spec_slot);
             let entry = context.prepared.specs[spec_slot];
             let Some(source) = context.machine_source_for_symbol(entry.declaration_symbol_id)
