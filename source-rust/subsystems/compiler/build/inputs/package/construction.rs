@@ -309,13 +309,13 @@ impl PackageCompilationInputs {
 
         if errors.is_empty() {
             Ok(Self {
-                source: Arc::new(PackageCompilationSourceInputs {
+                source: Arc::new(PackageCompilationSourceInputs::new(
                     filesystem,
                     root,
                     root_role,
-                    packages: canonical_packages,
-                    dependency_acquisitions: Vec::new(),
-                }),
+                    canonical_packages,
+                    Vec::new(),
+                )),
                 target: PackageCompilationTargetInputs::default(),
             })
         } else {

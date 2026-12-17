@@ -89,16 +89,244 @@ impl Default for PackageCompilationTargetInputs {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(unix)]
+#[inline]
+fn is_clean_posix_path(bytes: &[u8]) -> bool {
+    if bytes.first() != Some(&b'/') {
+        return false;
+    }
+    if bytes.len() == 1 {
+        return true;
+    }
+    if bytes[bytes.len() - 1] == b'/' {
+        return false;
+    }
+    let mut seg_start = 1usize;
+    let mut i = 1usize;
+    while i <= bytes.len() {
+        let is_end = i == bytes.len() || bytes[i] == b'/';
+        if is_end {
+            let seg_len = i - seg_start;
+            if seg_len == 0
+                || (seg_len == 1 && bytes[seg_start] == b'.')
+                || (seg_len == 2 && bytes[seg_start] == b'.' && bytes[seg_start + 1] == b'.')
+            {
+                return false;
+            }
+            seg_start = i + 1;
+        } else if bytes[i] == b'\\' {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[cfg(not(unix))]
+#[inline]
+fn is_clean_posix_path(_bytes: &[u8]) -> bool {
+    false
+}
+
+#[inline]
+fn hash_path_bytes(bytes: &[u8]) -> u32 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let mut hash = (bytes.len() as u64).wrapping_mul(K);
+    let mut rest = bytes;
+    while rest.len() >= 8 {
+        let word = u64::from_ne_bytes([
+            rest[0], rest[1], rest[2], rest[3], rest[4], rest[5], rest[6], rest[7],
+        ]);
+        hash = (hash.rotate_left(5) ^ word).wrapping_mul(K);
+        rest = &rest[8..];
+    }
+    if rest.len() >= 4 {
+        let word = u32::from_ne_bytes([rest[0], rest[1], rest[2], rest[3]]) as u64;
+        hash = (hash.rotate_left(5) ^ word).wrapping_mul(K);
+        rest = &rest[4..];
+    }
+    if rest.len() >= 2 {
+        let word = u16::from_ne_bytes([rest[0], rest[1]]) as u64;
+        hash = (hash.rotate_left(5) ^ word).wrapping_mul(K);
+        rest = &rest[2..];
+    }
+    if let Some(&tail) = rest.first() {
+        hash = (hash.rotate_left(5) ^ u64::from(tail)).wrapping_mul(K);
+    }
+    hash ^= hash >> 33;
+    hash = hash.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    hash ^= hash >> 33;
+    hash as u32
+}
+
+#[inline]
+fn rfind_slash(bytes: &[u8]) -> Option<usize> {
+    let mut i = bytes.len();
+    while i > 0 {
+        i -= 1;
+        if bytes[i] == b'/' {
+            return Some(i);
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone, Default)]
+struct SourceRootIndex {
+    all_clean: bool,
+    /// Open-addressed power-of-2 buckets storing `(hash_low, one_based_package_index)`.
+    buckets: Vec<(u32, u32)>,
+}
+
+impl SourceRootIndex {
+    fn build(packages: &[(PackageKeyIdentity, PackageCompilationSourceRecord)]) -> Self {
+        if packages.is_empty() {
+            return Self {
+                all_clean: true,
+                buckets: Vec::new(),
+            };
+        }
+        let all_clean = packages.iter().all(|(_, record)| {
+            is_clean_posix_path(record.source_root.as_os_str().as_encoded_bytes())
+        });
+        if !all_clean {
+            return Self {
+                all_clean: false,
+                buckets: Vec::new(),
+            };
+        }
+        let capacity = packages
+            .len()
+            .saturating_mul(10)
+            .div_ceil(7)
+            .next_power_of_two()
+            .max(8);
+        let mask = capacity - 1;
+        let mut buckets = vec![(0u32, 0u32); capacity];
+        for (index, (_, record)) in packages.iter().enumerate() {
+            let root_bytes = record.source_root.as_os_str().as_encoded_bytes();
+            let hash_low = hash_path_bytes(root_bytes);
+            let one_based = u32::try_from(index + 1).expect("package count exceeds u32");
+            let mut slot = (hash_low as usize) & mask;
+            loop {
+                let (stored_hash, existing) = buckets[slot];
+                if existing == 0 {
+                    buckets[slot] = (hash_low, one_based);
+                    break;
+                }
+                if stored_hash == hash_low
+                    && packages[(existing - 1) as usize]
+                        .1
+                        .source_root
+                        .as_os_str()
+                        .as_encoded_bytes()
+                        == root_bytes
+                {
+                    // Match `Iterator::max_by_key`, which keeps the last tie in iteration order.
+                    buckets[slot] = (hash_low, one_based);
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+        Self { all_clean, buckets }
+    }
+
+    #[inline]
+    fn lookup_exact(
+        &self,
+        packages: &[(PackageKeyIdentity, PackageCompilationSourceRecord)],
+        target: &[u8],
+    ) -> Option<PackageKeyIdentity> {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let hash_low = hash_path_bytes(target);
+        let mask = self.buckets.len() - 1;
+        let mut slot = (hash_low as usize) & mask;
+        loop {
+            let (stored_hash, one_based) = self.buckets[slot];
+            if one_based == 0 {
+                return None;
+            }
+            if stored_hash == hash_low {
+                let index = (one_based - 1) as usize;
+                if packages[index].1.source_root.as_os_str().as_encoded_bytes() == target {
+                    return Some(packages[index].0);
+                }
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn lookup(
+        &self,
+        packages: &[(PackageKeyIdentity, PackageCompilationSourceRecord)],
+        clean_source: &[u8],
+    ) -> Option<PackageKeyIdentity> {
+        if let Some(identity) = self.lookup_exact(packages, clean_source) {
+            return Some(identity);
+        }
+        let mut end = clean_source.len();
+        while let Some(slash) = rfind_slash(&clean_source[..end]) {
+            let prefix = if slash == 0 {
+                &clean_source[..1]
+            } else {
+                &clean_source[..slash]
+            };
+            if let Some(identity) = self.lookup_exact(packages, prefix) {
+                return Some(identity);
+            }
+            if slash == 0 {
+                break;
+            }
+            end = slash;
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct PackageCompilationSourceInputs {
     filesystem: build_consent::source_acquisition::capture::SourceFileSystem,
     root: PackageKeyIdentity,
     root_role: BuildDeclarationKind,
     packages: Vec<(PackageKeyIdentity, PackageCompilationSourceRecord)>,
+    source_root_index: SourceRootIndex,
     dependency_acquisitions: Vec<PackageDependencyAcquisition>,
 }
 
+impl PartialEq for PackageCompilationSourceInputs {
+    fn eq(&self, other: &Self) -> bool {
+        self.filesystem == other.filesystem
+            && self.root == other.root
+            && self.root_role == other.root_role
+            && self.packages == other.packages
+            && self.dependency_acquisitions == other.dependency_acquisitions
+    }
+}
+
+impl Eq for PackageCompilationSourceInputs {}
+
 impl PackageCompilationSourceInputs {
+    pub(super) fn new(
+        filesystem: build_consent::source_acquisition::capture::SourceFileSystem,
+        root: PackageKeyIdentity,
+        root_role: BuildDeclarationKind,
+        packages: Vec<(PackageKeyIdentity, PackageCompilationSourceRecord)>,
+        dependency_acquisitions: Vec<PackageDependencyAcquisition>,
+    ) -> Self {
+        let source_root_index = SourceRootIndex::build(&packages);
+        Self {
+            filesystem,
+            root,
+            root_role,
+            packages,
+            source_root_index,
+            dependency_acquisitions,
+        }
+    }
     fn package_index(&self, identity: PackageKeyIdentity) -> Option<usize> {
         lookup_sorted_by(&self.packages, |(existing, _)| existing.cmp(&identity))
     }
@@ -151,13 +379,13 @@ impl Record for PackageCompilationSourceInputs {
                 }
             }
             let dependency_acquisitions = Vec::<PackageDependencyAcquisition>::read(input)?;
-            Ok(Self {
+            Ok(Self::new(
                 filesystem,
                 root,
                 root_role,
                 packages,
                 dependency_acquisitions,
-            })
+            ))
         })
     }
 }
@@ -798,6 +1026,13 @@ impl PackageCompilationInputs {
 
     #[doc(hidden)]
     pub fn package_for_source(&self, source: &Path) -> Option<PackageKeyIdentity> {
+        let source_bytes = source.as_os_str().as_encoded_bytes();
+        if self.source.source_root_index.all_clean && is_clean_posix_path(source_bytes) {
+            return self
+                .source
+                .source_root_index
+                .lookup(&self.source.packages, source_bytes);
+        }
         self.source
             .packages
             .iter()
