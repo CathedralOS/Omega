@@ -5,6 +5,7 @@ use integer_arithmetic.omg as ia;
 use structural_stores.omg as ss;
 use access_references.omg as ar;
 use access_lifecycles.omg as al;
+use operation_operands_entrypoints.omg as oo_ep;
 
 public trait OperationOperandsTests {
     machine run()
@@ -196,4 +197,35 @@ public machine test_stores_references_and_lifecycles()
 
     let view_args_mut: [|al|::StructuralArgRef; 2] = [a_mut, a3];
     require_true(|al|::access_lifecycle_from_arguments(|al|::LIFECYCLE_VIEW, @view_args_mut[..]).ok);
+}
+
+public machine test_wired_all_operation_operands_entrypoints()
+    satisfies OperationOperandsTests::run
+    crashes? Trap
+{
+    // 1. access_lifecycles + access_references
+    let emp: |al|::StructuralArgRef = |oo_ep|::oo_empty_arg_ref();
+    require_true(emp.place == 0u64 && emp.path_len == 0u64);
+    let comm: [u8; 32] = "0123456789abcdef0123456789abcdef";
+    let bak: |ar|::AccessReferenceBacking = |oo_ep|::oo_backing_ordinary_ram(10u64, 20u64, comm);
+    require_true(bak.schema == 10u64 && bak.carrier == 20u64);
+
+    // 2. calls + integer_arithmetic
+    let tgt: |calls|::AbstractCallTarget = |oo_ep|::oo_call_target_machine(77u64);
+    require_true(tgt.machine_id == 77u64);
+    require_true(|oo_ep|::oo_operator_is_division(|ia|::OP_DIVIDE));
+    require_true(!|oo_ep|::oo_operator_is_division(|ia|::OP_ADD));
+
+    // 3. structural_stores + values
+    let dest: |ss|::StructuralStoreDestination = |ss|::StructuralStoreDestination {
+        kind: 255u8,
+        place: 0u64,
+        structural_type: 0u64,
+        multiplicity: 0u8,
+        access: 0u8,
+        producer_or_block: 0u64
+    };
+    require_true(!|oo_ep|::oo_store_dest_borrowed_parameter(dest));
+    let res: |val|::AbstractResult = |oo_ep|::oo_abstract_result_empty();
+    require_true(res.value == 0u64);
 }
