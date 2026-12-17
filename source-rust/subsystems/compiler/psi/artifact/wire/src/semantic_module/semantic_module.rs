@@ -200,9 +200,7 @@ pub fn decode_closed_parts_within(
     crate::EvidenceSealValidator::validate_all_seals(&module, seals, false).map_err(|error| {
         match error {
             crate::EvidenceSealValidationError::Codec(error) => error,
-            _ => CodecError::MalformedStructuralFoundation(
-                "operation evidence does not match the decoded module",
-            ),
+            refusal => CodecError::InvalidOperationEvidence(refusal.to_string()),
         }
     })?;
     types.record_callables(&module);

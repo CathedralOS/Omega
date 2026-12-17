@@ -2304,8 +2304,9 @@ preimage remain unchanged.
 Receiving checks bounded counts, complete framing, canonical encodings and seal
 fingerprints. These records supply no producer trust or execution authority.
 The caller separately supplies authorization for the exact canonical artifact;
-attachment checks each seal's module, execution site and goal. Receipt does not
-require proof-kernel replay, as defined by
+attachment checks each seal's module, execution site and goal. When a seal
+names an unknown machine or obligation, the reader reports `UnownedSeal`
+with both IDs. Receipt does not require proof-kernel replay, as defined by
 [publication and separate consumption](../../../../../../wiki/spec/terminal-psi/product.md#publication-and-separate-consumption).
 Psi's semantic format and identity are unchanged by this companion.
 

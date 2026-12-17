@@ -1,13 +1,53 @@
 //! Exercise structural rewrites step by step and check their postconditions.
 use super::*;
-use selected_instructions::{SelectedCallTarget, VirtualRegisterOrigin, terminator_successors};
+use selected_instructions::{
+    InlinedCalleeRecord, SelectedCallTarget, VirtualRegisterOrigin, terminator_successors,
+};
 use semantic_vocabulary::MachineId;
+use target_vocabulary::{CallSiteOwner, NativeCallOrigin};
+
+/// A copied call keeps its original operation at the end of its inline path.
+/// Check the input before the rewrite can prune either body or renumber calls.
+fn authored_call_sites(
+    input: &SelectedInstructionPlan,
+    graph: &InputCallGraph,
+) -> Vec<InlinedCalleeRecord> {
+    let mut sites = Vec::new();
+    for function in input.functions.iter() {
+        for contract in function.calls.iter() {
+            let CallSiteOwner::Operation(operation) = contract.owner else {
+                continue;
+            };
+            let target_vocabulary::NativeCallTarget::Machine(callee) = contract.call.target else {
+                continue;
+            };
+            if matches!(contract.call.source, NativeCallOrigin::Authored)
+                && contract.call.suspension_crossing.is_none()
+                && graph.position(callee).is_some()
+            {
+                let (caller, call_operation) = contract
+                    .inline_path
+                    .iter()
+                    .last()
+                    .unwrap_or((function.machine, operation));
+                sites.push(InlinedCalleeRecord {
+                    caller,
+                    callee,
+                    call_operation,
+                });
+            }
+        }
+    }
+    sites.sort_unstable();
+    sites
+}
 
 impl StructuralRewrite {
     fn check_postconditions(
         self,
         input: &SelectedInstructionPlan,
         output: &SelectedInstructionPlan,
+        inlined_callees: Vec<InlinedCalleeRecord>,
     ) -> Result<(), StructuralRewriteValidationError> {
         let optimization = self.optimization();
         // Only unchanged bodies can retain their register-indexed facts. Check
@@ -23,9 +63,31 @@ impl StructuralRewrite {
             })
             .cloned()
             .collect();
-        let expected = (*input.contracts)
+        let mut expected = (*input.contracts)
             .clone()
             .with_selected_value_ranges(retained);
+        let graph = match self {
+            Self::AcyclicCallInlining => Some(InputCallGraph::new(input)),
+            Self::PackedVectorPromotion
+            | Self::GraphSearch(_)
+            | Self::ReductionReassociation
+            | Self::PressureAwareScheduling => None,
+        };
+        // A folded branch can also remove calls. Use the actual inline decisions
+        // before publication, independently bound to their original call sites.
+        if !inlined_callees.is_empty() {
+            let Some(graph) = &graph else {
+                return Err(StructuralRewriteValidationError::ProgramChanged { optimization });
+            };
+            let sites = authored_call_sites(input, graph);
+            if inlined_callees
+                .iter()
+                .any(|record| sites.binary_search(record).is_err())
+            {
+                return Err(StructuralRewriteValidationError::ProgramChanged { optimization });
+            }
+            expected = expected.with_inlined_callees(inlined_callees);
+        }
         if expected != *output.contracts
             || input.psi != output.psi
             || input.work_schedule != output.work_schedule
@@ -37,13 +99,6 @@ impl StructuralRewrite {
         {
             return Err(StructuralRewriteValidationError::ProgramChanged { optimization });
         }
-        let graph = match self {
-            Self::AcyclicCallInlining => Some(InputCallGraph::new(input)),
-            Self::PackedVectorPromotion
-            | Self::GraphSearch(_)
-            | Self::ReductionReassociation
-            | Self::PressureAwareScheduling => None,
-        };
         let mut defined_buffer: Vec<bool> = Vec::new();
         let mut reachability_scratch = ReachabilityScratch::default();
         let mut remaining = output.functions.iter().peekable();
@@ -203,20 +258,22 @@ pub(crate) fn validate_structural_rewrites(
         }
     }
     for step in &run.steps {
-        let replayed = execute(
+        let bodies = rewrite_bodies(
             step.rewrite,
             &step.input,
             environment,
             run.custody.budget_per_pass,
         )
         .map_err(StructuralRewriteValidationError::Execution)?;
+        let inlined_callees = bodies.inlined_callees.clone();
+        let replayed = bodies.publish(&step.input);
         if replayed != *step.output {
             return Err(StructuralRewriteValidationError::Nondeterministic {
                 optimization: step.rewrite.optimization(),
             });
         }
         step.rewrite
-            .check_postconditions(&step.input, &step.output)?;
+            .check_postconditions(&step.input, &step.output, inlined_callees)?;
     }
     Ok(())
 }

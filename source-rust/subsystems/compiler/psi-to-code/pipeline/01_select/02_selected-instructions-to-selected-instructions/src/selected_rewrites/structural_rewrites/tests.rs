@@ -97,6 +97,51 @@ fn selected_inlining_removes_the_call_and_passes_its_validator() {
 }
 
 #[test]
+fn inlining_requires_exact_evidence_for_the_authored_call() {
+    let (environment, program) = caller_and_callee_program();
+    let input = &program.plan;
+    let run = run_structural_rewrites(
+        &program,
+        custody(&environment, &program),
+        &environment,
+        &selections(&[Optimization::SelectedAcyclicCallInlining]),
+    )
+    .unwrap()
+    .unwrap();
+    let output = run.output();
+    let CallSiteOwner::Operation(call_operation) = input.functions[0].calls[0].owner else {
+        panic!("the fixture must have an authored operation");
+    };
+    let record = InlinedCalleeRecord {
+        caller: input.functions[0].machine,
+        callee: input.functions[1].machine,
+        call_operation,
+    };
+    assert_eq!(output.contracts.inlined_callees(), &[record]);
+    let rewrite = StructuralRewrite::AcyclicCallInlining;
+    let refused = Err(StructuralRewriteValidationError::ProgramChanged {
+        optimization: Optimization::SelectedAcyclicCallInlining,
+    });
+    let mut altered = output.as_ref().clone();
+    altered.contracts = Arc::clone(&input.contracts);
+    assert_eq!(
+        rewrite.check_postconditions(input, &altered, vec![record]),
+        refused
+    );
+
+    // Even a repeatable record must identify the right input operation.
+    let forged = InlinedCalleeRecord {
+        call_operation: semantic_vocabulary::OperationId::new(u64::MAX).unwrap(),
+        ..record
+    };
+    altered.contracts = Arc::new(input.contracts.with_inlined_callees(vec![forged]));
+    assert_eq!(
+        rewrite.check_postconditions(input, &altered, vec![forged]),
+        refused
+    );
+}
+
+#[test]
 fn reduction_rules_compose_in_catalog_order_and_obey_the_pass_budget() {
     use Optimization::{
         SelectedPressureAwareScheduling as Schedule, SelectedReductionReassociation as Regroup,
@@ -235,7 +280,10 @@ fn each_rewrite_checks_its_own_postconditions() {
         StructuralRewrite::AcyclicCallInlining,
         StructuralRewrite::PackedVectorPromotion,
     ] {
-        assert_eq!(rewrite.check_postconditions(input, input), Ok(()));
+        assert_eq!(
+            rewrite.check_postconditions(input, input, Vec::new()),
+            Ok(())
+        );
     }
     let callee_machine = input.functions[1].machine;
 
@@ -249,7 +297,7 @@ fn each_rewrite_checks_its_own_postconditions() {
     call.operands = Vec::new();
     new_call.functions[1].blocks[1].instructions.push(call);
     assert_eq!(
-        StructuralRewrite::AcyclicCallInlining.check_postconditions(input, &new_call),
+        StructuralRewrite::AcyclicCallInlining.check_postconditions(input, &new_call, Vec::new()),
         Err(StructuralRewriteValidationError::PostconditionFailed {
             optimization: Optimization::SelectedAcyclicCallInlining,
             machine: callee_machine,
@@ -263,7 +311,11 @@ fn each_rewrite_checks_its_own_postconditions() {
             target: SelectedCallTarget::Machine(input.functions[0].machine),
         };
     assert_eq!(
-        StructuralRewrite::PackedVectorPromotion.check_postconditions(input, &changed_call),
+        StructuralRewrite::PackedVectorPromotion.check_postconditions(
+            input,
+            &changed_call,
+            Vec::new()
+        ),
         Err(StructuralRewriteValidationError::PostconditionFailed {
             optimization: Optimization::SelectedPackedVectorPromotion,
             machine: input.functions[0].machine,
@@ -275,7 +327,7 @@ fn each_rewrite_checks_its_own_postconditions() {
     dangling.functions[1].blocks[0].instructions[0].operands[0].virtual_register =
         VirtualRegisterId(99);
     assert_eq!(
-        StructuralRewrite::AcyclicCallInlining.check_postconditions(input, &dangling),
+        StructuralRewrite::AcyclicCallInlining.check_postconditions(input, &dangling, Vec::new()),
         Err(StructuralRewriteValidationError::MalformedOutput {
             optimization: Optimization::SelectedAcyclicCallInlining,
             machine: callee_machine,
@@ -287,7 +339,11 @@ fn each_rewrite_checks_its_own_postconditions() {
     let mut other_entry = input.clone();
     other_entry.entry = callee_machine;
     assert_eq!(
-        StructuralRewrite::PackedVectorPromotion.check_postconditions(input, &other_entry),
+        StructuralRewrite::PackedVectorPromotion.check_postconditions(
+            input,
+            &other_entry,
+            Vec::new()
+        ),
         Err(StructuralRewriteValidationError::ProgramChanged {
             optimization: Optimization::SelectedPackedVectorPromotion
         })

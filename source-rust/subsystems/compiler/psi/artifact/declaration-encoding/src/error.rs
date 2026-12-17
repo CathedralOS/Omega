@@ -55,6 +55,7 @@ pub enum CodecError {
     AccessRamCorrespondence(String),
     AccessViewInput(terminal_psi::access::AccessViewInputError),
     MalformedMathematicalProofEvidence(&'static str),
+    InvalidOperationEvidence(String),
     InvalidIdentityFormation(String),
     MalformedProposition(PropositionError),
     IntegerWidthClosure(semantic_vocabulary::IntegerWidthClosureError),

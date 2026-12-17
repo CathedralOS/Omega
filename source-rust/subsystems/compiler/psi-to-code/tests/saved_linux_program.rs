@@ -183,6 +183,10 @@ fn saved_publication_rejects_evidence_from_another_module_or_obligation() {
     let encoded = publish(unowned).unwrap().to_bytes();
     let error = CanonicalTerminalArtifact::from_bytes(&encoded).unwrap_err();
     assert!(format!("{error}").contains("UnownedSeal"), "{error}");
+    assert!(matches!(
+        error,
+        terminal_codec::CanonicalTerminalArtifactError::Publication(_)
+    ));
 
     let mut damaged = SAVED.to_vec();
     let encoded_evidence = terminal_codec::encode_operation_evidence(evidence).unwrap();
