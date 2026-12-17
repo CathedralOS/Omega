@@ -9,6 +9,11 @@ data OmegaResultFieldPath {
     case Nested(outer: i32, inner: i32);
 }
 
+data OmegaResultCondGuard {
+    case Absent;
+    case Match(field: i32, is_ne: i32, value: i32);
+}
+
 // Parse a signed integer literal (positive or negated) in [-2147483647, 2147483647]
 // without mutating compiler status on non-literal expressions.
 machine OmegaScalarCompiler::scan_signed_bound_literal(
@@ -81,64 +86,64 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
     }
     machine record_disjunction(kind: i32, row: OmegaBinaryExpressionSyntax) {
         transition (kind >= 100000) && (kind < 104096) && (self.result_field_bound_total < 4096) {
-            true -> disj_left(row, self.resolve_result_bool_flag(source, state_index, row.left))
+            true -> disj_left(row, self.resolve_result_cond_guard(source, state_index, row.left))
             _ -> return
         }
     }
-    machine disj_left(row: OmegaBinaryExpressionSyntax, left_flag: i32) {
-        transition left_flag >= 0 {
-            true -> disj_target(left_flag, row.right)
-            _ -> disj_right(row, self.resolve_result_bool_flag(source, state_index, row.right))
+    machine disj_left(row: OmegaBinaryExpressionSyntax, left_guard: OmegaResultCondGuard) {
+        transition left_guard {
+            OmegaResultCondGuard::Match{field, is_ne, value} -> disj_target(field * 2 + is_ne, value, row.right)
+            _ -> disj_right(row, self.resolve_result_cond_guard(source, state_index, row.right))
         }
     }
-    machine disj_right(row: OmegaBinaryExpressionSyntax, right_flag: i32) {
-        transition right_flag >= 0 {
-            true -> disj_target(right_flag, row.left)
+    machine disj_right(row: OmegaBinaryExpressionSyntax, right_guard: OmegaResultCondGuard) {
+        transition right_guard {
+            OmegaResultCondGuard::Match{field, is_ne, value} -> disj_target(field * 2 + is_ne, value, row.left)
             _ -> return
         }
     }
-    machine disj_target(flag_code: i32, other: i32) {
+    machine disj_target(flag_code: i32, guard_val: i32, other: i32) {
         let node: OmegaExpressionSyntax = self.parser.expressions[other];
         transition node.kind {
-            OmegaExpressionKind::Binary -> disj_target_bin(flag_code, self.parser.binary_expressions[node.payload0])
+            OmegaExpressionKind::Binary -> disj_target_bin(flag_code, guard_val, self.parser.binary_expressions[node.payload0])
             _ -> return
         }
     }
-    machine disj_target_bin(flag_code: i32, row: OmegaBinaryExpressionSyntax) {
+    machine disj_target_bin(flag_code: i32, guard_val: i32, row: OmegaBinaryExpressionSyntax) {
         let field: i32 = self.is_result_field_binding(source, state_index, row.left);
         transition (field >= 0) && (omega_unsigned_width(self.field_types[field]) > 0) {
-            true -> disj_target_op(flag_code, field, self.field_types[field], row)
+            true -> disj_target_op(flag_code, guard_val, field, self.field_types[field], row)
             _ -> return
         }
     }
-    machine disj_target_op(flag_code: i32, field: i32, field_kind: i32, row: OmegaBinaryExpressionSyntax) {
+    machine disj_target_op(flag_code: i32, guard_val: i32, field: i32, field_kind: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
-            OmegaBinaryOperatorKind::LessEqual -> disj_target_rhs(flag_code, field, field_kind, row.right, 0)
-            OmegaBinaryOperatorKind::Less -> disj_target_rhs(flag_code, field, field_kind, row.right, 1)
+            OmegaBinaryOperatorKind::LessEqual -> disj_target_rhs(flag_code, guard_val, field, field_kind, row.right, 0)
+            OmegaBinaryOperatorKind::Less -> disj_target_rhs(flag_code, guard_val, field, field_kind, row.right, 1)
             _ -> return
         }
     }
-    machine disj_target_rhs(flag_code: i32, field: i32, field_kind: i32, right_expr: i32, strict: i32) {
+    machine disj_target_rhs(flag_code: i32, guard_val: i32, field: i32, field_kind: i32, right_expr: i32, strict: i32) {
         let slot: i32 = self.resolve_exit_upper_param(source, state_index, right_expr, field_kind);
         let first: i32 = self.state_first_parameter(state_index);
         transition slot >= first {
-            true -> push_nested_field_bound(flag_code, field, slot - first, 5, strict)
-            _ -> disj_target_slice(flag_code, field, field_kind, right_expr, strict)
+            true -> push_cond_field_bound(flag_code, field, slot - first, 5, strict, guard_val)
+            _ -> disj_target_slice(flag_code, guard_val, field, field_kind, right_expr, strict)
         }
     }
-    machine disj_target_slice(flag_code: i32, field: i32, field_kind: i32, right_expr: i32, strict: i32) {
+    machine disj_target_slice(flag_code: i32, guard_val: i32, field: i32, field_kind: i32, right_expr: i32, strict: i32) {
         let slot: i32 = self.resolve_exit_upper_slice(source, state_index, right_expr);
         let first: i32 = self.state_first_parameter(state_index);
         transition (field_kind == 64) && (slot >= first) {
-            true -> push_nested_field_bound(flag_code, field, slot - first, 6, strict)
-            _ -> disj_target_const(flag_code, field, field_kind, right_expr, strict)
+            true -> push_cond_field_bound(flag_code, field, slot - first, 6, strict, guard_val)
+            _ -> disj_target_const(flag_code, guard_val, field, field_kind, right_expr, strict)
         }
     }
-    machine disj_target_const(flag_code: i32, field: i32, field_kind: i32, right_expr: i32, strict: i32) {
+    machine disj_target_const(flag_code: i32, guard_val: i32, field: i32, field_kind: i32, right_expr: i32, strict: i32) {
         transition (omega_unsigned_width(field_kind) > 0) &&
             (self.resolve_exit_const_word(source, state_index, right_expr, field_kind) == 1) &&
             (self.literal_high == 0) && (self.literal_value >= strict) {
-            true -> push_nested_field_bound(flag_code, field, self.literal_value - strict, 7, 0)
+            true -> push_cond_field_bound(flag_code, field, self.literal_value - strict, 7, 0, guard_val)
             _ -> return
         }
     }
@@ -248,6 +253,7 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         self.result_field_bounds[self.result_field_bound_total].param_offset = param_offset;
         self.result_field_bounds[self.result_field_bound_total].is_slice_len = 0;
         self.result_field_bounds[self.result_field_bound_total].strict = 0;
+        self.result_field_bounds[self.result_field_bound_total].guard_value = 0;
         self.result_field_bound_total = self.result_field_bound_total + 1;
         transition self.result_field_bound_total < 4096 {
             true -> push_field_bound(field, param_offset, 3, 0)
@@ -275,6 +281,7 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         self.result_field_bounds[self.result_field_bound_total].param_offset = low;
         self.result_field_bounds[self.result_field_bound_total].is_slice_len = 8;
         self.result_field_bounds[self.result_field_bound_total].strict = high;
+        self.result_field_bounds[self.result_field_bound_total].guard_value = 0;
         self.result_field_bound_total = self.result_field_bound_total + 1;
         transition (high == 0) && (self.result_field_bound_total < 4096) {
             true -> push_field_bound(field, low, 2, 0)
@@ -333,6 +340,7 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         self.result_field_bounds[self.result_field_bound_total].param_offset = param_offset;
         self.result_field_bounds[self.result_field_bound_total].is_slice_len = is_slice_len;
         self.result_field_bounds[self.result_field_bound_total].strict = strict;
+        self.result_field_bounds[self.result_field_bound_total].guard_value = 0;
         self.result_field_bound_total = self.result_field_bound_total + 1;
     }
     machine push_nested_field_bound(outer: i32, field: i32, param_offset: i32, is_slice_len: i32, strict: i32) {
@@ -341,6 +349,16 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         self.result_field_bounds[self.result_field_bound_total].param_offset = param_offset;
         self.result_field_bounds[self.result_field_bound_total].is_slice_len = is_slice_len;
         self.result_field_bounds[self.result_field_bound_total].strict = strict;
+        self.result_field_bounds[self.result_field_bound_total].guard_value = 0;
+        self.result_field_bound_total = self.result_field_bound_total + 1;
+    }
+    machine push_cond_field_bound(outer: i32, field: i32, param_offset: i32, is_slice_len: i32, strict: i32, guard_val: i32) {
+        self.result_field_bounds[self.result_field_bound_total].outer_field = outer;
+        self.result_field_bounds[self.result_field_bound_total].field = field;
+        self.result_field_bounds[self.result_field_bound_total].param_offset = param_offset;
+        self.result_field_bounds[self.result_field_bound_total].is_slice_len = is_slice_len;
+        self.result_field_bounds[self.result_field_bound_total].strict = strict;
+        self.result_field_bounds[self.result_field_bound_total].guard_value = guard_val;
         self.result_field_bound_total = self.result_field_bound_total + 1;
     }
     machine dispatch_kind(kind: i32, row: OmegaBinaryExpressionSyntax) {
@@ -549,6 +567,7 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         self.result_field_bounds[self.result_field_bound_total].param_offset = offset;
         self.result_field_bounds[self.result_field_bound_total].is_slice_len = 1;
         self.result_field_bounds[self.result_field_bound_total].strict = 0;
+        self.result_field_bounds[self.result_field_bound_total].guard_value = 0;
         self.result_field_bound_total = self.result_field_bound_total + 1;
         transition true { true -> push_field_bound(-1, offset, 8, 0) }
     }
@@ -1364,65 +1383,70 @@ machine OmegaScalarCompiler::prove_result_predicate(
             (self.prove_result_predicate(source, state_index, before, result_expression, row.right) == 1);
     }
     machine disjunction(row: OmegaBinaryExpressionSyntax) {
-        let left_flag: i32 = self.resolve_result_bool_flag(source, state_index, row.left);
-        transition (result_expression >= 0) && (left_flag >= 0) {
-            true -> disj_target(left_flag / 2, left_flag % 2, row.right)
-            _ -> disjunction_right(row)
-        }
-    }
-    machine disjunction_right(row: OmegaBinaryExpressionSyntax) {
-        let right_flag: i32 = self.resolve_result_bool_flag(source, state_index, row.right);
-        transition (result_expression >= 0) && (right_flag >= 0) {
-            true -> disj_target(right_flag / 2, right_flag % 2, row.left)
+        transition result_expression >= 0 {
+            true -> disj_left(row, self.resolve_result_cond_guard(source, state_index, row.left))
             _ -> unsupported()
         }
     }
-    machine disj_target(flag_field: i32, flag_want: i32, other: i32) {
+    machine disj_left(row: OmegaBinaryExpressionSyntax, left_guard: OmegaResultCondGuard) {
+        transition left_guard {
+            OmegaResultCondGuard::Match{field, is_ne, value} -> disj_target(field, is_ne, value, row.right)
+            _ -> disj_right(row, self.resolve_result_cond_guard(source, state_index, row.right))
+        }
+    }
+    machine disj_right(row: OmegaBinaryExpressionSyntax, right_guard: OmegaResultCondGuard) {
+        transition right_guard {
+            OmegaResultCondGuard::Match{field, is_ne, value} -> disj_target(field, is_ne, value, row.left)
+            _ -> unsupported()
+        }
+    }
+    machine disj_target(guard_field: i32, guard_is_ne: i32, guard_val: i32, other: i32) {
         let node: OmegaExpressionSyntax = self.parser.expressions[other];
         transition node.kind {
-            OmegaExpressionKind::Binary -> disj_target_bin(flag_field, flag_want, self.parser.binary_expressions[node.payload0])
+            OmegaExpressionKind::Binary -> disj_target_bin(guard_field, guard_is_ne, guard_val,
+                self.parser.binary_expressions[node.payload0])
             _ -> unsupported()
         }
     }
-    machine disj_target_bin(flag_field: i32, flag_want: i32, row: OmegaBinaryExpressionSyntax) {
+    machine disj_target_bin(guard_field: i32, guard_is_ne: i32, guard_val: i32, row: OmegaBinaryExpressionSyntax) {
         let field: i32 = self.is_result_field_binding(source, state_index, row.left);
         transition (field >= 0) && (omega_unsigned_width(self.field_types[field]) > 0) {
-            true -> disj_target_op(flag_field, flag_want, field, self.field_types[field], row)
+            true -> disj_target_op(guard_field, guard_is_ne, guard_val, field, self.field_types[field], row)
             _ -> unsupported()
         }
     }
-    machine disj_target_op(flag_field: i32, flag_want: i32, field: i32, field_kind: i32, row: OmegaBinaryExpressionSyntax) {
+    machine disj_target_op(guard_field: i32, guard_is_ne: i32, guard_val: i32, field: i32, field_kind: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
-            OmegaBinaryOperatorKind::LessEqual -> disj_target_rhs(flag_field, flag_want, field, field_kind, row.right, 0)
-            OmegaBinaryOperatorKind::Less -> disj_target_rhs(flag_field, flag_want, field, field_kind, row.right, 1)
+            OmegaBinaryOperatorKind::LessEqual -> disj_target_rhs(guard_field, guard_is_ne, guard_val, field, field_kind, row.right, 0)
+            OmegaBinaryOperatorKind::Less -> disj_target_rhs(guard_field, guard_is_ne, guard_val, field, field_kind, row.right, 1)
             _ -> unsupported()
         }
     }
-    machine disj_target_rhs(flag_field: i32, flag_want: i32, field: i32, field_kind: i32, right_expr: i32, strict: i32) {
+    machine disj_target_rhs(guard_field: i32, guard_is_ne: i32, guard_val: i32, field: i32, field_kind: i32, right_expr: i32, strict: i32) {
         let slot: i32 = self.resolve_exit_upper_param(source, state_index, right_expr, field_kind);
         transition slot >= 0 {
-            true -> disj_prove(flag_field, flag_want, field, 0, slot, strict)
-            _ -> disj_target_slice(flag_field, flag_want, field, field_kind, right_expr, strict)
+            true -> disj_prove(guard_field, guard_is_ne, guard_val, field, 0, slot, strict)
+            _ -> disj_target_slice(guard_field, guard_is_ne, guard_val, field, field_kind, right_expr, strict)
         }
     }
-    machine disj_target_slice(flag_field: i32, flag_want: i32, field: i32, field_kind: i32, right_expr: i32, strict: i32) {
+    machine disj_target_slice(guard_field: i32, guard_is_ne: i32, guard_val: i32, field: i32, field_kind: i32, right_expr: i32, strict: i32) {
         let slot: i32 = self.resolve_exit_upper_slice(source, state_index, right_expr);
         transition (field_kind == 64) && (slot >= 0) {
-            true -> disj_prove(flag_field, flag_want, field, 1, slot, strict)
-            _ -> disj_target_const(flag_field, flag_want, field, field_kind, right_expr, strict)
+            true -> disj_prove(guard_field, guard_is_ne, guard_val, field, 1, slot, strict)
+            _ -> disj_target_const(guard_field, guard_is_ne, guard_val, field, field_kind, right_expr, strict)
         }
     }
-    machine disj_target_const(flag_field: i32, flag_want: i32, field: i32, field_kind: i32, right_expr: i32, strict: i32) {
+    machine disj_target_const(guard_field: i32, guard_is_ne: i32, guard_val: i32, field: i32, field_kind: i32, right_expr: i32, strict: i32) {
         transition (omega_unsigned_width(field_kind) > 0) &&
             (self.resolve_exit_const_word(source, state_index, right_expr, field_kind) == 1) &&
             (self.literal_high == 0) && (self.literal_value >= strict) {
-            true -> disj_prove(flag_field, flag_want, field, 2, self.literal_value - strict, 0)
+            true -> disj_prove(guard_field, guard_is_ne, guard_val, field, 2, self.literal_value - strict, 0)
             _ -> unsupported()
         }
     }
-    machine disj_prove(flag_field: i32, flag_want: i32, field: i32, mode: i32, slot: i32, strict: i32) {
+    machine disj_prove(guard_field: i32, guard_is_ne: i32, guard_val: i32, field: i32, mode: i32, slot: i32, strict: i32) {
         transition self.prove_result_field_flag_or_upper(source, state_index, before, result_expression,
-            flag_field, flag_want, field, mode, slot, strict,
+            guard_field, guard_is_ne, guard_val, field, mode, slot, strict,
             self.value_guard.condition, self.value_guard.truth, 8) {
             1 -> return 1
             _ -> unsupported()
@@ -4403,42 +4427,269 @@ machine OmegaScalarCompiler::sum_eq_expr_matches(
     }
 }
 
-// Decode `!result.<bool_field>`, `result.<bool_field>`, or `result.<bool_field> == <bool>`
-// into `field * 2 + want` (`want == 0` for false, `1` for true), or `-1`.
-machine OmegaScalarCompiler::resolve_result_bool_flag(
+// Decode a conditional exit guard disjunct on a record result field:
+// - `!result.<bool_field>`, `result.<bool_field>`, `result.<bool_field> ==/!= <bool>`
+//   -> Match(field, 0, want) where want in {0, 1}
+// - `result.<unsigned_field> ==/!= <const>` (or `<const> ==/!= result.<unsigned_field>`)
+//   -> Match(field, is_ne, val) where is_ne == 0 for `==`, 1 for `!=`, val >= 0.
+machine OmegaScalarCompiler::resolve_result_cond_guard(
     @mutable self, source: @[u8], state_index: i32, expression: i32
-) -> i32 {
+) -> OmegaResultCondGuard {
     let node: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition node.kind {
         OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[node.payload0])
-        OmegaExpressionKind::Path -> direct(expression, 1)
-        OmegaExpressionKind::Projection -> direct(expression, 1)
+        OmegaExpressionKind::Path -> direct_bool(expression, 1)
+        OmegaExpressionKind::Projection -> direct_bool(expression, 1)
         OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[node.payload0])
-        _ -> return -1
+        _ -> return OmegaResultCondGuard::Absent
     }
     machine unary(row: OmegaUnaryExpressionSyntax) {
         transition row.operator {
-            OmegaUnaryOperatorKind::LogicalNot -> direct(row.operand, 0)
-            _ -> return -1
+            OmegaUnaryOperatorKind::LogicalNot -> direct_bool(row.operand, 0)
+            _ -> return OmegaResultCondGuard::Absent
         }
     }
     machine binary(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
-            OmegaBinaryOperatorKind::Equal -> eq_rhs(row.left, self.parser.expressions[row.right])
-            _ -> return -1
+            OmegaBinaryOperatorKind::Equal -> compare_pair(row.left, row.right, 0)
+            OmegaBinaryOperatorKind::NotEqual -> compare_pair(row.left, row.right, 1)
+            _ -> return OmegaResultCondGuard::Absent
         }
     }
-    machine eq_rhs(lhs: i32, rhs: OmegaExpressionSyntax) {
+    machine compare_pair(lhs: i32, rhs: i32, is_ne: i32) {
+        let lfield: i32 = self.is_result_field_binding(source, state_index, lhs);
+        transition lfield >= 0 {
+            true -> compare_rhs(lfield, rhs, is_ne)
+            _ -> compare_flip(lhs, rhs, is_ne)
+        }
+    }
+    machine compare_flip(lhs: i32, rhs: i32, is_ne: i32) {
+        let rfield: i32 = self.is_result_field_binding(source, state_index, rhs);
+        transition rfield >= 0 {
+            true -> compare_rhs(rfield, lhs, is_ne)
+            _ -> return OmegaResultCondGuard::Absent
+        }
+    }
+    machine compare_rhs(field: i32, rhs: i32, is_ne: i32) {
+        let fkind: i32 = self.field_types[field];
+        transition fkind == 1 {
+            true -> compare_bool_rhs(field, self.parser.expressions[rhs], is_ne)
+            _ -> compare_unsigned_rhs(field, fkind, rhs, is_ne)
+        }
+    }
+    machine compare_bool_rhs(field: i32, rhs: OmegaExpressionSyntax, is_ne: i32) {
         transition rhs.kind {
-            OmegaExpressionKind::Boolean -> direct(lhs, rhs.payload0)
-            _ -> return -1
+            OmegaExpressionKind::Boolean -> compare_bool_val(field, rhs.payload0, is_ne)
+            _ -> return OmegaResultCondGuard::Absent
         }
     }
-    machine direct(expr: i32, want: i32) {
+    machine compare_bool_val(field: i32, bval: i32, is_ne: i32) {
+        transition is_ne {
+            1 -> return OmegaResultCondGuard::Match(field, 0, 1 - bval)
+            _ -> return OmegaResultCondGuard::Match(field, 0, bval)
+        }
+    }
+    machine compare_unsigned_rhs(field: i32, fkind: i32, rhs: i32, is_ne: i32) {
+        transition (omega_unsigned_width(fkind) > 0) &&
+            (self.resolve_exit_const_word(source, state_index, rhs, fkind) == 1) &&
+            (self.literal_high == 0) && (self.literal_value >= 0) {
+            true -> return OmegaResultCondGuard::Match(field, is_ne, self.literal_value)
+            _ -> return OmegaResultCondGuard::Absent
+        }
+    }
+    machine direct_bool(expr: i32, want: i32) {
         let field: i32 = self.is_result_field_binding(source, state_index, expr);
         transition (field >= 0) && (self.field_types[field] == 1) {
-            true -> return field * 2 + want
-            _ -> return -1
+            true -> return OmegaResultCondGuard::Match(field, 0, want)
+            _ -> return OmegaResultCondGuard::Absent
+        }
+    }
+}
+
+// Prove that a checked unsigned expression evaluates to a value != `target` (target >= 0).
+machine OmegaScalarCompiler::prove_expr_not_equal_const(
+    @mutable self, source: @[u8], state_index: i32, before: i32, value: i32,
+    target: i32, depth: i32
+) -> i32 {
+    transition (value >= 0) && (depth > 0) && (target >= 0) {
+        true -> origin_kind(self.immutable_value_source(value))
+        _ -> return 0
+    }
+    machine origin_kind(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Literal -> return self.value_payloads[origin] != target
+            OmegaCheckedValueKind::WideLiteral ->
+                return (self.wide_literal_highs[origin] != 0) || (self.value_payloads[origin] != target)
+            OmegaCheckedValueKind::MatchExpr -> match_expr(self.parser.expressions[origin])
+            OmegaCheckedValueKind::CaseMatch -> case_match_expr(self.parser.expressions[origin])
+            OmegaCheckedValueKind::CaseArmBody -> case_arm_expr(self.parser.expressions[origin])
+            OmegaCheckedValueKind::JoinedMatchValue -> joined_match(self.value_payloads[origin])
+            OmegaCheckedValueKind::Place -> place_ne(origin)
+            _ -> return 0
+        }
+    }
+    machine place_ne(origin: i32) {
+        let root: i32 = self.place_roots[origin];
+        let off: i32 = self.place_offsets[origin];
+        let fld: i32 = self.place_fields[origin];
+        let kind: i32 = self.place_types[origin];
+        transition (root >= 0) && (omega_unsigned_width(kind) > 0) {
+            true -> return ((self.value_guard.condition >= 0) &&
+                    ((self.guard_implies(OmegaGuardGoal::PlaceNotEqual(root, off, target),
+                        self.value_guard.condition, self.value_guard.truth) == 1) ||
+                     (self.guard_implies(OmegaGuardGoal::PlaceNotEqualWord(root, off, target, 0),
+                        self.value_guard.condition, self.value_guard.truth) == 1))) ||
+                (self.statement_arm_goal(state_index, before, root, off, fld, kind,
+                    OmegaGuardGoal::PlaceNotEqual(root, off, target)) == 1) ||
+                (self.statement_arm_goal(state_index, before, root, off, fld, kind,
+                    OmegaGuardGoal::PlaceNotEqualWord(root, off, target, 0)) == 1)
+            _ -> return 0
+        }
+    }
+    machine match_expr(row: OmegaExpressionSyntax) {
+        transition (row.payload1 >= 0) &&
+            (self.prove_expr_not_equal_const(source, state_index, before, row.payload1, target, depth - 1) == 1) {
+            true -> match_next(row.payload0, 1)
+            _ -> return 0
+        }
+    }
+    machine match_next(idx: i32, found: i32) {
+        transition idx >= 0 {
+            true -> match_arm(self.parser.match_arms[idx])
+            _ -> return found
+        }
+    }
+    machine match_arm(choice: OmegaValueMatchArm) {
+        transition self.prove_expr_not_equal_const(source, state_index, before, choice.value, target, depth - 1) == 1 {
+            true -> match_next(choice.next_arm, 1)
+            _ -> return 0
+        }
+    }
+    machine case_match_expr(row: OmegaExpressionSyntax) {
+        transition row.payload1 >= 0 {
+            true -> case_match_fallback(row)
+            _ -> match_next(row.payload0, 0)
+        }
+    }
+    machine case_match_fallback(row: OmegaExpressionSyntax) {
+        transition self.prove_expr_not_equal_const(source, state_index, before, row.payload1, target, depth - 1) == 1 {
+            true -> match_next(row.payload0, 1)
+            _ -> return 0
+        }
+    }
+    machine case_arm_expr(row: OmegaExpressionSyntax) {
+        let base: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement;
+        transition row.payload2 >= 0 {
+            true -> return self.prove_expr_not_equal_const(source, state_index,
+                row.payload1 - 1 - base, row.payload2, target, depth - 1)
+            _ -> case_arm_join(row)
+        }
+    }
+    machine case_arm_join(row: OmegaExpressionSyntax) {
+        transition (row.payload1 - 2 > row.payload0) && (self.is_arm_join_stmt(row.payload1 - 2) == 1) {
+            true -> joined_match(self.parser.statements[row.payload1 - 2].item_index)
+            _ -> return 0
+        }
+    }
+    machine joined_match(test: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        let end: i32 = self.parser.match_ends[test];
+        transition (test >= body.first_statement) && (end > test) &&
+            (end < body.first_statement + body.statement_count) {
+            true -> joined_walk(body.first_statement, test, test + 1, end, 0)
+            _ -> return 0
+        }
+    }
+    machine joined_walk(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32) {
+        transition cursor < limit {
+            true -> joined_inspect(first_stmt, test, cursor, limit, found, self.parser.statements[cursor])
+            _ -> return found
+        }
+    }
+    machine joined_inspect(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::CaseArmBody -> joined_walk(first_stmt, test, self.parser.arm_scope_ends[cursor], limit, found)
+            OmegaStatementKind::ArmResult -> joined_arm(first_stmt, test, cursor, limit, found, row.item_index)
+            _ -> joined_walk(first_stmt, test, cursor + 1, limit, found)
+        }
+    }
+    machine joined_arm(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32, expr: i32) {
+        transition self.arm_belongs_to_match(cursor, test) {
+            1 -> joined_prove(first_stmt, test, cursor, limit, found, expr)
+            _ -> joined_walk(first_stmt, test, cursor + 1, limit, found)
+        }
+    }
+    machine joined_prove(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32, expr: i32) {
+        transition expr >= 0 {
+            true -> joined_prove_expr(first_stmt, test, cursor, limit, expr)
+            _ -> joined_prove_join_close(first_stmt, test, cursor, limit, found)
+        }
+    }
+    machine joined_prove_expr(first_stmt: i32, test: i32, cursor: i32, limit: i32, expr: i32) {
+        transition self.prove_expr_not_equal_const(source, state_index, cursor - first_stmt, expr, target, depth - 1) == 1 {
+            true -> joined_walk(first_stmt, test, cursor + 1, limit, 1)
+            _ -> return 0
+        }
+    }
+    machine joined_prove_join_close(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32) {
+        transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
+            true -> joined_walk(first_stmt, test, cursor + 1, limit, found)
+            _ -> return 0
+        }
+    }
+}
+
+// Check whether the active guard or enclosing statement match discharges the
+// guard disjunct of conditional result-field bound `b` on immutable local `lroot`.
+machine OmegaScalarCompiler::result_cond_guard_discharged(
+    @mutable self, state_index: i32, before: i32, lroot: i32,
+    b: OmegaResultFieldBound, guard: i32, truth: i32
+) -> i32 {
+    let gfield: i32 = b.outer_field / 2;
+    let is_ne: i32 = b.outer_field % 2;
+    let gval: i32 = b.guard_value;
+    let foff: i32 = self.field_offsets[gfield];
+    let fkind: i32 = self.field_types[gfield];
+    transition fkind == 1 {
+        true -> check_one(gfield, foff, 1, OmegaGuardGoal::PlaceBool(lroot, foff, 1 - gval))
+        _ -> check_unsigned(gfield, foff, fkind, is_ne, gval)
+    }
+    machine check_unsigned(gf: i32, off: i32, kind: i32, ne: i32, val: i32) {
+        transition (omega_unsigned_width(kind) > 0) && (val >= 0) {
+            true -> dispatch_unsigned(gf, off, kind, ne, val)
+            _ -> return 0
+        }
+    }
+    machine dispatch_unsigned(gf: i32, off: i32, kind: i32, ne: i32, val: i32) {
+        transition ne {
+            1 -> check_one(gf, off, kind, OmegaGuardGoal::Interval(lroot, off, val, val))
+            _ -> check_ne_direct(gf, off, kind, val)
+        }
+    }
+    machine check_one(gf: i32, off: i32, kind: i32, goal: OmegaGuardGoal) {
+        return ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
+            (self.statement_arm_goal(state_index, before, lroot, off, gf, kind, goal) == 1);
+    }
+    machine check_ne_direct(gf: i32, off: i32, kind: i32, val: i32) {
+        let g1: OmegaGuardGoal = OmegaGuardGoal::PlaceNotEqual(lroot, off, val);
+        transition ((guard >= 0) && (self.guard_implies(g1, guard, truth) == 1)) ||
+            (self.statement_arm_goal(state_index, before, lroot, off, gf, kind, g1) == 1) {
+            true -> return 1
+            _ -> check_ne_word(gf, off, kind, val)
+        }
+    }
+    machine check_ne_word(gf: i32, off: i32, kind: i32, val: i32) {
+        let g2: OmegaGuardGoal = OmegaGuardGoal::PlaceNotEqualWord(lroot, off, val, 0);
+        transition ((guard >= 0) && (self.guard_implies(g2, guard, truth) == 1)) ||
+            (self.statement_arm_goal(state_index, before, lroot, off, gf, kind, g2) == 1) {
+            true -> return 1
+            _ -> check_ne_pos(gf, off, kind, val)
+        }
+    }
+    machine check_ne_pos(gf: i32, off: i32, kind: i32, val: i32) {
+        transition val == 0 {
+            true -> check_one(gf, off, kind, OmegaGuardGoal::Interval(lroot, off, 1, -1))
+            _ -> return 0
         }
     }
 }
@@ -4771,11 +5022,12 @@ machine OmegaScalarCompiler::prove_result_field_exact_const(
     }
 }
 
-// Prove `(value.<flag_field> == flag_want) || (value.<target_field> <(<|=) target)`
+// Prove `(value.<guard_field> ==/!= guard_val) || (value.<target_field> <(<|=) target)`
 // on every reachable leaf record expression. `target_mode`: 0 param, 1 slice.length, 2 const max.
 machine OmegaScalarCompiler::prove_result_field_flag_or_upper(
     @mutable self, source: @[u8], state_index: i32, before: i32, value: i32,
-    flag_field: i32, flag_want: i32, target_field: i32, target_mode: i32, target_slot: i32,
+    guard_field: i32, guard_is_ne: i32, guard_val: i32,
+    target_field: i32, target_mode: i32, target_slot: i32,
     strict: i32, guard: i32, truth: i32, depth: i32
 ) -> i32 {
     transition (value >= 0) && (depth > 0) {
@@ -4810,8 +5062,8 @@ machine OmegaScalarCompiler::prove_result_field_flag_or_upper(
         }
     }
     machine call_cond_row(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
-        transition (b.outer_field == flag_field * 2 + flag_want) && (b.field == target_field) &&
-            (b.is_slice_len == 5 + target_mode) && (b.strict >= strict) {
+        transition (b.outer_field == guard_field * 2 + guard_is_ne) && (b.guard_value == guard_val) &&
+            (b.field == target_field) && (b.is_slice_len == 5 + target_mode) && (b.strict >= strict) {
             true -> call_cond_check(callee, crow, offset, b)
             _ -> call_cond_scan(callee, crow, offset + 1)
         }
@@ -4861,21 +5113,40 @@ machine OmegaScalarCompiler::prove_result_field_flag_or_upper(
         }
     }
     machine record_flag_check(row: OmegaStructLiteralSyntax, offset: i32) {
-        transition self.struct_field_slots[row.first_field + offset] == flag_field {
+        transition self.struct_field_slots[row.first_field + offset] == guard_field {
             true -> record_flag_value(row, self.parser.struct_literal_fields[row.first_field + offset].value)
             _ -> record_flag_scan(row, offset + 1)
         }
     }
     machine record_flag_omitted(row: OmegaStructLiteralSyntax) {
-        transition (row.has_omission == 1) && (flag_want == 0) {
+        transition (row.has_omission == 1) &&
+            (((guard_is_ne == 0) && (guard_val == 0)) || ((guard_is_ne == 1) && (guard_val != 0))) {
             true -> return 1
             _ -> prove_target_only(guard, truth)
         }
     }
     machine record_flag_value(row: OmegaStructLiteralSyntax, fv: i32) {
-        transition self.prove_expr_exact_const(source, state_index, before, fv, flag_want, 0, depth - 1) {
+        transition guard_is_ne {
+            1 -> record_flag_ne(fv)
+            _ -> record_flag_eq(row, fv)
+        }
+    }
+    machine record_flag_ne(fv: i32) {
+        transition self.prove_expr_not_equal_const(source, state_index, before, fv, guard_val, depth - 1) {
             1 -> return 1
-            _ -> record_target_guard(row, fv)
+            _ -> prove_target_only(guard, truth)
+        }
+    }
+    machine record_flag_eq(row: OmegaStructLiteralSyntax, fv: i32) {
+        transition self.prove_expr_exact_const(source, state_index, before, fv, guard_val, 0, depth - 1) {
+            1 -> return 1
+            _ -> record_flag_bool_assume(row, fv)
+        }
+    }
+    machine record_flag_bool_assume(row: OmegaStructLiteralSyntax, fv: i32) {
+        transition self.field_types[guard_field] == 1 {
+            true -> record_target_guard(row, fv)
+            _ -> prove_target_only(guard, truth)
         }
     }
     machine record_target_guard(row: OmegaStructLiteralSyntax, fv: i32) {
@@ -4912,7 +5183,7 @@ machine OmegaScalarCompiler::prove_result_field_flag_or_upper(
         let outer: OmegaBranchFact = self.value_guard;
         let first: i32 = self.first_operand_fact;
         let count: i32 = self.operand_fact_count;
-        self.enter_branch_outcome(state_index, fv, 1 - flag_want, 1);
+        self.enter_branch_outcome(state_index, fv, 1 - guard_val, 1);
         let ok: i32 = self.prove_result_field_const_upper(source, state_index, before, value,
             target_field, target_slot, self.value_guard.condition, self.value_guard.truth, depth - 1);
         self.restore_branch_scope(outer, first, count);
@@ -4922,7 +5193,7 @@ machine OmegaScalarCompiler::prove_result_field_flag_or_upper(
         let outer: OmegaBranchFact = self.value_guard;
         let first: i32 = self.first_operand_fact;
         let count: i32 = self.operand_fact_count;
-        self.enter_branch_outcome(state_index, fv, 1 - flag_want, 1);
+        self.enter_branch_outcome(state_index, fv, 1 - guard_val, 1);
         let ok: i32 = self.prove_result_field_param_upper(source, state_index, before, value,
             target_field, target_slot, target_mode, strict, self.value_guard.condition, self.value_guard.truth, depth - 1);
         self.restore_branch_scope(outer, first, count);
@@ -4959,7 +5230,7 @@ machine OmegaScalarCompiler::prove_result_field_flag_or_upper(
         self.expire_volatile_facts(state_index);
         self.enter_branch_outcome(state_index, ag, at, 1);
         let ok: i32 = self.prove_result_field_flag_or_upper(source, state_index, before, choice.value,
-            flag_field, flag_want, target_field, target_mode, target_slot, strict,
+            guard_field, guard_is_ne, guard_val, target_field, target_mode, target_slot, strict,
             self.value_guard.condition, self.value_guard.truth, depth - 1);
         self.restore_branch_scope(outer, first, count);
         transition ok {
@@ -4980,7 +5251,7 @@ machine OmegaScalarCompiler::prove_result_field_flag_or_upper(
         self.expire_volatile_facts(state_index);
         self.enter_branch_outcome(state_index, cond, 0, 1);
         let ok: i32 = self.prove_result_field_flag_or_upper(source, state_index, before, fallback,
-            flag_field, flag_want, target_field, target_mode, target_slot, strict,
+            guard_field, guard_is_ne, guard_val, target_field, target_mode, target_slot, strict,
             self.value_guard.condition, self.value_guard.truth, depth - 1);
         self.restore_branch_scope(outer, first, count);
         return ok;
@@ -4993,7 +5264,7 @@ machine OmegaScalarCompiler::prove_result_field_flag_or_upper(
     }
     machine case_match_fallback(row: OmegaExpressionSyntax) {
         transition self.prove_result_field_flag_or_upper(source, state_index, before, row.payload1,
-            flag_field, flag_want, target_field, target_mode, target_slot, strict, guard, truth, depth - 1) {
+            guard_field, guard_is_ne, guard_val, target_field, target_mode, target_slot, strict, guard, truth, depth - 1) {
             1 -> case_match_next(row.payload0, 1)
             _ -> return 0
         }
@@ -5006,7 +5277,7 @@ machine OmegaScalarCompiler::prove_result_field_flag_or_upper(
     }
     machine case_match_arm(choice: OmegaValueMatchArm) {
         transition self.prove_result_field_flag_or_upper(source, state_index, before, choice.value,
-            flag_field, flag_want, target_field, target_mode, target_slot, strict, guard, truth, depth - 1) {
+            guard_field, guard_is_ne, guard_val, target_field, target_mode, target_slot, strict, guard, truth, depth - 1) {
             1 -> case_match_next(choice.next_arm, 1)
             _ -> return 0
         }
@@ -5024,7 +5295,7 @@ machine OmegaScalarCompiler::prove_result_field_flag_or_upper(
         let count: i32 = self.operand_fact_count;
         self.expire_volatile_facts(state_index);
         let ok: i32 = self.prove_result_field_flag_or_upper(source, state_index, arm_before, arm_val,
-            flag_field, flag_want, target_field, target_mode, target_slot, strict,
+            guard_field, guard_is_ne, guard_val, target_field, target_mode, target_slot, strict,
             self.value_guard.condition, self.value_guard.truth, depth - 1);
         self.restore_branch_scope(outer, first, count);
         return ok;
@@ -5075,7 +5346,7 @@ machine OmegaScalarCompiler::prove_result_field_flag_or_upper(
         let count: i32 = self.operand_fact_count;
         self.expire_volatile_facts(state_index);
         let ok: i32 = self.prove_result_field_flag_or_upper(source, state_index, cursor - first_stmt, expr,
-            flag_field, flag_want, target_field, target_mode, target_slot, strict,
+            guard_field, guard_is_ne, guard_val, target_field, target_mode, target_slot, strict,
             self.value_guard.condition, self.value_guard.truth, depth - 1);
         self.restore_branch_scope(outer, first, count);
         transition ok {
@@ -5093,7 +5364,7 @@ machine OmegaScalarCompiler::prove_result_field_flag_or_upper(
         let origin: i32 = self.immutable_value_source(value);
         transition (origin >= 0) && (origin != value) {
             true -> return self.prove_result_field_flag_or_upper(source, state_index, before, origin,
-                flag_field, flag_want, target_field, target_mode, target_slot, strict, guard, truth, depth - 1)
+                guard_field, guard_is_ne, guard_val, target_field, target_mode, target_slot, strict, guard, truth, depth - 1)
             _ -> prove_target_only(guard, truth)
         }
     }
@@ -5146,17 +5417,8 @@ machine OmegaScalarCompiler::prove_local_struct_field_cond_upper(
         }
     }
     machine call_cond(callee: i32, row: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, arg: i32) {
-        transition (b.outer_field >= 0) && (b.is_slice_len == 5 + is_slice_len) {
-            true -> call_flag(callee, row, offset, b.outer_field / 2, b.outer_field % 2, arg)
-            _ -> call_scan(callee, row, offset + 1)
-        }
-    }
-    machine call_flag(callee: i32, row: OmegaCallExpressionSyntax, offset: i32, flag_field: i32, flag_want: i32, arg: i32) {
-        let foff: i32 = self.field_offsets[flag_field];
-        transition ((guard >= 0) &&
-                (self.guard_implies(OmegaGuardGoal::PlaceBool(lroot, foff, 1 - flag_want), guard, truth) == 1)) ||
-            (self.statement_arm_goal(state_index, before, lroot, foff, flag_field, 1,
-                OmegaGuardGoal::PlaceBool(lroot, foff, 1 - flag_want)) == 1) {
+        transition (b.outer_field >= 0) && (b.is_slice_len == 5 + is_slice_len) &&
+            (self.result_cond_guard_discharged(state_index, before, lroot, b, guard, truth) == 1) {
             true -> call_arg(callee, row, offset, arg)
             _ -> call_scan(callee, row, offset + 1)
         }
@@ -5258,17 +5520,8 @@ machine OmegaScalarCompiler::prove_local_struct_field_strict_below_max(
         }
     }
     machine call_cond(callee: i32, offset: i32, b: OmegaResultFieldBound) {
-        transition (b.outer_field >= 0) && ((b.is_slice_len == 5) || (b.is_slice_len == 6)) {
-            true -> call_flag(callee, offset, b.outer_field / 2, b.outer_field % 2)
-            _ -> call_scan(callee, offset + 1)
-        }
-    }
-    machine call_flag(callee: i32, offset: i32, flag_field: i32, flag_want: i32) {
-        let foff: i32 = self.field_offsets[flag_field];
-        transition ((guard >= 0) &&
-                (self.guard_implies(OmegaGuardGoal::PlaceBool(lroot, foff, 1 - flag_want), guard, truth) == 1)) ||
-            (self.statement_arm_goal(state_index, before, lroot, foff, flag_field, 1,
-                OmegaGuardGoal::PlaceBool(lroot, foff, 1 - flag_want)) == 1) {
+        transition (b.outer_field >= 0) && ((b.is_slice_len == 5) || (b.is_slice_len == 6)) &&
+            (self.result_cond_guard_discharged(state_index, before, lroot, b, guard, truth) == 1) {
             true -> return 1
             _ -> call_scan(callee, offset + 1)
         }

@@ -2328,17 +2328,8 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine rf_bound_cond(lroot: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
         transition (lroot >= 65536) && (lroot < 81920) && (fld >= 0) &&
             (self.place_offsets[left] == self.field_offsets[fld]) && (b.outer_field >= 0) &&
-            (b.field == fld) && ((b.is_slice_len == 5) || (b.is_slice_len == 6)) && (b.param_offset < crow.argument_count) {
-            true -> rf_bound_cond_flag(lroot, fld, callee, crow, offset, b, b.outer_field / 2, b.outer_field % 2)
-            _ -> rf_scan(lroot, fld, callee, crow, offset + 1)
-        }
-    }
-    machine rf_bound_cond_flag(lroot: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, flag_field: i32, flag_want: i32) {
-        let foff: i32 = self.field_offsets[flag_field];
-        transition ((guard >= 0) &&
-                (self.guard_implies(OmegaGuardGoal::PlaceBool(lroot, foff, 1 - flag_want), guard, truth) == 1)) ||
-            (self.statement_arm_goal(state_index, before, lroot, foff, flag_field, 1,
-                OmegaGuardGoal::PlaceBool(lroot, foff, 1 - flag_want)) == 1) {
+            (b.field == fld) && ((b.is_slice_len == 5) || (b.is_slice_len == 6)) && (b.param_offset < crow.argument_count) &&
+            (self.result_cond_guard_discharged(state_index, before, lroot, b, guard, truth) == 1) {
             true -> rf_bound_cond_dispatch(lroot, fld, callee, crow, offset, b)
             _ -> rf_scan(lroot, fld, callee, crow, offset + 1)
         }
@@ -3927,17 +3918,8 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine rf_len_cond(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
         transition (lroot >= 65536) && (lroot < 81920) && (fld >= 0) &&
             (self.place_offsets[index] == self.field_offsets[fld]) && (b.outer_field >= 0) &&
-            (b.field == fld) && ((b.is_slice_len == 5) || (b.is_slice_len == 6)) && (b.param_offset < crow.argument_count) {
-            true -> rf_len_cond_flag(lroot, origin, fld, callee, crow, offset, b, b.outer_field / 2, b.outer_field % 2)
-            _ -> rf_len_scan(lroot, origin, fld, callee, crow, offset + 1)
-        }
-    }
-    machine rf_len_cond_flag(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, flag_field: i32, flag_want: i32) {
-        let foff: i32 = self.field_offsets[flag_field];
-        transition ((guard >= 0) &&
-                (self.guard_implies(OmegaGuardGoal::PlaceBool(lroot, foff, 1 - flag_want), guard, truth) == 1)) ||
-            (self.statement_arm_goal(state_index, before, lroot, foff, flag_field, 1,
-                OmegaGuardGoal::PlaceBool(lroot, foff, 1 - flag_want)) == 1) {
+            (b.field == fld) && ((b.is_slice_len == 5) || (b.is_slice_len == 6)) && (b.param_offset < crow.argument_count) &&
+            (self.result_cond_guard_discharged(state_index, before, lroot, b, guard, truth) == 1) {
             true -> rf_len_cond_dispatch(lroot, origin, fld, callee, crow, offset, b)
             _ -> rf_len_scan(lroot, origin, fld, callee, crow, offset + 1)
         }

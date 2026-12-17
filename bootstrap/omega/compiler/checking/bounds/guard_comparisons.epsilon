@@ -437,6 +437,16 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
             OmegaGuardGoal::PlaceModuloEqual{root, offset, field, divisor, remainder} ->
                 return (self.guard_place_modulo_equal(row.left, row.right, root, offset, field, divisor, remainder) == 1) ||
                        (self.guard_place_modulo_equal(row.right, row.left, root, offset, field, divisor, remainder) == 1)
+            OmegaGuardGoal::Interval{root, offset, minimum, maximum} ->
+                equal_interval(row, root, offset, minimum, maximum)
+            _ -> equal_left(row)
+        }
+    }
+    machine equal_interval(row: OmegaBinaryExpressionSyntax, root: i32, offset: i32, minimum: i32, maximum: i32) {
+        transition (minimum >= 0) && (minimum == maximum) &&
+            (((self.guard_place(row.left, root, offset) == 1) && (self.literal_equals_word(row.right, minimum, 0) == 1)) ||
+             ((self.guard_place(row.right, root, offset) == 1) && (self.literal_equals_word(row.left, minimum, 0) == 1))) {
+            true -> return 1
             _ -> equal_left(row)
         }
     }

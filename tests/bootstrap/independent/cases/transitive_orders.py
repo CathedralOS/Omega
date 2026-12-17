@@ -25455,6 +25455,323 @@ machine main() -> u8 reaches none {
     )
 
 
+def scalar_cond_result_field_bounds_cases():
+    def neg_case(name, src, status, needle):
+        pkt, _, _, _ = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        idx = src.index(needle)
+        arena_len = int.from_bytes(pkt[32:36], "little")
+        arena = pkt[-arena_len:]
+        src_start = arena.index(src)
+        return (name, pkt, (status, src_start + idx))
+
+    pos_slice = b"""
+const STATUS_OK: u8 = 0u8;
+const STATUS_MISSING: u8 = 1u8;
+const STATUS_READY: u8 = 2u8;
+const STATUS_FAIL: u8 = 9u8;
+
+data RejoinRes [copy] {
+    status: u8;
+    matched_index: u64;
+}
+data CountRes [copy] {
+    count: u64;
+    index: u64;
+}
+data FlagRes [copy] {
+    flag: bool;
+    index: u64;
+}
+
+machine scan_rejoin(
+    rows: @[u64],
+    target: u64,
+    idx: u64,
+    found: bool,
+    found_idx: u64
+) -> RejoinRes
+    reaches none
+    requires idx <= rows.length
+    requires !found || found_idx < rows.length
+    ensures result.status != STATUS_OK || result.matched_index < rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        false -> match found {
+            true -> RejoinRes { status: STATUS_OK, matched_index: found_idx },
+            false -> RejoinRes { status: STATUS_MISSING, matched_index: 0u64 }
+        },
+        true -> match rows[idx] == target {
+            true -> scan_rejoin(rows, target, idx + 1u64, true, idx),
+            false -> scan_rejoin(rows, target, idx + 1u64, found, found_idx)
+        }
+    }
+}
+
+machine wrapper_rejoin(rows: @[u64], target: u64) -> RejoinRes
+    reaches none
+    ensures result.status != STATUS_OK || result.matched_index < rows.length
+{
+    let r: RejoinRes = scan_rejoin(rows, target, 0u64, false, 0u64);
+    match r.status != STATUS_OK {
+        true -> r,
+        false -> {
+            let v: u64 = rows[r.matched_index];
+            match v == target {
+                true -> r,
+                false -> RejoinRes { status: STATUS_MISSING, matched_index: 0u64 }
+            }
+        }
+    }
+}
+
+machine find_nonzero_count(rows: @[u64]) -> CountRes
+    reaches none
+    ensures result.count == 0u64 || result.index < rows.length
+{
+    match rows.length > 0u64 {
+        true -> CountRes { count: 1u64, index: 0u64 },
+        false -> CountRes { count: 0u64, index: 0u64 }
+    }
+}
+
+machine find_ready_status(rows: @[u64]) -> RejoinRes
+    reaches none
+    ensures result.status != STATUS_READY || result.matched_index < rows.length
+{
+    match rows.length > 1u64 {
+        true -> RejoinRes { status: STATUS_READY, matched_index: 1u64 },
+        false -> RejoinRes { status: STATUS_FAIL, matched_index: 0u64 }
+    }
+}
+
+machine find_flag_ne(rows: @[u64]) -> FlagRes
+    reaches none
+    ensures result.flag != true || result.index < rows.length
+{
+    match rows.length > 0u64 {
+        true -> FlagRes { flag: true, index: 0u64 },
+        false -> FlagRes { flag: false, index: 0u64 }
+    }
+}
+
+machine main() -> u8 reaches none {
+    let rows: [u64; 3] = [10u64, 20u64, 12u64];
+    let r1: RejoinRes = wrapper_rejoin(@rows[..], 12u64);
+    let v1: u64 = match r1.status != STATUS_OK {
+        true -> 0u64,
+        false -> rows[r1.matched_index]
+    };
+    let r2: CountRes = find_nonzero_count(@rows[..]);
+    let v2: u64 = match r2.count > 0u64 {
+        true -> rows[r2.index],
+        false -> 0u64
+    };
+    let v2b: u64 = match r2.count != 0u64 {
+        true -> rows[r2.index],
+        false -> 0u64
+    };
+    let r3: RejoinRes = find_ready_status(@rows[..]);
+    let v3: u64 = match r3.status == STATUS_READY {
+        true -> rows[r3.matched_index],
+        false -> 0u64
+    };
+    let r4: FlagRes = find_flag_ne(@rows[..]);
+    let v4: u64 = match r4.flag {
+        true -> rows[r4.index],
+        false -> 0u64
+    };
+    match v1 == 12u64 && v2 == 10u64 && v2b == 10u64 && v3 == 20u64 && v4 == 10u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    pos_param_const = b"""
+data Res [copy] {
+    status: u8;
+    pos: u64;
+}
+
+machine bounded_param(limit: u64, ok: bool) -> Res
+    reaches none
+    ensures result.status != 2u8 || result.pos <= limit
+{
+    match ok {
+        true -> Res { status: 2u8, pos: limit },
+        false -> Res { pos: 999u64, .. }
+    }
+}
+
+machine bounded_const(v: u64) -> Res
+    reaches none
+    ensures result.status != 0u8 || result.pos < 16u64
+{
+    match v < 16u64 {
+        true -> Res { status: 0u8, pos: v },
+        false -> Res { status: 1u8, pos: v }
+    }
+}
+
+machine main() -> u8 reaches none {
+    let a: Res = bounded_param(40u64, true);
+    let b: Res = bounded_const(2u64);
+    let x: u64 = match a.status == 2u8 {
+        true -> a.pos,
+        false -> 0u64
+    };
+    let y: u64 = match b.status == 0u8 {
+        true -> b.pos,
+        false -> 0u64
+    };
+    match x == 40u64 && y == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_cases = [
+        neg_case(
+            "cond-ne-guard-wrong-const-in-literal-refused",
+            b"data R [copy] { status: u8; index: u64; }\n"
+            b"machine bad(rows: @[u64], extra: u64) -> R reaches none\n"
+            b"    ensures result.status != 0u8 || result.index < rows.length\n"
+            b"{ R { status: 0u8, index: extra } }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"ensures result.status != 0u8 || result.index < rows.length",
+        ),
+        neg_case(
+            "cond-eq-guard-wrong-const-in-literal-refused",
+            b"data R [copy] { count: u64; index: u64; }\n"
+            b"machine bad(rows: @[u64], extra: u64) -> R reaches none\n"
+            b"    ensures result.count == 0u64 || result.index < rows.length\n"
+            b"{ R { count: 1u64, index: extra } }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"ensures result.count == 0u64 || result.index < rows.length",
+        ),
+        neg_case(
+            "cond-ne-consumer-wrong-branch-refused",
+            b"data R [copy] { status: u8; index: u64; }\n"
+            b"machine find(rows: @[u64]) -> R reaches none\n"
+            b"    ensures result.status != 0u8 || result.index < rows.length\n"
+            b"{ R { status: 1u8, index: 99u64 } }\n"
+            b"machine bad(rows: @[u64]) -> u64 reaches none {\n"
+            b"    let r: R = find(rows);\n"
+            b"    match r.status != 0u8 { true -> rows[r.index], false -> 0u64 }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"rows[r.index]",
+        ),
+        neg_case(
+            "cond-ne-consumer-wrong-const-guard-refused",
+            b"data R [copy] { status: u8; index: u64; }\n"
+            b"machine find(rows: @[u64]) -> R reaches none\n"
+            b"    ensures result.status != 2u8 || result.index < rows.length\n"
+            b"{ R { status: 3u8, index: 99u64 } }\n"
+            b"machine bad(rows: @[u64]) -> u64 reaches none {\n"
+            b"    let r: R = find(rows);\n"
+            b"    match r.status == 3u8 { true -> rows[r.index], false -> 0u64 }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"rows[r.index]",
+        ),
+        neg_case(
+            "cond-eq-consumer-wrong-branch-refused",
+            b"data R [copy] { count: u64; index: u64; }\n"
+            b"machine find(rows: @[u64]) -> R reaches none\n"
+            b"    ensures result.count == 0u64 || result.index < rows.length\n"
+            b"{ R { count: 0u64, index: 99u64 } }\n"
+            b"machine bad(rows: @[u64]) -> u64 reaches none {\n"
+            b"    let r: R = find(rows);\n"
+            b"    match r.count == 0u64 { true -> rows[r.index], false -> 0u64 }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"rows[r.index]",
+        ),
+        neg_case(
+            "cond-eq-consumer-wrong-const-refused",
+            b"data R [copy] { count: u64; index: u64; }\n"
+            b"machine find(rows: @[u64]) -> R reaches none\n"
+            b"    ensures result.count == 2u64 || result.index < rows.length\n"
+            b"{ R { count: 2u64, index: 99u64 } }\n"
+            b"machine bad(rows: @[u64]) -> u64 reaches none {\n"
+            b"    let r: R = find(rows);\n"
+            b"    match r.count != 3u64 { true -> rows[r.index], false -> 0u64 }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"rows[r.index]",
+        ),
+        neg_case(
+            "cond-ne-call-mismatch-guard-const-refused",
+            b"data R [copy] { status: u8; index: u64; }\n"
+            b"machine find(rows: @[u64]) -> R reaches none\n"
+            b"    ensures result.status != 1u8 || result.index < rows.length\n"
+            b"{ R { status: 0u8, index: 99u64 } }\n"
+            b"machine bad(rows: @[u64]) -> R reaches none\n"
+            b"    ensures result.status != 0u8 || result.index < rows.length\n"
+            b"{ find(rows) }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"ensures result.status != 0u8 || result.index < rows.length",
+        ),
+        neg_case(
+            "cond-ne-call-mismatch-op-refused",
+            b"data R [copy] { status: u8; index: u64; }\n"
+            b"machine find(rows: @[u64]) -> R reaches none\n"
+            b"    ensures result.status == 0u8 || result.index < rows.length\n"
+            b"{ R { status: 0u8, index: 99u64 } }\n"
+            b"machine bad(rows: @[u64]) -> R reaches none\n"
+            b"    ensures result.status != 0u8 || result.index < rows.length\n"
+            b"{ find(rows) }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"ensures result.status != 0u8 || result.index < rows.length",
+        ),
+        neg_case(
+            "cond-ne-omitted-zero-not-ne-zero-refused",
+            b"data R [copy] { status: u8; index: u64; }\n"
+            b"machine bad(rows: @[u64], extra: u64) -> R reaches none\n"
+            b"    ensures result.status != 0u8 || result.index < rows.length\n"
+            b"{ R { index: extra, .. } }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"ensures result.status != 0u8 || result.index < rows.length",
+        ),
+        neg_case(
+            "cond-bool-ne-wrong-branch-refused",
+            b"data R [copy] { flag: bool; index: u64; }\n"
+            b"machine find(rows: @[u64]) -> R reaches none\n"
+            b"    ensures result.flag != true || result.index < rows.length\n"
+            b"{ R { flag: false, index: 99u64 } }\n"
+            b"machine bad(rows: @[u64]) -> u64 reaches none {\n"
+            b"    let r: R = find(rows);\n"
+            b"    match !r.flag { true -> rows[r.index], false -> 0u64 }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"rows[r.index]",
+        ),
+    ]
+
+    return (
+        [
+            ("scalar-cond-result-field-ne-and-eq-slice-bounds",
+             encode([("app", 1)], [], [(0, pos_slice)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("scalar-cond-result-field-param-and-const-bounds",
+             encode([("app", 1)], [], [(0, pos_param_const)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -25848,6 +26165,9 @@ if __name__ == "__main__":
     cf_pr127_pos, cf_pr127_neg = const_fields_payload_sum_membership_and_case_match_result_bounds_cases()
     programs.extend(cf_pr127_pos)
     refusals.extend(cf_pr127_neg)
+    sc_pr128_pos, sc_pr128_neg = scalar_cond_result_field_bounds_cases()
+    programs.extend(sc_pr128_pos)
+    refusals.extend(sc_pr128_neg)
     run_cases(__doc__, programs, refusals)
 
 
