@@ -51,5 +51,18 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "mathematical/arithmetic/ieee_order_div_sqrt_and_narrow" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "mathematical/arithmetic/integer_arithmetic" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "mathematical/term/quotient_and_levels" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "claims/closed-conformances" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "claims/closed-reach" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "claims/complete-claims" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "claims/fixed-index-symmetry" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "claims/inhabitation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "claims/theorem-data-subjects" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "claims/theorems" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "membership_facts/analysis" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "membership_facts/contracts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "membership_facts/inputs" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "membership_facts/promises" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "membership_facts/state" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "membership_facts/validation" }));
     _ = builder.tests.group::<|pf_tests|::PsiSemanticsProofsTests::run>();
 }
