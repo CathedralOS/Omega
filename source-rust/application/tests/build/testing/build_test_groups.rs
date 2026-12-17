@@ -127,6 +127,54 @@ fn build_project(source: &str, expected_sum: &str, target: &str, flags: &[&str])
 const GROUP: &str = "    _ = builder.tests.group::<|app|::Tests::arithmetic>();";
 
 #[test]
+fn shared_test_roots_run_distinct_entries_and_isolate_a_rejected_sibling() {
+    let build = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "shared_roots" };
+    _ = builder.tests.group::<|app|::Tests::check>();
+}"#;
+    for (value, accepted) in [("1u64", true), ("0u64", false)] {
+        let source = format!(
+            r#"trait Tests {{ machine check(); }}
+machine first() satisfies Tests::check {{}}
+machine second() satisfies Tests::check {{ _ = checked_value(); }}
+machine checked_value() -> u64 ensures result > 0u64 {{ {value} }}"#
+        );
+        let scratch = project::stage(
+            "shared-roots",
+            &[("build.omg", build), ("main.omg", &source)],
+        );
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+            .env("OMEGA_TEST_TIMINGS", "1")
+            .args(["run", "--tests", "build.omg"])
+            .current_dir(scratch.path())
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("omega runs");
+        let report = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), accepted, "{report}");
+        if accepted {
+            assert!(
+                report.contains("cohorts=1 cohort_tests=2 single_tests=0"),
+                "{report}"
+            );
+            assert_eq!(
+                report.matches("passed on Psi interpreter").count(),
+                2,
+                "{report}"
+            );
+        } else {
+            assert!(report.contains("cohort_fallback"), "{report}");
+            assert!(
+                report.contains("cannot prove ensures contract for exit from checked_value")
+                    && !report.contains("passed on Psi interpreter"),
+                "{report}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_local_test_group_retains_its_tag() {
     let registration = r#"
     let group: TestGroup = builder.tests.group::<|app|::Tests::arithmetic>();
@@ -783,21 +831,30 @@ machine build(builder: @mutable BuildPlan) {{
         "group-service-inputs",
         &[
             ("build.omg", &app_build),
-            ("main.omg", app_main),
+            (
+                "main.omg",
+                &format!(
+                    "{app_main}\nmachine other_override() satisfies Tests::reading reaches none crashes? Trap {{ expect(41u8); }}\nmachine other_default() satisfies Tests::sibling reaches none crashes? Trap {{ expect(17u8); }}"
+                ),
+            ),
             ("kit/build.omg", kit_build),
             ("kit/main.omg", kit_main),
         ],
     );
-    let output = project::omega(
-        scratch.path(),
-        &["build", "--compare-tests", "--target", target, "build.omg"],
-    );
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+        .env("OMEGA_TEST_TIMINGS", "1")
+        .args(["build", "--compare-tests", "--target", target, "build.omg"])
+        .current_dir(scratch.path())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("omega runs");
     let report = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{report}");
     assert!(
         report.contains("test `selected_group_uses_override` in group `Tests::reading`")
             && report.contains("test `sibling_uses_default` in group `Tests::sibling`")
-            && report.matches("native/Psi comparison agrees").count() == 2,
+            && report.matches("native/Psi comparison agrees").count() == 4
+            && report.contains("cohorts=2 cohort_tests=4 single_tests=0"),
         "{report}"
     );
 }

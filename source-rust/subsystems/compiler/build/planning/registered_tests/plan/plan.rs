@@ -43,6 +43,7 @@ pub(super) struct PlannedTestAdapter {
 
 pub(super) struct PlannedTestRoot {
     pub(super) group: String,
+    pub(super) tags: Vec<String>,
     pub(super) name: String,
     pub(super) declaration: source_admission::RetainedDeclaration,
     pub(super) adapter: Option<PlannedTestAdapter>,
@@ -52,15 +53,9 @@ pub(super) struct PlannedTestRoot {
     pub(super) providers: Vec<source_declarations::declaration_selection::ExecutedProductSelection>,
 }
 
-fn authorize_side_table_test_program<'a>(
-    stage: &'a ProductStage<'a>,
-    profile: TargetProfile,
-    assumptions: &[InstallationEnvironmentAssumption],
+fn authorize_artifact(
     artifact: source_compiler::PublishedPsi,
-    behavior_exclusions: &'a [build_model::behavior_exclusions::PublishedBehaviorExclusion],
-) -> Result<Program<'a>, Vec<Diagnostic>> {
-    let target = stage.native_target(profile, assumptions.to_vec())?;
-    let artifact_identity = artifact.manifest().identity();
+) -> Result<psi_authorization::AuthorizedTerminalArtifact, Vec<Diagnostic>> {
     let producer = psi_authorization::HostProducerTrust::accept("current compiler invocation");
     let authorized = psi_authorization::authorize_terminal_artifact(artifact, Some(&producer))
         .map_err(|error| {
@@ -71,6 +66,18 @@ fn authorize_side_table_test_program<'a>(
                 .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
             ]
         })?;
+    Ok(authorized)
+}
+
+fn authorize_side_table_test_program<'a>(
+    stage: &'a ProductStage<'a>,
+    profile: TargetProfile,
+    assumptions: &[InstallationEnvironmentAssumption],
+    authorized: psi_authorization::AuthorizedTerminalArtifact,
+    behavior_exclusions: &'a [build_model::behavior_exclusions::PublishedBehaviorExclusion],
+) -> Result<Program<'a>, Vec<Diagnostic>> {
+    let target = stage.native_target(profile, assumptions.to_vec())?;
+    let artifact_identity = authorized.artifact().manifest().identity();
     Ok(Program::Psi {
         program: authorized,
         target: compiler::NativeTarget {
@@ -91,16 +98,18 @@ fn authorize_side_table_test_program<'a>(
 }
 
 struct CompiledSideTableTest {
+    entries: Vec<semantic_vocabulary::MachineId>,
     psi: source_compiler::PublishedPsi,
     behavior_exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
     has_target_entry_contract: bool,
 }
 
-fn compile_side_table_single_test(
+fn compile_side_table_tests(
     stage: &ProductStage<'_>,
     target: TargetProfile,
-    root: &PlannedTestRoot,
+    roots: &[&PlannedTestRoot],
 ) -> Result<CompiledSideTableTest, Vec<Diagnostic>> {
+    let root = roots[0];
     let mut source = stage.source();
     // A test is a separate root. Keep dependency defaults and non-provider
     // policy, but use only the overrides issued for this registration.
@@ -117,8 +126,9 @@ fn compile_side_table_single_test(
     let target_name = target.target_name();
     let target_slice = [target_name];
     let mut side_table_timings = source_compiler::CompileTimings::default();
-    let test_span =
-        source_text::SourceSpan::new(root.declaration.source().source_id, root.declaration.span());
+    let test_span = |root: &PlannedTestRoot| {
+        source_text::SourceSpan::new(root.declaration.source().source_id, root.declaration.span())
+    };
     if let Some(adapter) = root.adapter.as_ref() {
         let adapter_binding = [ProductEntryBinding {
             source_span: adapter.source_span,
@@ -128,37 +138,66 @@ fn compile_side_table_single_test(
         source.product.calling_targets = &target_slice;
         source.product.realization_targets = &target_slice;
         source.product.root_binding_requests = &adapter_binding;
-        let compiled = source_compiler::registered_tests::compile_adapted_test_via_side_tables(
+        let requests: Vec<_> = roots
+            .iter()
+            .map(|root| {
+                let adapter = root.adapter.as_ref().expect("adapted cohort");
+                source_compiler::registered_tests::SideTableAdaptedTestRequest {
+                    test_name: &root.name,
+                    test_span: test_span(root),
+                    adapter_path: &adapter.path,
+                    adapter_span: adapter.source_span,
+                    target_name,
+                }
+            })
+            .collect();
+        let compiled = source_compiler::registered_tests::compile_adapted_cohort(
             &source,
-            &source_compiler::registered_tests::SideTableAdaptedTestRequest {
-                test_name: &root.name,
-                test_span,
-                adapter_path: &adapter.path,
-                adapter_span: adapter.source_span,
-                target_name,
-            },
+            &requests,
             &mut side_table_timings,
         )?;
         return Ok(CompiledSideTableTest {
+            entries: compiled.entries,
             psi: compiled.psi,
             behavior_exclusions: compiled.behavior_exclusions,
             has_target_entry_contract: compiled.has_target_entry_contract,
         });
     }
-    // Discovery selected a declaration, so no Build path remains to resolve.
+    // Preserve the exact declaration selected by discovery for every root.
     let slot = format!("{target_name}::ProgramEntry");
-    let test_binding = [ProductEntryBinding {
-        source_span: test_span,
-        implementation: RootBindingSelection::Described(DescribedProductEntry {
-            declaration: root.declaration.clone(),
-            machine_name: root.name.clone(),
+    let test_binding: Vec<_> = roots
+        .iter()
+        .map(|root| ProductEntryBinding {
+            source_span: test_span(root),
+            implementation: RootBindingSelection::Described(DescribedProductEntry {
+                declaration: root.declaration.clone(),
+                machine_name: root.name.clone(),
+                slot: slot.clone(),
+            }),
             slot: slot.clone(),
-        }),
-        slot,
-    }];
+        })
+        .collect();
     source.product.calling_targets = &target_slice;
     source.product.realization_targets = &target_slice;
-    source.product.root_binding_requests = &test_binding;
+    source.product.root_binding_requests = &test_binding[..1];
+    if roots.len() > 1 {
+        let compiled = source_compiler::compile_product::compile_test_cohort(
+            &source,
+            &test_binding,
+            &mut side_table_timings,
+        )?;
+        if !side_table_test_product_ready(&compiled, target) {
+            return Err(vec![Diagnostic::error(
+                "test cohort requires individual product admission",
+            )]);
+        }
+        return Ok(CompiledSideTableTest {
+            entries: compiled.test_entries,
+            psi: compiled.psi,
+            behavior_exclusions: compiled.behavior_exclusions,
+            has_target_entry_contract: true,
+        });
+    }
     match source_compiler::SideTablePipelineRequest::compile_stage_product(
         &source,
         None,
@@ -167,6 +206,7 @@ fn compile_side_table_single_test(
     ) {
         Ok(compiled) if side_table_test_product_ready(&compiled, target) => {
             return Ok(CompiledSideTableTest {
+                entries: Vec::new(),
                 psi: compiled.psi,
                 behavior_exclusions: compiled.behavior_exclusions,
                 has_target_entry_contract: true,
@@ -203,6 +243,7 @@ fn compile_side_table_single_test(
         ]
     })?;
     Ok(CompiledSideTableTest {
+        entries: Vec::new(),
         psi: Arc::new(sealed),
         behavior_exclusions: Vec::new(),
         has_target_entry_contract: false,
@@ -228,7 +269,9 @@ pub(super) struct PreparedProduct {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct CohortKey {
     providers: Vec<source_declarations::declaration_selection::ExecutedProductSelection>,
-    adapter: Option<String>,
+    target: TargetProfile,
+    tags: Vec<String>,
+    adapted: bool,
     private_filesystem: bool,
     finite_input: bool,
     compile_native: bool,
@@ -243,12 +286,14 @@ impl CohortKey {
         request: TestExecution,
     ) -> bool {
         let (_, compile_native, run_psi) = PlannedTest::engines_for(root, target, request);
-        self.private_filesystem == root.inputs.private_filesystem
+        self.target == target
+            && self.tags == root.tags
+            && self.private_filesystem == root.inputs.private_filesystem
             && self.compile_native == compile_native
             && self.run_psi == run_psi
             && self.finite_input == super::standard_input(&root.inputs, target).is_some()
             && self.providers == root.providers
-            && self.adapter.as_deref() == root.adapter.as_ref().map(|a| a.path.as_str())
+            && self.adapted == root.adapter.is_some()
     }
 }
 
@@ -364,7 +409,9 @@ impl PlannedTest {
         let (_, compile_native, run_psi) = Self::engines_for(root, target, request);
         CohortKey {
             providers: root.providers.clone(),
-            adapter: root.adapter.as_ref().map(|a| a.path.clone()),
+            target,
+            tags: root.tags.clone(),
+            adapted: root.adapter.is_some(),
             private_filesystem: root.inputs.private_filesystem,
             finite_input: super::standard_input(&root.inputs, target).is_some(),
             compile_native,
@@ -424,7 +471,7 @@ impl PlannedTest {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_cohort(
         stage: &ProductStage<'_>,
-        _cohort_id: usize,
+        cohort_id: usize,
         items: Vec<(usize, PlannedTestRoot)>,
         target: TargetProfile,
         assumptions: &[InstallationEnvironmentAssumption],
@@ -433,17 +480,180 @@ impl PlannedTest {
         stats: &mut StageTimingStats,
     ) -> Vec<Self> {
         let mut results = Vec::with_capacity(items.len());
-        for (roster_index, root) in items {
-            results.push(Self::prepare_single(
+        enum CohortPsiState {
+            Loaded(Arc<Result<product_publication::LoadedPsiProgram, String>>),
+            Spilled(Arc<product_publication::SpilledPsiProgram>),
+        }
+        let (_, compile_native, run_psi) = Self::engines_for(&items[0].1, target, request);
+        let retain_loaded = run_psi && *keep_in_memory;
+        let cohort_attempt = (|| -> Result<_, Vec<Diagnostic>> {
+            if items.iter().any(|(_, root)| {
+                !root.inputs.private_filesystem
+                    && (!root.inputs.files.is_empty() || !root.expected.files.is_empty())
+            }) {
+                return Err(vec![Diagnostic::error(
+                    "test files require private storage",
+                )]);
+            }
+            let roots: Vec<_> = items.iter().map(|(_, root)| root).collect();
+            let started = Instant::now();
+            let compiled = compile_side_table_tests(stage, target, &roots)?;
+            stats.cohort_source_to_psi += started.elapsed();
+            let entries = compiled.entries;
+            if entries.len() != roots.len() {
+                return Err(vec![Diagnostic::error("test entry roster mismatch")]);
+            }
+            let mut natives: Vec<_> = (0..entries.len()).map(|_| None).collect();
+            let authorized = authorize_artifact(compiled.psi)?;
+            if authorized.artifact().semantic_module().entry
+                != Some(terminal_psi::TargetMachineCallable::Machine(entries[0]))
+            {
+                return Err(vec![Diagnostic::error("cohort primary entry mismatch")]);
+            }
+            for &entry in &entries {
+                terminal_runtime::CohortTestEntry::from_authorized(&authorized, entry)
+                    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+            }
+            if !compiled.has_target_entry_contract && !compile_native && run_psi {
+                let loaded = product_publication::LoadedPsiProgram::from_authorized(authorized);
+                return Ok((
+                    String::from("direct portable Psi"),
+                    entries,
+                    natives,
+                    Some(CohortPsiState::Loaded(Arc::new(Ok(loaded)))),
+                    Arc::new(Ok(None)),
+                ));
+            }
+            let program = authorize_side_table_test_program(
                 stage,
-                roster_index,
-                root,
                 target,
                 assumptions,
-                request,
-                keep_in_memory,
-                stats,
-            ));
+                authorized,
+                &compiled.behavior_exclusions,
+            )?;
+            let started = Instant::now();
+            let mut timings = Default::default();
+            let mut layouts = None;
+            let invalid = |reason: &str| vec![Diagnostic::error(reason.to_owned())];
+            let (bindings, retained) = if compile_native {
+                let retained = compiler::compile_native_cohort(
+                    program,
+                    &entries,
+                    &mut timings,
+                    |index, product| {
+                        if run_psi && layouts.is_none() {
+                            layouts = Some(super::psi::prepare_layouts(&product, target));
+                        }
+                        natives[index] =
+                            Some(super::native::stage_cohort_entry(product, entries[index]));
+                        Ok(())
+                    },
+                )?;
+                if natives.iter().any(Option::is_none) {
+                    return Err(invalid("missing native cohort image"));
+                }
+                (
+                    bindings::describe_retained(&retained).map_err(invalid)?,
+                    Some(retained),
+                )
+            } else {
+                let report = compiler::compile_runtime_cohort(program, &entries, &mut timings)?;
+                layouts = Some(super::psi::prepare_layouts(&report, target));
+                (
+                    bindings::describe(&report).map_err(invalid)?,
+                    report.into_retained_psi_program(),
+                )
+            };
+            stats.cohort_native_compile += started.elapsed();
+            let shared = if run_psi {
+                let retained = retained.ok_or_else(|| invalid("missing cohort Psi"))?;
+                Some(if retain_loaded {
+                    CohortPsiState::Loaded(Arc::new(retained.into_loaded()))
+                } else {
+                    CohortPsiState::Spilled(Arc::new(
+                        retained
+                            .spill()
+                            .map_err(|_| invalid("cannot spill cohort Psi"))?,
+                    ))
+                })
+            } else {
+                None
+            };
+            Ok((
+                bindings,
+                entries,
+                natives,
+                shared,
+                Arc::new(layouts.unwrap_or(Ok(None))),
+            ))
+        })();
+        match cohort_attempt {
+            Ok((bindings, entries, staged_natives, shared_psi, shared_layouts)) => {
+                stats.cohort_count += 1;
+                stats.cohort_tests += items.len();
+                if matches!(shared_psi, Some(CohortPsiState::Loaded(_))) {
+                    *keep_in_memory = false;
+                }
+                for ((roster_index, root), (entry_id, staged)) in items
+                    .into_iter()
+                    .zip(entries.into_iter().zip(staged_natives))
+                {
+                    let (engines, ..) = Self::engines_for(&root, target, request);
+                    let prepared_psi = shared_psi.as_ref().map(|psi_state| match psi_state {
+                        CohortPsiState::Loaded(loaded) => super::psi::prepare_cohort_loaded_entry(
+                            Arc::clone(loaded),
+                            Arc::clone(&shared_layouts),
+                            entry_id,
+                        ),
+                        CohortPsiState::Spilled(spilled) => super::psi::prepare_cohort_entry(
+                            Arc::clone(spilled),
+                            Arc::clone(&shared_layouts),
+                            entry_id,
+                        ),
+                    });
+                    results.push(Self {
+                        roster_index,
+                        cohort_id: shared_psi.as_ref().map(|_| cohort_id),
+                        root,
+                        target,
+                        request,
+                        engines,
+                        product: Ok(PreparedProduct {
+                            psi: prepared_psi,
+                            native: staged,
+                            bindings: bindings.clone(),
+                        }),
+                    });
+                }
+            }
+            Err(diagnostics) => {
+                if std::env::var_os("OMEGA_TEST_TIMINGS").is_some() {
+                    let first = diagnostics
+                        .first()
+                        .map(|diag| diag.message.as_str())
+                        .unwrap_or("unknown reason");
+                    eprintln!(
+                        "OMEGA_TEST_TIMINGS cohort_fallback target={} count={} reason={}",
+                        target.target_name(),
+                        items.len(),
+                        first
+                    );
+                }
+                // Cohort fallback preserves exact per-test diagnostics and source spans.
+                stats.single_tests += items.len();
+                for (roster_index, root) in items {
+                    results.push(Self::prepare_single(
+                        stage,
+                        roster_index,
+                        root,
+                        target,
+                        assumptions,
+                        request,
+                        keep_in_memory,
+                        stats,
+                    ));
+                }
+            }
         }
         results
     }
@@ -472,23 +682,10 @@ impl PlannedTest {
                 ]);
             }
             let t_src = Instant::now();
-            let compiled = compile_side_table_single_test(stage, target, &root)?;
+            let compiled = compile_side_table_tests(stage, target, &[&root])?;
             stats.single_source_to_psi += t_src.elapsed();
+            let authorized = authorize_artifact(compiled.psi)?;
             if !compiled.has_target_entry_contract && !compile_native && run_psi {
-                let producer =
-                    psi_authorization::HostProducerTrust::accept("current compiler invocation");
-                let authorized = psi_authorization::authorize_terminal_artifact(
-                    Arc::clone(&compiled.psi),
-                    Some(&producer),
-                )
-                .map_err(|error| {
-                    vec![
-                        Diagnostic::error(format!(
-                            "side-table registered test authorization failed: {error:?}"
-                        ))
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-                    ]
-                })?;
                 let loaded = product_publication::LoadedPsiProgram::from_authorized(authorized);
                 return Ok(PreparedProduct {
                     psi: Some(super::psi::prepare_direct_loaded(loaded)),
@@ -500,7 +697,7 @@ impl PlannedTest {
                 stage,
                 target,
                 assumptions,
-                Arc::clone(&compiled.psi),
+                authorized,
                 &compiled.behavior_exclusions,
             )?;
             let request = match compile_native {
@@ -677,6 +874,44 @@ impl PlannedTest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cohort_key_separates_targets_tags_and_execution_inputs() {
+        let mut files = source_compiler::representations::source_inputs::SourceMap::default();
+        let file = files.add_with_metadata(
+            "tests.omg".into(),
+            "machine first() {}".into(),
+            ".".into(),
+            None,
+            source_admission::SourceOrigin::User,
+        );
+        let mut root = PlannedTestRoot {
+            group: "Checks::run".into(),
+            name: "first".into(),
+            declaration: source_admission::RetainedDeclaration::from_source_occurrence(
+                file.clone(),
+                source_text::Span { start: 8, end: 13 },
+                symbols::SymbolKind::Machine,
+            ),
+            adapter: None,
+            tags: vec![],
+            inputs: Default::default(),
+            expected: Default::default(),
+            engines: Default::default(),
+            providers: vec![],
+        };
+        let target = TargetProfile::LinuxX64;
+        let request = TestExecution::Interpret;
+        let key = PlannedTest::cohort_key(&root, target, request);
+        root.name = "second".into();
+        assert!(key.matches_root(&root, target, request));
+        assert!(!key.matches_root(&root, TargetProfile::LinuxArm64, request));
+        root.tags.push("other".into());
+        assert!(!key.matches_root(&root, target, request));
+        root.tags.clear();
+        root.inputs.private_filesystem = true;
+        assert!(!key.matches_root(&root, target, request));
+    }
 
     #[test]
     fn destination_run_escalates_unavailable_when_required() {

@@ -91,7 +91,6 @@ macro_rules! describe_with {
     }};
 }
 
-#[allow(dead_code)]
 pub(super) fn describe_retained(psi: &RetainedPsiProgram) -> Result<String, &'static str> {
     describe_with!(Some(psi.psi_artifact()), psi.execution_provisions())
 }

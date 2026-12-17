@@ -14,7 +14,6 @@ use terminal_runtime::{
     TerminalFilesystemDelegation, TerminalRuntimeError, TerminalRuntimeRequest,
 };
 
-#[allow(dead_code)]
 pub(super) enum PsiArtifactSource {
     Owned(Result<Option<SpilledPsiProgram>, EngineError>),
     OwnedLoaded(Result<Option<LoadedPsiProgram>, EngineError>),
@@ -169,7 +168,6 @@ pub(super) fn load_psi_program(
         .map_err(EngineError::Failed)
 }
 
-#[allow(dead_code)]
 pub(super) fn prepare_cohort_entry(
     spilled: Arc<SpilledPsiProgram>,
     layouts: Arc<
@@ -183,7 +181,6 @@ pub(super) fn prepare_cohort_entry(
     }
 }
 
-#[allow(dead_code)]
 pub(super) fn prepare_cohort_loaded_entry(
     loaded: Arc<Result<LoadedPsiProgram, String>>,
     layouts: Arc<

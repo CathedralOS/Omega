@@ -289,6 +289,8 @@ struct LoweredExport {
 /// settled provider work, checked runtime permission declarations, published
 /// behavior exclusions, and a sealed portable [`crate::PublishedPsi`].
 pub struct SideTableCompiledProduct {
+    /// Checked test entries in registration order, empty for ordinary products.
+    pub test_entries: Vec<semantic_vocabulary::MachineId>,
     reach_policy: Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>,
     pub prepared: SideTablePreparedProduct,
     exports: Vec<LoweredExport>,
@@ -545,7 +547,24 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
         declaration_usage,
         timings,
         None,
+        &[],
     )
+}
+
+/// Resolve each test against its own ProgramEntry slot, then lower their union.
+/// The first registration also supplies the product's primary entry contract.
+pub fn compile_test_cohort(
+    source: &crate::StageSource<'_>,
+    bindings: &[crate::declaration_selection::ProductEntryBinding],
+    timings: &mut crate::CompileTimings,
+) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
+    let activation = source
+        .product
+        .policy
+        .activation
+        .is_some()
+        .then_some(symbol_resolved_trees::side_table::SymbolId::ROOT);
+    compile_product(source, activation, None, None, timings, None, bindings)
 }
 
 /// Package review needs the exact declaration bindings used during lowering,
@@ -595,7 +614,15 @@ pub fn compile_product_for_review(
     timings: &mut crate::CompileTimings,
 ) -> Result<(ReviewedProduct, PackageDeclarations), Vec<Diagnostic>> {
     let mut declarations = None;
-    let product = compile_product(source, None, None, None, timings, Some(&mut declarations))?;
+    let product = compile_product(
+        source,
+        None,
+        None,
+        None,
+        timings,
+        Some(&mut declarations),
+        &[],
+    )?;
     let declarations = declarations.ok_or_else(|| {
         vec![Diagnostic::error(
             "checked Product lacks its package review declarations",
@@ -672,6 +699,7 @@ fn compile_product(
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
     review_declarations: Option<&mut Option<PackageDeclarations>>,
+    test_bindings: &[crate::declaration_selection::ProductEntryBinding],
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     use std::time::Instant;
 
@@ -920,6 +948,29 @@ fn compile_product(
         .iter()
         .map(|export| export.symbol.raw())
         .collect();
+    let mut test_symbols = Vec::with_capacity(test_bindings.len());
+    for binding in test_bindings {
+        let roots = collect_root_bindings_from_side_tables(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            ProductNames {
+                sources: &source.parsed.files,
+                resolved: &typed.resolved,
+            },
+            std::slice::from_ref(binding),
+        )?;
+        let [root] = roots.as_slice() else {
+            return Err(vec![Diagnostic::error("test requires one entry binding")]);
+        };
+        let symbol = root.implementation_symbol;
+        crate::driver::side_table_pipeline::entry_specialization_for_symbol(
+            &prepared_side_table,
+            symbol,
+        )?;
+        test_symbols.push(symbol.raw());
+        extra_root_symbols.push(symbol.raw());
+    }
     for binding in &prepared_product.root_bindings {
         let Some(profile) = source
             .product
@@ -1590,6 +1641,14 @@ fn compile_product(
         &descriptions,
         &dependency_applications,
     )?;
+    let test_entries = test_symbols
+        .into_iter()
+        .map(|symbol| {
+            extra_root_machines
+                .machine_for_symbol(symbol)
+                .ok_or_else(|| vec![Diagnostic::error("lowering lost a registered test entry")])
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     // Ordinary compilation releases all frontend tables after lowering.
     drop(prepared_side_table);
     if let Some(declarations) = review_declarations {
@@ -1670,6 +1729,7 @@ fn compile_product(
         judge_lowered_source::SourcePublication::from_side_table(accepted_advisories, stats);
 
     Ok(SideTableCompiledProduct {
+        test_entries,
         reach_policy,
         prepared: prepared_product,
         exports,

@@ -940,10 +940,13 @@ impl Program<'_> {
     ) -> Result<native_compiler::NativeProgram, native_compiler::TargetPreparationError> {
         let extra_roots = cohort_entries.get(1..).unwrap_or(&[]);
         match self {
-            Self::Psi { program, target } => {
-                native_compiler::prepare_saved_program_with_timings(program, target, timings)
-                    .map_err(Into::into)
-            }
+            Self::Psi { program, target } => native_compiler::prepare_saved_program_with_timings(
+                program,
+                target,
+                extra_roots,
+                timings,
+            )
+            .map_err(Into::into),
             Self::ContainedPsi { program, target } => {
                 native_compiler::prepare_contained_saved_program(program, target)
                     .map_err(Into::into)

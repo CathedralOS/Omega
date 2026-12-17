@@ -514,15 +514,16 @@ pub fn prepare_saved_program(
     authorization: psi_authorization::AuthorizedTerminalArtifact,
     target: SavedProgramTarget<'_>,
 ) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
-    prepare_saved_program_with_timings(authorization, target, &mut Default::default())
+    prepare_saved_program_with_timings(authorization, target, &[], &mut Default::default())
 }
 
 pub fn prepare_saved_program_with_timings(
     authorization: psi_authorization::AuthorizedTerminalArtifact,
     target: SavedProgramTarget<'_>,
+    cohort_extra_roots: &[semantic_vocabulary::MachineId],
     timings: &mut CompileTimings,
 ) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
-    prepare_admitted_saved_program(authorization.into(), target, timings)
+    prepare_admitted_saved_program(authorization.into(), target, cohort_extra_roots, timings)
 }
 
 /// Prepare saved Psi the host admitted only for contained interpretation.
@@ -532,12 +533,13 @@ pub fn prepare_contained_saved_program(
     contained: psi_authorization::ContainedTerminalArtifact,
     target: SavedProgramTarget<'_>,
 ) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
-    prepare_admitted_saved_program(contained.into(), target, &mut Default::default())
+    prepare_admitted_saved_program(contained.into(), target, &[], &mut Default::default())
 }
 
 fn prepare_admitted_saved_program(
     authorization: psi_authorization::AdmittedTerminalArtifact,
     target: SavedProgramTarget<'_>,
+    cohort_extra_roots: &[semantic_vocabulary::MachineId],
     timings: &mut CompileTimings,
 ) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
     let issued = if let Some(shared) = target.application.foreign_shared_library.as_ref() {
@@ -573,6 +575,7 @@ fn prepare_admitted_saved_program(
             x86_scalar_fma_provider: target.x86_scalar_fma_provider,
         },
         target.behavior_exclusions,
+        cohort_extra_roots,
         Vec::new(),
         None,
         timings,
@@ -666,6 +669,7 @@ fn prepare_issued_program<Publisher>(
     components: super::components::VerifiedSuppliers,
     settings: NativeApplicationSettings<'_>,
     behavior_exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
+    cohort_extra_roots: &[semantic_vocabulary::MachineId],
     installation_assumptions: Vec<installation_conditions::InstallationEnvironmentAssumption>,
     isolated_execution_grant: Option<provider_admission::IsolatedExecutionGrant>,
     timings: &mut CompileTimings,
@@ -683,7 +687,8 @@ fn prepare_issued_program<Publisher>(
     let (terminal, permissions) = timings.record_result_counted(
         StageMeta::new("Native 01 binding", "IssuedDemand", "BoundProgram"),
         || {
-            provider_realization::bind(provider_realization::PublishedApplicationBinding {
+            provider_realization::bind(provider_realization::PublishedCohortApplicationBinding {
+                cohort_extra_roots,
                 authorization,
                 demand: issued,
                 settings,
