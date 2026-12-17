@@ -1391,8 +1391,7 @@ impl<'a> super::super::Storage<'a> {
 
         // Collect all uses of each local loan carried by a projected callable,
         // and record any attempt to return a callable borrowing local storage.
-        let mut loan_uses: Vec<Vec<DescriptorPosition>> = vec![Vec::new(); formed.len()];
-        let mut has_loan_uses = false;
+        let mut raw_loan_uses: Vec<(u32, DescriptorPosition)> = Vec::new();
         let mut escaped: Vec<Option<Construct>> = vec![None; formed.len()];
         for block in &self.lowered.blocks {
             for (op_idx, op) in block.operations.iter().enumerate() {
@@ -1402,8 +1401,7 @@ impl<'a> super::super::Storage<'a> {
                     if let Some(origins) = graph.value_origins(val) {
                         for origin in origins {
                             if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                loan_uses[loan_idx].push(at);
-                                has_loan_uses = true;
+                                raw_loan_uses.push((loan_idx as u32, at));
                             }
                         }
                     }
@@ -1412,8 +1410,7 @@ impl<'a> super::super::Storage<'a> {
                     if let Some(origins) = graph.place_origins(place) {
                         for origin in origins {
                             if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                loan_uses[loan_idx].push(at);
-                                has_loan_uses = true;
+                                raw_loan_uses.push((loan_idx as u32, at));
                             }
                         }
                     }
@@ -1429,8 +1426,7 @@ impl<'a> super::super::Storage<'a> {
                                 if formed[loan_idx].lender != Lender::Incoming {
                                     escaped[loan_idx].get_or_insert(Construct::Edge(*edge));
                                 }
-                                loan_uses[loan_idx].push(term_at);
-                                has_loan_uses = true;
+                                raw_loan_uses.push((loan_idx as u32, term_at));
                             }
                         }
                     }
@@ -1442,8 +1438,7 @@ impl<'a> super::super::Storage<'a> {
                                 if formed[loan_idx].lender != Lender::Incoming {
                                     escaped[loan_idx].get_or_insert(Construct::Edge(*edge));
                                 }
-                                loan_uses[loan_idx].push(term_at);
-                                has_loan_uses = true;
+                                raw_loan_uses.push((loan_idx as u32, term_at));
                             }
                         }
                     }
@@ -1467,8 +1462,7 @@ impl<'a> super::super::Storage<'a> {
                         if let Some(origins) = graph.value_origins(*val) {
                             for origin in origins {
                                 if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                    loan_uses[loan_idx].push(term_at);
-                                    has_loan_uses = true;
+                                    raw_loan_uses.push((loan_idx as u32, term_at));
                                 }
                             }
                         }
@@ -1477,8 +1471,7 @@ impl<'a> super::super::Storage<'a> {
                         if let Some(origins) = graph.place_origins(arg.place) {
                             for origin in origins {
                                 if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                    loan_uses[loan_idx].push(term_at);
-                                    has_loan_uses = true;
+                                    raw_loan_uses.push((loan_idx as u32, term_at));
                                 }
                             }
                         }
@@ -1494,8 +1487,7 @@ impl<'a> super::super::Storage<'a> {
                             if let Some(origins) = graph.value_origins(*val) {
                                 for origin in origins {
                                     if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                        loan_uses[loan_idx].push(term_at);
-                                        has_loan_uses = true;
+                                        raw_loan_uses.push((loan_idx as u32, term_at));
                                     }
                                 }
                             }
@@ -1504,8 +1496,7 @@ impl<'a> super::super::Storage<'a> {
                             if let Some(origins) = graph.place_origins(arg.place) {
                                 for origin in origins {
                                     if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                        loan_uses[loan_idx].push(term_at);
-                                        has_loan_uses = true;
+                                        raw_loan_uses.push((loan_idx as u32, term_at));
                                     }
                                 }
                             }
@@ -1516,8 +1507,7 @@ impl<'a> super::super::Storage<'a> {
                     if let Some(origins) = graph.place_origins(*source) {
                         for origin in origins {
                             if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                loan_uses[loan_idx].push(term_at);
-                                has_loan_uses = true;
+                                raw_loan_uses.push((loan_idx as u32, term_at));
                             }
                         }
                     }
@@ -1526,8 +1516,7 @@ impl<'a> super::super::Storage<'a> {
                             if let Some(origins) = graph.place_origins(arg.place) {
                                 for origin in origins {
                                     if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                        loan_uses[loan_idx].push(term_at);
-                                        has_loan_uses = true;
+                                        raw_loan_uses.push((loan_idx as u32, term_at));
                                     }
                                 }
                             }
@@ -1538,23 +1527,46 @@ impl<'a> super::super::Storage<'a> {
             }
         }
 
-        if !has_loan_uses {
+        if raw_loan_uses.is_empty() {
             return Ok(escaped);
         }
 
+        let loan_count = formed.len();
+        let mut counts = vec![0u32; loan_count];
+        for &(loan_idx, _) in &raw_loan_uses {
+            counts[loan_idx as usize] += 1;
+        }
+        let mut offsets = Vec::with_capacity(loan_count + 1);
+        offsets.push(0u32);
+        let mut running = 0u32;
+        for count in counts {
+            running += count;
+            offsets.push(running);
+        }
+        let mut cursors = offsets[..loan_count].to_vec();
+        let mut uses = vec![raw_loan_uses[0].1; raw_loan_uses.len()];
+        for (loan_idx, pos) in raw_loan_uses {
+            let slot = loan_idx as usize;
+            let dst = cursors[slot] as usize;
+            uses[dst] = pos;
+            cursors[slot] += 1;
+        }
+
         let mut backward_index = BackwardLivenessIndex::new(self.lowered);
-        for (loan_idx, uses) in loan_uses.into_iter().enumerate() {
-            if uses.is_empty() {
+        for (loan_idx, loan) in formed.iter_mut().enumerate() {
+            let start = offsets[loan_idx] as usize;
+            let end = offsets[loan_idx + 1] as usize;
+            if start == end {
                 continue;
             }
-            let extra = backward_index.backward_live_positions(formed[loan_idx].at, &uses);
+            let extra = backward_index.backward_live_positions(loan.at, &uses[start..end]);
             if extra.is_empty() {
                 continue;
             }
-            match &mut formed[loan_idx].lifetime {
+            match &mut loan.lifetime {
                 Some(life) => life.live.extend(extra),
                 None => {
-                    formed[loan_idx].lifetime = Some(DescriptorLifetime::retained_live_only(
+                    loan.lifetime = Some(DescriptorLifetime::retained_live_only(
                         extra.into_iter().collect(),
                     ));
                 }

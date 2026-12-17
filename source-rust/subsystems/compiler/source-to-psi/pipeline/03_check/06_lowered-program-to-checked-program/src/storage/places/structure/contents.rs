@@ -328,18 +328,8 @@ impl<'a> Storage<'a> {
         operation: &Operation,
     ) -> Checked<Vec<Proposition>> {
         let slot = index(operation.id.get());
-        let values = self
-            .boundaries
-            .calls
-            .get(slot)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        let cases = self
-            .boundaries
-            .call_cases
-            .get(slot)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+        let values = self.boundaries.call_values(slot);
+        let cases = self.boundaries.call_case_values(slot);
         if values.is_empty() && cases.is_empty() {
             return Ok(Vec::new());
         }
