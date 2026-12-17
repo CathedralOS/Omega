@@ -1,11 +1,15 @@
+use boundaries.omg as bnd;
 use callable_dispatch.omg as dispatch;
 use engine.omg;
 use engine_test.omg as fixtures;
+use interpreter_entrypoints.omg as iep;
+use interpreter_envelope.omg as env;
 use instructions/values.omg as vals;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
 
 public trait CallableDispatchTests {
@@ -145,4 +149,51 @@ public machine test_dispatch_rejects_stale_or_mismatched_operands(
     summary.counts.callable_descriptor_count = 1;
     summary.counts.machine_count = 1;
     |fixtures|::require_ok(|dispatch|::resolve(value, 23, 0, false, @summary.counts, @bufs.tables) == 0);
+}
+
+public machine test_interpreter_entrypoints(
+    _bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies CallableDispatchTests::run
+    terminates?
+    crashes? Trap
+{
+    // boundaries: find_boundary_row positive hit + negative miss
+    mutable bnd_rows: [|access_calling|::BoundaryMachineRow; 1];
+    bnd_rows[0u64].boundary_id = 42u64;
+    let found: |bnd|::BoundaryLookup = |iep|::find_boundary_row(@bnd_rows[..], 42u64);
+    |fixtures|::require_ok(found.found && found.index == 0u64);
+    let missed: |bnd|::BoundaryLookup = |iep|::find_boundary_row(@bnd_rows[..], 99u64);
+    |fixtures|::require_ok(!missed.found);
+
+    // callable_dispatch: empty/truncated payload fails closed
+    let empty_bytes: [u8; 0] = [];
+    |fixtures|::require_ok(!|iep|::callable_scalar_payload(@empty_bytes[..], 0u64, 0u64));
+
+    // engine: verify_trusted_manifest fails closed on mismatched hex for empty artifact
+    let summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(0u64, 0u64);
+    let zeros_hex: [u8; 64] = "0000000000000000000000000000000000000000000000000000000000000000";
+    |fixtures|::require_ok(!|iep|::verify_trusted_manifest(@empty_bytes[..], @summary, @zeros_hex[..]));
+
+    // interpreter_envelope: enabled passes, disabled fails closed
+    let env_ok: |env|::InterpreterEnvelopeResult = |iep|::validate_interpreter_envelope(true);
+    |fixtures|::require_ok(env_ok.status == |env|::INTERP_SUB_ENVELOPE_OK && env_ok.checked_subpackages > 0u64);
+    let env_disabled: |env|::InterpreterEnvelopeResult = |iep|::validate_interpreter_envelope(false);
+    |fixtures|::require_ok(env_disabled.status == |env|::INTERP_ENVELOPE_ERR_DISABLED);
+
+    // record_requests: unsigned 64-bit word accepted, 32-bit rejected
+    let u64_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 64u16,
+        contract_id: 0u64
+    };
+    let u32_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 32u16,
+        contract_id: 0u64
+    };
+    |fixtures|::require_ok(|iep|::record_request_is_unsigned_word(u64_ty));
+    |fixtures|::require_ok(!|iep|::record_request_is_unsigned_word(u32_ty));
 }

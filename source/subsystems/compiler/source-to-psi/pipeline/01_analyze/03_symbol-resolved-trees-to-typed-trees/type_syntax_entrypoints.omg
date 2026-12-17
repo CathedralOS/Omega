@@ -1,0 +1,24 @@
+// Canonical package entrypoints wiring both sibling modules of
+// `source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees`.
+
+use build_root_operands.omg as bro;
+use type_syntax.omg as typer;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+
+public machine test_requirement(
+    table: @|exprs|::ExpressionTable,
+    application: |exprs|::StaticSymbolApplication,
+    generation: u32,
+    index: u64
+) -> bool {
+    |bro|::test_requirement(table, application, generation, index)
+}
+
+public machine complete_stored_fields(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    |typer|::complete_stored_fields(resolved, typed);
+}
