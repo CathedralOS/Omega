@@ -3287,6 +3287,17 @@ fn resolve_call_expression(
     {
         route.kind = CallRouteKind::CpuSupports(feature);
     }
+    if !call.receiver.is_valid()
+        && let Some(record) = resolved_callee.and_then(|symbol| symbols.record(symbol))
+        && record.kind == SideTableSymbolKind::BuiltinFunction
+        && record.parent == Some(SymbolId::ROOT)
+        && let Some(query) = symbols
+            .names
+            .spelling(record.name_id)
+            .and_then(language_core::data_layout_queries::DataLayoutQueryKind::from_target_name)
+    {
+        route.kind = CallRouteKind::DataLayout(query);
+    }
     sink.record_call_route(handle, route);
     if let Some(callee_symbol) = resolved_callee {
         sink.bind_expression_symbol(handle, callee_symbol);

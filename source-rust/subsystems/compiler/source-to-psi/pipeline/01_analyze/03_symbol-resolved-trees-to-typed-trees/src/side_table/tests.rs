@@ -634,6 +634,38 @@ fn parse_resolve_and_type(source: &str) -> TypedSyntaxProgram {
 }
 
 #[test]
+fn layout_queries_follow_the_selected_declaration() {
+    use language_core::data_layout_queries::DataLayoutQueryKind;
+    use symbol_resolved_trees::side_table::CallRouteKind;
+
+    for query in [DataLayoutQueryKind::Size, DataLayoutQueryKind::Alignment] {
+        let name = query.target_name();
+        let builtin =
+            parse_resolve_and_type(&format!("machine read() -> u64 {{ {name}::<u24>() }}"));
+        assert!(builtin.is_ok(), "{:?}", builtin.refusals());
+        assert!(
+            builtin
+                .resolved
+                .call_routes
+                .iter()
+                .any(|row| row.route.kind == CallRouteKind::DataLayout(query))
+        );
+
+        let local = parse_resolve_and_type(&format!(
+            "machine {name}<T>() -> bool {{ true }} machine read() -> bool {{ {name}::<u24>() }}"
+        ));
+        assert!(local.is_ok(), "{:?}", local.refusals());
+        assert!(
+            !local
+                .resolved
+                .call_routes
+                .iter()
+                .any(|row| matches!(row.route.kind, CallRouteKind::DataLayout(_)))
+        );
+    }
+}
+
+#[test]
 fn types_generics_substitution_aliases_and_arbitrary_width_ints_end_to_end() {
     let source = "
         data Wrapper<T> { item: T; tag: u7; }

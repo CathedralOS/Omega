@@ -1,4 +1,5 @@
 use arena::HandleSpan;
+use language_core::data_layout_queries::DataLayoutQueryKind;
 use numeric_literals::IntegerLiteral;
 use numerics::arithmetic::ArithmeticDomain;
 use prepared_source::side_table::{
@@ -1840,6 +1841,57 @@ fn layout_query(
 }
 
 #[test]
+fn preparation_requires_a_layout_route_and_one_type_operand() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let direct = layout_query(&mut syntax, "size_of", "u24", Default::default());
+    let ExpressionNode::Call(mut duplicate) = syntax.expressions.expression(direct).clone() else {
+        unreachable!()
+    };
+    let arg = duplicate.machine_arguments[0].clone();
+    duplicate.machine_arguments = Box::new([arg.clone(), arg]);
+    let extra = syntax.expressions.insert(ExpressionNode::Call(duplicate));
+    let items = [direct, extra].map(|initializer| {
+        syntax.push_root_item(Item::Const(
+            ConstSyntax {
+                name: Identifier::generated(if initializer == direct {
+                    "ORDINARY"
+                } else {
+                    "EXTRA"
+                }),
+                initializer,
+                ..Default::default()
+            }
+            .into(),
+        ))
+    });
+    let dense = syntax.dense_index();
+    let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+    for (index, item) in items.into_iter().enumerate() {
+        resolved.bind_item_symbol(&dense, item, SymbolId::from_zero_based(index + 1));
+    }
+    resolved.record_call_route(
+        &dense,
+        extra,
+        CallRoute {
+            kind: CallRouteKind::DataLayout(DataLayoutQueryKind::Size),
+            operation: 0,
+        },
+    );
+    let typed = build_typed_side_table(&syntax, 3);
+    let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
+    for kind in [
+        PrepareRefusalKind::NonConstExpression,
+        PrepareRefusalKind::StaticArityMismatch,
+    ] {
+        assert!(
+            prepared.refusals().iter().any(|r| r.kind == kind),
+            "{:?}",
+            prepared.refusals()
+        );
+    }
+}
+
+#[test]
 fn layout_queries_distinguish_extent_from_alignment_for_named_and_typed_operands() {
     for (name, bits, size, alignment) in [
         ("Unit", 0, 0, 1),
@@ -1853,8 +1905,10 @@ fn layout_queries_distinguish_extent_from_alignment_for_named_and_typed_operands
             let mut syntax = SyntaxTrees::new(SourceId(1));
             let reference = syntax.type_references.insert_unit();
             let mut items = Vec::new();
+            let mut queries = Vec::new();
             for (label, operand) in [("NAMED", Default::default()), ("TYPED", reference)] {
                 let initializer = layout_query(&mut syntax, query, name, operand);
+                queries.push(initializer);
                 items.push(syntax.push_root_item(Item::Const(ConstDefinition::from(
                     ConstSyntax {
                         name: Identifier::generated(label),
@@ -1865,6 +1919,18 @@ fn layout_queries_distinguish_extent_from_alignment_for_named_and_typed_operands
             }
             let dense = syntax.dense_index();
             let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+            for initializer in queries {
+                resolved.record_call_route(
+                    &dense,
+                    initializer,
+                    CallRoute {
+                        kind: CallRouteKind::DataLayout(
+                            DataLayoutQueryKind::from_target_name(query).unwrap(),
+                        ),
+                        operation: 0,
+                    },
+                );
+            }
             let symbols = [SymbolId::from_zero_based(1), SymbolId::from_zero_based(2)];
             for (item, symbol) in items.into_iter().zip(symbols) {
                 resolved.bind_item_symbol(&dense, item, symbol);
@@ -1942,6 +2008,16 @@ fn evaluates_const_layout_queries_and_refuses_non_const_runtime_call() {
     let mut resolved = ResolvedSideTable::from_dense_index(&dense);
     let sym_u8 = SymbolId::from_zero_based(1);
     let sym_main = SymbolId::from_zero_based(2);
+    for initializer in [size_u8_call, size_main_call] {
+        resolved.record_call_route(
+            &dense,
+            initializer,
+            CallRoute {
+                kind: CallRouteKind::DataLayout(DataLayoutQueryKind::Size),
+                operation: 0,
+            },
+        );
+    }
     resolved.bind_item_symbol(&dense, const_u8_item, sym_u8);
     resolved.bind_item_symbol(&dense, const_main_item, sym_main);
     let typed = build_typed_side_table(&syntax, 4);
