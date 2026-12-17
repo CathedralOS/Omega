@@ -4,12 +4,14 @@ use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use host/planned_children.omg as planned;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use host/staged_children.omg as children;
+use host/checked_paths.omg as checked;
 use host/dependency_scope.omg as scope;
 use host/dependency_requests.omg as requests;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use {build_host_requests}/registrations.omg;
+use {source_admission}/custody.omg;
 use {wire}/record_views.omg as views;
 use {wire}/codec_bytes.omg as codec;
 
@@ -631,4 +633,34 @@ public machine test_nested_return_refuses_an_unmatched_child_without_resuming_th
     require_ok(returned in |scope|::Return::Refused && buffers.stack.depth == 1 && !buffers.work.checked && buffers.work.pending == 0);
     |scope|::reset(@mutable buffers.stack);
     require_ok(!|scope|::project(@buffers.stack, @mutable buffers.host));
+}
+
+public machine test_repeated_local_declarations_require_the_same_captured_pages(
+    buffers: @mutable Buffers
+)
+    satisfies StagedChildrenTests::run
+    crashes? Trap
+{
+    mutable files: [|custody|::SourceFile; 1];
+    mutable flags: [bool; 1];
+    files[0].path = |custody|::TextSpan { start: 1, len: 2 };
+    files[0].source = |custody|::TextSpan { start: 3, len: 1 };
+    let key: |checked|::Key = |checked|::identify("/lib", "abcd", 1, @files[..], @flags[..], 1);
+    let returned: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
+    mutable output: [u8; 3];
+    require_ok(key in |checked|::Key::Local);
+    require_ok(|checked|::lookup(@buffers.stack.completed, key, @mutable output[..]) in |checked|::Lookup::Missing);
+    require_ok(|checked|::remember(@mutable buffers.stack.completed, key, returned, "lib"));
+    require_ok(|checked|::lookup(@buffers.stack.completed, key, @mutable output[..]) in |checked|::Lookup::Found);
+    require_ok(|views|::view_bytes_equal(@output[..], |views|::FieldSpan { offset: 0, length: 3 }, "lib"));
+    let other: |checked|::Key = |checked|::identify("/other", "abcd", 1, @files[..], @flags[..], 1);
+    require_ok(|checked|::lookup(@buffers.stack.completed, other, @mutable output[..]) in |checked|::Lookup::Missing);
+    let changed: |checked|::Key = |checked|::identify("/lib", "abce", 1, @files[..], @flags[..], 1);
+    require_ok(|checked|::lookup(@buffers.stack.completed, changed, @mutable output[..]) in |checked|::Lookup::Changed);
+    files[0].path.len = 1;
+    files[0].source = |custody|::TextSpan { start: 2, len: 2 };
+    let split: |checked|::Key = |checked|::identify("/lib", "abcd", 1, @files[..], @flags[..], 1);
+    require_ok(|checked|::lookup(@buffers.stack.completed, split, @mutable output[..]) in |checked|::Lookup::Changed);
+    |scope|::reset(@mutable buffers.stack);
+    require_ok(|checked|::lookup(@buffers.stack.completed, key, @mutable output[..]) in |checked|::Lookup::Missing);
 }
