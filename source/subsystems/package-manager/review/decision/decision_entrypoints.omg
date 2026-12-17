@@ -4,6 +4,9 @@
 
 use {pm_policy_decisions_and_bindings}/decisions_and_bindings.omg as dec_bind;
 use {pm_policy_report_summary}/policy_report_summary.omg as dec_rep;
+use decision.omg as dec;
+use document.omg as doc;
+use document_render.omg as doc_render;
 
 public machine dec_candidate_permission_action(
     is_root: bool,
@@ -18,4 +21,95 @@ public machine dec_classify_native_execution(
     executes_foreign_code: bool
 ) -> u8 {
     |dec_rep|::classify_native_execution(loads_native_image, executes_foreign_code)
+}
+
+public machine dec_render_build_lineage(
+    pool: @[u8],
+    lineage: |doc_render|::ReviewLineage,
+    git_fields_mode: u8,
+    maximum_bytes: u64,
+    out_buf: @mutable [u8]
+) -> |doc_render|::RenderDocumentResult
+    reaches none
+{
+    |doc_render|::render_build_lineage(pool, lineage, git_fields_mode, maximum_bytes, out_buf)
+}
+
+public machine dec_render_build_request(
+    pool: @[u8],
+    path_spans: @[|doc_render|::TextSpan],
+    grants: @[|doc_render|::ReviewBuildGrant],
+    request: |doc_render|::ReviewBuildRequest,
+    maximum_bytes: u64,
+    out_buf: @mutable [u8]
+) -> |doc_render|::RenderDocumentResult
+    reaches none
+{
+    |doc_render|::render_build_request(pool, path_spans, grants, request, maximum_bytes, out_buf)
+}
+
+public machine dec_render_package_policy_review(
+    header: |doc_render|::ReviewChangeSetHeader,
+    pool: @[u8],
+    replacements: @[|doc_render|::ReviewSourceReplacement],
+    path_steps: @[|doc_render|::ReviewPathStep],
+    contexts: @[|doc_render|::ReviewCheckedContext],
+    build_path_spans: @[|doc_render|::TextSpan],
+    build_grants: @[|doc_render|::ReviewBuildGrant],
+    build_requests: @[|doc_render|::ReviewBuildRequest],
+    policy_rows: @[|doc_render|::ReviewPolicyRowChange],
+    packages: @[|doc_render|::ReviewPackageChange],
+    maximum_bytes: u64,
+    out_buf: @mutable [u8]
+) -> |doc_render|::RenderDocumentResult
+    reaches none
+{
+    |doc_render|::render_package_policy_review(
+        header,
+        pool,
+        replacements,
+        path_steps,
+        contexts,
+        build_path_spans,
+        build_grants,
+        build_requests,
+        policy_rows,
+        packages,
+        maximum_bytes,
+        out_buf
+    )
+}
+
+public machine dec_recover_package_policy_review_from_changes(
+    header: |doc_render|::ReviewChangeSetHeader,
+    pool: @[u8],
+    replacements: @[|doc_render|::ReviewSourceReplacement],
+    path_steps: @[|doc_render|::ReviewPathStep],
+    contexts: @[|doc_render|::ReviewCheckedContext],
+    build_path_spans: @[|doc_render|::TextSpan],
+    build_grants: @[|doc_render|::ReviewBuildGrant],
+    build_requests: @[|doc_render|::ReviewBuildRequest],
+    policy_rows: @[|doc_render|::ReviewPolicyRowChange],
+    packages: @[|doc_render|::ReviewPackageChange],
+    subjects: @[|dec|::PackagePolicyChangeSubjectSpec],
+    actual_text: @[u8],
+    maximum_bytes: u64
+) -> |doc|::DocumentRecoveryResult
+    reaches none
+{
+    |doc_render|::recover_package_policy_review_from_changes(
+        header,
+        pool,
+        replacements,
+        path_steps,
+        contexts,
+        build_path_spans,
+        build_grants,
+        build_requests,
+        policy_rows,
+        packages,
+        subjects,
+        actual_text,
+        maximum_bytes
+    )
 }
