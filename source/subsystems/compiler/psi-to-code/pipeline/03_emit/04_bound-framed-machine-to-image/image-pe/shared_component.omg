@@ -1032,3 +1032,571 @@ public machine emit_foreign_export_directory(
         }
     }
 }
+
+// "omega-component.dll" (NUL appended by copy_nul_terminated to match Rust b"omega-component.dll\0").
+public const COMPONENT_DIRECTORY_NAME: [u8; 19] = [
+    111u8,
+    109u8,
+    101u8,
+    103u8,
+    97u8,
+    45u8,
+    99u8,
+    111u8,
+    109u8,
+    112u8,
+    111u8,
+    110u8,
+    101u8,
+    110u8,
+    116u8,
+    46u8,
+    100u8,
+    108u8,
+    108u8
+];
+public const EXPORT_DIR_ERR_COMMITMENT: u8 = 11u8;
+public const EXPORT_DIR_ERR_SYMBOL: u8 = 12u8;
+
+public data ComponentExportSpec [copy] {
+    name_offset: u64;
+    name_len: u64;
+    slot_commitment: [u8; 32];
+    symbol_valid: bool;
+    symbol_is_text_function: bool;
+    symbol_offset: u64;
+    symbol_size: u64;
+}
+
+public data EmitComponentExportResult [copy] {
+    status: u8;
+    bytes_written: u64;
+    export_count: u32;
+    dll_name_rva: u32;
+}
+
+data ComponentEntriesResult [copy] {
+    status: u8;
+    next_pos: u64;
+}
+
+machine commitment_is_zero(
+    digest: @[u8; 32],
+    i: u64
+) -> bool
+    requires i <= 32u64
+    terminates by 32u64 - i
+{
+    transition i < 32u64 {
+        false -> true,
+        true ->
+            match digest[i] != 0u8 {
+                true -> false,
+                false -> commitment_is_zero(digest, i + 1u64)
+            }
+    }
+}
+
+machine commitment_strictly_lt(
+    left: @[u8; 32],
+    right: @[u8; 32],
+    i: u64
+) -> bool
+    requires i <= 32u64
+    terminates by 32u64 - i
+{
+    transition i < 32u64 {
+        false -> false,
+        true -> {
+            let a: u8 = left[i];
+            let b: u8 = right[i];
+            match a < b {
+                true -> true,
+                false ->
+                    match a > b {
+                        true -> false,
+                        false -> commitment_strictly_lt(left, right, i + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine commitment_eq(
+    left: @[u8; 32],
+    right: @[u8; 32],
+    i: u64
+) -> bool
+    requires i <= 32u64
+    terminates by 32u64 - i
+{
+    transition i < 32u64 {
+        false -> true,
+        true ->
+            match left[i] != right[i] {
+                true -> false,
+                false -> commitment_eq(left, right, i + 1u64)
+            }
+    }
+}
+
+// Mirrors `shared_component.rs::export_directory_bytes` 1:1:
+// validates export names, non-zero pairwise-distinct 32-byte slot commitments,
+// and complete emitted `.text` function symbols; sorts exports by name; and emits
+// the 40-byte `IMAGE_EXPORT_DIRECTORY`, EAT, Name Pointer Table, Ordinal Table,
+// NUL-terminated export names, and `"omega-component.dll\0"`.
+public machine emit_component_export_directory(
+    name_pool: @[u8],
+    exports: @[ComponentExportSpec],
+    text_len: u64,
+    directory_rva: u32,
+    scratch_order: @mutable [u64],
+    out_buf: @mutable [u8]
+) -> EmitComponentExportResult
+    requires scratch_order.length == exports.length
+{
+    transition exports.length == 0u64 {
+        true -> make_comp_err(EXPORT_DIR_ERR_EMPTY),
+        false -> {
+            transition exports.length > 65535u64 {
+                true -> make_comp_err(EXPORT_DIR_ERR_ORDINALS),
+                false -> {
+                    let item_status: u8 = validate_component_exports(name_pool, exports, text_len, 0u64);
+                    transition item_status != EXPORT_DIR_OK {
+                        true -> make_comp_err(item_status),
+                        false -> {
+                            let commitments_ok: bool = check_distinct_commitments(exports, scratch_order);
+                            transition !commitments_ok {
+                                true -> make_comp_err(EXPORT_DIR_ERR_COMMITMENT),
+                                false -> {
+                                    fill_identity_order(scratch_order, 0u64);
+                                    sort_order_by_name(name_pool, exports, scratch_order, 1u64);
+                                    transition !sorted_names_strictly_ascending(name_pool, exports, @scratch_order[..], 1u64) {
+                                        true -> make_comp_err(EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES),
+                                        false -> {
+                                            let layout: ExportDirectoryLayout = plan_export_directory_layout(exports.length, exports.length, directory_rva);
+                                            transition !layout.ok {
+                                                true -> make_comp_err(EXPORT_DIR_ERR_LAYOUT),
+                                                false -> {
+                                                    transition layout.strings_at > out_buf.length {
+                                                        true -> make_comp_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
+                                                        false -> {
+                                                            zero_buf_range(out_buf, layout.strings_at, 0u64);
+                                                            let entries_res: ComponentEntriesResult = write_component_entries(
+                                                                name_pool,
+                                                                exports,
+                                                                @scratch_order[..],
+                                                                directory_rva,
+                                                                layout.functions_at,
+                                                                layout.names_at,
+                                                                layout.ordinals_at,
+                                                                out_buf,
+                                                                layout.strings_at,
+                                                                0u64
+                                                            );
+                                                            transition entries_res.status != EXPORT_DIR_OK {
+                                                                true -> make_comp_err(entries_res.status),
+                                                                false -> {
+                                                                    let dll_name_at: u64 = entries_res.next_pos;
+                                                                    let dll_ok: bool = copy_nul_terminated(
+                                                                        @COMPONENT_DIRECTORY_NAME[..],
+                                                                        0u64,
+                                                                        19u64,
+                                                                        out_buf,
+                                                                        dll_name_at,
+                                                                        0u64
+                                                                    );
+                                                                    transition !dll_ok || dll_name_at > 4294967275u64 {
+                                                                        true -> make_comp_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
+                                                                        false -> {
+                                                                            let total_len: u64 = dll_name_at + 20u64;
+                                                                            let dll_rva: |sec|::OptU32 = directory_rva_of(directory_rva, dll_name_at);
+                                                                            let end_rva: |sec|::OptU32 = directory_rva_of(directory_rva, total_len);
+                                                                            transition !dll_rva.some || !end_rva.some {
+                                                                                true -> make_comp_err(EXPORT_DIR_ERR_RVA_OVERFLOW),
+                                                                                false -> {
+                                                                                    let count32: u32 = exports.length as u32;
+                                                                                    let hdr_res: |cb|::WriteResult = write_export_directory_header(
+                                                                                        out_buf,
+                                                                                        0u64,
+                                                                                        dll_rva.value,
+                                                                                        1u32,
+                                                                                        count32,
+                                                                                        count32,
+                                                                                        layout.functions_rva,
+                                                                                        layout.names_rva,
+                                                                                        layout.ordinals_rva
+                                                                                    );
+                                                                                    match hdr_res.ok {
+                                                                                        false -> make_comp_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
+                                                                                        true ->
+                                                                                            EmitComponentExportResult {
+                                                                                                status: EXPORT_DIR_OK,
+                                                                                                bytes_written: total_len,
+                                                                                                export_count: count32,
+                                                                                                dll_name_rva: dll_rva.value
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine make_comp_err(
+        status: u8
+    ) -> EmitComponentExportResult {
+        EmitComponentExportResult {
+            status: status,
+            bytes_written: 0u64,
+            export_count: 0u32,
+            dll_name_rva: 0u32
+        }
+    }
+
+    machine validate_component_exports(
+        pool: @[u8],
+        exps: @[ComponentExportSpec],
+        t_len: u64,
+        idx: u64
+    ) -> u8
+        requires idx <= exps.length
+        terminates by exps.length - idx
+    {
+        transition idx < exps.length {
+            false -> EXPORT_DIR_OK,
+            true -> {
+                let e: ComponentExportSpec = exps[idx];
+                let name_ok: bool = e.name_len > 0u64 && e.name_offset <= pool.length && e.name_len <= pool.length - e.name_offset && !bytes_has_nul(
+                    pool,
+                    e.name_offset,
+                    e.name_len,
+                    0u64
+                );
+                transition !name_ok {
+                    true -> EXPORT_DIR_ERR_INVALID_NAME,
+                    false -> {
+                        transition commitment_is_zero(@e.slot_commitment, 0u64) {
+                            true -> EXPORT_DIR_ERR_COMMITMENT,
+                            false -> {
+                                let sym_ok: bool = e.symbol_valid && e.symbol_is_text_function && e.symbol_size > 0u64 && e.symbol_offset <= t_len
+                                    && e.symbol_size <= t_len - e.symbol_offset;
+                                transition !sym_ok {
+                                    true -> EXPORT_DIR_ERR_SYMBOL,
+                                    false -> validate_component_exports(pool, exps, t_len, idx + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_identity_order(
+        order: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= order.length
+        terminates by order.length - idx
+    {
+        transition idx < order.length {
+            false -> {},
+            true -> {
+                order[idx] = idx;
+                fill_identity_order(order, idx + 1u64)
+            }
+        }
+    }
+
+    machine commitments_strictly_ascending_raw(
+        exps: @[ComponentExportSpec],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= exps.length
+        terminates by exps.length - idx
+    {
+        transition idx < exps.length {
+            false -> true,
+            true ->
+                match commitment_strictly_lt(@exps[idx - 1u64].slot_commitment, @exps[idx].slot_commitment, 0u64) {
+                    false -> false,
+                    true -> commitments_strictly_ascending_raw(exps, idx + 1u64)
+                }
+        }
+    }
+
+    machine sort_order_by_commitment(
+        exps: @[ComponentExportSpec],
+        order: @mutable [u64],
+        idx: u64
+    )
+        requires order.length == exps.length && idx <= order.length
+        terminates by order.length - idx
+    {
+        transition idx < order.length {
+            false -> {},
+            true -> {
+                let key_idx: u64 = order[idx];
+                match key_idx < exps.length {
+                    true -> insert_by_commitment(exps, order, idx, key_idx),
+                    false -> {}
+                };
+                sort_order_by_commitment(exps, order, idx + 1u64)
+            }
+        }
+    }
+
+    machine insert_by_commitment(
+        exps: @[ComponentExportSpec],
+        order: @mutable [u64],
+        hole: u64,
+        key_idx: u64
+    )
+        requires hole < order.length && key_idx < exps.length
+        terminates by hole
+    {
+        transition hole > 0u64 {
+            false -> {
+                order[0u64] = key_idx;
+            },
+            true -> {
+                let prev_idx: u64 = order[hole - 1u64];
+                transition prev_idx < exps.length && commitment_strictly_lt(@exps[key_idx].slot_commitment, @exps[prev_idx].slot_commitment, 0u64) {
+                    false -> {
+                        order[hole] = key_idx;
+                    },
+                    true -> {
+                        order[hole] = prev_idx;
+                        insert_by_commitment(exps, order, hole - 1u64, key_idx)
+                    }
+                }
+            }
+        }
+    }
+
+    machine sorted_commitments_distinct(
+        exps: @[ComponentExportSpec],
+        order: @[u64],
+        idx: u64
+    ) -> bool
+        requires order.length == exps.length && idx >= 1u64 && idx <= order.length
+        terminates by order.length - idx
+    {
+        transition idx < order.length {
+            false -> true,
+            true -> {
+                let prev_idx: u64 = order[idx - 1u64];
+                let cur_idx: u64 = order[idx];
+                transition prev_idx < exps.length && cur_idx < exps.length && !commitment_eq(
+                        @exps[prev_idx].slot_commitment,
+                        @exps[cur_idx].slot_commitment,
+                        0u64
+                    ) {
+                    false -> false,
+                    true -> sorted_commitments_distinct(exps, order, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_distinct_commitments(
+        exps: @[ComponentExportSpec],
+        order: @mutable [u64]
+    ) -> bool
+        requires order.length == exps.length
+    {
+        transition exps.length <= 1u64 {
+            true -> true,
+            false -> {
+                transition commitments_strictly_ascending_raw(exps, 1u64) {
+                    true -> true,
+                    false -> {
+                        fill_identity_order(order, 0u64);
+                        sort_order_by_commitment(exps, order, 1u64);
+                        sorted_commitments_distinct(exps, @order[..], 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine export_name_lt(
+        pool: @[u8],
+        exps: @[ComponentExportSpec],
+        left_idx: u64,
+        right_idx: u64
+    ) -> bool
+        requires left_idx < exps.length && right_idx < exps.length
+    {
+        let a: ComponentExportSpec = exps[left_idx];
+        let b: ComponentExportSpec = exps[right_idx];
+        transition a.name_offset <= pool.length && a.name_len <= pool.length - a.name_offset && b.name_offset <= pool.length && b.name_len <= pool.length - b.name_offset {
+            false -> false,
+            true -> slice_bytes_strictly_lt(pool, a.name_offset, a.name_len, b.name_offset, b.name_len, 0u64)
+        }
+    }
+
+    machine sort_order_by_name(
+        pool: @[u8],
+        exps: @[ComponentExportSpec],
+        order: @mutable [u64],
+        idx: u64
+    )
+        requires order.length == exps.length && idx <= order.length
+        terminates by order.length - idx
+    {
+        transition idx < order.length {
+            false -> {},
+            true -> {
+                let key_idx: u64 = order[idx];
+                match key_idx < exps.length {
+                    true -> insert_by_name(pool, exps, order, idx, key_idx),
+                    false -> {}
+                };
+                sort_order_by_name(pool, exps, order, idx + 1u64)
+            }
+        }
+    }
+
+    machine insert_by_name(
+        pool: @[u8],
+        exps: @[ComponentExportSpec],
+        order: @mutable [u64],
+        hole: u64,
+        key_idx: u64
+    )
+        requires hole < order.length && key_idx < exps.length
+        terminates by hole
+    {
+        transition hole > 0u64 {
+            false -> {
+                order[0u64] = key_idx;
+            },
+            true -> {
+                let prev_idx: u64 = order[hole - 1u64];
+                transition prev_idx < exps.length && export_name_lt(pool, exps, key_idx, prev_idx) {
+                    false -> {
+                        order[hole] = key_idx;
+                    },
+                    true -> {
+                        order[hole] = prev_idx;
+                        insert_by_name(pool, exps, order, hole - 1u64, key_idx)
+                    }
+                }
+            }
+        }
+    }
+
+    machine sorted_names_strictly_ascending(
+        pool: @[u8],
+        exps: @[ComponentExportSpec],
+        order: @[u64],
+        idx: u64
+    ) -> bool
+        requires order.length == exps.length && idx >= 1u64 && idx <= order.length
+        terminates by order.length - idx
+    {
+        transition idx < order.length {
+            false -> true,
+            true -> {
+                let prev_idx: u64 = order[idx - 1u64];
+                let cur_idx: u64 = order[idx];
+                transition prev_idx < exps.length && cur_idx < exps.length && export_name_lt(pool, exps, prev_idx, cur_idx) {
+                    false -> false,
+                    true -> sorted_names_strictly_ascending(pool, exps, order, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine write_component_entries(
+        pool: @[u8],
+        exps: @[ComponentExportSpec],
+        order: @[u64],
+        dir_rva: u32,
+        functions_at: u64,
+        names_at: u64,
+        ordinals_at: u64,
+        buf: @mutable [u8],
+        cur_pos: u64,
+        sorted_idx: u64
+    ) -> ComponentEntriesResult
+        requires order.length == exps.length && order.length <= 65535u64 && sorted_idx <= order.length
+        terminates by order.length - sorted_idx
+    {
+        transition sorted_idx < order.length {
+            false -> ComponentEntriesResult { status: EXPORT_DIR_OK, next_pos: cur_pos },
+            true -> {
+                let exp_idx: u64 = order[sorted_idx];
+                transition exp_idx < exps.length {
+                    false -> ComponentEntriesResult { status: EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES, next_pos: 0u64 },
+                    true -> {
+                        let e: ComponentExportSpec = exps[exp_idx];
+                        let off: u64 = e.name_offset;
+                        let len: u64 = e.name_len;
+                        transition off <= pool.length && len <= pool.length - off {
+                            false -> ComponentEntriesResult { status: EXPORT_DIR_ERR_INVALID_NAME, next_pos: 0u64 },
+                            true -> {
+                                let name_ok: bool = copy_nul_terminated(pool, off, len, buf, cur_pos, 0u64);
+                                transition !name_ok || len > 4294967294u64 || cur_pos > 4294967294u64 - len {
+                                    true -> ComponentEntriesResult { status: EXPORT_DIR_ERR_BUFFER_TOO_SMALL, next_pos: 0u64 },
+                                    false -> {
+                                        let fn_rva: |sec|::OptU32 = directory_rva_of(|hdr|::TEXT_RVA, e.symbol_offset);
+                                        let name_rva: |sec|::OptU32 = directory_rva_of(dir_rva, cur_pos);
+                                        transition !fn_rva.some || !name_rva.some {
+                                            true -> ComponentEntriesResult { status: EXPORT_DIR_ERR_RVA_OVERFLOW, next_pos: 0u64 },
+                                            false -> {
+                                                transition functions_at > 4294967295u64 || names_at > 4294967295u64 || ordinals_at > 4294967295u64 {
+                                                    true -> ComponentEntriesResult { status: EXPORT_DIR_ERR_LAYOUT, next_pos: 0u64 },
+                                                    false -> {
+                                                        let delta4: u64 = sorted_idx + sorted_idx + sorted_idx + sorted_idx;
+                                                        let delta2: u64 = sorted_idx + sorted_idx;
+                                                        let wr_f: |cb|::WriteResult = |cb|::write_u32(buf, functions_at + delta4, fn_rva.value);
+                                                        let wr_n: |cb|::WriteResult = |cb|::write_u32(buf, names_at + delta4, name_rva.value);
+                                                        let wr_o: |cb|::WriteResult = |cb|::write_u16(buf, ordinals_at + delta2, sorted_idx as u16);
+                                                        match wr_f.ok && wr_n.ok && wr_o.ok {
+                                                            false -> ComponentEntriesResult { status: EXPORT_DIR_ERR_BUFFER_TOO_SMALL, next_pos: 0u64 },
+                                                            true ->
+                                                                write_component_entries(
+                                                                    pool,
+                                                                    exps,
+                                                                    order,
+                                                                    dir_rva,
+                                                                    functions_at,
+                                                                    names_at,
+                                                                    ordinals_at,
+                                                                    buf,
+                                                                    cur_pos + len + 1u64,
+                                                                    sorted_idx + 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

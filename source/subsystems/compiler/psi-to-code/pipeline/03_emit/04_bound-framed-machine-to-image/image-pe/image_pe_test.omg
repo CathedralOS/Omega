@@ -1359,3 +1359,128 @@ machine test_pe_import_table_emission_and_plan_validation()
     require_true(|imp|::validate_pe_import_plan(true, true, true, 3u16, |imp|::PE_LOCATOR_NONE, @pool[..], specs[0u64]) == |imp|::PE_IMPORT_PLAN_ERR_NONE);
     require_true(|imp|::validate_pe_import_plan(true, true, true, 3u16, |imp|::PE_LOCATOR_FOREIGN_BY_NAME, @pool[..], bad_specs[0u64]) == |imp|::PE_IMPORT_PLAN_ERR_EXPORT_NAME);
 }
+
+public machine test_component_export_directory_emission_and_custody_refusals()
+    satisfies ImagePeTests::run
+    crashes? Trap
+{
+    // Pool: "beta" (0..4), "alpha" (4..9), "a\0b" (9..12)
+    let pool: [u8; 12] = [
+        98u8,
+        101u8,
+        116u8,
+        97u8,
+        97u8,
+        108u8,
+        112u8,
+        104u8,
+        97u8,
+        97u8,
+        0u8,
+        98u8
+    ];
+    mutable commit_a: [u8; 32];
+    mutable commit_b: [u8; 32];
+    mutable commit_zero: [u8; 32];
+    commit_a[0u64] = 17u8;
+    commit_b[0u64] = 34u8;
+
+    // Deliberately unsorted input order ("beta" then "alpha") with unsorted commitments.
+    let exports: [|sc|::ComponentExportSpec; 2] = [
+        |sc|::ComponentExportSpec {
+            name_offset: 0u64,
+            name_len: 4u64,
+            slot_commitment: commit_b,
+            symbol_valid: true,
+            symbol_is_text_function: true,
+            symbol_offset: 32u64,
+            symbol_size: 16u64
+        },
+        |sc|::ComponentExportSpec {
+            name_offset: 4u64,
+            name_len: 5u64,
+            slot_commitment: commit_a,
+            symbol_valid: true,
+            symbol_is_text_function: true,
+            symbol_offset: 16u64,
+            symbol_size: 16u64
+        }
+    ];
+    mutable order: [u64; 2] = [0u64, 0u64];
+    mutable out_buf: [u8; 128];
+    let dir_rva: u32 = 8192u32;
+    let res: |sc|::EmitComponentExportResult = |sc|::emit_component_export_directory(
+        @pool[..],
+        @exports[..],
+        64u64,
+        dir_rva,
+        @mutable order[..],
+        @mutable out_buf[..]
+    );
+    // 40 header + 8 EAT + 8 NamePtr + 4 Ordinals + 6 ("alpha\0") + 5 ("beta\0") + 20 ("omega-component.dll\0") = 91 bytes.
+    require_true(res.status == |sc|::EXPORT_DIR_OK && res.bytes_written == 91u64 && res.export_count == 2u32 && res.dll_name_rva == 8192u32 + 71u32);
+    // Header fields: dll_name_rva @ 12, ordinal_base=1 @ 16, num_functions=2 @ 20, num_names=2 @ 24,
+    // functions_rva=dir+40 @ 28, names_rva=dir+48 @ 32, ordinals_rva=dir+56 @ 36.
+    require_true(|cb|::u32_from_le_bytes(out_buf[12u64], out_buf[13u64], out_buf[14u64], out_buf[15u64]) == 8263u32);
+    require_true(|cb|::u32_from_le_bytes(out_buf[16u64], out_buf[17u64], out_buf[18u64], out_buf[19u64]) == 1u32);
+    require_true(|cb|::u32_from_le_bytes(out_buf[20u64], out_buf[21u64], out_buf[22u64], out_buf[23u64]) == 2u32);
+    require_true(|cb|::u32_from_le_bytes(out_buf[24u64], out_buf[25u64], out_buf[26u64], out_buf[27u64]) == 2u32);
+    require_true(|cb|::u32_from_le_bytes(out_buf[28u64], out_buf[29u64], out_buf[30u64], out_buf[31u64]) == 8232u32);
+    require_true(|cb|::u32_from_le_bytes(out_buf[32u64], out_buf[33u64], out_buf[34u64], out_buf[35u64]) == 8240u32);
+    require_true(|cb|::u32_from_le_bytes(out_buf[36u64], out_buf[37u64], out_buf[38u64], out_buf[39u64]) == 8248u32);
+    // Sorted EAT: alpha (TEXT_RVA + 16 = 4112) first, beta (TEXT_RVA + 32 = 4128) second.
+    require_true(|cb|::u32_from_le_bytes(out_buf[40u64], out_buf[41u64], out_buf[42u64], out_buf[43u64]) == 4112u32);
+    require_true(|cb|::u32_from_le_bytes(out_buf[44u64], out_buf[45u64], out_buf[46u64], out_buf[47u64]) == 4128u32);
+    // Name pointer RVAs: alpha @ dir+60 (8252), beta @ dir+66 (8258).
+    require_true(|cb|::u32_from_le_bytes(out_buf[48u64], out_buf[49u64], out_buf[50u64], out_buf[51u64]) == 8252u32);
+    require_true(|cb|::u32_from_le_bytes(out_buf[52u64], out_buf[53u64], out_buf[54u64], out_buf[55u64]) == 8258u32);
+    // Ordinals: 0, 1.
+    require_true(|cb|::u16_from_le_bytes(out_buf[56u64], out_buf[57u64]) == 0u16);
+    require_true(|cb|::u16_from_le_bytes(out_buf[58u64], out_buf[59u64]) == 1u16);
+    // Strings: "alpha\0" @ 60..66, "beta\0" @ 66..71, "omega-component.dll\0" @ 71..91.
+    require_true(out_buf[60u64] == 97u8 && out_buf[65u64] == 0u8 && out_buf[66u64] == 98u8 && out_buf[70u64] == 0u8);
+    require_true(out_buf[71u64] == 111u8 && out_buf[89u64] == 108u8 && out_buf[90u64] == 0u8);
+
+    // Negative twin 1: empty exports -> EXPORT_DIR_ERR_EMPTY.
+    let no_exports: [|sc|::ComponentExportSpec; 0] = [];
+    mutable no_order: [u64; 0] = [];
+    require_true(|sc|::emit_component_export_directory(@pool[..], @no_exports[..], 64u64, dir_rva, @mutable no_order[..], @mutable out_buf[..]).status == |sc|::EXPORT_DIR_ERR_EMPTY);
+
+    // Negative twin 2: duplicate export name -> EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES.
+    mutable dup_name: [|sc|::ComponentExportSpec; 2] = exports;
+    dup_name[1u64].name_offset = 0u64;
+    dup_name[1u64].name_len = 4u64;
+    require_true(|sc|::emit_component_export_directory(@pool[..], @dup_name[..], 64u64, dir_rva, @mutable order[..], @mutable out_buf[..]).status == |sc|::EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES);
+
+    // Negative twin 3: zero slot commitment -> EXPORT_DIR_ERR_COMMITMENT.
+    mutable zero_commit: [|sc|::ComponentExportSpec; 2] = exports;
+    zero_commit[0u64].slot_commitment = commit_zero;
+    require_true(|sc|::emit_component_export_directory(@pool[..], @zero_commit[..], 64u64, dir_rva, @mutable order[..], @mutable out_buf[..]).status == |sc|::EXPORT_DIR_ERR_COMMITMENT);
+
+    // Negative twin 4: duplicate slot commitment -> EXPORT_DIR_ERR_COMMITMENT.
+    mutable dup_commit: [|sc|::ComponentExportSpec; 2] = exports;
+    dup_commit[1u64].slot_commitment = commit_b;
+    require_true(|sc|::emit_component_export_directory(@pool[..], @dup_commit[..], 64u64, dir_rva, @mutable order[..], @mutable out_buf[..]).status == |sc|::EXPORT_DIR_ERR_COMMITMENT);
+
+    // Negative twin 5: incomplete/non-text symbol -> EXPORT_DIR_ERR_SYMBOL.
+    mutable bad_sym: [|sc|::ComponentExportSpec; 2] = exports;
+    bad_sym[0u64].symbol_size = 40u64; // 32 + 40 = 72 > text_len 64
+    require_true(|sc|::emit_component_export_directory(@pool[..], @bad_sym[..], 64u64, dir_rva, @mutable order[..], @mutable out_buf[..]).status == |sc|::EXPORT_DIR_ERR_SYMBOL);
+    bad_sym[0u64].symbol_size = 16u64;
+    bad_sym[0u64].symbol_is_text_function = false;
+    require_true(|sc|::emit_component_export_directory(@pool[..], @bad_sym[..], 64u64, dir_rva, @mutable order[..], @mutable out_buf[..]).status == |sc|::EXPORT_DIR_ERR_SYMBOL);
+
+    // Negative twin 6: NUL byte in export name -> EXPORT_DIR_ERR_INVALID_NAME.
+    mutable nul_name: [|sc|::ComponentExportSpec; 2] = exports;
+    nul_name[0u64].name_offset = 9u64;
+    nul_name[0u64].name_len = 3u64;
+    require_true(|sc|::emit_component_export_directory(@pool[..], @nul_name[..], 64u64, dir_rva, @mutable order[..], @mutable out_buf[..]).status == |sc|::EXPORT_DIR_ERR_INVALID_NAME);
+
+    // Negative twin 7: undersized output buffer -> EXPORT_DIR_ERR_BUFFER_TOO_SMALL.
+    mutable tiny_buf: [u8; 80];
+    require_true(|sc|::emit_component_export_directory(@pool[..], @exports[..], 64u64, dir_rva, @mutable order[..], @mutable tiny_buf[..]).status == |sc|::EXPORT_DIR_ERR_BUFFER_TOO_SMALL);
+
+    // Negative twin 8: table RVA overflow -> EXPORT_DIR_ERR_LAYOUT, string/end RVA overflow -> EXPORT_DIR_ERR_RVA_OVERFLOW.
+    require_true(|sc|::emit_component_export_directory(@pool[..], @exports[..], 64u64, 4294967250u32, @mutable order[..], @mutable out_buf[..]).status == |sc|::EXPORT_DIR_ERR_LAYOUT);
+    require_true(|sc|::emit_component_export_directory(@pool[..], @exports[..], 64u64, 4294967220u32, @mutable order[..], @mutable out_buf[..]).status == |sc|::EXPORT_DIR_ERR_RVA_OVERFLOW);
+}
