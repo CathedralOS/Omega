@@ -1040,23 +1040,23 @@ pub fn compile_product_via_side_tables(
                 sel.methods
                     .iter()
                     .zip(sel_params.iter())
-                    .filter_map(|(method, params)| {
-                        let candidate_machine = conformance_members
+                    .flat_map(|(method, params)| {
+                        conformance_members
                             .iter()
-                            .find(|member| {
+                            .filter(move |member| {
                                 member.conformance_symbol_id == sel.conformance_symbol_id
                                     && member.method_name == method.method_name
                             })
-                            .map(|member| member.machine_id)?;
-                        Some(
-                            prepared_typed_trees_to_lowered_program::SideTableProviderMethodInput {
-                                method_name: method.method_name.as_str(),
-                                requirement_name: method.requirement_name.as_str(),
-                                candidate_machine,
-                                parameter_types: params.as_slice(),
-                                result_type: method.result_type.as_deref(),
-                            },
-                        )
+                            .map(move |member| {
+                                prepared_typed_trees_to_lowered_program::SideTableProviderMethodInput {
+                                    method_name: method.method_name.as_str(),
+                                    requirement_name: method.requirement_name.as_str(),
+                                    candidate_machine: member.machine_id,
+                                    boundary_id: member.boundary_id,
+                                    parameter_types: params.as_slice(),
+                                    result_type: method.result_type.as_deref(),
+                                }
+                            })
                     })
                     .collect()
             })

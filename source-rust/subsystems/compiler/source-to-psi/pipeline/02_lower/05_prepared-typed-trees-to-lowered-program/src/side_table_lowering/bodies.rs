@@ -129,14 +129,19 @@ pub(crate) fn lower_machine_bodies(
                 )
             })?
             .clone();
-        let (body, ranking) = lower_single_machine(
+        let plan_overrides = context.plan_const_overrides(&plan).to_vec();
+        let prev_const_overrides =
+            std::mem::replace(&mut context.active_const_overrides, plan_overrides);
+        let lowered_result = lower_single_machine(
             context,
             signatures,
             plan,
             &signature,
             &mut scratch,
             collected_calls,
-        )?;
+        );
+        context.active_const_overrides = prev_const_overrides;
+        let (body, ranking) = lowered_result?;
         if let (Some(ranking_clause), Some(sig_mut)) =
             (ranking, signatures.get_mut(plan.machine_id))
         {
@@ -343,11 +348,9 @@ fn lower_single_machine(
         ));
     };
     let state = context.syntax.items.state(state_handle);
-    if let Some(spec_id) = plan.spec_id {
-        scratch
-            .spec_type_args
-            .extend_from_slice(context.prepared.specialization_type_args(spec_id));
-    }
+    scratch
+        .spec_type_args
+        .extend_from_slice(context.plan_type_args(&plan));
 
     let param_handles = context.syntax.items.state_parameters(state.parameters);
     for (position, &param_handle) in param_handles.iter().enumerate() {
@@ -6536,9 +6539,40 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         source: SourceOrigin,
     ) -> Checked<Option<Expression>> {
         let param_names = self.effective_type_parameter_names();
-        for (param_name, &raw_arg) in param_names.iter().zip(self.spec_type_args.iter()) {
+        for (ordinal, (param_name, &raw_arg)) in param_names
+            .iter()
+            .zip(self.spec_type_args.iter())
+            .enumerate()
+        {
             if *param_name != ident_name {
                 continue;
+            }
+            if let Some(&(_, override_val)) = self
+                .context
+                .active_const_overrides
+                .iter()
+                .find(|&&(ci, _)| ci == ordinal)
+            {
+                let Some(int_ty) = (match result_type.and_then(ValueType::scalar) {
+                    Some(ScalarType::Integer(ty)) => Some(ty),
+                    _ => IntegerType::new(IntegerSign::Unsigned, 64).ok(),
+                }) else {
+                    return Ok(None);
+                };
+                let integer_val = if int_ty.sign() == IntegerSign::Signed {
+                    IntegerValue::Signed(i128::from(override_val as i64))
+                } else {
+                    IntegerValue::Unsigned(u128::from(override_val))
+                };
+                return Ok(Some(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Integer(integer_val),
+                    result: Some(
+                        result_type
+                            .unwrap_or_else(|| ValueType::plain(ScalarType::Integer(int_ty))),
+                    ),
+                    source,
+                }));
             }
             if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_arg)
                 && let Some(cv) = self.context.prepared.const_value(const_id)

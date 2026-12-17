@@ -72,11 +72,30 @@ pub(crate) enum MachineSource {
     },
 }
 
+/// Concrete specialization of a generic `boundary trait` method recorded during Pass 3e.
+#[derive(Debug, Clone)]
+pub(crate) struct SpecializedBoundaryMethod {
+    pub trait_name: String,
+    pub method_name: String,
+    pub boundary_id: BoundaryMachineId,
+    pub type_args: Vec<u32>,
+    pub const_overrides: Vec<(usize, u64)>,
+}
+
+/// Synthetic specialization arguments for a generic Build-selected provider conformance member.
+#[derive(Debug, Clone)]
+pub(crate) struct SyntheticConformanceSpec {
+    pub type_args: Vec<u32>,
+    pub const_overrides: Vec<(usize, u64)>,
+    pub boundary_id: BoundaryMachineId,
+}
+
 /// One specialization/state scheduled for Stage 05 lowering.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LoweredMachinePlan {
     pub machine_id: MachineId,
     pub spec_id: Option<SpecId>,
+    pub synthetic_spec: Option<usize>,
     pub source: MachineSource,
     pub state_index: usize,
 }
@@ -189,6 +208,10 @@ pub(crate) struct SideTableContext<'a> {
     some_witnesses_by_owner: Vec<(u32, usize, StructuralTypeId)>,
     /// Specialized generic `boundary trait` call-site bindings `(caller_spec, call_expr_slot, boundary_id)`.
     call_site_to_boundary: Vec<(Option<SpecId>, u32, BoundaryMachineId)>,
+    /// Concrete specializations of generic `boundary trait` methods registered in Pass 3e.
+    pub(crate) specialized_boundary_methods: Vec<SpecializedBoundaryMethod>,
+    /// Synthetic specializations for generic provider conformance members planned in Pass 4.
+    pub(crate) synthetic_conformance_specs: Vec<SyntheticConformanceSpec>,
     /// Active `const` generic parameter overrides `(param_index, value)` while lowering a
     /// specialized generic `boundary trait` signature whose const argument was inferred.
     pub(crate) active_const_overrides: Vec<(usize, u64)>,
@@ -265,10 +288,34 @@ impl<'a> SideTableContext<'a> {
             active_some_witnesses: Vec::new(),
             some_witnesses_by_owner: Vec::new(),
             call_site_to_boundary: Vec::new(),
+            specialized_boundary_methods: Vec::new(),
+            synthetic_conformance_specs: Vec::new(),
             active_const_overrides: Vec::new(),
             active_type_parameters: None,
             active_alias_const_params: Vec::new(),
             pending_cleanups: Vec::new(),
+        }
+    }
+
+    pub(crate) fn plan_type_args(&self, plan: &LoweredMachinePlan) -> &[u32] {
+        if let Some(spec_id) = plan.spec_id {
+            self.prepared.specialization_type_args(spec_id)
+        } else if let Some(synth_idx) = plan.synthetic_spec {
+            self.synthetic_conformance_specs
+                .get(synth_idx)
+                .map_or(&[], |spec| spec.type_args.as_slice())
+        } else {
+            &[]
+        }
+    }
+
+    pub(crate) fn plan_const_overrides(&self, plan: &LoweredMachinePlan) -> &[(usize, u64)] {
+        if let Some(synth_idx) = plan.synthetic_spec {
+            self.synthetic_conformance_specs
+                .get(synth_idx)
+                .map_or(&[], |spec| spec.const_overrides.as_slice())
+        } else {
+            &[]
         }
     }
 
