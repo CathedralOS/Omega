@@ -1,5 +1,7 @@
 use {native_driver_saved_psi_to_native}/saved_psi_to_native.omg as saved;
 use driver/psi_to_native.omg as ptn;
+use psi_to_code_envelope.omg as env;
+use {selected_instruction_operations}/atomic.omg as sel_atomic;
 use {native_driver_callback_thunks}/callback_thunks.omg as cb_thunks;
 use {native_driver_component_settlement}/component_settlement.omg as comp_settle;
 use {native_driver_psi_to_native_facade}/psi_to_native.omg as facade;
@@ -318,4 +320,32 @@ public machine test_psi_to_native_wired_six_target_abi_driver(
     bad_policy_req.policy_override = 255u8;
     let bad_policy: |target_abi|::TargetAbiDriverReport = |ptn|::plan_and_verify_native_target_abi(workspace, bad_policy_req);
     require_true(!bad_policy.ok && bad_policy.refusal == |target_abi_refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH);
+}
+
+public machine test_psi_to_code_envelope_all_48_wired()
+    satisfies PsiToNativeTests::run
+    crashes? Trap
+{
+    let env_ok: |env|::PsiToNativeEnvelopeResult = |env|::validate_psi_to_code_envelope(true);
+    let env_off: |env|::PsiToNativeEnvelopeResult = |env|::validate_psi_to_code_envelope(false);
+    require_true(env_ok.status == |env|::PTN_SUB_ENVELOPE_OK && env_ok.checked_subpackages == 25u64);
+    require_true(env_off.status != |env|::PTN_SUB_ENVELOPE_OK && env_off.checked_subpackages == 0u64);
+
+    // Selected instruction atomic widths: 64-bit = 8 bytes; unknown width fails closed (0).
+    require_true(|env|::backend_atomic_width_bytes(|sel_atomic|::ATOMIC_WIDTH_BITS64) == 8u8);
+    require_true(|env|::backend_atomic_width_bytes(99u8) == 0u8);
+
+    // Frame admission reserved size: 32-byte alignment over 16-byte ABI adds 16 extra bytes.
+    require_true(|env|::backend_frame_reserved_size_bytes(24u32, 32u16, 16u16) == 40u64);
+    require_true(|env|::backend_frame_reserved_size_bytes(24u32, 8u16, 16u16) == 24u64);
+
+    // IPRA 128-bit unit mask: unit 70 matches 70; out-of-range unit 200 fails closed.
+    require_true(|env|::backend_ipra_unit_mask_contains(70u16, 70u16));
+    require_true(!|env|::backend_ipra_unit_mask_contains(70u16, 71u16));
+    require_true(!|env|::backend_ipra_unit_mask_contains(200u16, 200u16));
+
+    // x86_64 and AArch64 floating control slot decoders fail closed on empty slices.
+    let empty_bytes: [u8; 0] = [];
+    require_true(!|env|::backend_x86_64_floating_control_slots_valid(@empty_bytes[..], @empty_bytes[..]));
+    require_true(!|env|::backend_aarch64_floating_control_slots_valid(@empty_bytes[..], @empty_bytes[..]));
 }
