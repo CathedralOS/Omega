@@ -20,46 +20,49 @@ public machine is_packed_contract_import_path(
     let expected: @[u8] = |inline_assembly|::asm_packed_integer_contracts_root();
     let count: u64 = |inline_assembly|::asm_packed_integer_contracts_component_count();
     transition {
-        root.length > 0 -> root.length == expected.length && starts_with(root, expected, 0) && matches_components(path, 0, count),
+        root.length > 0 -> root.length == expected.length && starts_with_at(root, 0, expected, 0) && matches_components(path, 0, 0, count),
         path.length <= expected.length || path[expected.length] != PATH_SEPARATOR -> false,
-        _ -> starts_with(path, expected, 0) && matches_components(@path[expected.length + 1..], 0, count)
+        _ -> starts_with_at(path, 0, expected, 0) && matches_components(path, expected.length + 1, 0, count)
     }
 
     machine matches_components(
         path: @[u8],
+        offset: u64,
         index: u64,
         count: u64
     ) -> bool
-        requires index <= count
+        requires offset <= path.length, index <= count
         terminates by count - index
     {
+        let remaining: u64 = path.length - offset;
         transition index == count {
-            true -> path.length == 4 && starts_with(path, ".omg", 0),
+            true -> remaining == 4 && starts_with_at(path, offset, ".omg", 0),
             false -> {
                 let component: @[u8] = |inline_assembly|::asm_packed_integer_contracts_component_at(index);
                 let end: u64 = component.length;
                 transition {
-                    end >= path.length || !starts_with(path, component, 0) -> false,
-                    index + 1 == count -> matches_components(@path[end..], index + 1, count),
-                    path[end] != PATH_SEPARATOR -> false,
-                    _ -> matches_components(@path[end + 1..], index + 1, count)
+                    end >= remaining || !starts_with_at(path, offset, component, 0) -> false,
+                    index + 1 == count -> matches_components(path, offset + end, index + 1, count),
+                    path[offset + end] != PATH_SEPARATOR -> false,
+                    _ -> matches_components(path, offset + end + 1, index + 1, count)
                 }
             }
         }
     }
 
-    machine starts_with(
+    machine starts_with_at(
         text: @[u8],
+        base: u64,
         prefix: @[u8],
         offset: u64
     ) -> bool
-        requires offset <= prefix.length
+        requires base <= text.length, offset <= prefix.length
         terminates by prefix.length - offset
     {
         transition {
             offset == prefix.length -> true,
-            offset >= text.length || text[offset] != prefix[offset] -> false,
-            _ -> starts_with(text, prefix, offset + 1)
+            offset >= text.length - base || text[base + offset] != prefix[offset] -> false,
+            _ -> starts_with_at(text, base, prefix, offset + 1)
         }
     }
 }
@@ -320,7 +323,8 @@ machine parse_extension(
                         false -> refuse(stream, alias, ImportStatus::ExpectedAlias),
                         true -> {
                             let after: |input|::ParserCursor = |input|::cursor_advance(stream, alias);
-                            finish_import(stream, first, after, item, name(stream, item.components.start.generation, alias, after))
+                            let alias_name: |ids|::Identifier = name(stream, item.components.start.generation, alias, after);
+                            finish_import(stream, first, after, item, alias_name)
                         }
                     }
                 },
@@ -403,7 +407,8 @@ public machine parse_use_item(
                         |input|::cursor_code(stream, slash) != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SLASH ->
                             refuse(stream, slash, ImportStatus::ExpectedRootSlash),
                         rest.pos <= rest.end -> {
-                            parse_components(source, stream, first, rest, name(stream, generation, root, close), generation, used, members, used)
+                            let root_name: |ids|::Identifier = name(stream, generation, root, close);
+                            parse_components(source, stream, first, rest, root_name, generation, used, members, used)
                         },
                         _ -> refuse(stream, rest, ImportStatus::InvalidInput)
                     }
