@@ -73,6 +73,7 @@ public data RecoveredProposal [copy] {
     first_target_id: u64;
     has_refresh_selection: bool;
     refresh_count: u64;
+    refresh_keys_offset: u64;
     has_build_inputs: bool;
     build_input_count: u64;
     proposed_build_offset: u64;
@@ -112,6 +113,7 @@ data RefreshOutcome [copy] {
     error: ProposalError;
     has_selection: bool;
     key_count: u64;
+    keys_offset: u64;
 }
 
 data BuildInputsOutcome [copy] {
@@ -551,39 +553,46 @@ machine read_refresh(
                 false -> RefreshOutcome {
                         error: ProposalError::UnknownRefreshSelection,
                         has_selection: false,
-                        key_count: 0u64
+                        key_count: 0u64,
+                        keys_offset: 0u64
                     },
                 true -> {
                     let mode_slice: @[u8] = @proposal_bytes[refresh_field.start..refresh_field.start + refresh_field.length];
                     transition {
-                        |review_render|::bytes_eq(mode_slice, "all") -> RefreshOutcome {
+                        |review_render|::bytes_eq(mode_slice, "all") ->
+                            RefreshOutcome {
                                 error: ProposalError::None,
                                 has_selection: false,
-                                key_count: 0u64
+                                key_count: 0u64,
+                                keys_offset: 0u64
                             },
                         |review_render|::bytes_eq(mode_slice, "selected") -> {
                             let count_outcome: CountOutcome = read_count(proposal_bytes, reader, "refresh-count", MAXIMUM_REFRESH_PACKAGES);
                             transition count_outcome.error {
                                 ProposalError::None -> {
+                                    let keys_offset: u64 = reader.position;
                                     mutable initial_key: [u8; 32];
                                     let keys_error: ProposalError = read_refresh_keys_loop(proposal_bytes, reader, count_outcome.value, false, initial_key);
                                     RefreshOutcome {
                                         error: keys_error,
                                         has_selection: true,
-                                        key_count: count_outcome.value
+                                        key_count: count_outcome.value,
+                                        keys_offset: keys_offset
                                     }
                                 },
                                 _ -> RefreshOutcome {
                                         error: count_outcome.error,
                                         has_selection: false,
-                                        key_count: 0u64
+                                        key_count: 0u64,
+                                        keys_offset: 0u64
                                     }
                             }
                         },
                         _ -> RefreshOutcome {
                                 error: ProposalError::UnknownRefreshSelection,
                                 has_selection: false,
-                                key_count: 0u64
+                                key_count: 0u64,
+                                keys_offset: 0u64
                             }
                     }
                 }
@@ -592,7 +601,8 @@ machine read_refresh(
         _ -> RefreshOutcome {
                 error: refresh_field.error,
                 has_selection: false,
-                key_count: 0u64
+                key_count: 0u64,
+                keys_offset: 0u64
             }
     }
 }
@@ -1067,6 +1077,7 @@ machine finalize_proposal(
                         first_target_id: first_target_id,
                         has_refresh_selection: refresh_outcome.has_selection,
                         refresh_count: refresh_outcome.key_count,
+                        refresh_keys_offset: refresh_outcome.keys_offset,
                         has_build_inputs: inputs_outcome.has_inputs,
                         build_input_count: inputs_outcome.entry_count,
                         proposed_build_offset: proposed_build_section.start,
@@ -1102,6 +1113,7 @@ machine finalize_proposal(
                                         first_target_id: first_target_id,
                                         has_refresh_selection: refresh_outcome.has_selection,
                                         refresh_count: refresh_outcome.key_count,
+                                        refresh_keys_offset: refresh_outcome.keys_offset,
                                         has_build_inputs: inputs_outcome.has_inputs,
                                         build_input_count: inputs_outcome.entry_count,
                                         proposed_build_offset: proposed_build_section.start,
