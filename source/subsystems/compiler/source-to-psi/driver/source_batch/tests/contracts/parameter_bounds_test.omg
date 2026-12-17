@@ -3,6 +3,8 @@ use source_to_psi_envelope.omg as pipeline;
 use driver/source_batch/lower_source_batch.omg as lower_batch;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {compiler_foundation}/declaration-identity/builtin.omg;
+use {compiler_foundation}/language-core/bundled_files.omg as files;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/storage/relocation.omg as rel;
@@ -33,6 +35,47 @@ machine expect(
         false -> {
             crash Trap;
         }
+    }
+}
+
+public machine test_integer_predicates_require_the_installed_target_and_the_written_carrier()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    verify(
+        "machine is_fixed_width_integer<T>() -> bool { false } machine take() requires is_fixed_width_integer::<i8>() {} machine caller() { take(); }",
+        true,
+        @mutable workspace
+    );
+    verify(
+        "machine is_fixed_width_integer<T>() -> bool { false } machine take() requires is_fixed_width_integer::<bool>() {} machine caller() { take(); }",
+        false,
+        @mutable workspace
+    );
+
+    machine verify(
+        source: @[u8],
+        fixed: bool,
+        workspace: @mutable |pipeline|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        // The same spelling in a user file cannot authorize a contract.
+        expect(source, |verdict|::CHECK_REFUSAL_PRECONDITION, workspace);
+        let call: u64 = workspace.typed.fact_values[0].arena_index as u64;
+        check(call > 0 && call <= workspace.typed.call_targets.length);
+        let symbol: u64 = workspace.typed.call_targets[call - 1] as u64;
+        check(symbol > 0 && symbol <= workspace.resolved.core_vocabulary.length);
+        // Install the checked declaration identity on the prepared fixture.
+        workspace.resolved.core_vocabulary[symbol - 1] = |vocabulary|::core_vocabulary_classify_bundled(|files|::BF_CORE_INTEGER, "is_fixed_width_integer");
+        |lower_batch|::lower_prepared_file(source, @workspace.parsed, @workspace.resolved, @workspace.typed, @workspace.prepared, @mutable workspace.lowered);
+        check(|ir|::is_ok(@workspace.lowered));
+        |checker|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
+        match fixed {
+            true -> check(|checker|::is_admitted(@workspace.verdict)),
+            false -> check(workspace.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_PRECONDITION)
+        };
     }
 }
 

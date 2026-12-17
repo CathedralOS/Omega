@@ -1,0 +1,81 @@
+// Stage 05 contracts.rs folds an integer classifier on a closed carrier.
+// The call target must belong to the authenticated integer module. Select
+// the written binder in the caller's specialization, even for a later T.
+use read/typing/instance_types.omg;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+
+public machine established(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|prepared_types|::PreparedSyntaxSideTable,
+    caller: |ir|::LoweredMachine,
+    slot: u64,
+    call: |exprs|::TableCallExpression
+) -> bool {
+    let first: u64 = call.machine_arguments.start.arena_index as u64;
+    let generation: u32 = tables.text.sources[0].generation;
+    transition {
+        call.receiver.arena_index != 0 || call.arguments.count != 0 || call.machine_arguments.count != 1 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
+            false,
+        first == 0 || first >(tables.expressions.static_count as u64) || first > typed.static_types.length || call.machine_arguments.start.generation != generation ->
+            false,
+        slot >= typed.call_targets.length || slot >= resolved.expr_syms.length || typed.call_targets[slot] != resolved.expr_syms[slot] -> false,
+        _ -> {
+            let declaration: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, typed.call_targets[slot]);
+            transition declaration.found && declaration.vocab.tag == |vocabulary|::CV_INTEGER_CARRIER {
+                false -> false,
+                true -> {
+                    let ty: u32 = substitute(resolved, typed, @prepared.specs, caller, typed.static_types[first - 1]);
+                    holds(@typed.pool, ty, declaration.vocab.sub)
+                }
+            }
+        }
+    }
+}
+
+machine substitute(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    specs: @|prepared_types|::SpecializationTable,
+    caller: |ir|::LoweredMachine,
+    declared: u32
+) -> u32 {
+    let instance: u64 = caller.spec_id as u64;
+    transition {
+        |types|::type_kind(@typed.pool, declared) != |types|::TY_KIND_GENERIC_PARAM -> declared,
+        instance == 0 || instance >(specs.count as u64) || instance > |prepared_types|::MAX_SPECS || specs.template_sym[instance - 1] != caller.sym_id ->
+            |types|::TYPE_NONE,
+        _ -> {
+            let binder: u32 = |types|::type_data_a(@typed.pool, declared);
+            let position: u64 = |instance_types|::argument_position(resolved, specs, instance - 1, binder);
+            |prepared_types|::argument_type(specs, position, @typed.sym_types[..])
+        }
+    }
+}
+
+// Prove only positive facts. Unresolved applications, address and proof
+// integers keep their obligations, including when a width is unavailable.
+machine holds(
+    pool: @|types|::TypePool,
+    ty: u32,
+    query: u8
+) -> bool {
+    let carrier: u32 = match |types|::type_kind(pool, ty) == |types|::TY_KIND_POLICY_INTEGER {
+        true -> |types|::type_data_a(pool, ty),
+        false -> ty
+    };
+    transition {
+        |types|::type_kind(pool, carrier) != |types|::TY_KIND_INT || |types|::type_data_b(pool, carrier) == 0 -> false,
+        query == |vocabulary|::INT_CARRIER_IS_SIGNED -> |types|::type_data_a(pool, carrier) == 1,
+        query == |vocabulary|::INT_CARRIER_IS_UNSIGNED -> |types|::type_data_a(pool, carrier) == 0,
+        _ -> query == |vocabulary|::INT_CARRIER_IS_INTEGER || query == |vocabulary|::INT_CARRIER_IS_FIXED
+    }
+}

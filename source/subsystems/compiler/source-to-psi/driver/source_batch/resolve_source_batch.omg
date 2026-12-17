@@ -907,6 +907,11 @@ machine page_origin(
                 source_id: file.source_id.index,
                 file: |core_files|::BF_CORE_UNSAFE
             },
+        indexing && |foundation|::is_core(bytes, file, |core_files|::BF_CORE_INTEGER) ->
+            PageOrigin::Bundled {
+                source_id: file.source_id.index,
+                file: |core_files|::BF_CORE_INTEGER
+            },
         indexing && |foundation|::is_numeric_policy(bytes, file) ->
             PageOrigin::Bundled {
                 source_id: file.source_id.index,

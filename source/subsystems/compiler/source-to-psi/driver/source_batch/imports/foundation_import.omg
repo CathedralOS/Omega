@@ -321,6 +321,44 @@ public machine is_core(
                 ];
                 |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 44374, digest)
             },
+            |core_files|::BF_CORE_INTEGER -> {
+                // source_content_digest of source/library/core/numeric/integer.omg.
+                let digest: [u8; 32] = [
+                    39,
+                    168,
+                    87,
+                    88,
+                    210,
+                    53,
+                    216,
+                    73,
+                    191,
+                    245,
+                    142,
+                    43,
+                    155,
+                    144,
+                    1,
+                    237,
+                    223,
+                    108,
+                    39,
+                    98,
+                    246,
+                    238,
+                    46,
+                    200,
+                    26,
+                    149,
+                    6,
+                    28,
+                    184,
+                    203,
+                    230,
+                    127
+                ];
+                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 4324, digest)
+            },
             |core_files|::BF_CORE_NUMERIC_POLICY -> {
                 // source_content_digest of source/library/core/numeric/numeric_policy.omg.
                 let digest: [u8; 32] = [

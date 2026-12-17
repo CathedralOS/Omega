@@ -2,6 +2,7 @@
 // A fact outside this fragment stays an obligation at each call. In particular,
 // neither branch of a disjunction is an assumption about the parameter.
 use read/proofs/data_bounds.omg;
+use read/proofs/integer_carrier.omg;
 use read/typing/instance_types.omg;
 use read/proofs/numeric_policy.omg as policies;
 use {compiler_foundation}/declaration-identity/builtin.omg;
@@ -774,6 +775,12 @@ machine collect(
         _ -> {
             let node: |exprs|::ExpressionNode = tables.expressions.nodes[id - 1];
             match node {
+                |exprs|::ExpressionNode::Call { value } ->
+                    match target {
+                        Target::Machine { machine_index,.. } if machine_index < (program.machine_count as u64) && machine_index < program.machines.length ->
+                            |integer_carrier|::established(tables, resolved, typed, prepared, program.machines[machine_index], id - 1, value),
+                        _ -> false
+                    },
                 |exprs|::ExpressionNode::Binary { expression } -> {
                     let a: u64 = expression.left.arena_index as u64;
                     let b: u64 = expression.right.arena_index as u64;
