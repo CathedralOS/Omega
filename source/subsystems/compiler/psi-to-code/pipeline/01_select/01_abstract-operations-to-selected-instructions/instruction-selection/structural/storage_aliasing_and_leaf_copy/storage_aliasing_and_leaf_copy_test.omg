@@ -1,5 +1,6 @@
-use storage_aliasing_and_leaf_copy.omg as aliasing;
 use leaf_copy_lowering.omg as lcl;
+use storage_aliasing_and_leaf_copy.omg as aliasing;
+use storage_aliasing_and_leaf_copy_entrypoints.omg as ep;
 
 public trait StorageAliasingAndLeafCopyTests {
     machine run()
@@ -761,4 +762,15 @@ public machine test_project_and_copy_operand_and_fragments_fail_closed()
     };
     st_gap.fragment_len = 1u64;
     assert_true(lc_status_is_invalid(|lcl|::emit_copy_operand(op_in, @empty_idx[..], dst_end, @mutable st_gap)));
+}
+
+public machine test_wired_storage_aliasing_and_leaf_copy_entrypoints()
+    satisfies StorageAliasingAndLeafCopyTests::run
+    crashes? Trap
+{
+    let sorted: [u64; 3] = [1u64, 4u64, 9u64];
+    assert_true(|ep|::leaf_copy_sorted_contains_u64(@sorted[..], 4u64));
+    assert_true(!|ep|::leaf_copy_sorted_contains_u64(@sorted[..], 7u64));
+    let st: |lcl|::LcBuilderState = |ep|::leaf_copy_builder_state_new();
+    assert_true(st.next_reg == 200u32 && st.next_slot == 1u32);
 }

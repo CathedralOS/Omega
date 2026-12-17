@@ -1,0 +1,18 @@
+// Unified package entrypoints for Stage 01 structural zero-fill and tag lowering.
+
+use structural_zero_fill_and_tags.omg as zt;
+use zero_fill_and_tags_lowering.omg as ztl;
+
+public machine zero_fill_vector_max_width(
+    allow_vec128: bool,
+    has_vec256_keys: bool,
+    has_vec128_keys: bool
+) -> u64 {
+    |zt|::vector_zero_max_width(allow_vec128, has_vec256_keys, has_vec128_keys)
+}
+
+public machine zero_fill_status_is_ok(
+    status: |ztl|::ZtStatus
+) -> bool {
+    |ztl|::status_is_ok(status)
+}

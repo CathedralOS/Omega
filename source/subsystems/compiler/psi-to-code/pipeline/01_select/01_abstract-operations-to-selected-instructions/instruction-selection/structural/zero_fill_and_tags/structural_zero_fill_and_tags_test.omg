@@ -1,4 +1,5 @@
 use structural_zero_fill_and_tags.omg as zt;
+use zero_fill_and_tags_entrypoints.omg as ep;
 use zero_fill_and_tags_lowering.omg as ztl;
 
 public trait StructuralZeroFillAndTagsTests {
@@ -925,4 +926,14 @@ public machine test_indirect_results_lowering()
             _ -> false
         }
     );
+}
+
+public machine test_wired_zero_fill_and_tags_entrypoints()
+    satisfies StructuralZeroFillAndTagsTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::zero_fill_vector_max_width(true, true, true) == 32u64);
+    assert_true(|ep|::zero_fill_vector_max_width(false, true, true) == 8u64);
+    assert_true(|ep|::zero_fill_status_is_ok(|ztl|::ZtStatus::Ok));
+    assert_true(!|ep|::zero_fill_status_is_ok(|ztl|::ZtStatus::Invalid));
 }

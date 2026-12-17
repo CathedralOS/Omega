@@ -1,0 +1,24 @@
+// Unified package entrypoints for Stage 01 transport auto-vectorization and
+// body DAG transformation.
+
+use auto_vectorize.omg as av;
+use body_dag_and_transform.omg as dag;
+
+public machine auto_vectorize_classify_binary_op(
+    scalar_op: u8,
+    elem_size: u8
+) -> u8 {
+    |av|::classify_vector_binary_op(scalar_op, elem_size)
+}
+
+public machine auto_vectorize_base_none(
+) -> |dag|::BasePointerSource {
+    |dag|::base_none()
+}
+
+public machine auto_vectorize_base_equal(
+    left: |dag|::BasePointerSource,
+    right: |dag|::BasePointerSource
+) -> bool {
+    |dag|::base_equal(left, right)
+}
