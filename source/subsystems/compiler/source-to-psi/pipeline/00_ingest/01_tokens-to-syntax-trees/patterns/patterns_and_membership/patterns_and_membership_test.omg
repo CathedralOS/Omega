@@ -4,6 +4,7 @@ use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use binding_rewrite.omg;
 use pattern_row_and_bindings.omg as patterns;
+use patterns_and_membership_entrypoints.omg as entrypoints;
 
 public trait Stage01PatternsAndMembershipTests {
     machine run()
@@ -145,4 +146,16 @@ public machine test_block_local_shadow_and_early_stop()
 
     let partial: |binding_rewrite|::BlockLocalShadowStep = |binding_rewrite|::apply_block_local_shadow(source, @visible[..], local, 0u64);
     assert_true(partial.remaining_visible == 1u64 && !partial.can_stop_rewriting);
+}
+
+public machine test_wired_all_patterns_and_membership_entrypoints()
+    satisfies Stage01PatternsAndMembershipTests::run
+    crashes? Trap
+{
+    assert_true(!|entrypoints|::patterns_membership_call_needs_rewrite_allocation(1u32, 1u32, false, 2u32, 2u32, false));
+    assert_true(|entrypoints|::patterns_membership_call_needs_rewrite_allocation(1u32, 2u32, false, 2u32, 2u32, false));
+
+    let conn: |patterns|::MembershipConnector = |entrypoints|::patterns_membership_connector(0u8);
+    assert_true(conn in |patterns|::MembershipConnector::None);
+    assert_true(!|entrypoints|::patterns_membership_is_static_argument_terminator(0u8));
 }

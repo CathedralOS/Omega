@@ -1,0 +1,40 @@
+// Canonical package entrypoint facade for declarations/nested_data_and_bodies.
+// Wires machine_bodies and nested_data_scopes through one package boundary.
+
+use {psi_tokens}/compact.omg as tokens;
+use machine_bodies.omg;
+use nested_data_scopes.omg;
+
+public machine nested_data_assembly_prefix(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    kinds: @[u8],
+    index: u64
+) -> bool {
+    |machine_bodies|::assembly_prefix(source, stream, kinds, index)
+}
+
+public machine nested_data_classify_body_member_start(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: u64,
+    end: u64
+) -> u8
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS
+{
+    |machine_bodies|::classify_machine_body_member_start(source, stream, start, end)
+}
+
+public machine nested_data_classify_family_shape(
+    nested_declaration_count: u64
+) -> u32 {
+    |nested_data_scopes|::classify_data_family_shape(nested_declaration_count)
+}
+
+public machine nested_data_classify_identifier_item_prefix(
+    starts_with_identifier: bool,
+    follower_kind: u32,
+    generic_followed_by_satisfies: bool
+) -> u32 {
+    |nested_data_scopes|::classify_identifier_item_prefix(starts_with_identifier, follower_kind, generic_followed_by_satisfies)
+}

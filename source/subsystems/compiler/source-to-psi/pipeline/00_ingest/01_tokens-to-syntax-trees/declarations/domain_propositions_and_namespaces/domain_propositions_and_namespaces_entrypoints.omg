@@ -1,0 +1,42 @@
+// Canonical package entrypoint facade for declarations/domain_propositions_and_namespaces.
+// Wires domain_propositions_and_namespaces and namespaces through one package boundary.
+
+use {psi_tokens}/compact.omg as tokens;
+use {source_parser_token_input}/token_input.omg as input;
+use {syntax_trees_text}/names/identifiers.omg;
+use domain_propositions_and_namespaces.omg as domain_props;
+use namespaces.omg;
+
+public machine domain_props_validate_proposition_declaration(
+    has_lifetime_parameters: bool,
+    at_evidence_or_left_brace: bool,
+    at_semicolon: bool,
+    is_toolchain_file: bool,
+    is_compiler_known_vocabulary: bool
+) -> u32 {
+    |domain_props|::validate_proposition_declaration(
+        has_lifetime_parameters,
+        at_evidence_or_left_brace,
+        at_semicolon,
+        is_toolchain_file,
+        is_compiler_known_vocabulary
+    )
+}
+
+public machine domain_props_allows_trait_header_requires(
+    is_refinement: bool,
+    at_requires: bool
+) -> bool {
+    |domain_props|::allows_trait_header_requires(is_refinement, at_requires)
+}
+
+public machine domain_props_parse_package_declaration(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    source_generation: u32,
+    members: @mutable [|identifiers|::Identifier],
+    used: u32,
+    generation: u32
+) -> |namespaces|::PackageResult {
+    |namespaces|::parse_package_declaration(stream, cursor, source_generation, members, used, generation)
+}

@@ -1,5 +1,6 @@
 use assembly_contracts.omg;
 use signature_and_fact_clauses.omg;
+use assembly_and_signatures_entrypoints.omg as entrypoints;
 
 public trait Stage01AssemblyAndSignaturesTests {
     machine run()
@@ -196,4 +197,16 @@ public machine test_assembly_label_lookahead()
     assert_true(|assembly_contracts|::assembly_label_starts(true, |assembly_contracts|::ASM_TOK_ENSURES));
     assert_true(!|assembly_contracts|::assembly_label_starts(true, |assembly_contracts|::ASM_TOK_OTHER));
     assert_true(!|assembly_contracts|::assembly_label_starts(false, |assembly_contracts|::ASM_TOK_COLON));
+}
+
+public machine test_wired_all_assembly_and_signatures_entrypoints()
+    satisfies Stage01AssemblyAndSignaturesTests::run
+    crashes? Trap
+{
+    assert_true(|entrypoints|::stage01_assembly_is_instruction_end(|assembly_contracts|::ASM_TOK_SEMICOLON));
+    assert_true(!|entrypoints|::stage01_assembly_is_instruction_end(|assembly_contracts|::ASM_TOK_OTHER));
+    assert_true(|entrypoints|::stage01_assembly_label_starts(true, |assembly_contracts|::ASM_TOK_COLON));
+    assert_true(|entrypoints|::stage01_assembly_validate_signature_clauses(false, 1u32, 0u32, 0u32, 0u32) == |signature_and_fact_clauses|::NAMED_SIGNATURE_OK);
+    let single_dom: [u32; 1] = [|signature_and_fact_clauses|::FACT_TOKEN_IDENTIFIER];
+    assert_true(|entrypoints|::stage01_assembly_classify_membership_fact_rhs(@single_dom[..]) == |signature_and_fact_clauses|::MEMBERSHIP_FACT_SINGLE_DOMAIN);
 }

@@ -1,0 +1,51 @@
+// Canonical package entrypoint facade for 01_tokens-to-syntax-trees/declarations/dispatch.
+// Wires item_dispatch and traits_and_conformances through one package boundary.
+
+use item_dispatch.omg;
+use traits_and_conformances.omg as traits_conformances;
+
+public machine declarations_dispatch_classify_top_level_item_word(
+    code: u8,
+    word: @[u8]
+) -> u32 {
+    |item_dispatch|::classify_top_level_item_word(code, word)
+}
+
+public machine declarations_dispatch_classify_boundary_item_word(
+    code: u8,
+    word: @[u8]
+) -> u32 {
+    |item_dispatch|::classify_boundary_item_word(code, word)
+}
+
+public machine declarations_dispatch_validate_trait_method_clauses(
+    is_boundary_trait: bool,
+    has_default_body: bool,
+    admitted_same_stack_bytes: u64,
+    native_callback_count: u32,
+    has_reaches_clause: bool,
+    reaches_is_installation_bound: bool
+) -> u32 {
+    |traits_conformances|::validate_trait_method_clauses(
+        is_boundary_trait,
+        has_default_body,
+        admitted_same_stack_bytes,
+        native_callback_count,
+        has_reaches_clause,
+        reaches_is_installation_bound
+    )
+}
+
+public machine declarations_dispatch_validate_conformance_inline_machine(
+    reaches_is_installation_bound: bool,
+    has_operator_spelling: bool,
+    has_attached_data: bool,
+    has_bare_satisfies_clause: bool
+) -> u32 {
+    |traits_conformances|::validate_conformance_inline_machine(
+        reaches_is_installation_bound,
+        has_operator_spelling,
+        has_attached_data,
+        has_bare_satisfies_clause
+    )
+}

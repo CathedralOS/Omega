@@ -7,7 +7,9 @@ use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use {stage01_pattern_bindings}/pattern_bindings.omg as bindings;
+use dispatch_subjects.omg as ds;
 use pattern_rows.omg as pr;
+use pattern_rows_entrypoints.omg as entrypoints;
 
 public data Trap {}
 
@@ -573,4 +575,18 @@ public machine test_tuple_destructure_cross_subject_validation()
             crash Trap;
         }
     };
+}
+
+public machine test_wired_all_pattern_rows_entrypoints()
+    satisfies Stage01PatternRowsTests::run
+    crashes? Trap
+{
+    mutable stream: |cm|::CompactTokenStream;
+    stream.finished = true;
+    let header: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+    let step: |ds|::SubjectStep = |entrypoints|::pattern_rows_begin_dispatch_subjects(@stream, header);
+    assert_true(!(step in |ds|::SubjectStep::Ready));
+
+    assert_true(!|entrypoints|::pattern_rows_needs_arm_duplicate_check(0u64, 0u64));
+    assert_true(|entrypoints|::pattern_rows_needs_arm_duplicate_check(2u64, 0u64));
 }
