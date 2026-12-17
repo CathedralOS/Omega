@@ -395,6 +395,12 @@ public machine test_preparation_artifact_only_successor_and_native_exports()
     require_true(|preparation|::executable_selection_in_artifact_only(0u64, 0u64, @unknown_op_sel[..], 1u64) != |preparation|::ARTIFACT_ONLY_ALLOWED);
     let nameless_macho: [|preparation|::ExecutedNativeExportSummary; 1] = [|preparation|::ExecutedNativeExportSummary { target: |preparation|::PRODUCT_TARGET_MACOS_ARM64, locator_kind: |preparation|::EXPORT_LOCATOR_MACHO_SYMBOL, has_symbol_name: false, symbol_name_hash: 0u64, pe_ordinal: 0u16, is_valid_utf8: true }];
     require_true(|preparation|::validate_native_exports(true, @nameless_macho[..], 1u64) == |preparation|::NATIVE_EXPORTS_TARGET_MISMATCH);
+
+    // Side-table Build preparation enforces BuildPlan receiver validation before policy/execution (#20036).
+    require_true(|preparation|::admit_side_table_build_preparation(true, true) == |preparation|::SIDE_TABLE_ADMISSION_OK);
+    require_true(|preparation|::admit_side_table_build_preparation(false, true) == |preparation|::SIDE_TABLE_ADMISSION_INVALID_RECEIVER);
+    require_true(|preparation|::admit_side_table_build_preparation(false, false) == |preparation|::SIDE_TABLE_ADMISSION_INVALID_RECEIVER);
+    require_true(|preparation|::admit_side_table_build_preparation(true, false) == |preparation|::SIDE_TABLE_ADMISSION_REFUSED_BY_POLICY);
 }
 
 public machine test_project_destination_and_provider_installation()

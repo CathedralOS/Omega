@@ -23,7 +23,36 @@ public const BUILD_INVOCATION_MISSING_ENTRY_SPAN: u8 = 1u8;
 public const BUILD_INVOCATION_CAPACITY: u8 = 2u8;
 public const BUILD_INVOCATION_INVALID_SOURCE: u8 = 3u8;
 
+public const BUILD_RECEIVER_OK: u8 = 0u8;
+public const BUILD_RECEIVER_ERR_LOST_SELECTED_ENTRY: u8 = 1u8;
+public const BUILD_RECEIVER_ERR_NOT_FREE_ROOT_MACHINE: u8 = 2u8;
+public const BUILD_RECEIVER_ERR_MISSING_ENTRY_STATE: u8 = 3u8;
+public const BUILD_RECEIVER_ERR_WRONG_PARAMETER_COUNT: u8 = 4u8;
+public const BUILD_RECEIVER_ERR_NOT_EXECUTABLE_MUTABLE_BORROW: u8 = 5u8;
+public const BUILD_RECEIVER_ERR_NOT_TOOLCHAIN_BUILD_PLAN: u8 = 6u8;
+
+public const REF_ACCESS_NONE: u8 = 0u8;
+public const REF_ACCESS_SHARED: u8 = 1u8;
+public const REF_ACCESS_MUTABLE: u8 = 2u8;
+
 public const MAX_BUILD_ITEMS: u64 = 16u64;
+
+public data BuildReceiverParameterFact [copy] {
+    is_const: bool;
+    is_erased: bool;
+    reference_access: u8;
+    has_referee_symbol: bool;
+    referee_symbol_id: u64;
+    referee_is_data: bool;
+    referee_name: |custody|::TextSpan;
+    has_referee_source_id: bool;
+    referee_source_id: u64;
+}
+
+public data BuildReceiverValidationResult [copy] {
+    status: u8;
+    build_plan_symbol_id: u64;
+}
 
 public data BuildProviderChoice [copy] {
     subject_id: u64;
@@ -384,5 +413,140 @@ public machine validate_build_provider_production_inputs(
                     false -> target_selected(calling_targets, target_index + 1u64, requested)
                 }
         }
+    }
+}
+
+machine bytes_equal_build_plan(
+    name_bytes: @[u8],
+    span: |custody|::TextSpan
+) -> bool
+    reaches none
+{
+    match span.start <= name_bytes.length && span.len == 9u64 {
+        false -> false,
+        true -> {
+            let tail: @[u8] = @name_bytes[span.start..name_bytes.length];
+            match 9u64 <= tail.length {
+                false -> false,
+                true ->
+                    tail[0u64] == 66u8 && tail[1u64] == 117u8 && tail[2u64] == 105u8 && tail[3u64] == 108u8 && tail[4u64] == 100u8 && tail[5u64] == 80u8
+                        && tail[6u64] == 108u8 && tail[7u64] == 97u8 && tail[8u64] == 110u8
+            }
+        }
+    }
+}
+
+machine source_file_is_toolchain_build_prelude(
+    files: @[|custody|::SourceFile],
+    path_bytes: @[u8],
+    target_source_id: u64
+) -> bool
+    reaches none
+{
+    scan_files(files, path_bytes, target_source_id, 0u64)
+
+    machine scan_files(
+        files: @[|custody|::SourceFile],
+        path_bytes: @[u8],
+        target_source_id: u64,
+        index: u64
+    ) -> bool
+        reaches none
+        requires index <= files.length
+        terminates by files.length - index
+    {
+        transition index < files.length {
+            false -> false,
+            true -> {
+                let file: |custody|::SourceFile = files[index];
+                match file.source_id.index == target_source_id {
+                    false -> scan_files(files, path_bytes, target_source_id, index + 1u64),
+                    true ->
+                        match file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && file.path.start <= path_bytes.length {
+                            false -> false,
+                            true -> {
+                                let tail: @[u8] = @path_bytes[file.path.start..path_bytes.length];
+                                match file.path.len <= tail.length {
+                                    false -> false,
+                                    true -> |custody|::is_build_prelude_path(@tail[0u64..file.path.len])
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `validate_side_table_build_receiver` (`compile_build.rs:757-850`) and
+// `SideTableBuildReceiverContext::build_plan_receiver_symbol` (`receiver.rs:126-166`, #20036):
+// rejects spoofed user `BuildPlan`/`LocalPlan` receivers, shared/const/erased
+// borrows, missing entry states, and attached machines before side-table admission.
+public machine validate_side_table_build_receiver(
+    files: @[|custody|::SourceFile],
+    path_bytes: @[u8],
+    name_bytes: @[u8],
+    requested_selected_symbol: u64,
+    context_selected_symbol: u64,
+    is_free_root_machine: bool,
+    has_entry_state: bool,
+    entry_parameters: @[BuildReceiverParameterFact]
+) -> BuildReceiverValidationResult
+    reaches none
+{
+    match requested_selected_symbol != context_selected_symbol {
+        true -> BuildReceiverValidationResult {
+                status: BUILD_RECEIVER_ERR_LOST_SELECTED_ENTRY,
+                build_plan_symbol_id: 0u64
+            },
+        false ->
+            match !is_free_root_machine {
+                true -> BuildReceiverValidationResult {
+                        status: BUILD_RECEIVER_ERR_NOT_FREE_ROOT_MACHINE,
+                        build_plan_symbol_id: 0u64
+                    },
+                false ->
+                    match !has_entry_state {
+                        true -> BuildReceiverValidationResult {
+                                status: BUILD_RECEIVER_ERR_MISSING_ENTRY_STATE,
+                                build_plan_symbol_id: 0u64
+                            },
+                        false ->
+                            match entry_parameters.length != 1u64 {
+                                true -> BuildReceiverValidationResult {
+                                        status: BUILD_RECEIVER_ERR_WRONG_PARAMETER_COUNT,
+                                        build_plan_symbol_id: 0u64
+                                    },
+                                false -> {
+                                    let param: BuildReceiverParameterFact = entry_parameters[0u64];
+                                    match param.is_const || param.is_erased || param.reference_access != REF_ACCESS_MUTABLE {
+                                        true ->
+                                            BuildReceiverValidationResult {
+                                                status: BUILD_RECEIVER_ERR_NOT_EXECUTABLE_MUTABLE_BORROW,
+                                                build_plan_symbol_id: 0u64
+                                            },
+                                        false ->
+                                            match param.has_referee_symbol && param.referee_is_data && bytes_equal_build_plan(name_bytes, param.referee_name)
+                                                    && param.has_referee_source_id && source_file_is_toolchain_build_prelude(
+                                                    files,
+                                                    path_bytes,
+                                                    param.referee_source_id
+                                                ) {
+                                                false ->
+                                                    BuildReceiverValidationResult {
+                                                        status: BUILD_RECEIVER_ERR_NOT_TOOLCHAIN_BUILD_PLAN,
+                                                        build_plan_symbol_id: 0u64
+                                                    },
+                                                true ->
+                                                    BuildReceiverValidationResult {
+                                                        status: BUILD_RECEIVER_OK,
+                                                        build_plan_symbol_id: param.referee_symbol_id
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
     }
 }

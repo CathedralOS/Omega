@@ -221,3 +221,80 @@ public machine test_build_lists_refuse_overflow_after_filtering()
         }
     }
 }
+
+public machine test_side_table_build_receiver_validation_enforces_toolchain_build_plan()
+    satisfies CompilerDriverCompileBuildTests::run
+    crashes? Trap
+{
+    // Source table:
+    //  id 1: user "build.omg"
+    //  id 2: toolchain "<build-prelude>"
+    //  id 3: user "<build-prelude>" (spoofed path with User origin)
+    //  id 4: toolchain "other.omg" (non-prelude toolchain path)
+    let path_bytes: @[u8] = "build.omg<build-prelude>other.omg";
+    let files: [|custody|::SourceFile; 4] = [
+        source_file(1u64, |custody|::SOURCE_ORIGIN_USER, 0u64, 9u64),
+        source_file(2u64, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 9u64, 15u64),
+        source_file(3u64, |custody|::SOURCE_ORIGIN_USER, 9u64, 15u64),
+        source_file(4u64, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 24u64, 9u64)
+    ];
+    let name_bytes: @[u8] = "BuildPlanLocalPlan";
+
+    let valid_param: |build_mod|::BuildReceiverParameterFact = |build_mod|::BuildReceiverParameterFact {
+        is_const: false,
+        is_erased: false,
+        reference_access: |build_mod|::REF_ACCESS_MUTABLE,
+        has_referee_symbol: true,
+        referee_symbol_id: 42u64,
+        referee_is_data: true,
+        referee_name: |custody|::TextSpan { start: 0u64, len: 9u64 },
+        has_referee_source_id: true,
+        referee_source_id: 2u64
+    };
+    let valid_params: [|build_mod|::BuildReceiverParameterFact; 1] = [valid_param];
+    let ok: |build_mod|::BuildReceiverValidationResult = |build_mod|::validate_side_table_build_receiver(
+        @files[..],
+        path_bytes,
+        name_bytes,
+        10u64,
+        10u64,
+        true,
+        true,
+        @valid_params[..]
+    );
+    require_true(ok.status == |build_mod|::BUILD_RECEIVER_OK && ok.build_plan_symbol_id == 42u64);
+
+    // Negative twin: spoofed user `LocalPlan` or user `BuildPlan` is rejected.
+    mutable local_plan_param: |build_mod|::BuildReceiverParameterFact = valid_param;
+    local_plan_param.referee_name = |custody|::TextSpan { start: 9u64, len: 9u64 };
+    local_plan_param.referee_source_id = 1u64;
+    let local_params: [|build_mod|::BuildReceiverParameterFact; 1] = [local_plan_param];
+    require_true(|build_mod|::validate_side_table_build_receiver(@files[..], path_bytes, name_bytes, 10u64, 10u64, true, true, @local_params[..]).status == |build_mod|::BUILD_RECEIVER_ERR_NOT_TOOLCHAIN_BUILD_PLAN);
+
+    mutable spoof_user_build_plan: |build_mod|::BuildReceiverParameterFact = valid_param;
+    spoof_user_build_plan.referee_source_id = 3u64;
+    let spoof_params: [|build_mod|::BuildReceiverParameterFact; 1] = [spoof_user_build_plan];
+    require_true(|build_mod|::validate_side_table_build_receiver(@files[..], path_bytes, name_bytes, 10u64, 10u64, true, true, @spoof_params[..]).status == |build_mod|::BUILD_RECEIVER_ERR_NOT_TOOLCHAIN_BUILD_PLAN);
+
+    mutable non_prelude_toolchain: |build_mod|::BuildReceiverParameterFact = valid_param;
+    non_prelude_toolchain.referee_source_id = 4u64;
+    let non_prelude_params: [|build_mod|::BuildReceiverParameterFact; 1] = [non_prelude_toolchain];
+    require_true(|build_mod|::validate_side_table_build_receiver(@files[..], path_bytes, name_bytes, 10u64, 10u64, true, true, @non_prelude_params[..]).status == |build_mod|::BUILD_RECEIVER_ERR_NOT_TOOLCHAIN_BUILD_PLAN);
+
+    // Negative twins: shared/const/erased parameter, wrong param count, non-free machine, missing entry state, lost selection.
+    mutable shared_param: |build_mod|::BuildReceiverParameterFact = valid_param;
+    shared_param.reference_access = |build_mod|::REF_ACCESS_SHARED;
+    let shared_params: [|build_mod|::BuildReceiverParameterFact; 1] = [shared_param];
+    require_true(|build_mod|::validate_side_table_build_receiver(@files[..], path_bytes, name_bytes, 10u64, 10u64, true, true, @shared_params[..]).status == |build_mod|::BUILD_RECEIVER_ERR_NOT_EXECUTABLE_MUTABLE_BORROW);
+
+    mutable const_param: |build_mod|::BuildReceiverParameterFact = valid_param;
+    const_param.is_const = true;
+    let const_params: [|build_mod|::BuildReceiverParameterFact; 1] = [const_param];
+    require_true(|build_mod|::validate_side_table_build_receiver(@files[..], path_bytes, name_bytes, 10u64, 10u64, true, true, @const_params[..]).status == |build_mod|::BUILD_RECEIVER_ERR_NOT_EXECUTABLE_MUTABLE_BORROW);
+
+    let zero_params: [|build_mod|::BuildReceiverParameterFact; 0] = [];
+    require_true(|build_mod|::validate_side_table_build_receiver(@files[..], path_bytes, name_bytes, 10u64, 10u64, true, true, @zero_params[..]).status == |build_mod|::BUILD_RECEIVER_ERR_WRONG_PARAMETER_COUNT);
+    require_true(|build_mod|::validate_side_table_build_receiver(@files[..], path_bytes, name_bytes, 10u64, 10u64, true, false, @valid_params[..]).status == |build_mod|::BUILD_RECEIVER_ERR_MISSING_ENTRY_STATE);
+    require_true(|build_mod|::validate_side_table_build_receiver(@files[..], path_bytes, name_bytes, 10u64, 10u64, false, true, @valid_params[..]).status == |build_mod|::BUILD_RECEIVER_ERR_NOT_FREE_ROOT_MACHINE);
+    require_true(|build_mod|::validate_side_table_build_receiver(@files[..], path_bytes, name_bytes, 10u64, 11u64, true, true, @valid_params[..]).status == |build_mod|::BUILD_RECEIVER_ERR_LOST_SELECTED_ENTRY);
+}
