@@ -1,4 +1,6 @@
+use packed_integer_and_float.omg as pif;
 use packed_simd_and_crypto_lowering.omg as ps;
+use packed_simd_and_crypto_lowering_entrypoints.omg as psep;
 
 public trait PackedSimdAndCryptoLoweringTests {
     machine run()
@@ -148,4 +150,19 @@ public machine test_wide_512_dispatch_and_argument_preconditions()
         }
     };
     assert_true(usdot512_avx2.chunk_count == 2u64);
+}
+
+public machine test_packed_simd_and_crypto_lowering_entrypoints()
+    satisfies PackedSimdAndCryptoLoweringTests::run
+    crashes? Trap
+{
+    // packed_integer_and_float
+    let st: |pif|::EmissionState = |psep|::initial_emission_state(7u32);
+    assert_true(st.next_virtual_register == 7u32 && st.instruction_count == 0u64);
+    let blank: |pif|::EmittedInstruction = |psep|::blank_emitted_instruction();
+    assert_true(blank.operand_count == 0u8 && blank.sub_opcode == 0u32);
+
+    // packed_simd_and_crypto_lowering
+    assert_true(|psep|::validate_crypto_lane_record(1u64, 16u64, true, 8u64, 8u64, 16u64));
+    assert_true(!|psep|::validate_crypto_lane_record(1u64, 16u64, false, 8u64, 8u64, 16u64));
 }

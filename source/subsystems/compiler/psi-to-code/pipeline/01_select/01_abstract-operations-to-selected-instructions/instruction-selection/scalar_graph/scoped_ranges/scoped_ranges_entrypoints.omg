@@ -1,0 +1,26 @@
+// Canonical package entrypoints wiring both sibling modules of
+// `source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/scoped_ranges`.
+
+use fact_transport.omg as ft;
+use scoped_ranges.omg as sr;
+
+public machine is_narrow_or_boolean_entry_scalar(
+    scalar_kind: |ft|::ScalarTypeKind,
+    int_bits: u64
+) -> bool {
+    |ft|::is_narrow_or_boolean_entry_scalar(scalar_kind, int_bits)
+}
+
+public machine range_union(
+    first: |sr|::ClosedInterval,
+    second: |sr|::ClosedInterval
+) -> |sr|::ClosedInterval {
+    |sr|::range_union(first, second)
+}
+
+public machine range_intersect(
+    first: |sr|::ClosedInterval,
+    second: |sr|::ClosedInterval
+) -> |sr|::OptionalInterval {
+    |sr|::range_intersect(first, second)
+}

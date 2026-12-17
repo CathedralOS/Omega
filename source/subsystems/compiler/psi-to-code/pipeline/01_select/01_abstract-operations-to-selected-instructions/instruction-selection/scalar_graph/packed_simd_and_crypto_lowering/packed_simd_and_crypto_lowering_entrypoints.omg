@@ -1,0 +1,27 @@
+// Canonical package entrypoints wiring both sibling modules of
+// `source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/packed_simd_and_crypto_lowering`.
+
+use packed_integer_and_float.omg as pif;
+use packed_simd_and_crypto_lowering.omg as ps;
+
+public machine initial_emission_state(
+    first_virtual_register: u32
+) -> |pif|::EmissionState {
+    |pif|::initial_emission_state(first_virtual_register)
+}
+
+public machine blank_emitted_instruction(
+) -> |pif|::EmittedInstruction {
+    |pif|::blank_emitted_instruction()
+}
+
+public machine validate_crypto_lane_record(
+    field_count: u64,
+    array_length: u64,
+    lane_is_unsigned: bool,
+    lane_actual_bits: u64,
+    expected_lane_bits: u64,
+    record_byte_size: u64
+) -> bool {
+    |ps|::validate_crypto_lane_record(field_count, array_length, lane_is_unsigned, lane_actual_bits, expected_lane_bits, record_byte_size)
+}

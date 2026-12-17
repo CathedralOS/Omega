@@ -1,0 +1,24 @@
+// Canonical package entrypoints wiring both sibling modules of
+// `source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering`.
+
+use target_lowering.omg as tl;
+use target_lowering_pipeline_orchestration.omg as tlo;
+
+public machine stage01_target_lowering_ready(
+) -> bool {
+    |tl|::stage01_target_lowering_ready()
+}
+
+public machine validate_stage01_target_lowering_envelope(
+    op_count: u64
+) -> |tl|::Stage01TargetLoweringEnvelopeResult
+    requires op_count <= 16u64
+{
+    |tl|::validate_stage01_target_lowering_envelope(op_count)
+}
+
+public machine require_lowering_context(
+    spec: @|tlo|::LoweringContextSpec
+) -> u16 {
+    |tlo|::require_lowering_context(spec)
+}

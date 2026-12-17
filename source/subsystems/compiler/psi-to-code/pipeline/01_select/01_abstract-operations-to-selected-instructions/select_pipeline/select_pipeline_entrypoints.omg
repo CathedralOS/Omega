@@ -1,0 +1,40 @@
+// Canonical package entrypoints wiring all four sibling modules of
+// `source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline`.
+
+use indirect_results.omg as indirect;
+use record_results.omg as record;
+use saturation.omg as sat;
+use select_pipeline.omg as sp;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+
+public machine select_abstract_operations(
+    abstract_program: @|abstract_ir|::AbstractOperationProgram,
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram
+) -> u32 {
+    |sp|::select_abstract_operations(abstract_program, out_selected)
+}
+
+public machine record_result_layout(
+    fields: @[u8]
+) -> |record|::Layout {
+    |record|::layout(fields)
+}
+
+public machine project_indirect_result(
+    plan: @|record|::Layout,
+    out: @mutable |selected_ir|::SelectedInstructionProgram,
+    pointer: u64,
+    destination: u64
+) -> bool {
+    |indirect|::project(plan, out, pointer, destination)
+}
+
+public machine clamp_saturating_word(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    instruction: |selected_ir|::SelectedInstructionEntry,
+    ty: u8,
+    first: u64
+) -> bool {
+    |sat|::clamp_saturating_word(program, instruction, ty, first)
+}

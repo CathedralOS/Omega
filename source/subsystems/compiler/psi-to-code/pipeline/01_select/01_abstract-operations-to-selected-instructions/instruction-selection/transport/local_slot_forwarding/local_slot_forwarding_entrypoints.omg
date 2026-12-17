@@ -1,0 +1,22 @@
+// Canonical package entrypoints wiring both sibling modules of
+// `source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/transport/local_slot_forwarding`.
+
+use dead_store_and_address_propagation.omg as dse;
+use local_slot_forwarding.omg as lsf;
+
+public machine blank_local_addr(
+) -> |dse|::LocalAddrOrigin {
+    |dse|::blank_local_addr()
+}
+
+public machine blank_const_u64(
+) -> |dse|::OptionalConstU64 {
+    |dse|::blank_const_u64()
+}
+
+public machine zero_extended_width_for_constant(
+    is_negative: bool,
+    unsigned_magnitude: u64
+) -> u8 {
+    |lsf|::zero_extended_width_for_constant(is_negative, unsigned_magnitude)
+}
