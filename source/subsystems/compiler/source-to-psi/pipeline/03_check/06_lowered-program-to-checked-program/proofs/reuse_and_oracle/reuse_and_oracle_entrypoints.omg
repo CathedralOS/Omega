@@ -1,0 +1,25 @@
+// Unified package entrypoints for Stage 06 proof reuse, specialization
+// transport, and oracle lookup tables.
+
+use specialization_and_transport.omg as st;
+use transport_and_oracle_tables.omg as tables;
+
+public machine reuse_hash_node_address(
+    node_address: u64
+) -> u64
+    reaches none
+{
+    |tables|::hash_node_address(node_address)
+}
+
+public machine reuse_scalar_type_fixed_integer(
+    integer_sign: u8,
+    fixed_bits: u64
+) -> |st|::ScalarTypeDesc {
+    |st|::scalar_type_fixed_integer(integer_sign, fixed_bits)
+}
+
+public machine reuse_scalar_type_boolean(
+) -> |st|::ScalarTypeDesc {
+    |st|::scalar_type_boolean()
+}

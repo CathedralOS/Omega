@@ -1,0 +1,20 @@
+// Unified package entrypoints for Stage 06 known-value normalization and
+// sparse value rows.
+
+use normalization.omg as norm;
+use value_rows.omg as vr;
+
+public machine known_parent_declaration(
+    child: |norm|::NormalizedPremisesMeta,
+    parent: |norm|::NormalizedPremisesMeta,
+    index: u64
+) -> u64 {
+    |norm|::parent_declaration(child, parent, index)
+}
+
+public machine known_in_namespace(
+    fam: |vr|::ValueFamilyMeta,
+    value_id: u64
+) -> bool {
+    |vr|::in_namespace(fam, value_id)
+}

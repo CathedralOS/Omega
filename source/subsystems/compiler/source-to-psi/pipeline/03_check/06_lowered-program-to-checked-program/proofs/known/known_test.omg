@@ -1,7 +1,8 @@
 // Tests for Stage 06 sparse ValueRows and child-branch normalization inheritance.
 
-use value_rows.omg as vr;
+use known_entrypoints.omg as ep;
 use normalization.omg as norm;
+use value_rows.omg as vr;
 
 public trait KnownTests {
     machine run()
@@ -562,4 +563,31 @@ public machine test_known_fail_closed_on_overflow_and_truncation()
         1u64
     );
     assert_true(!p_rows[1u64].present && pm_oob.eq_fact_len == 0u64);
+}
+
+public machine test_wired_known_entrypoints()
+    satisfies KnownTests::run
+    crashes? Trap
+{
+    let parent: |norm|::NormalizedPremisesMeta = |norm|::NormalizedPremisesMeta {
+        assumption_count: 2u64,
+        declared_count: 5u64,
+        eq_fact_len: 1u64
+    };
+    let child: |norm|::NormalizedPremisesMeta = |norm|::NormalizedPremisesMeta {
+        assumption_count: 3u64,
+        declared_count: 6u64,
+        eq_fact_len: 1u64
+    };
+    assert_true(|ep|::known_parent_declaration(child, parent, 1u64) == 1u64);
+    assert_true(|ep|::known_parent_declaration(child, parent, 2u64) == |norm|::INVALID_FACT);
+    let fam: |vr|::ValueFamilyMeta = |vr|::ValueFamilyMeta {
+        ns_start: 10u64,
+        ns_end: 20u64,
+        member_count: 2u64,
+        is_contiguous: false,
+        first_member: 11u64
+    };
+    assert_true(|ep|::known_in_namespace(fam, 10u64));
+    assert_true(!|ep|::known_in_namespace(fam, 20u64));
 }

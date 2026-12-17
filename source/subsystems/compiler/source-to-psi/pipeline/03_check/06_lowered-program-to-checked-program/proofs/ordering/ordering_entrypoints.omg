@@ -1,0 +1,24 @@
+// Unified package entrypoints for Stage 06 premise ordering and counterexample
+// difference-graph solvers.
+
+use counterexample.omg as ce;
+use premise_order.omg as po;
+
+public machine ordering_checked_add_i64(
+    a: i64,
+    b: i64
+) -> |po|::OptI64 {
+    |po|::checked_add_i64(a, b)
+}
+
+public machine ordering_carrier_min_i64(
+    carrier: u64
+) -> |po|::OptI64 {
+    |ce|::carrier_min_i64(carrier)
+}
+
+public machine ordering_carrier_max_i64(
+    carrier: u64
+) -> |po|::OptI64 {
+    |ce|::carrier_max_i64(carrier)
+}

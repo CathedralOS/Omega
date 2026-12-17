@@ -1,7 +1,8 @@
 // Tests for Stage 06 premise-order CSR difference graph and counterexample solver.
 
-use premise_order.omg as po;
 use counterexample.omg as ce;
+use ordering_entrypoints.omg as ep;
+use premise_order.omg as po;
 
 public trait OrderingTests {
     machine run()
@@ -924,4 +925,20 @@ public machine test_overflow_dir_edge_csr_and_small_distances_spill()
     assert_true(!eq_after.overflow && !eq_after.was_new && !eq_after.improved);
     let better_after: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(@mutable table, @mutable slots[..], 5u64, 16i64);
     assert_true(!better_after.overflow && !better_after.was_new && better_after.improved);
+}
+
+public machine test_wired_ordering_entrypoints()
+    satisfies OrderingTests::run
+    crashes? Trap
+{
+    let ok_sum: |po|::OptI64 = |ep|::ordering_checked_add_i64(40i64, 2i64);
+    assert_true(ok_sum.present && ok_sum.value == 42i64);
+    let overflow_sum: |po|::OptI64 = |ep|::ordering_checked_add_i64(9223372036854775807i64, 1i64);
+    assert_true(!overflow_sum.present);
+    let min_i8: |po|::OptI64 = |ep|::ordering_carrier_min_i64(|po|::CARRIER_I8);
+    let max_i8: |po|::OptI64 = |ep|::ordering_carrier_max_i64(|po|::CARRIER_I8);
+    assert_true(min_i8.present && min_i8.value == -128i64);
+    assert_true(max_i8.present && max_i8.value == 127i64);
+    let unknown_min: |po|::OptI64 = |ep|::ordering_carrier_min_i64(999u64);
+    assert_true(!unknown_min.present);
 }
