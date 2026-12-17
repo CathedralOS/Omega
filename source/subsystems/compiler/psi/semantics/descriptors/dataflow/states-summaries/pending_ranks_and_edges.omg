@@ -145,3 +145,275 @@ public machine single_exit_cleanup_edge(
         }
     }
 }
+
+// =========================================================================
+// Dense per-block RankTable index (`#20047`, `engine/states.rs`)
+// Mirrors `RankTable::from_order` and `RankTable::get`: builds per-block
+// `[start..end)` row ranges when block IDs are dense, probing `start + ordinal`
+// in O(1) before falling back to single-block (or global) binary search.
+// =========================================================================
+
+const U32_MAX_AS_U64: u64 = 4294967295u64;
+
+public data FlowPositionKey [copy] {
+    block_id: u64;
+    ordinal: u32;
+}
+
+public data RankLookupResult [copy] {
+    found: bool;
+    row: u64;
+    used_direct_probe: bool;
+}
+
+machine position_less(
+    left: FlowPositionKey,
+    right: FlowPositionKey
+) -> bool {
+    left.block_id < right.block_id || (left.block_id == right.block_id && left.ordinal < right.ordinal)
+}
+
+machine position_eq(
+    left: FlowPositionKey,
+    right: FlowPositionKey
+) -> bool {
+    left.block_id == right.block_id && left.ordinal == right.ordinal
+}
+
+// Mirrors `RankTable::from_order` dense `block_offsets` construction (`#20047`).
+// Returns the number of populated offset entries (`max_slot + 2`) when block IDs
+// are dense and fit in `offsets_out`, or `0` to select the sparse binary-search
+// fallback.
+public machine build_rank_block_offsets(
+    rows: @[FlowPositionKey],
+    offsets_out: @mutable [u32]
+) -> u64
+    ensures result <= offsets_out.length
+{
+    match rows.length == 0u64 || rows.length > U32_MAX_AS_U64 {
+        true -> 0u64,
+        false -> {
+            let last_block: u64 = rows[rows.length - 1u64].block_id;
+            match last_block == 0u64 {
+                true -> 0u64,
+                false -> {
+                    let max_slot: u64 = last_block - 1u64;
+                    let scaled: u64 = rows.length * 4u64;
+                    let dense_limit: u64 = match scaled >= 64u64 {
+                        true -> scaled,
+                        false -> 64u64
+                    };
+                    match last_block < 4294967295u64 {
+                        false -> 0u64,
+                        true ->
+                            match max_slot < dense_limit {
+                                false -> 0u64,
+                                true -> {
+                                    let needed: u64 = last_block + 1u64;
+                                    match last_block < offsets_out.length && needed <= offsets_out.length && last_block < needed {
+                                        false -> 0u64,
+                                        true -> {
+                                            zero_u32(offsets_out, 0u64, needed);
+                                            match count_rows(rows, offsets_out, last_block, needed, 0u64) {
+                                                false -> 0u64,
+                                                true -> {
+                                                    prefix_sum(offsets_out, 0u64, last_block);
+                                                    needed
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine zero_u32(
+        buf: @mutable [u32],
+        pos: u64,
+        end: u64
+    )
+        requires pos <= end && end <= buf.length
+        terminates by end - pos
+    {
+        transition pos < end {
+            true -> {
+                buf[pos] = 0u32;
+                zero_u32(buf, pos + 1u64, end)
+            },
+            false -> {}
+        }
+    }
+
+    machine count_rows(
+        rows: @[FlowPositionKey],
+        offsets: @mutable [u32],
+        last_block: u64,
+        needed: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length && needed <= offsets.length && last_block >= 1u64 && last_block < needed
+        terminates by rows.length - idx
+    {
+        transition idx >= rows.length {
+            true -> true,
+            false -> {
+                let blk: u64 = rows[idx].block_id;
+                match blk == 0u64 || blk > last_block {
+                    true -> false,
+                    false -> {
+                        let cur: u32 = offsets[blk];
+                        match cur == 4294967295u32 {
+                            true -> false,
+                            false -> {
+                                offsets[blk] = cur + 1u32;
+                                count_rows(rows, offsets, last_block, needed, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine prefix_sum(
+        offsets: @mutable [u32],
+        slot: u64,
+        limit: u64
+    )
+        requires limit < offsets.length && slot <= limit
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            true -> {
+                offsets[slot + 1u64] = offsets[slot + 1u64] +% offsets[slot];
+                prefix_sum(offsets, slot + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Mirrors `RankTable::get` (`#20047`): probes `start + ordinal` in O(1) when
+// dense `block_offsets` are populated, falling back to single-block binary
+// search on `rows[start..end]`, or global binary search when `offset_len == 0`.
+public machine lookup_rank_row(
+    rows: @[FlowPositionKey],
+    block_offsets: @[u32],
+    offset_len: u64,
+    target: FlowPositionKey
+) -> RankLookupResult {
+    match offset_len >= 2u64 && offset_len <= block_offsets.length {
+        true ->
+            match target.block_id == 0u64 {
+                true -> RankLookupResult { found: false, row: 0u64, used_direct_probe: false },
+                false -> {
+                    let slot: u64 = target.block_id - 1u64;
+                    match slot + 1u64 >= offset_len {
+                        true -> RankLookupResult { found: false, row: 0u64, used_direct_probe: false },
+                        false -> {
+                            let start: u64 = block_offsets[slot] as u64;
+                            let end: u64 = block_offsets[slot + 1u64] as u64;
+                            match start <= rows.length {
+                                false -> RankLookupResult { found: false, row: 0u64, used_direct_probe: false },
+                                true ->
+                                    match end <= rows.length && start <= end {
+                                        false -> RankLookupResult { found: false, row: 0u64, used_direct_probe: false },
+                                        true -> {
+                                            let span: u64 = end - start;
+                                            let avail: u64 = rows.length - start;
+                                            match span <= avail {
+                                                false -> RankLookupResult { found: false, row: 0u64, used_direct_probe: false },
+                                                true -> {
+                                                    let ord_u64: u64 = target.ordinal as u64;
+                                                    match ord_u64 < span {
+                                                        true -> {
+                                                            let direct: u64 = start + ord_u64;
+                                                            match direct < rows.length && position_eq(rows[direct], target) {
+                                                                true -> RankLookupResult { found: true, row: direct, used_direct_probe: true },
+                                                                false -> bsearch_ordinal(rows, start, span, target.ordinal)
+                                                            }
+                                                        },
+                                                        false -> bsearch_ordinal(rows, start, span, target.ordinal)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            },
+        false -> bsearch_global(rows, 0u64, rows.length, target)
+    }
+
+    machine bsearch_ordinal(
+        rows: @[FlowPositionKey],
+        lo: u64,
+        span: u64,
+        target_ord: u32
+    ) -> RankLookupResult
+        requires lo <= rows.length && span <= rows.length - lo
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> RankLookupResult { found: false, row: 0u64, used_direct_probe: false },
+            false -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                transition half <= span_m1 && half < rows.length - lo {
+                    false -> RankLookupResult { found: false, row: 0u64, used_direct_probe: false },
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let mid_ord: u32 = rows[mid].ordinal;
+                        match mid_ord == target_ord {
+                            true -> RankLookupResult { found: true, row: mid, used_direct_probe: false },
+                            false ->
+                                match mid_ord < target_ord {
+                                    true -> bsearch_ordinal(rows, mid + 1u64, span_m1 - half, target_ord),
+                                    false -> bsearch_ordinal(rows, lo, half, target_ord)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine bsearch_global(
+        rows: @[FlowPositionKey],
+        lo: u64,
+        span: u64,
+        target: FlowPositionKey
+    ) -> RankLookupResult
+        requires lo <= rows.length && span <= rows.length - lo
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> RankLookupResult { found: false, row: 0u64, used_direct_probe: false },
+            false -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                transition half <= span_m1 && half < rows.length - lo {
+                    false -> RankLookupResult { found: false, row: 0u64, used_direct_probe: false },
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let mid_pos: FlowPositionKey = rows[mid];
+                        match position_eq(mid_pos, target) {
+                            true -> RankLookupResult { found: true, row: mid, used_direct_probe: false },
+                            false ->
+                                match position_less(mid_pos, target) {
+                                    true -> bsearch_global(rows, mid + 1u64, span_m1 - half, target),
+                                    false -> bsearch_global(rows, lo, half, target)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

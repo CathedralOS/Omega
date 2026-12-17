@@ -295,3 +295,215 @@ public machine test_strictly_sorted_roots_fast_path()
     assert_true(!|smr|::roots_are_strictly_sorted(dup, 4u64));
     assert_true(!|smr|::roots_are_strictly_sorted(unsorted, 4u64));
 }
+
+public machine test_directory_diff_skips_shared_subtrees_and_handles_all_branch_shapes()
+    satisfies DescriptorDataflowLocationMapTests::run
+    crashes? Trap
+{
+    // Pages table:
+    // [0..2]: shared left leaf: (1 -> id 10), (3 -> id 30)
+    // [2..4]: right leaf A:     (10 -> id 100), (12 -> id 120)
+    // [4..6]: right leaf B:     (10 -> id 100), (12 -> id 999), (15 -> id 150) -> indices 4..7
+    // [7..10]: flat leaf C:     (1 -> id 10), (5 -> id 50), (12 -> id 120)
+    // [10..12]: alt split L:    (1 -> id 10), (3 -> id 30), (10 -> id 100) -> indices 10..13
+    // [13..15]: alt split R:    (12 -> id 999), (15 -> id 150) -> indices 13..15
+    let pages: [|smr|::DirectoryPageEntry; 15] = [
+        |smr|::DirectoryPageEntry { page_number: 1u64, page_identity: 10u64 },
+        |smr|::DirectoryPageEntry { page_number: 3u64, page_identity: 30u64 },
+        |smr|::DirectoryPageEntry { page_number: 10u64, page_identity: 100u64 },
+        |smr|::DirectoryPageEntry { page_number: 12u64, page_identity: 120u64 },
+        |smr|::DirectoryPageEntry { page_number: 10u64, page_identity: 100u64 },
+        |smr|::DirectoryPageEntry { page_number: 12u64, page_identity: 999u64 },
+        |smr|::DirectoryPageEntry { page_number: 15u64, page_identity: 150u64 },
+        |smr|::DirectoryPageEntry { page_number: 1u64, page_identity: 10u64 },
+        |smr|::DirectoryPageEntry { page_number: 5u64, page_identity: 50u64 },
+        |smr|::DirectoryPageEntry { page_number: 12u64, page_identity: 120u64 },
+        |smr|::DirectoryPageEntry { page_number: 1u64, page_identity: 10u64 },
+        |smr|::DirectoryPageEntry { page_number: 3u64, page_identity: 30u64 },
+        |smr|::DirectoryPageEntry { page_number: 10u64, page_identity: 100u64 },
+        |smr|::DirectoryPageEntry { page_number: 12u64, page_identity: 999u64 },
+        |smr|::DirectoryPageEntry { page_number: 15u64, page_identity: 150u64 }
+    ];
+
+    // Nodes:
+    // 0: Leaf [0..2] (pages 1, 3)
+    // 1: Leaf [2..4] (pages 10, 12)
+    // 2: Leaf [4..7] (pages 10, 12*, 15)
+    // 3: Leaf [7..10] (pages 1, 5, 12)
+    // 4: Branch(split=8, left=0, right=1) — tree A
+    // 5: Branch(split=8, left=0, right=2) — tree B (shares left subtree 0 with tree A!)
+    // 6: Leaf [10..13] (pages 1, 3, 10)
+    // 7: Leaf [13..15] (pages 12*, 15)
+    // 8: Branch(split=11, left=6, right=7) — tree B with different split point!
+    let nodes: [|smr|::DirectoryTreeNode; 9] = [
+        |smr|::DirectoryTreeNode {
+            kind: |smr|::DIR_NODE_LEAF,
+            split: 0u64,
+            left_child: 0u64,
+            right_child: 0u64,
+            leaf_start: 0u64,
+            leaf_len: 2u64
+        },
+        |smr|::DirectoryTreeNode {
+            kind: |smr|::DIR_NODE_LEAF,
+            split: 0u64,
+            left_child: 0u64,
+            right_child: 0u64,
+            leaf_start: 2u64,
+            leaf_len: 2u64
+        },
+        |smr|::DirectoryTreeNode {
+            kind: |smr|::DIR_NODE_LEAF,
+            split: 0u64,
+            left_child: 0u64,
+            right_child: 0u64,
+            leaf_start: 4u64,
+            leaf_len: 3u64
+        },
+        |smr|::DirectoryTreeNode {
+            kind: |smr|::DIR_NODE_LEAF,
+            split: 0u64,
+            left_child: 0u64,
+            right_child: 0u64,
+            leaf_start: 7u64,
+            leaf_len: 3u64
+        },
+        |smr|::DirectoryTreeNode {
+            kind: |smr|::DIR_NODE_BRANCH,
+            split: 8u64,
+            left_child: 0u64,
+            right_child: 1u64,
+            leaf_start: 0u64,
+            leaf_len: 0u64
+        },
+        |smr|::DirectoryTreeNode {
+            kind: |smr|::DIR_NODE_BRANCH,
+            split: 8u64,
+            left_child: 0u64,
+            right_child: 2u64,
+            leaf_start: 0u64,
+            leaf_len: 0u64
+        },
+        |smr|::DirectoryTreeNode {
+            kind: |smr|::DIR_NODE_LEAF,
+            split: 0u64,
+            left_child: 0u64,
+            right_child: 0u64,
+            leaf_start: 10u64,
+            leaf_len: 3u64
+        },
+        |smr|::DirectoryTreeNode {
+            kind: |smr|::DIR_NODE_LEAF,
+            split: 0u64,
+            left_child: 0u64,
+            right_child: 0u64,
+            leaf_start: 13u64,
+            leaf_len: 2u64
+        },
+        |smr|::DirectoryTreeNode {
+            kind: |smr|::DIR_NODE_BRANCH,
+            split: 11u64,
+            left_child: 6u64,
+            right_child: 7u64,
+            leaf_start: 0u64,
+            leaf_len: 0u64
+        }
+    ];
+
+    mutable scratch_l: [|smr|::DirectoryPageEntry; 8];
+    mutable scratch_r: [|smr|::DirectoryPageEntry; 8];
+    mutable out: [|smr|::DirectoryPageDiff; 8];
+
+    // 1. Identical roots short-circuit in O(1).
+    let same: |smr|::DirectoryDiffResult = |smr|::diff_directory_trees_into(
+        @nodes[..],
+        @pages[..],
+        4u64,
+        4u64,
+        @mutable scratch_l[..],
+        @mutable scratch_r[..],
+        @mutable out[..]
+    );
+    assert_true(same.ok && same.written == 0u64 && same.subtrees_skipped == 1u64);
+
+    // 2. Matching-split `(Branch, Branch)` skips shared left subtree 0 AND identical page 10.
+    let shared_b: |smr|::DirectoryDiffResult = |smr|::diff_directory_trees_into(
+        @nodes[..],
+        @pages[..],
+        4u64,
+        5u64,
+        @mutable scratch_l[..],
+        @mutable scratch_r[..],
+        @mutable out[..]
+    );
+    assert_true(shared_b.ok && shared_b.written == 2u64 && shared_b.subtrees_skipped == 1u64 && shared_b.pages_skipped == 1u64);
+    assert_true(out[0u64].page_number == 12u64 && out[0u64].has_left && out[0u64].left_identity == 120u64 && out[0u64].has_right && out[0u64].right_identity == 999u64);
+    assert_true(out[1u64].page_number == 15u64 && !out[1u64].has_left && out[1u64].has_right && out[1u64].right_identity == 150u64);
+
+    // 3. `(Branch, Leaf)` and `(Leaf, Branch)` partition around split=8 cleanly in ascending order.
+    // Tree A = {1:10, 3:30, 10:100, 12:120}, Leaf C = {1:10, 5:50, 12:120}
+    // Diffs: 3 (A only), 5 (C only), 10 (A only); pages 1 and 12 skipped!
+    let br_leaf: |smr|::DirectoryDiffResult = |smr|::diff_directory_trees_into(
+        @nodes[..],
+        @pages[..],
+        4u64,
+        3u64,
+        @mutable scratch_l[..],
+        @mutable scratch_r[..],
+        @mutable out[..]
+    );
+    assert_true(br_leaf.ok && br_leaf.written == 3u64 && br_leaf.pages_skipped == 2u64);
+    assert_true(out[0u64].page_number == 3u64 && out[0u64].has_left && !out[0u64].has_right);
+    assert_true(out[1u64].page_number == 5u64 && !out[1u64].has_left && out[1u64].has_right);
+    assert_true(out[2u64].page_number == 10u64 && out[2u64].has_left && !out[2u64].has_right);
+
+    let leaf_br: |smr|::DirectoryDiffResult = |smr|::diff_directory_trees_into(
+        @nodes[..],
+        @pages[..],
+        3u64,
+        4u64,
+        @mutable scratch_l[..],
+        @mutable scratch_r[..],
+        @mutable out[..]
+    );
+    assert_true(leaf_br.ok && leaf_br.written == 3u64 && leaf_br.pages_skipped == 2u64);
+    assert_true(out[0u64].page_number == 3u64 && !out[0u64].has_left && out[0u64].has_right);
+    assert_true(out[1u64].page_number == 5u64 && out[1u64].has_left && !out[1u64].has_right);
+    assert_true(out[2u64].page_number == 10u64 && !out[2u64].has_left && out[2u64].has_right);
+
+    // 4. Mismatched-split `(Branch, Branch)` fallback (tree A split=8 vs tree 8 split=11) produces exact same diffs!
+    let mis_split: |smr|::DirectoryDiffResult = |smr|::diff_directory_trees_into(
+        @nodes[..],
+        @pages[..],
+        4u64,
+        8u64,
+        @mutable scratch_l[..],
+        @mutable scratch_r[..],
+        @mutable out[..]
+    );
+    assert_true(mis_split.ok && mis_split.written == 2u64 && mis_split.pages_skipped == 3u64);
+    assert_true(out[0u64].page_number == 12u64 && out[0u64].left_identity == 120u64 && out[0u64].right_identity == 999u64);
+    assert_true(out[1u64].page_number == 15u64 && !out[1u64].has_left && out[1u64].right_identity == 150u64);
+
+    // 5. Negative twins: undersized output buffer or scratch fails closed.
+    let tiny_out: |smr|::DirectoryDiffResult = |smr|::diff_directory_trees_into(
+        @nodes[..],
+        @pages[..],
+        4u64,
+        5u64,
+        @mutable scratch_l[..],
+        @mutable scratch_r[..],
+        @mutable out[0u64..1u64]
+    );
+    assert_true(!tiny_out.ok);
+    let tiny_scratch: |smr|::DirectoryDiffResult = |smr|::diff_directory_trees_into(
+        @nodes[..],
+        @pages[..],
+        4u64,
+        8u64,
+        @mutable scratch_l[0u64..2u64],
+        @mutable scratch_r[..],
+        @mutable out[..]
+    );
+    assert_true(!tiny_scratch.ok);
+}
