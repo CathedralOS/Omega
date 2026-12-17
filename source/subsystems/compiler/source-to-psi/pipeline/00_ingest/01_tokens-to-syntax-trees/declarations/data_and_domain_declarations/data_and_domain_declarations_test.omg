@@ -7,6 +7,7 @@ use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use domain_and_import_rules.omg as rules;
+use data_and_domain_declarations_entrypoints.omg as ep;
 
 public trait Stage01DataAndDomainDeclarationsTests {
     machine run()
@@ -225,4 +226,76 @@ public machine test_file_aliases_use_the_entire_file_slice()
     assert_true(|imports|::check_file_aliases(source, @starts[..12], @lengths[..12]).length == 0);
     let conflict: |imports|::DuplicateAlias = |imports|::check_file_aliases(source, @starts[..], @lengths[..]);
     assert_true(conflict.length == 1 && conflict.first == 0 && conflict.second == 12);
+}
+
+public machine test_wired_all_data_and_domain_declarations_entrypoints()
+    satisfies Stage01DataAndDomainDeclarationsTests::run
+    crashes? Trap
+{
+    // data_identity_and_members through facade
+    assert_true(|ep|::classify_data_member_introducer(|data_identity_and_members|::MEMBER_WORD_DATA, |data_identity_and_members|::MEMBER_NEXT_NAME, true) == |data_identity_and_members|::MEMBER_ACTION_NESTED_DATA);
+    assert_true(|ep|::classify_data_member_introducer(|data_identity_and_members|::MEMBER_WORD_PUBLIC, |data_identity_and_members|::MEMBER_NEXT_DATA, false) == |data_identity_and_members|::MEMBER_ACTION_REFUSE_PUBLIC_NESTED_DATA);
+
+    let ok_scope: |data_identity_and_members|::Scope = |data_identity_and_members|::Scope {
+        first: 0u64,
+        retired: 0u64,
+        payload: false,
+        fields: true,
+        cases: false,
+        plain: true,
+        numbered: false,
+        duplicate: |numbers|::OptU64 { some: false, value: 0u64 }
+    };
+    let ok_verdict: bool = match |ep|::validate_data_identity_scope(ok_scope, 0u64) {
+        |data_identity_and_members|::Verdict::Valid -> true,
+        _ -> false
+    };
+    assert_true(ok_verdict);
+
+    let mixed_scope: |data_identity_and_members|::Scope = |data_identity_and_members|::Scope {
+        first: 0u64,
+        retired: 0u64,
+        payload: false,
+        fields: true,
+        cases: true,
+        plain: true,
+        numbered: false,
+        duplicate: |numbers|::OptU64 { some: false, value: 0u64 }
+    };
+    let mixed_verdict: bool = match |ep|::validate_data_identity_scope(mixed_scope, 0u64) {
+        |data_identity_and_members|::Verdict::Mixed -> true,
+        _ -> false
+    };
+    assert_true(mixed_verdict);
+
+    // domain_and_import_rules through facade
+    let brace_kinds: [u8; 1] = [|delimiters|::LEFT_BRACE];
+    let semi_kinds: [u8; 1] = [|tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON];
+    assert_true(|ep|::domain_requires_terminator(@brace_kinds[..], "", false, false));
+    assert_true(!|ep|::domain_requires_terminator(@semi_kinds[..], "", false, false));
+    let access_semi: bool = match |ep|::classify_domain_access_policy(@semi_kinds[..], "", true, false) {
+        |rules|::DomainAccess::Semicolon -> true,
+        _ -> false
+    };
+    assert_true(access_semi);
+    let cap_req: bool = match |ep|::classify_capability_contract(|tokens|::KIND_IDENTIFIER, "requires") {
+        |rules|::CapabilityContractHead::Requires -> true,
+        _ -> false
+    };
+    assert_true(cap_req);
+    let cap_bad: bool = match |ep|::classify_capability_contract(|tokens|::KIND_IDENTIFIER, "bogus") {
+        |rules|::CapabilityContractHead::Unexpected -> true,
+        _ -> false
+    };
+    assert_true(cap_bad);
+
+    // imports through facade
+    assert_true(|ep|::is_packed_contract_import_path("omega", "language/core/hardware/assembly_packed_integer.omg"));
+    assert_true(!|ep|::is_packed_contract_import_path("user", "app.omg"));
+    let src: @[u8] = "alpha beta alpha";
+    let starts: [u64; 3] = [0u64, 6u64, 11u64];
+    let lengths: [u64; 3] = [5u64, 4u64, 5u64];
+    assert_true(|ep|::check_file_aliases(src, @starts[..2], @lengths[..2]).length == 0u64);
+    let dup: |imports|::DuplicateAlias = |ep|::check_file_aliases(src, @starts[..], @lengths[..]);
+    assert_true(dup.length == 5u64 && dup.first == 0u64 && dup.second == 11u64);
 }

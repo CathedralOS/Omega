@@ -1,10 +1,15 @@
 // Pattern operations exposed to the Stage 01 driver. Dispatch rows are
 // consumed directly by the statement parser.
 
+use {psi_tokens}/compact.omg as cm;
+use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/storage/relocation.omg;
 use {stage01_destructuring_and_local_data}/destructuring_and_local_data.omg as pat_dld;
 use {stage01_pattern_bindings}/pattern_bindings.omg as pat_bind;
 use {stage01_patterns_and_membership}/binding_rewrite.omg as pat_mem;
+use fields.omg as pat_fields;
+use positional.omg as pat_pos;
+use properties.omg as pat_prop;
 
 public machine pat_opens_proof_output_binding(
     kinds: @[u8],
@@ -46,4 +51,42 @@ public machine pat_classify_rewrite_expression_action(
         name_matches_binding,
         binding_is_field_component
     )
+}
+
+public machine pat_field_location(
+    source_id: u32,
+    written: |cm|::TokenSpan
+) -> |relocation|::SyntaxSourceSpan {
+    |pat_fields|::location(source_id, written)
+}
+
+public machine pat_starts_positional_arm(
+    kinds: @[u8]
+) -> bool {
+    |pat_pos|::starts_positional_arm(kinds)
+}
+
+public machine pat_parse_positional_pattern(
+    stream: @|cm|::CompactTokenStream,
+    source: @[u8],
+    start: u64,
+    end: u64,
+    source_id: u32,
+    generation: u32,
+    rows: @mutable [|values|::TableMatchField]
+) -> |pat_pos|::PositionalPatternResult
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS
+{
+    |pat_pos|::parse_positional_pattern(stream, source, start, end, source_id, generation, rows)
+}
+
+public machine pat_parse_property_brackets(
+    stream: @|cm|::CompactTokenStream,
+    source: @[u8],
+    start: u64,
+    end: u64
+) -> |pat_prop|::DataPropertiesResult
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS
+{
+    |pat_prop|::parse_property_brackets(stream, source, start, end)
 }
