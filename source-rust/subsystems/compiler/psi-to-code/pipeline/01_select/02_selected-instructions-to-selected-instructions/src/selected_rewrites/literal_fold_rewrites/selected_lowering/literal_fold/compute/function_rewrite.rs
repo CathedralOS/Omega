@@ -200,6 +200,13 @@ fn redensify(
         call.instruction =
             lower_instruction(function_index, call.instruction, removed_instructions)?;
     }
+    for foreign_call in &mut function.normalized_foreign_calls {
+        foreign_call.instruction = lower_instruction(
+            function_index,
+            foreign_call.instruction,
+            removed_instructions,
+        )?;
+    }
     for access in &mut function.memory_accesses {
         access.instruction =
             lower_instruction(function_index, access.instruction, removed_instructions)?;

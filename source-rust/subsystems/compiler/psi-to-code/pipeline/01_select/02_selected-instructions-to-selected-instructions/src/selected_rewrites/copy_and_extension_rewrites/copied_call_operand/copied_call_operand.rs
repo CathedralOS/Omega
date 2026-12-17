@@ -21,6 +21,11 @@ pub(crate) fn fold_selected_copied_call_operand(
     let mut transformed = source.selected_plan().clone();
     transformed.functions[function_index].blocks[admitted.block_index].instructions
         [admitted.position] = admission::rewritten(&admitted);
+    let changed_machine = transformed.functions[function_index].machine;
+    crate::selected_rewrites::rewrites::invalidate_selected_value_ranges(
+        &mut transformed,
+        &[changed_machine],
+    );
     Ok(
         sealed!(ValidatedCopiedCallOperand, CopiedCallOperandReceipt, source, transformed, function_index: function_index, producer: producer, call: call),
     )

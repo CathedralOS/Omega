@@ -62,15 +62,11 @@ pub(crate) use address_fold::{
     fold_selected_address, measured_steps as address_fold_measured_steps,
 };
 pub(crate) use catalog::{SELECTED_STAGE_RULE_CATALOG, SelectedStageRuleRows};
-pub(crate) use constant_boolean::{ConstantBooleanError, ValidatedConstantBoolean};
 pub(crate) use constant_boolean::{
-    fold_selected_constant_boolean, measured_steps as constant_boolean_measured_steps,
-    surface_sizes as constant_boolean_surface_sizes,
+    ConstantBooleanError, ValidatedConstantBoolean, fold_selected_constant_boolean,
 };
-pub(crate) use constant_branch::{ConstantBranchError, ValidatedConstantBranch};
 pub(crate) use constant_branch::{
-    fold_selected_constant_branch, measured_steps as constant_branch_measured_steps,
-    surface_sizes as constant_branch_surface_sizes,
+    ConstantBranchError, ValidatedConstantBranch, fold_selected_constant_branch,
 };
 pub(crate) use copied_call_operand::{
     CopiedCallOperandError, ValidatedCopiedCallOperand, copied_call_operand_measured_steps,
@@ -85,10 +81,24 @@ pub(crate) use dead_compare::{
     ValidatedEquivalentCompare, ValidatedRedundantCompare,
 };
 pub(crate) use dead_compare::{
-    equivalent_compare_measured_steps, measured_steps as dead_compare_measured_steps,
-    redundant_compare_measured_steps, remove_dead_compare, remove_equivalent_compare,
+    measured_steps as dead_compare_measured_steps, remove_dead_compare, remove_equivalent_compare,
     remove_redundant_compare,
 };
+
+/// Drop stale Stage-05 `SelectedValueRanges` for every machine mutated by a
+/// selected-instruction rewrite while preserving untouched functions' ranges.
+pub(crate) fn invalidate_selected_value_ranges(
+    plan: &mut selected_instructions::SelectedInstructionPlan,
+    changed_machines: &[semantic_vocabulary::MachineId],
+) {
+    if changed_machines.is_empty() || plan.contracts.all_selected_value_ranges().is_empty() {
+        return;
+    }
+    let mut sorted = changed_machines.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    plan.contracts = std::sync::Arc::new(plan.contracts.without_selected_value_ranges_for(&sorted));
+}
 pub use literal_folds::{
     OptimizedLiteralFoldCustodyError, StagedSelectedLoweringOptimizationCustodyReceipt,
     StagedSelectedLoweringOptimizationRun,

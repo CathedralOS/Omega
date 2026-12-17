@@ -1,4 +1,3 @@
-use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instructions::SelectedInstructionId;
 
@@ -7,20 +6,21 @@ use super::super::admission::{
 };
 use super::RedundantCompareError;
 use crate::selected_rewrites::ValidatedSelectedAnalysis;
+use crate::selected_rewrites::rewrites::condition_state::ConditionWork;
 
 pub(crate) fn admit<'source>(
     source: &'source impl ValidatedSelectedAnalysis,
     function_index: usize,
     compare: SelectedInstructionId,
     environment: &'source ValidatedTargetRegisterEnvironment,
-    budget: OptimizationWorkBudget,
+    work: &mut ConditionWork,
 ) -> Result<Admission<'source>, RedundantCompareError> {
     admit_shadowed_compare(
         source,
         function_index,
         compare,
         environment,
-        budget,
+        work,
         ShadowRefusals {
             source: RedundantCompareError::SourceMismatch,
             unsupported_instruction: RedundantCompareError::UnsupportedInstruction,
@@ -35,16 +35,15 @@ pub(crate) fn admit<'source>(
                 read: (),
             })
         },
-        |_function, victim_instruction, victim, event, audited| {
+        |_function, victim_instruction, victim, event, audited, _work| {
             let Some(site_registers) = canonical_compare_operands(event) else {
-                return false;
+                return Ok(false);
             };
             if event.kind != victim_instruction.kind || site_registers != victim.registers {
-                return false;
+                return Ok(false);
             }
             audited.extend(site_registers.iter().copied());
-            true
+            Ok(true)
         },
-        |cone| Ok(cone.per_unit_base),
     )
 }

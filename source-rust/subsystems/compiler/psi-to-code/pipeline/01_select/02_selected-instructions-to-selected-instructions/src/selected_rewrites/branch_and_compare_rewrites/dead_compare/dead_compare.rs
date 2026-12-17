@@ -17,6 +17,11 @@ pub(crate) fn remove_dead_compare(
         &mut proposed.functions[function_index],
         |error| error,
     )?;
+    let changed_machine = proposed.functions[function_index].machine;
+    crate::selected_rewrites::rewrites::invalidate_selected_value_ranges(
+        &mut proposed,
+        &[changed_machine],
+    );
     Ok(
         sealed!(ValidatedDeadCompare, DeadCompareReceipt, source, proposed, function_index: function_index, compare: compare),
     )
@@ -66,13 +71,11 @@ use crate::selected_rewrites::ValidatedSelectedAnalysis;
 use crate::selected_rewrites::rewrites::block_edges::terminator_successors;
 use crate::selected_rewrites::rewrites::sealed;
 
-pub(crate) use equivalent::{EquivalentCompareError, ValidatedEquivalentCompare};
 pub(crate) use equivalent::{
-    measured_steps as equivalent_compare_measured_steps, remove_equivalent_compare,
+    EquivalentCompareError, ValidatedEquivalentCompare, remove_equivalent_compare,
 };
-pub(crate) use redundant::{RedundantCompareError, ValidatedRedundantCompare};
 pub(crate) use redundant::{
-    measured_steps as redundant_compare_measured_steps, remove_redundant_compare,
+    RedundantCompareError, ValidatedRedundantCompare, remove_redundant_compare,
 };
 
 validated_transformed_receipt!(ValidatedDeadCompare, DeadCompareReceipt);

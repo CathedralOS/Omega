@@ -5,7 +5,10 @@ pub(crate) fn remove_redundant_compare(
     compare: SelectedInstructionId,
     environment: &ValidatedTargetRegisterEnvironment,
     budget: OptimizationWorkBudget,
-) -> Result<ValidatedRedundantCompare, RedundantCompareError> {
+) -> (
+    Result<ValidatedRedundantCompare, RedundantCompareError>,
+    u64,
+) {
     super::admission::remove_compare(
         source,
         function_index,
@@ -30,30 +33,14 @@ pub(crate) fn remove_redundant_compare(
     )
 }
 
-pub(crate) fn measured_steps(
-    plan: &SelectedInstructionPlan,
-    function: &SelectedFunction,
-    units: usize,
-) -> Result<u64, RedundantCompareError> {
-    let steps = compare_removal_steps(
-        plan,
-        function,
-        units,
-        |cone| Ok(cone.per_unit_base),
-        || RedundantCompareError::IdentityOverflow,
-    )?;
-    u64::try_from(steps).map_err(|_| RedundantCompareError::IdentityOverflow)
-}
-
 use std::sync::Arc;
 
 use optimization_core::{OptimizationUnitIdentity, OptimizationWorkBudget};
 use register_environment::ValidatedTargetRegisterEnvironment;
-use selected_instructions::{SelectedFunction, SelectedInstructionId, SelectedInstructionPlan};
+use selected_instructions::{SelectedInstructionId, SelectedInstructionPlan};
 use semantic_vocabulary::WorkScheduleIdentity;
 
 use super::DeadCompareError;
-use super::admission::compare_removal_steps;
 use crate::selected_rewrites::ValidatedSelectedAnalysis;
 use crate::selected_rewrites::rewrites::sealed;
 

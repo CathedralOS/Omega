@@ -1,6 +1,5 @@
 use crate::selected_rewrites::rewrites::operand_probes::effect_declaration;
 
-use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess, RegisterUnitId};
 use selected_instructions::{
@@ -18,8 +17,8 @@ use crate::selected_rewrites::ValidatedSelectedAnalysis;
 use crate::selected_rewrites::analyses::machine_effects::machine_semantic_kind;
 use crate::selected_rewrites::rewrites::block_edges::{function_at, member_position};
 use crate::selected_rewrites::rewrites::condition_state::{
-    BlockAdjacency, ConditionStateError, adjacency, backward_cone, entry_index, instruction_at,
-    reaching_event, resolved_operands, same_block_reaching_event,
+    BlockAdjacency, ConditionStateError, ConditionWork, adjacency_and_cone, entry_index,
+    instruction_at, reaching_event, resolved_operands, same_block_reaching_event,
 };
 
 impl From<ConditionStateError> for ConstantBooleanError {
@@ -28,6 +27,8 @@ impl From<ConditionStateError> for ConstantBooleanError {
             ConditionStateError::Use => ConstantBooleanError::UnsupportedUse,
             ConditionStateError::Producer => ConstantBooleanError::UnsupportedProducer,
             ConditionStateError::Literal => ConstantBooleanError::UnsupportedLiteral,
+            ConditionStateError::Overflow => ConstantBooleanError::IdentityOverflow,
+            ConditionStateError::Budget => ConstantBooleanError::WorkBudgetExceeded,
         }
     }
 }
@@ -48,8 +49,13 @@ pub(crate) fn admit<'source>(
     materialization: SelectedInstructionId,
     environment: &'source ValidatedTargetRegisterEnvironment,
     effect_catalog: &PreparedMachineEffectCatalog,
-    budget: OptimizationWorkBudget,
+    work: &mut ConditionWork,
 ) -> Result<Admission<'source>, ConstantBooleanError> {
+    work.charge(
+        1,
+        || ConstantBooleanError::IdentityOverflow,
+        || ConstantBooleanError::WorkBudgetExceeded,
+    )?;
     let plan = source.selected_plan();
     if plan.target != environment.target() {
         return Err(ConstantBooleanError::SourceMismatch);
@@ -144,24 +150,15 @@ pub(crate) fn admit<'source>(
         }
         flag_uses.push(*unit);
         let event = if let Some(site) =
-            same_block_reaching_event(function, block_index, materialization_index, *unit)
+            same_block_reaching_event(function, block_index, materialization_index, *unit, work)?
         {
             site
         } else {
-            let (graph, cone) = cfg_and_cone.get_or_insert_with(|| {
-                let graph = adjacency(function);
-                let cone = backward_cone(&graph, block_index);
-                (graph, cone)
-            });
-            reaching_event(
-                function,
-                entry,
-                graph,
-                cone,
-                block_index,
-                materialization_index,
-                *unit,
-            )?
+            if cfg_and_cone.is_none() {
+                cfg_and_cone = Some(adjacency_and_cone(function, block_index, work)?);
+            }
+            let (graph, cone) = cfg_and_cone.as_ref().expect("cfg_and_cone initialized");
+            reaching_event(function, entry, graph, cone, block_index, *unit, work)?
         };
         if compare_site.is_some_and(|site| site != event) {
             return Err(ConstantBooleanError::UnsupportedUse);
@@ -201,8 +198,12 @@ pub(crate) fn admit<'source>(
     ) {
         return Err(ConstantBooleanError::UnsupportedUse);
     }
-    let (left, right) =
-        resolved_operands(function, compare_instruction, rule.operand_resolution())?;
+    let (left, right) = resolved_operands(
+        function,
+        compare_instruction,
+        rule.operand_resolution(),
+        work,
+    )?;
     let value = rule.decided_value(left, right);
     let consumer_declaration = effect_declaration(
         effect_catalog,
@@ -221,19 +222,10 @@ pub(crate) fn admit<'source>(
             && rewritten_row.implicit_defs.is_empty()
             && rewritten_row.clobbers.is_empty()
     );
-    let materialize_surface = 0usize;
-    let steps = crate::selected_rewrites::rewrites::constant_fold_steps(
-        plan,
-        function,
-        materialization_instruction.implicit_uses.len(),
-        flag_universe.len(),
-        materialize_surface,
-        compare_instruction.implicit_defs.len(),
-        || ConstantBooleanError::IdentityOverflow,
-    )?;
-    crate::selected_rewrites::rewrites::charge_steps(
-        steps,
-        budget,
+    let commit_steps = crate::selected_rewrites::rewrites::function_scan(function)
+        .ok_or(ConstantBooleanError::IdentityOverflow)?;
+    work.charge(
+        commit_steps,
         || ConstantBooleanError::IdentityOverflow,
         || ConstantBooleanError::WorkBudgetExceeded,
     )?;

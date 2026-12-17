@@ -52,12 +52,6 @@ machine build(builder: @mutable BuildPlan) {{
 #[test]
 fn an_unimplemented_native_optimization_names_itself_and_the_target() {
     for (target, architecture, optimization) in [
-        // A selected-lowering fold whose rewritten form clobbers flags on x86.
-        (
-            "linux_x86_64",
-            "x86_64",
-            "SelectedIncomingLiteralCopyMaterialization",
-        ),
         // A post-allocation rule with no executor on any target.
         (
             "linux_x86_64",

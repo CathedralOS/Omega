@@ -1,4 +1,3 @@
-use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instructions::{
     SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
@@ -10,7 +9,9 @@ use super::super::admission::{
 };
 use super::EquivalentCompareError;
 use crate::selected_rewrites::ValidatedSelectedAnalysis;
-use crate::selected_rewrites::rewrites::condition_state::{immediate_bits, materialized_bits};
+use crate::selected_rewrites::rewrites::condition_state::{
+    ConditionStateError, ConditionWork, immediate_bits, materialized_bits,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CompareRight {
@@ -40,10 +41,24 @@ fn compare_sides(instruction: &SelectedInstruction) -> Option<(VirtualRegisterId
     compare_sides_with_operands(instruction).map(|(_, sides)| sides)
 }
 
-fn right_bits(function: &SelectedFunction, side: CompareRight) -> Option<u64> {
+fn right_bits(
+    function: &SelectedFunction,
+    side: CompareRight,
+    work: &mut ConditionWork,
+) -> Result<Option<u64>, ConditionStateError> {
     match side {
-        CompareRight::Register(register) => materialized_bits(function, register).ok(),
-        CompareRight::Literal(bits) => Some(bits),
+        CompareRight::Register(register) => match materialized_bits(function, register, work) {
+            Ok(bits) => Ok(Some(bits)),
+            Err(error @ (ConditionStateError::Overflow | ConditionStateError::Budget)) => {
+                Err(error)
+            }
+            Err(
+                ConditionStateError::Use
+                | ConditionStateError::Producer
+                | ConditionStateError::Literal,
+            ) => Ok(None),
+        },
+        CompareRight::Literal(bits) => Ok(Some(bits)),
     }
 }
 
@@ -52,30 +67,52 @@ fn sides_equal(
     victim: (VirtualRegisterId, CompareRight),
     shadow: (VirtualRegisterId, CompareRight),
     audited: &mut Vec<VirtualRegisterId>,
-) -> bool {
+    work: &mut ConditionWork,
+) -> Result<bool, ConditionStateError> {
     let left_equal = if victim.0 == shadow.0 {
         audited.push(victim.0);
         true
-    } else if let Ok(victim_bits) = materialized_bits(function, victim.0) {
-        materialized_bits(function, shadow.0).is_ok_and(|shadow_bits| victim_bits == shadow_bits)
     } else {
-        false
+        match materialized_bits(function, victim.0, work) {
+            Ok(victim_bits) => match materialized_bits(function, shadow.0, work) {
+                Ok(shadow_bits) => victim_bits == shadow_bits,
+                Err(error @ (ConditionStateError::Overflow | ConditionStateError::Budget)) => {
+                    return Err(error);
+                }
+                Err(
+                    ConditionStateError::Use
+                    | ConditionStateError::Producer
+                    | ConditionStateError::Literal,
+                ) => false,
+            },
+            Err(error @ (ConditionStateError::Overflow | ConditionStateError::Budget)) => {
+                return Err(error);
+            }
+            Err(
+                ConditionStateError::Use
+                | ConditionStateError::Producer
+                | ConditionStateError::Literal,
+            ) => false,
+        }
     };
     if !left_equal {
-        return false;
+        return Ok(false);
     }
     match (victim.1, shadow.1) {
         (CompareRight::Register(victim_register), CompareRight::Register(shadow_register))
             if victim_register == shadow_register =>
         {
             audited.push(victim_register);
-            true
+            Ok(true)
         }
         (victim_right, shadow_right) => {
-            right_bits(function, victim_right).is_some_and(|victim_bits| {
-                right_bits(function, shadow_right)
-                    .is_some_and(|shadow_bits| victim_bits == shadow_bits)
-            })
+            let Some(victim_bits) = right_bits(function, victim_right, work)? else {
+                return Ok(false);
+            };
+            let Some(shadow_bits) = right_bits(function, shadow_right, work)? else {
+                return Ok(false);
+            };
+            Ok(victim_bits == shadow_bits)
         }
     }
 }
@@ -85,14 +122,14 @@ pub(crate) fn admit<'source>(
     function_index: usize,
     compare: SelectedInstructionId,
     environment: &'source ValidatedTargetRegisterEnvironment,
-    budget: OptimizationWorkBudget,
+    work: &mut ConditionWork,
 ) -> Result<Admission<'source>, EquivalentCompareError> {
     admit_shadowed_compare(
         source,
         function_index,
         compare,
         environment,
-        budget,
+        work,
         ShadowRefusals {
             source: EquivalentCompareError::SourceMismatch,
             unsupported_instruction: EquivalentCompareError::UnsupportedInstruction,
@@ -108,21 +145,11 @@ pub(crate) fn admit<'source>(
                 read: sides,
             })
         },
-        |function, _victim_instruction, victim, event, audited| {
+        |function, _victim_instruction, victim, event, audited, work| {
             let Some(site_sides) = compare_sides(event) else {
-                return false;
+                return Ok(false);
             };
-            sides_equal(function, victim.read, site_sides, audited)
-        },
-        |cone| {
-            cone.per_unit_base
-                .checked_add(
-                    cone.elements
-                        .checked_mul(cone.function_scan)
-                        .and_then(|product| product.checked_mul(4))
-                        .ok_or(EquivalentCompareError::IdentityOverflow)?,
-                )
-                .ok_or(EquivalentCompareError::IdentityOverflow)
+            sides_equal(function, victim.read, site_sides, audited, work)
         },
     )
 }

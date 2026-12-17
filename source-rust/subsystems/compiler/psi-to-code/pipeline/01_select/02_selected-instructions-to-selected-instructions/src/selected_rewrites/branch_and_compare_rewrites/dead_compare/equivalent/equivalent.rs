@@ -5,7 +5,10 @@ pub(crate) fn remove_equivalent_compare(
     compare: SelectedInstructionId,
     environment: &ValidatedTargetRegisterEnvironment,
     budget: OptimizationWorkBudget,
-) -> Result<ValidatedEquivalentCompare, EquivalentCompareError> {
+) -> (
+    Result<ValidatedEquivalentCompare, EquivalentCompareError>,
+    u64,
+) {
     super::admission::remove_compare(
         source,
         function_index,
@@ -30,39 +33,14 @@ pub(crate) fn remove_equivalent_compare(
     )
 }
 
-pub(crate) fn measured_steps(
-    plan: &SelectedInstructionPlan,
-    function: &SelectedFunction,
-    units: usize,
-) -> Result<u64, EquivalentCompareError> {
-    let steps = compare_removal_steps(
-        plan,
-        function,
-        units,
-        |cone| {
-            cone.per_unit_base
-                .checked_add(
-                    cone.elements
-                        .checked_mul(cone.function_scan)
-                        .and_then(|product| product.checked_mul(4))
-                        .ok_or(EquivalentCompareError::IdentityOverflow)?,
-                )
-                .ok_or(EquivalentCompareError::IdentityOverflow)
-        },
-        || EquivalentCompareError::IdentityOverflow,
-    )?;
-    u64::try_from(steps).map_err(|_| EquivalentCompareError::IdentityOverflow)
-}
-
 use std::sync::Arc;
 
 use optimization_core::{OptimizationUnitIdentity, OptimizationWorkBudget};
 use register_environment::ValidatedTargetRegisterEnvironment;
-use selected_instructions::{SelectedFunction, SelectedInstructionId, SelectedInstructionPlan};
+use selected_instructions::{SelectedInstructionId, SelectedInstructionPlan};
 use semantic_vocabulary::WorkScheduleIdentity;
 
 use super::DeadCompareError;
-use super::admission::compare_removal_steps;
 use crate::selected_rewrites::ValidatedSelectedAnalysis;
 use crate::selected_rewrites::rewrites::sealed;
 

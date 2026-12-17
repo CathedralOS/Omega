@@ -1,6 +1,5 @@
 use crate::selected_rewrites::rewrites::operand_probes::effect_declaration;
 
-use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterInstructionConstraint, RegisterUnitId};
 use selected_instructions::{
@@ -17,8 +16,8 @@ use crate::selected_rewrites::ValidatedSelectedAnalysis;
 use crate::selected_rewrites::analyses::machine_effects::machine_semantic_kind;
 use crate::selected_rewrites::rewrites::block_edges::function_at;
 use crate::selected_rewrites::rewrites::condition_state::{
-    BlockAdjacency, ConditionStateError, adjacency, backward_cone, entry_index, instruction_at,
-    reaching_event, resolved_operands, same_block_reaching_event,
+    BlockAdjacency, ConditionStateError, ConditionWork, adjacency_and_cone, entry_index,
+    instruction_at, reaching_event, resolved_operands, same_block_reaching_event,
 };
 
 impl From<ConditionStateError> for ConstantBranchError {
@@ -27,6 +26,8 @@ impl From<ConditionStateError> for ConstantBranchError {
             ConditionStateError::Use => ConstantBranchError::UnsupportedUse,
             ConditionStateError::Producer => ConstantBranchError::UnsupportedProducer,
             ConditionStateError::Literal => ConstantBranchError::UnsupportedLiteral,
+            ConditionStateError::Overflow => ConstantBranchError::IdentityOverflow,
+            ConditionStateError::Budget => ConstantBranchError::WorkBudgetExceeded,
         }
     }
 }
@@ -49,8 +50,13 @@ pub(crate) fn admit<'source>(
     branch: SelectedInstructionId,
     environment: &'source ValidatedTargetRegisterEnvironment,
     effect_catalog: &PreparedMachineEffectCatalog,
-    budget: OptimizationWorkBudget,
+    work: &mut ConditionWork,
 ) -> Result<Admission<'source>, ConstantBranchError> {
+    work.charge(
+        1,
+        || ConstantBranchError::IdentityOverflow,
+        || ConstantBranchError::WorkBudgetExceeded,
+    )?;
     let plan = source.selected_plan();
     if plan.target != environment.target() {
         return Err(ConstantBranchError::SourceMismatch);
@@ -137,24 +143,15 @@ pub(crate) fn admit<'source>(
         }
         flag_uses.push(*unit);
         let event = if let Some(site) =
-            same_block_reaching_event(function, block_index, read_position, *unit)
+            same_block_reaching_event(function, block_index, read_position, *unit, work)?
         {
             site
         } else {
-            let (graph, cone) = cfg_and_cone.get_or_insert_with(|| {
-                let graph = adjacency(function);
-                let cone = backward_cone(&graph, block_index);
-                (graph, cone)
-            });
-            reaching_event(
-                function,
-                entry,
-                graph,
-                cone,
-                block_index,
-                read_position,
-                *unit,
-            )?
+            if cfg_and_cone.is_none() {
+                cfg_and_cone = Some(adjacency_and_cone(function, block_index, work)?);
+            }
+            let (graph, cone) = cfg_and_cone.as_ref().expect("cfg_and_cone initialized");
+            reaching_event(function, entry, graph, cone, block_index, *unit, work)?
         };
         if compare_site.is_some_and(|site| site != event) {
             return Err(ConstantBranchError::UnsupportedUse);
@@ -183,8 +180,12 @@ pub(crate) fn admit<'source>(
     if !rule.admits_unit_flow(&flag_uses, &plain_uses, branch_instruction, jump_row) {
         return Err(ConstantBranchError::UnsupportedUse);
     }
-    let (left, right) =
-        resolved_operands(function, compare_instruction, rule.operand_resolution())?;
+    let (left, right) = resolved_operands(
+        function,
+        compare_instruction,
+        rule.operand_resolution(),
+        work,
+    )?;
     let successor = rule
         .decided_successor(&block.terminator, left, right)
         .ok_or(ConstantBranchError::UnsupportedInstruction)?
@@ -197,18 +198,10 @@ pub(crate) fn admit<'source>(
     if !rule.admits_declarations(consumer_declaration, rewritten_declaration) {
         return Err(ConstantBranchError::EffectSurfaceMismatch);
     }
-    let steps = crate::selected_rewrites::rewrites::constant_fold_steps(
-        plan,
-        function,
-        branch_instruction.implicit_uses.len(),
-        flag_universe.len(),
-        jump_surface.len(),
-        compare_instruction.implicit_defs.len(),
-        || ConstantBranchError::IdentityOverflow,
-    )?;
-    crate::selected_rewrites::rewrites::charge_steps(
-        steps,
-        budget,
+    let commit_steps = crate::selected_rewrites::rewrites::function_scan(function)
+        .ok_or(ConstantBranchError::IdentityOverflow)?;
+    work.charge(
+        commit_steps,
         || ConstantBranchError::IdentityOverflow,
         || ConstantBranchError::WorkBudgetExceeded,
     )?;

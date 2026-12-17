@@ -72,9 +72,8 @@ pub(crate) fn select_admitted_pairs<'a>(
     let mut pairs = Vec::new();
     for (optimization, rule) in enabled_pair_rules_by_optimization(policy) {
         // A target whose constraint rows or effect declarations lack the
-        // rewritten form, or give it effects the rule cannot carry (x86
-        // materializations that clobber flags), has no implementation of
-        // this optimization.
+        // rewritten form, or give its baseline encoding effects the rule cannot
+        // carry, has no implementation of this optimization.
         let unsupported = || LiteralFoldError::UnsupportedTarget { optimization };
         let key = rule
             .immediate_constraint_key(keys)

@@ -6,12 +6,10 @@ use selected_instruction_analyses::SelectedProgramView;
 use crate::selected_rewrites::analyses::prepared_machine_effect_catalog;
 use crate::selected_rewrites::analyses::{RecoveryReanalysisError, reanalyze_rewritten_functions};
 use crate::selected_rewrites::rewrites::{
-    SelectedFunction, address_fold_measured_steps, constant_boolean_measured_steps,
-    constant_boolean_surface_sizes, constant_branch_measured_steps, constant_branch_surface_sizes,
-    copied_call_operand_measured_steps, copy_removal_measured_steps, dead_compare_measured_steps,
-    equivalent_compare_measured_steps, fold_selected_address, fold_selected_constant_boolean,
-    fold_selected_constant_branch, fold_selected_copied_call_operand,
-    redundant_compare_measured_steps, redundant_extension_measured_steps, remove_dead_compare,
+    SelectedFunction, address_fold_measured_steps, copied_call_operand_measured_steps,
+    copy_removal_measured_steps, dead_compare_measured_steps, fold_selected_address,
+    fold_selected_constant_boolean, fold_selected_constant_branch,
+    fold_selected_copied_call_operand, redundant_extension_measured_steps, remove_dead_compare,
     remove_equivalent_compare, remove_redundant_compare, remove_selected_copy,
     remove_selected_redundant_extension,
 };
@@ -175,6 +173,7 @@ pub(crate) struct PreAllocationAdmissionContext<'environment> {
     pub(crate) environment: &'environment ValidatedTargetRegisterEnvironment,
     pub(crate) budget: OptimizationWorkBudget,
     forwarding: Option<Box<ForwardingIndex>>,
+    effect_catalog: Option<std::sync::Arc<selected_instructions::PreparedMachineEffectCatalog>>,
 }
 
 impl<'environment> PreAllocationAdmissionContext<'environment> {
@@ -186,7 +185,28 @@ impl<'environment> PreAllocationAdmissionContext<'environment> {
             environment,
             budget,
             forwarding: None,
+            effect_catalog: None,
         }
+    }
+
+    fn effect_catalog(
+        &mut self,
+    ) -> Result<
+        &selected_instructions::PreparedMachineEffectCatalog,
+        OptimizedPreAllocationCustodyError,
+    > {
+        if self.effect_catalog.is_none() {
+            let catalog = prepared_machine_effect_catalog(
+                self.environment.target(),
+                self.environment.constraints(),
+            )
+            .map_err(OptimizedPreAllocationCustodyError::MachineEffects)?;
+            self.effect_catalog = Some(catalog);
+        }
+        Ok(self
+            .effect_catalog
+            .as_deref()
+            .expect("effect catalog initialized"))
     }
 }
 
@@ -603,73 +623,67 @@ pub(crate) fn address_fold_candidate(
     }
 }
 
-pre_allocation_candidate!(
-    #[doc = "Admit the current flag reader. The target flag universe bounds the"]
-    #[doc = "reached compare's definitions in the pre-admission work charge."]
-    constant_boolean_candidate,
-    current, function_index, function, instruction, context,
-    setup: let (flag_universe, materialize_surface) =
-        constant_boolean_surface_sizes(context.environment)
-            .map_err(OptimizedPreAllocationCustodyError::ConstantBoolean)?;
-    setup: let effect_catalog = prepared_machine_effect_catalog(
-        context.environment.target(),
-        context.environment.constraints(),
-    )
-    .map_err(OptimizedPreAllocationCustodyError::MachineEffects)?;
-    audit: constant_boolean_measured_steps(
-        current.selected_plan(),
-        function,
-        instruction.implicit_uses.len(),
-        flag_universe,
-        materialize_surface,
-        flag_universe,
-    )
-    .map_err(OptimizedPreAllocationCustodyError::ConstantBoolean)?,
-    reach: fold_selected_constant_boolean(
-        current,
+pub(crate) fn constant_boolean_candidate(
+    current: SelectedProgramRef<'_>,
+    site: CandidateSite,
+    context: &mut PreAllocationAdmissionContext<'_>,
+) -> Result<CandidateAttempt, OptimizedPreAllocationCustodyError> {
+    let (function_index, _, instruction) = candidate_context(&current, site)?;
+    let environment = context.environment;
+    let budget = context.budget;
+    let effect_catalog = context.effect_catalog()?;
+    let (result, charged) = fold_selected_constant_boolean(
+        &current,
         function_index,
         instruction.id,
-        context.environment,
-        &effect_catalog,
-        context.budget,
-    ),
-    transformation: ConstantBoolean,
-    refusal: ConstantBooleanError,
-    custody: ConstantBoolean,
-);
+        environment,
+        effect_catalog,
+        budget,
+    );
+    match result {
+        Ok(fold) => Ok(CandidateAttempt::applied(
+            ValidatedPreAllocationTransformation::ConstantBoolean(fold),
+            0,
+            1,
+            charged,
+        )),
+        Err(retryable_candidate_error!(ConstantBooleanError, error)) => {
+            Err(OptimizedPreAllocationCustodyError::ConstantBoolean(error))
+        }
+        Err(_) => Ok(CandidateAttempt::clean(1, 1, charged)),
+    }
+}
 
-pre_allocation_candidate!(
-    #[doc = "Admit the current branch terminator with the target flag-universe bound."]
-    constant_branch_candidate,
-    current, function_index, function, instruction, context,
-    setup: let (flag_universe, jump_surface) = constant_branch_surface_sizes(context.environment)
-        .map_err(OptimizedPreAllocationCustodyError::ConstantBranch)?;
-    setup: let effect_catalog = prepared_machine_effect_catalog(
-        context.environment.target(),
-        context.environment.constraints(),
-    )
-    .map_err(OptimizedPreAllocationCustodyError::MachineEffects)?;
-    audit: constant_branch_measured_steps(
-        current.selected_plan(),
-        function,
-        instruction.implicit_uses.len(),
-        flag_universe,
-        jump_surface,
-        flag_universe,
-    )
-    .map_err(OptimizedPreAllocationCustodyError::ConstantBranch)?,
-    reach: fold_selected_constant_branch(
-        current,
+pub(crate) fn constant_branch_candidate(
+    current: SelectedProgramRef<'_>,
+    site: CandidateSite,
+    context: &mut PreAllocationAdmissionContext<'_>,
+) -> Result<CandidateAttempt, OptimizedPreAllocationCustodyError> {
+    let (function_index, _, instruction) = candidate_context(&current, site)?;
+    let environment = context.environment;
+    let budget = context.budget;
+    let effect_catalog = context.effect_catalog()?;
+    let (result, charged) = fold_selected_constant_branch(
+        &current,
         function_index,
         instruction.id,
-        context.environment,
-        &effect_catalog,
-        context.budget,
-    ),
-    transformation: ConstantBranch,
-    refusal: ConstantBranchError,
-    custody: ConstantBranch,
-);
+        environment,
+        effect_catalog,
+        budget,
+    );
+    match result {
+        Ok(fold) => Ok(CandidateAttempt::applied(
+            ValidatedPreAllocationTransformation::ConstantBranch(fold),
+            0,
+            1,
+            charged,
+        )),
+        Err(retryable_candidate_error!(ConstantBranchError, error)) => {
+            Err(OptimizedPreAllocationCustodyError::ConstantBranch(error))
+        }
+        Err(_) => Ok(CandidateAttempt::clean(1, 1, charged)),
+    }
+}
 
 pre_allocation_candidate!(
     #[doc = "Admit the current dead-compare proposal, charging its published flag units."]
@@ -693,49 +707,59 @@ pre_allocation_candidate!(
     custody: DeadCompare,
 );
 
-pre_allocation_candidate!(
-    #[doc = "Admit the current redundant-compare proposal."]
-    redundant_compare_candidate,
-    current, function_index, function, instruction, context,
-    audit: redundant_compare_measured_steps(
-        current.selected_plan(),
-        function,
-        published_flag_units(instruction),
-    )
-    .map_err(OptimizedPreAllocationCustodyError::RedundantCompare)?,
-    reach: remove_redundant_compare(
-        current,
+pub(crate) fn redundant_compare_candidate(
+    current: SelectedProgramRef<'_>,
+    site: CandidateSite,
+    context: &mut PreAllocationAdmissionContext<'_>,
+) -> Result<CandidateAttempt, OptimizedPreAllocationCustodyError> {
+    let (function_index, _, instruction) = candidate_context(&current, site)?;
+    let (result, charged) = remove_redundant_compare(
+        &current,
         function_index,
         instruction.id,
         context.environment,
         context.budget,
-    ),
-    transformation: RedundantCompare,
-    refusal: RedundantCompareError,
-    custody: RedundantCompare,
-);
+    );
+    match result {
+        Ok(removal) => Ok(CandidateAttempt::applied(
+            ValidatedPreAllocationTransformation::RedundantCompare(removal),
+            0,
+            1,
+            charged,
+        )),
+        Err(retryable_candidate_error!(RedundantCompareError, error)) => {
+            Err(OptimizedPreAllocationCustodyError::RedundantCompare(error))
+        }
+        Err(_) => Ok(CandidateAttempt::clean(1, 1, charged)),
+    }
+}
 
-pre_allocation_candidate!(
-    #[doc = "Admit the current equivalent-compare proposal."]
-    equivalent_compare_candidate,
-    current, function_index, function, instruction, context,
-    audit: equivalent_compare_measured_steps(
-        current.selected_plan(),
-        function,
-        published_flag_units(instruction),
-    )
-    .map_err(OptimizedPreAllocationCustodyError::EquivalentCompare)?,
-    reach: remove_equivalent_compare(
-        current,
+pub(crate) fn equivalent_compare_candidate(
+    current: SelectedProgramRef<'_>,
+    site: CandidateSite,
+    context: &mut PreAllocationAdmissionContext<'_>,
+) -> Result<CandidateAttempt, OptimizedPreAllocationCustodyError> {
+    let (function_index, _, instruction) = candidate_context(&current, site)?;
+    let (result, charged) = remove_equivalent_compare(
+        &current,
         function_index,
         instruction.id,
         context.environment,
         context.budget,
-    ),
-    transformation: EquivalentCompare,
-    refusal: EquivalentCompareError,
-    custody: EquivalentCompare,
-);
+    );
+    match result {
+        Ok(removal) => Ok(CandidateAttempt::applied(
+            ValidatedPreAllocationTransformation::EquivalentCompare(removal),
+            0,
+            1,
+            charged,
+        )),
+        Err(retryable_candidate_error!(EquivalentCompareError, error)) => {
+            Err(OptimizedPreAllocationCustodyError::EquivalentCompare(error))
+        }
+        Err(_) => Ok(CandidateAttempt::clean(1, 1, charged)),
+    }
+}
 
 fn charge(left: u64, right: u64) -> Result<u64, OptimizedPreAllocationCustodyError> {
     left.checked_add(right)
@@ -899,11 +923,9 @@ pub(crate) fn copied_call_operand_candidate(
     let CandidatePosition::Body(position) = site.position else {
         return Err(OptimizedPreAllocationCustodyError::CandidateFrontierMismatch);
     };
-    let effect_catalog = prepared_machine_effect_catalog(
-        context.environment.target(),
-        context.environment.constraints(),
-    )
-    .map_err(OptimizedPreAllocationCustodyError::MachineEffects)?;
+    let environment = context.environment;
+    let budget = context.budget;
+    let effect_catalog = context.effect_catalog()?;
     let audit_cost = copied_call_operand_measured_steps(current.selected_plan(), function, block)
         .map_err(OptimizedPreAllocationCustodyError::CopiedCallOperand)?;
     let mut evaluated = 0usize;
@@ -932,9 +954,9 @@ pub(crate) fn copied_call_operand_candidate(
             function_index,
             producer.id,
             instruction.id,
-            context.environment,
-            &effect_catalog,
-            context.budget,
+            environment,
+            effect_catalog,
+            budget,
         ) {
             Ok(reroute) => {
                 validation_steps = charge(validation_steps, audit_cost)?;
