@@ -1,4 +1,6 @@
 use validation/source_to_psi_representations.omg as pkg;
+use ingest.omg;
+use representations_entrypoints.omg as rep_ep;
 
 public trait SourceToPsiRepresentationsTests {
     machine run()
@@ -80,4 +82,15 @@ public machine test_representations_closure_negative_twins()
     bad_syn.binary_op_tag = 255u8;
     let syn_res: |pkg|::EnvelopeResult = |pkg|::admit_representations_closure(bad_syn);
     require_ok(syn_res.status == |pkg|::ENVELOPE_ERR_SYMBOLS_AND_SYNTAX && !syn_res.gate_ok);
+}
+
+public machine test_representations_entrypoints_wiring()
+    satisfies SourceToPsiRepresentationsTests::run
+    crashes? Trap
+{
+    let cur: |ingest|::TokenCursor = |rep_ep|::representations_token_cursor_new(32u64);
+    require_ok(cur.pos == 0u64 && cur.end == 32u64 && !cur.err);
+    require_ok(|rep_ep|::representations_is_valid_type_handle(1u32, 1u32));
+    require_ok(!|rep_ep|::representations_is_valid_type_handle(0u32, 0u32));
+    require_ok(|rep_ep|::representations_ready());
 }
