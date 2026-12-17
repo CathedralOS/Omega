@@ -2188,3 +2188,182 @@ public machine test_windows_network_and_gui_admission_and_helpers()
     |wng|::encode_windows_addrlen_le(-1i32, @mutable len_buf[..]);
     require_true(|wng|::decode_windows_addrlen_le(@len_buf[..]) == -1i32);
 }
+
+public machine test_process_identity_and_cmdline_admission_and_codecs()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    // 1. Linux process identity syscall admission (mirrors process.rs unit tests).
+    let empty_u8: [u8; 0] = [];
+    let getpid_ok: |proc|::ProcessAdmitResult = |proc|::admit_linux_process_identity_import(
+        |proc|::HOST_PROC_TARGET_LINUX_X64,
+        39i64,
+        @empty_u8[..],
+        0u64,
+        @empty_u8[..],
+        |proc|::HOST_PROC_RESULT_I32,
+        true,
+        true
+    );
+    require_true(getpid_ok.status == |proc|::PROC_ADMIT_OK && getpid_ok.operation == |proc|::LINUX_PID_OP_GETPID && !getpid_ok.serves_contained_execution);
+
+    let getpgid_scalars: [u8; 1] = [|proc|::PROC_SCALAR_I32];
+    let getpgid_order: [u8; 1] = [|proc|::PROC_PARAM_SCALAR];
+    let getpgid_host_mismatch: |proc|::ProcessAdmitResult = |proc|::admit_linux_process_identity_import(
+        |proc|::HOST_PROC_TARGET_LINUX_ARM64,
+        155i64,
+        @getpgid_scalars[..],
+        0u64,
+        @getpgid_order[..],
+        |proc|::HOST_PROC_RESULT_I32,
+        true,
+        false
+    );
+    require_true(getpgid_host_mismatch.status == |proc|::PROC_ADMIT_ERR_HOST_MISMATCH && getpgid_host_mismatch.operation == |proc|::LINUX_PID_OP_GETPGID);
+
+    let bad_pgid_scalars: [u8; 1] = [|proc|::PROC_SCALAR_I64];
+    require_true(|proc|::admit_linux_process_identity_import(
+        |proc|::HOST_PROC_TARGET_LINUX_X64,
+        121i64,
+        @bad_pgid_scalars[..],
+        0u64,
+        @getpgid_order[..],
+        |proc|::HOST_PROC_RESULT_I32,
+        true,
+        true
+    ).status == |proc|::PROC_ADMIT_ERR_INVALID_SIGNATURE);
+    require_true(|proc|::admit_linux_process_identity_import(
+        |proc|::HOST_PROC_TARGET_LINUX_X64,
+        999999i64,
+        @empty_u8[..],
+        0u64,
+        @empty_u8[..],
+        |proc|::HOST_PROC_RESULT_I32,
+        true,
+        true
+    ).status == |proc|::PROC_ADMIT_UNMATCHED);
+
+    // 2. Windows command-line admission + UTF-8 -> UTF-16LE encoding (including surrogate pair U+1F600).
+    let copy_scalars: [u8; 2] = [|proc|::PROC_SCALAR_U64, |proc|::PROC_SCALAR_I32];
+    let copy_order: [u8; 3] = [
+        |proc|::PROC_PARAM_STRUCTURAL,
+        |proc|::PROC_PARAM_SCALAR,
+        |proc|::PROC_PARAM_SCALAR
+    ];
+    let win_copy: |proc|::ProcessAdmitResult = |proc|::admit_windows_cmdline_import(
+        |proc|::HOST_PROC_TARGET_WINDOWS_X64,
+        |proc|::HOST_PROC_LOCATOR_PE_BY_NAME,
+        "kernel32.dll",
+        "lstrcpynW",
+        @copy_scalars[..],
+        1u64,
+        |proc|::PROC_ACCESS_MUTABLE,
+        true,
+        true,
+        @copy_order[..],
+        true,
+        true
+    );
+    require_true(win_copy.status == |proc|::PROC_ADMIT_OK && win_copy.operation == |proc|::WIN_CMDLINE_OP_COPY_WIDE && win_copy.serves_contained_execution);
+    require_true(|proc|::windows_cmdline_base_address(true) == |proc|::WIN_CMDLINE_BASE_WIDE && |proc|::windows_cmdline_unit_bytes(true) == 2u64);
+
+    // UTF-8 "A" + U+1F600 (0xF0 0x9F 0x98 0x80) -> UTF-16LE: [0x41, 0x00, 0x3D, 0xD8, 0x00, 0xDE].
+    let utf8_emoji: [u8; 5] = [65u8, 240u8, 159u8, 152u8, 128u8];
+    mutable utf16_out: [u8; 8];
+    let enc_res: |proc|::CmdlineEncodeResult = |proc|::encode_windows_cmdline_utf8_to_utf16le(@utf8_emoji[..], @mutable utf16_out[..]);
+    require_true(enc_res.status == |proc|::CMDLINE_ENCODE_OK && enc_res.bytes_written == 6u64 && enc_res.utf16_units == 3u64);
+    require_true(utf16_out[0u64] == 65u8 && utf16_out[1u64] == 0u8 && utf16_out[2u64] == 61u8 && utf16_out[3u64] == 216u8 && utf16_out[4u64] == 0u8
+        && utf16_out[5u64] == 222u8);
+    let narrow_chk: |proc|::CmdlineEncodeResult = |proc|::check_windows_cmdline_narrow_utf16_limit(@utf8_emoji[..]);
+    require_true(narrow_chk.status == |proc|::CMDLINE_ENCODE_OK && narrow_chk.utf16_units == 3u64);
+
+    // 3. Linux /proc/self/cmdline admission, openat validation, close slot, and header formatting.
+    let openat_scalars: [u8; 3] = [
+        |proc|::PROC_SCALAR_I32,
+        |proc|::PROC_SCALAR_I32,
+        |proc|::PROC_SCALAR_I32
+    ];
+    let openat_order: [u8; 4] = [
+        |proc|::PROC_PARAM_SCALAR,
+        |proc|::PROC_PARAM_STRUCTURAL,
+        |proc|::PROC_PARAM_SCALAR,
+        |proc|::PROC_PARAM_SCALAR
+    ];
+    let lin_open: |proc|::ProcessAdmitResult = |proc|::admit_linux_cmdline_import(
+        "std::LinuxX64CommandLineIo::openat",
+        |proc|::HOST_PROC_TARGET_LINUX_X64,
+        257i64,
+        @openat_scalars[..],
+        1u64,
+        |proc|::PROC_ACCESS_SHARED,
+        true,
+        true,
+        false,
+        @openat_order[..],
+        |proc|::PROC_SCALAR_I32,
+        true
+    );
+    require_true(lin_open.status == |proc|::PROC_ADMIT_OK && lin_open.operation == |proc|::LINUX_CMDLINE_OP_OPENAT && lin_open.serves_contained_execution);
+    require_true(|proc|::validate_linux_cmdline_openat_request(-100i64, 0i64, 0i64, "/proc/self/cmdline\0ignored"));
+    require_true(!|proc|::validate_linux_cmdline_openat_request(-100i64, 1i64, 0i64, "/proc/self/cmdline"));
+
+    mutable slots: [|proc|::ModeledCmdlineSlot; 2] = [
+        |proc|::ModeledCmdlineSlot { is_open: false, byte_offset: 0u64 },
+        |proc|::ModeledCmdlineSlot { is_open: false, byte_offset: 0u64 }
+    ];
+    let opened: |proc|::CmdlineOpenResult = |proc|::linux_cmdline_open_slot(@mutable slots[..], 2u64);
+    require_true(opened.succeeded && opened.file_descriptor == |proc|::FIRST_LINUX_CMDLINE_FD);
+    require_true(|proc|::linux_cmdline_close_slot(@mutable slots[..], 2u64, opened.file_descriptor) == 0i32);
+    require_true(|proc|::linux_cmdline_close_slot(@mutable slots[..], 2u64, opened.file_descriptor) == -9i32);
+
+    mutable lin_hdr: [u8; 16];
+    let lh_res: |proc|::CmdlineEncodeResult = |proc|::format_linux_proc_cmdline_header(@mutable lin_hdr[..]);
+    require_true(lh_res.status == |proc|::CMDLINE_ENCODE_OK && lh_res.bytes_written == 14u64 && lin_hdr[0u64] == 111u8 && lin_hdr[13u64] == 0u8);
+
+    // 4. macOS procargs2 admission, header encoding, and sysctl MIB evaluation.
+    let mac_scalars: [u8; 3] = [
+        |proc|::PROC_SCALAR_U32,
+        |proc|::PROC_SCALAR_U64,
+        |proc|::PROC_SCALAR_U64
+    ];
+    let mac_accesses: [u8; 3] = [
+        |proc|::PROC_ACCESS_SHARED,
+        |proc|::PROC_ACCESS_MUTABLE,
+        |proc|::PROC_ACCESS_MUTABLE
+    ];
+    let mac_order: [u8; 6] = [
+        |proc|::PROC_PARAM_STRUCTURAL,
+        |proc|::PROC_PARAM_SCALAR,
+        |proc|::PROC_PARAM_STRUCTURAL,
+        |proc|::PROC_PARAM_STRUCTURAL,
+        |proc|::PROC_PARAM_SCALAR,
+        |proc|::PROC_PARAM_SCALAR
+    ];
+    let mac_sysctl: |proc|::ProcessAdmitResult = |proc|::admit_macos_cmdline_import(
+        "std::MacosArm64CommandLineIo::sysctl",
+        |proc|::HOST_PROC_TARGET_MACOS_ARM64,
+        |proc|::HOST_PROC_LOCATOR_MACHO_DYLIB_SYMBOL,
+        "/usr/lib/libSystem.B.dylib",
+        "_sysctl",
+        @mac_scalars[..],
+        @mac_accesses[..],
+        true,
+        @mac_order[..],
+        true,
+        true
+    );
+    require_true(mac_sysctl.status == |proc|::PROC_ADMIT_OK && mac_sysctl.operation == |proc|::MACOS_CMDLINE_OP_SYSCTL && mac_sysctl.serves_contained_execution);
+
+    mutable mac_hdr: [u8; 32];
+    let mh_res: |proc|::CmdlineEncodeResult = |proc|::format_macos_procargs2_header(2u64, @mutable mac_hdr[..]);
+    require_true(mh_res.status == |proc|::CMDLINE_ENCODE_OK && mh_res.bytes_written == 32u64 && mac_hdr[0u64] == 3u8 && mac_hdr[17u64] == 0u8
+        && mac_hdr[31u64] == 0u8);
+
+    // MIB = (1, 49, 1000) in LE u32: 1000 = 0x03E8 -> [232, 3, 0, 0].
+    let mib_ok: [u8; 12] = [1u8, 0u8, 0u8, 0u8, 49u8, 0u8, 0u8, 0u8, 232u8, 3u8, 0u8, 0u8];
+    mutable oldlenp: [u8; 8] = [100u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let sys_res: |proc|::MacosSysctlCopyResult = |proc|::evaluate_macos_procargs2_sysctl(3u64, 0u64, 0u64, @mib_ok[..], @mutable oldlenp[..], 64u64, 48u64);
+    require_true(sys_res.status_code == 0i32 && sys_res.write_len == 48u64 && oldlenp[0u64] == 48u8);
+    let mib_bad: [u8; 12] = [1u8, 0u8, 0u8, 0u8, 50u8, 0u8, 0u8, 0u8, 232u8, 3u8, 0u8, 0u8];
+    require_true(|proc|::evaluate_macos_procargs2_sysctl(3u64, 0u64, 0u64, @mib_bad[..], @mutable oldlenp[..], 64u64, 48u64).status_code == -1i32);
+}
