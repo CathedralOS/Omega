@@ -1,0 +1,46 @@
+// Parent facade wiring `encoding-and-layout`, `image`, `image-emission`, and
+// `native-artifact` into `bound_framed_machine_to_image`.
+
+use {encoding_and_layout}/resolve_layout.omg as enc_layout;
+use {native_image}/region_extent.omg as img_extent;
+use {backend_image_emission}/callback_stack.omg as img_emit_cb;
+use {backend_native_artifact}/runtime_layout.omg as na_runtime;
+
+public machine stage04_admit_sealed_bound_form_accepted(
+    form_kind: u64,
+    sealed_by_binder: bool
+) -> bool {
+    |enc_layout|::admit_sealed_bound_form_accepted(form_kind, sealed_by_binder)
+}
+
+public machine stage04_image_align_to_u64(
+    value: u64,
+    alignment: u64
+) -> u64 {
+    |img_extent|::align_to_u64(value, alignment)
+}
+
+public machine stage04_dedup_callbacks_count(
+    input: @[u64],
+    out: @mutable [u64]
+) -> u64
+    requires out.length >= input.length
+{
+    |img_emit_cb|::dedup_callbacks(input, out)
+}
+
+public machine stage04_unique_root_descriptors_ok(
+    first_machine_id: u64,
+    first_data_offset: u64,
+    second_machine_id: u64,
+    second_data_offset: u64
+) -> bool {
+    let descriptors: [|na_runtime|::RootDescriptorKey; 2] = [
+        |na_runtime|::RootDescriptorKey { machine_id: first_machine_id, data_offset: first_data_offset },
+        |na_runtime|::RootDescriptorKey {
+            machine_id: second_machine_id,
+            data_offset: second_data_offset
+        }
+    ];
+    |na_runtime|::validate_unique_root_descriptors(@descriptors[..])
+}
