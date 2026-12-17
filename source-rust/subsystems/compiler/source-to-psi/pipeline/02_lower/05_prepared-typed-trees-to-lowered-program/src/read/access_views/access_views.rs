@@ -663,7 +663,8 @@ impl Program<'_> {
                     "swap" => TerminalAccessorKind::Swap,
                     _ => continue,
                 };
-                let boundary = self.register_accessor_boundary(
+                let boundary = register_accessor_boundary(
+                    &mut self.boundaries,
                     &view_identity,
                     &canonical_member,
                     accessor_leaf,
@@ -956,95 +957,95 @@ impl Program<'_> {
             })
         }
     }
-
-    fn register_accessor_boundary(
-        &mut self,
-        view_identity: &str,
-        canonical_member: &str,
-        accessor_leaf: StructuralTypeId,
-        leaf_value: ValueType,
-        kind: TerminalAccessorKind,
-    ) -> BoundaryMachineId {
-        let op_name = match kind {
-            TerminalAccessorKind::Read => "read",
-            TerminalAccessorKind::Take => "take",
-            TerminalAccessorKind::Write => "write",
-            TerminalAccessorKind::Swap => "swap",
-        };
-        let access = match kind {
-            TerminalAccessorKind::Read => ReferenceAccess::Shared,
-            TerminalAccessorKind::Take
-            | TerminalAccessorKind::Write
-            | TerminalAccessorKind::Swap => ReferenceAccess::Mutable,
-        };
-        let has_value_arg = matches!(
-            kind,
-            TerminalAccessorKind::Write | TerminalAccessorKind::Swap
-        );
-        let mut parameters = Vec::with_capacity(if has_value_arg { 2 } else { 1 });
-        parameters.push(ValueType::record(accessor_leaf));
-        if has_value_arg {
-            parameters.push(leaf_value);
+}
+pub(crate) fn register_accessor_boundary(
+    boundaries: &mut crate::declare::boundaries::BoundaryNamespace,
+    view_identity: &str,
+    canonical_member: &str,
+    accessor_leaf: StructuralTypeId,
+    leaf_value: ValueType,
+    kind: TerminalAccessorKind,
+) -> BoundaryMachineId {
+    let op_name = match kind {
+        TerminalAccessorKind::Read => "read",
+        TerminalAccessorKind::Take => "take",
+        TerminalAccessorKind::Write => "write",
+        TerminalAccessorKind::Swap => "swap",
+    };
+    let access = match kind {
+        TerminalAccessorKind::Read => ReferenceAccess::Shared,
+        TerminalAccessorKind::Take | TerminalAccessorKind::Write | TerminalAccessorKind::Swap => {
+            ReferenceAccess::Mutable
         }
-        let result = (kind != TerminalAccessorKind::Write).then_some(leaf_value);
-        let signature = Signature {
-            operational: OperationalCeilings {
-                suspension: Some(false),
-                blocking: Some(false),
-                must_suspend: false,
-                must_block: false,
-                must_crash: false,
-            },
-            parameters,
-            erased: Vec::new(),
-            borrowed: vec![Borrowed {
-                proof_fields: Vec::new(),
-                position: 0,
-                access,
-                referent: BorrowedReferent::Value,
-                regions: Regions::NONE,
-                home: None,
-            }],
-            result,
-            membership_requires: Vec::new(),
-            membership_ensures: Vec::new(),
-            termination_premises: Vec::new(),
-            content_ensures: Vec::new(),
-            requires: Vec::new(),
-            ensures: Vec::new(),
-            crashes: CrashCeiling::DeclaredNone,
-            reaches: Ceiling::Authored(Vec::new()),
-            invokes: Ceiling::Authored(Vec::new()),
-            termination: Termination::Promised,
-            ranking: None,
-        };
-        let owner_identity = format!("{view_identity}::{canonical_member}");
-        let identity = format!("{owner_identity}::{op_name}");
-        self.boundaries.rows.push(BoundarySource {
-            source: SymbolHandle::invalid(),
-            kind: BoundaryRequirementKind::Machine,
-            owner: SymbolHandle::invalid(),
-            signature,
-            envelope: crate::publication::reach::SourceEnvelope {
-                service_reach: Vec::new(),
-                invocations: Vec::new(),
-                suspends: false,
-                blocks: false,
-                termination: TerminalCallableTermination::Terminates {
-                    premises: Vec::new(),
-                },
-            },
-            completion: BoundaryCompletion::NormalReturn,
-            owning_service: None,
-            declaration: crate::declare::BoundaryDeclarationSource::empty(),
-            accessor: Some(GeneratedAccessorBoundary {
-                identity,
-                owner_identity,
-            }),
-            names: crate::MachineNames::default(),
-        })
+    };
+    let has_value_arg = matches!(
+        kind,
+        TerminalAccessorKind::Write | TerminalAccessorKind::Swap
+    );
+    let mut parameters = Vec::with_capacity(if has_value_arg { 2 } else { 1 });
+    parameters.push(ValueType::record(accessor_leaf));
+    if has_value_arg {
+        parameters.push(leaf_value);
     }
-
+    let result = (kind != TerminalAccessorKind::Write).then_some(leaf_value);
+    let signature = Signature {
+        operational: OperationalCeilings {
+            suspension: Some(false),
+            blocking: Some(false),
+            must_suspend: false,
+            must_block: false,
+            must_crash: false,
+        },
+        parameters,
+        erased: Vec::new(),
+        borrowed: vec![Borrowed {
+            proof_fields: Vec::new(),
+            position: 0,
+            access,
+            referent: BorrowedReferent::Value,
+            regions: Regions::NONE,
+            home: None,
+        }],
+        result,
+        membership_requires: Vec::new(),
+        membership_ensures: Vec::new(),
+        termination_premises: Vec::new(),
+        content_ensures: Vec::new(),
+        requires: Vec::new(),
+        ensures: Vec::new(),
+        crashes: CrashCeiling::DeclaredNone,
+        reaches: Ceiling::Authored(Vec::new()),
+        invokes: Ceiling::Authored(Vec::new()),
+        termination: Termination::Promised,
+        ranking: None,
+    };
+    let owner_identity = format!("{view_identity}::{canonical_member}");
+    let identity = format!("{owner_identity}::{op_name}");
+    boundaries.rows.push(BoundarySource {
+        source: SymbolHandle::invalid(),
+        kind: BoundaryRequirementKind::Machine,
+        owner: SymbolHandle::invalid(),
+        signature,
+        envelope: crate::publication::reach::SourceEnvelope {
+            service_reach: Vec::new(),
+            invocations: Vec::new(),
+            suspends: false,
+            blocks: false,
+            termination: TerminalCallableTermination::Terminates {
+                premises: Vec::new(),
+            },
+        },
+        completion: BoundaryCompletion::NormalReturn,
+        owning_service: None,
+        declaration: crate::declare::BoundaryDeclarationSource::empty(),
+        accessor: Some(GeneratedAccessorBoundary {
+            identity,
+            owner_identity,
+        }),
+        names: crate::MachineNames::default(),
+    })
+}
+impl Program<'_> {
     /// Check caller read/write rules from the domain's evaluated `AccessPolicy`, if any.
     fn check_access_view_caller(
         &self,
@@ -1477,7 +1478,7 @@ impl Program<'_> {
     }
 }
 
-mod publication;
+pub(crate) mod publication;
 #[cfg(test)]
 use publication::{NativeRunError, build_native_run_placements};
 #[cfg(test)]

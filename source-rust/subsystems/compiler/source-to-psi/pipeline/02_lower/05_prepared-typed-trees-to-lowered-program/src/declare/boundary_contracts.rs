@@ -600,6 +600,12 @@ pub(super) fn requirement_application(
 
 pub(super) fn commit_structural_guarantees(
     typed: Option<&TypedTrees>,
+    domain_sources: Option<
+        &arena::IdTable<
+            semantic_vocabulary::DomainSemanticId,
+            terminal_check_tables::program::DomainSource,
+        >,
+    >,
     sources: &[(source_text::SourceId, [u8; 32])],
     signature: &Signature,
     structural_types: &[terminal_psi::StructuralTypeDeclaration],
@@ -626,17 +632,26 @@ pub(super) fn commit_structural_guarantees(
         if memberships.is_empty() {
             continue;
         }
-        let typed = typed.ok_or("membership contract lost its exact source declaration context")?;
         tag.hash(commitment);
         memberships.len().hash(commitment);
         for membership in memberships {
             use crate::body::RuntimeMembershipSubject;
-            let identity = crate::qualifications::domain_identity(
-                typed,
-                sources,
-                membership.domain,
-                identities,
-            )?;
+            let identity = if let Some(typed) = typed {
+                crate::qualifications::domain_identity(
+                    typed,
+                    sources,
+                    membership.domain,
+                    identities,
+                )?
+            } else {
+                let source = domain_sources
+                    .and_then(|rows| {
+                        rows.iter()
+                            .find(|(_, row)| row.application == membership.domain)
+                    })
+                    .ok_or("membership contract lost its exact source declaration context")?;
+                identities.intern(&source.1.label)
+            };
             identities
                 .text(identity)
                 .ok_or("routed membership lost its canonical domain application")?
@@ -722,6 +737,7 @@ pub(super) fn declaration_contract_commitment<'a>(
     }
     commit_structural_guarantees(
         Some(typed),
+        None,
         sources,
         signature,
         structural_types,

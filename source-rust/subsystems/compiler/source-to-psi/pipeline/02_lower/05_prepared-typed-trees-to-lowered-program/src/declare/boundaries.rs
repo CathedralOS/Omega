@@ -204,6 +204,7 @@ impl BoundaryNamespace {
             }
             let declaration = crate::declare::provider_declaration(
                 declarations.map(|source| source.typed),
+                &qualifications.domain_sources,
                 &source.declaration,
                 &source.signature,
                 &header.proof,

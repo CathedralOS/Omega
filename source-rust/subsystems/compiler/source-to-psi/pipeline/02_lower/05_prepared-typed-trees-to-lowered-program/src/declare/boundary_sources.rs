@@ -219,6 +219,10 @@ pub(crate) fn boundary_source(
 
 pub(crate) fn boundary_declaration(
     typed: Option<&TypedTrees>,
+    domain_sources: &arena::IdTable<
+        semantic_vocabulary::DomainSemanticId,
+        terminal_check_tables::program::DomainSource,
+    >,
     source: &BoundaryDeclarationSource,
     signature: &Signature,
     proof: &terminal_psi::MachineContract,
@@ -265,18 +269,20 @@ pub(crate) fn boundary_declaration(
     if content_rows != signature.content_ensures.len() {
         return Err("boundary declaration lost an authored content guarantee");
     }
-    let sources =
-        if !signature.has_structural_guarantees() && signature.membership_requires.is_empty() {
-            &[][..]
-        } else {
-            typed
-                .ok_or("routed membership lost its source context")?
-                .symbols
-                .toolchain_source_identities()
-                .map_err(|_| "routed membership lost its toolchain source identity")?
-        };
+    let sources = if typed.is_none()
+        || (!signature.has_structural_guarantees() && signature.membership_requires.is_empty())
+    {
+        &[][..]
+    } else {
+        typed
+            .ok_or("routed membership lost its source context")?
+            .symbols
+            .toolchain_source_identities()
+            .map_err(|_| "routed membership lost its toolchain source identity")?
+    };
     commit_structural_guarantees(
         typed,
+        Some(domain_sources),
         sources,
         signature,
         structural_types,
@@ -314,6 +320,10 @@ pub(crate) fn boundary_declaration(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn provider_declaration(
     typed: Option<&TypedTrees>,
+    domain_sources: &arena::IdTable<
+        semantic_vocabulary::DomainSemanticId,
+        terminal_check_tables::program::DomainSource,
+    >,
     source: &BoundaryDeclarationSource,
     signature: &Signature,
     proof: &terminal_psi::MachineContract,
@@ -324,6 +334,7 @@ pub(crate) fn provider_declaration(
 ) -> Result<CheckedMachineDeclaration, &'static str> {
     let mut declaration = boundary_declaration(
         typed,
+        domain_sources,
         source,
         signature,
         proof,

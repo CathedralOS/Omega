@@ -2,6 +2,8 @@
 //! and domain membership predicate expansion) directly from frozen `SyntaxTrees` and
 //! Stage 02â€“04 additive side-tables into canonical `semantic_vocabulary::Proposition`.
 
+pub(crate) mod content;
+
 use semantic_vocabulary::{
     ByteSequencePredicate, CanonicalStructuralPathSegment, ContentPlaceVersion,
     IeeeFloatComparisonKind, IeeeFloatFormat, IeeeFloatValue, IntegerMathLiteral, IntegerMathTerm,
@@ -952,12 +954,26 @@ pub(crate) fn lower_machine_contracts(
         match contract.kind {
             CapabilityContractKind::Requires => {
                 for fact in facts {
-                    lower_proof_fact(context, &requires_scope, fact, &mut requires_clauses)?;
+                    lower_signature_fact(
+                        context,
+                        &requires_scope,
+                        fact,
+                        signature,
+                        false,
+                        &mut requires_clauses,
+                    )?;
                 }
             }
             CapabilityContractKind::Ensures => {
                 for fact in facts {
-                    lower_proof_fact(context, &ensures_scope, fact, &mut ensures_clauses)?;
+                    lower_signature_fact(
+                        context,
+                        &ensures_scope,
+                        fact,
+                        signature,
+                        true,
+                        &mut ensures_clauses,
+                    )?;
                 }
             }
             CapabilityContractKind::Crashes {
@@ -1088,12 +1104,26 @@ pub(crate) fn lower_state_signature_contracts(
         match contract.kind {
             CapabilityContractKind::Requires => {
                 for fact in facts {
-                    lower_proof_fact(context, &requires_scope, fact, &mut requires_clauses)?;
+                    lower_signature_fact(
+                        context,
+                        &requires_scope,
+                        fact,
+                        signature,
+                        false,
+                        &mut requires_clauses,
+                    )?;
                 }
             }
             CapabilityContractKind::Ensures => {
                 for fact in facts {
-                    lower_proof_fact(context, &ensures_scope, fact, &mut ensures_clauses)?;
+                    lower_signature_fact(
+                        context,
+                        &ensures_scope,
+                        fact,
+                        signature,
+                        true,
+                        &mut ensures_clauses,
+                    )?;
                 }
             }
             CapabilityContractKind::Crashes {
@@ -1539,6 +1569,112 @@ fn expand_type_ref_domain_constraints(
     Ok(())
 }
 
+/// A routed membership promises a fact about the value itself. Keep it
+/// separate from the carrier predicates which Stage 06 must also prove.
+fn lower_signature_fact(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    fact: ProofFact,
+    signature: &mut Signature,
+    ensures: bool,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
+    use crate::body::{RuntimeMembership, RuntimeMembershipSubject};
+    if ensures
+        && let ProofFact::Expression(handle) = fact
+        && let Some(equation) = content::equation(context, scope, handle)
+    {
+        if !signature.content_ensures.contains(&equation) {
+            signature.content_ensures.push(equation);
+        }
+        return Ok(());
+    }
+    let (value, members, arguments) = match fact {
+        ProofFact::Membership(membership) => (
+            membership.value,
+            context
+                .syntax
+                .items
+                .identifier_path_members(membership.domain),
+            membership.domain_arguments,
+        ),
+        ProofFact::Expression(handle) => match context.syntax.expressions.expression(handle) {
+            ExpressionNode::Membership(membership) => (
+                membership.value,
+                context
+                    .syntax
+                    .expressions
+                    .identifier_path_members(membership.domain),
+                membership.domain_arguments,
+            ),
+            _ => return lower_proof_fact(context, scope, fact, out),
+        },
+    };
+    let path = members
+        .iter()
+        .map(|part| part.as_str(context.syntax))
+        .collect::<Vec<_>>()
+        .join("::");
+    let Some(definition) = context
+        .domain_definition_by_name(&path)
+        .filter(|definition| definition.access_policy.is_some())
+    else {
+        return lower_proof_fact(context, scope, fact, out);
+    };
+    if !arguments.is_empty() {
+        return Err(super::access::unsupported(scope.machine_id));
+    }
+    let domain = super::access::instance(context, definition, scope.machine_id)?;
+    let subject =
+        if let Some((root, path, carrier)) = resolve_structural_place(context, scope, value) {
+            RuntimeMembershipSubject::Structural {
+                root,
+                path,
+                carrier,
+                version: scope.place_version,
+            }
+        } else {
+            RuntimeMembershipSubject::Scalar(lower_scalar_term(context, scope, value, None)?.0)
+        };
+    // Like read/clauses/predicates, require an identifiable result or formal.
+    // A computed scalar has no persistent storage to which a grant could attach.
+    let identified = match &subject {
+        RuntimeMembershipSubject::Scalar(ScalarTerm::Value { id, .. }) => {
+            scope.formal_values.contains(&Some(*id))
+                || scope.result_value.is_some_and(|(result, _)| result == *id)
+        }
+        RuntimeMembershipSubject::Structural { root, .. }
+        | RuntimeMembershipSubject::Scalar(
+            ScalarTerm::BooleanField { root, .. }
+            | ScalarTerm::IntegerField { root, .. }
+            | ScalarTerm::IeeeFloatField { root, .. },
+        ) => {
+            scope.formal_places.contains(&Some(*root))
+                || scope
+                    .result_place
+                    .is_some_and(|(result, _)| result == *root)
+        }
+        _ => false,
+    };
+    if !identified {
+        return Err(super::access::unsupported(scope.machine_id));
+    }
+    let membership = RuntimeMembership { domain, subject };
+    let target = if ensures {
+        &mut signature.membership_ensures
+    } else if definition.classification
+        == Some(language_core::DomainClassification::ProgressProfile)
+    {
+        &mut signature.termination_premises
+    } else {
+        &mut signature.membership_requires
+    };
+    if !target.contains(&membership) {
+        target.push(membership);
+    }
+    expand_carrier_predicates(context, scope, value, definition, out)
+}
+
 fn lower_proof_fact(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
@@ -1633,6 +1769,16 @@ fn expand_domain_facts(
             Unserved::Contract("runtime contract membership governed by an access policy"),
         ));
     }
+    expand_carrier_predicates(context, scope, value_expr, domain_def, out)
+}
+
+fn expand_carrier_predicates(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    value_expr: ExpressionHandle,
+    domain_def: &DomainDefinition,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
     let facts: Vec<ProofFact> = context.syntax.items.proof_facts(domain_def.facts).to_vec();
     if facts.is_empty() {
         return Ok(());
@@ -1718,18 +1864,27 @@ fn expand_domain_constraints_on_scope(
         if is_arithmetic_policy_name(short) {
             continue;
         }
-        let Some(domain_def) = context.domain_definition_by_name(short) else {
+        let Some(domain_def) = context.domain_definition_by_name(raw) else {
             continue;
         };
-        if domain_def.access_policy.is_some() {
-            return Err(refuse(
-                base_scope.machine_id,
-                Construct::Machine,
-                Unserved::Contract("runtime contract membership governed by an access policy"),
-            ));
+        if let Some((_, record)) = self_structural {
+            let carrier = match context.records.get(record).map(|row| &row.shape) {
+                Some(StorageShape::Reference { referent, .. }) => *referent,
+                _ => record,
+            };
+            if context.views.iter().any(|view| {
+                view.carrier == carrier
+                    && context.domain_name_for_symbol(view.domain.identity.0) == Some(raw)
+            }) {
+                continue;
+            }
         }
+        let issued = super::access::domains(context, base_scope.machine_id, raw)?;
         let facts: Vec<ProofFact> = context.syntax.items.proof_facts(domain_def.facts).to_vec();
         if facts.is_empty() {
+            if !issued.is_empty() {
+                continue;
+            }
             let has_domain_operator = context.syntax.roots.items.iter().any(|&item_handle| {
                 let syntax_trees::item::Item::Machine(machine) =
                     context.syntax.items.item(item_handle)
@@ -1978,12 +2133,26 @@ fn inherit_satisfies_trait_contracts(
             match contract.kind {
                 CapabilityContractKind::Requires => {
                     for fact in facts {
-                        lower_proof_fact(context, &sat_req_scope, fact, requires_clauses)?;
+                        lower_signature_fact(
+                            context,
+                            &sat_req_scope,
+                            fact,
+                            signature,
+                            false,
+                            requires_clauses,
+                        )?;
                     }
                 }
                 CapabilityContractKind::Ensures => {
                     for fact in facts {
-                        lower_proof_fact(context, &sat_ens_scope, fact, ensures_clauses)?;
+                        lower_signature_fact(
+                            context,
+                            &sat_ens_scope,
+                            fact,
+                            signature,
+                            true,
+                            ensures_clauses,
+                        )?;
                     }
                 }
                 CapabilityContractKind::Crashes {
@@ -2864,12 +3033,26 @@ fn inherit_enclosing_conformance_trait_contracts(
         match contract.kind {
             CapabilityContractKind::Requires => {
                 for fact in facts {
-                    lower_proof_fact(context, &sat_req_scope, fact, requires_clauses)?;
+                    lower_signature_fact(
+                        context,
+                        &sat_req_scope,
+                        fact,
+                        signature,
+                        false,
+                        requires_clauses,
+                    )?;
                 }
             }
             CapabilityContractKind::Ensures => {
                 for fact in facts {
-                    lower_proof_fact(context, &sat_ens_scope, fact, ensures_clauses)?;
+                    lower_signature_fact(
+                        context,
+                        &sat_ens_scope,
+                        fact,
+                        signature,
+                        true,
+                        ensures_clauses,
+                    )?;
                 }
             }
             CapabilityContractKind::Crashes {

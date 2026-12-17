@@ -1254,6 +1254,128 @@ public machine main() -> u64 {
 }
 
 #[test]
+fn access_policy_contract_publication() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    for case in [
+        "domain_erasure_established",
+        "domain_grant_erasure",
+        "established_by_domains",
+        "content_interval_adjacency",
+        "content_interval_adjacency/local",
+        "generic_content_transfer/local",
+        "finite_family_owned_field/local",
+        "may_write_computed_receiver/local",
+        "progress_selector/local",
+        "progress_selector/callable_parameter",
+        "progress_selector/inherited",
+        "scalar_boundary_parameter/local",
+        "scalar_domain_call_guarantee/local",
+        "shared_qualification_erasure/local",
+        "structural_issuer_forwarding/local",
+    ] {
+        let path = format!("samples/spec/language/{case}/main.omg");
+        let artifact = publish_sample_entry_with_imports(&root, &path, &library)
+            .unwrap_or_else(|errors| panic!("{case}: {errors:?}"));
+        assert_sealed_psi_artifact(&artifact);
+    }
+}
+
+#[test]
+fn access_policy_contract_refusals() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let termination = "termination contract does not cover that exact subject";
+    for (case, obligation) in [
+        (
+            "content_interval_adjacency/invalid_local",
+            "interval pieces overlap or leave an unproved gap",
+        ),
+        (
+            "generic_content_transfer/invalid_local",
+            "content equation needs a proof",
+        ),
+        (
+            "finite_family_owned_field/invalid_local",
+            "cannot prove ensures clause",
+        ),
+        (
+            "may_write_computed_receiver/invalid_local",
+            "cannot prove index is within length 4",
+        ),
+        ("progress_selector/invalid_local", termination),
+        ("progress_selector/invalid_callable_parameter", termination),
+        ("progress_selector/invalid_inherited", termination),
+        (
+            "scalar_boundary_parameter/invalid_local",
+            "cannot prove requires clause",
+        ),
+        (
+            "scalar_domain_call_guarantee/invalid_local",
+            "cannot prove the value of this cast is in the domain",
+        ),
+        (
+            "shared_qualification_erasure/invalid_local",
+            "shared requalification must preserve",
+        ),
+        (
+            "structural_issuer_forwarding/invalid_local",
+            "not one of the domain's establishment routes",
+        ),
+    ] {
+        let path = format!("samples/spec/language/{case}/main.omg");
+        let Err(errors) = publish_sample_entry_with_imports(&root, &path, &library) else {
+            panic!("{case} published without proof")
+        };
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains(obligation)),
+            "{case} expected {obligation}, got {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn access_policy_contract_rejects_unadmitted_access_views() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let sample = std::fs::read_to_string(
+        root.join("samples/spec/language/may_write_computed_receiver/local/main.omg"),
+    )
+    .unwrap();
+    let directory = std::env::temp_dir().join(format!("omega_policy_views_{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let entry = directory.join("main.omg");
+    for (before, after, reason) in [
+        (
+            "write: true",
+            "write: false",
+            "access policy does not authorize a write",
+        ),
+        (
+            "offset: 0",
+            "offset: 8",
+            "unsettled fixed layout or access plan",
+        ),
+    ] {
+        let changed = sample.replacen(before, after, 1);
+        assert_ne!(changed, sample);
+        std::fs::write(&entry, changed).unwrap();
+        let result = publish_sample_entry_with_imports(&directory, "main.omg", &library);
+        std::fs::remove_file(&entry).unwrap();
+        let Err(errors) = result else {
+            panic!("published an unauthorized view with {after}")
+        };
+        assert!(
+            errors.iter().any(|error| error.message.contains(reason)),
+            "expected {reason}, got {errors:?}"
+        );
+    }
+    std::fs::remove_dir(&directory).unwrap();
+}
+
+#[test]
 fn negative_standalone_samples_fail_closed_soundness_audit() {
     let root = repo_root();
     let product_inputs = standalone_product_inputs();

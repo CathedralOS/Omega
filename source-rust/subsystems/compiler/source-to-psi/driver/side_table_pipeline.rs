@@ -21,7 +21,7 @@ use lowered_program_to_checked_program::{
 use optimization::PsiOptimizationSelections;
 use prepared_source::side_table::SpecId;
 use prepared_typed_trees_to_lowered_program::{
-    SideTableLoweringInput, side_table_lowering::lower_with_mathematics,
+    SideTableLoweringInput, side_table_lowering::lower_with_mathematics_and_sources,
 };
 use syntax_trees_to_symbol_resolved_trees::{ResolutionRequest, resolve_to_side_table};
 use terminal_check_tables::compilation::CompilationForPublication;
@@ -912,21 +912,24 @@ fn lower_syntax_to_psi_via_side_tables_inner(
         prepared: &prepared,
         entry_specialization,
     };
-    let (mut elaboration, mathematics) = lower_with_mathematics(input).map_err(|refusal| {
-        if matches!(
-            refusal.reason,
-            terminal_check_tables::RefusalReason::Violation
-        ) {
-            let mut diagnostic = Diagnostic::error(refusal.detail)
-                .with_refusal_kind(diagnostics::CheckingRefusalKind::RuleViolation);
-            diagnostic.source_span = refusal.source_span;
-            return vec![diagnostic];
-        }
-        vec![Diagnostic::error(format!(
-            "side-table lowering refused ({:?}) at {:?}: {}",
-            refusal.reason, refusal.site, refusal.detail
-        ))]
-    })?;
+    let (mut elaboration, mathematics) =
+        lower_with_mathematics_and_sources(input, sources_for_usage.as_deref()).map_err(
+            |refusal| {
+                if matches!(
+                    refusal.reason,
+                    terminal_check_tables::RefusalReason::Violation
+                ) {
+                    let mut diagnostic = Diagnostic::error(refusal.detail)
+                        .with_refusal_kind(diagnostics::CheckingRefusalKind::RuleViolation);
+                    diagnostic.source_span = refusal.source_span;
+                    return vec![diagnostic];
+                }
+                vec![Diagnostic::error(format!(
+                    "side-table lowering refused ({:?}) at {:?}: {}",
+                    refusal.reason, refusal.site, refusal.detail
+                ))]
+            },
+        )?;
     let declaration_forms =
         prepared_typed_trees_to_lowered_program::lower_side_table_declaration_forms(
             SideTableLoweringInput {
@@ -1320,6 +1323,11 @@ pub(crate) fn qualify_machine_identities_with_logical_paths(
         {
             let qualified = builder.intern(&format!("{logical_path}::{current_name}"));
             declaration.machine = terminal_psi::NominalDeclarationIdentity::new(qualified);
+            for input in &mut elaboration.module.access.access_view_inputs {
+                if input.machine == machine.id {
+                    input.source_machine_identity = qualified;
+                }
+            }
         }
     }
     elaboration.module.identities = builder.build();

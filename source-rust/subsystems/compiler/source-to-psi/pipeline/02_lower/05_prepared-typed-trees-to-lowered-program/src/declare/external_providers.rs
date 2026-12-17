@@ -96,6 +96,7 @@ impl ExternalProviderNamespace {
             let supplied_envelope = services.envelope(context, &source.envelope)?;
             let realization = crate::declare::provider_declaration(
                 typed_source,
+                &qualifications.domain_sources,
                 &source.declaration,
                 &source.signature,
                 &supplied.proof,

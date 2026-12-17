@@ -170,11 +170,15 @@ pub(crate) struct SideTableContext<'a> {
     /// Flat lookup from `(MachineSource, Option<SpecId>, state_name)` to state `MachineId`.
     state_machines: Vec<(MachineSource, Option<SpecId>, String, MachineId)>,
     /// Flat lookup from declared domain `(symbol_id, name, item_handle)`.
-    domain_items: Vec<(u32, String, ItemHandle)>,
+    pub(super) domain_items: Vec<(u32, String, ItemHandle)>,
     pub(super) nominal: Vec<crate::qualifications::NominalApplication>,
     nominal_indices: Vec<Vec<CanonicalGenericArg>>,
     pub(super) boundary_method: Option<syntax_trees::item::StateSignatureHandle>,
     pub(super) scalar_applications: Vec<crate::qualifications::ScalarApplication>,
+    /// Issued domains appearing in lowered types and casts. Contract-only
+    /// occurrences are collected from the completed signatures.
+    pub(super) issued_domains: Vec<crate::body::DomainInstance>,
+    pub(super) views: Vec<crate::read::access_views::ReadAccessView>,
     /// Flat lookup from `Item::Const` name to `ItemHandle` (fallback when symbol_const_value is absent).
     const_items: Vec<(String, ItemHandle)>,
     /// Active `Item::Data` symbols currently being materialized (cycle guard for proof-only recursive types).
@@ -197,6 +201,7 @@ pub(crate) struct SideTableContext<'a> {
     pub field_openings: crate::read::field_openings::FieldOpenings,
     /// Ordered list of machines/states/specializations to lower.
     pub machine_plans: Vec<LoweredMachinePlan>,
+    pub(super) qualified_arguments: Vec<(MachineId, usize, ValueType)>,
     /// Flat lookup from `ItemHandle` to lowered `MachineId` (covers nested machines inside
     /// `ConformanceMember` blocks where Stage 02 does not assign a non-zero `item_symbol`).
     item_to_machine: Vec<(ItemHandle, MachineId)>,
@@ -284,6 +289,8 @@ impl<'a> SideTableContext<'a> {
             nominal_indices: Vec::new(),
             boundary_method: None,
             scalar_applications: Vec::new(),
+            issued_domains: Vec::new(),
+            views: Vec::new(),
             const_items: Vec::new(),
             materializing_data_symbols: Vec::new(),
             method_machines: Vec::new(),
@@ -296,6 +303,7 @@ impl<'a> SideTableContext<'a> {
             field_openings: Default::default(),
             records: IdTable::default(),
             machine_plans: Vec::new(),
+            qualified_arguments: Vec::new(),
             item_to_machine: Vec::new(),
             service_names: Vec::new(),
             trait_records: Vec::new(),
@@ -1350,7 +1358,7 @@ impl<'a> SideTableContext<'a> {
         Some(graph.runtime_image())
     }
 
-    fn format_schema_type_reference(&self, type_ref: TypeReferenceHandle) -> String {
+    pub(super) fn format_schema_type_reference(&self, type_ref: TypeReferenceHandle) -> String {
         use syntax_trees::types::TypeReferenceNode;
         if !type_ref.is_valid() {
             return String::new();
@@ -2232,6 +2240,13 @@ impl<'a> SideTableContext<'a> {
         let Item::Domain(definition) = syntax.items.item(handle) else {
             return Err(invalid());
         };
+        // Issuance and the other constituents of a mixed alias are
+        // materialized together by access::application.
+        if (definition.access_policy.is_some() || definition.alias.is_some())
+            && !super::access::domains(self, machine, name)?.is_empty()
+        {
+            return Ok(None);
+        }
         if !definition.facts.is_empty()
             || syntax
                 .items
@@ -2370,6 +2385,14 @@ impl<'a> SideTableContext<'a> {
 
     pub(crate) fn domain_definition_by_name(&self, name: &str) -> Option<&'a DomainDefinition> {
         let short_target = name.rsplit("::").next().unwrap_or(name);
+        if let Some((_, _, handle)) = self
+            .domain_items
+            .iter()
+            .find(|(_, candidate, _)| candidate == name)
+            && let Item::Domain(definition) = self.syntax.items.item(*handle)
+        {
+            return Some(definition);
+        }
         let item_handle = self
             .domain_items
             .iter()
@@ -3203,6 +3226,9 @@ impl<'a> SideTableContext<'a> {
                 spec_type_args,
             );
         }
+        if let Some(view) = super::views::placed(self, machine_id, type_reference)? {
+            return Ok(Some(ValueType::record(view)));
+        }
         if type_reference.is_valid()
             && !self.scalar_applications.is_empty()
             && let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } =
@@ -3493,6 +3519,9 @@ impl<'a> SideTableContext<'a> {
             }
         }
         let base = self.lower_type(machine_id, type_id, spec_type_args)?;
+        let base = base
+            .map(|ty| super::access::qualify(self, machine_id, type_reference, ty))
+            .transpose()?;
         if let Some(ValueType::Record(carrier, mut qualification, regions)) = base
             && type_reference.is_valid()
             && let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } =

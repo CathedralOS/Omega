@@ -1022,6 +1022,72 @@ pub(super) fn needs_static_arguments(
         })
 }
 
+/// Retain the declaring source of a nominal cleanup. A standalone file has no
+/// admitted package graph, so use its own captured revision and logical path.
+pub(super) fn qualify_cleanup_owners(
+    context: &mut SideTableContext<'_>,
+    sources: &source_symbol_table::source_inputs::SourceMap,
+    machine: MachineId,
+) -> Checked<()> {
+    use application_identity::type_identity::{
+        encoding::{atom, byte_atom, compound},
+        vocabulary::{Label, NameForm, OwnerForm},
+    };
+    let missing = || {
+        refuse(
+            machine,
+            Construct::Machine,
+            Unserved::Type("missing nominal cleanup source owner"),
+        )
+    };
+    for &handle in &context.syntax.roots.items {
+        let Item::Data(definition) = context.syntax.items.item(handle) else {
+            continue;
+        };
+        if definition.cleanup_selection.is_none() {
+            continue;
+        }
+        let Some(symbol) = context.resolved.item_symbol(context.dense_index, handle) else {
+            continue;
+        };
+        let Some(record) = context
+            .record_for_symbol(symbol.raw())
+            .and_then(|id| context.records.get_mut(id))
+        else {
+            continue;
+        };
+        let Some(cleanup) = &mut record.cleanup else {
+            continue;
+        };
+        let source = definition.name.source_span().source_id;
+        let file = sources.get(source).ok_or_else(missing)?;
+        let owner = if let Some(package) = file.package_identity {
+            byte_atom(OwnerForm::Package, &package.digest())
+        } else if file.origin.is_toolchain() {
+            byte_atom(
+                OwnerForm::ToolchainSource,
+                &sources
+                    .toolchain_source_identity_digest(source)
+                    .map_err(|_| missing())?,
+            )
+        } else {
+            byte_atom(
+                OwnerForm::Package,
+                &sources.content_digest(source).ok_or_else(missing)?,
+            )
+        };
+        let path = format!(
+            "{}::{}",
+            file.logical_filename().map_err(|_| missing())?,
+            definition.name.as_str(context.syntax)
+        );
+        let identity = compound(NameForm::Nominal, [owner, atom(Label::Path, &path)]);
+        cleanup.declaration_identity = identity.clone();
+        record.identity = identity;
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn plan_machine_states(
     context: &mut SideTableContext<'_>,
@@ -1036,6 +1102,11 @@ fn plan_machine_states(
         return Ok(());
     };
     if machine_decl.bodyless || machine_decl.boundary {
+        return Ok(());
+    }
+    if super::contracts::content::is_projection(context, machine_decl)
+        || super::views::is_plan(context, source)
+    {
         return Ok(());
     }
     let states = context.syntax.items.state_handles(machine_decl.states);
