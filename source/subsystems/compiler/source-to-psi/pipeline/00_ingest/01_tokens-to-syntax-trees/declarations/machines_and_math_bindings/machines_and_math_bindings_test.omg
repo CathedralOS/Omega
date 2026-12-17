@@ -1,8 +1,11 @@
+use {psi_tokens}/compact.omg as tokens;
+use {source_parser_token_input}/token_input.omg as input;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
 use effects.omg;
 use machines_and_math_bindings.omg as bindings;
+use machines_and_math_bindings_entrypoints.omg as entrypoints;
 
 public data Trap {}
 
@@ -107,4 +110,22 @@ public machine test_math_bindings_and_arrow_domains()
     assert_true(|bindings|::classify_arrow_domain_head(@unit_type[..], 0u64) == |bindings|::ARROW_DOMAIN_UNIT);
     assert_true(|bindings|::classify_arrow_domain_head(@simple_binder[..], 0u64) == |bindings|::ARROW_DOMAIN_NAMED_BINDER);
     assert_true(|bindings|::classify_arrow_domain_head(@nested_paren[..], 0u64) == |bindings|::ARROW_DOMAIN_PARENTHESIZED);
+}
+
+public machine test_wired_all_machines_and_math_bindings_entrypoints()
+    satisfies Stage01MachinesAndMathBindingsTests::run
+    crashes? Trap
+{
+    assert_true(|entrypoints|::machines_math_validate_machine_header(false, false, false, 0u64, false) == |bindings|::MACHINE_HEADER_OK);
+    assert_true(|entrypoints|::machines_math_validate_machine_header(true, true, false, 0u64, false) == |bindings|::MACHINE_HEADER_ERR_OPERATOR_WITH_SATISFIES);
+    assert_true(|entrypoints|::machines_math_validate_let_header(false, false, false, false) == |bindings|::MATH_LET_OK_DEFINITION);
+
+    let sp: |spans|::PageHandleSpan = |entrypoints|::machines_math_facts_row_span(2u32, 5u32, 1u32);
+    assert_true(sp.count == 3u32);
+
+    mutable stream: |tokens|::CompactTokenStream;
+    stream.finished = true;
+    let empty_src: [u8; 0] = [];
+    let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+    assert_true(!|entrypoints|::machines_math_facts_assembly_clause(@empty_src[..], @stream, cursor));
 }

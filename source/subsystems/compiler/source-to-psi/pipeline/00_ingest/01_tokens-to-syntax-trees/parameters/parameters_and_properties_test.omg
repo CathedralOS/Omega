@@ -1,4 +1,10 @@
+use {psi_tokens}/compact.omg as tokens;
+use {source_parser_token_input}/token_input.omg as input;
+use callable.omg;
+use properties.omg as props;
+use requirements.omg as reqs;
 use type_and_binding_properties.omg;
+use parameters_entrypoints.omg as entrypoints;
 
 public trait Stage01ParametersAndPropertiesTests {
     machine run()
@@ -52,4 +58,29 @@ public machine test_structural_contracts()
     assert_true(|type_and_binding_properties|::validate_structural_machine_contract(64u64, false) == |type_and_binding_properties|::STRUCTURAL_CONTRACT_STACK_FORBIDDEN);
     assert_true(|type_and_binding_properties|::validate_structural_machine_contract(0u64, true) == |type_and_binding_properties|::STRUCTURAL_CONTRACT_INSTALLATION_BOUND_FORBIDDEN);
     assert_true(|type_and_binding_properties|::validate_structural_machine_contract(0u64, false) == |type_and_binding_properties|::STRUCTURAL_CONTRACT_OK);
+}
+
+public machine test_wired_all_parameters_entrypoints()
+    satisfies Stage01ParametersAndPropertiesTests::run
+    crashes? Trap
+{
+    assert_true(|entrypoints|::parameters_validate_structural_machine_contract(0u64, false) == |type_and_binding_properties|::STRUCTURAL_CONTRACT_OK);
+    assert_true(|entrypoints|::parameters_apply_multiplicity_property(
+        |type_and_binding_properties|::MULTIPLICITY_UNSET,
+        |type_and_binding_properties|::TYPE_PROPERTY_COPY
+    ) == |type_and_binding_properties|::MULTIPLICITY_COPY);
+
+    mutable stream: |tokens|::CompactTokenStream;
+    stream.finished = true;
+    let empty_src: [u8; 0] = [];
+    let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+
+    let rel: |callable|::Relevance = |entrypoints|::parameters_parse_relevance(@empty_src[..], @stream, cursor);
+    assert_true(rel in |callable|::Relevance::Parsed);
+
+    let prop_res: |props|::PropertyResult = |entrypoints|::parameters_parse_property_brackets(@empty_src[..], @stream, cursor);
+    assert_true(prop_res in |props|::PropertyResult::Parsed);
+
+    let req_res: |reqs|::Result = |entrypoints|::parameters_parse_machine_parameter_contracts(@empty_src[..], @stream, cursor, 1u32);
+    assert_true(req_res in |reqs|::Result::Absent);
 }

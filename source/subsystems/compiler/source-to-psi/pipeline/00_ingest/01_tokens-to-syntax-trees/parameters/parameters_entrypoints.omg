@@ -1,0 +1,78 @@
+// Canonical package entrypoint facade for 01_tokens-to-syntax-trees/parameters.
+// Wires all 6 modules (callable, generic_parameters, properties, relation_families,
+// requirements, type_and_binding_properties) through one package boundary.
+
+use {psi_tokens}/compact.omg as tokens;
+use {source_parser_token_input}/token_input.omg as input;
+use {syntax_trees_text}/mathematics.omg as math;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use callable.omg;
+use generic_parameters.omg;
+use properties.omg;
+use relation_families.omg;
+use requirements.omg;
+use type_and_binding_properties.omg as binding_properties;
+
+public machine parameters_parse_relevance(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> |callable|::Relevance {
+    |callable|::parse_relevance(source, stream, cursor)
+}
+
+public machine parameters_parse_generic_parameters(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    syntax: |generic_parameters|::Syntax,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> |generic_parameters|::Result
+    crashes? Trap
+{
+    |generic_parameters|::parse_generic_parameters(source, stream, cursor, generation, syntax, tables)
+}
+
+public machine parameters_parse_property_brackets(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> |properties|::PropertyResult {
+    |properties|::parse_property_brackets(source, stream, cursor)
+}
+
+public machine parameters_relation_family_signature(
+    source: @[u8],
+    name: |identifiers|::Identifier,
+    family: |spans|::PageHandle,
+    page: @mutable |math|::Page,
+    names: @mutable |identifiers|::IdentifierTextArena
+) -> |relation_families|::Result {
+    |relation_families|::relation_family_signature(source, name, family, page, names)
+}
+
+public machine parameters_parse_machine_parameter_contracts(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32
+) -> |requirements|::Result {
+    |requirements|::parse_machine_parameter_contracts(source, stream, cursor, generation)
+}
+
+public machine parameters_apply_multiplicity_property(
+    current_state: u32,
+    property_kind: u32
+) -> u32 {
+    |binding_properties|::apply_multiplicity_property(current_state, property_kind)
+}
+
+public machine parameters_validate_structural_machine_contract(
+    admitted_same_stack_bytes: u64,
+    service_reach_is_installation_bound: bool
+) -> u32 {
+    |binding_properties|::validate_structural_machine_contract(admitted_same_stack_bytes, service_reach_is_installation_bound)
+}

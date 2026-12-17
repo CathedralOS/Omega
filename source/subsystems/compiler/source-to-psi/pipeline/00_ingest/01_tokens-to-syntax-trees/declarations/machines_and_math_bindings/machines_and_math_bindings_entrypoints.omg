@@ -1,0 +1,126 @@
+// Canonical package entrypoint facade for declarations/machines_and_math_bindings.
+// Wires all 7 modules (clauses, conformance, effects, facts, machines,
+// machines_and_math_bindings, ranking) through one package boundary.
+
+use {psi_tokens}/compact.omg as tokens;
+use {source_parser_token_input}/token_input.omg as input;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/machine_declarations.omg as syntax;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use clauses.omg;
+use conformance.omg;
+use effects.omg;
+use facts.omg;
+use machines.omg;
+use machines_and_math_bindings.omg as bindings;
+use ranking.omg;
+
+public machine machines_math_parse_clauses(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    declaration: |syntax|::Machine,
+    owner: |clauses|::Owner,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> |clauses|::Result
+    crashes? Trap
+{
+    |clauses|::parse_machine_clauses(source, stream, cursor, declaration, owner, page, table)
+}
+
+public machine machines_math_parse_satisfies_traits(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> |conformance|::Result {
+    |conformance|::parse_satisfies_traits(source, stream, cursor, generation, table)
+}
+
+public machine machines_math_publish_effects(
+    pending: @mutable |effects|::Pending,
+    item: @mutable |syntax|::Machine,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> bool {
+    |effects|::publish(pending, item, table)
+}
+
+public machine machines_math_facts_row_span(
+    first: u32,
+    end: u32,
+    generation: u32
+) -> |spans|::PageHandleSpan {
+    |facts|::row_span(first, end, generation)
+}
+
+public machine machines_math_facts_assembly_clause(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool {
+    |facts|::assembly_clause(source, stream, cursor)
+}
+
+public machine machines_math_parse_machine_prefix(
+    source: @[u8],
+    page: @mutable |syntax|::ClausePage,
+    parameters: @mutable |syntax|::ParameterPage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    is_public: bool,
+    boundary: bool,
+    assembly_body: bool,
+    trait_name: |ids|::Identifier,
+    generation: u32,
+    members: @mutable [|ids|::Identifier],
+    used: u32
+) -> |machines|::MachineResult
+    crashes? Trap
+{
+    |machines|::parse_machine_prefix(source, page, parameters, table, stream, cursor, is_public, boundary, assembly_body, trait_name, generation, members, used)
+}
+
+public machine machines_math_validate_machine_header(
+    has_operator_spelling: bool,
+    has_satisfies: bool,
+    at_retired_via: bool,
+    admitted_same_stack_bytes: u64,
+    is_bodyless: bool
+) -> u32 {
+    |bindings|::validate_machine_declaration_header(has_operator_spelling, has_satisfies, at_retired_via, admitted_same_stack_bytes, is_bodyless)
+}
+
+public machine machines_math_validate_let_header(
+    has_lifetime_parameters: bool,
+    has_conformance_bounds: bool,
+    is_boundary: bool,
+    at_semicolon_after_type: bool
+) -> u32 {
+    |bindings|::validate_mathematical_let_header(has_lifetime_parameters, has_conformance_bounds, is_boundary, at_semicolon_after_type)
+}
+
+public machine machines_math_parse_ranked_subjects(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    item: @mutable |syntax|::Machine,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> |ranking|::Result {
+    |ranking|::parse_ranked_subjects(source, stream, cursor, item, table)
+}
+
+public machine machines_math_parse_bounds(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    first: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    bounds: @mutable |values|::TableRangeExpression
+) -> |ranking|::Result {
+    |ranking|::parse_bounds(source, stream, first, generation, table, bounds)
+}
