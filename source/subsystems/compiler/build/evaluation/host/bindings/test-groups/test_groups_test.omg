@@ -1,5 +1,6 @@
 use test_fixtures.omg;
 use test_groups.omg;
+use test_groups_entrypoints.omg as entrypoints;
 
 public machine test_group_tag_accepts_only_nonempty_utf8_without_nul()
     satisfies BuildEvaluationHostTestGroupsTests::run
@@ -227,4 +228,14 @@ public machine test_fail_closed_fixture_and_engine_upserts()
     let bad_eng_policy: |test_groups|::UpsertEngineResult = |test_groups|::upsert_test_target_engine(@mutable unsorted_rows[..], 1u64, 12u64, false, 9u8);
     require_true(!bad_eng_policy.ok && bad_eng_policy.updated_count == 1u64 && !bad_eng_policy.inserted_new);
     require_true(unsorted_rows[0u64].target_code == 9u64 && unsorted_rows[1u64].target_code == 3u64);
+}
+
+public machine test_wired_all_test_groups_entrypoints()
+    satisfies BuildEvaluationHostTestGroupsTests::run
+    crashes? Trap
+{
+    require_true(|entrypoints|::test_groups_validate_fixture_request(99u64, 0u64, true, 0u64, 0u64) == |test_fixtures|::FIXTURE_STATUS_UNKNOWN_SETTING);
+    require_true(|entrypoints|::test_groups_validate_fixture_request(0u64, 0u64, true, 0u64, 4u64) == |test_fixtures|::FIXTURE_STATUS_OK);
+    require_true(|entrypoints|::test_groups_valid_group_tag("unit"));
+    require_true(!|entrypoints|::test_groups_valid_group_tag(""));
 }

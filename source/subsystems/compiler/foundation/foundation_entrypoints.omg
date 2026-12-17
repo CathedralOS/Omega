@@ -6,6 +6,7 @@ use {compiler_hash_table}/fnv_table.omg as fnv_ht;
 use check-site/check_site.omg as cs;
 use compiler-identity/compiler_identity.omg as ci;
 use declaration-identity/primitive.omg as prim;
+use foundation_wiring.omg as fw;
 use hash_table.omg as ht;
 use measurements/compile_timings.omg as ct;
 use measurements/counters.omg as cnt;
@@ -382,4 +383,11 @@ public machine fe_default_host_workers(
     available: u64
 ) -> u64 {
     |wbud|::default_host_workers(available)
+}
+
+// 37. foundation_wiring.omg
+public machine fe_foundation_wiring_clamp_budget_workers(
+    requested: u64
+) -> u64 {
+    |fw|::foundation_clamp_budget_workers(requested)
 }

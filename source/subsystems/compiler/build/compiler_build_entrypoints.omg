@@ -1,0 +1,30 @@
+// Canonical package entrypoint facade for compiler/build.
+// Wires compiler_build and compiler_build_envelope through one package boundary.
+
+use compiler_build.omg;
+use compiler_build_envelope.omg as build_envelope;
+
+public machine compiler_build_foundation_scalar_bin_valid(
+    bin: u8
+) -> bool {
+    |compiler_build|::compiler_build_foundation_scalar_bin_is_valid(bin)
+}
+
+public machine compiler_build_foundation_chunk_count(
+    total: u64,
+    chunk_size: u64
+) -> u64 {
+    |compiler_build|::compiler_build_foundation_par_chunk_count(total, chunk_size)
+}
+
+public machine compiler_build_envelope_is_ready(
+) -> bool {
+    |build_envelope|::compiler_build_envelope_ready()
+}
+
+public machine compiler_build_verify_submodules_wired(
+    allow_launch: bool,
+    tape_len: u64
+) -> u64 {
+    |build_envelope|::verify_all_compiler_build_submodules_wired(allow_launch, tape_len)
+}
