@@ -20,7 +20,7 @@ machine assert_true(
     }
 }
 
-machine provider_outputs_cover_writable_slots_test()
+public machine provider_outputs_cover_writable_slots_test()
     satisfies PsiSemanticsProviderInvocationsTests::run
     crashes? Trap
 {
@@ -106,7 +106,7 @@ machine provider_outputs_cover_writable_slots_test()
     assert_true(!|prov|::provider_outputs_cover_parameter_slots(0u32, @slots[..], @outputs_bad[..], @mutable scratch[..]));
 }
 
-machine provider_invocation_plan_test()
+public machine provider_invocation_plan_test()
     satisfies PsiSemanticsProviderInvocationsTests::run
     crashes? Trap
 {
@@ -210,7 +210,7 @@ machine provider_invocation_plan_test()
     assert_true(!|prov|::plan_provider_invocation(|prov|::SLOT_REFERENCES, 2u64, @args_ok[..], @ref_outputs[..], 99u8, false, true).ok);
 }
 
-machine owned_activation_prepare_classifier_test()
+public machine owned_activation_prepare_classifier_test()
     satisfies PsiSemanticsProviderInvocationsTests::run
     crashes? Trap
 {

@@ -20,7 +20,7 @@ machine assert_true(
     }
 }
 
-machine zero_valid_and_descriptor_access_test()
+public machine zero_valid_and_descriptor_access_test()
     satisfies PsiSemanticsArrivalCallingStorageTests::run
     crashes? Trap
 {
@@ -151,7 +151,7 @@ machine zero_valid_and_descriptor_access_test()
     assert_true(|arrival|::descriptor_parameter_access(owned_bad_param, @bad_types[..]) == |arrival|::ACCESS_NONE);
 }
 
-machine arrival_storage_names_and_forwarding_test()
+public machine arrival_storage_names_and_forwarding_test()
     satisfies PsiSemanticsArrivalCallingStorageTests::run
     crashes? Trap
 {
@@ -232,7 +232,7 @@ machine arrival_storage_names_and_forwarding_test()
     assert_true(!low_fuel.ok);
 }
 
-machine calling_storage_extents_and_slots_test()
+public machine calling_storage_extents_and_slots_test()
     satisfies PsiSemanticsArrivalCallingStorageTests::run
     crashes? Trap
 {
@@ -372,7 +372,7 @@ data CallbackChain {
     clear: [u64; 5];
 }
 
-machine deep_callback_storage_test()
+public machine deep_callback_storage_test()
     satisfies PsiSemanticsArrivalCallingStorageTests::run
     crashes? Trap
 {
@@ -440,7 +440,7 @@ data WideRecord {
     fields: [|calling|::RecordFieldEdge; 128];
 }
 
-machine wide_record_extent_test()
+public machine wide_record_extent_test()
     satisfies PsiSemanticsArrivalCallingStorageTests::run
     crashes? Trap
 {

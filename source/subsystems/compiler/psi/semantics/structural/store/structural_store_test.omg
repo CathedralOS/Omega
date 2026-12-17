@@ -20,7 +20,7 @@ machine expect(
     }
 }
 
-machine discardable_store_value_and_cycle_rejection_test()
+public machine discardable_store_value_and_cycle_rejection_test()
     satisfies PsiSemanticsStructuralStoreTests::run
     crashes? Trap
 {
@@ -167,7 +167,7 @@ machine discardable_store_value_and_cycle_rejection_test()
     expect(!|ss|::discardable_store_value(@bad_shape_types[..], 1u64, @fields[..], 99u32, |ss|::MULT_UNRESTRICTED, false));
 }
 
-machine structural_claim_overlap_and_return_matching_test()
+public machine structural_claim_overlap_and_return_matching_test()
     satisfies PsiSemanticsStructuralStoreTests::run
     crashes? Trap
 {
@@ -231,7 +231,7 @@ machine structural_claim_overlap_and_return_matching_test()
     expect(!|sc|::result_claim_paths_match_returns(@cat_disjoint[..], 2u64, @ret_ranges[..], 2u64, @bindings[..], @segs[..]));
 }
 
-machine atomic_cell_projection_resolution_test()
+public machine atomic_cell_projection_resolution_test()
     satisfies PsiSemanticsStructuralStoreTests::run
     crashes? Trap
 {

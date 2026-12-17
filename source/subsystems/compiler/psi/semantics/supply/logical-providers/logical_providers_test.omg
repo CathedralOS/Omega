@@ -19,7 +19,7 @@ machine expect(
     }
 }
 
-machine chosen_candidates_partition_and_demand_test()
+public machine chosen_candidates_partition_and_demand_test()
     satisfies PsiSemanticsLogicalProvidersTests::run
     crashes? Trap
 {
@@ -86,7 +86,7 @@ machine chosen_candidates_partition_and_demand_test()
     expect(!|lp|::schema_is_demanded(@schema_methods[..], @rows[..], chosen, @reached[..]));
 }
 
-machine method_realization_selection_and_errors_test()
+public machine method_realization_selection_and_errors_test()
     satisfies PsiSemanticsLogicalProvidersTests::run
     crashes? Trap
 {
@@ -229,7 +229,7 @@ machine method_realization_selection_and_errors_test()
     expect(miss.status == |lp|::SEL_ERR_MISSING_ROW);
 }
 
-machine conservation_formal_places_and_guarantees_test()
+public machine conservation_formal_places_and_guarantees_test()
     satisfies PsiSemanticsLogicalProvidersTests::run
     crashes? Trap
 {
@@ -314,7 +314,7 @@ machine conservation_formal_places_and_guarantees_test()
     expect(dup.status == |cons|::CONS_DUPLICATE_FORMAL_PLACE);
 }
 
-machine sealed_external_prefilter_and_competing_tail_scan_test()
+public machine sealed_external_prefilter_and_competing_tail_scan_test()
     satisfies PsiSemanticsLogicalProvidersTests::run
     crashes? Trap
 {
@@ -385,7 +385,7 @@ machine sealed_external_prefilter_and_competing_tail_scan_test()
     expect(res.status == |lp|::SEL_OK_CHECKED && res.chosen_callable == 500u32);
 }
 
-machine fail_closed_unsorted_ranges_and_atomic_conservation_test()
+public machine fail_closed_unsorted_ranges_and_atomic_conservation_test()
     satisfies PsiSemanticsLogicalProvidersTests::run
     crashes? Trap
 {

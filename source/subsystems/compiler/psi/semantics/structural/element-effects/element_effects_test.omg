@@ -19,7 +19,7 @@ machine expect(
     }
 }
 
-machine element_view_leaf_and_read_scalar_test()
+public machine element_view_leaf_and_read_scalar_test()
     satisfies PsiSemanticsElementEffectsTests::run
     crashes? Trap
 {
@@ -103,7 +103,7 @@ machine element_view_leaf_and_read_scalar_test()
     expect(!|ee|::element_view_leaf(@types[..], @fields[..], 1u32, @path[..], 2u64).valid);
 }
 
-machine byte_predicate_operand_and_scalar_atom_test()
+public machine byte_predicate_operand_and_scalar_atom_test()
     satisfies PsiSemanticsElementEffectsTests::run
     crashes? Trap
 {
@@ -159,7 +159,7 @@ machine byte_predicate_operand_and_scalar_atom_test()
     expect(|ap|::classify_scalar_type_atom(|ap|::CARRIER_CALLABLE, false, false, false) == |ap|::ATOM_UNSUPPORTED);
 }
 
-machine access_policy_members_paths_and_routes_test()
+public machine access_policy_members_paths_and_routes_test()
     satisfies PsiSemanticsElementEffectsTests::run
     crashes? Trap
 {

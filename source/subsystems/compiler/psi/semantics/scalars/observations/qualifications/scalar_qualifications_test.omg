@@ -20,7 +20,7 @@ machine assert_true(
     }
 }
 
-machine test_scalar_qualifications_and_coercions()
+public machine test_scalar_qualifications_and_coercions()
     satisfies PsiSemanticsScalarQualificationsTests::run
     crashes? Trap
 {
@@ -131,7 +131,7 @@ machine test_scalar_qualifications_and_coercions()
     assert_true(|sq|::scalar_return_origin_authorized(|sq|::ORIGIN_PROVED, |sq|::SITE_COMPLETION, pred_dom, false, false, false));
 }
 
-machine test_scalar_field_requirements()
+public machine test_scalar_field_requirements()
     satisfies PsiSemanticsScalarQualificationsTests::run
     crashes? Trap
 {
@@ -175,7 +175,7 @@ machine test_scalar_field_requirements()
     assert_true(|sfr|::scalar_domain_admits_zero(false, |sq|::SCALAR_INT, true, true));
 }
 
-machine test_scalar_observations()
+public machine test_scalar_observations()
     satisfies PsiSemanticsScalarQualificationsTests::run
     crashes? Trap
 {

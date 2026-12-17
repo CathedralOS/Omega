@@ -21,7 +21,7 @@ machine assert_true(
     }
 }
 
-machine machine_slots_dense_sparse_duplicate_test()
+public machine machine_slots_dense_sparse_duplicate_test()
     satisfies PsiSemanticsModuleAnalysesTests::run
     crashes? Trap
 {
@@ -69,7 +69,7 @@ machine machine_slots_dense_sparse_duplicate_test()
     assert_true(!|slots|::lookup_machine_slot(6, @by_id[..], empty.count, @handles[0..empty.dense_len]).found);
 }
 
-machine machine_slots_respect_density_threshold()
+public machine machine_slots_respect_density_threshold()
     satisfies PsiSemanticsModuleAnalysesTests::run
     crashes? Trap
 {
@@ -86,7 +86,7 @@ machine machine_slots_respect_density_threshold()
     assert_true(!|slots|::lookup_machine_slot(68, @by_id[..], sparse.count, @handles[0..sparse.dense_len]).found);
 }
 
-machine machine_slots_fall_back_when_dense_storage_is_short()
+public machine machine_slots_fall_back_when_dense_storage_is_short()
     satisfies PsiSemanticsModuleAnalysesTests::run
     crashes? Trap
 {
@@ -103,7 +103,7 @@ machine machine_slots_fall_back_when_dense_storage_is_short()
     assert_true(short.status == |slots|::BUILD_CAPACITY_EXCEEDED && short.count == 0 && short.dense_len == 0);
 }
 
-machine descriptor_closure_invalidation_and_dynamic_test()
+public machine descriptor_closure_invalidation_and_dynamic_test()
     satisfies PsiSemanticsModuleAnalysesTests::run
     crashes? Trap
 {
@@ -323,7 +323,7 @@ machine descriptor_closure_invalidation_and_dynamic_test()
     assert_true(out_reached_over.kind == |ma|::CLOSURE_BUDGET_EXCEEDED);
 }
 
-machine reference_end_affected_machines_test()
+public machine reference_end_affected_machines_test()
     satisfies PsiSemanticsModuleAnalysesTests::run
     crashes? Trap
 {
@@ -506,7 +506,7 @@ machine sparse_caller_walk(
     }
 }
 
-machine sparse_reverse_calls_and_incomplete_walks_test()
+public machine sparse_reverse_calls_and_incomplete_walks_test()
     satisfies PsiSemanticsModuleAnalysesTests::run
     crashes? Trap
 {
@@ -523,7 +523,7 @@ machine sparse_reverse_calls_and_incomplete_walks_test()
     assert_true(!short_output.exact && short_output.count == 0u64);
 }
 
-machine dense_slot_probe_and_sort_dedup_fast_paths_test()
+public machine dense_slot_probe_and_sort_dedup_fast_paths_test()
     satisfies PsiSemanticsModuleAnalysesTests::run
     crashes? Trap
 {

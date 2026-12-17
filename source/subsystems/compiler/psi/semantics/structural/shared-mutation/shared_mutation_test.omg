@@ -20,7 +20,7 @@ machine expect(
     }
 }
 
-machine shared_mutation_lattice_promotion_and_cycle_test()
+public machine shared_mutation_lattice_promotion_and_cycle_test()
     satisfies PsiSemanticsSharedMutationTests::run
     crashes? Trap
 {
@@ -174,7 +174,7 @@ machine shared_mutation_lattice_promotion_and_cycle_test()
     expect(|sm|::shared_mutation_for_field(@types[..], 9u64, @fields[..], bad_field_arr[0u64]) == |sm|::MUT_UNBOUNDED);
 }
 
-machine inline_carriers_declaration_and_validation_test()
+public machine inline_carriers_declaration_and_validation_test()
     satisfies PsiSemanticsSharedMutationTests::run
     crashes? Trap
 {
@@ -271,7 +271,7 @@ machine inline_carriers_declaration_and_validation_test()
     expect(erased.status == |ic|::IC_ERR_ERASED_OR_STRUCTURAL && erased.failing_field_id == 1u32);
 }
 
-machine decoded_record_requirements_sort_and_eval_test()
+public machine decoded_record_requirements_sort_and_eval_test()
     satisfies PsiSemanticsSharedMutationTests::run
     crashes? Trap
 {

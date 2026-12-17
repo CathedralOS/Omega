@@ -22,7 +22,7 @@ machine assert_true(
     }
 }
 
-machine test_memberships_and_formal_coverage()
+public machine test_memberships_and_formal_coverage()
     satisfies PsiSemanticsStructuralQualificationsTests::run
     crashes? Trap
 {
@@ -116,7 +116,7 @@ machine test_memberships_and_formal_coverage()
     assert_true(|sq|::declared_find_row(@declared_rows[..], 2u64, 99u64) == 2u64);
 }
 
-machine test_default_requirements_and_operations()
+public machine test_default_requirements_and_operations()
     satisfies PsiSemanticsStructuralQualificationsTests::run
     crashes? Trap
 {
@@ -293,7 +293,7 @@ machine test_default_requirements_and_operations()
     assert_true(!|dr|::zero_active_suffix(@case_path[..], 0u64, 2u64, @zeros_bad[..]));
 }
 
-machine test_machine_validation_and_provisional_uses()
+public machine test_machine_validation_and_provisional_uses()
     satisfies PsiSemanticsStructuralQualificationsTests::run
     crashes? Trap
 {
@@ -439,7 +439,7 @@ machine test_machine_validation_and_provisional_uses()
     assert_true(!|mv|::validate_provisional_uses(@prov[..], 1u64, @uses_dup[..], 2u64, @mutable delivered2[..]));
 }
 
-machine test_operation_permissions_flat_tables()
+public machine test_operation_permissions_flat_tables()
     satisfies PsiSemanticsStructuralQualificationsTests::run
     crashes? Trap
 {
@@ -587,7 +587,7 @@ machine test_operation_permissions_flat_tables()
     assert_true(|sq|::declared_find_row(@dup_declared[..], 5u64, 10u64) == 5u64);
 }
 
-machine test_borrowed_block_params_precomputation_and_sorted_lookups()
+public machine test_borrowed_block_params_precomputation_and_sorted_lookups()
     satisfies PsiSemanticsStructuralQualificationsTests::run
     crashes? Trap
 {

@@ -20,7 +20,7 @@ machine expect(
     }
 }
 
-machine program_storage_grant_and_extent_validation_test()
+public machine program_storage_grant_and_extent_validation_test()
     satisfies PsiSemanticsStorageEntryTests::run
     crashes? Trap
 {
@@ -89,7 +89,7 @@ machine program_storage_grant_and_extent_validation_test()
     expect(|pse|::resolve_program_storage_grant(@domains[..], 1u64, @carriers[..], 1u64, 700u32, 101u32, 102u32).status == |pse|::GRANT_ERR_PREDICATE);
 }
 
-machine foreign_extent_deps_and_callback_slots_test()
+public machine foreign_extent_deps_and_callback_slots_test()
     satisfies PsiSemanticsStorageEntryTests::run
     crashes? Trap
 {
@@ -214,7 +214,7 @@ data SharedCallbackRanges {
     fields: [|cs|::CallingFieldRow; 16001];
 }
 
-machine shared_callback_ranges_test()
+public machine shared_callback_ranges_test()
     satisfies PsiSemanticsStorageEntryTests::run
     crashes? Trap
 {
@@ -279,7 +279,7 @@ data BoundaryFields {
     rows: [|cs|::CallingFieldRow; 128];
 }
 
-machine wide_record_dependencies_test()
+public machine wide_record_dependencies_test()
     satisfies PsiSemanticsStorageEntryTests::run
     crashes? Trap
 {
@@ -354,7 +354,7 @@ data BoundaryCatalog {
     rows: [|cs|::CallingTypeRow; 65];
 }
 
-machine full_depth_extent_dependencies_test()
+public machine full_depth_extent_dependencies_test()
     satisfies PsiSemanticsStorageEntryTests::run
     crashes? Trap
 {
@@ -429,7 +429,7 @@ machine full_depth_extent_dependencies_test()
     }
 }
 
-machine run_custody_contracts_and_zero_initializable_test()
+public machine run_custody_contracts_and_zero_initializable_test()
     satisfies PsiSemanticsStorageEntryTests::run
     crashes? Trap
 {

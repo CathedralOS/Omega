@@ -24,7 +24,7 @@ machine expect(
     }
 }
 
-machine runtime_index_selection_test()
+public machine runtime_index_selection_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
@@ -81,7 +81,7 @@ machine runtime_index_selection_test()
     }
 }
 
-machine measured_root_length_cannot_cross_an_operation()
+public machine measured_root_length_cannot_cross_an_operation()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
@@ -109,7 +109,7 @@ machine measured_root_length_cannot_cross_an_operation()
     expect(|place|::measured_index_goal(@ops[..0], @path[..], 2, selected, 0, count) in |place|::MeasuredIndexGoal::MissingExtent);
 }
 
-machine measured_index_tracks_the_selected_view()
+public machine measured_index_tracks_the_selected_view()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
@@ -168,7 +168,7 @@ machine measured_index_tracks_the_selected_view()
     expect(|place|::preceding_collection_length(@ops[..], @segments[..], root, |sp|::PathSpan { start: 2, len: 1 }, 0) == 0);
 }
 
-machine byte_field_length_requires_the_exact_prefix_and_leaf()
+public machine byte_field_length_requires_the_exact_prefix_and_leaf()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
@@ -201,7 +201,7 @@ machine byte_field_length_requires_the_exact_prefix_and_leaf()
     expect(|place|::measured_index_goal(@ops[..], @segments[..], 1, source, 0, count) in |place|::MeasuredIndexGoal::MissingExtent);
 }
 
-machine fixed_index_checks_keep_the_declared_width()
+public machine fixed_index_checks_keep_the_declared_width()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
@@ -217,7 +217,7 @@ machine fixed_index_checks_keep_the_declared_width()
     expect(!|place|::fixed_index_checks(1, true, 0, 8).valid);
 }
 
-machine runtime_index_bounds_test()
+public machine runtime_index_bounds_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
@@ -301,7 +301,7 @@ machine runtime_index_bounds_test()
     }
 }
 
-machine structural_path_overlap_and_disjoint_test()
+public machine structural_path_overlap_and_disjoint_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
@@ -338,7 +338,7 @@ machine structural_path_overlap_and_disjoint_test()
     expect(!|sp|::structural_memberships_disjoint_from_write(true, @segs[..], @projected[..], 1u64, idx5_span));
 }
 
-machine projected_overlap_preserves_prefix_decisions_test()
+public machine projected_overlap_preserves_prefix_decisions_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
@@ -370,7 +370,7 @@ machine projected_overlap_preserves_prefix_decisions_test()
     expect(!|sp|::structural_path_may_overlap_projection(@segs[..], left, base, hit));
 }
 
-machine canonical_projection_and_qualification_carrier_test()
+public machine canonical_projection_and_qualification_carrier_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
@@ -457,7 +457,7 @@ machine canonical_projection_and_qualification_carrier_test()
     expect(|sp|::canonical_structural_path_tip(@types[..], @fields[..], @cases[..], 1u64, @path[..3u64]) == 0u64);
 }
 
-machine projection_requires_unique_nonzero_types_test()
+public machine projection_requires_unique_nonzero_types_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
@@ -496,7 +496,7 @@ machine projection_requires_unique_nonzero_types_test()
     expect(|sp|::canonical_structural_path_tip(@types[..1u64], @fields[..], @cases[..0u64], 0u64, @path[..0u64]) == 0u64);
 }
 
-machine projection_keeps_full_width_ids_and_runtime_field_indexes_test()
+public machine projection_keeps_full_width_ids_and_runtime_field_indexes_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
@@ -565,7 +565,7 @@ machine projection_keeps_full_width_ids_and_runtime_field_indexes_test()
     expect(|sp|::canonical_structural_path_tip(@types[..], @fields[..], @cases[..], root, @path[..2u64]) == 0u64);
 }
 
-machine structural_window_child_origins_and_policy_test()
+public machine structural_window_child_origins_and_policy_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
@@ -621,7 +621,7 @@ machine structural_window_child_origins_and_policy_test()
     expect(!|sw|::structural_window_step_admitted(|sp|::SP_SEG_ALL_ELEMENTS, |sp|::SP_SHAPE_FIXED_ARRAY, true));
 }
 
-machine primitive_place_and_record_field_test()
+public machine primitive_place_and_record_field_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
@@ -665,7 +665,7 @@ machine matches_suffix(
     }
 }
 
-machine storage_selection_relative_path_test()
+public machine storage_selection_relative_path_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
@@ -689,7 +689,7 @@ machine storage_selection_relative_path_test()
     expect(|rfs|::relative_path(@selected[..], @stored[..]) in |rfs|::RelativePath::Missing);
 }
 
-machine stored_descriptor_paths_test()
+public machine stored_descriptor_paths_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {

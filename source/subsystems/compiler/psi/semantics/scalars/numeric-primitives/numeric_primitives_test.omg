@@ -20,7 +20,7 @@ machine assert_true(
     }
 }
 
-machine comparison_and_predicate_normalization_test()
+public machine comparison_and_predicate_normalization_test()
     satisfies PsiSemanticsNumericPrimitivesTests::run
     crashes? Trap
 {
@@ -47,7 +47,7 @@ machine comparison_and_predicate_normalization_test()
     assert_true(|np|::ensures_clause_count(false) == 1u64);
 }
 
-machine checked_machine_candidate_and_crash_routes_test()
+public machine checked_machine_candidate_and_crash_routes_test()
     satisfies PsiSemanticsNumericPrimitivesTests::run
     crashes? Trap
 {
@@ -145,7 +145,7 @@ machine checked_machine_candidate_and_crash_routes_test()
     assert_true(!|np|::crash_routes_match(@actual[..], @non_comm[..]));
 }
 
-machine conversion_policies_and_boundary_contract_test()
+public machine conversion_policies_and_boundary_contract_test()
     satisfies PsiSemanticsNumericPrimitivesTests::run
     crashes? Trap
 {

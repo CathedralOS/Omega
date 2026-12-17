@@ -22,7 +22,7 @@ machine assert_true(
     }
 }
 
-machine package_construction_and_repacking_test()
+public machine package_construction_and_repacking_test()
     satisfies PsiSemanticsPackageConstructionTests::run
     crashes? Trap
 {
@@ -127,7 +127,7 @@ machine package_construction_and_repacking_test()
     assert_true(|cons|::validate_construction_fields(@decls[..], @supplied_short[..], true) == |cons|::CONS_ERR_OMITTED_FIELD);
 }
 
-machine package_checked_store_test()
+public machine package_checked_store_test()
     satisfies PsiSemanticsPackageConstructionTests::run
     crashes? Trap
 {
@@ -213,7 +213,7 @@ machine package_checked_store_test()
     assert_true(|st|::validate_checked_store(bad_stale) == |st|::STORE_ERR_MIXED_OR_STALE);
 }
 
-machine package_owned_origin_tracing_test()
+public machine package_owned_origin_tracing_test()
     satisfies PsiSemanticsPackageConstructionTests::run
     crashes? Trap
 {

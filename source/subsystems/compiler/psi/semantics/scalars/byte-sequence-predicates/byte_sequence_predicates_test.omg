@@ -20,7 +20,7 @@ machine assert_true(
     }
 }
 
-machine all_byte_predicate_pairs()
+public machine all_byte_predicate_pairs()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
     crashes? Trap
 {
@@ -51,7 +51,7 @@ machine all_byte_predicate_pairs()
     }
 }
 
-machine test_predicate_implication_requirement_and_join()
+public machine test_predicate_implication_requirement_and_join()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
     crashes? Trap
 {
@@ -67,7 +67,7 @@ machine test_predicate_implication_requirement_and_join()
     assert_true(|bps|::set_intersect_implied(ascii | no_nul, utf8 | non_empty) == utf8);
 }
 
-machine test_byte_qualification_strict_order_and_theory()
+public machine test_byte_qualification_strict_order_and_theory()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
     crashes? Trap
 {
@@ -121,7 +121,7 @@ machine test_byte_qualification_strict_order_and_theory()
     }
 }
 
-machine byte_domain_theory_and_identity_test()
+public machine byte_domain_theory_and_identity_test()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
     crashes? Trap
 {
@@ -206,7 +206,7 @@ machine incoming(
     |sc|::ScalarOrigin { kind: |sc|::INCOMING, first: first, second: second }
 }
 
-machine test_scalar_constants_contiguous_fast_path_and_cycles()
+public machine test_scalar_constants_contiguous_fast_path_and_cycles()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
     crashes? Trap
 {
@@ -229,7 +229,7 @@ machine test_scalar_constants_contiguous_fast_path_and_cycles()
     assert_true(table.invalid && !|sc|::resolve_constant(table, @mutable rows[..], 13, 16).found);
 }
 
-machine scalar_constants_sparse_handles()
+public machine scalar_constants_sparse_handles()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
     crashes? Trap
 {
@@ -258,7 +258,7 @@ machine scalar_constants_sparse_handles()
     assert_true(table.invalid);
 }
 
-machine scalar_constants_exhaustion()
+public machine scalar_constants_exhaustion()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
     crashes? Trap
 {
@@ -285,7 +285,7 @@ machine scalar_constants_exhaustion()
     assert_true(rows[1].parent == 0 && !rows[0].second_pending);
 }
 
-machine scalar_constants_deep_chain()
+public machine scalar_constants_deep_chain()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
     crashes? Trap
 {
@@ -316,7 +316,7 @@ machine scalar_constants_deep_chain()
 
 // Mirrors Rust `#19969` (`byte_result_predicates` + `shared_clause_byte_predicates`):
 // propagates `ByteSequencePredicate(result) == true` from authenticated callee `ensures`.
-machine test_byte_result_predicates_with_callee_ensures()
+public machine test_byte_result_predicates_with_callee_ensures()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
     crashes? Trap
 {
