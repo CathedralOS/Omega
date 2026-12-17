@@ -62,13 +62,16 @@ pub(crate) fn native_address_borrow_error(
     )
 }
 
+const NO_IMPORT_PARENT: u32 = u32::MAX;
+
 /// One witness per reachable import, sharing caller prefixes from the
 /// capability walk. Only hosts that request diagnostics allocate this map.
 #[derive(Default)]
 pub struct TerminalImportPaths {
     // Indices are traversal ordinals, independent of module ID ranges.
-    machines: Vec<(MachineId, Option<usize>)>,
-    imports: Vec<(BoundaryMachineId, usize)>,
+    // `NO_IMPORT_PARENT` marks the entry machine.
+    machines: Vec<(MachineId, u32)>,
+    imports: Vec<(BoundaryMachineId, u32)>,
 }
 
 impl TerminalImportPaths {
@@ -105,10 +108,10 @@ impl TerminalImportPaths {
                 }
             }
         };
-        let mut current = Some(start_node);
+        let mut current = start_node;
         let mut path = Vec::new();
-        while let Some(index) = current {
-            let (machine, parent) = self.machines[index];
+        while current != NO_IMPORT_PARENT {
+            let (machine, parent) = self.machines[current as usize];
             path.push(machine);
             current = parent;
         }
@@ -564,13 +567,13 @@ fn check_reach(
     let mut pending = vec![entry];
     // Filled only while collecting witnesses. Each pending callee receives
     // the ordinal of the machine that scheduled it.
-    let mut pending_parents = Vec::new();
+    let mut pending_parents: Vec<u32> = Vec::new();
     let mut visited = MachineReachability::new(&program.catalogs);
     let mut block_positions: Vec<(semantic_vocabulary::BlockId, usize)> = Vec::new();
     let mut blocks: Vec<semantic_vocabulary::BlockId> = Vec::new();
     let mut visited_blocks: Vec<bool> = Vec::new();
     while let Some(machine_id) = pending.pop() {
-        let parent = pending_parents.pop();
+        let parent = pending_parents.pop().unwrap_or(NO_IMPORT_PARENT);
         let (machine, first_visit) =
             visited
                 .visit(machine_id)
@@ -581,7 +584,12 @@ fn check_reach(
             continue;
         }
         let ordinal = paths.as_deref_mut().map(|paths| {
-            let index = paths.machines.len();
+            let index =
+                u32::try_from(paths.machines.len()).expect("reachable machine ordinal fits in u32");
+            assert_ne!(
+                index, NO_IMPORT_PARENT,
+                "reachable machine ordinal collides with NO_IMPORT_PARENT sentinel"
+            );
             paths.machines.push((machine_id, parent));
             index
         });
