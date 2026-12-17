@@ -2739,7 +2739,7 @@ machine boundary_call_target(
     }
 }
 
-machine has_operation_obligations(
+machine has_block_obligations(
     input: @CanonicalPublishInput,
     spec: PublishedMachineSpec,
     remaining: u64
@@ -2751,9 +2751,10 @@ machine has_operation_obligations(
         _ -> {
             let row: |scalar|::ScalarBlock = input.blocks.rows[spec.first_block + remaining - 1];
             transition {
+                |scalar|::passes_arguments(row.exit) -> true,
                 row.first_op <= CANONICAL_MAX_OPS && row.op_count <= CANONICAL_MAX_OPS - row.first_op && block_requirements(input, row.first_op, row.op_count, 0, false).obligations ->
                     true,
-                _ -> has_operation_obligations(input, spec, remaining - 1)
+                _ -> has_block_obligations(input, spec, remaining - 1)
             }
         }
     }
@@ -2786,8 +2787,11 @@ machine block_requirements(
                 true -> {
                     let row: PublishedStructOp = input.struct_ops[op.constant];
                     let tag: u8 = row.op_tag;
-                    (is_struct_direct_call_tag(tag) && (row.count_b != 0 || row.sub_tag != 0)) || tag == |sop_enc|::OP_TRAPPING_INTEGER || (tag >= |sop_enc|::OP_INTEGER_EXACT_CAST
-                        && tag <= |sop_enc|::OP_SATURATING_INTEGER_REMAINDER)
+                    (is_struct_direct_call_tag(tag) && (row.count_b != 0 || row.sub_tag != 0 || (tag != |sop_enc|::OP_CALL_SCALAR && has_loan(
+                        input,
+                        row.first_a as u64,
+                        row.count_a as u64
+                    )))) || tag == |sop_enc|::OP_TRAPPING_INTEGER || (tag >= |sop_enc|::OP_INTEGER_EXACT_CAST && tag <= |sop_enc|::OP_SATURATING_INTEGER_REMAINDER)
                 },
                 false -> scalar_call_obligations(input, op)
             };
@@ -2797,6 +2801,23 @@ machine block_requirements(
                     block_requirements(input, first_op, count, offset + 1, extended || structural || op.result.scalar_type.tag == |places|::SCALAR_IEEE_FLOAT)
             }
         }
+    }
+}
+
+// Each non-owned structural argument introduces a loan, even if the
+// callee has no requirements and cannot crash. Encoding validates access.
+machine has_loan(
+    input: @CanonicalPublishInput,
+    first: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let index: u64 = first +| (remaining -| 1);
+    transition {
+        remaining == 0 || index >= input.struct_arg_count || index >= input.struct_args.length -> false,
+        input.struct_args[index].access != |decl_tags|::ACCESS_OWNED -> true,
+        _ -> has_loan(input, first, remaining - 1)
     }
 }
 
@@ -7708,9 +7729,9 @@ machine build_identities(
                         scratch.result_type_idx[machine_index] = res_idx;
                         scratch.call_count[machine_index] = count_calls_in_machine(input, spec, 0, 0);
                         scratch.crash_count[machine_index] = count_crashes_in_machine(input, spec, 0, 0);
-                        // Result guarantees, checked operations and crashing calls own obligations without adding crash exits.
+                        // A machine can also own obligations for results, operations or argument transfers.
                         scratch.obligation_owners[machine_index] = match input.guarantees[machine_index].value_id != 0 || scratch.crash_count[machine_index] != 0
-                                || has_operation_obligations(input, spec, spec.block_count) {
+                                || has_block_obligations(input, spec, spec.block_count) {
                             true -> 1,
                             false -> 0
                         };

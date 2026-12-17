@@ -253,6 +253,31 @@ machine lower_compare_scalar_op(
     }
 }
 
+// Compaction reserves the record registers first. The remaining
+// positions correspond exactly to the wire list of scalar arguments.
+machine pack_call_arguments(
+    locals: @|record_fields|::LocalFields,
+    place: u64,
+    fields: u64,
+    scalars: @[u64],
+    values: @mutable [u64]
+) -> bool {
+    transition {
+        (place == 0) != (fields == 0) || fields > values.length -> false,
+        fields != 0 && !|record_fields|::call_arguments(locals, place, @mutable values[..fields], 0) -> false,
+        _ -> {
+            let tail: @mutable [u64] = @mutable values[fields..];
+            transition scalars.length == tail.length {
+                false -> false,
+                true -> {
+                    |abstract_ir|::copy_call_arguments(scalars, tail, 0);
+                    true
+                }
+            }
+        }
+    }
+}
+
 machine lower_one_scalar_op(
     types: @|value_types|::ValueTypeTable,
     arguments: @[u64],
@@ -393,31 +418,21 @@ machine lower_one_scalar_op(
             lower_compare_scalar_op(types, op, dest_cursor, out_input),
         op_kind == |scalar_body|::SCALAR_CALL || op_kind == |scalar_body|::UNIT_CALL -> {
             let arg_start: u64 = op.argument_start;
-            let arg_count: u64 = match op.left == 0 {
-                true -> op.argument_count,
-                false -> op.constant_high
-            };
+            let arg_count: u64 = op.constant_high +| op.argument_count;
             let start: u64 = out_input.arguments.count;
             transition {
+                arg_start > arguments.length || op.argument_count > arguments.length - arg_start -> failed_scalar_op(dest_cursor),
                 dest_cursor >= OP_CAPACITY || start > out_input.arguments.values.length || arg_count > out_input.arguments.values.length - start || arg_count > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS ->
                     failed_scalar_op(dest_cursor),
                 _ -> {
                     let end: u64 = start + arg_count;
-                    let ready: bool = match {
-                        op.left != 0 ->
-                            op.argument_count == 0 && arg_count != 0 && |record_fields|::call_arguments(
-                                locals,
-                                op.left,
-                                @mutable out_input.arguments.values[start..end],
-                                0
-                            ),
-                        arg_start > arguments.length || arg_count > arguments.length - arg_start -> false,
-                        _ -> {
-                            |abstract_ir|::copy_call_arguments(@arguments[arg_start..arg_start + arg_count], @mutable out_input.arguments.values[start..end], 0);
-                            true
-                        }
-                    };
-                    transition ready {
+                    transition pack_call_arguments(
+                            locals,
+                            op.left,
+                            op.constant_high,
+                            @arguments[arg_start..arg_start + op.argument_count],
+                            @mutable out_input.arguments.values[start..end]
+                        ) {
                         false -> failed_scalar_op(dest_cursor),
                         true -> {
                             out_input.arguments.count = end;
@@ -843,7 +858,7 @@ machine translate_machines(
             // decides which positions need stack slots on a register target.
             let arity: u64 = param_count +| fields;
             let bad_params: bool = (out_input.target_arch != |abstract_ir|::TARGET_ARCH_WASM && machine_summary.id == entry_machine_id && arity != 0)
-                || arity > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS || (fields != 0 && (param_count != 0 || fields > machine_summary.body.layout.fields.length));
+                || arity > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS || fields > machine_summary.body.layout.fields.length;
             let unsupported_alpha: bool = out_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && ((machine_summary.body.crash_mask & |scalar_body|::CRASH_MASK_ABORT) != 0u8
                 || (machine_summary.id == entry_machine_id && !|scalar_body|::same_type(
                 machine_summary.body.result.scalar_type,
