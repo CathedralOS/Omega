@@ -1156,7 +1156,17 @@ machine retain_disjunction(
 ) -> bool {
     mutable stack: [u64; 64];
     stack[0] = root;
-    drain(tables, resolved, typed, prepared, @mutable stack[..], 1u64, generation, owner, subject, program, 64u64)
+    // A false alternative supplies no case and no payload bounds.
+    // Commit only a completely understood disjunction with a live case.
+    let start: u64 = program.field_bound_count;
+    let complete: bool = drain(tables, resolved, typed, prepared, @mutable stack[..], 1u64, generation, owner, subject, program, 64u64);
+    transition complete && program.field_bound_count > start {
+        true -> true,
+        false -> {
+            program.field_bound_count = start;
+            false
+        }
+    }
 
     machine drain(
         tables: @|trees|::SyntaxTreeTables,
@@ -1248,20 +1258,24 @@ machine retain_disjunct(
     transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count {
         true -> false,
         false ->
-            match tables.expressions.nodes[slot] {
-                |exprs|::ExpressionNode::Membership { .. } -> |data_bounds|::retain_case(tables, resolved, typed, slot, owner, subject, program),
-                |exprs|::ExpressionNode::Binary { expression } ->
-                    match !expression.negation && (expression.operator in |exprs|::BinaryOperator::And) {
-                        true -> {
-                            let variant: u32 = find_case_guard(tables, resolved, typed, slot, generation, owner, subject, program);
-                            transition variant != 0u32 {
-                                true -> retain_case_conjunction(tables, resolved, typed, prepared, slot, generation, owner, subject, variant, program),
+            match {
+                slot < prepared.expr_const.length && prepared.expr_const[slot].kind == |pside|::CONST_BOOL -> !prepared.expr_const[slot].bool_val,
+                _ ->
+                    match tables.expressions.nodes[slot] {
+                        |exprs|::ExpressionNode::Membership { .. } -> |data_bounds|::retain_case(tables, resolved, typed, slot, owner, subject, program),
+                        |exprs|::ExpressionNode::Binary { expression } ->
+                            match !expression.negation && (expression.operator in |exprs|::BinaryOperator::And) {
+                                true -> {
+                                    let variant: u32 = find_case_guard(tables, resolved, typed, slot, generation, owner, subject, program);
+                                    transition variant != 0u32 {
+                                        true -> retain_case_conjunction(tables, resolved, typed, prepared, slot, generation, owner, subject, variant, program),
+                                        false -> false
+                                    }
+                                },
                                 false -> false
-                            }
-                        },
-                        false -> false
-                    },
-                _ -> false
+                            },
+                        _ -> false
+                    }
             }
     }
 }
