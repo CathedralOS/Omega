@@ -1,0 +1,529 @@
+// 1:1 Omega port of:
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/frame_planning/foreign_call_plans/foreign_call_plans.rs`
+//
+// Durable scalar home offset allocation (instruction-sorted, operation-deduped,
+// 8-byte aligned with checked u32 arithmetic), unique producer-instruction
+// resolution across internal/foreign/observation sites, foreign result operand
+// counting, scalar result normalization kind selection, rematerialized argument
+// verification, and foreign invocation provenance rules.
+
+public const NO_PRODUCER_INST: u32 = 4294967295u32;
+
+// `TargetBoundaryResult` kind tags.
+public const RESULT_UNIT: u8 = 0u8;
+public const RESULT_SCALAR: u8 = 1u8;
+public const RESULT_STRUCTURAL: u8 = 2u8;
+public const RESULT_SCALAR_REFERENCE: u8 = 3u8;
+
+// `ValueLocation` kind tags for `foreign_result_operand_count`.
+public const RESULT_LOC_REGISTER: u8 = 0u8;
+public const RESULT_LOC_STACK: u8 = 1u8;
+public const RESULT_LOC_INDIRECT_REG: u8 = 2u8;
+public const RESULT_LOC_INDIRECT_STACK: u8 = 3u8;
+
+// `ScalarType` tags for `scalar_result_normalization_kind`.
+public const SCALAR_CALLABLE: u8 = 0u8;
+public const SCALAR_FLOAT32: u8 = 1u8;
+public const SCALAR_FLOAT64: u8 = 2u8;
+public const SCALAR_BOOL: u8 = 3u8;
+public const SCALAR_UNSIGNED_INT: u8 = 4u8;
+public const SCALAR_SIGNED_INT: u8 = 5u8;
+
+// Normalization `SelectedInstructionKind` tags (`scalar_result_normalization_kind`).
+public const NORM_NONE: u8 = 0u8;
+public const NORM_COPY_I64: u8 = 1u8;
+public const NORM_FLOAT32_TO_BITS: u8 = 2u8;
+public const NORM_FLOAT64_TO_BITS: u8 = 3u8;
+public const NORM_ZERO_EXTEND_U8: u8 = 4u8;
+public const NORM_ZERO_EXTEND_U16: u8 = 5u8;
+public const NORM_ZERO_EXTEND_U32: u8 = 6u8;
+public const NORM_SIGN_EXTEND_I8: u8 = 7u8;
+public const NORM_SIGN_EXTEND_I16: u8 = 8u8;
+public const NORM_SIGN_EXTEND_I32: u8 = 9u8;
+
+// `InvocationSite` kind tags (`foreign_invocation_provenance_matches`).
+public const INVOCATION_OPERATION: u8 = 0u8;
+public const INVOCATION_EXTERNAL_COMPLETION: u8 = 1u8;
+public const INVOCATION_INVOKE_NO_NORMAL: u8 = 2u8;
+public const INVOCATION_CLEANUP: u8 = 3u8;
+
+public data DurableProducerCandidate [copy] {
+    instruction_id: u32;
+    operation_id: u64;
+    byte_size: u32;
+}
+
+public data DurableHomeOffset [copy] {
+    operation_id: u64;
+    byte_offset: u32;
+}
+
+public data DurableHomeLayoutResult [copy] {
+    ok: bool;
+    count: u64;
+    total_bytes: u32;
+}
+
+public data CallProducerRow [copy] {
+    operation_id: u64;
+    instruction_id: u32;
+    has_recorded_home: bool;
+    recorded_home_matches: bool;
+}
+
+public data ObservationProducerRow [copy] {
+    instruction_id: u32;
+    operation_id: u64;
+    source_value: u64;
+}
+
+public data ResultOperandCountResult [copy] {
+    ok: bool;
+    operand_count: u64;
+}
+
+public data RematerializeArgCheck [copy] {
+    source_is_int_immediate: bool;
+    source_value: u64;
+    source_scalar_type: u64;
+    source_immediate_value: i64;
+    operand_count: u64;
+    inst_is_materialize_i64: bool;
+    inst_immediate_value: i64;
+    inst_id: u32;
+    output_vreg: u32;
+    output_is_def: bool;
+    output_class: u32;
+    output_has_fixed_view: bool;
+    output_has_tied_to: bool;
+    output_early_clobber: bool;
+    reg_id: u32;
+    reg_class: u32;
+    reg_has_entry_fixed_view: bool;
+    reg_scalar_type: u64;
+    reg_origin_is_inst_result: bool;
+    reg_origin_inst_id: u32;
+    reg_origin_source_value: u64;
+    implicit_uses_empty: bool;
+    implicit_defs_empty: bool;
+    clobbers_empty: bool;
+    prov_ops_empty: bool;
+    prov_edges_empty: bool;
+    prov_obligations_empty: bool;
+    prov_work_empty: bool;
+    prov_values_len: u64;
+    prov_value_0: u64;
+}
+
+public data ForeignProvenanceCheck [copy] {
+    site_kind: u8;
+    site_id: u64;
+    has_last_op: bool;
+    last_op: u64;
+    edges_len: u64;
+    edge_0: u64;
+    work_settles_only_claimed_sites: bool;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Durable scalar home offset allocation (`durable_home_offsets`)
+// ---------------------------------------------------------------------------
+
+machine copy_candidates_loop(
+    src: @[DurableProducerCandidate],
+    dst: @mutable [DurableProducerCandidate],
+    count: u64,
+    idx: u64
+)
+    requires count <= src.length && count <= dst.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            dst[idx] = src[idx];
+            copy_candidates_loop(src, dst, count, idx + 1u64)
+        }
+    }
+}
+
+machine insert_candidate_by_inst_loop(
+    buf: @mutable [DurableProducerCandidate],
+    pos: u64
+)
+    requires pos < buf.length
+    terminates by pos
+{
+    transition pos > 0u64 {
+        false -> {},
+        true -> {
+            let prev: DurableProducerCandidate = buf[pos - 1u64];
+            let curr: DurableProducerCandidate = buf[pos];
+            match prev.instruction_id > curr.instruction_id {
+                false -> {},
+                true -> {
+                    buf[pos - 1u64] = curr;
+                    buf[pos] = prev;
+                    insert_candidate_by_inst_loop(buf, pos - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_candidates_by_inst_loop(
+    buf: @mutable [DurableProducerCandidate],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            insert_candidate_by_inst_loop(buf, idx);
+            sort_candidates_by_inst_loop(buf, count, idx + 1u64)
+        }
+    }
+}
+
+machine assign_aligned_offsets_loop(
+    sorted: @[DurableProducerCandidate],
+    count: u64,
+    idx: u64,
+    has_prev: bool,
+    prev_op: u64,
+    cursor: u32,
+    out_offsets: @mutable [DurableHomeOffset],
+    written: u64
+) -> DurableHomeLayoutResult
+    requires count <= sorted.length && idx <= count && written <= idx && count <= out_offsets.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> DurableHomeLayoutResult { ok: true, count: written, total_bytes: cursor },
+        true -> {
+            let row: DurableProducerCandidate = sorted[idx];
+            // Mirrors `producers.dedup_by_key(|(_, operation, _)| *operation)`.
+            match has_prev && row.operation_id == prev_op {
+                true -> assign_aligned_offsets_loop(sorted, count, idx + 1u64, true, prev_op, cursor, out_offsets, written),
+                false -> {
+                    let aligned_u64: u64 = ((cursor as u64) + 7u64) & 4294967288u64;
+                    let next_u64: u64 = aligned_u64 + (row.byte_size as u64);
+                    match aligned_u64 > 4294967295u64 || next_u64 > 4294967295u64 {
+                        true -> DurableHomeLayoutResult { ok: false, count: 0u64, total_bytes: 0u32 },
+                        false -> {
+                            out_offsets[written] = DurableHomeOffset {
+                                operation_id: row.operation_id,
+                                byte_offset: aligned_u64 as u32
+                            };
+                            assign_aligned_offsets_loop(sorted, count, idx + 1u64, true, row.operation_id, next_u64 as u32, out_offsets, written + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `durable_home_offsets`: sorts candidates by `instruction_id`, deduplicates
+// consecutive entries with equal `operation_id`, and assigns 8-byte aligned offsets.
+public machine compute_durable_home_offsets(
+    candidates: @[DurableProducerCandidate],
+    scratch: @mutable [DurableProducerCandidate],
+    out_offsets: @mutable [DurableHomeOffset]
+) -> DurableHomeLayoutResult {
+    let n: u64 = candidates.length;
+    match n > scratch.length || n > out_offsets.length {
+        true -> DurableHomeLayoutResult { ok: false, count: 0u64, total_bytes: 0u32 },
+        false -> {
+            copy_candidates_loop(candidates, scratch, n, 0u64);
+            sort_candidates_by_inst_loop(scratch, n, 0u64);
+            assign_aligned_offsets_loop(@scratch[..], n, 0u64, false, 0u64, 0u32, out_offsets, 0u64)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Producer resolution (`producer_instruction`, `scalar_observation_producer`,
+//    `scalar_call_result_producer`)
+// ---------------------------------------------------------------------------
+
+machine find_first_call_producer_loop(
+    rows: @[CallProducerRow],
+    operation_id: u64,
+    idx: u64
+) -> u32
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        false -> NO_PRODUCER_INST,
+        true ->
+            match rows[idx].operation_id == operation_id {
+                true -> rows[idx].instruction_id,
+                false -> find_first_call_producer_loop(rows, operation_id, idx + 1u64)
+            }
+    }
+}
+
+public data UniqueInstHit [copy] {
+    count: u64;
+    instruction_id: u32;
+}
+
+machine scan_observation_producers_loop(
+    rows: @[ObservationProducerRow],
+    operation_id: u64,
+    source_value: u64,
+    idx: u64,
+    acc: UniqueInstHit
+) -> UniqueInstHit
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        false -> acc,
+        true -> {
+            let r: ObservationProducerRow = rows[idx];
+            match r.operation_id == operation_id && r.source_value == source_value {
+                false -> scan_observation_producers_loop(rows, operation_id, source_value, idx + 1u64, acc),
+                true -> {
+                    let next_count: u64 = acc.count +| 1u64;
+                    let next_id: u32 = match acc.count == 0u64 {
+                        true -> r.instruction_id,
+                        false -> NO_PRODUCER_INST
+                    };
+                    scan_observation_producers_loop(rows, operation_id, source_value, idx + 1u64, UniqueInstHit { count: next_count, instruction_id: next_id })
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_observation_producer`: returns the unique matching instruction, or NO_PRODUCER_INST.
+public machine resolve_scalar_observation_producer(
+    observations: @[ObservationProducerRow],
+    operation_id: u64,
+    source_value: u64
+) -> u32 {
+    let hit: UniqueInstHit = scan_observation_producers_loop(
+        observations,
+        operation_id,
+        source_value,
+        0u64,
+        UniqueInstHit { count: 0u64, instruction_id: NO_PRODUCER_INST }
+    );
+    match hit.count == 1u64 {
+        true -> hit.instruction_id,
+        false -> NO_PRODUCER_INST
+    }
+}
+
+// Mirrors `producer_instruction`: internal calls -> foreign calls -> unique scalar observation.
+public machine resolve_producer_instruction(
+    internal_calls: @[CallProducerRow],
+    foreign_calls: @[CallProducerRow],
+    observations: @[ObservationProducerRow],
+    operation_id: u64,
+    source_value: u64
+) -> u32 {
+    let ic_hit: u32 = find_first_call_producer_loop(internal_calls, operation_id, 0u64);
+    match ic_hit != NO_PRODUCER_INST {
+        true -> ic_hit,
+        false -> {
+            let fc_hit: u32 = find_first_call_producer_loop(foreign_calls, operation_id, 0u64);
+            match fc_hit != NO_PRODUCER_INST {
+                true -> fc_hit,
+                false -> resolve_scalar_observation_producer(observations, operation_id, source_value)
+            }
+        }
+    }
+}
+
+public data CallMatchSummary [copy] {
+    count: u64;
+    instruction_id: u32;
+    has_recorded_home: bool;
+    recorded_home_matches: bool;
+}
+
+machine scan_call_matches_loop(
+    rows: @[CallProducerRow],
+    operation_id: u64,
+    idx: u64,
+    acc: CallMatchSummary
+) -> CallMatchSummary
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        false -> acc,
+        true -> {
+            let r: CallProducerRow = rows[idx];
+            match r.operation_id == operation_id {
+                false -> scan_call_matches_loop(rows, operation_id, idx + 1u64, acc),
+                true ->
+                    scan_call_matches_loop(
+                        rows,
+                        operation_id,
+                        idx + 1u64,
+                        CallMatchSummary {
+                            count: acc.count +| 1u64,
+                            instruction_id: r.instruction_id,
+                            has_recorded_home: r.has_recorded_home,
+                            recorded_home_matches: r.recorded_home_matches
+                        }
+                    )
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_call_result_producer`: requires exactly one producer across
+// internal calls, foreign calls (with matching recorded home), or scalar observations.
+public machine verify_scalar_call_result_producer(
+    internal_calls: @[CallProducerRow],
+    foreign_calls: @[CallProducerRow],
+    observations: @[ObservationProducerRow],
+    operation_id: u64,
+    source_value: u64,
+    producer_defines_source_value: bool
+) -> bool {
+    let empty: CallMatchSummary = CallMatchSummary {
+        count: 0u64,
+        instruction_id: NO_PRODUCER_INST,
+        has_recorded_home: false,
+        recorded_home_matches: false
+    };
+    let ic: CallMatchSummary = scan_call_matches_loop(internal_calls, operation_id, 0u64, empty);
+    let fc: CallMatchSummary = scan_call_matches_loop(foreign_calls, operation_id, 0u64, empty);
+    let producer_ok: bool = match ic.count == 1u64 && fc.count == 0u64 {
+        true -> true,
+        false ->
+            match ic.count == 0u64 && fc.count == 1u64 {
+                true -> !fc.has_recorded_home || fc.recorded_home_matches,
+                false ->
+                    match ic.count == 0u64 && fc.count == 0u64 {
+                        true -> resolve_scalar_observation_producer(observations, operation_id, source_value) != NO_PRODUCER_INST,
+                        false -> false
+                    }
+            }
+    };
+    producer_ok && producer_defines_source_value
+}
+
+// ---------------------------------------------------------------------------
+// 3. Result operand count & normalization (`foreign_result_operand_count`,
+//    `scalar_result_normalization_kind`)
+// ---------------------------------------------------------------------------
+
+machine all_register_locations_loop(
+    location_kinds: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= location_kinds.length
+    terminates by location_kinds.length - idx
+{
+    transition idx < location_kinds.length {
+        false -> true,
+        true ->
+            match location_kinds[idx] == RESULT_LOC_REGISTER {
+                false -> false,
+                true -> all_register_locations_loop(location_kinds, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `foreign_result_operand_count`.
+public machine foreign_result_operand_count(
+    result_kind: u8,
+    has_placement: bool,
+    location_kinds: @[u8]
+) -> ResultOperandCountResult {
+    match result_kind == RESULT_UNIT && !has_placement {
+        true -> ResultOperandCountResult { ok: true, operand_count: 0u64 },
+        false ->
+            match result_kind == RESULT_SCALAR && has_placement {
+                true -> ResultOperandCountResult { ok: true, operand_count: 1u64 },
+                false ->
+                    match (result_kind == RESULT_STRUCTURAL || result_kind == RESULT_SCALAR_REFERENCE) && has_placement {
+                        false -> ResultOperandCountResult { ok: false, operand_count: 0u64 },
+                        true ->
+                            match location_kinds.length == 1u64 && location_kinds[0u64] == RESULT_LOC_INDIRECT_REG {
+                                true -> ResultOperandCountResult { ok: true, operand_count: 1u64 },
+                                false ->
+                                    match location_kinds.length > 0u64 && all_register_locations_loop(location_kinds, 0u64) {
+                                        true -> ResultOperandCountResult { ok: true, operand_count: location_kinds.length },
+                                        false -> ResultOperandCountResult { ok: false, operand_count: 0u64 }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `scalar_result_normalization_kind`.
+public machine scalar_result_normalization_kind(
+    scalar_kind: u8,
+    int_bits: u16,
+    indirect: bool
+) -> u8 {
+    match indirect && (scalar_kind == SCALAR_FLOAT32 || scalar_kind == SCALAR_FLOAT64) {
+        true -> NORM_COPY_I64,
+        false ->
+            match scalar_kind {
+                1u8 -> NORM_FLOAT32_TO_BITS,
+                2u8 -> NORM_FLOAT64_TO_BITS,
+                3u8 -> NORM_ZERO_EXTEND_U8,
+                4u8 ->
+                    match int_bits {
+                        8u16 -> NORM_ZERO_EXTEND_U8,
+                        16u16 -> NORM_ZERO_EXTEND_U16,
+                        32u16 -> NORM_ZERO_EXTEND_U32,
+                        64u16 -> NORM_COPY_I64,
+                        _ -> NORM_NONE
+                    },
+                5u8 ->
+                    match int_bits {
+                        8u16 -> NORM_SIGN_EXTEND_I8,
+                        16u16 -> NORM_SIGN_EXTEND_I16,
+                        32u16 -> NORM_SIGN_EXTEND_I32,
+                        64u16 -> NORM_COPY_I64,
+                        _ -> NORM_NONE
+                    },
+                _ -> NORM_NONE
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Rematerialized arguments & invocation provenance (`rematerializes_argument`,
+//    `foreign_invocation_provenance_matches`)
+// ---------------------------------------------------------------------------
+
+// Mirrors `rematerializes_argument`.
+public machine check_rematerializes_argument(
+    c: RematerializeArgCheck
+) -> bool {
+    c.source_is_int_immediate && c.operand_count == 1u64 && c.inst_is_materialize_i64 && c.inst_immediate_value == c.source_immediate_value && c.output_vreg == c.reg_id
+        && c.output_is_def && c.output_class == c.reg_class && !c.output_has_fixed_view && !c.output_has_tied_to && !c.output_early_clobber && !c.reg_has_entry_fixed_view
+        && c.reg_scalar_type == c.source_scalar_type && c.reg_origin_is_inst_result && c.reg_origin_inst_id == c.inst_id && c.reg_origin_source_value == c.source_value
+        && c.implicit_uses_empty && c.implicit_defs_empty && c.clobbers_empty && c.prov_ops_empty && c.prov_edges_empty && c.prov_obligations_empty
+        && c.prov_work_empty && c.prov_values_len == 1u64 && c.prov_value_0 == c.source_value
+}
+
+// Mirrors `foreign_invocation_provenance_matches`.
+public machine foreign_invocation_provenance_matches(
+    c: ForeignProvenanceCheck
+) -> bool {
+    match c.site_kind == INVOCATION_OPERATION {
+        true -> c.has_last_op && c.last_op == c.site_id && c.edges_len == 0u64 && c.work_settles_only_claimed_sites,
+        false ->
+            match c.site_kind == INVOCATION_EXTERNAL_COMPLETION {
+                true -> c.edges_len == 1u64 && c.edge_0 == c.site_id && c.work_settles_only_claimed_sites,
+                false -> false
+            }
+    }
+}
