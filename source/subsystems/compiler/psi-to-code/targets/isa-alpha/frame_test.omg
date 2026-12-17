@@ -5479,3 +5479,138 @@ machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
         }
     }
 }
+
+machine test_ieee_float_add_and_subtract_on_alpha_vm()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable code_buf: [u8; 4096];
+    check_fail_closed(@mutable code_buf[..]);
+    check_f32_add_sub(@mutable code_buf[..]);
+    check_f64_add_sub(@mutable code_buf[..]);
+
+    machine check_fail_closed(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        require_true(!|operations|::emit_ieee_float_add_sub(@mutable tape_state, code_buf, 32u8, 16u8, 17u8, |operations|::ALPHA_FLOAT_F32, false));
+        require_true(!|operations|::emit_ieee_float_add_sub(@mutable tape_state, code_buf, 16u8, 32u8, 17u8, |operations|::ALPHA_FLOAT_F64, true));
+        require_true(!|operations|::emit_ieee_float_add_sub(@mutable tape_state, code_buf, 16u8, 17u8, 18u8, 2u8, false));
+    }
+
+    machine check_f32_add_sub(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        let neg0_dirty: u64 = 18446744071562067968u64; // 0xFFFF_FFFF_8000_0000
+        let neg0: u64 = 2147483648u64;
+        let min_sub: u64 = 1u64;
+        let max_sub: u64 = 8388607u64;
+        let min_norm: u64 = 8388608u64;
+        let one: u64 = 1065353216u64;
+        let one_p1: u64 = 1065353217u64; // 1.0 + 1 ulp (odd)
+        let one_p2: u64 = 1065353218u64; // 1.0 + 2 ulp (even)
+        let half_ulp: u64 = 864026624u64; // 2^-24
+        let half_ulp_st: u64 = 864026625u64; // 2^-24 + sticky
+        let quarter_ulp: u64 = 855638016u64; // 2^-25
+        let one_m_half: u64 = 1065353215u64; // 1.0 - 2^-24
+        let fmax: u64 = 2139095039u64;
+        let fmax_half: u64 = 1937768448u64; // 2^104 = 0.5 ulp at f32::MAX
+        let pinf: u64 = 2139095040u64;
+        let ninf: u64 = 4286578688u64;
+        let qnan: u64 = 2143289344u64;
+
+        // Signed zero rules & exact cancellation.
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F32, false, neg0_dirty, neg0_dirty, neg0);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F32, false, neg0_dirty, 0u64, 0u64);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F32, true, neg0_dirty, 0u64, neg0);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F32, true, neg0_dirty, neg0_dirty, 0u64);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F32, true, one, one, 0u64);
+
+        // Subnormal <-> Normal transitions.
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F32, false, max_sub, min_sub, min_norm);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F32, true, min_norm, max_sub, min_sub);
+
+        // Round-to-nearest-even ties + sticky bits + subtraction normalization.
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F32, false, one, half_ulp, one);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F32, false, one, half_ulp_st, one_p1);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F32, false, one_p1, half_ulp, one_p2);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F32, true, one, quarter_ulp, one);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F32, true, one, half_ulp, one_m_half);
+
+        // Overflow to +Inf, Inf arithmetic, and NaN propagation.
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F32, false, fmax, fmax_half, pinf);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F32, false, pinf, ninf, qnan);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F32, true, pinf, ninf, pinf);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F32, true, pinf, pinf, qnan);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F32, false, qnan, one, qnan);
+    }
+
+    machine check_f64_add_sub(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        let neg0: u64 = 9223372036854775808u64;
+        let min_sub: u64 = 1u64;
+        let max_sub: u64 = 4503599627370495u64;
+        let min_norm: u64 = 4503599627370496u64;
+        let two_min_norm: u64 = 9007199254740992u64;
+        let two_min_norm_m1: u64 = 9007199254740991u64;
+        let one: u64 = 4607182418800017408u64;
+        let neg_one: u64 = 13830554455654793216u64;
+        let one_p1: u64 = 4607182418800017409u64;
+        let one_p2: u64 = 4607182418800017410u64;
+        let half_ulp: u64 = 4368491638549381120u64; // 2^-53
+        let half_ulp_st: u64 = 4368491638549381121u64; // 2^-53 + sticky
+        let quarter_ulp: u64 = 4363988038922010624u64; // 2^-54
+        let one_m_half: u64 = 4607182418800017407u64; // 1.0 - 2^-53
+        let dmax: u64 = 9218868437227405311u64;
+        let dmax_half: u64 = 8980177656976769024u64; // 2^970 = 0.5 ulp at f64::MAX
+        let pinf: u64 = 9218868437227405312u64;
+        let ninf: u64 = 18442240474082181120u64;
+        let qnan: u64 = 9221120237041090560u64;
+
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F64, false, neg0, neg0, neg0);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F64, false, one, neg_one, 0u64);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F64, false, max_sub, min_sub, min_norm);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F64, true, two_min_norm, min_sub, two_min_norm_m1);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F64, false, one, half_ulp, one);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F64, false, one, half_ulp_st, one_p1);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F64, false, one_p1, half_ulp, one_p2);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F64, true, one, quarter_ulp, one);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F64, true, one, half_ulp, one_m_half);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F64, false, dmax, dmax_half, pinf);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F64, false, pinf, ninf, qnan);
+        check_one(code_buf, |operations|::ALPHA_FLOAT_F64, true, ninf, pinf, ninf);
+    }
+
+    machine check_one(
+        code_buf: @mutable [u8],
+        format: u8,
+        subtract: bool,
+        a: u64,
+        b: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        require_true(|operations|::emit_ieee_float_add_sub(@mutable tape_state, code_buf, 16u8, 16u8, 17u8, format, subtract));
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, 16u8);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, a, b, 16u8);
+                require_true(res.ok && res.value == expected);
+            }
+        }
+    }
+}
