@@ -12,6 +12,7 @@ use provider_runtime.omg as pr;
 use host_filesystem.omg as hfs;
 use host_platform_adapters.omg as hpa;
 use worker_loop_channel_and_loader.omg as wlcl;
+use native_worker_entrypoints.omg as nwe;
 
 public trait NativeWorkerTests {
     machine run()
@@ -1154,4 +1155,57 @@ public machine test_macos_gui_and_windows_proc_info_adapters()
     require_true(!|hpa|::validate_windows_logical_processor_info_return(false, 1024u64, 1i32, 320u32).ok);
     require_true(!|hpa|::validate_windows_logical_processor_info_return(true, 1024u64, 0i32, 320u32).ok);
     require_true(!|hpa|::validate_windows_logical_processor_info_return(true, 256u64, 1i32, 320u32).ok);
+}
+
+public machine test_wired_all_native_worker_entrypoints()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+{
+    // 1. host_filesystem
+    require_true(|nwe|::nw_validate_darwin_open_request(0u32, false) == |hfs|::DARWIN_OK);
+    require_true(|nwe|::nw_validate_darwin_open_request(|hfs|::DARWIN_WRITE_INTENT_FLAGS, false) == |hfs|::DARWIN_EACCES);
+
+    // 2. host_platform_adapters
+    require_true(|nwe|::nw_validate_windows_clock_selector(|hpa|::WINDOWS_CLOCK_REALTIME) == |hpa|::CLOCK_OK);
+    require_true(|nwe|::nw_validate_windows_clock_selector(999u32) == |hpa|::CLOCK_ERR_UNSUPPORTED_SELECTOR);
+
+    // 3. ipc_wire
+    mutable pkt: [u8; 32];
+    let w0: |wire|::PacketWriter = |nwe|::nw_packet_new(@mutable pkt[..], 1u8);
+    let w1: |wire|::PacketWriter = |nwe|::nw_packet_number(w0, @mutable pkt[..], 42u64);
+    let payload: [u8; 2] = [7u8, 8u8];
+    let w2: |wire|::PacketWriter = |nwe|::nw_packet_bytes(w1, @mutable pkt[..], @payload[..]);
+    require_true(w2.err == |wire|::WIRE_OK && w2.len > 1u64);
+
+    // 4. mapped_host_filesystem
+    require_true(|nwe|::nw_is_modeled_standard_descriptor(7u8, 1u64));
+    require_true(!|nwe|::nw_is_modeled_standard_descriptor(7u8, 3u64));
+
+    // 5. pointer_links_and_occurrences
+    require_true(|nwe|::nw_validate_home_pointer_range(64u64, 8u64, 16u64, 8u64));
+    require_true(!|nwe|::nw_validate_home_pointer_range(64u64, 8u64, 16u64, 0u64));
+    require_true(!|nwe|::nw_validate_home_pointer_range(64u64, 60u64, 8u64, 4u64));
+
+    // 6. private_fs_abi
+    require_true(|nwe|::nw_darwin_errno(11i64) == 35i32);
+    require_true(|nwe|::nw_darwin_errno(35i64) == 11i32);
+
+    // 7. private_fs_operations
+    let seek_ok: |pfo|::SeekResult = |nwe|::nw_compute_lseek_offset(0i64, 100i64, 12i64, |pfo|::SEEK_SET);
+    let seek_bad: |pfo|::SeekResult = |nwe|::nw_compute_lseek_offset(0i64, 100i64, 0i64, 99i64);
+    require_true(seek_ok.errno == 0i32 && seek_ok.next_offset == 12i64);
+    require_true(seek_bad.errno == |pfo|::FS_EINVAL);
+
+    // 8. provider_runtime
+    require_true(|nwe|::nw_validate_sponsor_timeout(1000u64));
+    require_true(!|nwe|::nw_validate_sponsor_timeout(0u64));
+
+    // 9. windows_mapped_filesystem
+    require_true(|nwe|::nw_is_windows_path_separator(47u8) && |nwe|::nw_is_windows_path_separator(92u8));
+    require_true(!|nwe|::nw_is_windows_path_separator(65u8));
+    require_true(|nwe|::nw_win32_to_nt_status(|wmf|::WIN32_ERROR_FILE_NOT_FOUND) == |wmf|::NT_STATUS_OBJECT_NAME_NOT_FOUND);
+
+    // 10. worker_loop_channel_and_loader
+    require_true(|nwe|::nw_classify_worker_request_tag(1u8) == |wlcl|::REQUEST_INSTALL);
+    require_true(|nwe|::nw_classify_worker_request_tag(255u8) == |wlcl|::REQUEST_UNKNOWN);
 }

@@ -15,8 +15,7 @@ machine require_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -173,4 +172,21 @@ public machine test_sponsor_lookup_policies_and_install_packet()
     let s1: |wire|::ByteReadResult = |wire|::cursor_byte(s0.cursor, @packet_buf[..]);
     require_true(s0.err == |wire|::WIRE_OK && s0.value == 9u8 && s1.err == |wire|::WIRE_OK && s1.value == 8u8);
     require_true(|wire|::cursor_finish(s1.cursor) == |wire|::WIRE_OK);
+}
+
+public machine test_wired_native_worker_entrypoints()
+    satisfies NativeSponsorTests::run
+    crashes? Trap
+{
+    // Positive twins across wired native_worker facade entrypoints.
+    require_true(|sponsor|::sponsor_worker_validate_timeout(5000u64));
+    require_true(|sponsor|::sponsor_worker_classify_request_tag(1u8) == 1u8);
+    require_true(|sponsor|::sponsor_worker_validate_home_pointer_range(64u64, 16u64, 8u64, 8u64));
+    require_true(|sponsor|::sponsor_worker_is_modeled_standard_descriptor(7u8, 2u64));
+
+    // Negative twins fail closed.
+    require_true(!|sponsor|::sponsor_worker_validate_timeout(0u64));
+    require_true(|sponsor|::sponsor_worker_classify_request_tag(255u8) == 0u8);
+    require_true(!|sponsor|::sponsor_worker_validate_home_pointer_range(64u64, 16u64, 8u64, 0u64));
+    require_true(!|sponsor|::sponsor_worker_is_modeled_standard_descriptor(7u8, 3u64));
 }
