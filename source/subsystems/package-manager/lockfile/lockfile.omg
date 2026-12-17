@@ -15,6 +15,7 @@ use {pm_lockfile_target_and_acceptance}/lockfile_target_validation.omg as ltv;
 use {pm_lockfile_target_and_acceptance}/occurrence_and_acceptance.omg as oa;
 use {pm_lockfile_text_and_framing}/acceptance_wire.omg as aw;
 use {pm_lockfile_text_and_framing}/lock_acceptance_and_budget.omg as lab;
+use {pm_lockfile_text_and_framing}/lockfile_wire.omg as lw;
 use {pm_lockfile_text_and_framing}/text_framing.omg as tf;
 use hex_and_canonical.omg as hc;
 use occurrence_roster.omg as oros;
@@ -420,4 +421,32 @@ public machine lockfile_recover_acceptance_section(
     ensures result.row_count <= rows_out.length
 {
     |aw|::recover_acceptance_section(text, maximum_rows, maximum_owned, rows_out)
+}
+
+public machine lockfile_encode_envelope(
+    targets: @[|lw|::CanonicalLockTarget],
+    target_count: u64,
+    occurrences: @[|lw|::CanonicalLockOccurrence],
+    section_pool: @[u8],
+    max_bytes: u64,
+    max_targets: u64,
+    output: @mutable [u8]
+) -> |lw|::LockfileEnvelopeEncodeResult
+    ensures result.written <= output.length
+{
+    |lw|::encode_lockfile_envelope(targets, target_count, occurrences, section_pool, max_bytes, max_targets, output)
+}
+
+public machine lockfile_recover_envelope(
+    text: @[u8],
+    max_bytes: u64,
+    max_targets: u64,
+    max_occurrences_per_target: u64,
+    targets_out: @mutable [|lw|::CanonicalLockTarget],
+    occurrences_out: @mutable [|lw|::CanonicalLockOccurrence]
+) -> |lw|::LockfileEnvelopeRecoveryResult
+    ensures result.target_count <= targets_out.length
+    ensures result.occurrence_count <= occurrences_out.length
+{
+    |lw|::recover_lockfile_envelope(text, max_bytes, max_targets, max_occurrences_per_target, targets_out, occurrences_out)
 }

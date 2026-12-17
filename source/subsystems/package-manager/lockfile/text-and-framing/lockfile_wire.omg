@@ -1,0 +1,1419 @@
+// Canonical byte-exact encoder and streaming recovery parser for top-level
+// `omega_lock 4` project lockfiles.
+// Mirrors `source-rust/subsystems/package-manager/lockfile/text/{writer.rs,reader.rs,framing.rs}`:
+//   - Gates on exact `omega_lock 4\n` header with no CRLF or trailing bytes.
+//   - Encodes and recovers `targets <N>\n` (`N >= 1`) in strict lexicographic
+//     canonical `TargetProfile` identity order (`1..=15`).
+//   - Emits and validates verbatim length-delimited `source`, `acceptance`,
+//     `compilation`, and `decisions` sections with `section_terminator = false`
+//     (no trailing LF after section payloads) and per-section byte ceilings.
+//   - Parses exact 4-field `occurrence <index> <purpose> <execution|none> <target>\n`
+//     rows with canonical decimal package indices and closed profile/purpose sets.
+
+public const MAXIMUM_LOCKFILE_BYTES: u64 = 16777216u64;
+public const MAXIMUM_SOURCE_BYTES: u64 = 67108864u64;
+public const MAXIMUM_POLICY_TEXT_BYTES: u64 = 33554432u64;
+public const MAXIMUM_DECISION_BYTES: u64 = 8388608u64;
+public const MIN_TARGET_ENVELOPE_BYTES: u64 = 56u64;
+
+public const LOCK_WIRE_OK: u64 = 0u64;
+public const LOCK_WIRE_ERR_BYTE_LIMIT: u64 = 1u64;
+public const LOCK_WIRE_ERR_UNSUPPORTED_VERSION: u64 = 2u64;
+public const LOCK_WIRE_ERR_EMPTY_TARGETS: u64 = 3u64;
+public const LOCK_WIRE_ERR_TARGET_ORDER: u64 = 4u64;
+public const LOCK_WIRE_ERR_TARGET_MISMATCH: u64 = 5u64;
+public const LOCK_WIRE_ERR_COUNT_LIMIT: u64 = 6u64;
+public const LOCK_WIRE_ERR_INVALID_FRAMING: u64 = 7u64;
+public const LOCK_WIRE_ERR_CAPACITY: u64 = 8u64;
+
+// Canonical TargetProfile IDs ordered strictly by lexicographic identity string.
+public const PROFILE_NONE: u8 = 0u8;
+public const PROFILE_ALPHA_BOOTSTRAP: u8 = 1u8;
+public const PROFILE_CROSS_PLATFORM_CLI: u8 = 2u8;
+public const PROFILE_LINUX_ARM64: u8 = 3u8;
+public const PROFILE_LINUX_X64: u8 = 4u8;
+public const PROFILE_LOCAL_UNCHECKED: u8 = 5u8;
+public const PROFILE_MACOS_ARM64: u8 = 6u8;
+public const PROFILE_MACOS_X64: u8 = 7u8;
+public const PROFILE_UEFI_X64: u8 = 8u8;
+public const PROFILE_WASM32_FREESTANDING: u8 = 9u8;
+public const PROFILE_WASM32_WASI: u8 = 10u8;
+public const PROFILE_WASM32_WASI_P2: u8 = 11u8;
+public const PROFILE_WASM64_FREESTANDING: u8 = 12u8;
+public const PROFILE_WASM64_WASI: u8 = 13u8;
+public const PROFILE_WINDOWS_ARM64: u8 = 14u8;
+public const PROFILE_WINDOWS_X64: u8 = 15u8;
+
+public const PURPOSE_PRODUCT: u8 = 0u8;
+public const PURPOSE_BUILD: u8 = 1u8;
+public const PURPOSE_INVALID: u8 = 255u8;
+
+const ASCII_LF: u8 = 10u8;
+const ASCII_SPACE: u8 = 32u8;
+const ASCII_ZERO: u8 = 48u8;
+const ASCII_NINE: u8 = 57u8;
+const U64_MAX_DIV_10: u64 = 1844674407370955161u64;
+const U64_MAX_MOD_10: u64 = 5u64;
+
+public data CanonicalLockOccurrence [copy] {
+    package_index: u64;
+    purpose: u8;
+    execution_profile: u8;
+    checked_target_profile: u8;
+    acceptance_offset: u64;
+    acceptance_length: u64;
+    compilation_offset: u64;
+    compilation_length: u64;
+}
+
+public data CanonicalLockTarget [copy] {
+    target_profile: u8;
+    source_offset: u64;
+    source_length: u64;
+    occurrences_start: u64;
+    occurrences_count: u64;
+    decisions_offset: u64;
+    decisions_length: u64;
+}
+
+public data LockfileEnvelopeEncodeResult [copy] {
+    status: u64;
+    written: u64;
+}
+
+public data LockfileEnvelopeRecoveryResult [copy] {
+    status: u64;
+    target_count: u64;
+    occurrence_count: u64;
+}
+
+data WriteCursor [copy] {
+    ok: bool;
+    pos: u64;
+}
+
+data LineSplit [copy] {
+    found: bool;
+    line_end: u64;
+    next_offset: u64;
+}
+
+data SpaceSplit [copy] {
+    found: bool;
+    space_pos: u64;
+    next_pos: u64;
+}
+
+data U64ParseResult [copy] {
+    ok: bool;
+    overflow: bool;
+    value: u64;
+}
+
+data CountReadResult [copy] {
+    status: u64;
+    value: u64;
+    next_offset: u64;
+}
+
+data SectionReadResult [copy] {
+    status: u64;
+    payload_offset: u64;
+    payload_length: u64;
+    next_offset: u64;
+}
+
+data OccLoopResult [copy] {
+    status: u64;
+    next_offset: u64;
+    next_occ_out: u64;
+}
+
+data TargetLoopResult [copy] {
+    status: u64;
+    next_offset: u64;
+    target_count: u64;
+    occurrence_count: u64;
+}
+
+public machine is_valid_profile(
+    profile: u8
+) -> bool {
+    profile >= PROFILE_ALPHA_BOOTSTRAP && profile <= PROFILE_WINDOWS_X64
+}
+
+public machine profile_identity_bytes(
+    profile: u8
+) -> @[u8] {
+    match {
+        profile == PROFILE_ALPHA_BOOTSTRAP -> "omega.target-profile.v1:alpha_bootstrap",
+        profile == PROFILE_CROSS_PLATFORM_CLI -> "omega.target-profile.v1:cross_platform_cli",
+        profile == PROFILE_LINUX_ARM64 -> "omega.target-profile.v1:linux_arm64",
+        profile == PROFILE_LINUX_X64 -> "omega.target-profile.v1:linux_x86_64",
+        profile == PROFILE_LOCAL_UNCHECKED -> "omega.target-profile.v1:local_unchecked",
+        profile == PROFILE_MACOS_ARM64 -> "omega.target-profile.v1:macos_arm64",
+        profile == PROFILE_MACOS_X64 -> "omega.target-profile.v1:macos_x86_64",
+        profile == PROFILE_UEFI_X64 -> "omega.target-profile.v1:uefi_x86_64",
+        profile == PROFILE_WASM32_FREESTANDING -> "omega.target-profile.v1:wasm32_freestanding",
+        profile == PROFILE_WASM32_WASI -> "omega.target-profile.v1:wasm32_wasi",
+        profile == PROFILE_WASM32_WASI_P2 -> "omega.target-profile.v1:wasm32_wasi_p2",
+        profile == PROFILE_WASM64_FREESTANDING -> "omega.target-profile.v1:wasm64_freestanding",
+        profile == PROFILE_WASM64_WASI -> "omega.target-profile.v1:wasm64_wasi",
+        profile == PROFILE_WINDOWS_ARM64 -> "omega.target-profile.v1:windows_arm64",
+        profile == PROFILE_WINDOWS_X64 -> "omega.target-profile.v1:windows_x86_64",
+        _ -> ""
+    }
+}
+
+public machine purpose_name_bytes(
+    purpose: u8
+) -> @[u8] {
+    match {
+        purpose == PURPOSE_PRODUCT -> "product",
+        purpose == PURPOSE_BUILD -> "build",
+        _ -> ""
+    }
+}
+
+machine bytes_equal_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= a.length && a.length == b.length
+    terminates by a.length - idx
+{
+    transition idx == a.length {
+        true -> true,
+        false ->
+            match a[idx] == b[idx] {
+                false -> false,
+                true -> bytes_equal_loop(a, b, idx + 1u64)
+            }
+    }
+}
+
+machine bytes_equal(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    match a.length == b.length {
+        false -> false,
+        true -> bytes_equal_loop(a, b, 0u64)
+    }
+}
+
+public machine parse_profile_identity(
+    bytes: @[u8]
+) -> u8 {
+    match {
+        bytes_equal(bytes, "omega.target-profile.v1:alpha_bootstrap") -> PROFILE_ALPHA_BOOTSTRAP,
+        bytes_equal(bytes, "omega.target-profile.v1:cross_platform_cli") -> PROFILE_CROSS_PLATFORM_CLI,
+        bytes_equal(bytes, "omega.target-profile.v1:linux_arm64") -> PROFILE_LINUX_ARM64,
+        bytes_equal(bytes, "omega.target-profile.v1:linux_x86_64") -> PROFILE_LINUX_X64,
+        bytes_equal(bytes, "omega.target-profile.v1:local_unchecked") -> PROFILE_LOCAL_UNCHECKED,
+        bytes_equal(bytes, "omega.target-profile.v1:macos_arm64") -> PROFILE_MACOS_ARM64,
+        bytes_equal(bytes, "omega.target-profile.v1:macos_x86_64") -> PROFILE_MACOS_X64,
+        bytes_equal(bytes, "omega.target-profile.v1:uefi_x86_64") -> PROFILE_UEFI_X64,
+        bytes_equal(bytes, "omega.target-profile.v1:wasm32_freestanding") -> PROFILE_WASM32_FREESTANDING,
+        bytes_equal(bytes, "omega.target-profile.v1:wasm32_wasi") -> PROFILE_WASM32_WASI,
+        bytes_equal(bytes, "omega.target-profile.v1:wasm32_wasi_p2") -> PROFILE_WASM32_WASI_P2,
+        bytes_equal(bytes, "omega.target-profile.v1:wasm64_freestanding") -> PROFILE_WASM64_FREESTANDING,
+        bytes_equal(bytes, "omega.target-profile.v1:wasm64_wasi") -> PROFILE_WASM64_WASI,
+        bytes_equal(bytes, "omega.target-profile.v1:windows_arm64") -> PROFILE_WINDOWS_ARM64,
+        bytes_equal(bytes, "omega.target-profile.v1:windows_x86_64") -> PROFILE_WINDOWS_X64,
+        _ -> PROFILE_NONE
+    }
+}
+
+public machine parse_purpose_name(
+    bytes: @[u8]
+) -> u8 {
+    match {
+        bytes_equal(bytes, "product") -> PURPOSE_PRODUCT,
+        bytes_equal(bytes, "build") -> PURPOSE_BUILD,
+        _ -> PURPOSE_INVALID
+    }
+}
+
+machine write_bytes_loop(
+    src: @[u8],
+    dst: @mutable [u8],
+    dst_off: u64,
+    idx: u64
+)
+    requires dst_off <= dst.length
+    requires src.length <= dst.length - dst_off
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx == src.length {
+        true -> {},
+        false -> {
+            dst[dst_off + idx] = src[idx];
+            write_bytes_loop(src, dst, dst_off, idx + 1u64)
+        }
+    }
+}
+
+machine write_slice(
+    dst: @mutable [u8],
+    pos: u64,
+    limit: u64,
+    src: @[u8]
+) -> WriteCursor
+    requires pos <= dst.length
+    requires limit <= dst.length
+    requires pos <= limit
+    ensures result.pos <= limit
+{
+    match src.length <= limit - pos && src.length <= dst.length - pos {
+        false -> WriteCursor { ok: false, pos: pos },
+        true -> {
+            write_bytes_loop(src, dst, pos, 0u64);
+            WriteCursor { ok: true, pos: pos + src.length }
+        }
+    }
+}
+
+machine write_byte(
+    dst: @mutable [u8],
+    pos: u64,
+    limit: u64,
+    byte: u8
+) -> WriteCursor
+    requires pos <= dst.length
+    requires limit <= dst.length
+    requires pos <= limit
+    ensures result.pos <= limit
+{
+    match pos < limit {
+        false -> WriteCursor { ok: false, pos: pos },
+        true -> {
+            dst[pos] = byte;
+            WriteCursor { ok: true, pos: pos + 1u64 }
+        }
+    }
+}
+
+machine format_u64_digits(
+    value: u64,
+    buf: @mutable [u8; 20],
+    cursor: u64,
+    steps: u64
+) -> u64
+    requires cursor <= 20u64
+    requires steps <= cursor
+    ensures result <= 20u64
+    terminates by steps
+{
+    transition steps == 0u64 {
+        true -> cursor,
+        false -> {
+            let next_pos: u64 = cursor - 1u64;
+            buf[next_pos] = ASCII_ZERO + ((value % 10u64) as u8);
+            let rem: u64 = value / 10u64;
+            match rem == 0u64 {
+                true -> next_pos,
+                false -> format_u64_digits(rem, buf, next_pos, steps - 1u64)
+            }
+        }
+    }
+}
+
+machine write_u64_decimal(
+    dst: @mutable [u8],
+    pos: u64,
+    limit: u64,
+    value: u64
+) -> WriteCursor
+    requires pos <= dst.length
+    requires limit <= dst.length
+    requires pos <= limit
+    ensures result.pos <= limit
+{
+    mutable digits: [u8; 20] = zero_value::<[u8; 20]>();
+    let start: u64 = format_u64_digits(value, @mutable digits, 20u64, 20u64);
+    write_slice(dst, pos, limit, @digits[start..20u64])
+}
+
+machine write_row_str(
+    dst: @mutable [u8],
+    pos: u64,
+    limit: u64,
+    label: @[u8],
+    value: @[u8]
+) -> WriteCursor
+    requires pos <= dst.length
+    requires limit <= dst.length
+    requires pos <= limit
+    ensures result.pos <= limit
+{
+    let c1: WriteCursor = write_slice(dst, pos, limit, label);
+    match c1.ok {
+        false -> c1,
+        true -> {
+            let c2: WriteCursor = write_byte(dst, c1.pos, limit, ASCII_SPACE);
+            match c2.ok {
+                false -> c2,
+                true -> {
+                    let c3: WriteCursor = write_slice(dst, c2.pos, limit, value);
+                    match c3.ok {
+                        false -> c3,
+                        true -> write_byte(dst, c3.pos, limit, ASCII_LF)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_row_u64(
+    dst: @mutable [u8],
+    pos: u64,
+    limit: u64,
+    label: @[u8],
+    value: u64
+) -> WriteCursor
+    requires pos <= dst.length
+    requires limit <= dst.length
+    requires pos <= limit
+    ensures result.pos <= limit
+{
+    let c1: WriteCursor = write_slice(dst, pos, limit, label);
+    match c1.ok {
+        false -> c1,
+        true -> {
+            let c2: WriteCursor = write_byte(dst, c1.pos, limit, ASCII_SPACE);
+            match c2.ok {
+                false -> c2,
+                true -> {
+                    let c3: WriteCursor = write_u64_decimal(dst, c2.pos, limit, value);
+                    match c3.ok {
+                        false -> c3,
+                        true -> write_byte(dst, c3.pos, limit, ASCII_LF)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Writes `<label> <len>\n<payload>` with no trailing LF (matches `LOCK.section_terminator == false`).
+machine write_section_from_pool(
+    dst: @mutable [u8],
+    pos: u64,
+    limit: u64,
+    label: @[u8],
+    pool: @[u8],
+    offset: u64,
+    length: u64,
+    max_section_bytes: u64
+) -> WriteCursor
+    requires pos <= dst.length
+    requires limit <= dst.length
+    requires pos <= limit
+    ensures result.pos <= limit
+{
+    match length > max_section_bytes || offset > pool.length || length > pool.length - offset {
+        true -> WriteCursor { ok: false, pos: pos },
+        false -> {
+            let c1: WriteCursor = write_row_u64(dst, pos, limit, label, length);
+            match c1.ok {
+                false -> c1,
+                true -> write_slice(dst, c1.pos, limit, @pool[offset..(offset + length)])
+            }
+        }
+    }
+}
+
+machine encode_occurrence_row(
+    dst: @mutable [u8],
+    pos: u64,
+    limit: u64,
+    occ: CanonicalLockOccurrence,
+    pool: @[u8]
+) -> LockfileEnvelopeEncodeResult
+    requires pos <= dst.length
+    requires limit <= dst.length
+    requires pos <= limit
+    ensures result.written <= limit
+{
+    let purpose_text: @[u8] = purpose_name_bytes(occ.purpose);
+    match purpose_text.length == 0u64 {
+        true -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_INVALID_FRAMING, written: 0u64 },
+        false ->
+            match !is_valid_profile(occ.checked_target_profile) || (occ.execution_profile != PROFILE_NONE && !is_valid_profile(occ.execution_profile)) {
+                true -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_TARGET_MISMATCH, written: 0u64 },
+                false -> {
+                    let exec_text: @[u8] = match occ.execution_profile == PROFILE_NONE {
+                        true -> "none",
+                        false -> profile_identity_bytes(occ.execution_profile)
+                    };
+                    let target_text: @[u8] = profile_identity_bytes(occ.checked_target_profile);
+                    let c1: WriteCursor = write_slice(dst, pos, limit, "occurrence ");
+                    match c1.ok {
+                        false -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_BYTE_LIMIT, written: 0u64 },
+                        true -> {
+                            let c2: WriteCursor = write_u64_decimal(dst, c1.pos, limit, occ.package_index);
+                            match c2.ok {
+                                false -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_BYTE_LIMIT, written: 0u64 },
+                                true -> {
+                                    let c3: WriteCursor = write_byte(dst, c2.pos, limit, ASCII_SPACE);
+                                    match c3.ok {
+                                        false -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_BYTE_LIMIT, written: 0u64 },
+                                        true -> {
+                                            let c4: WriteCursor = write_slice(dst, c3.pos, limit, purpose_text);
+                                            match c4.ok {
+                                                false -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_BYTE_LIMIT, written: 0u64 },
+                                                true -> {
+                                                    let c5: WriteCursor = write_byte(dst, c4.pos, limit, ASCII_SPACE);
+                                                    match c5.ok {
+                                                        false -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_BYTE_LIMIT, written: 0u64 },
+                                                        true -> {
+                                                            let c6: WriteCursor = write_slice(dst, c5.pos, limit, exec_text);
+                                                            match c6.ok {
+                                                                false -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_BYTE_LIMIT, written: 0u64 },
+                                                                true -> {
+                                                                    let c7: WriteCursor = write_byte(dst, c6.pos, limit, ASCII_SPACE);
+                                                                    match c7.ok {
+                                                                        false ->
+                                                                            LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_BYTE_LIMIT, written: 0u64 },
+                                                                        true -> {
+                                                                            let c8: WriteCursor = write_slice(dst, c7.pos, limit, target_text);
+                                                                            match c8.ok {
+                                                                                false ->
+                                                                                    LockfileEnvelopeEncodeResult {
+                                                                                        status: LOCK_WIRE_ERR_BYTE_LIMIT,
+                                                                                        written: 0u64
+                                                                                    },
+                                                                                true -> {
+                                                                                    let c9: WriteCursor = write_byte(dst, c8.pos, limit, ASCII_LF);
+                                                                                    match c9.ok {
+                                                                                        false ->
+                                                                                            LockfileEnvelopeEncodeResult {
+                                                                                                status: LOCK_WIRE_ERR_BYTE_LIMIT,
+                                                                                                written: 0u64
+                                                                                            },
+                                                                                        true -> {
+                                                                                            let c10: WriteCursor = write_section_from_pool(
+                                                                                                dst,
+                                                                                                c9.pos,
+                                                                                                limit,
+                                                                                                "acceptance",
+                                                                                                pool,
+                                                                                                occ.acceptance_offset,
+                                                                                                occ.acceptance_length,
+                                                                                                MAXIMUM_POLICY_TEXT_BYTES
+                                                                                            );
+                                                                                            match c10.ok {
+                                                                                                false ->
+                                                                                                    LockfileEnvelopeEncodeResult {
+                                                                                                        status: LOCK_WIRE_ERR_BYTE_LIMIT,
+                                                                                                        written: 0u64
+                                                                                                    },
+                                                                                                true -> {
+                                                                                                    let c11: WriteCursor = write_section_from_pool(
+                                                                                                        dst,
+                                                                                                        c10.pos,
+                                                                                                        limit,
+                                                                                                        "compilation",
+                                                                                                        pool,
+                                                                                                        occ.compilation_offset,
+                                                                                                        occ.compilation_length,
+                                                                                                        MAXIMUM_POLICY_TEXT_BYTES
+                                                                                                    );
+                                                                                                    match c11.ok {
+                                                                                                        false ->
+                                                                                                            LockfileEnvelopeEncodeResult {
+                                                                                                                status: LOCK_WIRE_ERR_BYTE_LIMIT,
+                                                                                                                written: 0u64
+                                                                                                            },
+                                                                                                        true ->
+                                                                                                            LockfileEnvelopeEncodeResult {
+                                                                                                                status: LOCK_WIRE_OK,
+                                                                                                                written: c11.pos
+                                                                                                            }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine encode_occurrences_loop(
+    occurrences: @[CanonicalLockOccurrence],
+    occ_idx: u64,
+    occ_end: u64,
+    pool: @[u8],
+    dst: @mutable [u8],
+    pos: u64,
+    limit: u64
+) -> LockfileEnvelopeEncodeResult
+    requires occ_idx <= occ_end && occ_end <= occurrences.length
+    requires pos <= dst.length && limit <= dst.length && pos <= limit
+    ensures result.written <= limit
+    terminates by occ_end - occ_idx
+{
+    transition occ_idx == occ_end {
+        true -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_OK, written: pos },
+        false -> {
+            let step: LockfileEnvelopeEncodeResult = encode_occurrence_row(dst, pos, limit, occurrences[occ_idx], pool);
+            match step.status == LOCK_WIRE_OK {
+                false -> step,
+                true -> encode_occurrences_loop(occurrences, occ_idx + 1u64, occ_end, pool, dst, step.written, limit)
+            }
+        }
+    }
+}
+
+machine encode_targets_loop(
+    targets: @[CanonicalLockTarget],
+    target_idx: u64,
+    target_count: u64,
+    prev_profile: u8,
+    occurrences: @[CanonicalLockOccurrence],
+    pool: @[u8],
+    dst: @mutable [u8],
+    pos: u64,
+    limit: u64
+) -> LockfileEnvelopeEncodeResult
+    requires target_idx <= target_count && target_count <= targets.length
+    requires pos <= dst.length && limit <= dst.length && pos <= limit
+    ensures result.written <= limit
+    terminates by target_count - target_idx
+{
+    transition target_idx == target_count {
+        true -> {
+            let end_cur: WriteCursor = write_slice(dst, pos, limit, "end\n");
+            match end_cur.ok {
+                false -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_BYTE_LIMIT, written: 0u64 },
+                true -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_OK, written: end_cur.pos }
+            }
+        },
+        false -> {
+            let target: CanonicalLockTarget = targets[target_idx];
+            match !is_valid_profile(target.target_profile) {
+                true -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_TARGET_MISMATCH, written: 0u64 },
+                false ->
+                    match target_idx > 0u64 && target.target_profile <= prev_profile {
+                        true -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_TARGET_ORDER, written: 0u64 },
+                        false ->
+                            match target.occurrences_start > occurrences.length || target.occurrences_count > occurrences.length - target.occurrences_start {
+                                true -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_INVALID_FRAMING, written: 0u64 },
+                                false -> {
+                                    let profile_text: @[u8] = profile_identity_bytes(target.target_profile);
+                                    let c1: WriteCursor = write_row_str(dst, pos, limit, "target", profile_text);
+                                    match c1.ok {
+                                        false -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_BYTE_LIMIT, written: 0u64 },
+                                        true -> {
+                                            let c2: WriteCursor = write_section_from_pool(
+                                                dst,
+                                                c1.pos,
+                                                limit,
+                                                "source",
+                                                pool,
+                                                target.source_offset,
+                                                target.source_length,
+                                                MAXIMUM_SOURCE_BYTES
+                                            );
+                                            match c2.ok {
+                                                false -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_BYTE_LIMIT, written: 0u64 },
+                                                true -> {
+                                                    let c3: WriteCursor = write_row_u64(dst, c2.pos, limit, "occurrences", target.occurrences_count);
+                                                    match c3.ok {
+                                                        false -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_BYTE_LIMIT, written: 0u64 },
+                                                        true -> {
+                                                            let occ_res: LockfileEnvelopeEncodeResult = encode_occurrences_loop(
+                                                                occurrences,
+                                                                target.occurrences_start,
+                                                                target.occurrences_start + target.occurrences_count,
+                                                                pool,
+                                                                dst,
+                                                                c3.pos,
+                                                                limit
+                                                            );
+                                                            match occ_res.status == LOCK_WIRE_OK {
+                                                                false -> occ_res,
+                                                                true -> {
+                                                                    let c4: WriteCursor = write_section_from_pool(
+                                                                        dst,
+                                                                        occ_res.written,
+                                                                        limit,
+                                                                        "decisions",
+                                                                        pool,
+                                                                        target.decisions_offset,
+                                                                        target.decisions_length,
+                                                                        MAXIMUM_DECISION_BYTES
+                                                                    );
+                                                                    match c4.ok {
+                                                                        false ->
+                                                                            LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_BYTE_LIMIT, written: 0u64 },
+                                                                        true -> {
+                                                                            let c5: WriteCursor = write_slice(dst, c4.pos, limit, "end_target\n");
+                                                                            match c5.ok {
+                                                                                false ->
+                                                                                    LockfileEnvelopeEncodeResult {
+                                                                                        status: LOCK_WIRE_ERR_BYTE_LIMIT,
+                                                                                        written: 0u64
+                                                                                    },
+                                                                                true ->
+                                                                                    encode_targets_loop(
+                                                                                        targets,
+                                                                                        target_idx + 1u64,
+                                                                                        target_count,
+                                                                                        target.target_profile,
+                                                                                        occurrences,
+                                                                                        pool,
+                                                                                        dst,
+                                                                                        c5.pos,
+                                                                                        limit
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Zero-allocation canonical `omega_lock 4` envelope encoder mirroring
+// `source-rust/subsystems/package-manager/lockfile/text/writer.rs`.
+public machine encode_lockfile_envelope(
+    targets: @[CanonicalLockTarget],
+    target_count: u64,
+    occurrences: @[CanonicalLockOccurrence],
+    section_pool: @[u8],
+    max_bytes: u64,
+    max_targets: u64,
+    output: @mutable [u8]
+) -> LockfileEnvelopeEncodeResult
+    ensures result.written <= output.length
+{
+    match target_count == 0u64 {
+        true -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_EMPTY_TARGETS, written: 0u64 },
+        false ->
+            match target_count > max_targets {
+                true -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_COUNT_LIMIT, written: 0u64 },
+                false ->
+                    match target_count > targets.length {
+                        true -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_CAPACITY, written: 0u64 },
+                        false -> {
+                            let effective_limit: u64 = match max_bytes <= output.length {
+                                true -> max_bytes,
+                                false -> output.length
+                            };
+                            let c1: WriteCursor = write_slice(output, 0u64, effective_limit, "omega_lock 4\n");
+                            match c1.ok {
+                                false -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_BYTE_LIMIT, written: 0u64 },
+                                true -> {
+                                    let c2: WriteCursor = write_row_u64(output, c1.pos, effective_limit, "targets", target_count);
+                                    match c2.ok {
+                                        false -> LockfileEnvelopeEncodeResult { status: LOCK_WIRE_ERR_BYTE_LIMIT, written: 0u64 },
+                                        true ->
+                                            encode_targets_loop(
+                                                targets,
+                                                0u64,
+                                                target_count,
+                                                PROFILE_NONE,
+                                                occurrences,
+                                                section_pool,
+                                                output,
+                                                c2.pos,
+                                                effective_limit
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// --- Streaming recovery decoder mirroring `lockfile/text/reader.rs` ---
+
+machine find_lf_loop(
+    text: @[u8],
+    pos: u64
+) -> LineSplit
+    requires pos <= text.length
+    ensures !result.found || (result.line_end >= pos && result.line_end < text.length && result.next_offset == result.line_end + 1u64)
+    terminates by text.length - pos
+{
+    transition pos == text.length {
+        true -> LineSplit { found: false, line_end: pos, next_offset: pos },
+        false ->
+            match text[pos] == ASCII_LF {
+                true -> LineSplit { found: true, line_end: pos, next_offset: pos + 1u64 },
+                false -> find_lf_loop(text, pos + 1u64)
+            }
+    }
+}
+
+machine find_space_loop(
+    slice: @[u8],
+    pos: u64
+) -> SpaceSplit
+    requires pos <= slice.length
+    ensures result.space_pos >= pos && result.space_pos <= slice.length
+    ensures result.next_pos >= result.space_pos && result.next_pos <= slice.length
+    terminates by slice.length - pos
+{
+    transition pos == slice.length {
+        true -> SpaceSplit { found: false, space_pos: pos, next_pos: pos },
+        false ->
+            match slice[pos] == ASCII_SPACE {
+                true -> SpaceSplit { found: true, space_pos: pos, next_pos: pos + 1u64 },
+                false -> find_space_loop(slice, pos + 1u64)
+            }
+    }
+}
+
+machine parse_canonical_u64_loop(
+    bytes: @[u8],
+    idx: u64,
+    acc: u64
+) -> U64ParseResult
+    requires idx <= bytes.length
+    terminates by bytes.length - idx
+{
+    transition idx == bytes.length {
+        true -> U64ParseResult { ok: true, overflow: false, value: acc },
+        false -> {
+            let b: u8 = bytes[idx];
+            match b < ASCII_ZERO || b > ASCII_NINE {
+                true -> U64ParseResult { ok: false, overflow: false, value: 0u64 },
+                false -> {
+                    let digit: u64 = (b - ASCII_ZERO) as u64;
+                    match acc > U64_MAX_DIV_10 || (acc == U64_MAX_DIV_10 && digit > U64_MAX_MOD_10) {
+                        true -> U64ParseResult { ok: false, overflow: true, value: 0u64 },
+                        false -> parse_canonical_u64_loop(bytes, idx + 1u64, acc * 10u64 + digit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_canonical_u64_strict(
+    bytes: @[u8]
+) -> U64ParseResult {
+    match bytes.length == 0u64 || bytes.length > 20u64 || (bytes.length > 1u64 && bytes[0u64] == ASCII_ZERO) {
+        true -> U64ParseResult { ok: false, overflow: false, value: 0u64 },
+        false -> parse_canonical_u64_loop(bytes, 0u64, 0u64)
+    }
+}
+
+machine read_count_row(
+    text: @[u8],
+    pos: u64,
+    expected_label: @[u8],
+    maximum: u64
+) -> CountReadResult
+    requires pos <= text.length
+    ensures result.next_offset <= text.length
+{
+    let line: LineSplit = find_lf_loop(text, pos);
+    match !line.found {
+        true -> CountReadResult {
+                status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                value: 0u64,
+                next_offset: pos
+            },
+        false -> {
+            let row: @[u8] = @text[pos..line.line_end];
+            let sp: SpaceSplit = find_space_loop(row, 0u64);
+            match !sp.found {
+                true -> CountReadResult {
+                        status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                        value: 0u64,
+                        next_offset: pos
+                    },
+                false ->
+                    match !bytes_equal(@row[0u64..sp.space_pos], expected_label) {
+                        true -> CountReadResult {
+                                status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                value: 0u64,
+                                next_offset: pos
+                            },
+                        false -> {
+                            let parsed: U64ParseResult = parse_canonical_u64_strict(@row[sp.next_pos..row.length]);
+                            match !parsed.ok {
+                                true -> CountReadResult {
+                                        status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                        value: 0u64,
+                                        next_offset: pos
+                                    },
+                                false ->
+                                    match parsed.value > maximum {
+                                        true -> CountReadResult {
+                                                status: LOCK_WIRE_ERR_COUNT_LIMIT,
+                                                value: 0u64,
+                                                next_offset: pos
+                                            },
+                                        false -> CountReadResult {
+                                                status: LOCK_WIRE_OK,
+                                                value: parsed.value,
+                                                next_offset: line.next_offset
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine read_section_span(
+    text: @[u8],
+    pos: u64,
+    expected_label: @[u8],
+    maximum_section_bytes: u64
+) -> SectionReadResult
+    requires pos <= text.length
+    ensures result.next_offset <= text.length
+{
+    let hdr: CountReadResult = read_count_row(text, pos, expected_label, maximum_section_bytes);
+    match hdr.status != LOCK_WIRE_OK {
+        true -> SectionReadResult {
+                status: hdr.status,
+                payload_offset: 0u64,
+                payload_length: 0u64,
+                next_offset: pos
+            },
+        false ->
+            match hdr.value > text.length - hdr.next_offset {
+                true -> SectionReadResult {
+                        status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                        payload_offset: 0u64,
+                        payload_length: 0u64,
+                        next_offset: pos
+                    },
+                false ->
+                    SectionReadResult {
+                        status: LOCK_WIRE_OK,
+                        payload_offset: hdr.next_offset,
+                        payload_length: hdr.value,
+                        next_offset: hdr.next_offset + hdr.value
+                    }
+            }
+    }
+}
+
+machine recover_one_occurrence(
+    text: @[u8],
+    pos: u64,
+    occ_out_idx: u64,
+    occurrences_out: @mutable [CanonicalLockOccurrence]
+) -> OccLoopResult
+    requires pos <= text.length
+    requires occ_out_idx < occurrences_out.length
+    ensures result.next_offset <= text.length
+    ensures result.next_occ_out <= occurrences_out.length
+{
+    let line: LineSplit = find_lf_loop(text, pos);
+    match !line.found {
+        true -> OccLoopResult {
+                status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                next_offset: pos,
+                next_occ_out: occ_out_idx
+            },
+        false -> {
+            let row: @[u8] = @text[pos..line.line_end];
+            // Expect exact 5 space-separated tokens: "occurrence", <index>, <purpose>, <execution|none>, <checked_target>
+            let sp0: SpaceSplit = find_space_loop(row, 0u64);
+            match !sp0.found || !bytes_equal(@row[0u64..sp0.space_pos], "occurrence") {
+                true -> OccLoopResult {
+                        status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                        next_offset: pos,
+                        next_occ_out: occ_out_idx
+                    },
+                false -> {
+                    let f1_start: u64 = sp0.next_pos;
+                    let sp1: SpaceSplit = find_space_loop(row, f1_start);
+                    match !sp1.found {
+                        true -> OccLoopResult {
+                                status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                next_offset: pos,
+                                next_occ_out: occ_out_idx
+                            },
+                        false -> {
+                            let pkg_idx: U64ParseResult = parse_canonical_u64_strict(@row[f1_start..sp1.space_pos]);
+                            match !pkg_idx.ok {
+                                true -> OccLoopResult {
+                                        status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                        next_offset: pos,
+                                        next_occ_out: occ_out_idx
+                                    },
+                                false -> {
+                                    let f2_start: u64 = sp1.next_pos;
+                                    let sp2: SpaceSplit = find_space_loop(row, f2_start);
+                                    match !sp2.found {
+                                        true -> OccLoopResult {
+                                                status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                                next_offset: pos,
+                                                next_occ_out: occ_out_idx
+                                            },
+                                        false -> {
+                                            let purpose: u8 = parse_purpose_name(@row[f2_start..sp2.space_pos]);
+                                            match purpose == PURPOSE_INVALID {
+                                                true -> OccLoopResult {
+                                                        status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                                        next_offset: pos,
+                                                        next_occ_out: occ_out_idx
+                                                    },
+                                                false -> {
+                                                    let f3_start: u64 = sp2.next_pos;
+                                                    let sp3: SpaceSplit = find_space_loop(row, f3_start);
+                                                    match !sp3.found {
+                                                        true ->
+                                                            OccLoopResult {
+                                                                status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                                                next_offset: pos,
+                                                                next_occ_out: occ_out_idx
+                                                            },
+                                                        false -> {
+                                                            let exec_slice: @[u8] = @row[f3_start..sp3.space_pos];
+                                                            let exec_is_none: bool = bytes_equal(exec_slice, "none");
+                                                            let exec_profile: u8 = match exec_is_none {
+                                                                true -> PROFILE_NONE,
+                                                                false -> parse_profile_identity(exec_slice)
+                                                            };
+                                                            match !exec_is_none && exec_profile == PROFILE_NONE {
+                                                                true ->
+                                                                    OccLoopResult {
+                                                                        status: LOCK_WIRE_ERR_TARGET_MISMATCH,
+                                                                        next_offset: pos,
+                                                                        next_occ_out: occ_out_idx
+                                                                    },
+                                                                false -> {
+                                                                    let f4_start: u64 = sp3.next_pos;
+                                                                    let extra_sp: SpaceSplit = find_space_loop(row, f4_start);
+                                                                    match extra_sp.found {
+                                                                        true ->
+                                                                            OccLoopResult {
+                                                                                status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                                                                next_offset: pos,
+                                                                                next_occ_out: occ_out_idx
+                                                                            },
+                                                                        false -> {
+                                                                            let checked_profile: u8 = parse_profile_identity(@row[f4_start..row.length]);
+                                                                            match checked_profile == PROFILE_NONE {
+                                                                                true ->
+                                                                                    OccLoopResult {
+                                                                                        status: LOCK_WIRE_ERR_TARGET_MISMATCH,
+                                                                                        next_offset: pos,
+                                                                                        next_occ_out: occ_out_idx
+                                                                                    },
+                                                                                false -> {
+                                                                                    let acc_sec: SectionReadResult = read_section_span(
+                                                                                        text,
+                                                                                        line.next_offset,
+                                                                                        "acceptance",
+                                                                                        MAXIMUM_POLICY_TEXT_BYTES
+                                                                                    );
+                                                                                    match acc_sec.status != LOCK_WIRE_OK {
+                                                                                        true ->
+                                                                                            OccLoopResult {
+                                                                                                status: acc_sec.status,
+                                                                                                next_offset: pos,
+                                                                                                next_occ_out: occ_out_idx
+                                                                                            },
+                                                                                        false -> {
+                                                                                            let comp_sec: SectionReadResult = read_section_span(
+                                                                                                text,
+                                                                                                acc_sec.next_offset,
+                                                                                                "compilation",
+                                                                                                MAXIMUM_POLICY_TEXT_BYTES
+                                                                                            );
+                                                                                            match comp_sec.status != LOCK_WIRE_OK {
+                                                                                                true ->
+                                                                                                    OccLoopResult {
+                                                                                                        status: comp_sec.status,
+                                                                                                        next_offset: pos,
+                                                                                                        next_occ_out: occ_out_idx
+                                                                                                    },
+                                                                                                false -> {
+                                                                                                    occurrences_out[occ_out_idx] = CanonicalLockOccurrence {
+                                                                                                        package_index: pkg_idx.value,
+                                                                                                        purpose: purpose,
+                                                                                                        execution_profile: exec_profile,
+                                                                                                        checked_target_profile: checked_profile,
+                                                                                                        acceptance_offset: acc_sec.payload_offset,
+                                                                                                        acceptance_length: acc_sec.payload_length,
+                                                                                                        compilation_offset: comp_sec.payload_offset,
+                                                                                                        compilation_length: comp_sec.payload_length
+                                                                                                    };
+                                                                                                    OccLoopResult {
+                                                                                                        status: LOCK_WIRE_OK,
+                                                                                                        next_offset: comp_sec.next_offset,
+                                                                                                        next_occ_out: occ_out_idx + 1u64
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine recover_occurrences_loop(
+    text: @[u8],
+    pos: u64,
+    remaining: u64,
+    occ_out_idx: u64,
+    occurrences_out: @mutable [CanonicalLockOccurrence]
+) -> OccLoopResult
+    requires pos <= text.length
+    requires occ_out_idx <= occurrences_out.length
+    ensures result.next_offset <= text.length
+    ensures result.next_occ_out <= occurrences_out.length
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> OccLoopResult {
+                status: LOCK_WIRE_OK,
+                next_offset: pos,
+                next_occ_out: occ_out_idx
+            },
+        false ->
+            match occ_out_idx >= occurrences_out.length {
+                true -> OccLoopResult {
+                        status: LOCK_WIRE_ERR_CAPACITY,
+                        next_offset: pos,
+                        next_occ_out: occ_out_idx
+                    },
+                false -> {
+                    let one: OccLoopResult = recover_one_occurrence(text, pos, occ_out_idx, occurrences_out);
+                    match one.status != LOCK_WIRE_OK {
+                        true -> one,
+                        false -> recover_occurrences_loop(text, one.next_offset, remaining - 1u64, one.next_occ_out, occurrences_out)
+                    }
+                }
+            }
+    }
+}
+
+machine recover_targets_loop(
+    text: @[u8],
+    pos: u64,
+    remaining_targets: u64,
+    prev_profile: u8,
+    max_occurrences_per_target: u64,
+    target_out_idx: u64,
+    occ_out_idx: u64,
+    targets_out: @mutable [CanonicalLockTarget],
+    occurrences_out: @mutable [CanonicalLockOccurrence]
+) -> TargetLoopResult
+    requires pos <= text.length
+    requires target_out_idx <= targets_out.length
+    requires occ_out_idx <= occurrences_out.length
+    ensures result.next_offset <= text.length
+    ensures result.target_count <= targets_out.length
+    ensures result.occurrence_count <= occurrences_out.length
+    terminates by remaining_targets
+{
+    transition remaining_targets == 0u64 {
+        true -> {
+            let end_line: LineSplit = find_lf_loop(text, pos);
+            match !end_line.found || !bytes_equal(@text[pos..end_line.line_end], "end") || end_line.next_offset != text.length {
+                true -> TargetLoopResult {
+                        status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                        next_offset: pos,
+                        target_count: 0u64,
+                        occurrence_count: 0u64
+                    },
+                false ->
+                    TargetLoopResult {
+                        status: LOCK_WIRE_OK,
+                        next_offset: end_line.next_offset,
+                        target_count: target_out_idx,
+                        occurrence_count: occ_out_idx
+                    }
+            }
+        },
+        false ->
+            match target_out_idx >= targets_out.length {
+                true -> TargetLoopResult {
+                        status: LOCK_WIRE_ERR_CAPACITY,
+                        next_offset: pos,
+                        target_count: 0u64,
+                        occurrence_count: 0u64
+                    },
+                false -> {
+                    let t_line: LineSplit = find_lf_loop(text, pos);
+                    match !t_line.found {
+                        true -> TargetLoopResult {
+                                status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                next_offset: pos,
+                                target_count: 0u64,
+                                occurrence_count: 0u64
+                            },
+                        false -> {
+                            let t_row: @[u8] = @text[pos..t_line.line_end];
+                            let t_sp: SpaceSplit = find_space_loop(t_row, 0u64);
+                            match !t_sp.found || !bytes_equal(@t_row[0u64..t_sp.space_pos], "target") {
+                                true -> TargetLoopResult {
+                                        status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                        next_offset: pos,
+                                        target_count: 0u64,
+                                        occurrence_count: 0u64
+                                    },
+                                false -> {
+                                    let profile: u8 = parse_profile_identity(@t_row[t_sp.next_pos..t_row.length]);
+                                    match profile == PROFILE_NONE {
+                                        true ->
+                                            TargetLoopResult {
+                                                status: LOCK_WIRE_ERR_TARGET_MISMATCH,
+                                                next_offset: pos,
+                                                target_count: 0u64,
+                                                occurrence_count: 0u64
+                                            },
+                                        false ->
+                                            match target_out_idx > 0u64 && profile <= prev_profile {
+                                                true ->
+                                                    TargetLoopResult {
+                                                        status: LOCK_WIRE_ERR_TARGET_ORDER,
+                                                        next_offset: pos,
+                                                        target_count: 0u64,
+                                                        occurrence_count: 0u64
+                                                    },
+                                                false -> {
+                                                    let src_sec: SectionReadResult = read_section_span(text, t_line.next_offset, "source", MAXIMUM_SOURCE_BYTES);
+                                                    match src_sec.status != LOCK_WIRE_OK {
+                                                        true ->
+                                                            TargetLoopResult {
+                                                                status: src_sec.status,
+                                                                next_offset: pos,
+                                                                target_count: 0u64,
+                                                                occurrence_count: 0u64
+                                                            },
+                                                        false -> {
+                                                            let occ_hdr: CountReadResult = read_count_row(
+                                                                text,
+                                                                src_sec.next_offset,
+                                                                "occurrences",
+                                                                max_occurrences_per_target
+                                                            );
+                                                            match occ_hdr.status != LOCK_WIRE_OK {
+                                                                true ->
+                                                                    TargetLoopResult {
+                                                                        status: occ_hdr.status,
+                                                                        next_offset: pos,
+                                                                        target_count: 0u64,
+                                                                        occurrence_count: 0u64
+                                                                    },
+                                                                false -> {
+                                                                    let occ_res: OccLoopResult = recover_occurrences_loop(
+                                                                        text,
+                                                                        occ_hdr.next_offset,
+                                                                        occ_hdr.value,
+                                                                        occ_out_idx,
+                                                                        occurrences_out
+                                                                    );
+                                                                    match occ_res.status != LOCK_WIRE_OK {
+                                                                        true ->
+                                                                            TargetLoopResult {
+                                                                                status: occ_res.status,
+                                                                                next_offset: pos,
+                                                                                target_count: 0u64,
+                                                                                occurrence_count: 0u64
+                                                                            },
+                                                                        false -> {
+                                                                            let dec_sec: SectionReadResult = read_section_span(
+                                                                                text,
+                                                                                occ_res.next_offset,
+                                                                                "decisions",
+                                                                                MAXIMUM_DECISION_BYTES
+                                                                            );
+                                                                            match dec_sec.status != LOCK_WIRE_OK {
+                                                                                true ->
+                                                                                    TargetLoopResult {
+                                                                                        status: dec_sec.status,
+                                                                                        next_offset: pos,
+                                                                                        target_count: 0u64,
+                                                                                        occurrence_count: 0u64
+                                                                                    },
+                                                                                false -> {
+                                                                                    let end_t: LineSplit = find_lf_loop(text, dec_sec.next_offset);
+                                                                                    match !end_t.found || !bytes_equal(
+                                                                                            @text[dec_sec.next_offset..end_t.line_end],
+                                                                                            "end_target"
+                                                                                        ) {
+                                                                                        true ->
+                                                                                            TargetLoopResult {
+                                                                                                status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                                                                                next_offset: pos,
+                                                                                                target_count: 0u64,
+                                                                                                occurrence_count: 0u64
+                                                                                            },
+                                                                                        false -> {
+                                                                                            targets_out[target_out_idx] = CanonicalLockTarget {
+                                                                                                target_profile: profile,
+                                                                                                source_offset: src_sec.payload_offset,
+                                                                                                source_length: src_sec.payload_length,
+                                                                                                occurrences_start: occ_out_idx,
+                                                                                                occurrences_count: occ_hdr.value,
+                                                                                                decisions_offset: dec_sec.payload_offset,
+                                                                                                decisions_length: dec_sec.payload_length
+                                                                                            };
+                                                                                            recover_targets_loop(
+                                                                                                text,
+                                                                                                end_t.next_offset,
+                                                                                                remaining_targets - 1u64,
+                                                                                                profile,
+                                                                                                max_occurrences_per_target,
+                                                                                                target_out_idx + 1u64,
+                                                                                                occ_res.next_occ_out,
+                                                                                                targets_out,
+                                                                                                occurrences_out
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Zero-copy streaming `omega_lock 4` envelope recovery parser mirroring
+// `source-rust/subsystems/package-manager/lockfile/text/reader.rs`.
+public machine recover_lockfile_envelope(
+    text: @[u8],
+    max_bytes: u64,
+    max_targets: u64,
+    max_occurrences_per_target: u64,
+    targets_out: @mutable [CanonicalLockTarget],
+    occurrences_out: @mutable [CanonicalLockOccurrence]
+) -> LockfileEnvelopeRecoveryResult
+    ensures result.target_count <= targets_out.length
+    ensures result.occurrence_count <= occurrences_out.length
+{
+    match text.length > max_bytes {
+        true -> LockfileEnvelopeRecoveryResult {
+                status: LOCK_WIRE_ERR_BYTE_LIMIT,
+                target_count: 0u64,
+                occurrence_count: 0u64
+            },
+        false -> {
+            let hdr_line: LineSplit = find_lf_loop(text, 0u64);
+            match !hdr_line.found || !bytes_equal(@text[0u64..hdr_line.line_end], "omega_lock 4") {
+                true -> LockfileEnvelopeRecoveryResult {
+                        status: LOCK_WIRE_ERR_UNSUPPORTED_VERSION,
+                        target_count: 0u64,
+                        occurrence_count: 0u64
+                    },
+                false -> {
+                    let body_len: u64 = text.length - hdr_line.next_offset;
+                    let count_row: CountReadResult = read_count_row(text, hdr_line.next_offset, "targets", max_targets);
+                    match count_row.status != LOCK_WIRE_OK {
+                        true -> LockfileEnvelopeRecoveryResult {
+                                status: count_row.status,
+                                target_count: 0u64,
+                                occurrence_count: 0u64
+                            },
+                        false ->
+                            match count_row.value == 0u64 {
+                                true -> LockfileEnvelopeRecoveryResult {
+                                        status: LOCK_WIRE_ERR_EMPTY_TARGETS,
+                                        target_count: 0u64,
+                                        occurrence_count: 0u64
+                                    },
+                                false ->
+                                    match count_row.value > body_len / MIN_TARGET_ENVELOPE_BYTES {
+                                        true ->
+                                            LockfileEnvelopeRecoveryResult {
+                                                status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                                target_count: 0u64,
+                                                occurrence_count: 0u64
+                                            },
+                                        false -> {
+                                            let res: TargetLoopResult = recover_targets_loop(
+                                                text,
+                                                count_row.next_offset,
+                                                count_row.value,
+                                                PROFILE_NONE,
+                                                max_occurrences_per_target,
+                                                0u64,
+                                                0u64,
+                                                targets_out,
+                                                occurrences_out
+                                            );
+                                            LockfileEnvelopeRecoveryResult {
+                                                status: res.status,
+                                                target_count: res.target_count,
+                                                occurrence_count: res.occurrence_count
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

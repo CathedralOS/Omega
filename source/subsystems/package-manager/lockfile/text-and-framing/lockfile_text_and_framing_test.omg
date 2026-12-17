@@ -1,4 +1,5 @@
 use acceptance_wire.omg as aw;
+use lockfile_wire.omg as lw;
 use text_framing.omg as tf;
 use lock_acceptance_and_budget.omg as lab;
 
@@ -972,4 +973,160 @@ public machine test_canonical_acceptance_wire_encode_recover_and_refusals()
 
     // Negative twin 6: Trailing bytes after end_acceptance\n refuse with ERR_INVALID_FRAMING.
     assert_true(|aw|::recover_acceptance_section("acceptance_schema 80\nrows 0\nend_acceptance\nextra\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lab|::ERR_INVALID_FRAMING);
+}
+
+machine assert_subslice_eq(
+    haystack: @[u8],
+    off: u64,
+    len: u64,
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    match off <= haystack.length && len <= haystack.length - off {
+        false -> {
+            crash Trap;
+        },
+        true -> assert_true(slices_equal(@haystack[off..(off + len)], expected))
+    }
+}
+
+public machine test_canonical_omega_lock_v4_envelope_encode_recover_and_refusals()
+    satisfies LockfileTextAndFramingTests::run
+    crashes? Trap
+{
+    // Pool: "src"(0..3) "acc"(3..6) "comp"(6..10) "dec"(10..13) "src2"(13..17) "dec2"(17..21)
+    let pool: @[u8] = "srcacccompdecsrc2dec2";
+
+    // Positive 1: Golden byte-exact 1-target omega_lock 4 encode + zero-copy recover.
+    mutable targets_in: [|lw|::CanonicalLockTarget; 2] = zero_value::<[|lw|::CanonicalLockTarget; 2]>();
+    mutable occs_in: [|lw|::CanonicalLockOccurrence; 2] = zero_value::<[|lw|::CanonicalLockOccurrence; 2]>();
+    occs_in[0u64] = |lw|::CanonicalLockOccurrence {
+        package_index: 0u64,
+        purpose: |lw|::PURPOSE_PRODUCT,
+        execution_profile: |lw|::PROFILE_NONE,
+        checked_target_profile: |lw|::PROFILE_LINUX_X64,
+        acceptance_offset: 3u64,
+        acceptance_length: 3u64,
+        compilation_offset: 6u64,
+        compilation_length: 4u64
+    };
+    targets_in[0u64] = |lw|::CanonicalLockTarget {
+        target_profile: |lw|::PROFILE_LINUX_X64,
+        source_offset: 0u64,
+        source_length: 3u64,
+        occurrences_start: 0u64,
+        occurrences_count: 1u64,
+        decisions_offset: 10u64,
+        decisions_length: 3u64
+    };
+
+    mutable wire_buf: [u8; 1024] = zero_value::<[u8; 1024]>();
+    let enc_one: |lw|::LockfileEnvelopeEncodeResult = |lw|::encode_lockfile_envelope(
+        @targets_in[..],
+        1u64,
+        @occs_in[..],
+        pool,
+        |lw|::MAXIMUM_LOCKFILE_BYTES,
+        16u64,
+        @mutable wire_buf[..]
+    );
+    assert_true(enc_one.status == |lw|::LOCK_WIRE_OK);
+    let expected_one: @[u8] = "omega_lock 4\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nsource 3\nsrcoccurrences 1\noccurrence 0 product none omega.target-profile.v1:linux_x86_64\nacceptance 3\nacccompilation 4\ncompdecisions 3\ndecend_target\nend\n";
+    assert_true(slices_equal(@wire_buf[0u64..enc_one.written], expected_one));
+
+    mutable targets_out: [|lw|::CanonicalLockTarget; 4] = zero_value::<[|lw|::CanonicalLockTarget; 4]>();
+    mutable occs_out: [|lw|::CanonicalLockOccurrence; 4] = zero_value::<[|lw|::CanonicalLockOccurrence; 4]>();
+    let rec_one: |lw|::LockfileEnvelopeRecoveryResult = |lw|::recover_lockfile_envelope(
+        expected_one,
+        |lw|::MAXIMUM_LOCKFILE_BYTES,
+        16u64,
+        16u64,
+        @mutable targets_out[..],
+        @mutable occs_out[..]
+    );
+    assert_true(rec_one.status == |lw|::LOCK_WIRE_OK && rec_one.target_count == 1u64 && rec_one.occurrence_count == 1u64);
+    assert_true(targets_out[0u64].target_profile == |lw|::PROFILE_LINUX_X64);
+    assert_true(targets_out[0u64].occurrences_start == 0u64 && targets_out[0u64].occurrences_count == 1u64);
+    assert_subslice_eq(expected_one, targets_out[0u64].source_offset, targets_out[0u64].source_length, "src");
+    assert_subslice_eq(expected_one, targets_out[0u64].decisions_offset, targets_out[0u64].decisions_length, "dec");
+    assert_true(occs_out[0u64].package_index == 0u64 && occs_out[0u64].purpose == |lw|::PURPOSE_PRODUCT);
+    assert_true(occs_out[0u64].execution_profile == |lw|::PROFILE_NONE && occs_out[0u64].checked_target_profile == |lw|::PROFILE_LINUX_X64);
+    assert_subslice_eq(expected_one, occs_out[0u64].acceptance_offset, occs_out[0u64].acceptance_length, "acc");
+    assert_subslice_eq(expected_one, occs_out[0u64].compilation_offset, occs_out[0u64].compilation_length, "comp");
+
+    // Positive 2: Multi-target (linux_x86_64 < macos_arm64) with build occurrence having explicit execution profile.
+    occs_in[1u64] = |lw|::CanonicalLockOccurrence {
+        package_index: 2u64,
+        purpose: |lw|::PURPOSE_BUILD,
+        execution_profile: |lw|::PROFILE_MACOS_ARM64,
+        checked_target_profile: |lw|::PROFILE_MACOS_ARM64,
+        acceptance_offset: 3u64,
+        acceptance_length: 3u64,
+        compilation_offset: 6u64,
+        compilation_length: 4u64
+    };
+    targets_in[1u64] = |lw|::CanonicalLockTarget {
+        target_profile: |lw|::PROFILE_MACOS_ARM64,
+        source_offset: 13u64,
+        source_length: 4u64,
+        occurrences_start: 1u64,
+        occurrences_count: 1u64,
+        decisions_offset: 17u64,
+        decisions_length: 4u64
+    };
+    let enc_two: |lw|::LockfileEnvelopeEncodeResult = |lw|::encode_lockfile_envelope(
+        @targets_in[..],
+        2u64,
+        @occs_in[..],
+        pool,
+        |lw|::MAXIMUM_LOCKFILE_BYTES,
+        16u64,
+        @mutable wire_buf[..]
+    );
+    assert_true(enc_two.status == |lw|::LOCK_WIRE_OK);
+    let rec_two: |lw|::LockfileEnvelopeRecoveryResult = |lw|::recover_lockfile_envelope(
+        @wire_buf[0u64..enc_two.written],
+        |lw|::MAXIMUM_LOCKFILE_BYTES,
+        16u64,
+        16u64,
+        @mutable targets_out[..],
+        @mutable occs_out[..]
+    );
+    assert_true(rec_two.status == |lw|::LOCK_WIRE_OK && rec_two.target_count == 2u64 && rec_two.occurrence_count == 2u64);
+    assert_true(targets_out[1u64].target_profile == |lw|::PROFILE_MACOS_ARM64);
+    assert_true(occs_out[1u64].package_index == 2u64 && occs_out[1u64].purpose == |lw|::PURPOSE_BUILD);
+    assert_true(occs_out[1u64].execution_profile == |lw|::PROFILE_MACOS_ARM64 && occs_out[1u64].checked_target_profile == |lw|::PROFILE_MACOS_ARM64);
+
+    // Negative twin 1: Unsupported version header refuses with LOCK_WIRE_ERR_UNSUPPORTED_VERSION.
+    assert_true(|lw|::recover_lockfile_envelope("omega_lock 3\ntargets 0\nend\n", 4096u64, 16u64, 16u64, @mutable targets_out[..], @mutable occs_out[..]).status == |lw|::LOCK_WIRE_ERR_UNSUPPORTED_VERSION);
+
+    // Negative twin 2: targets 0 refuses with LOCK_WIRE_ERR_EMPTY_TARGETS on both encode and recover.
+    assert_true(|lw|::encode_lockfile_envelope(@targets_in[..], 0u64, @occs_in[..], pool, 4096u64, 16u64, @mutable wire_buf[..]).status == |lw|::LOCK_WIRE_ERR_EMPTY_TARGETS);
+    assert_true(|lw|::recover_lockfile_envelope("omega_lock 4\ntargets 0\nend\n", 4096u64, 16u64, 16u64, @mutable targets_out[..], @mutable occs_out[..]).status == |lw|::LOCK_WIRE_ERR_EMPTY_TARGETS);
+
+    // Negative twin 3: Out-of-order / duplicate targets refuse with LOCK_WIRE_ERR_TARGET_ORDER.
+    let unordered_wire: @[u8] = "omega_lock 4\ntargets 2\ntarget omega.target-profile.v1:macos_arm64\nsource 0\noccurrences 0\ndecisions 0\nend_target\ntarget omega.target-profile.v1:linux_x86_64\nsource 0\noccurrences 0\ndecisions 0\nend_target\nend\n";
+    assert_true(|lw|::recover_lockfile_envelope(unordered_wire, 4096u64, 16u64, 16u64, @mutable targets_out[..], @mutable occs_out[..]).status == |lw|::LOCK_WIRE_ERR_TARGET_ORDER);
+    let dup_wire: @[u8] = "omega_lock 4\ntargets 2\ntarget omega.target-profile.v1:linux_x86_64\nsource 0\noccurrences 0\ndecisions 0\nend_target\ntarget omega.target-profile.v1:linux_x86_64\nsource 0\noccurrences 0\ndecisions 0\nend_target\nend\n";
+    assert_true(|lw|::recover_lockfile_envelope(dup_wire, 4096u64, 16u64, 16u64, @mutable targets_out[..], @mutable occs_out[..]).status == |lw|::LOCK_WIRE_ERR_TARGET_ORDER);
+
+    // Negative twin 4: Unknown target profile refuses with LOCK_WIRE_ERR_TARGET_MISMATCH.
+    let bad_prof: @[u8] = "omega_lock 4\ntargets 1\ntarget omega.target-profile.v1:plan9_mips\nsource 0\noccurrences 0\ndecisions 0\nend_target\nend\n";
+    assert_true(|lw|::recover_lockfile_envelope(bad_prof, 4096u64, 16u64, 16u64, @mutable targets_out[..], @mutable occs_out[..]).status == |lw|::LOCK_WIRE_ERR_TARGET_MISMATCH);
+
+    // Negative twin 5: Non-canonical count ("targets 01"), invalid purpose, extra occurrence field, and trailing bytes refuse.
+    let non_canon: @[u8] = "omega_lock 4\ntargets 01\ntarget omega.target-profile.v1:linux_x86_64\nsource 0\noccurrences 0\ndecisions 0\nend_target\nend\n";
+    assert_true(|lw|::recover_lockfile_envelope(non_canon, 4096u64, 16u64, 16u64, @mutable targets_out[..], @mutable occs_out[..]).status == |lw|::LOCK_WIRE_ERR_INVALID_FRAMING);
+    let bad_purpose: @[u8] = "omega_lock 4\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nsource 0\noccurrences 1\noccurrence 0 test none omega.target-profile.v1:linux_x86_64\nacceptance 0\ncompilation 0\ndecisions 0\nend_target\nend\n";
+    assert_true(|lw|::recover_lockfile_envelope(bad_purpose, 4096u64, 16u64, 16u64, @mutable targets_out[..], @mutable occs_out[..]).status == |lw|::LOCK_WIRE_ERR_INVALID_FRAMING);
+    let extra_field: @[u8] = "omega_lock 4\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nsource 0\noccurrences 1\noccurrence 0 product none omega.target-profile.v1:linux_x86_64 extra\nacceptance 0\ncompilation 0\ndecisions 0\nend_target\nend\n";
+    assert_true(|lw|::recover_lockfile_envelope(extra_field, 4096u64, 16u64, 16u64, @mutable targets_out[..], @mutable occs_out[..]).status == |lw|::LOCK_WIRE_ERR_INVALID_FRAMING);
+    let trailing: @[u8] = "omega_lock 4\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nsource 0\noccurrences 0\ndecisions 0\nend_target\nend\nextra\n";
+    assert_true(|lw|::recover_lockfile_envelope(trailing, 4096u64, 16u64, 16u64, @mutable targets_out[..], @mutable occs_out[..]).status == |lw|::LOCK_WIRE_ERR_INVALID_FRAMING);
+
+    // Negative twin 6: Byte limit and target/occurrence count limits refuse cleanly.
+    assert_true(|lw|::recover_lockfile_envelope(expected_one, 100u64, 16u64, 16u64, @mutable targets_out[..], @mutable occs_out[..]).status == |lw|::LOCK_WIRE_ERR_BYTE_LIMIT);
+    assert_true(|lw|::recover_lockfile_envelope(expected_one, 4096u64, 0u64, 16u64, @mutable targets_out[..], @mutable occs_out[..]).status == |lw|::LOCK_WIRE_ERR_COUNT_LIMIT);
+    assert_true(|lw|::recover_lockfile_envelope(expected_one, 4096u64, 16u64, 0u64, @mutable targets_out[..], @mutable occs_out[..]).status == |lw|::LOCK_WIRE_ERR_COUNT_LIMIT);
 }

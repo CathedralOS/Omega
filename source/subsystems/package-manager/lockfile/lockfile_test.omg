@@ -7,6 +7,7 @@ use {pm_publication_transaction}/publication_transaction.omg as pubtx;
 use {pm_lockfile_target_and_acceptance}/lockfile_target_validation.omg as ltv;
 use {pm_lockfile_text_and_framing}/acceptance_wire.omg as aw;
 use {pm_lockfile_text_and_framing}/lock_acceptance_and_budget.omg as lab;
+use {pm_lockfile_text_and_framing}/lockfile_wire.omg as lw;
 use hex_and_canonical.omg as hc;
 use lockfile.omg as lf;
 use occurrence_roster.omg as oros;
@@ -1122,4 +1123,210 @@ public machine test_canonical_acceptance_section_wire_roundtrip()
         @mutable rows_out[..]
     );
     require_true(bad_ver.status == |lab|::ERR_UNSUPPORTED_VERSION);
+}
+
+machine copy_into_pool(
+    dst: @mutable [u8],
+    dst_off: u64,
+    src: @[u8],
+    idx: u64
+)
+    requires dst_off <= dst.length
+    requires src.length <= dst.length - dst_off
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx == src.length {
+        true -> {},
+        false -> {
+            dst[dst_off + idx] = src[idx];
+            copy_into_pool(dst, dst_off, src, idx + 1u64)
+        }
+    }
+}
+
+public machine test_canonical_omega_lock_v4_composed_sections_roundtrip()
+    satisfies LockfilePrimitivesTests::run
+    crashes? Trap
+{
+    // 1. Encode real canonical acceptance section.
+    mutable acc_key: [u8; 32] = zero_value::<[u8; 32]>();
+    acc_key[0u64] = 0x11u8;
+    mutable acc_rows_in: [|aw|::CanonicalAcceptanceRow; 1] = zero_value::<[|aw|::CanonicalAcceptanceRow; 1]>();
+    acc_rows_in[0u64] = |aw|::CanonicalAcceptanceRow {
+        kind: |aw|::ROW_KIND_TERMINAL_PERMISSION,
+        key: acc_key,
+        meaning_offset: 0u64,
+        meaning_length: 14u64
+    };
+    mutable acc_buf: [u8; 512] = zero_value::<[u8; 512]>();
+    let acc_enc: |aw|::AcceptanceEncodeResult = |lf|::lockfile_encode_acceptance_section(
+        @acc_rows_in[..],
+        1u64,
+        "allow console\n",
+        |aw|::MAXIMUM_ACCEPTANCE_TEXT_BYTES,
+        @mutable acc_buf[..]
+    );
+    require_true(acc_enc.status == |lab|::TEXT_OK && acc_enc.written > 0u64);
+
+    // 2. Encode real canonical compilation section.
+    mutable compiler_id: [u8; 32] = zero_value::<[u8; 32]>();
+    compiler_id[0u64] = 0xabu8;
+    mutable pkg_id: [u8; 32] = zero_value::<[u8; 32]>();
+    pkg_id[0u64] = 0xcdu8;
+    mutable comp_bindings: [|cw|::CanonicalBindingRecord; 1] = zero_value::<[|cw|::CanonicalBindingRecord; 1]>();
+    mutable comp_perms: [|cw|::CanonicalPermissionRecord; 1] = zero_value::<[|cw|::CanonicalPermissionRecord; 1]>();
+    let empty_native: [u8; 1] = zero_value::<[u8; 1]>();
+    mutable comp_buf: [u8; 512] = zero_value::<[u8; 512]>();
+    let comp_enc: |cw|::CompilationEncodeResult = |lf|::lockfile_encode_compilation_section(
+        @compiler_id,
+        @pkg_id,
+        "product",
+        "omega.target-profile.v1:linux_x86_64",
+        "none",
+        @comp_bindings[..],
+        0u64,
+        @comp_perms[..],
+        "",
+        @empty_native[0u64..0u64],
+        |cw|::MAXIMUM_POLICY_TEXT_BYTES,
+        @mutable comp_buf[..]
+    );
+    require_true(comp_enc.status == |ct|::COMP_OK && comp_enc.written > 0u64);
+
+    // 3. Encode real canonical policy decisions section.
+    mutable src_subj: [u8; 32] = zero_value::<[u8; 32]>();
+    src_subj[0u64] = 0x33u8;
+    let zero_32: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable dec_in: [|dtc|::CanonicalDecisionRecord; 1] = zero_value::<[|dtc|::CanonicalDecisionRecord; 1]>();
+    let dec_limits: |hd|::PolicyLimits = |hd|::PolicyLimits { maximum_bytes: 4096u64, maximum_decisions: 16u64 };
+    mutable dec_buf: [u8; 512] = zero_value::<[u8; 512]>();
+    let dec_enc: |dtc|::DecisionsEncodeResult = |lf|::lockfile_encode_policy_decisions(
+        @src_subj,
+        @src_subj,
+        false,
+        @zero_32,
+        @zero_32,
+        @dec_in[..],
+        0u64,
+        dec_limits,
+        @mutable dec_buf[..]
+    );
+    require_true(dec_enc.status == |hd|::DEC_OK && dec_enc.written > 0u64);
+
+    // 4. Assemble section pool and encode top-level omega_lock 4 envelope.
+    let src_payload: @[u8] = "omega-source-closure 8\n";
+    require_true(src_payload.length + acc_enc.written + comp_enc.written + dec_enc.written <= 2048u64);
+    mutable pool: [u8; 2048] = zero_value::<[u8; 2048]>();
+    let off_src: u64 = 0u64;
+    copy_into_pool(@mutable pool[..], off_src, src_payload, 0u64);
+    let off_acc: u64 = off_src + src_payload.length;
+    copy_into_pool(@mutable pool[..], off_acc, @acc_buf[0u64..acc_enc.written], 0u64);
+    let off_comp: u64 = off_acc + acc_enc.written;
+    copy_into_pool(@mutable pool[..], off_comp, @comp_buf[0u64..comp_enc.written], 0u64);
+    let off_dec: u64 = off_comp + comp_enc.written;
+    copy_into_pool(@mutable pool[..], off_dec, @dec_buf[0u64..dec_enc.written], 0u64);
+
+    mutable occs_in: [|lw|::CanonicalLockOccurrence; 1] = zero_value::<[|lw|::CanonicalLockOccurrence; 1]>();
+    occs_in[0u64] = |lw|::CanonicalLockOccurrence {
+        package_index: 0u64,
+        purpose: |lw|::PURPOSE_PRODUCT,
+        execution_profile: |lw|::PROFILE_NONE,
+        checked_target_profile: |lw|::PROFILE_LINUX_X64,
+        acceptance_offset: off_acc,
+        acceptance_length: acc_enc.written,
+        compilation_offset: off_comp,
+        compilation_length: comp_enc.written
+    };
+    mutable targets_in: [|lw|::CanonicalLockTarget; 1] = zero_value::<[|lw|::CanonicalLockTarget; 1]>();
+    targets_in[0u64] = |lw|::CanonicalLockTarget {
+        target_profile: |lw|::PROFILE_LINUX_X64,
+        source_offset: off_src,
+        source_length: src_payload.length,
+        occurrences_start: 0u64,
+        occurrences_count: 1u64,
+        decisions_offset: off_dec,
+        decisions_length: dec_enc.written
+    };
+
+    mutable env_buf: [u8; 4096] = zero_value::<[u8; 4096]>();
+    let env_enc: |lw|::LockfileEnvelopeEncodeResult = |lf|::lockfile_encode_envelope(
+        @targets_in[..],
+        1u64,
+        @occs_in[..],
+        @pool[..],
+        |lw|::MAXIMUM_LOCKFILE_BYTES,
+        16u64,
+        @mutable env_buf[..]
+    );
+    require_true(env_enc.status == |lw|::LOCK_WIRE_OK && env_enc.written > 0u64);
+
+    // 5. Recover top-level envelope and re-decode every embedded canonical section!
+    mutable targets_out: [|lw|::CanonicalLockTarget; 2] = zero_value::<[|lw|::CanonicalLockTarget; 2]>();
+    mutable occs_out: [|lw|::CanonicalLockOccurrence; 2] = zero_value::<[|lw|::CanonicalLockOccurrence; 2]>();
+    let env_rec: |lw|::LockfileEnvelopeRecoveryResult = |lf|::lockfile_recover_envelope(
+        @env_buf[0u64..env_enc.written],
+        |lw|::MAXIMUM_LOCKFILE_BYTES,
+        16u64,
+        16u64,
+        @mutable targets_out[..],
+        @mutable occs_out[..]
+    );
+    require_true(env_rec.status == |lw|::LOCK_WIRE_OK && env_rec.target_count == 1u64 && env_rec.occurrence_count == 1u64);
+
+    let acc_off: u64 = occs_out[0u64].acceptance_offset;
+    let acc_len: u64 = occs_out[0u64].acceptance_length;
+    require_true(acc_off <= env_enc.written && acc_len <= env_enc.written - acc_off);
+    mutable acc_rows_out: [|aw|::CanonicalAcceptanceRow; 2] = zero_value::<[|aw|::CanonicalAcceptanceRow; 2]>();
+    let acc_rec: |aw|::AcceptanceWireRecoveryResult = |lf|::lockfile_recover_acceptance_section(
+        @env_buf[acc_off..(acc_off + acc_len)],
+        4u64,
+        4096u64,
+        @mutable acc_rows_out[..]
+    );
+    require_true(acc_rec.status == |lab|::TEXT_OK && acc_rec.row_count == 1u64 && |aw|::digests_equal(@acc_rows_out[0u64].key, @acc_key));
+
+    let comp_off: u64 = occs_out[0u64].compilation_offset;
+    let comp_len: u64 = occs_out[0u64].compilation_length;
+    require_true(comp_off <= env_enc.written && comp_len <= env_enc.written - comp_off);
+    mutable budget: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
+    mutable out_bindings: [|cw|::CanonicalBindingRecord; 2] = zero_value::<[|cw|::CanonicalBindingRecord; 2]>();
+    mutable out_perms: [|cw|::CanonicalPermissionRecord; 2] = zero_value::<[|cw|::CanonicalPermissionRecord; 2]>();
+    mutable out_native: [u8; 16] = zero_value::<[u8; 16]>();
+    let comp_rec: |cw|::CompilationRecoveryResult = |lf|::lockfile_recover_compilation_section(
+        @env_buf[comp_off..(comp_off + comp_len)],
+        @pkg_id,
+        "product",
+        "omega.target-profile.v1:linux_x86_64",
+        "none",
+        @mutable budget,
+        @mutable out_bindings[..],
+        @mutable out_perms[..],
+        @mutable out_native[..]
+    );
+    require_true(comp_rec.status == |ct|::COMP_OK && |cw|::digests_equal(@comp_rec.compiler_identity, @compiler_id));
+
+    let dec_off: u64 = targets_out[0u64].decisions_offset;
+    let dec_len: u64 = targets_out[0u64].decisions_length;
+    require_true(dec_off <= env_enc.written && dec_len <= env_enc.written - dec_off);
+    mutable dec_out: [|dtc|::CanonicalDecisionRecord; 2] = zero_value::<[|dtc|::CanonicalDecisionRecord; 2]>();
+    let dec_rec: |dtc|::DecisionsTextRecoveryResult = |lf|::lockfile_recover_policy_decisions(
+        @env_buf[dec_off..(dec_off + dec_len)],
+        @src_subj,
+        dec_limits,
+        4096u64,
+        @mutable dec_out[..]
+    );
+    require_true(dec_rec.status == |hd|::DEC_OK && dec_rec.decision_count == 0u64);
+
+    // Negative twin: superseded omega_lock 3 envelope refuses with LOCK_WIRE_ERR_UNSUPPORTED_VERSION.
+    let bad_env: |lw|::LockfileEnvelopeRecoveryResult = |lf|::lockfile_recover_envelope(
+        "omega_lock 3\ntargets 0\nend\n",
+        4096u64,
+        16u64,
+        16u64,
+        @mutable targets_out[..],
+        @mutable occs_out[..]
+    );
+    require_true(bad_env.status == |lw|::LOCK_WIRE_ERR_UNSUPPORTED_VERSION);
 }
