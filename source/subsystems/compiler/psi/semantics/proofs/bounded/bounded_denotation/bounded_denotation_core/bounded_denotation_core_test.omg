@@ -3,6 +3,7 @@ use ieee_and_numerals.omg as ian;
 use transport_rewrite.omg as tr;
 use vocabulary_and_data_subjects.omg as vds;
 use logical_and_boolean_denotation.omg as lbd;
+use bounds_and_multiple_remainder.omg as bmr;
 
 public trait BoundedDenotationCoreTests {
     machine run()
@@ -718,4 +719,137 @@ public machine test_boolean_eval_first_atom_and_complement_match()
     require_true(cm.matched && cm.subject_handle == 4u32 && cm.negated_true);
     // Non-complement goal (`Id Two a 1`) fails closed.
     require_true(!|lbd|::boolean_negation_complement_match(@nodes[..], 0u32, 1u32, 2u32, 15u32, 13u32).matched);
+}
+
+public machine test_cross_signed_naf_and_quot_bound_routes()
+    satisfies BoundedDenotationCoreTests::run
+    crashes? Trap
+{
+    // Cross-signedness equality & ordering: -1 < 0 == 0u < 42 == 42u < u64::MAX.
+    let s_neg1: |bmr|::SignedOrUnsigned = |bmr|::SignedOrUnsigned { is_signed: true, signed_val: -1i64, unsigned_val: 0u64 };
+    let s_42: |bmr|::SignedOrUnsigned = |bmr|::SignedOrUnsigned { is_signed: true, signed_val: 42i64, unsigned_val: 0u64 };
+    let u_42: |bmr|::SignedOrUnsigned = |bmr|::SignedOrUnsigned { is_signed: false, signed_val: 0i64, unsigned_val: 42u64 };
+    let u_max: |bmr|::SignedOrUnsigned = |bmr|::SignedOrUnsigned {
+        is_signed: false,
+        signed_val: 0i64,
+        unsigned_val: 18446744073709551615u64
+    };
+    require_true(|bmr|::integer_values_equal(s_42, u_42));
+    require_true(!|bmr|::integer_values_equal(s_neg1, u_max));
+    require_true(|bmr|::cmp_integer_values(s_neg1, u_42) == -1i8);
+    require_true(|bmr|::cmp_integer_values(s_42, u_42) == 0i8);
+    require_true(|bmr|::cmp_integer_values(u_max, s_42) == 1i8);
+
+    // NAF signed-digit weight:
+    // 0 -> 0; 1 -> 1; 7 (1000 - 1) -> 2; 15 (10000 - 1) -> 2; 21 (10101) -> 3; (2^64 - 1 = 2^64 - 1) -> 2!
+    require_true(|bmr|::u64_naf_weight(0u64) == 0u64);
+    require_true(|bmr|::u64_naf_weight(1u64) == 1u64);
+    require_true(|bmr|::u64_naf_weight(7u64) == 2u64);
+    require_true(|bmr|::u64_naf_weight(15u64) == 2u64);
+    require_true(|bmr|::u64_naf_weight(21u64) == 3u64);
+    require_true(|bmr|::u64_naf_weight(18446744073709551615u64) == 2u64);
+    // 128-bit: 2^128 - 1 -> 2 non-zero NAF digits (+2^128 and -1)!
+    require_true(|bmr|::u128_naf_weight(18446744073709551615u64, 18446744073709551615u64) == 2u64);
+
+    // All 8 quotient-constant bound routes + divisor=0 & MIN/-1 fail-closed:
+    let r1: |bmr|::QuotConstBoundPlan = |bmr|::quot_const_bound_route(-7i64, false, 3i64);
+    require_true(r1.ok && r1.route == |bmr|::QUOT_ROUTE_POS_UPPER_NEG_Q && r1.quotient == -2i64 && r1.witness_multiplier == -2i64 && !r1.next_lower);
+    let r2: |bmr|::QuotConstBoundPlan = |bmr|::quot_const_bound_route(7i64, false, 3i64);
+    require_true(r2.ok && r2.route == |bmr|::QUOT_ROUTE_POS_UPPER_STRICT && r2.quotient == 2i64 && r2.witness_multiplier == 3i64 && !r2.next_lower);
+    let r3: |bmr|::QuotConstBoundPlan = |bmr|::quot_const_bound_route(7i64, true, 3i64);
+    require_true(r3.ok && r3.route == |bmr|::QUOT_ROUTE_POS_LOWER_POS_Q && r3.quotient == 2i64 && r3.witness_multiplier == 2i64 && r3.next_lower);
+    let r4: |bmr|::QuotConstBoundPlan = |bmr|::quot_const_bound_route(-2i64, true, 3i64);
+    require_true(r4.ok && r4.route == |bmr|::QUOT_ROUTE_POS_LOWER_STRICT && r4.quotient == 0i64 && r4.witness_multiplier == -1i64 && r4.next_lower);
+
+    // Negative divisor flips `next_lower = !cur_lower`:
+    let r5: |bmr|::QuotConstBoundPlan = |bmr|::quot_const_bound_route(7i64, true, -3i64);
+    require_true(r5.ok && r5.route == |bmr|::QUOT_ROUTE_NEG_UPPER_NEG_Q && r5.quotient == -2i64 && r5.witness_multiplier == -2i64 && !r5.next_lower);
+    let r6: |bmr|::QuotConstBoundPlan = |bmr|::quot_const_bound_route(-7i64, true, -3i64);
+    require_true(r6.ok && r6.route == |bmr|::QUOT_ROUTE_NEG_UPPER_STRICT && r6.quotient == 2i64 && r6.witness_multiplier == 3i64 && !r6.next_lower);
+    let r7: |bmr|::QuotConstBoundPlan = |bmr|::quot_const_bound_route(-7i64, false, -3i64);
+    require_true(r7.ok && r7.route == |bmr|::QUOT_ROUTE_NEG_LOWER_POS_Q && r7.quotient == 2i64 && r7.witness_multiplier == 2i64 && r7.next_lower);
+    let r8: |bmr|::QuotConstBoundPlan = |bmr|::quot_const_bound_route(2i64, false, -3i64);
+    require_true(r8.ok && r8.route == |bmr|::QUOT_ROUTE_NEG_LOWER_STRICT && r8.quotient == 0i64 && r8.witness_multiplier == -1i64 && r8.next_lower);
+
+    require_true(!|bmr|::quot_const_bound_route(10i64, true, 0i64).ok);
+    require_true(!|bmr|::quot_const_bound_route(-9223372036854775807i64 - 1i64, true, -1i64).ok);
+}
+
+public machine test_chain_propagation_and_multiple_remainder_poly()
+    satisfies BoundedDenotationCoreTests::run
+    crashes? Trap
+{
+    // Chain witness arity: 3 defs + 2 present literal axioms = 5 total defs.
+    let lits: [bool; 3] = [true, false, true];
+    require_true(|bmr|::validate_chain_witness_arity(true, 3u64, @lits[..], 5u64));
+    require_true(!|bmr|::validate_chain_witness_arity(true, 3u64, @lits[..], 4u64));
+    require_true(!|bmr|::validate_chain_witness_arity(false, 3u64, @lits[..], 5u64));
+
+    // Forward bound propagation: Mul by -2 flips lower->upper; SaturatingSubUnsigned clamps at 0; ShiftRight floors negatives (-5 >> 1 == -3).
+    let mul_neg: |bmr|::ChainBoundResult = |bmr|::chain_step_propagate_bound(
+        |bmr|::ChainOpSpec {
+            kind: |bmr|::ChainOpKind::Mul,
+            div_policy: |bmr|::DivPolicy::Exact,
+            operand: -2i64,
+            shift_amount: 0u32
+        },
+        5i64,
+        true,
+        -128i64,
+        127i64
+    );
+    require_true(mul_neg.ok && mul_neg.next_val == -10i64 && !mul_neg.next_lower);
+
+    let sat_sub: |bmr|::ChainBoundResult = |bmr|::chain_step_propagate_bound(
+        |bmr|::ChainOpSpec {
+            kind: |bmr|::ChainOpKind::SaturatingSubUnsigned,
+            div_policy: |bmr|::DivPolicy::Exact,
+            operand: 10i64,
+            shift_amount: 0u32
+        },
+        3i64,
+        true,
+        0i64,
+        255i64
+    );
+    require_true(sat_sub.ok && sat_sub.next_val == 0i64 && sat_sub.next_lower);
+
+    let shr_neg: |bmr|::ChainBoundResult = |bmr|::chain_step_propagate_bound(
+        |bmr|::ChainOpSpec {
+            kind: |bmr|::ChainOpKind::ShiftRight,
+            div_policy: |bmr|::DivPolicy::Exact,
+            operand: 0i64,
+            shift_amount: 1u32
+        },
+        -5i64,
+        true,
+        -128i64,
+        127i64
+    );
+    require_true(shr_neg.ok && shr_neg.next_val == -3i64 && shr_neg.next_lower);
+
+    // KnownDivisible insert_if_absent, insert_or_replace, and polynomial divisibility mod 4:
+    // Known divisible by 4: (type=1, val=7).
+    // Polynomial: 8 * v_9 + 3 * v_7 * v_9 + (-12) -> every term divisible by 4!
+    mutable kd: |bmr|::KnownDivisible = |bmr|::known_divisible_new();
+    require_true(|bmr|::known_divisible_insert_if_absent(@mutable kd, 1u32, 7u32, 10u32, 20u32));
+    // insert_if_absent does NOT overwrite existing entry.
+    require_true(|bmr|::known_divisible_insert_if_absent(@mutable kd, 1u32, 7u32, 99u32, 99u32));
+    let g1: |bmr|::KnownDivisibleLookup = |bmr|::known_divisible_get(@kd, 1u32, 7u32);
+    require_true(g1.found && g1.ty_handle == 10u32 && g1.ev_handle == 20u32);
+    // insert_or_replace DOES overwrite existing entry.
+    require_true(|bmr|::known_divisible_insert_or_replace(@mutable kd, 1u32, 7u32, 30u32, 40u32));
+    let g2: |bmr|::KnownDivisibleLookup = |bmr|::known_divisible_get(@kd, 1u32, 7u32);
+    require_true(g2.found && g2.ty_handle == 30u32 && g2.ev_handle == 40u32 && kd.len == 1u64);
+
+    let coeffs: [i64; 3] = [8i64, 3i64, -12i64];
+    let v_starts: [u32; 3] = [0u32, 1u32, 3u32];
+    let v_counts: [u32; 3] = [1u32, 2u32, 0u32];
+    let v_types: [u32; 3] = [1u32, 1u32, 1u32];
+    let v_ids: [u32; 3] = [9u32, 7u32, 9u32];
+    require_true(|bmr|::poly_all_terms_divisible(@coeffs[..], @v_starts[..], @v_counts[..], @v_types[..], @v_ids[..], 4i64, @kd));
+
+    // Change constant term from -12 to -10 (not divisible by 4) -> fails closed!
+    let bad_coeffs: [i64; 3] = [8i64, 3i64, -10i64];
+    require_true(!|bmr|::poly_all_terms_divisible(@bad_coeffs[..], @v_starts[..], @v_counts[..], @v_types[..], @v_ids[..], 4i64, @kd));
 }
