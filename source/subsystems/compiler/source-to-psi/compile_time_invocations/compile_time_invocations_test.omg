@@ -612,6 +612,8 @@ public machine test_constants_providers_initializers_and_receipts_twins()
         @initial_reached[..]
     );
     require_ok(|ref|::refusal_is_ok(ok_const.refusal));
+    require_ok(ok_const.found_owner && ok_const.owner_symbol == 2u32 && ok_const.holder_count == 1u64);
+    require_ok(ok_const.defer_array_extent && !ok_const.defer_to_target);
     require_ok(ok_const.resolved_provider_count == 1u64);
     require_ok(ok_const.retained_entry_count == 1u64);
     require_ok(ok_const.deployment_assignment_count == 2u64);
@@ -824,6 +826,45 @@ public machine test_constants_providers_initializers_and_receipts_twins()
     );
     require_ok(receipt_outcome.refusal.code == |ref|::CTI_ERR_CONST_RECEIPT_INVALID);
     require_ok(receipt_outcome.refusal.detail == |const_val_pkg|::CONST_VAL_ERR_FOREIGN_OWNER);
+
+    // Negative twin 6: non-empty owner declarations with no demanded owner fail closed.
+    let undemanded_owners: [|const_args_pkg|::OwnerDeclRow; 1] = [|const_args_pkg|::OwnerDeclRow { is_valid: true, refusal_decl: 2u32, is_demanded: false }];
+    let missing_owner_outcome: |constants_stage|::ConstantsPipelineOutcome = |constants_stage|::orchestrate_constants_pipeline(
+        @valid_carrier[..],
+        @no_field_refs[..],
+        @no_subs[..],
+        0u64,
+        false,
+        pending_arg,
+        @known_args[..],
+        true,
+        1u32,
+        0u32,
+        @extent_exprs[..],
+        0u64,
+        @undemanded_owners[..],
+        2u64,
+        @agreeing_reqs[..],
+        true,
+        0u64,
+        @init_decls[..],
+        @existing_machines[..],
+        @layout_scopes[..],
+        @matching_outcomes[..],
+        ok_init_check,
+        42u64,
+        @receipt_decls[..],
+        @valid_receipts[..],
+        @sym_owners[..],
+        @conformances[..],
+        @no_edges[..],
+        @coords[..],
+        @overrides[..],
+        @no_defaults[..],
+        @initial_reached[..]
+    );
+    require_ok(missing_owner_outcome.refusal.code == |ref|::CTI_ERR_CONST_ARGUMENT_UNADMITTED);
+    require_ok(missing_owner_outcome.refusal.detail == 3u8);
 }
 
 public machine test_compile_time_calls_selection_schema_rounds_and_execution_twins()
@@ -1067,8 +1108,11 @@ public machine test_compile_time_calls_selection_schema_rounds_and_execution_twi
     require_ok(|ref|::refusal_is_ok(ok_calls.refusal));
     require_ok(ok_calls.selection_declaration_count == 1u64);
     require_ok(ok_calls.substitution_count == 1u64);
+    require_ok(!ok_calls.layout_schema_invocation);
     require_ok(ok_calls.array_run_count == 2u64);
     require_ok(ok_calls.schema_evaluated_clauses == 1u64);
+    require_ok(!ok_calls.needs_selected_provider);
+    require_ok(ok_calls.tight_root_count == 3u64 && ok_calls.tight_header_count == 0u64 && ok_calls.tight_supplied_method_count == 0u64);
     require_ok(ok_calls.accepted_physical_symbol == 2u32);
     require_ok(ok_calls.shared_policy_count == 1u64);
     require_ok(ok_calls.dispatched_target_count == 1u64);
@@ -1327,6 +1371,52 @@ public machine test_compile_time_calls_selection_schema_rounds_and_execution_twi
     );
     require_ok(exec_outcome.refusal.code == |ref|::CTI_ERR_CALL_EXECUTION_ADMIT_FAILED);
     require_ok(exec_outcome.refusal.detail == |calls_exec_pkg|::ADMIT_ERR_ADDRESS_EXPOSURE);
+
+    // Negative twin 6: tight-scope supply count exceeding capacity (17 > 16) fails closed.
+    let overflow_supplies: [|calls_prog_pkg|::ScopeSupplySpec; 17] = zero_value::<[|calls_prog_pkg|::ScopeSupplySpec; 17]>();
+    let tight_overflow_outcome: |calls_stage|::CallsPipelineOutcome = |calls_stage|::orchestrate_compile_time_calls(
+        sel_input,
+        @proof_callables[..],
+        @machine_syms[..],
+        @boundary_syms[..],
+        @provenance[..],
+        @consent_rules[..],
+        typed_prep,
+        @type_params[..],
+        @static_args[..],
+        arg_check,
+        @supplied_fields[..],
+        @declared_cases[..],
+        @literal_nodes[..],
+        @literal_children[..],
+        @elem_keys[..],
+        @elem_shareable[..],
+        @schema_formals[..],
+        @schema_types[..],
+        @schema_cases[..],
+        @schema_fields[..],
+        @schema_clauses[..],
+        @ok_schema_values[..],
+        @schema_array_items[..],
+        @schema_bindings[..],
+        0u32,
+        prog_input,
+        @boundaries[..],
+        @operands[..],
+        @overflow_supplies[..],
+        @scope_headers[..],
+        @scope_reqs[..],
+        @round_plans[..],
+        round_exec,
+        @layout_inputs[..],
+        @clean_ops[..],
+        @exec_headers[..],
+        @dispatch_targets[..],
+        @scalar_apps[..],
+        @scalar_conds[..]
+    );
+    require_ok(tight_overflow_outcome.refusal.code == |ref|::CTI_ERR_CALL_PROGRAM_PLAN_FAILED);
+    require_ok(tight_overflow_outcome.refusal.detail == 2u8);
 }
 
 public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins()
@@ -1502,6 +1592,7 @@ public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins
         0u32
     );
     require_ok(|ref|::refusal_is_ok(ok_layout.refusal));
+    require_ok(ok_layout.requests_geometry);
     require_ok(ok_layout.install_status == |layout_inv_pkg|::INSTALL_EXTEND);
     require_ok(ok_layout.schema_field_count == 2u64);
     require_ok(ok_layout.schema_case_count == 1u64);
@@ -1708,6 +1799,46 @@ public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins
     );
     require_ok(overlap_outcome.refusal.code == |ref|::CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP);
     require_ok(overlap_outcome.refusal.detail == |layout_place_pkg|::CALLBACK_ERR_COLLISION);
+
+    // Negative twin 6: constrained type chain reaching an access-policy domain fails closed.
+    let policy_constrained: [|layout_inv_pkg|::ConstrainedTypeNode; 2] = [
+        |layout_inv_pkg|::ConstrainedTypeNode {
+            is_constrained: true,
+            has_access_policy: false,
+            has_base: true,
+            base_index: 1u64
+        },
+        |layout_inv_pkg|::ConstrainedTypeNode {
+            is_constrained: true,
+            has_access_policy: true,
+            has_base: false,
+            base_index: 0u64
+        }
+    ];
+    let policy_outcome: |layouts_stage|::FixedLayoutsPipelineOutcome = |layouts_stage|::orchestrate_fixed_layouts(
+        ok_geom,
+        @policy_constrained[..],
+        @ok_scopes[..],
+        @existing_layouts[..],
+        @installed_targets[..],
+        @in_fields[..],
+        @in_cases[..],
+        @case_payloads[..],
+        @no_retired[..],
+        @no_retired[..],
+        @emitted_calls[..],
+        @source_calls[..],
+        raw_plan,
+        @receipts[..],
+        @disjoint_spans[..],
+        @schema_recast_nodes[..],
+        @schema_recast_members[..],
+        0u64,
+        @walker_recast_nodes[..],
+        @walker_recast_members[..],
+        0u32
+    );
+    require_ok(policy_outcome.refusal.code == |ref|::CTI_ERR_LAYOUT_ACCESS_POLICY_DOMAIN);
 
     // Negative twin 6: recast storage mismatch between schema and walker fails closed.
     let empty_walker_nodes: [|layout_recast_pkg|::TypeRefNode; 1] = [walker_recast_nodes[1u64]];
