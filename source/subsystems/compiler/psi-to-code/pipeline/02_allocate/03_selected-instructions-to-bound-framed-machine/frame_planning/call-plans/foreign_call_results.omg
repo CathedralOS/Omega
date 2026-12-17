@@ -1,0 +1,512 @@
+// 1:1 Omega port of:
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/frame_planning/foreign_call_plans/results.rs`
+//
+// Foreign call result custody verification:
+// 1. Structural & scalar-reference result layout validation (`ScalarReferenceLayout::NATIVE`).
+// 2. Indirect hidden-pointer `CopyI64` split-chain tracing back to `FrameAddress`.
+// 3. Direct register-location result capture (`Float32ToBits`/`Float64ToBits`, `Store`/`StorePacked`,
+//    and scalar-reference codec `MaterializeI64` + `Store`).
+// 4. Scalar & Unit foreign result custody, normalization provenance, and durable home lookup.
+
+use foreign_call_transport.omg as fct;
+
+// `ScalarReferenceLayout::NATIVE` constants (`runtime-abi/src/scalar_reference.rs`).
+public const SCALAR_REF_ADDRESS_BYTE_SIZE: u32 = 8u32;
+public const SCALAR_REF_CODEC_BYTE_OFFSET: u32 = 8u32;
+public const SCALAR_REF_CODEC_BYTE_SIZE: u32 = 8u32;
+public const SCALAR_REF_BYTE_SIZE: u32 = 16u32;
+public const SCALAR_REF_ALIGNMENT: u16 = 8u16;
+
+// Instruction kind tags for result capture sequences.
+public const CAP_INST_OTHER: u8 = 0u8;
+public const CAP_INST_FRAME_ADDRESS: u8 = 1u8;
+public const CAP_INST_COPY_I64: u8 = 2u8;
+public const CAP_INST_FLOAT32_TO_BITS: u8 = 3u8;
+public const CAP_INST_FLOAT64_TO_BITS: u8 = 4u8;
+public const CAP_INST_STORE: u8 = 5u8;
+public const CAP_INST_STORE_PACKED: u8 = 6u8;
+public const CAP_INST_MATERIALIZE_I64: u8 = 7u8;
+
+// Foreign result custody outcomes.
+public const RES_CUSTODY_OK_NONE: u8 = 0u8;
+public const RES_CUSTODY_OK_SCALAR_PLAN: u8 = 1u8;
+public const RES_CUSTODY_ERR_UNIT_MISMATCH: u8 = 2u8;
+public const RES_CUSTODY_ERR_SHAPE_OR_OWNER: u8 = 3u8;
+public const RES_CUSTODY_ERR_TRANSPORT_MISSING: u8 = 4u8;
+public const RES_CUSTODY_ERR_NORM_KIND: u8 = 5u8;
+public const RES_CUSTODY_ERR_NORM_PROVENANCE: u8 = 6u8;
+public const RES_CUSTODY_ERR_MISSING_DURABLE_OFFSET: u8 = 7u8;
+public const RES_CUSTODY_ERR_STRUCTURAL_CAPTURE: u8 = 8u8;
+
+public data StructuralResultLayoutCheck [copy] {
+    has_scalar_ref_codec: bool;
+    scalar_ref_codec: u64;
+    has_declared_codec: bool;
+    declared_codec: u64;
+    shape_is_integer: bool;
+    shape_byte_size: u32;
+    shape_alignment: u16;
+    placement_is_integer: bool;
+    placement_byte_size: u32;
+    placement_alignment: u16;
+    placement_single_register: bool;
+    placement_complete_scalar: bool;
+    operation_matches_invocation: bool;
+    result_target_declared: bool;
+    result_type_declared: bool;
+    matching_slot_count: u64;
+    storage_byte_size: u32;
+    storage_alignment: u16;
+}
+
+public data CaptureInstRow [copy] {
+    inst_id: u32;
+    kind: u8;
+    operand_count: u8;
+    op0_vreg: u32;
+    op1_vreg: u32;
+    slot_id: u32;
+    byte_offset: u32;
+    byte_size: u32;
+    imm_u64: u64;
+    has_memory_access: bool;
+    memory_access_valid: bool;
+    prov_matches_invocation: bool;
+}
+
+public data AbiTransportVregRow [copy] {
+    is_abi_transport: bool;
+    instruction_id: u32;
+    target_id: u64;
+    byte_offset: u32;
+}
+
+public data DirectResultLocationRow [copy] {
+    is_register: bool;
+    value_byte_offset: u32;
+    byte_size: u32;
+    result_vreg: u32;
+}
+
+public data IndirectTraceResult [copy] {
+    ok: bool;
+    prepared_inst_id: u32;
+}
+
+public data ScalarResultCustodyInput [copy] {
+    result_kind: u8;
+    has_placement: bool;
+    has_scalar_shape: bool;
+    defining_operation: u64;
+    invocation_has_operation: bool;
+    invocation_operation: u64;
+    home_shape_matches: bool;
+    placement_shape_matches: bool;
+    placement_complete_scalar: bool;
+    has_return_transport: bool;
+    has_normalization_inst: bool;
+    scalar_kind: u8;
+    int_bits: u16;
+    placement_is_indirect: bool;
+    norm_inst_id: u32;
+    norm_kind: u8;
+    norm_operand_count: u8;
+    norm_input_vreg: u32;
+    norm_output_vreg: u32;
+    transport_result_reg_count: u8;
+    transport_result_reg_0: u32;
+    norm_prov_ops_len: u8;
+    norm_prov_op_0: u64;
+    norm_prov_values_len: u8;
+    norm_prov_value_0: u64;
+    home_source_value: u64;
+    output_origin_is_inst_result: bool;
+    output_origin_inst_id: u32;
+    output_origin_source_value: u64;
+}
+
+public data ScalarResultCustodyOutcome [copy] {
+    status: u8;
+    durable_byte_offset: u32;
+    normalization_inst_id: u32;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Structural & scalar-reference layout validation (`structural_result_capture`)
+// ---------------------------------------------------------------------------
+
+public machine verify_structural_result_layout(
+    c: StructuralResultLayoutCheck
+) -> bool {
+    let layout_matches: bool = match c.has_scalar_ref_codec {
+        true ->
+            c.has_declared_codec && c.declared_codec == c.scalar_ref_codec && c.shape_is_integer && c.shape_byte_size == SCALAR_REF_BYTE_SIZE
+                && c.shape_alignment == SCALAR_REF_ALIGNMENT && c.placement_is_integer && c.placement_byte_size == SCALAR_REF_ADDRESS_BYTE_SIZE
+                && c.placement_alignment == SCALAR_REF_ALIGNMENT && c.placement_single_register && c.placement_complete_scalar,
+        false -> !c.has_declared_codec && c.placement_byte_size == c.shape_byte_size && c.placement_alignment == c.shape_alignment
+    };
+    layout_matches && c.operation_matches_invocation && c.result_target_declared && c.result_type_declared && c.matching_slot_count == 1u64 && c.storage_byte_size == c.shape_byte_size
+        && c.storage_alignment == c.shape_alignment
+}
+
+// ---------------------------------------------------------------------------
+// 2. Indirect hidden-pointer CopyI64 split-chain tracing (`structural_result_capture`)
+// ---------------------------------------------------------------------------
+
+machine find_inst_before_call_loop(
+    block_insts: @[CaptureInstRow],
+    call_position: u64,
+    target_inst_id: u32,
+    idx: u64
+) -> u64
+    requires call_position <= block_insts.length && idx <= call_position
+    ensures result <= call_position
+    terminates by call_position - idx
+{
+    transition idx < call_position {
+        false -> call_position,
+        true ->
+            match block_insts[idx].inst_id == target_inst_id {
+                true -> idx,
+                false -> find_inst_before_call_loop(block_insts, call_position, target_inst_id, idx + 1u64)
+            }
+    }
+}
+
+machine trace_copy_chain_loop(
+    block_insts: @[CaptureInstRow],
+    call_position: u64,
+    vregs: @[AbiTransportVregRow],
+    expected_target_id: u64,
+    expected_slot_id: u32,
+    current_vreg: u32,
+    steps_remaining: u64
+) -> IndirectTraceResult
+    requires call_position <= block_insts.length
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 {
+        false -> IndirectTraceResult { ok: false, prepared_inst_id: 0u32 },
+        true -> {
+            let v_idx: u64 = current_vreg as u64;
+            match v_idx >= vregs.length {
+                true -> IndirectTraceResult { ok: false, prepared_inst_id: 0u32 },
+                false -> {
+                    let origin: AbiTransportVregRow = vregs[v_idx];
+                    match !(origin.is_abi_transport && origin.target_id == expected_target_id && origin.byte_offset == 0u32) {
+                        true -> IndirectTraceResult { ok: false, prepared_inst_id: 0u32 },
+                        false -> {
+                            let pos: u64 = find_inst_before_call_loop(block_insts, call_position, origin.instruction_id, 0u64);
+                            match pos >= call_position {
+                                true -> IndirectTraceResult { ok: false, prepared_inst_id: 0u32 },
+                                false -> {
+                                    let cand: CaptureInstRow = block_insts[pos];
+                                    match cand.kind == CAP_INST_COPY_I64 && cand.operand_count == 2u8 && cand.op1_vreg == current_vreg && !cand.has_memory_access {
+                                        true ->
+                                            trace_copy_chain_loop(
+                                                block_insts,
+                                                call_position,
+                                                vregs,
+                                                expected_target_id,
+                                                expected_slot_id,
+                                                cand.op0_vreg,
+                                                steps_remaining - 1u64
+                                            ),
+                                        false ->
+                                            match cand.kind == CAP_INST_FRAME_ADDRESS && cand.operand_count == 1u8 && cand.op0_vreg == current_vreg
+                                                    && cand.slot_id == expected_slot_id && cand.byte_offset == 0u32 && cand.memory_access_valid {
+                                                true -> IndirectTraceResult { ok: true, prepared_inst_id: cand.inst_id },
+                                                false -> IndirectTraceResult { ok: false, prepared_inst_id: 0u32 }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the indirect hidden-pointer `CopyI64` split-chain walk in `structural_result_capture`.
+public machine trace_indirect_result_preparation(
+    block_insts: @[CaptureInstRow],
+    call_position: u64,
+    vregs: @[AbiTransportVregRow],
+    expected_target_id: u64,
+    expected_slot_id: u32,
+    argument_vreg: u32
+) -> IndirectTraceResult {
+    match call_position > block_insts.length {
+        true -> IndirectTraceResult { ok: false, prepared_inst_id: 0u32 },
+        false -> trace_copy_chain_loop(block_insts, call_position, vregs, expected_target_id, expected_slot_id, argument_vreg, call_position +| 1u64)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Direct register-location result capture & optional scalar-ref codec store
+// ---------------------------------------------------------------------------
+
+machine transport_vreg_matches(
+    vregs: @[AbiTransportVregRow],
+    vreg: u32,
+    inst_id: u32,
+    target_id: u64,
+    byte_offset: u32
+) -> bool {
+    let idx: u64 = vreg as u64;
+    match idx >= vregs.length {
+        true -> false,
+        false -> {
+            let r: AbiTransportVregRow = vregs[idx];
+            r.is_abi_transport && r.instruction_id == inst_id && r.target_id == target_id && r.byte_offset == byte_offset
+        }
+    }
+}
+
+machine verify_direct_locations_loop(
+    block_insts: @[CaptureInstRow],
+    vregs: @[AbiTransportVregRow],
+    locations: @[DirectResultLocationRow],
+    loc_idx: u64,
+    pos: u64,
+    pointer_vreg: u32,
+    expected_target_id: u64,
+    shape_byte_size: u32
+) -> u64
+    requires loc_idx <= locations.length
+    terminates by locations.length - loc_idx
+{
+    transition loc_idx < locations.length {
+        false -> pos,
+        true -> {
+            let loc: DirectResultLocationRow = locations[loc_idx];
+            let end_u64: u64 = (loc.value_byte_offset as u64) + (loc.byte_size as u64);
+            match !loc.is_register || end_u64 >(shape_byte_size as u64) || pos >= block_insts.length {
+                true -> 18446744073709551615u64,
+                false -> {
+                    let cur: CaptureInstRow = block_insts[pos];
+                    let is_float_bits: bool = cur.kind == CAP_INST_FLOAT32_TO_BITS || cur.kind == CAP_INST_FLOAT64_TO_BITS;
+                    match is_float_bits {
+                        true -> {
+                            let expected_kind: u8 = match loc.byte_size == 4u32 {
+                                true -> CAP_INST_FLOAT32_TO_BITS,
+                                false ->
+                                    match loc.byte_size == 8u32 {
+                                        true -> CAP_INST_FLOAT64_TO_BITS,
+                                        false -> CAP_INST_OTHER
+                                    }
+                            };
+                            let conv_ok: bool = cur.kind == expected_kind && cur.operand_count == 2u8 && cur.op0_vreg == loc.result_vreg && transport_vreg_matches(
+                                vregs,
+                                cur.op1_vreg,
+                                cur.inst_id,
+                                expected_target_id,
+                                loc.value_byte_offset
+                            );
+                            let store_pos: u64 = pos + 1u64;
+                            match !conv_ok || store_pos >= block_insts.length {
+                                true -> 18446744073709551615u64,
+                                false -> {
+                                    let st: CaptureInstRow = block_insts[store_pos];
+                                    let st_ok: bool = (st.kind == CAP_INST_STORE || st.kind == CAP_INST_STORE_PACKED) && st.operand_count == 2u8
+                                        && st.byte_offset == loc.value_byte_offset && st.byte_size == loc.byte_size && st.op0_vreg == pointer_vreg
+                                        && st.op1_vreg == cur.op1_vreg && st.memory_access_valid;
+                                    match !st_ok {
+                                        true -> 18446744073709551615u64,
+                                        false ->
+                                            verify_direct_locations_loop(
+                                                block_insts,
+                                                vregs,
+                                                locations,
+                                                loc_idx + 1u64,
+                                                store_pos + 1u64,
+                                                pointer_vreg,
+                                                expected_target_id,
+                                                shape_byte_size
+                                            )
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let st_ok: bool = (cur.kind == CAP_INST_STORE || cur.kind == CAP_INST_STORE_PACKED) && cur.operand_count == 2u8 && cur.byte_offset == loc.value_byte_offset
+                                && cur.byte_size == loc.byte_size && cur.op0_vreg == pointer_vreg && cur.op1_vreg == loc.result_vreg && cur.memory_access_valid;
+                            match !st_ok {
+                                true -> 18446744073709551615u64,
+                                false ->
+                                    verify_direct_locations_loop(
+                                        block_insts,
+                                        vregs,
+                                        locations,
+                                        loc_idx + 1u64,
+                                        pos + 1u64,
+                                        pointer_vreg,
+                                        expected_target_id,
+                                        shape_byte_size
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the direct-register store sequence + optional `ScalarReferenceLayout::NATIVE`
+// codec materialization & store tail of `structural_result_capture`.
+public machine verify_direct_result_capture_stores(
+    block_insts: @[CaptureInstRow],
+    vregs: @[AbiTransportVregRow],
+    locations: @[DirectResultLocationRow],
+    first_store_pos: u64,
+    pointer_vreg: u32,
+    expected_target_id: u64,
+    shape_byte_size: u32,
+    has_scalar_ref_codec: bool,
+    scalar_ref_codec: u64
+) -> bool {
+    let next_pos: u64 = verify_direct_locations_loop(block_insts, vregs, locations, 0u64, first_store_pos, pointer_vreg, expected_target_id, shape_byte_size);
+    match next_pos == 18446744073709551615u64 {
+        true -> false,
+        false ->
+            match !has_scalar_ref_codec {
+                true -> true,
+                false ->
+                    match next_pos >= block_insts.length || next_pos + 1u64 >= block_insts.length {
+                        true -> false,
+                        false -> {
+                            let mat: CaptureInstRow = block_insts[next_pos];
+                            let st: CaptureInstRow = block_insts[next_pos + 1u64];
+                            let mat_ok: bool = mat.kind == CAP_INST_MATERIALIZE_I64 && mat.operand_count == 1u8 && mat.imm_u64 == scalar_ref_codec
+                                && transport_vreg_matches(vregs, mat.op0_vreg, mat.inst_id, expected_target_id, SCALAR_REF_CODEC_BYTE_OFFSET)
+                                && mat.prov_matches_invocation;
+                            let st_ok: bool = st.kind == CAP_INST_STORE && st.operand_count == 2u8 && st.byte_offset == SCALAR_REF_CODEC_BYTE_OFFSET
+                                && st.byte_size == SCALAR_REF_CODEC_BYTE_SIZE && st.op0_vreg == pointer_vreg && st.op1_vreg == mat.op0_vreg && st.memory_access_valid;
+                            mat_ok && st_ok
+                        }
+                    }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Scalar & Unit foreign result custody (`foreign_scalar_result_custody`)
+// ---------------------------------------------------------------------------
+
+machine find_durable_offset_loop(
+    offsets: @[|fct|::DurableHomeOffset],
+    operation_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= offsets.length
+    terminates by offsets.length - idx
+{
+    transition idx < offsets.length {
+        false -> offsets.length,
+        true ->
+            match offsets[idx].operation_id == operation_id {
+                true -> idx,
+                false -> find_durable_offset_loop(offsets, operation_id, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `foreign_scalar_result_custody` Unit / Scalar dispatch, normalization check,
+// and durable offset lookup.
+public machine verify_foreign_scalar_result_custody(
+    input: ScalarResultCustodyInput,
+    durable_offsets: @[|fct|::DurableHomeOffset]
+) -> ScalarResultCustodyOutcome {
+    match input.result_kind == |fct|::RESULT_UNIT {
+        true ->
+            match !input.has_placement {
+                true -> ScalarResultCustodyOutcome {
+                        status: RES_CUSTODY_OK_NONE,
+                        durable_byte_offset: 0u32,
+                        normalization_inst_id: 0u32
+                    },
+                false -> ScalarResultCustodyOutcome {
+                        status: RES_CUSTODY_ERR_UNIT_MISMATCH,
+                        durable_byte_offset: 0u32,
+                        normalization_inst_id: 0u32
+                    }
+            },
+        false ->
+            match !(input.result_kind == |fct|::RESULT_SCALAR && input.has_placement) {
+                true -> ScalarResultCustodyOutcome {
+                        status: RES_CUSTODY_ERR_UNIT_MISMATCH,
+                        durable_byte_offset: 0u32,
+                        normalization_inst_id: 0u32
+                    },
+                false -> {
+                    let owner_shape_ok: bool = input.has_scalar_shape && input.invocation_has_operation && input.defining_operation == input.invocation_operation
+                        && input.home_shape_matches && input.placement_shape_matches && input.placement_complete_scalar;
+                    match !owner_shape_ok {
+                        true -> ScalarResultCustodyOutcome {
+                                status: RES_CUSTODY_ERR_SHAPE_OR_OWNER,
+                                durable_byte_offset: 0u32,
+                                normalization_inst_id: 0u32
+                            },
+                        false ->
+                            match !(input.has_return_transport && input.has_normalization_inst) {
+                                true ->
+                                    ScalarResultCustodyOutcome {
+                                        status: RES_CUSTODY_ERR_TRANSPORT_MISSING,
+                                        durable_byte_offset: 0u32,
+                                        normalization_inst_id: 0u32
+                                    },
+                                false -> {
+                                    let expected_norm: u8 = |fct|::scalar_result_normalization_kind(
+                                        input.scalar_kind,
+                                        input.int_bits,
+                                        input.placement_is_indirect
+                                    );
+                                    match expected_norm == |fct|::NORM_NONE || input.norm_kind != expected_norm {
+                                        true ->
+                                            ScalarResultCustodyOutcome {
+                                                status: RES_CUSTODY_ERR_NORM_KIND,
+                                                durable_byte_offset: 0u32,
+                                                normalization_inst_id: 0u32
+                                            },
+                                        false -> {
+                                            let prov_ok: bool = input.norm_operand_count == 2u8 && input.transport_result_reg_count == 1u8 && input.transport_result_reg_0 == input.norm_input_vreg
+                                                && input.norm_prov_ops_len == 1u8 && input.norm_prov_op_0 == input.invocation_operation && input.norm_prov_values_len == 1u8
+                                                && input.norm_prov_value_0 == input.home_source_value && input.output_origin_is_inst_result && input.output_origin_inst_id == input.norm_inst_id
+                                                && input.output_origin_source_value == input.home_source_value;
+                                            match !prov_ok {
+                                                true ->
+                                                    ScalarResultCustodyOutcome {
+                                                        status: RES_CUSTODY_ERR_NORM_PROVENANCE,
+                                                        durable_byte_offset: 0u32,
+                                                        normalization_inst_id: 0u32
+                                                    },
+                                                false -> {
+                                                    let hit: u64 = find_durable_offset_loop(durable_offsets, input.defining_operation, 0u64);
+                                                    match hit >= durable_offsets.length {
+                                                        true ->
+                                                            ScalarResultCustodyOutcome {
+                                                                status: RES_CUSTODY_ERR_MISSING_DURABLE_OFFSET,
+                                                                durable_byte_offset: 0u32,
+                                                                normalization_inst_id: 0u32
+                                                            },
+                                                        false ->
+                                                            ScalarResultCustodyOutcome {
+                                                                status: RES_CUSTODY_OK_SCALAR_PLAN,
+                                                                durable_byte_offset: durable_offsets[hit].byte_offset,
+                                                                normalization_inst_id: input.norm_inst_id
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}

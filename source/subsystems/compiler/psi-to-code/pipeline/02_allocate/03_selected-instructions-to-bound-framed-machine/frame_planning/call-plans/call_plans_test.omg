@@ -1,6 +1,7 @@
 // Tests for Native Stage 03 foreign and internal call plan custody.
 
 use descriptor_input.omg as di;
+use foreign_call_results.omg as fcr;
 use foreign_call_transport.omg as fct;
 use foreign_calls.omg as fc;
 use internal_calls.omg as ic;
@@ -2505,4 +2506,253 @@ public machine test_foreign_call_result_counts_normalization_and_provenance()
     assert_true(|fct|::foreign_invocation_provenance_matches(prov_op));
     assert_true(|fct|::foreign_invocation_provenance_matches(prov_ext));
     assert_true(!|fct|::foreign_invocation_provenance_matches(prov_cleanup));
+}
+
+public machine test_foreign_call_structural_result_indirect_and_direct_capture()
+    satisfies CallPlansTests::run
+    crashes? Trap
+{
+    // 1. ScalarReferenceLayout::NATIVE vs ordinary structural layout check.
+    let sref_ok: |fcr|::StructuralResultLayoutCheck = |fcr|::StructuralResultLayoutCheck {
+        has_scalar_ref_codec: true,
+        scalar_ref_codec: 3u64,
+        has_declared_codec: true,
+        declared_codec: 3u64,
+        shape_is_integer: true,
+        shape_byte_size: |fcr|::SCALAR_REF_BYTE_SIZE,
+        shape_alignment: |fcr|::SCALAR_REF_ALIGNMENT,
+        placement_is_integer: true,
+        placement_byte_size: |fcr|::SCALAR_REF_ADDRESS_BYTE_SIZE,
+        placement_alignment: |fcr|::SCALAR_REF_ALIGNMENT,
+        placement_single_register: true,
+        placement_complete_scalar: true,
+        operation_matches_invocation: true,
+        result_target_declared: true,
+        result_type_declared: true,
+        matching_slot_count: 1u64,
+        storage_byte_size: |fcr|::SCALAR_REF_BYTE_SIZE,
+        storage_alignment: |fcr|::SCALAR_REF_ALIGNMENT
+    };
+    assert_true(|fcr|::verify_structural_result_layout(sref_ok));
+    mutable sref_bad: |fcr|::StructuralResultLayoutCheck = sref_ok;
+    sref_bad.declared_codec = 4u64;
+    assert_true(!|fcr|::verify_structural_result_layout(sref_bad));
+
+    // 2. Indirect hidden-pointer CopyI64 split-chain tracing back to FrameAddress.
+    let chain_insts: [|fcr|::CaptureInstRow; 3] = [
+        |fcr|::CaptureInstRow {
+            inst_id: 10u32,
+            kind: |fcr|::CAP_INST_FRAME_ADDRESS,
+            operand_count: 1u8,
+            op0_vreg: 0u32,
+            op1_vreg: 0u32,
+            slot_id: 7u32,
+            byte_offset: 0u32,
+            byte_size: 16u32,
+            imm_u64: 0u64,
+            has_memory_access: true,
+            memory_access_valid: true,
+            prov_matches_invocation: true
+        },
+        |fcr|::CaptureInstRow {
+            inst_id: 11u32,
+            kind: |fcr|::CAP_INST_COPY_I64,
+            operand_count: 2u8,
+            op0_vreg: 0u32,
+            op1_vreg: 1u32,
+            slot_id: 0u32,
+            byte_offset: 0u32,
+            byte_size: 8u32,
+            imm_u64: 0u64,
+            has_memory_access: false,
+            memory_access_valid: false,
+            prov_matches_invocation: false
+        },
+        |fcr|::CaptureInstRow {
+            inst_id: 12u32,
+            kind: |fcr|::CAP_INST_OTHER,
+            operand_count: 1u8,
+            op0_vreg: 1u32,
+            op1_vreg: 0u32,
+            slot_id: 0u32,
+            byte_offset: 0u32,
+            byte_size: 0u32,
+            imm_u64: 0u64,
+            has_memory_access: false,
+            memory_access_valid: false,
+            prov_matches_invocation: false
+        }
+    ];
+    let chain_vregs: [|fcr|::AbiTransportVregRow; 2] = [
+        |fcr|::AbiTransportVregRow {
+            is_abi_transport: true,
+            instruction_id: 10u32,
+            target_id: 99u64,
+            byte_offset: 0u32
+        },
+        |fcr|::AbiTransportVregRow {
+            is_abi_transport: true,
+            instruction_id: 11u32,
+            target_id: 99u64,
+            byte_offset: 0u32
+        }
+    ];
+    let tr_ok: |fcr|::IndirectTraceResult = |fcr|::trace_indirect_result_preparation(@chain_insts[..], 2u64, @chain_vregs[..], 99u64, 7u32, 1u32);
+    assert_true(tr_ok.ok && tr_ok.prepared_inst_id == 10u32);
+    assert_true(!|fcr|::trace_indirect_result_preparation(@chain_insts[..], 2u64, @chain_vregs[..], 99u64, 8u32, 1u32).ok);
+
+    // 3. Direct register-location Float64ToBits + Store + ScalarReference codec MaterializeI64 + Store.
+    let dir_insts: [|fcr|::CaptureInstRow; 4] = [
+        |fcr|::CaptureInstRow {
+            inst_id: 20u32,
+            kind: |fcr|::CAP_INST_FLOAT64_TO_BITS,
+            operand_count: 2u8,
+            op0_vreg: 1u32,
+            op1_vreg: 2u32,
+            slot_id: 0u32,
+            byte_offset: 0u32,
+            byte_size: 8u32,
+            imm_u64: 0u64,
+            has_memory_access: false,
+            memory_access_valid: false,
+            prov_matches_invocation: true
+        },
+        |fcr|::CaptureInstRow {
+            inst_id: 21u32,
+            kind: |fcr|::CAP_INST_STORE,
+            operand_count: 2u8,
+            op0_vreg: 0u32,
+            op1_vreg: 2u32,
+            slot_id: 0u32,
+            byte_offset: 0u32,
+            byte_size: 8u32,
+            imm_u64: 0u64,
+            has_memory_access: true,
+            memory_access_valid: true,
+            prov_matches_invocation: true
+        },
+        |fcr|::CaptureInstRow {
+            inst_id: 22u32,
+            kind: |fcr|::CAP_INST_MATERIALIZE_I64,
+            operand_count: 1u8,
+            op0_vreg: 3u32,
+            op1_vreg: 0u32,
+            slot_id: 0u32,
+            byte_offset: 8u32,
+            byte_size: 8u32,
+            imm_u64: 3u64,
+            has_memory_access: false,
+            memory_access_valid: false,
+            prov_matches_invocation: true
+        },
+        |fcr|::CaptureInstRow {
+            inst_id: 23u32,
+            kind: |fcr|::CAP_INST_STORE,
+            operand_count: 2u8,
+            op0_vreg: 0u32,
+            op1_vreg: 3u32,
+            slot_id: 0u32,
+            byte_offset: 8u32,
+            byte_size: 8u32,
+            imm_u64: 0u64,
+            has_memory_access: true,
+            memory_access_valid: true,
+            prov_matches_invocation: true
+        }
+    ];
+    let dir_vregs: [|fcr|::AbiTransportVregRow; 4] = [
+        |fcr|::AbiTransportVregRow {
+            is_abi_transport: true,
+            instruction_id: 19u32,
+            target_id: 50u64,
+            byte_offset: 0u32
+        },
+        |fcr|::AbiTransportVregRow {
+            is_abi_transport: false,
+            instruction_id: 0u32,
+            target_id: 0u64,
+            byte_offset: 0u32
+        },
+        |fcr|::AbiTransportVregRow {
+            is_abi_transport: true,
+            instruction_id: 20u32,
+            target_id: 50u64,
+            byte_offset: 0u32
+        },
+        |fcr|::AbiTransportVregRow {
+            is_abi_transport: true,
+            instruction_id: 22u32,
+            target_id: 50u64,
+            byte_offset: 8u32
+        }
+    ];
+    let dir_locs: [|fcr|::DirectResultLocationRow; 1] = [|fcr|::DirectResultLocationRow { is_register: true, value_byte_offset: 0u32, byte_size: 8u32, result_vreg: 1u32 }];
+    assert_true(|fcr|::verify_direct_result_capture_stores(@dir_insts[..], @dir_vregs[..], @dir_locs[..], 0u64, 0u32, 50u64, 16u32, true, 3u64));
+    assert_true(!|fcr|::verify_direct_result_capture_stores(@dir_insts[..], @dir_vregs[..], @dir_locs[..], 0u64, 0u32, 50u64, 16u32, true, 99u64));
+}
+
+public machine test_foreign_call_scalar_result_custody_and_durable_lookup()
+    satisfies CallPlansTests::run
+    crashes? Trap
+{
+    let offsets: [|fct|::DurableHomeOffset; 2] = [
+        |fct|::DurableHomeOffset { operation_id: 100u64, byte_offset: 0u32 },
+        |fct|::DurableHomeOffset { operation_id: 200u64, byte_offset: 16u32 }
+    ];
+    let ok_scalar: |fcr|::ScalarResultCustodyInput = |fcr|::ScalarResultCustodyInput {
+        result_kind: |fct|::RESULT_SCALAR,
+        has_placement: true,
+        has_scalar_shape: true,
+        defining_operation: 200u64,
+        invocation_has_operation: true,
+        invocation_operation: 200u64,
+        home_shape_matches: true,
+        placement_shape_matches: true,
+        placement_complete_scalar: true,
+        has_return_transport: true,
+        has_normalization_inst: true,
+        scalar_kind: |fct|::SCALAR_SIGNED_INT,
+        int_bits: 32u16,
+        placement_is_indirect: false,
+        norm_inst_id: 77u32,
+        norm_kind: |fct|::NORM_SIGN_EXTEND_I32,
+        norm_operand_count: 2u8,
+        norm_input_vreg: 4u32,
+        norm_output_vreg: 5u32,
+        transport_result_reg_count: 1u8,
+        transport_result_reg_0: 4u32,
+        norm_prov_ops_len: 1u8,
+        norm_prov_op_0: 200u64,
+        norm_prov_values_len: 1u8,
+        norm_prov_value_0: 9u64,
+        home_source_value: 9u64,
+        output_origin_is_inst_result: true,
+        output_origin_inst_id: 77u32,
+        output_origin_source_value: 9u64
+    };
+    let r_ok: |fcr|::ScalarResultCustodyOutcome = |fcr|::verify_foreign_scalar_result_custody(ok_scalar, @offsets[..]);
+    assert_true(r_ok.status == |fcr|::RES_CUSTODY_OK_SCALAR_PLAN && r_ok.durable_byte_offset == 16u32 && r_ok.normalization_inst_id == 77u32);
+
+    // Unit agreement vs Unit/placement disagreement.
+    mutable unit_ok: |fcr|::ScalarResultCustodyInput = ok_scalar;
+    unit_ok.result_kind = |fct|::RESULT_UNIT;
+    unit_ok.has_placement = false;
+    assert_true(|fcr|::verify_foreign_scalar_result_custody(unit_ok, @offsets[..]).status == |fcr|::RES_CUSTODY_OK_NONE);
+    unit_ok.has_placement = true;
+    assert_true(|fcr|::verify_foreign_scalar_result_custody(unit_ok, @offsets[..]).status == |fcr|::RES_CUSTODY_ERR_UNIT_MISMATCH);
+
+    // Wrong normalization kind, bad provenance, and missing durable offset.
+    mutable bad_norm: |fcr|::ScalarResultCustodyInput = ok_scalar;
+    bad_norm.norm_kind = |fct|::NORM_ZERO_EXTEND_U32;
+    assert_true(|fcr|::verify_foreign_scalar_result_custody(bad_norm, @offsets[..]).status == |fcr|::RES_CUSTODY_ERR_NORM_KIND);
+
+    mutable bad_prov: |fcr|::ScalarResultCustodyInput = ok_scalar;
+    bad_prov.norm_prov_value_0 = 999u64;
+    assert_true(|fcr|::verify_foreign_scalar_result_custody(bad_prov, @offsets[..]).status == |fcr|::RES_CUSTODY_ERR_NORM_PROVENANCE);
+
+    mutable bad_off: |fcr|::ScalarResultCustodyInput = ok_scalar;
+    bad_off.defining_operation = 300u64;
+    bad_off.invocation_operation = 300u64;
+    bad_off.norm_prov_op_0 = 300u64;
+    assert_true(|fcr|::verify_foreign_scalar_result_custody(bad_off, @offsets[..]).status == |fcr|::RES_CUSTODY_ERR_MISSING_DURABLE_OFFSET);
 }
