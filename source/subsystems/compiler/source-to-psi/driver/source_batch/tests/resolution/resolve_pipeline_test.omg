@@ -3666,6 +3666,28 @@ public machine test_quotient_and_remainder_bounds_reach_later_operations()
     }
 }
 
+public machine test_numeric_suffix_applies_to_one_operation()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    refuse("machine compute(x: u64) -> u64 { (x +% 1u64) + 1u64 }", @mutable workspace);
+    refuse("machine compute(x: u64) -> u64 { (x +| 1u64) + 1u64 }", @mutable workspace);
+    refuse("machine compute(x: u64) -> u64 crashes? Trap { (x +! 0u64) + 1u64 }", @mutable workspace);
+    let explicit: @[u8] = "machine compute(x: u64) -> u64 { (x +% 1u64) +% 1u64 }";
+    require_ok(|envelope|::parse_through_check_text(explicit, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+
+    machine refuse(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+        require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    }
+}
+
 public machine test_division_bounds_keep_zero_and_overflow_obligations()
     satisfies ResolvePipelineTests::run
     crashes? Trap
