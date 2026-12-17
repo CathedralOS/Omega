@@ -1,5 +1,11 @@
 use callable_namespace.omg as ns;
 use formations_and_static.omg as fs;
+use callables_entrypoints.omg as cep;
+use {stage05_callables_and_abis}/callables.omg as cabi;
+use {stage05_signature_data_definitions}/data_types.omg as sdd;
+use {stage05_signature_expressions_and_place_records}/expressions.omg as sep;
+use {stage05_signature_families_and_functions}/functions.omg as sff;
+use {stage05_signature_fuel_and_lifted}/recursion_fuel.omg as sfl;
 
 public trait CallablesTests {
     machine run()
@@ -711,4 +717,112 @@ machine insert_reverse_record_bindings_step(
             insert_reverse_record_bindings_step(remaining - 1u64, schemas, schema_count, table, record_bindings, slots, declaration)
         }
     }
+}
+
+public machine test_wired_callables_child_subpackages()
+    satisfies CallablesTests::run
+    crashes? Trap
+{
+    // 1. stage05_callables_and_abis
+    assert_eq_u64(|cep|::callables_require_closed_callable(true, true, |cabi|::CRASH_AXIS_NONE, false), |cabi|::CB_OK);
+    assert_eq_u64(|cep|::callables_require_closed_callable(false, true, |cabi|::CRASH_AXIS_NONE, false), |cabi|::CB_REJECT);
+    assert_eq_u64(|cep|::callables_require_closed_callable(true, true, |cabi|::CRASH_AXIS_NONE, true), |cabi|::CB_FOREIGN);
+
+    // 2. stage05_signature_data_definitions
+    let recs: [u64; 2] = [10u64, 20u64];
+    let rec_field: |sdd|::DataFieldInput = |sdd|::DataFieldInput {
+        is_record: true,
+        record_id: 10u64,
+        is_callable: false,
+        callable_mentions_block: false,
+        callable_param_mentions_block: false,
+        callable_result_is_record: false,
+        callable_result_record: 0u64,
+        callable_param_count: 0u64,
+        callable_has_erased_or_borrowed: false
+    };
+    let bad_neg: |sdd|::DataFieldInput = |sdd|::DataFieldInput {
+        is_record: false,
+        record_id: 0u64,
+        is_callable: true,
+        callable_mentions_block: true,
+        callable_param_mentions_block: true,
+        callable_result_is_record: false,
+        callable_result_record: 0u64,
+        callable_param_count: 1u64,
+        callable_has_erased_or_borrowed: false
+    };
+    let ok_df: |sdd|::DataFieldResult = |cep|::callables_classify_data_field(@rec_field, @recs[..], 2u64, 0u64);
+    let bad_df: |sdd|::DataFieldResult = |cep|::callables_classify_data_field(@bad_neg, @recs[..], 2u64, 0u64);
+    assert_eq_u64(ok_df.status, |sdd|::dt_ok());
+    assert_eq_u64(ok_df.field_kind, |sdd|::field_recursive());
+    assert_eq_u64(bad_df.status, |sdd|::err_negative_occurrence());
+
+    // 3. stage05_signature_expressions_and_place_records
+    let ok_head: |sep|::AppliedDefinitionInput = |sep|::AppliedDefinitionInput {
+        head_kind: |sep|::applied_head_definition(),
+        machine_arg_count: 0u64,
+        has_named_definition: true,
+        argument_count: 2u64
+    };
+    let bad_head: |sep|::AppliedDefinitionInput = |sep|::AppliedDefinitionInput {
+        head_kind: |sep|::applied_head_definition(),
+        machine_arg_count: 1u64,
+        has_named_definition: true,
+        argument_count: 2u64
+    };
+    let ok_hr: |sep|::AppliedDefinitionResult = |cep|::callables_validate_applied_definition_head(ok_head);
+    let bad_hr: |sep|::AppliedDefinitionResult = |cep|::callables_validate_applied_definition_head(bad_head);
+    assert_eq_u64(ok_hr.status, |sep|::sig_ok());
+    assert_true(ok_hr.applies_named_definition && ok_hr.applied_arity == 2u64);
+    assert_eq_u64(bad_hr.status, |sep|::sig_reject());
+
+    // 4. stage05_signature_families_and_functions
+    let empty_param: |sff|::MachineParamRecord = |sff|::MachineParamRecord { is_self_containing_record: false, data_entry: 0u64 };
+    let empty_arm: |sff|::DispatchArmSpec = |sff|::DispatchArmSpec { case_id: 0u64, is_value_target: false, has_condition: false };
+    let ok_spec: |sff|::MachineFunctionSpec = |sff|::MachineFunctionSpec {
+        machine_id: 1u64,
+        has_result: true,
+        has_structural_guarantees: false,
+        formal_count: 1u64,
+        formals: [empty_param, empty_param, empty_param, empty_param],
+        callable_param_count: 0u64,
+        premise_count: 0u64,
+        is_template: true,
+        template_lowered: false,
+        template_has_value: true,
+        ranking_kind: |sff|::ranking_none(),
+        ranking_slot: 0u64,
+        body_shape: |sff|::body_straight_line(),
+        dispatch_subject_slot: 0u64,
+        subject_is_mutual: false,
+        subject_case_count: 0u64,
+        arm_count: 0u64,
+        arms: [empty_arm, empty_arm, empty_arm, empty_arm],
+        ensures_count: 0u64,
+        satisfies_requirement: false,
+        is_helper: false,
+        callee_count: 0u64,
+        callees: [0u64, 0u64, 0u64, 0u64]
+    };
+    mutable bad_spec: |sff|::MachineFunctionSpec = ok_spec;
+    bad_spec.has_structural_guarantees = true;
+    assert_eq_u64(|cep|::callables_select_function_strategy(@ok_spec).status, |sff|::fn_ok_template());
+    assert_eq_u64(|cep|::callables_select_function_strategy(@bad_spec).status, |sff|::fn_err_structural_guarantee());
+
+    // 5. stage05_signature_fuel_and_lifted
+    let ok_fuel: |sfl|::FuelDataShape = |sfl|::FuelDataShape {
+        is_data: true,
+        is_mutual: false,
+        case_count: 2u64,
+        case_arities: [0u64, 1u64, 0u64, 0u64],
+        case_has_recursive: [false, true, false, false]
+    };
+    mutable bad_fuel: |sfl|::FuelDataShape = ok_fuel;
+    bad_fuel.is_mutual = true;
+    let ok_fr: |sfl|::FuelShapeCheck = |cep|::callables_validate_fuel_shape(@ok_fuel);
+    let bad_fr: |sfl|::FuelShapeCheck = |cep|::callables_validate_fuel_shape(@bad_fuel);
+    assert_eq_u64(ok_fr.status, |sfl|::fuel_ok());
+    assert_true(ok_fr.zero_case == 0u64 && ok_fr.succ_case == 1u64);
+    assert_eq_u64(bad_fr.status, |sfl|::fuel_err_mutual_data());
 }
