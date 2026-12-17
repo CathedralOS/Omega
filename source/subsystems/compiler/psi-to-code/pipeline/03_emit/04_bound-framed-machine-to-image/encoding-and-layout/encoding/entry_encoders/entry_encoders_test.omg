@@ -183,3 +183,273 @@ public machine test_encode_physical_stack_switch()
     assert_true(!|ee|::encode_physical_stack_switch(@transfers[..], 64u32, @bridge[..], 1u64, @mutable small_out[..], @mutable fixups[..]).ok);
     assert_true(!|ee|::encode_physical_stack_switch(@transfers[..], 64u32, @bridge[..], 7u64, @mutable out[..], @mutable fixups[..]).ok);
 }
+
+public machine test_x86_adapter_templates()
+    satisfies EntryEncodersTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+    let t0: |ee|::EncodeResult = |ee|::encode_x86_adapter_template(|ee|::ADAPTER_TMPL_ALIGN_STACK, @mutable buf[..], 0u64);
+    assert_true(t0.ok && t0.next_pos == 4u64 && buf[0u64] == 0x48u8 && buf[3u64] == 0xf0u8);
+
+    let t1: |ee|::EncodeResult = |ee|::encode_x86_adapter_template(|ee|::ADAPTER_TMPL_MASK_AND_TEST_IST, @mutable buf[..], 0u64);
+    assert_true(t1.ok && t1.next_pos == 5u64 && buf[0u64] == 0x83u8 && buf[2u64] == 7u8 && buf[4u64] == 0xc0u8);
+
+    let t13: |ee|::EncodeResult = |ee|::encode_x86_adapter_template(|ee|::ADAPTER_TMPL_FINISH_DESC_BASE, @mutable buf[..], 0u64);
+    assert_true(t13.ok && t13.next_pos == 10u64 && buf[0u64] == 0x48u8 && buf[3u64] == 32u8 && buf[9u64] == 0xc2u8);
+
+    let t16: |ee|::EncodeResult = |ee|::encode_x86_adapter_template(|ee|::ADAPTER_TMPL_COMPARE_ACTIVE_ROOT, @mutable buf[..], 0u64);
+    assert_true(t16.ok && t16.next_pos == 4u64 && buf[0u64] == 0x48u8 && buf[1u64] == 0x83u8 && buf[2u64] == 0xf8u8 && buf[3u64] == 2u8);
+
+    let t17: |ee|::EncodeResult = |ee|::encode_x86_adapter_template(|ee|::ADAPTER_TMPL_COMPARE_PROVIDER, @mutable buf[..], 0u64);
+    assert_true(t17.ok && t17.next_pos == 3u64 && buf[0u64] == 0x48u8 && buf[1u64] == 0x39u8 && buf[2u64] == 0xc8u8);
+
+    assert_true(!|ee|::encode_x86_adapter_template(99u8, @mutable buf[..], 0u64).ok);
+}
+
+public machine test_encode_hosted_entry_programs()
+    satisfies EntryEncodersTests::run
+    crashes? Trap
+{
+    let init_pool: [u8; 3] = [72u8, 105u8, 65u8]; // "Hi" (0..2), "A" (2..3).
+    let x86_ops: [|ee|::HostedEntryOp; 8] = [
+        |ee|::HostedEntryOp {
+            kind: |ee|::HOSTED_OP_X86_FIXED,
+            code: |ee|::X86_TMPL_ALIGN_STACK,
+            reg: 0u8,
+            flag: false,
+            destination: 0u32,
+            imm32: 0u32,
+            addend: 0i64,
+            init_offset: 0u64,
+            init_len: 0u64
+        },
+        |ee|::HostedEntryOp {
+            kind: |ee|::HOSTED_OP_X86_REFERENCE,
+            code: 0u8,
+            reg: 0u8,
+            flag: false,
+            destination: 1u32,
+            imm32: 0u32,
+            addend: 0i64,
+            init_offset: 0u64,
+            init_len: 0u64
+        },
+        |ee|::HostedEntryOp {
+            kind: |ee|::HOSTED_OP_X86_INITIALIZE,
+            code: 0u8,
+            reg: 0u8,
+            flag: false,
+            destination: 2u32,
+            imm32: 0u32,
+            addend: 0i64,
+            init_offset: 0u64,
+            init_len: 2u64
+        },
+        |ee|::HostedEntryOp {
+            kind: |ee|::HOSTED_OP_CALL,
+            code: 0u8,
+            reg: 0u8,
+            flag: false,
+            destination: 3u32,
+            imm32: 0u32,
+            addend: 0i64,
+            init_offset: 0u64,
+            init_len: 0u64
+        },
+        |ee|::HostedEntryOp {
+            kind: |ee|::HOSTED_OP_FAILURE,
+            code: 0u8,
+            reg: 0u8,
+            flag: false,
+            destination: 0u32,
+            imm32: 0u32,
+            addend: 0i64,
+            init_offset: 0u64,
+            init_len: 0u64
+        },
+        |ee|::HostedEntryOp {
+            kind: |ee|::HOSTED_OP_X86_FIXED,
+            code: |ee|::X86_TMPL_OBSERVER_SUCCESS,
+            reg: 0u8,
+            flag: false,
+            destination: 0u32,
+            imm32: 0u32,
+            addend: 0i64,
+            init_offset: 0u64,
+            init_len: 0u64
+        },
+        |ee|::HostedEntryOp {
+            kind: |ee|::HOSTED_OP_FAILURE_LABEL,
+            code: 0u8,
+            reg: 0u8,
+            flag: false,
+            destination: 0u32,
+            imm32: 0u32,
+            addend: 0i64,
+            init_offset: 0u64,
+            init_len: 0u64
+        },
+        |ee|::HostedEntryOp {
+            kind: |ee|::HOSTED_OP_X86_FIXED,
+            code: |ee|::X86_TMPL_OBSERVER_FAILURE,
+            reg: 0u8,
+            flag: false,
+            destination: 0u32,
+            imm32: 0u32,
+            addend: 0i64,
+            init_offset: 0u64,
+            init_len: 0u64
+        }
+    ];
+    mutable out: [u8; 128];
+    mutable fixups: [|ee|::EntryFixup; 8];
+    mutable failures: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let rx: |ee|::HostedEntryEncodeResult = |ee|::encode_hosted_entry(
+        |ee|::ARCH_X86_64,
+        @x86_ops[..],
+        @init_pool[..],
+        @mutable out[..],
+        @mutable fixups[..],
+        @mutable failures[..]
+    );
+    assert_true(rx.status == |ee|::HOSTED_ENCODE_OK && rx.bytes_written == 45u64 && rx.fixup_count == 4u64);
+    assert_true(fixups[0u64].offset == 7u64 && fixups[0u64].destination == 1u32 && fixups[0u64].kind == |ee|::ENTRY_FIXUP_X86_REL32);
+    assert_true(fixups[1u64].offset == 13u64 && fixups[1u64].destination == 2u32 && fixups[1u64].addend == -1i64 && out[17u64] == 72u8);
+    assert_true(fixups[2u64].offset == 20u64 && fixups[2u64].destination == 2u32 && fixups[2u64].addend == 0i64 && out[24u64] == 105u8);
+    assert_true(fixups[3u64].offset == 26u64 && fixups[3u64].destination == 3u32 && out[25u64] == 0xe8u8);
+    // Failure branch at 30..36 (`0f 84 rel32`), target label at 40 => delta = 40 - 36 = 4.
+    assert_true(out[30u64] == 0x0fu8 && out[31u64] == 0x84u8 && out[32u64] == 4u8 && out[33u64] == 0u8);
+
+    // AArch64 program.
+    let a64_ops: [|ee|::HostedEntryOp; 7] = [
+        |ee|::HostedEntryOp {
+            kind: |ee|::HOSTED_OP_A64_ADDRESS,
+            code: 0u8,
+            reg: 0u8,
+            flag: false,
+            destination: 5u32,
+            imm32: 0u32,
+            addend: 0i64,
+            init_offset: 0u64,
+            init_len: 0u64
+        },
+        |ee|::HostedEntryOp {
+            kind: |ee|::HOSTED_OP_A64_INITIALIZE,
+            code: 0u8,
+            reg: 0u8,
+            flag: false,
+            destination: 6u32,
+            imm32: 0u32,
+            addend: 0i64,
+            init_offset: 2u64,
+            init_len: 1u64
+        },
+        |ee|::HostedEntryOp {
+            kind: |ee|::HOSTED_OP_CALL,
+            code: 0u8,
+            reg: 0u8,
+            flag: false,
+            destination: 7u32,
+            imm32: 0u32,
+            addend: 0i64,
+            init_offset: 0u64,
+            init_len: 0u64
+        },
+        |ee|::HostedEntryOp {
+            kind: |ee|::HOSTED_OP_FAILURE,
+            code: 1u8,
+            reg: 0u8,
+            flag: false,
+            destination: 0u32,
+            imm32: 0u32,
+            addend: 0i64,
+            init_offset: 0u64,
+            init_len: 0u64
+        },
+        |ee|::HostedEntryOp {
+            kind: |ee|::HOSTED_OP_A64_FIXED,
+            code: |ee|::A64_TMPL_WINDOWS_OBSERVER_SUCCESS,
+            reg: 0u8,
+            flag: false,
+            destination: 0u32,
+            imm32: 0u32,
+            addend: 0i64,
+            init_offset: 0u64,
+            init_len: 0u64
+        },
+        |ee|::HostedEntryOp {
+            kind: |ee|::HOSTED_OP_FAILURE_LABEL,
+            code: 0u8,
+            reg: 0u8,
+            flag: false,
+            destination: 0u32,
+            imm32: 0u32,
+            addend: 0i64,
+            init_offset: 0u64,
+            init_len: 0u64
+        },
+        |ee|::HostedEntryOp {
+            kind: |ee|::HOSTED_OP_A64_FIXED,
+            code: |ee|::A64_TMPL_WINDOWS_OBSERVER_FAILURE,
+            reg: 0u8,
+            flag: false,
+            destination: 0u32,
+            imm32: 0u32,
+            addend: 0i64,
+            init_offset: 0u64,
+            init_len: 0u64
+        }
+    ];
+    let ra: |ee|::HostedEntryEncodeResult = |ee|::encode_hosted_entry(
+        |ee|::ARCH_AARCH64,
+        @a64_ops[..],
+        @init_pool[..],
+        @mutable out[..],
+        @mutable fixups[..],
+        @mutable failures[..]
+    );
+    assert_true(ra.status == |ee|::HOSTED_ENCODE_OK && ra.bytes_written == 52u64 && ra.fixup_count == 5u64);
+    assert_true(fixups[0u64].offset == 0u64 && fixups[0u64].kind == |ee|::ENTRY_FIXUP_A64_PAGE21 && fixups[1u64].offset == 4u64 && fixups[1u64].kind == |ee|::ENTRY_FIXUP_A64_PAGEOFF12);
+    assert_true(fixups[4u64].offset == 28u64 && fixups[4u64].destination == 7u32 && fixups[4u64].kind == |ee|::ENTRY_FIXUP_A64_BRANCH26);
+    // Failure branch patch at 36 -> label at 48 => +3 words => 0x14000003.
+    assert_true(out[36u64] == 3u8 && out[37u64] == 0u8 && out[38u64] == 0u8 && out[39u64] == 0x14u8);
+
+    // Negative twins: unsupported arch, duplicate failure label, missing failure label.
+    assert_true(|ee|::encode_hosted_entry(99u64, @x86_ops[..], @init_pool[..], @mutable out[..], @mutable fixups[..], @mutable failures[..]).status == |ee|::HOSTED_ENCODE_ERR_ARCH);
+    let dup_label_ops: [|ee|::HostedEntryOp; 2] = [
+        |ee|::HostedEntryOp {
+            kind: |ee|::HOSTED_OP_FAILURE_LABEL,
+            code: 0u8,
+            reg: 0u8,
+            flag: false,
+            destination: 0u32,
+            imm32: 0u32,
+            addend: 0i64,
+            init_offset: 0u64,
+            init_len: 0u64
+        },
+        |ee|::HostedEntryOp {
+            kind: |ee|::HOSTED_OP_FAILURE_LABEL,
+            code: 0u8,
+            reg: 0u8,
+            flag: false,
+            destination: 0u32,
+            imm32: 0u32,
+            addend: 0i64,
+            init_offset: 0u64,
+            init_len: 0u64
+        }
+    ];
+    assert_true(|ee|::encode_hosted_entry(|ee|::ARCH_X86_64, @dup_label_ops[..], @init_pool[..], @mutable out[..], @mutable fixups[..], @mutable failures[..]).status == |ee|::HOSTED_ENCODE_ERR_DUP_FAILURE_LABEL);
+    let missing_label_ops: [|ee|::HostedEntryOp; 1] = [|ee|::HostedEntryOp { kind: |ee|::HOSTED_OP_FAILURE, code: 0u8, reg: 0u8, flag: false, destination: 0u32, imm32: 0u32, addend: 0i64, init_offset: 0u64, init_len: 0u64 }];
+    assert_true(|ee|::encode_hosted_entry(
+        |ee|::ARCH_X86_64,
+        @missing_label_ops[..],
+        @init_pool[..],
+        @mutable out[..],
+        @mutable fixups[..],
+        @mutable failures[..]
+    ).status == |ee|::HOSTED_ENCODE_ERR_MISSING_FAILURE_LABEL);
+}
