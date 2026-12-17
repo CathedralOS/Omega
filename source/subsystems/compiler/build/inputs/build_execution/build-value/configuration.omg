@@ -363,3 +363,309 @@ public machine decode_elf_interpreters(
         }
     }
 }
+
+// Source-free BuildPlan activation admission status codes
+// (`#19262`, `build_value/activation.rs::admit_toolchain_build_activation_from_summary`).
+public const ACTIVATION_ADMIT_OK: u8 = 0u8;
+public const ACTIVATION_ERR_MISSING_BUILD_PLAN: u8 = 1u8;
+public const ACTIVATION_ERR_MULTIPLE_BUILD_PLANS: u8 = 2u8;
+public const ACTIVATION_ERR_FIELD_CARDINALITY: u8 = 3u8;
+public const ACTIVATION_ERR_FIELD_TYPE_MISMATCH: u8 = 4u8;
+public const ACTIVATION_ERR_STORAGE_LIFETIME_COUNT: u8 = 5u8;
+public const ACTIVATION_ERR_SEAL_FIELD_COUNT: u8 = 6u8;
+public const ACTIVATION_ERR_FORGED_SEAL: u8 = 7u8;
+public const ACTIVATION_ERR_INVALID_SPAN: u8 = 8u8;
+
+// Source-free description of one field on the toolchain `BuildPlan` declaration.
+public data BuildActivationFieldSummary [copy] {
+    name_start: u64;
+    name_len: u64;
+    has_exact_toolchain_type: bool;
+    exact_type_start: u64;
+    exact_type_len: u64;
+    matches_storage_lifetime: bool;
+}
+
+public data BuildActivationTextSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+// Source-free summary of the toolchain `BuildPlan` declaration and prelude facets.
+public data BuildActivationSummary [copy] {
+    build_plan_count: u64;
+    storage_lifetime_count: u64;
+    seal_field_count: u64;
+    seal_is_valid_issued_toolchain_seal: bool;
+    has_identifier_field: bool;
+}
+
+public data BuildValueAdmissionResult [copy] {
+    status: u8;
+    admission: BuildValueAdmission;
+}
+
+machine empty_build_value_admission(
+) -> BuildValueAdmission {
+    BuildValueAdmission {
+        identifier: false,
+        log: false,
+        declarations: false,
+        elf_interpreter: false,
+        cpu_features: false,
+        tests: false,
+        proof: false
+    }
+}
+
+machine span_in_bounds(
+    start: u64,
+    len: u64,
+    pool_len: u64
+) -> bool {
+    match start <= pool_len {
+        false -> false,
+        true -> len <= pool_len - start
+    }
+}
+
+machine span_eq_bytes(
+    pool: @[u8],
+    start: u64,
+    len: u64,
+    expected: @[u8]
+) -> bool {
+    match start <= pool.length {
+        false -> false,
+        true -> {
+            let tail: @[u8] = @pool[start..pool.length];
+            match len <= tail.length {
+                false -> false,
+                true -> |tp|::bytes_eq(@tail[0u64..len], expected)
+            }
+        }
+    }
+}
+
+machine validate_field_spans_loop(
+    fields: @[BuildActivationFieldSummary],
+    pool_len: u64,
+    idx: u64
+) -> bool
+    requires idx <= fields.length
+    terminates by fields.length - idx
+{
+    match idx < fields.length {
+        false -> true,
+        true -> {
+            let field: BuildActivationFieldSummary = fields[idx];
+            let name_ok: bool = span_in_bounds(field.name_start, field.name_len, pool_len);
+            let type_ok: bool = !field.has_exact_toolchain_type || span_in_bounds(field.exact_type_start, field.exact_type_len, pool_len);
+            match name_ok && type_ok {
+                false -> false,
+                true -> validate_field_spans_loop(fields, pool_len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_facet_spans_loop(
+    facets: @[BuildActivationTextSpan],
+    pool_len: u64,
+    idx: u64
+) -> bool
+    requires idx <= facets.length
+    terminates by facets.length - idx
+{
+    match idx < facets.length {
+        false -> true,
+        true -> {
+            let span: BuildActivationTextSpan = facets[idx];
+            match span_in_bounds(span.start, span.len, pool_len) {
+                false -> false,
+                true -> validate_facet_spans_loop(facets, pool_len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine require_activation_field(
+    fields: @[BuildActivationFieldSummary],
+    name_pool: @[u8],
+    field_name: @[u8],
+    expected_type: @[u8],
+    needs_storage_lifetime: bool
+) -> u8 {
+    scan(fields, name_pool, field_name, expected_type, needs_storage_lifetime, 0u64, 0u64, false)
+
+    machine scan(
+        rows: @[BuildActivationFieldSummary],
+        pool: @[u8],
+        target_name: @[u8],
+        target_type: @[u8],
+        need_lifetime: bool,
+        idx: u64,
+        matches_found: u64,
+        first_exact: bool
+    ) -> u8
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            false ->
+                match matches_found == 1u64 {
+                    false -> ACTIVATION_ERR_FIELD_CARDINALITY,
+                    true ->
+                        match first_exact {
+                            true -> ACTIVATION_ADMIT_OK,
+                            false -> ACTIVATION_ERR_FIELD_TYPE_MISMATCH
+                        }
+                },
+            true -> {
+                let row: BuildActivationFieldSummary = rows[idx];
+                transition span_eq_bytes(pool, row.name_start, row.name_len, target_name) {
+                    false -> scan(rows, pool, target_name, target_type, need_lifetime, idx + 1u64, matches_found, first_exact),
+                    true -> {
+                        transition matches_found > 0u64 {
+                            true -> ACTIVATION_ERR_FIELD_CARDINALITY,
+                            false -> {
+                                let exact: bool = row.has_exact_toolchain_type && span_eq_bytes(pool, row.exact_type_start, row.exact_type_len, target_type)
+                                    && (!need_lifetime || row.matches_storage_lifetime);
+                                scan(rows, pool, target_name, target_type, need_lifetime, idx + 1u64, 1u64, exact)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_activation_facet_loop(
+    facets: @[BuildActivationTextSpan],
+    name_pool: @[u8],
+    target: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= facets.length
+    terminates by facets.length - idx
+{
+    match idx < facets.length {
+        false -> false,
+        true -> {
+            let span: BuildActivationTextSpan = facets[idx];
+            match span_eq_bytes(name_pool, span.start, span.len, target) {
+                true -> true,
+                false -> has_activation_facet_loop(facets, name_pool, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Validates the toolchain `BuildPlan` activation contract from a source-free summary
+// (`#19262`, `build_value/activation.rs::admit_toolchain_build_activation_from_summary`).
+public machine admit_toolchain_build_activation_from_summary(
+    summary: BuildActivationSummary,
+    fields: @[BuildActivationFieldSummary],
+    name_pool: @[u8]
+) -> u8 {
+    transition !validate_field_spans_loop(fields, name_pool.length, 0u64) {
+        true -> ACTIVATION_ERR_INVALID_SPAN,
+        false -> {
+            transition summary.build_plan_count == 0u64 {
+                true -> ACTIVATION_ERR_MISSING_BUILD_PLAN,
+                false -> {
+                    transition summary.build_plan_count > 1u64 {
+                        true -> ACTIVATION_ERR_MULTIPLE_BUILD_PLANS,
+                        false -> {
+                            let s1: u8 = require_activation_field(fields, name_pool, "x86_deployment_features", "X86DeploymentFeatures", false);
+                            transition s1 != ACTIVATION_ADMIT_OK {
+                                true -> s1,
+                                false -> {
+                                    let s2: u8 = require_activation_field(fields, name_pool, "optimizations", "Optimizations", false);
+                                    transition s2 != ACTIVATION_ADMIT_OK {
+                                        true -> s2,
+                                        false -> {
+                                            transition summary.storage_lifetime_count != 1u64 {
+                                                true -> ACTIVATION_ERR_STORAGE_LIFETIME_COUNT,
+                                                false -> {
+                                                    let s3: u8 = require_activation_field(fields, name_pool, "product", "BuildProduct", true);
+                                                    transition s3 != ACTIVATION_ADMIT_OK {
+                                                        true -> s3,
+                                                        false -> {
+                                                            let s4: u8 = require_activation_field(fields, name_pool, "package_root", "BuildPackageRoot", false);
+                                                            transition s4 != ACTIVATION_ADMIT_OK {
+                                                                true -> s4,
+                                                                false -> {
+                                                                    let s5: u8 = require_activation_field(
+                                                                        fields,
+                                                                        name_pool,
+                                                                        "directories",
+                                                                        "BuildDirectories",
+                                                                        false
+                                                                    );
+                                                                    transition s5 != ACTIVATION_ADMIT_OK {
+                                                                        true -> s5,
+                                                                        false -> {
+                                                                            transition summary.seal_field_count != 1u64 {
+                                                                                true -> ACTIVATION_ERR_SEAL_FIELD_COUNT,
+                                                                                false ->
+                                                                                    match summary.seal_is_valid_issued_toolchain_seal {
+                                                                                        true -> ACTIVATION_ADMIT_OK,
+                                                                                        false -> ACTIVATION_ERR_FORGED_SEAL
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Admits a `BuildValueAdmission` directly from a source-free `BuildActivationSummary`
+// without holding legacy `TypedTrees` (`#19262`, `BuildValueAdmission::admit_from_summary`).
+public machine admit_build_value_from_summary(
+    summary: BuildActivationSummary,
+    fields: @[BuildActivationFieldSummary],
+    facets: @[BuildActivationTextSpan],
+    name_pool: @[u8]
+) -> BuildValueAdmissionResult {
+    transition !validate_facet_spans_loop(facets, name_pool.length, 0u64) {
+        true -> BuildValueAdmissionResult {
+                status: ACTIVATION_ERR_INVALID_SPAN,
+                admission: empty_build_value_admission()
+            },
+        false -> {
+            let status: u8 = admit_toolchain_build_activation_from_summary(summary, fields, name_pool);
+            transition status != ACTIVATION_ADMIT_OK {
+                true -> BuildValueAdmissionResult { status: status, admission: empty_build_value_admission() },
+                false ->
+                    BuildValueAdmissionResult {
+                        status: ACTIVATION_ADMIT_OK,
+                        admission: BuildValueAdmission {
+                            identifier: summary.has_identifier_field,
+                            log: has_activation_facet_loop(facets, name_pool, "BuildLog", 0u64),
+                            declarations: has_activation_facet_loop(facets, name_pool, "BuildDeclarations", 0u64),
+                            elf_interpreter: has_activation_facet_loop(facets, name_pool, "ElfInterpreterSelection", 0u64),
+                            cpu_features: has_activation_facet_loop(facets, name_pool, "CpuFeaturePolicies", 0u64),
+                            tests: has_activation_facet_loop(facets, name_pool, "BuildTests", 0u64),
+                            proof: has_activation_facet_loop(facets, name_pool, "ProofWorkPolicy", 0u64)
+                        }
+                    }
+            }
+        }
+    }
+}
