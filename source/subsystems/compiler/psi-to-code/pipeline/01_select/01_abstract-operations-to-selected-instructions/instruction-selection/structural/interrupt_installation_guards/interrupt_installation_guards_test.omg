@@ -1,4 +1,5 @@
 use interrupt_installation_guards.omg as ig;
+use interrupt_installation_guards_lowering.omg as igl;
 
 public trait InterruptInstallationGuardsTests {
     machine run()
@@ -150,4 +151,392 @@ public machine test_x86_vector_frames_and_runtime_stack_bounds()
         0u64
     );
     assert_true(!st_ist0.valid);
+}
+
+machine test_ig_keys(
+) -> |igl|::IgConstraintKeys {
+    |igl|::IgConstraintKeys {
+        materialize_i64: 1u32,
+        add_i64: 2u32,
+        sub_i64: 3u32,
+        mul_i64: 4u32,
+        shl_i64: 5u32,
+        and_i64: 6u32,
+        or_i64: 7u32,
+        compare_i64: 8u32,
+        compare_i64_zero: 9u32,
+        materialize_boolean: 10u32,
+        has_load8: true,
+        load8: 11u32,
+        has_load16: true,
+        load16: 12u32,
+        has_load32: true,
+        load32: 13u32,
+        has_load64: true,
+        load64: 14u32,
+        store: 15u32,
+        address_offset: 16u32,
+        has_byte_literal_image_address: true,
+        byte_literal_image_address: 17u32,
+        frame_address: 18u32,
+        has_installed_interrupt_cpu_check: true,
+        installed_interrupt_cpu_check: 19u32,
+        gpr_class: 1u32
+    }
+}
+
+machine eval_gate_attr_body_loop(
+    insts: @[|igl|::IgInst],
+    body_len: u64,
+    idx: u64,
+    reg_vals: @mutable [u64],
+    cmp_lhs: u64,
+    cmp_rhs: u64
+) -> bool
+    requires body_len <= insts.length
+    requires idx <= body_len
+    requires reg_vals.length >= 32u64
+    terminates by body_len - idx
+{
+    match idx >= body_len {
+        true -> true,
+        false -> {
+            let ins: |igl|::IgInst = insts[idx];
+            match ins.kind {
+                |igl|::IgInstKind::MaterializeI64 ->
+                    match (ins.op0 as u64) < reg_vals.length {
+                        false -> false,
+                        true -> {
+                            reg_vals[ins.op0 as u64] = ins.imm_u64;
+                            eval_gate_attr_body_loop(insts, body_len, idx + 1u64, reg_vals, cmp_lhs, cmp_rhs)
+                        }
+                    },
+                |igl|::IgInstKind::CompareI64 ->
+                    match (ins.op0 as u64) < reg_vals.length && (ins.op1 as u64) < reg_vals.length {
+                        false -> false,
+                        true -> {
+                            let lv: u64 = reg_vals[ins.op0 as u64];
+                            let rv: u64 = reg_vals[ins.op1 as u64];
+                            eval_gate_attr_body_loop(insts, body_len, idx + 1u64, reg_vals, lv, rv)
+                        }
+                    },
+                |igl|::IgInstKind::MaterializeBooleanEqual ->
+                    match (ins.op0 as u64) < reg_vals.length {
+                        false -> false,
+                        true -> {
+                            reg_vals[ins.op0 as u64] = match cmp_lhs == cmp_rhs {
+                                true -> 1u64,
+                                false -> 0u64
+                            };
+                            eval_gate_attr_body_loop(insts, body_len, idx + 1u64, reg_vals, cmp_lhs, cmp_rhs)
+                        }
+                    },
+                |igl|::IgInstKind::BitwiseOrI64 ->
+                    match (ins.op0 as u64) < reg_vals.length && (ins.op1 as u64) < reg_vals.length && (ins.op2 as u64) < reg_vals.length {
+                        false -> false,
+                        true -> {
+                            reg_vals[ins.op2 as u64] = reg_vals[ins.op0 as u64] | reg_vals[ins.op1 as u64];
+                            eval_gate_attr_body_loop(insts, body_len, idx + 1u64, reg_vals, cmp_lhs, cmp_rhs)
+                        }
+                    },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine verify_all_256_gate_bytes_loop(
+    insts: @[|igl|::IgInst],
+    body_len: u64,
+    attr_reg: u32,
+    cond_reg: u32,
+    byte_val: u64
+) -> bool
+    requires body_len <= insts.length
+    requires byte_val <= 256u64
+    terminates by 256u64 - byte_val
+{
+    match byte_val >= 256u64 {
+        true -> true,
+        false -> {
+            mutable reg_vals: [u64; 32];
+            match (attr_reg as u64) < 32u64 && (cond_reg as u64) < 32u64 {
+                false -> false,
+                true -> {
+                    reg_vals[attr_reg as u64] = byte_val;
+                    let ok: bool = eval_gate_attr_body_loop(insts, body_len, 0u64, @mutable reg_vals[..], 0u64, 0u64);
+                    let accepted: bool = reg_vals[cond_reg as u64] != 0u64;
+                    let expected: bool = byte_val == 142u64 || byte_val == 238u64;
+                    match ok && accepted == expected {
+                        false -> false,
+                        true -> verify_all_256_gate_bytes_loop(insts, body_len, attr_reg, cond_reg, byte_val + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_gate_attributes_accepts_only_dpl0_and_dpl3_across_all_256_bytes()
+    satisfies InterruptInstallationGuardsTests::run
+    crashes? Trap
+{
+    mutable st: |igl|::IgState = |igl|::new_ig_state(test_ig_keys(), 2u32, 0u32, 2u32);
+    mutable insts: [|igl|::IgInst; 16];
+    mutable blocks: [|igl|::IgBlock; 4];
+    let checks: |igl|::IgChecksContext = |igl|::IgChecksContext {
+        operation: 10u32,
+        anchor_place: 1u32,
+        control_home_reg: 0u32,
+        refusal_block_id: 1u32
+    };
+    let s: |igl|::IgStatus = |igl|::emit_validate_gate_attributes(@mutable st, @mutable insts[..], @mutable blocks[..], checks, 1u32);
+    assert_true(|igl|::ig_status_is_ok(s));
+    assert_true(st.block_len == 1u64 && st.inst_len == 8u64);
+    assert_true(
+        match blocks[0u64].terminator {
+            |igl|::IgTerminatorKind::ConditionalBranch ->
+                blocks[0u64].when_nonzero_block != blocks[0u64].when_zero_block && blocks[0u64].when_zero_block == 1u32,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[7u64].kind {
+            |igl|::IgInstKind::CompareI64Zero -> true,
+            _ -> false
+        }
+    );
+    let cond_reg: u32 = insts[7u64].op0;
+    assert_true(verify_all_256_gate_bytes_loop(@insts[..], 7u64, 1u32, cond_reg, 0u64));
+}
+
+machine sample_layout(
+) -> |igl|::IgLayout {
+    |igl|::IgLayout {
+        table_bytes: 4096u32,
+        gdt_bytes: 64u32,
+        stack_stride: 32u32,
+        stack_ist: 0u32,
+        stack_words: 8u32,
+        arrival_stride: 16u32,
+        arrival_vector: 0u32,
+        arrival_frame: 8u32,
+        frame_bytes: 8u32,
+        no_error_tag: 0u64,
+        error_tag: 1u64,
+        opaque_fatal_tag: 2u64
+    }
+}
+
+machine sample_dedicated_entry(
+    placement: u64,
+    gate_off: u32,
+    addr_reg: u32,
+    frame_kind: u64,
+    sim_start: u64,
+    sim_len: u64
+) -> |igl|::IgGuardEntrySpec {
+    |igl|::IgGuardEntrySpec {
+        entry_machine: 5u32,
+        entry_operation: 77u32,
+        req_machine: 5u32,
+        req_operation: 77u32,
+        entry_placement_index: placement,
+        req_placement_index: placement,
+        entry_psi: 3u32,
+        req_psi: 3u32,
+        entry_target: 1u32,
+        req_target: 1u32,
+        entry_callback_machine: 9u32,
+        req_entry_machine: 9u32,
+        has_canonical_geometry: true,
+        gate_byte_offset: gate_off,
+        address_reg: addr_reg,
+        stack_domain: |igl|::STACK_DOMAIN_DEDICATED,
+        protocol: |ig|::PROTOCOL_ACKNOWLEDGEMENT,
+        frame_kind: frame_kind,
+        root_slot_from_top: 64u32,
+        required_bytes: 4096u64,
+        alignment: 16u32,
+        has_arrival: true,
+        physical_entry: 42u32,
+        root_reserve_bytes: 4096u64,
+        own_bytes: 1024u64,
+        has_fault_exclusion: true,
+        simultaneous_start: sim_start,
+        simultaneous_len: sim_len
+    }
+}
+
+public machine test_with_validated_full_pipeline_and_negative_twins()
+    satisfies InterruptInstallationGuardsTests::run
+    crashes? Trap
+{
+    mutable st: |igl|::IgState = |igl|::new_ig_state(test_ig_keys(), 20u32, 0u32, 2u32);
+    mutable insts: [|igl|::IgInst; 1024];
+    mutable blocks: [|igl|::IgBlock; 256];
+    mutable footprints: [|igl|::IgFootprint; 256];
+
+    let spec: |igl|::IgInstallationSpec = |igl|::IgInstallationSpec {
+        source_machine: 5u32,
+        target_id: 1u32,
+        operation: 77u32,
+        argument_count: 6u64,
+        table_place: 1u32,
+        gdt_place: 2u32,
+        task_place: 3u32,
+        stacks_place: 4u32,
+        arrivals_place: 5u32,
+        table_reg: 10u32,
+        table_prefix: 0u32,
+        table_index_count: 0u32,
+        gdt_reg: 11u32,
+        task_reg: 12u32,
+        context_reg: 13u32,
+        stacks_reg: 14u32,
+        stack_length_reg: 15u32,
+        arrivals_reg: 16u32,
+        arrival_length_reg: 17u32,
+        control_home_reg: 18u32,
+        refusal_block_id: 1u32
+    };
+    let entries: [|igl|::IgGuardEntrySpec; 2] = [
+        sample_dedicated_entry(0u64, 32u32 * 16u32, 19u32, |ig|::FRAME_NO_ERROR_CODE, 0u64, 1u64),
+        sample_dedicated_entry(1u64, 14u32 * 16u32, 19u32, |ig|::FRAME_ERROR_CODE, 1u64, 1u64)
+    ];
+    let sim_pool: [u64; 2] = [1u64, 0u64];
+
+    let res: |igl|::IgValidatedInstallation = |igl|::emit_with_validated(
+        @mutable st,
+        @mutable insts[..],
+        @mutable blocks[..],
+        @mutable footprints[..],
+        spec,
+        sample_layout(),
+        @entries[..],
+        2u64,
+        @sim_pool[..]
+    );
+    assert_true(|igl|::ig_status_is_ok(res.status));
+    assert_true(res.table_reg == 10u32 && res.gdt_reg == 11u32 && res.table_bytes == 4096u32 && res.gdt_bytes == 64u32);
+    assert_true(st.inst_len > 200u64 && st.block_len > 40u64 && st.footprint_len > 40u64);
+
+    // Negative twin 1: invalid roster length fails closed immediately.
+    mutable st_bad: |igl|::IgState = |igl|::new_ig_state(test_ig_keys(), 20u32, 0u32, 2u32);
+    let bad_spec: |igl|::IgInstallationSpec = |igl|::IgInstallationSpec {
+        source_machine: 5u32,
+        target_id: 1u32,
+        operation: 77u32,
+        argument_count: 5u64,
+        table_place: 1u32,
+        gdt_place: 2u32,
+        task_place: 3u32,
+        stacks_place: 4u32,
+        arrivals_place: 5u32,
+        table_reg: 10u32,
+        table_prefix: 0u32,
+        table_index_count: 0u32,
+        gdt_reg: 11u32,
+        task_reg: 12u32,
+        context_reg: 13u32,
+        stacks_reg: 14u32,
+        stack_length_reg: 15u32,
+        arrivals_reg: 16u32,
+        arrival_length_reg: 17u32,
+        control_home_reg: 18u32,
+        refusal_block_id: 1u32
+    };
+    let bad_roster: |igl|::IgValidatedInstallation = |igl|::emit_with_validated(
+        @mutable st_bad,
+        @mutable insts[..],
+        @mutable blocks[..],
+        @mutable footprints[..],
+        bad_spec,
+        sample_layout(),
+        @entries[..],
+        2u64,
+        @sim_pool[..]
+    );
+    assert_true(
+        match bad_roster.status {
+            |igl|::IgStatus::Custody -> true,
+            _ -> false
+        }
+    );
+
+    // Negative twin 2: non-reciprocal simultaneous pair fails closed.
+    let bad_pool: [u64; 2] = [1u64, 1u64];
+    let checks: |igl|::IgChecksContext = |igl|::IgChecksContext {
+        operation: 77u32,
+        anchor_place: 1u32,
+        control_home_reg: 18u32,
+        refusal_block_id: 1u32
+    };
+    let bad_pair: |igl|::IgStatus = |igl|::emit_validate_simultaneous_pairs(
+        @mutable st_bad,
+        @mutable insts[..],
+        @mutable blocks[..],
+        @mutable footprints[..],
+        checks,
+        @entries[..],
+        2u64,
+        @bad_pool[..],
+        10u32,
+        1u32,
+        0u32,
+        0u32,
+        14u32,
+        4u32,
+        15u32,
+        sample_layout()
+    );
+    assert_true(
+        match bad_pair {
+            |igl|::IgStatus::Custody -> true,
+            _ -> false
+        }
+    );
+
+    // Negative twin 3: vector 14 (#PF) with FRAME_NO_ERROR_CODE rejected in validate_arrivals.
+    let bad_pf: |igl|::IgGuardEntrySpec = sample_dedicated_entry(0u64, 14u32 * 16u32, 19u32, |ig|::FRAME_NO_ERROR_CODE, 0u64, 0u64);
+    let bad_arr: |igl|::IgStatus = |igl|::emit_validate_arrivals(
+        @mutable st_bad,
+        @mutable insts[..],
+        @mutable blocks[..],
+        @mutable footprints[..],
+        checks,
+        5u32,
+        16u32,
+        17u32,
+        sample_layout(),
+        bad_pf
+    );
+    assert_true(
+        match bad_arr {
+            |igl|::IgStatus::Custody -> true,
+            _ -> false
+        }
+    );
+
+    // Negative twin 4: gdt_bytes < 8 rejected in validate_code_selector.
+    let bad_cs: |igl|::IgStatus = |igl|::emit_validate_code_selector(
+        @mutable st_bad,
+        @mutable insts[..],
+        @mutable blocks[..],
+        @mutable footprints[..],
+        checks,
+        10u32,
+        0u32,
+        0u32,
+        11u32,
+        2u32,
+        4u32,
+        32u32 * 16u32
+    );
+    assert_true(
+        match bad_cs {
+            |igl|::IgStatus::Custody -> true,
+            _ -> false
+        }
+    );
 }
