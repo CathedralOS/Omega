@@ -4,6 +4,7 @@ use error.omg as err;
 use wire.omg as w;
 use tags.omg;
 use terms/terms_table_and_fields.omg as ttf;
+use declaration_encoding_entrypoints.omg as de_ep;
 
 public trait PsiDeclarationEncodingTests {
     machine run()
@@ -533,4 +534,20 @@ public machine test_structural_fields_and_place_kind_roundtrip()
     let dp2: |ttf|::ReadStructuralPlaceKindResult = |ttf|::decode_structural_place_kind(@mutable rd, @buf[0u64..63u64]);
     require_true(dp2.status == |err|::CODEC_OK && dp2.record.tag == |ttf|::PLACE_BLOCK_PARAMETER && dp2.record.id_a == 77u64 && dp2.record.u32_field == 2u32);
     require_true(|w|::reader_remaining(@rd, @buf[0u64..63u64]) == 0u64);
+}
+
+public machine test_wired_declaration_encoding_subpackages()
+    satisfies PsiDeclarationEncodingTests::run
+    crashes? Trap
+{
+    // 1. terms/order_and_domains (`psi_declaration_encoding_order_and_domains`)
+    require_true(|de_ep|::decl_decode_multiplicity_tag(1u8) == 1u8);
+    require_true(|de_ep|::decl_decode_multiplicity_tag(3u8) == 3u8);
+    require_true(|de_ep|::decl_decode_multiplicity_tag(0u8) == 0u8);
+    require_true(|de_ep|::decl_decode_multiplicity_tag(9u8) == 0u8);
+
+    // 2. terms/term_tables_and_access (`psi_declaration_encoding_term_tables_and_access`)
+    require_true(|de_ep|::decl_decode_accessor_kind(0u8) == 0u8);
+    require_true(|de_ep|::decl_decode_accessor_kind(3u8) == 3u8);
+    require_true(|de_ep|::decl_decode_accessor_kind(9u8) == 255u8);
 }

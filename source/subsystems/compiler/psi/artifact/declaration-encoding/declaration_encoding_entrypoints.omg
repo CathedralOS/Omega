@@ -1,0 +1,17 @@
+// Parent facade wiring `terms/order_and_domains` and
+// `terms/term_tables_and_access` into `psi_declaration_encoding`.
+
+use {psi_declaration_encoding_order_and_domains}/domain_and_quotient_wire.omg as dom_wire;
+use {psi_declaration_encoding_term_tables_and_access}/access_views_and_structural_paths.omg as acc_wire;
+
+public machine decl_decode_multiplicity_tag(
+    tag: u8
+) -> u8 {
+    |dom_wire|::decode_multiplicity_tag(tag)
+}
+
+public machine decl_decode_accessor_kind(
+    tag: u8
+) -> u8 {
+    |acc_wire|::decode_accessor_kind(tag)
+}

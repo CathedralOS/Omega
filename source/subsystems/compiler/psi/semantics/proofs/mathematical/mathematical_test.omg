@@ -5,6 +5,7 @@ use typing/strict_and_conversion.omg as sc;
 use term/batch_and_abstraction.omg as ba;
 use typing/typing_and_conversion.omg as tc;
 use proof_evidence/signature_and_proof_evidence.omg as evidence;
+use mathematical_entrypoints.omg as math_ep;
 
 public trait PsiMathematicalKernelTests {
     machine run()
@@ -2659,4 +2660,39 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
         @empty_rec[..]
     );
     require_true(red_oob_field.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
+}
+
+public machine test_wired_mathematical_subpackages()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+{
+    // 1. arithmetic/binary_arithmetic_and_whnf
+    require_true(|math_ep|::math_cmp3_flip(0u8) == 2u8);
+    require_true(|math_ep|::math_cmp3_flip(2u8) == 0u8);
+    require_true(|math_ep|::math_cmp3_flip(1u8) == 1u8);
+
+    // 2. arithmetic/bitwise_and_binary_bridge
+    require_true(|math_ep|::math_pos_to_int_ok(42u64));
+    require_true(!|math_ep|::math_pos_to_int_ok(0u64));
+
+    // 3. arithmetic/division_and_remainder
+    require_true(|math_ep|::math_checked_i64_neg_ok(7i64));
+    require_true(!|math_ep|::math_checked_i64_neg_ok(9223372036854775807i64));
+
+    // 4. arithmetic/ieee_and_bitwise_arithmetic
+    require_true(|math_ep|::math_u64_bit_len(0u64) == 0u64);
+    require_true(|math_ep|::math_u64_bit_len(8u64) == 4u64);
+
+    // 5. arithmetic/ieee_order_div_sqrt_and_narrow
+    require_true(|math_ep|::math_u128_is_zero_from_u64(0u64));
+    require_true(!|math_ep|::math_u128_is_zero_from_u64(5u64));
+
+    // 6. arithmetic/integer_arithmetic
+    require_true(|math_ep|::math_proof_term_child_count(13u8) == 4u64);
+    require_true(|math_ep|::math_proof_term_child_count(8u8) == 1u64);
+    require_true(|math_ep|::math_proof_term_child_count(99u8) == 0u64);
+
+    // 7. term/quotient_and_levels
+    require_true(|math_ep|::math_quotient_law_valid(0u32));
+    require_true(!|math_ep|::math_quotient_law_valid(99u32));
 }
