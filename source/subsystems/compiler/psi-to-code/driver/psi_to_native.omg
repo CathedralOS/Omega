@@ -22,6 +22,7 @@ use {selected_slp_vectorize}/slp_vectorize.omg as stage01_slp;
 use {admitted_native_inputs_to_abstract_operations}/admit_lowering.omg as stage00_admit;
 use {backend_image_emission}/final_image_validation.omg as final_img;
 use {backend_native_artifact}/native_artifact.omg as nat_art;
+use {backend_target_abi_driver}/target_abi_driver.omg as target_abi;
 
 public const DRIVER_OK: u64 = 0u64;
 public const DRIVER_ERR_TARGET_INPUTS: u64 = 1u64;
@@ -244,4 +245,23 @@ public machine run_native_driver_preflight(
             }
         }
     }
+}
+
+// Plans and verifies a single native target profile across layout, runtime ABI,
+// intrinsics, register model/environment, calling conventions, and ISA encoding
+// via the canonical `backend_target_abi_driver`.
+public machine plan_and_verify_native_target_abi(
+    workspace: @mutable |target_abi|::TargetAbiDriverWorkspace,
+    request: |target_abi|::TargetAbiDriverRequest
+) -> |target_abi|::TargetAbiDriverReport {
+    |target_abi|::plan_and_verify_target_abi(workspace, request)
+}
+
+// Verifies the full six-hosted-target ABI matrix (`linux_x86_64`,
+// `windows_x86_64`, `macos_x86_64`, `linux_arm64`, `windows_arm64`,
+// `macos_arm64`) with pairwise distinct sealed register-environment identities.
+public machine verify_six_hosted_target_abi_matrix(
+    workspace: @mutable |target_abi|::TargetAbiDriverWorkspace
+) -> |target_abi|::SixTargetMatrixReport {
+    |target_abi|::verify_all_six_hosted_targets(workspace)
 }
