@@ -368,12 +368,17 @@ machine test_check_handoffs_cache_and_capture_batch_policy(
     satisfies ProjectServicesAndCommandStateTests::run
     crashes? Trap
 {
-    // 1. Capture batch width clamping & disposable Product release policy (#17018).
-    require_true(|ps|::select_capture_batch_width(true, false, 8u64) == 1u64);
-    require_true(|ps|::select_capture_batch_width(false, true, 8u64) == 1u64);
+    // 1. Capture batch width clamping (1..=12, `#19965`) & disposable Product open/release policy (#17018 & #19965).
+    require_true(|ps|::select_capture_batch_width(true, false, 16u64) == 1u64);
+    require_true(|ps|::select_capture_batch_width(false, true, 16u64) == 1u64);
     require_true(|ps|::select_capture_batch_width(false, false, 0u64) == 1u64);
     require_true(|ps|::select_capture_batch_width(false, false, 3u64) == 3u64);
-    require_true(|ps|::select_capture_batch_width(false, false, 16u64) == 4u64);
+    require_true(|ps|::select_capture_batch_width(false, false, 8u64) == 8u64);
+    require_true(|ps|::select_capture_batch_width(false, false, 12u64) == 12u64);
+    require_true(|ps|::select_capture_batch_width(false, false, 16u64) == 12u64);
+
+    require_true(|ps|::select_dependency_open_mode(false) == |ps|::DEP_OPEN_MODE_ISOLATED_HANDOFF);
+    require_true(|ps|::select_dependency_open_mode(true) == |ps|::DEP_OPEN_MODE_SHARED_DEMANDED_CLOSURE);
 
     require_true(|ps|::should_keep_dependency_product_live(|ps|::PURPOSE_PRODUCT, true, 100u64, 100u64));
     require_true(!|ps|::should_keep_dependency_product_live(|ps|::PURPOSE_PRODUCT, true, 100u64, 200u64));

@@ -1651,7 +1651,11 @@ public machine validate_command_completion(
 public const CHECK_HANDOFF_MAX_BYTES: u64 = 33554432u64; // 32 MiB
 public const CHECK_HANDOFF_MAX_ENTRIES: u64 = 4096u64;
 public const CHECK_HANDOFF_MAX_RECORD: u64 = 8388608u64; // 8 MiB
-public const CAPTURE_BATCH_MAX_WORKERS: u64 = 4u64;
+public const CAPTURE_BATCH_MAX_WORKERS: u64 = 12u64;
+
+// Dependency Product open modes (`services.rs::OpenHandoff::open_and_form`, `#19965`).
+public const DEP_OPEN_MODE_ISOLATED_HANDOFF: u8 = 0u8;
+public const DEP_OPEN_MODE_SHARED_DEMANDED_CLOSURE: u8 = 1u8;
 
 const PM_U64_MAX: u64 = 18446744073709551615u64;
 
@@ -1699,9 +1703,10 @@ public machine is_eligible_check_handoff_child(
     is_external_local_lineage && restricted_build_requests_empty && preparations_empty && dependency_validation_empty && backings_empty && registrations_match_default
 }
 
-// Mirrors `services.rs::HandoffSources::dependency_inputs` (#17018):
+// Mirrors `services.rs::HandoffSources::dependency_inputs` (#17018 & #19965):
 // offline check cache eviction depends on commit order, and component suppliers
-// keep their Products live; ordinary disposable handoff capture clamps to 1..=4 workers.
+// keep their Products live (`width = 1`); ordinary disposable handoff opening
+// and capture clamps to 1..=12 workers.
 public machine select_capture_batch_width(
     has_check_handoffs: bool,
     has_independent_target: bool,
@@ -1718,6 +1723,19 @@ public machine select_capture_batch_width(
                         false -> available_workers
                     }
             }
+    }
+}
+
+// Mirrors `services.rs::OpenHandoff::open_and_form` (`#19965`):
+// live component suppliers open via `open_pending(DemandedClosure)` against the
+// shared catalogue, whereas disposable handoff Products open concurrently via
+// `open_pending_for_handoff_isolated` against a forked coordinate prefix.
+public machine select_dependency_open_mode(
+    keep_supplier: bool
+) -> u8 {
+    match keep_supplier {
+        true -> DEP_OPEN_MODE_SHARED_DEMANDED_CLOSURE,
+        false -> DEP_OPEN_MODE_ISOLATED_HANDOFF
     }
 }
 
