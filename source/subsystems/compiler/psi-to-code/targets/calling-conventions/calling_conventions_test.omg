@@ -20,6 +20,7 @@ use layout/terminal_layout.omg as tl;
 use layout/borrowed_storage.omg as bs;
 use plans/boundary_application.omg as ba;
 use layout/structural_shapes.omg as ss;
+use calling_conventions_entrypoints.omg as cc_ep;
 
 public data CallingConvBufs {
     hasher: |pi|::PlanHasher;
@@ -2002,4 +2003,72 @@ public machine test_alpha_call_registers_and_preservation(
             @mutable output.scratch_stack[..]
         )
     }
+}
+
+public machine test_wired_all_calling_conventions_entrypoints(
+    bufs: @mutable CallingConvBufs
+)
+    satisfies CallingConventionsTests::run
+    crashes? Trap
+{
+    assert_true(|cc_ep|::cc_host_capability_name(|ho|::CAP_FILESYSTEM).length > 0u64);
+    let tags: [u64; 3] = [0u64, 1u64, 2u64];
+    assert_true(|cc_ep|::cc_has_ordinal_case_tags(3u64, true, @tags[..]));
+    let bad_tags: [u64; 3] = [0u64, 2u64, 3u64];
+    assert_true(!|cc_ep|::cc_has_ordinal_case_tags(3u64, true, @bad_tags[..]));
+
+    // Empty decl slice fails closed in collect_borrowed_storage.
+    let empty_decls: [|tl|::StructuralDecl; 0] = [];
+    let empty_res: [|tl|::ShapeResult; 0] = [];
+    let empty_fields: [|tl|::StructuralFieldDecl; 0] = [];
+    let empty_cases: [|tl|::StructuralCaseDecl; 0] = [];
+    mutable empty_act: [bool; 0] = [];
+    mutable out_f: [|bs|::BorrowedFieldRecipe; 0] = [];
+    mutable out_d: [|bs|::BorrowedDiscriminatorRecipe; 0] = [];
+    mutable out_t: [|bs|::BorrowedCaseTag; 0] = [];
+    mutable out_o: [|bs|::BorrowedOpaqueRecipe; 0] = [];
+    mutable out_p: [|bs|::StoragePathSegment; 0] = [];
+    mutable out_r: [|bs|::StorageRepetition; 0] = [];
+    let bs_empty: |bs|::BorrowedStorageSummary = |cc_ep|::cc_collect_borrowed_storage(
+        @empty_decls[..],
+        @empty_res[..],
+        @empty_fields[..],
+        @empty_cases[..],
+        0u64,
+        @mutable empty_act[..],
+        @mutable out_f[..],
+        @mutable out_d[..],
+        @mutable out_t[..],
+        @mutable out_o[..],
+        @mutable out_p[..],
+        @mutable out_r[..]
+    );
+    assert_true(!bs_empty.ok);
+
+    let adj: |fu|::FrameProtocolEffect = |cc_ep|::cc_effect_adjust_stack(16u32);
+    assert_true(adj.kind == |fu|::FRAME_EFF_ADJUST_STACK);
+    assert_true(|cc_ep|::cc_policy_is_aapcs64(|voc|::POLICY_AAPCS64));
+    assert_true(!|cc_ep|::cc_policy_is_aapcs64(|voc|::POLICY_SYSTEM_V_AMD64));
+    let none_spec: |tl|::ScalarSpec = |cc_ep|::cc_scalar_spec_none();
+    assert_true(!none_spec.closed);
+    let sp: |ba|::NativeParamGeometry = |cc_ep|::cc_semantic_param(7u64, 0u32, 0u32, 0u16);
+    assert_true(sp.identity == 7u64);
+    let bs_int: |bv|::BoundaryValueShape = |cc_ep|::cc_bshape_integer(8u16, 8u16);
+    assert_true(bs_int.byte_size == 8u16);
+    assert_true(|cc_ep|::cc_is_power_of_two_u16(16u16));
+    assert_true(!|cc_ep|::cc_is_power_of_two_u16(12u16));
+    let pref: |cm|::NativePlaceRef = |cc_ep|::cc_callback_param_ref(3u64);
+    assert_true(pref.parameter == 3u64);
+    let h1: u64 = |cc_ep|::cc_hash_plan_u8(@mutable bufs.hasher, 1u8);
+    let h2: u64 = |cc_ep|::cc_hash_plan_u8(@mutable bufs.hasher, 2u8);
+    assert_true(h1 != h2);
+    let empty_regs: [|na|::MachineRegister; 0] = [];
+    let mset: |voc|::MachineStateSet = |cc_ep|::cc_machine_state_for_registers(@empty_regs[..]);
+    assert_true(mset.bits == 0u16);
+    let arr: |pe|::PhysicalArrival = |cc_ep|::cc_physical_arrival(1u8);
+    assert_true(arr.valid && arr.parameter_count == 2u8);
+    let r0: |na|::MachineRegister = |na|::MachineRegister { wire_class: |na|::REG_CLASS_X86_GPR, index: 0u8 };
+    let r1: |na|::MachineRegister = |na|::MachineRegister { wire_class: |na|::REG_CLASS_X86_GPR, index: 1u8 };
+    assert_true(|cc_ep|::cc_reg_eq(r0, r0));
+    assert_true(!|cc_ep|::cc_reg_eq(r0, r1));
 }

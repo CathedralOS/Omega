@@ -1,0 +1,127 @@
+// Package facade wiring all 14 canonical `backend_calling_conventions` modules:
+// `host_operations`, `layout/{aggregate_layout, borrowed_storage, frame_unwind,
+// structural_shapes, terminal_layout}`, `plans/{boundary_application,
+// boundary_values, call_plan_evaluation, callback_materializations,
+// plan_identity}`, `plans`, `process_entry`, and `vocabulary`.
+
+use {compiler_foundation}/language-core/machine/native_arch.omg as na;
+use host_operations.omg as ho;
+use layout/aggregate_layout.omg as agg;
+use layout/borrowed_storage.omg as bs;
+use layout/frame_unwind.omg as fu;
+use layout/structural_shapes.omg as ss;
+use layout/terminal_layout.omg as tl;
+use plans/boundary_application.omg as ba;
+use plans/boundary_values.omg as bv;
+use plans/call_plan_evaluation.omg as cpe;
+use plans/callback_materializations.omg as cm;
+use plans/plan_identity.omg as pi;
+use plans.omg as pl;
+use process_entry.omg as pe;
+use vocabulary.omg as voc;
+
+public machine cc_host_capability_name(
+    cap: u8
+) -> @[u8] {
+    |ho|::host_capability_name(cap)
+}
+
+public machine cc_has_ordinal_case_tags(
+    case_count: u64,
+    has_case_tag_values: bool,
+    case_tag_values: @[u64]
+) -> bool {
+    |agg|::has_ordinal_case_tags(case_count, has_case_tag_values, case_tag_values)
+}
+
+public machine cc_collect_borrowed_storage(
+    decls: @[|tl|::StructuralDecl],
+    resolved: @[|tl|::ShapeResult],
+    fields: @[|tl|::StructuralFieldDecl],
+    cases: @[|tl|::StructuralCaseDecl],
+    root_idx: u64,
+    active_scratch: @mutable [bool],
+    out_fields: @mutable [|bs|::BorrowedFieldRecipe],
+    out_discs: @mutable [|bs|::BorrowedDiscriminatorRecipe],
+    out_tags: @mutable [|bs|::BorrowedCaseTag],
+    out_opaques: @mutable [|bs|::BorrowedOpaqueRecipe],
+    out_paths: @mutable [|bs|::StoragePathSegment],
+    out_reps: @mutable [|bs|::StorageRepetition]
+) -> |bs|::BorrowedStorageSummary
+    requires decls.length <= resolved.length && decls.length <= active_scratch.length
+{
+    |bs|::collect_borrowed_storage(decls, resolved, fields, cases, root_idx, active_scratch, out_fields, out_discs, out_tags, out_opaques, out_paths, out_reps)
+}
+
+public machine cc_effect_adjust_stack(
+    bytes: u32
+) -> |fu|::FrameProtocolEffect {
+    |fu|::effect_adjust_stack(bytes)
+}
+
+public machine cc_policy_is_aapcs64(
+    policy: u8
+) -> bool {
+    |ss|::policy_is_aapcs64(policy)
+}
+
+public machine cc_scalar_spec_none(
+) -> |tl|::ScalarSpec {
+    |tl|::scalar_spec_none()
+}
+
+public machine cc_semantic_param(
+    identity: u64,
+    native_ordinal: u32,
+    formal_ordinal: u32,
+    semantic_root: u16
+) -> |ba|::NativeParamGeometry {
+    |ba|::semantic_param(identity, native_ordinal, formal_ordinal, semantic_root)
+}
+
+public machine cc_bshape_integer(
+    byte_size: u16,
+    alignment: u16
+) -> |bv|::BoundaryValueShape {
+    |bv|::bshape_integer(byte_size, alignment)
+}
+
+public machine cc_is_power_of_two_u16(
+    v: u16
+) -> bool {
+    |cpe|::is_power_of_two_u16(v)
+}
+
+public machine cc_callback_param_ref(
+    parameter: u64
+) -> |cm|::NativePlaceRef {
+    |cm|::place_parameter(parameter)
+}
+
+public machine cc_hash_plan_u8(
+    h: @mutable |pi|::PlanHasher,
+    v: u8
+) -> u64 {
+    |pi|::ph_init(h);
+    |pi|::ph_u8(h, v);
+    |pi|::ph_finish_compact(h)
+}
+
+public machine cc_machine_state_for_registers(
+    regs: @[|na|::MachineRegister]
+) -> |voc|::MachineStateSet {
+    |pl|::machine_state_for_registers(regs)
+}
+
+public machine cc_physical_arrival(
+    pkg: u8
+) -> |pe|::PhysicalArrival {
+    |pe|::physical_arrival(pkg)
+}
+
+public machine cc_reg_eq(
+    a: |na|::MachineRegister,
+    b: |na|::MachineRegister
+) -> bool {
+    |voc|::reg_eq(a, b)
+}
