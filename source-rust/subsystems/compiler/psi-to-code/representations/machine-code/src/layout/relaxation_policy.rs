@@ -69,22 +69,27 @@ pub fn ensure_x86_target(
     Ok(())
 }
 
-pub type FunctionRelativeLayoutRuleCatalogEntry = OptimizationCatalogDescriptor<Architecture>;
+pub type FunctionRelativeLayoutRuleCatalogEntry =
+    OptimizationCatalogDescriptor<Option<Architecture>>;
 
 /// Thread destinations before choosing their branch widths. Elide jumps after shortening.
-pub const FUNCTION_RELATIVE_LAYOUT_RULE_CATALOG: [FunctionRelativeLayoutRuleCatalogEntry; 3] = [
+/// PGO block layout and post-allocation peepholes apply during framed fragment emission
+/// across all target architectures.
+pub const FUNCTION_RELATIVE_LAYOUT_RULE_CATALOG: [FunctionRelativeLayoutRuleCatalogEntry; 5] = [
     FunctionRelativeLayoutRuleCatalogEntry::new(
         Optimization::X86ThreadDirectBranches,
-        Architecture::X86_64,
+        Some(Architecture::X86_64),
     ),
     FunctionRelativeLayoutRuleCatalogEntry::new(
         Optimization::X86RelaxConditionalBranchesToRel8,
-        Architecture::X86_64,
+        Some(Architecture::X86_64),
     ),
     FunctionRelativeLayoutRuleCatalogEntry::new(
         Optimization::X86ElideFallthroughJumps,
-        Architecture::X86_64,
+        Some(Architecture::X86_64),
     ),
+    FunctionRelativeLayoutRuleCatalogEntry::new(Optimization::PgoBlockLayout, None),
+    FunctionRelativeLayoutRuleCatalogEntry::new(Optimization::PostAllocPeephole, None),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,6 +124,8 @@ pub struct SelectedLayoutRules {
     pub relax_conditional_branches: bool,
     pub thread_direct_branches: bool,
     pub elide_fallthrough_jumps: bool,
+    pub pgo_block_layout: bool,
+    pub post_alloc_peephole: bool,
 }
 
 /// Check every selected layout rule against the target before transforming a body.
@@ -137,8 +144,9 @@ pub fn selected_layout_rules(
             .ok_or(FunctionRelativeLayoutCatalogError::UnsupportedSelection(
                 optimization,
             ))?;
-        let required = *descriptor.payload();
-        if architecture != required {
+        if let Some(required) = *descriptor.payload()
+            && architecture != required
+        {
             return Err(FunctionRelativeLayoutCatalogError::UnsupportedTarget {
                 optimization,
                 required,
@@ -154,6 +162,12 @@ pub fn selected_layout_rules(
             }
             Optimization::X86ElideFallthroughJumps => {
                 rules.elide_fallthrough_jumps = true;
+            }
+            Optimization::PgoBlockLayout => {
+                rules.pgo_block_layout = true;
+            }
+            Optimization::PostAllocPeephole => {
+                rules.post_alloc_peephole = true;
             }
             _ => {}
         }
@@ -187,6 +201,8 @@ mod tests {
                     relax_conditional_branches: bits & 1 != 0,
                     thread_direct_branches: bits & 2 != 0,
                     elide_fallthrough_jumps: bits & 4 != 0,
+                    pgo_block_layout: false,
+                    post_alloc_peephole: false,
                 })
             );
             let expected = match phase.selections().as_slice().first() {
@@ -200,6 +216,23 @@ mod tests {
             assert_eq!(
                 selected_layout_rules(&phase, Architecture::Aarch64),
                 expected
+            );
+        }
+
+        let target_independent = OptimizationSelections::new([
+            Optimization::PgoBlockLayout,
+            Optimization::PostAllocPeephole,
+        ])
+        .unwrap()
+        .project_phase(OptimizationExecutionPhase::FunctionRelativeLayout);
+        for architecture in [Architecture::X86_64, Architecture::Aarch64] {
+            assert_eq!(
+                selected_layout_rules(&target_independent, architecture),
+                Ok(SelectedLayoutRules {
+                    pgo_block_layout: true,
+                    post_alloc_peephole: true,
+                    ..Default::default()
+                })
             );
         }
     }

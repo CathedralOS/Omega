@@ -263,7 +263,9 @@ pub(crate) mod optimized {
         let rules = optimized.selections().project_phase(phase);
         for rule in rules.selections().as_slice() {
             match *rule {
-                Optimization::UnsignedPowerOfTwoRemainderMask => {}
+                Optimization::UnsignedPowerOfTwoRemainderMask
+                | Optimization::LoopFusion
+                | Optimization::AutoVectorize => {}
                 Optimization::X86ScaledIndexedLoad
                     if target.architecture == target::Architecture::X86_64 => {}
                 Optimization::X86ScaledIndexedLoad => {

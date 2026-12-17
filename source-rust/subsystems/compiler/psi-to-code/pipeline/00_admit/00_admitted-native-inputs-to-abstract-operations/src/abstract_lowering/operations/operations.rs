@@ -144,6 +144,7 @@ pub(crate) fn lower_selected_module(
     scope: Option<&target_bound_program::TargetBoundReach>,
     scalar_applications: Option<&psi_scalar_applications::ScalarApplicationValues>,
     layouts: Option<&psi_target_layouts::AdmittedTargetLayouts>,
+    fuse_loops: bool,
 ) -> Result<AbstractOperationPlan, LoweringError> {
     let module = closed.module();
     if !module.scalars.scalar_applications.conditions.is_empty() && scalar_applications.is_none() {
@@ -217,7 +218,9 @@ pub(crate) fn lower_selected_module(
             scalar_applications,
             &packages,
         )?;
-        loop_fusion::fuse_adjacent_counted_loops(&mut function);
+        if fuse_loops {
+            loop_fusion::fuse_adjacent_counted_loops(&mut function);
+        }
         Ok(function)
     };
     let mut functions = if machines.len() > 1 && worker_budget::current_workers() > 1 {
@@ -229,7 +232,9 @@ pub(crate) fn lower_selected_module(
             .map(lower)
             .collect::<Result<Vec<_>, _>>()?
     };
-    loop_fusion::fuse_tail_chained_loop_machines(&mut functions, entry);
+    if fuse_loops {
+        loop_fusion::fuse_tail_chained_loop_machines(&mut functions, entry);
+    }
     for function in &mut functions {
         loop_lengths::hoist(function);
     }

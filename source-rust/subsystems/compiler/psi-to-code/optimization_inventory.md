@@ -30,15 +30,54 @@ the ordinary result when a better legal plan cannot be established.
 | `AdvancedSpillRecovery` | Research frontier | Try eligible victims covering a proved shortage of register homes. |
 | `RematerializationAlternatives` | Research frontier | Prioritize cheap frame addresses in an alternative recovery. |
 | `SimultaneousObstructionCoverage` | Proposed extension of the single-shortage search | Try one victim list covering multiple distinct shortages over the same candidate views. |
+| `LoopFusion` | Always-on in abstract lowering (Stage 00) | Fuse adjacent counted loops and tail-chained loop machines during abstract lowering. |
+| `AutoVectorize` | Always-on in instruction selection (Stage 05) | Vectorize eligible scalar loops during instruction selection. |
+| `PgoBlockLayout` | Always-on in framed fragment emission (Stage 09) | Reorder function basic blocks using profile or static loop/cold branch weights. |
+| `PostAllocPeephole` | Always-on in framed fragment emission (Stage 09) | Run post-allocation fragment peepholes (redundant move/store/copy cleanup and x86-64 carry/borrow folding). |
 
-An empty selection keeps the existing compiler behavior. Only the first
-two strategies are implicit in ordinary eligible graph searches. Naming
-one of those two requests just that strategy. Naming both requests both.
-Selecting only lookback or the larger budget leaves those two choices
-at baseline. Rolling back the last explicit strategy restores the implicit
-policy. Graph rules run on x86-64 and AArch64. The extended budget applies
-to graph search alone. It never removes a semantic check or sets a wall
-clock deadline.
+An empty selection runs no optional optimization passes — including graph
+extraction (`aegraph`), `LoopFusion`, `AutoVectorize`, `PgoBlockLayout`, and
+`PostAllocPeephole`. Graph extraction runs only when explicitly selected via
+one of `SelectedBoundedExactExtraction`, `SelectedPlacementRevisiting`,
+`SelectedExtendedSearchBudget`, `SelectedRegionLookback`, or
+`SelectedPackedVectorPromotion`. Naming one of the extraction/placement
+strategies requests just that strategy; naming both requests both. Selecting
+only lookback or the larger budget runs the graph pass with baseline
+extraction and placement. Graph rules run on x86-64 and AArch64. The extended
+budget applies to graph search alone. It never removes a semantic check or
+sets a wall clock deadline.
+
+## Selection Playbook (yield vs. compile cost)
+
+Because every optimization rule is explicit opt-in, choose rules according to
+workload shape and compile-time budget:
+
+- **Fastest compile (empty selection):** Skips graph search, loop fusion,
+  auto-vectorization, PGO block layout, and post-allocation peepholes. Use for
+  edit-compile-test iteration and small utilities.
+- **High-yield, low-cost layout & peephole core:** Enable `PostAllocPeephole`
+  and `PgoBlockLayout` (plus `X86ThreadDirectBranches`,
+  `X86RelaxConditionalBranchesToRel8`, `X86ElideFallthroughJumps` on x86-64).
+  Low compile overhead with broad code-size and branch-prediction gains across
+  all workloads.
+- **Call-heavy & branch-heavy workloads:** Add `SelectedAcyclicCallInlining`
+  and `ControlFlowCleanup` / `CopyPropagation` / `DeadPureScalarElimination`.
+  Inlining exposes cross-call constants and straight-line blocks to downstream
+  passes.
+- **Loop-heavy & numerical / array workloads:** Add `LoopFusion`,
+  `LoopInvariantScalarMotion`, `AutoVectorize`, and (for explicit SIMD or
+  wide-word loops) `SelectedPackedVectorPromotion`. `LoopFusion` pairs well
+  with `AutoVectorize` and `PostAllocPeephole`.
+- **Tight arithmetic / code-size optimization:** Add
+  `SelectedBoundedExactExtraction` (and optionally `SelectedPlacementRevisiting`
+  or `SelectedRegionLookback`). Higher compile cost in Stage 06 (`aegraph`),
+  so enable selectively when instruction-level byte savings or shared-DAG
+  cse matter.
+- **High register pressure / spill-bound kernels:** Add
+  `SelectedReductionReassociation`, `SelectedPressureAwareScheduling`, and
+  `AdvancedSpillRecovery` / `RematerializationAlternatives` /
+  `SimultaneousObstructionCoverage`. Note that the recovery rules can trigger
+  an emitted-cost comparison pass on x86-64.
 
 The reduction passes run in reassociation then scheduling order. Each pass
 admits at most 256 candidates and 64 commits, subject to the existing Build

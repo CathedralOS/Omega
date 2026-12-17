@@ -143,7 +143,7 @@ macro_rules! optimization_vocabulary {
 }
 
 optimization_vocabulary! {
-    69;
+    73;
     ControlFlowCleanup = 1 => Psi,
     SparseConditionalConstantPropagation = 2 => Psi,
     CopyPropagation = 3 => Psi,
@@ -213,6 +213,10 @@ optimization_vocabulary! {
     SelectedPlacementRevisiting = 67 => SelectedLowering,
     SelectedExtendedSearchBudget = 68 => SelectedLowering,
     SelectedRegionLookback = 69 => SelectedLowering,
+    LoopFusion = 70 => TargetOperations,
+    AutoVectorize = 71 => TargetOperations,
+    PgoBlockLayout = 72 => FunctionRelativeLayout,
+    PostAllocPeephole = 73 => FunctionRelativeLayout,
 }
 
 impl From<optimization::PsiOptimization> for Optimization {

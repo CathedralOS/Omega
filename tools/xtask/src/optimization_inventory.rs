@@ -70,7 +70,11 @@ fn classification(rule: Optimization) -> (&'static str, &'static str) {
         | SelectedPressureAwareScheduling
         | AdvancedSpillRecovery
         | RematerializationAlternatives
-        | SimultaneousObstructionCoverage => ("Target-independent", "Experimental"),
+        | SimultaneousObstructionCoverage
+        | LoopFusion
+        | AutoVectorize
+        | PgoBlockLayout
+        | PostAllocPeephole => ("Target-independent", "Experimental"),
         X86RelaxConditionalBranchesToRel8
         | X86SelectXorZeroI64Materialization
         | X86ScaledIndexedLoad

@@ -126,7 +126,17 @@ pub(super) fn emit_functions(
         rows.sort_unstable_by_key(|(machine, _)| *machine);
         rows
     });
-    let pgo_profile = crate::pgo_layout::PgoProfile::from_env();
+    let selections = program.context.publication.selections();
+    let run_pgo_layout = selections.contains(optimization_core::Optimization::PgoBlockLayout);
+    let run_post_alloc_peephole =
+        selections.contains(optimization_core::Optimization::PostAllocPeephole);
+    let pgo_profile = if run_pgo_layout
+        || worker_budget::experiment::<optimization_core::emission::Comparison>().is_some()
+    {
+        crate::pgo_layout::PgoProfile::from_env()
+    } else {
+        crate::pgo_layout::PgoProfile::empty()
+    };
     let emit_one = |(index, (function, controls)): (
         usize,
         (&FragmentFunctionOrigin, &machine_code::EncodedControlIndex),
@@ -175,13 +185,17 @@ pub(super) fn emit_functions(
         } else {
             None
         };
-        let resolved_controls = crate::pgo_layout::reorder_function_fragment(
-            &mut fragment,
-            &mut frame.epilogues,
-            selected.target.architecture,
-            controls,
-            &pgo_profile,
-        )?;
+        let resolved_controls = if run_pgo_layout {
+            crate::pgo_layout::reorder_function_fragment(
+                &mut fragment,
+                &mut frame.epilogues,
+                selected.target.architecture,
+                controls,
+                &pgo_profile,
+            )?
+        } else {
+            crate::pgo_layout::ResolvedControls::unchanged(controls.clone())
+        };
         let frame_layout = if frame_aligned {
             Some(&program.frame.functions[index])
         } else if frame_sorted {
@@ -205,7 +219,7 @@ pub(super) fn emit_functions(
             .is_some_and(|abi| {
                 abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
             });
-        if !is_checked_assembly {
+        if run_post_alloc_peephole && !is_checked_assembly {
             crate::post_alloc_opt::optimize_function_fragment(
                 &mut fragment,
                 &mut frame.epilogues,

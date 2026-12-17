@@ -126,6 +126,8 @@ mod tests {
                 Optimization::X86ThreadDirectBranches,
                 Optimization::X86RelaxConditionalBranchesToRel8,
                 Optimization::X86ElideFallthroughJumps,
+                Optimization::PgoBlockLayout,
+                Optimization::PostAllocPeephole,
             ]
         );
         let mut by_tag = catalog;

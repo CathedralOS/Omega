@@ -3065,17 +3065,6 @@ pub(crate) fn normalize_baseline_addressing(
     else {
         return Ok(());
     };
-    // Keep unrelated scalar work identical when selecting search policies.
-    // An explicit graph pass runs once in the structural rewrite catalog.
-    let explicit_graph = selections.as_slice().iter().any(|rule| {
-        matches!(
-            rule,
-            optimization_core::Optimization::SelectedBoundedExactExtraction
-                | optimization_core::Optimization::SelectedPlacementRevisiting
-                | optimization_core::Optimization::SelectedExtendedSearchBudget
-                | optimization_core::Optimization::SelectedRegionLookback
-        )
-    });
     let normalize_scalar = selections.as_slice().iter().all(|rule| {
         matches!(
             rule,
@@ -3182,34 +3171,18 @@ pub(crate) fn normalize_baseline_addressing(
                 renumber_function(function);
                 any_changed = true;
             }
-            // A register interval is usable until the first pass that can
-            // renumber its definition. The decision is local to this function.
-            let graph_ranges = if changed || if_converted {
-                proved_value_ranges.and_then(crate::aegraph::EntryRanges::without_selected)
-            } else {
-                proved_value_ranges
-            };
-            let strength_reduced = (!explicit_graph
-                && crate::aegraph::optimize_function_aegraph(
+            let strength_reduced =
+                strength_reduce::strength_reduce_constant_multiplies(
                     function,
                     environment,
                     &keys,
                     gpr64_class,
-                    graph_ranges,
-                ))
-                | strength_reduce::strength_reduce_constant_multiplies(
+                ) | strength_reduce::fuse_shifted_alu_and_adds(
                     function,
                     environment,
                     &keys,
                     gpr64_class,
-                )
-                | strength_reduce::fuse_shifted_alu_and_adds(
-                    function,
-                    environment,
-                    &keys,
-                    gpr64_class,
-                )
-                | strength_reduce::fold_range_checks(function, environment, &keys, gpr64_class);
+                ) | strength_reduce::fold_range_checks(function, environment, &keys, gpr64_class);
             if strength_reduced {
                 run_baseline_dce(function);
                 reconcile_memory_accesses_with(function, |_| None, |_| false);

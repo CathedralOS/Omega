@@ -404,6 +404,10 @@ machine seed_optimization_enum(
     seed_variant(resolved, optimization, "SelectedPlacementRevisiting");
     seed_variant(resolved, optimization, "SelectedExtendedSearchBudget");
     seed_variant(resolved, optimization, "SelectedRegionLookback");
+    seed_variant(resolved, optimization, "LoopFusion");
+    seed_variant(resolved, optimization, "AutoVectorize");
+    seed_variant(resolved, optimization, "PgoBlockLayout");
+    seed_variant(resolved, optimization, "PostAllocPeephole");
 }
 
 machine seed_prelude_target_constants(
