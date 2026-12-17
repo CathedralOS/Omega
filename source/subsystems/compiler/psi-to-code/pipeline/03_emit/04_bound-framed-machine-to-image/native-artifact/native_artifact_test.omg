@@ -4,6 +4,7 @@ use alpha.omg as alpha_art;
 use artifact_identity_v20.omg as aid;
 use component_description.omg as cd;
 use evidence.omg as ev;
+use fragment_and_receipt_publication.omg as frp;
 use hosted_builtins_and_settlement_identity.omg as hbsi;
 use provider_execution.omg as pe;
 use provider_settlements.omg as ps;
@@ -16,6 +17,7 @@ use {native_artifact_foreign_calls}/foreign_calls.omg as fcalls;
 use {native_artifact_internal_and_fragment_custody}/internal_and_fragment_custody.omg as frag_cust;
 use {native_artifact_operator_applications}/operator_applications.omg as op_app;
 use {native_artifact_provider_replay_and_scope}/provider_replay_and_scope.omg as prov_replay;
+use {native_artifact_provisions_and_fragments}/provisions_and_fragments.omg as prov_frag;
 
 public data NaTestBufs {
     enc: |de|::DomainDigestEncoder;
@@ -2409,4 +2411,271 @@ public machine test_component_product_admission_and_publication_receipt(
     require_ok(|cd|::verify_component_publication_receipt(@f_ok[..], @f_ok[..], pe_digest(0x99u8), pe_digest(0x99u8)) == |cd|::CD_OK);
     require_ok(|cd|::verify_component_publication_receipt(@f_bad[..], @f_ok[..], pe_digest(0x99u8), pe_digest(0x99u8)) == |cd|::CD_ERR_RECEIPT_FILENAME_MISMATCH);
     require_ok(|cd|::verify_component_publication_receipt(@f_ok[..], @f_ok[..], pe_digest(0x98u8), pe_digest(0x99u8)) == |cd|::CD_ERR_RECEIPT_CONTENTS_MISMATCH);
+}
+
+public machine test_fragment_object_and_cohort_publication(
+    _bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    // 1. Cohort fragment publication positive + negative twins.
+    mutable cohort: |frp|::CohortFragmentPublishInput = |frp|::CohortFragmentPublishInput {
+        has_program_entry: false,
+        has_physical_entry: false,
+        private_composition_ok: true,
+        installed_root_provision_ok: true,
+        has_runtime: true,
+        borrowed_storage_layouts_ok: true
+    };
+    require_ok(|frp|::publish_cohort_fragment_object(@cohort) == |frp|::PUB_OK);
+
+    cohort.has_program_entry = true;
+    require_ok(|frp|::publish_cohort_fragment_object(@cohort) == |frp|::PUB_ERR_COHORT_ENTRY_FORBIDDEN);
+    cohort.has_program_entry = false;
+
+    cohort.borrowed_storage_layouts_ok = false;
+    require_ok(|frp|::publish_cohort_fragment_object(@cohort) == |frp|::PUB_ERR_BORROWED_STORAGE_LAYOUTS);
+
+    // 2. Fragment object publication: hosted receiver positive + negative twins.
+    let loans: [|prov_frag|::AccessViewLoanRow; 1] = [|prov_frag|::AccessViewLoanRow { input_id: 1u64, referent_type: 10u64, path_empty: true, quals_empty: true }];
+    let recipes: [|prov_frag|::PrivateRamRecipeRow; 1] = [|prov_frag|::PrivateRamRecipeRow { input_id: 1u64, schema_type: 10u64 }];
+    let bad_rt_recipes: [|prov_frag|::PrivateRamRecipeRow; 1] = [|prov_frag|::PrivateRamRecipeRow { input_id: 1u64, schema_type: 99u64 }];
+
+    mutable hosted: |frp|::FragmentObjectPublishInput = |frp|::FragmentObjectPublishInput {
+        private_composition_ok: true,
+        has_hosted_entry_to_bind: true,
+        hosted_entry_bind_ok: true,
+        has_program_entry: true,
+        owner_profile: |frp|::PROFILE_HOSTED,
+        supports_hosted_receiver: true,
+        realization_matches_object: true,
+        has_physical_entry_machine: false,
+        physical_entry_machine: 0u64,
+        object_entry_machine: 1u64,
+        has_planned_physical_entry: false,
+        physical_entry_bind_ok: false,
+        has_hosted_receiver_binding: true,
+        installed_root_provision_ok: true,
+        receiver_spec: |prov_frag|::EmittedReceiverSpec {
+            has_admitted_settlement: true,
+            owner_profile: |frp|::PROFILE_HOSTED,
+            has_hosted_binding: true,
+            has_physical_binding: false,
+            physical_semantic_entry_matches: false,
+            physical_contract_matches: false,
+            physical_plan_matches: false,
+            physical_stack_matches: false,
+            physical_machine_matches_object: false,
+            hosted_source_matches: true,
+            hosted_contract_matches: true
+        },
+        has_runtime: true,
+        runtime_entry: 1u64,
+        checked_entry: 1u64,
+        runtime_sig: 42u64,
+        checked_sig: 42u64,
+        runtime_slot: 7u64,
+        checked_slot: 7u64,
+        borrowed_storage_layouts_ok: true
+    };
+    require_ok(|frp|::publish_fragment_object(@hosted, @loans[..], @recipes[..], @recipes[..]) == |frp|::PUB_OK);
+
+    // Runtime private RAM recipe drift refused.
+    require_ok(|frp|::publish_fragment_object(@hosted, @loans[..], @recipes[..], @bad_rt_recipes[..]) == |frp|::PUB_ERR_RUNTIME_ENTRY_MISMATCH);
+
+    // Missing hosted receiver binding refused.
+    hosted.has_hosted_receiver_binding = false;
+    require_ok(|frp|::publish_fragment_object(@hosted, @loans[..], @recipes[..], @recipes[..]) == |frp|::PUB_ERR_MISSING_HOSTED_RECEIVER);
+
+    // 3. UEFI x64 physical entry positive + entry mismatch negative twin.
+    let empty_loans: [|prov_frag|::AccessViewLoanRow; 0] = [];
+    let empty_recipes: [|prov_frag|::PrivateRamRecipeRow; 0] = [];
+    mutable uefi: |frp|::FragmentObjectPublishInput = |frp|::FragmentObjectPublishInput {
+        private_composition_ok: true,
+        has_hosted_entry_to_bind: false,
+        hosted_entry_bind_ok: false,
+        has_program_entry: true,
+        owner_profile: |frp|::PROFILE_UEFI_X64,
+        supports_hosted_receiver: false,
+        realization_matches_object: false,
+        has_physical_entry_machine: true,
+        physical_entry_machine: 9u64,
+        object_entry_machine: 9u64,
+        has_planned_physical_entry: true,
+        physical_entry_bind_ok: true,
+        has_hosted_receiver_binding: false,
+        installed_root_provision_ok: true,
+        receiver_spec: |prov_frag|::EmittedReceiverSpec {
+            has_admitted_settlement: true,
+            owner_profile: |frp|::PROFILE_UEFI_X64,
+            has_hosted_binding: false,
+            has_physical_binding: true,
+            physical_semantic_entry_matches: true,
+            physical_contract_matches: true,
+            physical_plan_matches: true,
+            physical_stack_matches: true,
+            physical_machine_matches_object: true,
+            hosted_source_matches: false,
+            hosted_contract_matches: false
+        },
+        has_runtime: true,
+        runtime_entry: 9u64,
+        checked_entry: 9u64,
+        runtime_sig: 55u64,
+        checked_sig: 55u64,
+        runtime_slot: 3u64,
+        checked_slot: 3u64,
+        borrowed_storage_layouts_ok: true
+    };
+    require_ok(|frp|::publish_fragment_object(@uefi, @empty_loans[..], @empty_recipes[..], @empty_recipes[..]) == |frp|::PUB_OK);
+
+    uefi.object_entry_machine = 10u64;
+    require_ok(|frp|::publish_fragment_object(@uefi, @empty_loans[..], @empty_recipes[..], @empty_recipes[..]) == |frp|::PUB_ERR_PHYSICAL_ENTRY_MISMATCH);
+}
+
+public machine test_executable_dynamic_elf_and_wasm_publication_receipts(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    // Local filename validator positive + negative twins.
+    let f_ok: [u8; 7] = "app.bin";
+    let f_empty: [u8; 0] = [];
+    let f_dot: [u8; 1] = ".";
+    let f_dotdot: [u8; 2] = "..";
+    let f_slash: [u8; 7] = "dir/app";
+    let f_bslash: [u8; 7] = [100u8, 105u8, 114u8, 92u8, 97u8, 112u8, 112u8];
+    require_ok(|frp|::is_local_single_component_filename(@f_ok[..]));
+    require_ok(!|frp|::is_local_single_component_filename(@f_empty[..]));
+    require_ok(!|frp|::is_local_single_component_filename(@f_dot[..]));
+    require_ok(!|frp|::is_local_single_component_filename(@f_dotdot[..]));
+    require_ok(!|frp|::is_local_single_component_filename(@f_slash[..]));
+    require_ok(!|frp|::is_local_single_component_filename(@f_bslash[..]));
+
+    // Executable publication receipt issuance & consistency check.
+    let out_path_a: [u8; 11] = "/tmp/app.b1";
+    let out_path_b: [u8; 11] = "/tmp/app.b2";
+    let sem: [u8; 8] = "PSITERM0";
+    let twire: [u8; 18] = [
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8
+    ];
+    let container: [u8; 4] = [0x7fu8, 69u8, 76u8, 70u8];
+    let exec_inp: |frp|::ExecutablePublicationInput = |frp|::ExecutablePublicationInput {
+        native_artifact_identity: pe_digest(0x11u8),
+        final_symbol_digest: pe_digest(0x22u8),
+        inventory_digest: pe_digest(0x33u8),
+        inventory_report_fp: 777u64,
+        callback_report_fp: 888u64
+    };
+
+    mutable receipt: |frp|::ExecutablePublicationReceipt = |frp|::prepare_and_issue_executable_receipt(
+        @mutable bufs.enc,
+        @exec_inp,
+        @f_ok[..],
+        @out_path_a[..],
+        @sem[..],
+        @twire[..],
+        @container[..]
+    );
+    require_ok(receipt.status == |frp|::PUB_OK && receipt.container_byte_count == 4u64);
+    require_ok(|frp|::executable_receipt_has_consistent_installation_identity(@mutable bufs.enc, @receipt, @out_path_a[..]));
+    // Different path fails installation consistency.
+    require_ok(!|frp|::executable_receipt_has_consistent_installation_identity(@mutable bufs.enc, @receipt, @out_path_b[..]));
+    // Tampered publication evidence digest fails consistency.
+    receipt.publication_evidence_digest[0u64] = receipt.publication_evidence_digest[0u64] ^ 1u8;
+    require_ok(!|frp|::executable_receipt_has_consistent_installation_identity(@mutable bufs.enc, @receipt, @out_path_a[..]));
+
+    // Non-local filename rejected for direct executable and dynamic ELF.
+    let bad_exec: |frp|::ExecutablePublicationReceipt = |frp|::prepare_and_issue_executable_receipt(
+        @mutable bufs.enc,
+        @exec_inp,
+        @f_slash[..],
+        @out_path_a[..],
+        @sem[..],
+        @twire[..],
+        @container[..]
+    );
+    require_ok(bad_exec.status == |frp|::PUB_ERR_NON_LOCAL_FILENAME);
+
+    let delf_ok: |frp|::DynamicElfPublicationReceipt = |frp|::prepare_and_issue_dynamic_elf_receipt(
+        @mutable bufs.enc,
+        pe_digest(0x44u8),
+        @f_ok[..],
+        @container[..]
+    );
+    require_ok(delf_ok.status == |frp|::PUB_OK && delf_ok.container_byte_count == 4u64);
+    let delf_bad: |frp|::DynamicElfPublicationReceipt = |frp|::prepare_and_issue_dynamic_elf_receipt(
+        @mutable bufs.enc,
+        pe_digest(0x44u8),
+        @f_dotdot[..],
+        @container[..]
+    );
+    require_ok(delf_bad.status == |frp|::PUB_ERR_NON_LOCAL_FILENAME);
+
+    // Wasm publication receipt + wasm_installation_evidence_digest path sensitivity.
+    let wasm_name: [u8; 8] = "mod.wasm";
+    let wasm_ok_bytes: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8];
+    let wasm_bad_bytes: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6du8, 0x09u8, 0x00u8, 0x00u8, 0x00u8];
+    let wr_a: |frp|::WasmPublicationReceipt = |frp|::prepare_and_issue_wasm_receipt(
+        @mutable bufs.enc,
+        true,
+        false,
+        pe_digest(0x55u8),
+        @wasm_name[..],
+        @out_path_a[..],
+        @wasm_ok_bytes[..]
+    );
+    let wr_b: |frp|::WasmPublicationReceipt = |frp|::prepare_and_issue_wasm_receipt(
+        @mutable bufs.enc,
+        true,
+        false,
+        pe_digest(0x55u8),
+        @wasm_name[..],
+        @out_path_b[..],
+        @wasm_ok_bytes[..]
+    );
+    require_ok(wr_a.status == |frp|::PUB_OK && wr_b.status == |frp|::PUB_OK && wr_a.container_byte_count == 8u64);
+    require_ok(|pi|::bytes32_eq(wr_a.container_digest, wr_b.container_digest));
+    require_ok(!|pi|::bytes32_eq(wr_a.installation_evidence_digest, wr_b.installation_evidence_digest));
+
+    let wr_bad_hdr: |frp|::WasmPublicationReceipt = |frp|::prepare_and_issue_wasm_receipt(
+        @mutable bufs.enc,
+        true,
+        false,
+        pe_digest(0x55u8),
+        @wasm_name[..],
+        @out_path_a[..],
+        @wasm_bad_bytes[..]
+    );
+    require_ok(wr_bad_hdr.status == |frp|::PUB_ERR_WASM_ARTIFACT_INVALID);
+
+    let wr_bad_name: |frp|::WasmPublicationReceipt = |frp|::prepare_and_issue_wasm_receipt(
+        @mutable bufs.enc,
+        true,
+        false,
+        pe_digest(0x55u8),
+        @f_slash[..],
+        @out_path_a[..],
+        @wasm_ok_bytes[..]
+    );
+    require_ok(wr_bad_name.status == |frp|::PUB_ERR_NON_LOCAL_FILENAME);
 }
