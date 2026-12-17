@@ -5,6 +5,7 @@
 use establishment_contracts.omg as ec;
 use field_mutations.omg as fm;
 use store_validation.omg as sv;
+use structural_establish_mutate_entrypoints.omg as entry;
 use structural_establishment.omg as est;
 
 public trait StructuralEstablishMutateTests {
@@ -491,4 +492,32 @@ public machine test_vacant_local_case_roster_and_resident_referent_contracts()
     assert_true(|ec|::validate_sorted_reference_path_set(@sorted_paths[..], 3u64, @sorted_paths[..], 3u64));
     assert_true(!|ec|::validate_sorted_reference_path_set(@sorted_paths[..], 3u64, @mismatched_paths[..], 3u64));
     assert_true(!|ec|::validate_sorted_reference_path_set(@sorted_paths[..], 3u64, @unsorted_paths[..], 3u64));
+}
+
+public machine test_unified_structural_establish_mutate_entrypoints()
+    satisfies StructuralEstablishMutateTests::run
+    crashes? Trap
+{
+    // establishment_contracts: sorted reference path set positive + fail-closed unsorted.
+    let sorted: [u64; 2] = [10u64, 20u64];
+    let unsorted: [u64; 2] = [20u64, 10u64];
+    assert_true(|entry|::validate_sorted_reference_path_set(@sorted[..], 2u64, @sorted[..], 2u64));
+    assert_true(!|entry|::validate_sorted_reference_path_set(@sorted[..], 2u64, @unsorted[..], 2u64));
+
+    // field_mutations: scalar store route + move header positive and fail-closed occupied dest.
+    assert_true(|entry|::select_scalar_store_route(true, false, false) == |fm|::STORE_ROUTE_AGGREGATE_VIEW);
+    assert_true(|entry|::select_scalar_store_route(false, false, false) == |fm|::STORE_ROUTE_DIRECT_FIELD);
+    assert_true(|entry|::validate_move_structural_header(|fm|::ACCESS_OWNED, false, |fm|::MULT_AFFINE, |fm|::MULT_AFFINE, true, false, false) == |fm|::MUT_OK);
+    assert_true(|entry|::validate_move_structural_header(|fm|::ACCESS_OWNED, true, |fm|::MULT_AFFINE, |fm|::MULT_AFFINE, true, false, false) == |fm|::MUT_MALFORMED);
+
+    // store_validation: scalar store route by identity positive + aggregate view priority.
+    assert_true(|entry|::select_scalar_store_route_by_identity(false, true) == |sv|::ROUTE_SCALAR_BYTE_REGION);
+    assert_true(|entry|::select_scalar_store_route_by_identity(true, true) == |sv|::ROUTE_SCALAR_AGGREGATE_VIEW);
+
+    // structural_establishment: establish local in vacant place + fail-closed occupied place.
+    let empty: |est|::PlaceOccupancy = |entry|::empty_occupancy();
+    let first: |est|::EstablishOutcome = |entry|::establish_structural_local(empty, 0u64, |est|::MULT_UNRESTRICTED);
+    assert_true(first.status == |est|::EST_OK);
+    let second: |est|::EstablishOutcome = |entry|::establish_structural_local(first.state, 0u64, |est|::MULT_UNRESTRICTED);
+    assert_true(second.status == |est|::EST_MALFORMED);
 }

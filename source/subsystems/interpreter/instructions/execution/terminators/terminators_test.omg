@@ -6,6 +6,7 @@ use cleanup_delta.omg as cd;
 use return_completion.omg as rc;
 use structural_return.omg as sr;
 use terminator_dispatch.omg as td;
+use terminators_entrypoints.omg as entry;
 
 public trait InterpreterTerminatorsTests {
     machine run()
@@ -537,4 +538,37 @@ public machine test_cohort_exit_site_collection_and_compiler_eval_guard()
     assert_true(!|td|::compiler_evaluation_supplies_valid(false, false, true, true));
     assert_true(!|td|::compiler_evaluation_supplies_valid(false, true, false, true));
     assert_true(!|td|::compiler_evaluation_supplies_valid(false, true, true, false));
+}
+
+public machine test_unified_terminators_entrypoints()
+    satisfies InterpreterTerminatorsTests::run
+    crashes? Trap
+{
+    // cleanup_delta: disjoint vs colliding homes and retirement classification.
+    let lin: [u64; 2] = [1u64, 2u64];
+    let str_ok: [u64; 2] = [3u64, 4u64];
+    let str_bad: [u64; 2] = [2u64, 5u64];
+    assert_true(|entry|::verify_homes_disjoint(@lin[..], @str_ok[..]));
+    assert_true(!|entry|::verify_homes_disjoint(@lin[..], @str_bad[..]));
+    assert_true(|entry|::classify_retire_home(true, false, false, false, false) == |cd|::RETIRE_STRUCTURAL);
+    assert_true(|entry|::classify_retire_home(false, false, false, false, false) == |cd|::RETIRE_MALFORMED);
+
+    // return_completion: normal return allowed vs no-normal-return refusal.
+    assert_true(|entry|::check_normal_return_allowed(|rc|::CALLER_SCALAR) == |rc|::COMP_OK);
+    assert_true(|entry|::check_normal_return_allowed(|rc|::CALLER_NO_NORMAL) == |rc|::COMP_NO_NORMAL_RETURNED);
+
+    // structural_return: vacant vs occupied destination frontier.
+    let row: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 7u64, path_tag: 1u64 };
+    let rows: [|sr|::ReturnFrontierRow; 8] = [row, row, row, row, row, row, row, row];
+    assert_true(|entry|::destination_frontier_is_vacant(@rows, 1u64, 9u64));
+    assert_true(!|entry|::destination_frontier_is_vacant(@rows, 1u64, 7u64));
+
+    // terminator_dispatch: frontier lower bound and compiler-evaluation supply guard.
+    let lb: [u64; 8] = [10u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let live_ok: [u64; 8] = [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let live_miss: [u64; 8] = [20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|entry|::holds_frontier_lower_bound(lb, 1u64, live_ok, 2u64));
+    assert_true(!|entry|::holds_frontier_lower_bound(lb, 1u64, live_miss, 1u64));
+    assert_true(|entry|::compiler_evaluation_supplies_valid(false, true, true, true));
+    assert_true(!|entry|::compiler_evaluation_supplies_valid(true, true, true, true));
 }

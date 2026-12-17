@@ -1,6 +1,7 @@
 use array_initialization.omg as ai;
 use array_loans.omg as al;
 use ieee_binary16.omg as f16;
+use scalar_array_init_loans_entrypoints.omg as entry;
 use scalar_array_snapshots.omg as snapshots;
 
 public trait ScalarArrayInitLoansTests {
@@ -402,4 +403,32 @@ public machine test_fixed_array_index_bitmask_coverage()
     // Zero-length array is never covered by element rows.
     let empty_result: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent(@full_with_dups[..], 0u64, 0u64);
     assert_true(!empty_result.malformed && !empty_result.covered);
+}
+
+public machine test_unified_scalar_array_init_loans_entrypoints()
+    satisfies ScalarArrayInitLoansTests::run
+    crashes? Trap
+{
+    // array_initialization: extent coverage positive + fail-closed out-of-bounds.
+    let cov_ok: [u64; 2] = [0u64, 1u64];
+    let cov_oob: [u64; 2] = [0u64, 2u64];
+    let res_ok: |ai|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent(@cov_ok[..], 2u64, 2u64);
+    let res_oob: |ai|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent(@cov_oob[..], 2u64, 2u64);
+    assert_true(!res_ok.malformed && res_ok.covered);
+    assert_true(res_oob.malformed && !res_oob.covered);
+
+    // array_loans: borrowed array membership matching positive + fail-closed mismatch.
+    assert_true(|entry|::borrowed_array_memberships_match(|al|::ACCESS_SHARED, 3u64, 1u64, 3u64, 1u64));
+    assert_true(!|entry|::borrowed_array_memberships_match(|al|::ACCESS_SHARED, 3u64, 1u64, 1u64, 1u64));
+
+    // ieee_binary16: 1.0f16 round-trip + NaN detection.
+    let one_f32: u32 = |entry|::half_to_single_bits(0x3c00u16);
+    assert_true(one_f32 == 0x3f800000u32);
+    assert_true(|entry|::single_to_half_bits(one_f32) == 0x3c00u16);
+    assert_true(!|entry|::binary32_is_nan(one_f32));
+    assert_true(|entry|::binary32_is_nan(0x7fc00000u32));
+
+    // scalar_array_snapshots: empty scalar-array leaf admission positive + fail-closed non-empty.
+    assert_true(|entry|::empty_scalar_array_leaf_admitted(false, false, true, 0u64));
+    assert_true(!|entry|::empty_scalar_array_leaf_admitted(false, false, true, 4u64));
 }

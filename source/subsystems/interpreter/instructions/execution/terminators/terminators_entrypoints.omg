@@ -1,0 +1,129 @@
+// Unified package entrypoint for `interpreter/instructions/execution/terminators`:
+// wires cleanup frontier deltas, return completion, structural return checks,
+// and terminator successor/external-completion dispatch behind one surface.
+
+use cleanup_delta.omg as cd;
+use return_completion.omg as rc;
+use structural_return.omg as sr;
+use terminator_dispatch.omg as td;
+
+public machine verify_homes_disjoint(
+    linear_places: @[u64],
+    structural_places: @[u64]
+) -> bool
+    reaches none
+{
+    |cd|::verify_homes_disjoint(linear_places, structural_places)
+}
+
+public machine classify_retire_home(
+    has_structural_value: bool,
+    has_linear_home: bool,
+    is_removed_structural: bool,
+    has_packed_array: bool,
+    is_retired_packed_array: bool
+) -> u8
+    reaches none
+{
+    |cd|::classify_retire_home(has_structural_value, has_linear_home, is_removed_structural, has_packed_array, is_retired_packed_array)
+}
+
+public machine frontier_contains(
+    base_entries: @[u64],
+    base_count: u64,
+    delta_entries: @[|cd|::FrontierDeltaEntry],
+    delta_count: u64,
+    target_entry_id: u64
+) -> bool
+    requires base_count <= base_entries.length && delta_count <= delta_entries.length
+    reaches none
+{
+    |cd|::frontier_contains(base_entries, base_count, delta_entries, delta_count, target_entry_id)
+}
+
+public machine check_normal_return_allowed(
+    caller_kind: u64
+) -> u64 {
+    |rc|::check_normal_return_allowed(caller_kind)
+}
+
+public machine settle_and_install_return(
+    caller_kind: u64,
+    returned_kind: u64,
+    live_affine_count: u64,
+    live_claims_count: u64,
+    has_local_structural_homes: bool,
+    has_opened_owner: bool,
+    concrete_type: u64,
+    public_owner_type: u64,
+    has_byte_or_view_binding: bool,
+    dest_already_occupied: bool
+) -> |rc|::ReturnInstallResult {
+    |rc|::settle_and_install_return(
+        caller_kind,
+        returned_kind,
+        live_affine_count,
+        live_claims_count,
+        has_local_structural_homes,
+        has_opened_owner,
+        concrete_type,
+        public_owner_type,
+        has_byte_or_view_binding,
+        dest_already_occupied
+    )
+}
+
+public machine destination_frontier_is_vacant(
+    rows: @[|sr|::ReturnFrontierRow; 8],
+    len: u64,
+    place_id: u64
+) -> bool {
+    |sr|::destination_frontier_is_vacant(rows, len, place_id)
+}
+
+public machine is_borrowed_descriptor_return(
+    return_input: |sr|::BorrowedDescriptorReturnInput
+) -> bool {
+    |sr|::is_borrowed_descriptor_return(return_input)
+}
+
+public machine resolve_carried_return_multiplicity(
+    multiplicity_input: |sr|::CarriedMultiplicityInput
+) -> u64 {
+    |sr|::resolve_carried_return_multiplicity(multiplicity_input)
+}
+
+public machine prepare_successor_arguments(
+    args: [|td|::EdgeStructArg; 8],
+    count: u64
+) -> |td|::SuccessorSelection {
+    |td|::prepare_successor_arguments(args, count)
+}
+
+public machine holds_frontier_lower_bound(
+    lower_bound: [u64; 8],
+    bound_len: u64,
+    live_claims: [u64; 8],
+    live_len: u64
+) -> bool {
+    |td|::holds_frontier_lower_bound(lower_bound, bound_len, live_claims, live_len)
+}
+
+public machine admits_external_completion(
+    grants: @[|td|::ExternalCompletionGrant],
+    program_semantic_hash: u64,
+    has_process_domain: bool,
+    process_domain_id: u64,
+    demand: |td|::ExternalCompletionDemand
+) -> bool {
+    |td|::admits_external_completion(grants, program_semantic_hash, has_process_domain, process_domain_id, demand)
+}
+
+public machine compiler_evaluation_supplies_valid(
+    require_all_exit_sites: bool,
+    code_identity_matches: bool,
+    providers_match: bool,
+    target_machines_match: bool
+) -> bool {
+    |td|::compiler_evaluation_supplies_valid(require_all_exit_sites, code_identity_matches, providers_match, target_machines_match)
+}
