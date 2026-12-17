@@ -19,6 +19,7 @@ use terminal_psi::{
     StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
 };
 
+const UNALLOCATED_GUEST_MACHINE: u32 = 0;
 const GUEST_MACHINE_BASE: u32 = 0x0000_8000;
 const GUEST_MACHINE_LIMIT: u32 = 0x000F_FFFF;
 const GUEST_STORAGE_BASE: u32 = 0x1000_0000;
@@ -40,7 +41,8 @@ pub(crate) struct GuestAddressTable {
     storage_cursor: u32,
     machine_cursor: u32,
     by_storage: Vec<(ScalarStorageAddress, u32)>,
-    by_machine: Vec<Option<u32>>,
+    // 0-based by `machine.get() - 1`; `UNALLOCATED_GUEST_MACHINE` (0) marks unallocated.
+    by_machine: Vec<u32>,
     spans: Vec<GuestExposedSpan>,
 }
 
@@ -58,17 +60,19 @@ impl Default for GuestAddressTable {
 
 impl GuestAddressTable {
     pub(crate) fn alloc_machine(&mut self, machine: MachineId) -> Option<u32> {
-        let index = usize::try_from(machine.get()).ok()?;
-        if let Some(&Some(existing)) = self.by_machine.get(index) {
+        let index = usize::try_from(machine.get() - 1).ok()?;
+        if let Some(&existing) = self.by_machine.get(index)
+            && existing != UNALLOCATED_GUEST_MACHINE
+        {
             return Some(existing);
         }
         let addr = self.machine_cursor;
         let next = addr.checked_add(8).filter(|&n| n <= GUEST_MACHINE_LIMIT)?;
         self.machine_cursor = next;
         if index >= self.by_machine.len() {
-            self.by_machine.resize(index + 1, None);
+            self.by_machine.resize(index + 1, UNALLOCATED_GUEST_MACHINE);
         }
-        self.by_machine[index] = Some(addr);
+        self.by_machine[index] = addr;
         Some(addr)
     }
 

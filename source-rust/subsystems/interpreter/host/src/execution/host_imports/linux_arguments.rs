@@ -7,14 +7,16 @@ use std::sync::{Mutex, MutexGuard};
 use terminal_interpreter::TerminalEffectRejection;
 
 const FIRST_LINUX_CMDLINE_FD: i32 = 1000;
+const CLOSED_CURSOR: u64 = u64::MAX;
 
 #[derive(Default)]
 pub(super) struct LinuxArgumentFiles {
-    offsets: Mutex<Vec<Option<usize>>>,
+    // Byte offset per slot; `CLOSED_CURSOR` marks closed/free slots.
+    offsets: Mutex<Vec<u64>>,
 }
 
 impl LinuxArgumentFiles {
-    fn offsets(&self) -> Result<MutexGuard<'_, Vec<Option<usize>>>, TerminalEffectRejection> {
+    fn offsets(&self) -> Result<MutexGuard<'_, Vec<u64>>, TerminalEffectRejection> {
         self.offsets.lock().map_err(|poisoned| {
             drop(poisoned);
             TerminalEffectRejection::new("command-line cursor poisoned")
@@ -27,7 +29,7 @@ impl LinuxArgumentFiles {
             let mut offsets = self.offsets()?;
             let slot = offsets
                 .iter()
-                .position(Option::is_none)
+                .position(|&offset| offset == CLOSED_CURSOR)
                 .unwrap_or(offsets.len());
             let Some(descriptor) = i32::try_from(slot)
                 .ok()
@@ -36,7 +38,7 @@ impl LinuxArgumentFiles {
                 return Ok(-24);
             };
             if slot < offsets.len() {
-                offsets[slot] = Some(0);
+                offsets[slot] = 0;
                 return Ok(descriptor);
             }
             if offsets.len() == offsets.capacity() {
@@ -52,7 +54,7 @@ impl LinuxArgumentFiles {
                 spare.extend_from_slice(&offsets);
                 std::mem::swap(&mut *offsets, &mut spare);
             }
-            offsets.push(Some(0));
+            offsets.push(0);
             drop(offsets);
             // Any displaced allocation in spare is freed after unlocking.
             return Ok(descriptor);
@@ -75,22 +77,24 @@ impl LinuxArgumentFiles {
         let mut offsets = self.offsets()?;
         let Some(position) = Self::index(descriptor)
             .and_then(|slot| offsets.get_mut(slot))
-            .and_then(Option::as_mut)
+            .filter(|offset| **offset != CLOSED_CURSOR)
         else {
             return Ok(None);
         };
-        let start = (*position).min(payload_len);
+        let current = usize::try_from(*position).unwrap_or(usize::MAX);
+        let start = current.min(payload_len);
         let count = requested.min(payload_len - start);
-        *position += count;
-        Ok(Some(start..start + count))
+        let end = start + count;
+        *position = end as u64;
+        Ok(Some(start..end))
     }
 
     pub(super) fn close(&self, descriptor: i128) -> Result<i32, TerminalEffectRejection> {
         let mut offsets = self.offsets()?;
-        let removed = Self::index(descriptor)
+        let was_open = Self::index(descriptor)
             .and_then(|slot| offsets.get_mut(slot))
-            .and_then(Option::take);
-        Ok(if removed.is_some() { 0 } else { -9 })
+            .is_some_and(|offset| std::mem::replace(offset, CLOSED_CURSOR) != CLOSED_CURSOR);
+        Ok(if was_open { 0 } else { -9 })
     }
 }
 
