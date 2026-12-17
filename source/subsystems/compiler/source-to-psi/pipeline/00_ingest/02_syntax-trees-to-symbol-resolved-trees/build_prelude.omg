@@ -344,17 +344,9 @@ machine seed_optimization_enum(
     seed_variant(resolved, optimization, "SelectedIncomingU12ExactAddImmediate");
     seed_variant(resolved, optimization, "X86RelaxConditionalBranchesToRel8");
     seed_variant(resolved, optimization, "SelectedIncomingU12ExactSubtractImmediate");
-    seed_variant(resolved, optimization, "Aarch64FuseCompareI64ZeroBranchNonZeroToCbnz");
     seed_variant(resolved, optimization, "SharedEntryFixedViewCopyAfterCompareBeforeBranch");
     seed_variant(resolved, optimization, "ActiveResidentImmediateU64MultiUseRematerialization");
-    seed_variant(resolved, optimization, "Aarch64SelectShortestMovnSeededI64Materialization");
     seed_variant(resolved, optimization, "X86SelectXorZeroI64Materialization");
-    seed_variant(resolved, optimization, "X86SelectMovR32Imm32ZeroExtendedI64Materialization");
-    seed_variant(resolved, optimization, "X86SelectMovR64Imm32SignExtendedI64Materialization");
-    seed_variant(resolved, optimization, "Aarch64ElideSameViewCopyI64BeforeReturn");
-    seed_variant(resolved, optimization, "Aarch64ElideSameViewCopyI64BeforeCompareZero");
-    seed_variant(resolved, optimization, "Aarch64ElideSameViewCopyI64BeforeCompareI64LeftOperand");
-    seed_variant(resolved, optimization, "Aarch64ElideSameViewCopyI64BeforeCompareI64RightOperand");
     seed_variant(resolved, optimization, "SelectedIncomingU12CompareImmediate");
     seed_variant(resolved, optimization, "SelectedIncomingLiteralExtensionElimination");
     seed_variant(resolved, optimization, "SelectedIncomingU12Load8IndexedOffset");
@@ -408,6 +400,7 @@ machine seed_optimization_enum(
     seed_variant(resolved, optimization, "AutoVectorize");
     seed_variant(resolved, optimization, "PgoBlockLayout");
     seed_variant(resolved, optimization, "PostAllocPeephole");
+    seed_variant(resolved, optimization, "SelectedScalarCleanup");
 }
 
 machine seed_prelude_target_constants(

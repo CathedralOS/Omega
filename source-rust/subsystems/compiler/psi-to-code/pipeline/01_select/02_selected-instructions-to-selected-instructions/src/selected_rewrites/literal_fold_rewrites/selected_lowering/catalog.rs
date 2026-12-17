@@ -59,8 +59,12 @@ const fn structural_row(
 }
 
 /// Catalog order is execution order: the structural rewrites run first,
-/// inlining before promotion, then the pair rules fold to a fixed point.
-pub(crate) const SELECTED_LOWERING_RULE_CATALOG: [SelectedLoweringRuleCatalogEntry; 31] = [
+/// scalar cleanup, inlining before promotion, then the pair rules fold to a fixed point.
+pub(crate) const SELECTED_LOWERING_RULE_CATALOG: [SelectedLoweringRuleCatalogEntry; 32] = [
+    structural_row(
+        Optimization::SelectedScalarCleanup,
+        StructuralRewrite::ScalarCleanup,
+    ),
     structural_row(
         Optimization::SelectedAcyclicCallInlining,
         StructuralRewrite::AcyclicCallInlining,

@@ -3043,6 +3043,9 @@ pub(crate) fn normalize_baseline_addressing(
     environment: &ValidatedTargetRegisterEnvironment,
     selections: &optimization_core::OptimizationSelections,
 ) -> Result<(), StructuralRewriteError> {
+    if !selections.contains(optimization_core::Optimization::SelectedScalarCleanup) {
+        return Ok(());
+    }
     if !matches!(
         environment.physical().model().architecture,
         target::Architecture::X86_64 | target::Architecture::Aarch64
@@ -3068,7 +3071,8 @@ pub(crate) fn normalize_baseline_addressing(
     let normalize_scalar = selections.as_slice().iter().all(|rule| {
         matches!(
             rule,
-            optimization_core::Optimization::SelectedReductionReassociation
+            optimization_core::Optimization::SelectedScalarCleanup
+                | optimization_core::Optimization::SelectedReductionReassociation
                 | optimization_core::Optimization::SelectedPressureAwareScheduling
                 | optimization_core::Optimization::AdvancedSpillRecovery
                 | optimization_core::Optimization::RematerializationAlternatives

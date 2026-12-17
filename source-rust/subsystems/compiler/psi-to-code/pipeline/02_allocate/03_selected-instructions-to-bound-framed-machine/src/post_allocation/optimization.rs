@@ -1270,7 +1270,10 @@ mod tests {
     #[test]
     fn the_rule_table_executes_only_rules_it_names() {
         assert!(executor(RULE).is_some());
-        assert!(executor(Optimization::Aarch64ElideSameViewCopyI64BeforeReturn).is_none());
-        assert!(executor(Optimization::CopyPropagation).is_none());
+        for opt in Optimization::ALL {
+            if opt != RULE {
+                assert!(executor(opt).is_none(), "{opt:?}");
+            }
+        }
     }
 }

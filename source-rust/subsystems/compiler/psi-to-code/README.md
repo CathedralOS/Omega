@@ -141,20 +141,19 @@ are kept there to be ported as Psi-to-Psi passes.
 The [optimization contract](../../../../wiki/spec/build/optimizations.md#exact-selection)
 requires each optimization to have one phase owner. It leaves the list of
 phases to this compiler. That list is `OptimizationExecutionPhase` in
-[`optimization-selections`](../foundation/optimization-selections/optimization_selections.rs). The
-table counts names in the vocabulary, including eight post-allocation names
-with no current executor. See the [research inventory](optimization_inventory.md)
+[`optimization-selections`](../foundation/optimization-selections/optimization_selections.rs). Every
+catalog entry has an active executor. See the [research inventory](optimization_inventory.md)
 for availability, limits, defaults and authored Build examples.
 
 | Phase | Catalog entries | Stages naming it |
 | --- | --- | --- |
 | `Psi` | 9 | none; runs before Terminal Psi publication |
-| `TargetOperations` | 2 | 04 (rewrites applied in 05) |
-| `SelectedLowering` | 31 | 06, 07, 12, 13 |
+| `TargetOperations` | 4 | 00, 04 (rewrites applied in 05) |
+| `SelectedLowering` | 32 | 06, 07, 12, 13 |
 | `PreAllocation` | 10 | 06, 07 |
 | `AllocationRecovery` | 5 | 06, 07, 13 |
-| `PostAllocationMachine` | 9 | 08, 13 |
-| `FunctionRelativeLayout` | 3 | 12, 13 |
+| `PostAllocationMachine` | 1 | 08, 13 |
+| `FunctionRelativeLayout` | 5 | 12, 13 |
 
 Call inlining and vector promotion run only when a build selects them, as the
 `SelectedLowering` entries `SelectedAcyclicCallInlining` and

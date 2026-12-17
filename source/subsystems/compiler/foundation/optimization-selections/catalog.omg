@@ -1,10 +1,10 @@
-// Authoritative 73-rule optimization catalog, phases, bitmasks, and name pool.
+// Authoritative 66-rule optimization catalog, phases, bitmasks, and name pool.
 // Mirrors `source-rust/subsystems/compiler/foundation/optimization-selections/optimization_selections.rs` 1:1.
 
 use {wire}/hashes/digest_encoder.omg as dde;
 
-public const OPT_COUNT: u64 = 73u64;
-public const OPT_ALL_MASK: u128 = 18889465931478580854782u128;
+public const OPT_COUNT: u64 = 66u64;
+public const OPT_ALL_MASK: u128 = 147573952589676412926u128;
 public const OPT_NONE: u8 = 0u8;
 
 public const OPT_PHASE_PSI: u8 = 0u8;
@@ -15,14 +15,14 @@ public const OPT_PHASE_ALLOCATION_RECOVERY: u8 = 5u8;
 public const OPT_PHASE_POST_ALLOCATION_MACHINE: u8 = 6u8;
 public const OPT_PHASE_FUNCTION_RELATIVE_LAYOUT: u8 = 7u8;
 
-public const OPT_PHASE_MASK_PSI: u128 = 4516793766903934u128;
-public const OPT_PHASE_MASK_TARGET_OPERATIONS: u128 = 3541882948543290802176u128;
-public const OPT_PHASE_MASK_SELECTED_LOWERING: u128 = 1114154523412486161024u128;
-public const OPT_PHASE_MASK_PRE_ALLOCATION: u128 = 31507605205549056u128;
-public const OPT_PHASE_MASK_ALLOCATION_RECOVERY: u128 = 64563604257983436800u128;
-public const OPT_PHASE_MASK_POST_ALLOCATION_MACHINE: u128 = 2089984u128;
-public const OPT_PHASE_MASK_FUNCTION_RELATIVE_LAYOUT: u128 = 14168828830865845911808u128;
-public const OPT_POST_TERMINAL_MASK: u128 = 18889461414684813950848u128;
+public const OPT_PHASE_MASK_PSI: u128 = 17643725652094u128;
+public const OPT_PHASE_MASK_TARGET_OPERATIONS: u128 = 13835480267747229696u128;
+public const OPT_PHASE_MASK_SELECTED_LOWERING: u128 = 78139142401918231168u128;
+public const OPT_PHASE_MASK_PRE_ALLOCATION: u128 = 123076582834176u128;
+public const OPT_PHASE_MASK_ALLOCATION_RECOVERY: u128 = 252201579132750848u128;
+public const OPT_PHASE_MASK_POST_ALLOCATION_MACHINE: u128 = 4096u128;
+public const OPT_PHASE_MASK_FUNCTION_RELATIVE_LAYOUT: u128 = 55346987620569710848u128;
+public const OPT_POST_TERMINAL_MASK: u128 = 147573934945950760832u128;
 
 public const OPT_CONTROL_FLOW_CLEANUP: u8 = 1u8;
 public const OPT_SPARSE_CONDITIONAL_CONSTANT_PROPAGATION: u8 = 2u8;
@@ -33,76 +33,68 @@ public const OPT_PROOF_CHECK_ELISION: u8 = 6u8;
 public const OPT_SELECTED_INCOMING_U12_EXACT_ADD_IMMEDIATE: u8 = 7u8;
 public const OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8: u8 = 8u8;
 public const OPT_SELECTED_INCOMING_U12_EXACT_SUBTRACT_IMMEDIATE: u8 = 9u8;
-public const OPT_AARCH64_FUSE_COMPARE_I64_ZERO_BRANCH_NON_ZERO_TO_CBNZ: u8 = 10u8;
-public const OPT_SHARED_ENTRY_FIXED_VIEW_COPY_AFTER_COMPARE_BEFORE_BRANCH: u8 = 11u8;
-public const OPT_ACTIVE_RESIDENT_IMMEDIATE_U64_MULTI_USE_REMATERIALIZATION: u8 = 12u8;
-public const OPT_AARCH64_SELECT_SHORTEST_MOVN_SEEDED_I64_MATERIALIZATION: u8 = 13u8;
-public const OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION: u8 = 14u8;
-public const OPT_X86_SELECT_MOV_R32_IMM32_ZERO_EXTENDED_I64_MATERIALIZATION: u8 = 15u8;
-public const OPT_X86_SELECT_MOV_R64_IMM32_SIGN_EXTENDED_I64_MATERIALIZATION: u8 = 16u8;
-public const OPT_AARCH64_ELIDE_SAME_VIEW_COPY_I64_BEFORE_RETURN: u8 = 17u8;
-public const OPT_AARCH64_ELIDE_SAME_VIEW_COPY_I64_BEFORE_COMPARE_ZERO: u8 = 18u8;
-public const OPT_AARCH64_ELIDE_SAME_VIEW_COPY_I64_BEFORE_COMPARE_I64_LEFT_OPERAND: u8 = 19u8;
-public const OPT_AARCH64_ELIDE_SAME_VIEW_COPY_I64_BEFORE_COMPARE_I64_RIGHT_OPERAND: u8 = 20u8;
-public const OPT_SELECTED_INCOMING_U12_COMPARE_IMMEDIATE: u8 = 21u8;
-public const OPT_SELECTED_INCOMING_LITERAL_EXTENSION_ELIMINATION: u8 = 22u8;
-public const OPT_SELECTED_INCOMING_U12_LOAD8_INDEXED_OFFSET: u8 = 23u8;
-public const OPT_SELECTED_INCOMING_LITERAL_COPY_MATERIALIZATION: u8 = 24u8;
-public const OPT_SELECTED_INCOMING_U12_BYTE_VIEW_ADDRESS_OFFSET: u8 = 25u8;
-public const OPT_SELECTED_INCOMING_EXACT_DIVIDE_IDENTITY_COPY: u8 = 26u8;
-public const OPT_SELECTED_INCOMING_WRAPPING_REMAINDER_ONE_ZERO_MATERIALIZATION: u8 = 27u8;
-public const OPT_SELECTED_INCOMING_BITWISE_AND_ZERO_MATERIALIZATION: u8 = 28u8;
-public const OPT_SELECTED_INCOMING_BITWISE_XOR_ZERO_IDENTITY_COPY: u8 = 29u8;
-public const OPT_SELECTED_INCOMING_WRAPPING_ADD_ZERO_IDENTITY_COPY: u8 = 30u8;
-public const OPT_SELECTED_INCOMING_BITWISE_AND_ONES_IDENTITY_COPY: u8 = 31u8;
-public const OPT_SELECTED_INCOMING_WRAPPING_REMAINDER_ZERO_DIVIDEND_ZERO_MATERIALIZATION: u8 = 32u8;
-public const OPT_SELECTED_INCOMING_EXACT_DIVIDE_ZERO_DIVIDEND_ZERO_MATERIALIZATION: u8 = 33u8;
-public const OPT_SELECTED_INCOMING_SATURATING_ADD_ZERO_IDENTITY_COPY: u8 = 34u8;
-public const OPT_SELECTED_INCOMING_SATURATING_SUBTRACT_ZERO_IDENTITY_COPY: u8 = 35u8;
-public const OPT_SELECTED_INCOMING_SATURATING_DIVIDE_ONE_IDENTITY_COPY: u8 = 36u8;
-public const OPT_SELECTED_INCOMING_SATURATING_DIVIDE_ZERO_DIVIDEND_ZERO_MATERIALIZATION: u8 = 37u8;
-public const OPT_SELECTED_INCOMING_SATURATING_SUBTRACT_ZERO_MINUEND_ZERO_MATERIALIZATION: u8 = 38u8;
-public const OPT_SELECTED_INCOMING_SATURATING_ADD_UPPER_BOUND_MATERIALIZATION: u8 = 39u8;
-public const OPT_SELECTED_INCOMING_WRAPPING_REMAINDER_MINUS_ONE_ZERO_MATERIALIZATION: u8 = 40u8;
-public const OPT_SELECTED_INCOMING_SATURATING_SUBTRACT_UPPER_BOUND_SUBTRAHEND_ZERO_MATERIALIZATION: u8 = 41u8;
-public const OPT_STATE_SPECIALIZATION: u8 = 42u8;
-public const OPT_REPRESENTATION_SPECIALIZATION: u8 = 43u8;
-public const OPT_SELECTED_SAME_BLOCK_COPY_I64_REMOVAL: u8 = 44u8;
-public const OPT_SELECTED_REDUNDANT_EXTENSION_REMOVAL: u8 = 45u8;
-public const OPT_SELECTED_ADDRESS_OFFSET_FOLD: u8 = 46u8;
-public const OPT_SELECTED_CONSTANT_BOOLEAN_FOLD: u8 = 47u8;
-public const OPT_SELECTED_CONSTANT_BRANCH_FOLD: u8 = 48u8;
-public const OPT_SELECTED_DEAD_COMPARE_REMOVAL: u8 = 49u8;
-public const OPT_SELECTED_REDUNDANT_COMPARE_REMOVAL: u8 = 50u8;
-public const OPT_SELECTED_EQUIVALENT_COMPARE_REMOVAL: u8 = 51u8;
-public const OPT_LOOP_INVARIANT_SCALAR_MOTION: u8 = 52u8;
-public const OPT_SELECTED_COPIED_CALL_OPERAND_FOLD: u8 = 53u8;
-public const OPT_SELECTED_STORED_LOAD_FORWARDING: u8 = 54u8;
-public const OPT_UNSIGNED_POWER_OF_TWO_REMAINDER_MASK: u8 = 55u8;
-public const OPT_X86_SCALED_INDEXED_LOAD: u8 = 56u8;
-public const OPT_SELECTED_ACYCLIC_CALL_INLINING: u8 = 57u8;
-public const OPT_SELECTED_PACKED_VECTOR_PROMOTION: u8 = 58u8;
-public const OPT_X86_THREAD_DIRECT_BRANCHES: u8 = 59u8;
-public const OPT_X86_ELIDE_FALLTHROUGH_JUMPS: u8 = 60u8;
+public const OPT_SHARED_ENTRY_FIXED_VIEW_COPY_AFTER_COMPARE_BEFORE_BRANCH: u8 = 10u8;
+public const OPT_ACTIVE_RESIDENT_IMMEDIATE_U64_MULTI_USE_REMATERIALIZATION: u8 = 11u8;
+public const OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION: u8 = 12u8;
+public const OPT_SELECTED_INCOMING_U12_COMPARE_IMMEDIATE: u8 = 13u8;
+public const OPT_SELECTED_INCOMING_LITERAL_EXTENSION_ELIMINATION: u8 = 14u8;
+public const OPT_SELECTED_INCOMING_U12_LOAD8_INDEXED_OFFSET: u8 = 15u8;
+public const OPT_SELECTED_INCOMING_LITERAL_COPY_MATERIALIZATION: u8 = 16u8;
+public const OPT_SELECTED_INCOMING_U12_BYTE_VIEW_ADDRESS_OFFSET: u8 = 17u8;
+public const OPT_SELECTED_INCOMING_EXACT_DIVIDE_IDENTITY_COPY: u8 = 18u8;
+public const OPT_SELECTED_INCOMING_WRAPPING_REMAINDER_ONE_ZERO_MATERIALIZATION: u8 = 19u8;
+public const OPT_SELECTED_INCOMING_BITWISE_AND_ZERO_MATERIALIZATION: u8 = 20u8;
+public const OPT_SELECTED_INCOMING_BITWISE_XOR_ZERO_IDENTITY_COPY: u8 = 21u8;
+public const OPT_SELECTED_INCOMING_WRAPPING_ADD_ZERO_IDENTITY_COPY: u8 = 22u8;
+public const OPT_SELECTED_INCOMING_BITWISE_AND_ONES_IDENTITY_COPY: u8 = 23u8;
+public const OPT_SELECTED_INCOMING_WRAPPING_REMAINDER_ZERO_DIVIDEND_ZERO_MATERIALIZATION: u8 = 24u8;
+public const OPT_SELECTED_INCOMING_EXACT_DIVIDE_ZERO_DIVIDEND_ZERO_MATERIALIZATION: u8 = 25u8;
+public const OPT_SELECTED_INCOMING_SATURATING_ADD_ZERO_IDENTITY_COPY: u8 = 26u8;
+public const OPT_SELECTED_INCOMING_SATURATING_SUBTRACT_ZERO_IDENTITY_COPY: u8 = 27u8;
+public const OPT_SELECTED_INCOMING_SATURATING_DIVIDE_ONE_IDENTITY_COPY: u8 = 28u8;
+public const OPT_SELECTED_INCOMING_SATURATING_DIVIDE_ZERO_DIVIDEND_ZERO_MATERIALIZATION: u8 = 29u8;
+public const OPT_SELECTED_INCOMING_SATURATING_SUBTRACT_ZERO_MINUEND_ZERO_MATERIALIZATION: u8 = 30u8;
+public const OPT_SELECTED_INCOMING_SATURATING_ADD_UPPER_BOUND_MATERIALIZATION: u8 = 31u8;
+public const OPT_SELECTED_INCOMING_WRAPPING_REMAINDER_MINUS_ONE_ZERO_MATERIALIZATION: u8 = 32u8;
+public const OPT_SELECTED_INCOMING_SATURATING_SUBTRACT_UPPER_BOUND_SUBTRAHEND_ZERO_MATERIALIZATION: u8 = 33u8;
+public const OPT_STATE_SPECIALIZATION: u8 = 34u8;
+public const OPT_REPRESENTATION_SPECIALIZATION: u8 = 35u8;
+public const OPT_SELECTED_SAME_BLOCK_COPY_I64_REMOVAL: u8 = 36u8;
+public const OPT_SELECTED_REDUNDANT_EXTENSION_REMOVAL: u8 = 37u8;
+public const OPT_SELECTED_ADDRESS_OFFSET_FOLD: u8 = 38u8;
+public const OPT_SELECTED_CONSTANT_BOOLEAN_FOLD: u8 = 39u8;
+public const OPT_SELECTED_CONSTANT_BRANCH_FOLD: u8 = 40u8;
+public const OPT_SELECTED_DEAD_COMPARE_REMOVAL: u8 = 41u8;
+public const OPT_SELECTED_REDUNDANT_COMPARE_REMOVAL: u8 = 42u8;
+public const OPT_SELECTED_EQUIVALENT_COMPARE_REMOVAL: u8 = 43u8;
+public const OPT_LOOP_INVARIANT_SCALAR_MOTION: u8 = 44u8;
+public const OPT_SELECTED_COPIED_CALL_OPERAND_FOLD: u8 = 45u8;
+public const OPT_SELECTED_STORED_LOAD_FORWARDING: u8 = 46u8;
+public const OPT_UNSIGNED_POWER_OF_TWO_REMAINDER_MASK: u8 = 47u8;
+public const OPT_X86_SCALED_INDEXED_LOAD: u8 = 48u8;
+public const OPT_SELECTED_ACYCLIC_CALL_INLINING: u8 = 49u8;
+public const OPT_SELECTED_PACKED_VECTOR_PROMOTION: u8 = 50u8;
+public const OPT_X86_THREAD_DIRECT_BRANCHES: u8 = 51u8;
+public const OPT_X86_ELIDE_FALLTHROUGH_JUMPS: u8 = 52u8;
+public const OPT_SELECTED_REDUCTION_REASSOCIATION: u8 = 53u8;
+public const OPT_SELECTED_PRESSURE_AWARE_SCHEDULING: u8 = 54u8;
+public const OPT_ADVANCED_SPILL_RECOVERY: u8 = 55u8;
+public const OPT_REMATERIALIZATION_ALTERNATIVES: u8 = 56u8;
+public const OPT_SIMULTANEOUS_OBSTRUCTION_COVERAGE: u8 = 57u8;
+public const OPT_SELECTED_BOUNDED_EXACT_EXTRACTION: u8 = 58u8;
+public const OPT_SELECTED_PLACEMENT_REVISITING: u8 = 59u8;
+public const OPT_SELECTED_EXTENDED_SEARCH_BUDGET: u8 = 60u8;
+public const OPT_SELECTED_REGION_LOOKBACK: u8 = 61u8;
+public const OPT_LOOP_FUSION: u8 = 62u8;
+public const OPT_AUTO_VECTORIZE: u8 = 63u8;
+public const OPT_PGO_BLOCK_LAYOUT: u8 = 64u8;
+public const OPT_POST_ALLOC_PEEPHOLE: u8 = 65u8;
+public const OPT_SELECTED_SCALAR_CLEANUP: u8 = 66u8;
 
-public const OPT_SELECTED_REDUCTION_REASSOCIATION: u8 = 61u8;
-public const OPT_SELECTED_PRESSURE_AWARE_SCHEDULING: u8 = 62u8;
-public const OPT_ADVANCED_SPILL_RECOVERY: u8 = 63u8;
-public const OPT_REMATERIALIZATION_ALTERNATIVES: u8 = 64u8;
-public const OPT_SIMULTANEOUS_OBSTRUCTION_COVERAGE: u8 = 65u8;
-public const OPT_SELECTED_BOUNDED_EXACT_EXTRACTION: u8 = 66u8;
-public const OPT_SELECTED_PLACEMENT_REVISITING: u8 = 67u8;
-public const OPT_SELECTED_EXTENDED_SEARCH_BUDGET: u8 = 68u8;
-public const OPT_SELECTED_REGION_LOOKBACK: u8 = 69u8;
-public const OPT_LOOP_FUSION: u8 = 70u8;
-public const OPT_AUTO_VECTORIZE: u8 = 71u8;
-public const OPT_PGO_BLOCK_LAYOUT: u8 = 72u8;
-public const OPT_POST_ALLOC_PEEPHOLE: u8 = 73u8;
+const OPT_NAME_POOL_LEN: u64 = 2253u64;
+const OPT_NAME_POOL: [u8; 2253] = "ControlFlowCleanupSparseConditionalConstantPropagationCopyPropagationGlobalValueNumberingDeadPureScalarEliminationProofCheckElisionSelectedIncomingU12ExactAddImmediateX86RelaxConditionalBranchesToRel8SelectedIncomingU12ExactSubtractImmediateSharedEntryFixedViewCopyAfterCompareBeforeBranchActiveResidentImmediateU64MultiUseRematerializationX86SelectXorZeroI64MaterializationSelectedIncomingU12CompareImmediateSelectedIncomingLiteralExtensionEliminationSelectedIncomingU12Load8IndexedOffsetSelectedIncomingLiteralCopyMaterializationSelectedIncomingU12ByteViewAddressOffsetSelectedIncomingExactDivideIdentityCopySelectedIncomingWrappingRemainderOneZeroMaterializationSelectedIncomingBitwiseAndZeroMaterializationSelectedIncomingBitwiseXorZeroIdentityCopySelectedIncomingWrappingAddZeroIdentityCopySelectedIncomingBitwiseAndOnesIdentityCopySelectedIncomingWrappingRemainderZeroDividendZeroMaterializationSelectedIncomingExactDivideZeroDividendZeroMaterializationSelectedIncomingSaturatingAddZeroIdentityCopySelectedIncomingSaturatingSubtractZeroIdentityCopySelectedIncomingSaturatingDivideOneIdentityCopySelectedIncomingSaturatingDivideZeroDividendZeroMaterializationSelectedIncomingSaturatingSubtractZeroMinuendZeroMaterializationSelectedIncomingSaturatingAddUpperBoundMaterializationSelectedIncomingWrappingRemainderMinusOneZeroMaterializationSelectedIncomingSaturatingSubtractUpperBoundSubtrahendZeroMaterializationStateSpecializationRepresentationSpecializationSelectedSameBlockCopyI64RemovalSelectedRedundantExtensionRemovalSelectedAddressOffsetFoldSelectedConstantBooleanFoldSelectedConstantBranchFoldSelectedDeadCompareRemovalSelectedRedundantCompareRemovalSelectedEquivalentCompareRemovalLoopInvariantScalarMotionSelectedCopiedCallOperandFoldSelectedStoredLoadForwardingUnsignedPowerOfTwoRemainderMaskX86ScaledIndexedLoadSelectedAcyclicCallInliningSelectedPackedVectorPromotionX86ThreadDirectBranchesX86ElideFallthroughJumpsSelectedReductionReassociationSelectedPressureAwareSchedulingAdvancedSpillRecoveryRematerializationAlternativesSimultaneousObstructionCoverageSelectedBoundedExactExtractionSelectedPlacementRevisitingSelectedExtendedSearchBudgetSelectedRegionLookbackLoopFusionAutoVectorizePgoBlockLayoutPostAllocPeepholeSelectedScalarCleanup";
 
-const OPT_NAME_POOL_LEN: u64 = 2617u64;
-const OPT_NAME_POOL: [u8; 2617] = "ControlFlowCleanupSparseConditionalConstantPropagationCopyPropagationGlobalValueNumberingDeadPureScalarEliminationProofCheckElisionSelectedIncomingU12ExactAddImmediateX86RelaxConditionalBranchesToRel8SelectedIncomingU12ExactSubtractImmediateAarch64FuseCompareI64ZeroBranchNonZeroToCbnzSharedEntryFixedViewCopyAfterCompareBeforeBranchActiveResidentImmediateU64MultiUseRematerializationAarch64SelectShortestMovnSeededI64MaterializationX86SelectXorZeroI64MaterializationX86SelectMovR32Imm32ZeroExtendedI64MaterializationX86SelectMovR64Imm32SignExtendedI64MaterializationAarch64ElideSameViewCopyI64BeforeReturnAarch64ElideSameViewCopyI64BeforeCompareZeroAarch64ElideSameViewCopyI64BeforeCompareI64LeftOperandAarch64ElideSameViewCopyI64BeforeCompareI64RightOperandSelectedIncomingU12CompareImmediateSelectedIncomingLiteralExtensionEliminationSelectedIncomingU12Load8IndexedOffsetSelectedIncomingLiteralCopyMaterializationSelectedIncomingU12ByteViewAddressOffsetSelectedIncomingExactDivideIdentityCopySelectedIncomingWrappingRemainderOneZeroMaterializationSelectedIncomingBitwiseAndZeroMaterializationSelectedIncomingBitwiseXorZeroIdentityCopySelectedIncomingWrappingAddZeroIdentityCopySelectedIncomingBitwiseAndOnesIdentityCopySelectedIncomingWrappingRemainderZeroDividendZeroMaterializationSelectedIncomingExactDivideZeroDividendZeroMaterializationSelectedIncomingSaturatingAddZeroIdentityCopySelectedIncomingSaturatingSubtractZeroIdentityCopySelectedIncomingSaturatingDivideOneIdentityCopySelectedIncomingSaturatingDivideZeroDividendZeroMaterializationSelectedIncomingSaturatingSubtractZeroMinuendZeroMaterializationSelectedIncomingSaturatingAddUpperBoundMaterializationSelectedIncomingWrappingRemainderMinusOneZeroMaterializationSelectedIncomingSaturatingSubtractUpperBoundSubtrahendZeroMaterializationStateSpecializationRepresentationSpecializationSelectedSameBlockCopyI64RemovalSelectedRedundantExtensionRemovalSelectedAddressOffsetFoldSelectedConstantBooleanFoldSelectedConstantBranchFoldSelectedDeadCompareRemovalSelectedRedundantCompareRemovalSelectedEquivalentCompareRemovalLoopInvariantScalarMotionSelectedCopiedCallOperandFoldSelectedStoredLoadForwardingUnsignedPowerOfTwoRemainderMaskX86ScaledIndexedLoadSelectedAcyclicCallInliningSelectedPackedVectorPromotionX86ThreadDirectBranchesX86ElideFallthroughJumpsSelectedReductionReassociationSelectedPressureAwareSchedulingAdvancedSpillRecoveryRematerializationAlternativesSimultaneousObstructionCoverageSelectedBoundedExactExtractionSelectedPlacementRevisitingSelectedExtendedSearchBudgetSelectedRegionLookbackLoopFusionAutoVectorizePgoBlockLayoutPostAllocPeephole";
-
-const OPT_NAME_START: [u16; 74] = [
+const OPT_NAME_START: [u16; 67] = [
     0u16,
     0u16,
     18u16,
@@ -114,71 +106,64 @@ const OPT_NAME_START: [u16; 74] = [
     167u16,
     200u16,
     241u16,
-    285u16,
-    333u16,
-    384u16,
-    433u16,
-    467u16,
-    517u16,
-    567u16,
-    606u16,
-    650u16,
-    704u16,
-    759u16,
-    794u16,
+    289u16,
+    340u16,
+    374u16,
+    409u16,
+    452u16,
+    489u16,
+    531u16,
+    571u16,
+    610u16,
+    665u16,
+    710u16,
+    752u16,
+    795u16,
     837u16,
-    874u16,
-    916u16,
-    956u16,
-    995u16,
-    1050u16,
-    1095u16,
-    1137u16,
-    1180u16,
-    1222u16,
-    1286u16,
-    1344u16,
-    1389u16,
-    1439u16,
-    1486u16,
-    1549u16,
-    1613u16,
-    1667u16,
-    1727u16,
-    1800u16,
-    1819u16,
-    1847u16,
-    1878u16,
-    1911u16,
-    1936u16,
-    1963u16,
-    1989u16,
-    2015u16,
-    2046u16,
-    2078u16,
-    2103u16,
-    2132u16,
-    2160u16,
-    2191u16,
-    2211u16,
-    2238u16,
-    2267u16,
-    2290u16,
-    2314u16,
-    2344u16,
-    2375u16,
-    2396u16,
-    2425u16,
-    2456u16,
-    2486u16,
-    2513u16,
-    2541u16,
-    2563u16,
-    2573u16,
-    2586u16,
-    2600u16
+    901u16,
+    959u16,
+    1004u16,
+    1054u16,
+    1101u16,
+    1164u16,
+    1228u16,
+    1282u16,
+    1342u16,
+    1415u16,
+    1434u16,
+    1462u16,
+    1493u16,
+    1526u16,
+    1551u16,
+    1578u16,
+    1604u16,
+    1630u16,
+    1661u16,
+    1693u16,
+    1718u16,
+    1747u16,
+    1775u16,
+    1806u16,
+    1826u16,
+    1853u16,
+    1882u16,
+    1905u16,
+    1929u16,
+    1959u16,
+    1990u16,
+    2011u16,
+    2040u16,
+    2071u16,
+    2101u16,
+    2128u16,
+    2156u16,
+    2178u16,
+    2188u16,
+    2201u16,
+    2215u16,
+    2232u16
 ];
-const OPT_NAME_LEN: [u16; 74] = [
+const OPT_NAME_LEN: [u16; 67] = [
     0u16,
     18u16,
     36u16,
@@ -189,17 +174,9 @@ const OPT_NAME_LEN: [u16; 74] = [
     36u16,
     33u16,
     41u16,
-    44u16,
     48u16,
     51u16,
-    49u16,
     34u16,
-    50u16,
-    50u16,
-    39u16,
-    44u16,
-    54u16,
-    55u16,
     35u16,
     43u16,
     37u16,
@@ -252,9 +229,10 @@ const OPT_NAME_LEN: [u16; 74] = [
     10u16,
     13u16,
     14u16,
-    17u16
+    17u16,
+    21u16
 ];
-const OPT_PHASE_TABLE: [u8; 74] = [
+const OPT_PHASE_TABLE: [u8; 67] = [
     0u8,
     0u8,
     0u8,
@@ -265,16 +243,8 @@ const OPT_PHASE_TABLE: [u8; 74] = [
     3u8,
     7u8,
     3u8,
-    6u8,
     5u8,
     5u8,
-    6u8,
-    6u8,
-    6u8,
-    6u8,
-    6u8,
-    6u8,
-    6u8,
     6u8,
     3u8,
     3u8,
@@ -328,9 +298,10 @@ const OPT_PHASE_TABLE: [u8; 74] = [
     2u8,
     2u8,
     7u8,
-    7u8
+    7u8,
+    3u8
 ];
-const OPT_PSI_TAG_TABLE: [u8; 74] = [
+const OPT_PSI_TAG_TABLE: [u8; 67] = [
     0u8,
     1u8,
     2u8,
@@ -338,14 +309,6 @@ const OPT_PSI_TAG_TABLE: [u8; 74] = [
     4u8,
     5u8,
     6u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
     0u8,
     0u8,
     0u8,
@@ -404,9 +367,10 @@ const OPT_PSI_TAG_TABLE: [u8; 74] = [
     0u8,
     0u8,
     0u8,
+    0u8,
     0u8
 ];
-const PSI_TO_OPT_TABLE: [u8; 10] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 42u8, 43u8, 52u8];
+const PSI_TO_OPT_TABLE: [u8; 10] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 34u8, 35u8, 44u8];
 
 public machine phase_is_valid(
     phase: u8
@@ -439,10 +403,10 @@ public machine phase_mask(
 public machine opt_valid(
     tag: u8
 ) -> bool {
-    tag >= 1u8 && tag <= 73u8
+    tag >= 1u8 && tag <= 66u8
 }
 
-const OPT_BITS: [u128; 74] = [
+const OPT_BITS: [u128; 67] = [
     0u128,
     2u128,
     4u128,
@@ -509,20 +473,13 @@ const OPT_BITS: [u128; 74] = [
     9223372036854775808u128,
     18446744073709551616u128,
     36893488147419103232u128,
-    73786976294838206464u128,
-    147573952589676412928u128,
-    295147905179352825856u128,
-    590295810358705651712u128,
-    1180591620717411303424u128,
-    2361183241434822606848u128,
-    4722366482869645213696u128,
-    9444732965739290427392u128
+    73786976294838206464u128
 ];
 
 public machine opt_bit(
     tag: u8
 ) -> u128
-    requires tag >= 1u8 && tag <= 73u8
+    requires tag >= 1u8 && tag <= 66u8
 {
     OPT_BITS[tag as u64]
 }
@@ -530,7 +487,7 @@ public machine opt_bit(
 public machine opt_execution_phase(
     tag: u8
 ) -> u8
-    requires tag >= 1u8 && tag <= 73u8
+    requires tag >= 1u8 && tag <= 66u8
 {
     OPT_PHASE_TABLE[tag as u64]
 }
@@ -538,7 +495,7 @@ public machine opt_execution_phase(
 public machine opt_psi_tag(
     tag: u8
 ) -> u8
-    requires tag >= 1u8 && tag <= 73u8
+    requires tag >= 1u8 && tag <= 66u8
 {
     OPT_PSI_TAG_TABLE[tag as u64]
 }
@@ -555,7 +512,7 @@ public machine opt_from_psi_tag(
 public machine opt_name_len(
     tag: u8
 ) -> u64
-    requires tag >= 1u8 && tag <= 73u8
+    requires tag >= 1u8 && tag <= 66u8
 {
     OPT_NAME_LEN[tag as u64] as u64
 }
@@ -564,7 +521,7 @@ public machine opt_name_copy(
     tag: u8,
     out: @mutable [u8]
 ) -> u64
-    requires tag >= 1u8 && tag <= 73u8
+    requires tag >= 1u8 && tag <= 66u8
 {
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
     let len: u64 = OPT_NAME_LEN[tag as u64] as u64;
@@ -597,7 +554,7 @@ public machine opt_name_matches(
     tag: u8,
     name: @[u8]
 ) -> bool
-    requires tag >= 1u8 && tag <= 73u8
+    requires tag >= 1u8 && tag <= 66u8
 {
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
     let len: u64 = OPT_NAME_LEN[tag as u64] as u64;
@@ -636,10 +593,10 @@ public machine opt_from_build_case_name(
         name: @[u8],
         tag: u8
     ) -> u8
-        requires tag >= 1u8 && tag <= 74u8
-        terminates by 74u8 - tag
+        requires tag >= 1u8 && tag <= 67u8
+        terminates by 67u8 - tag
     {
-        transition tag <= 73u8 {
+        transition tag <= 66u8 {
             true ->
                 match opt_name_matches(tag, name) {
                     true -> tag,
@@ -654,7 +611,7 @@ public machine opt_feed_name_to_digest(
     enc: @mutable |dde|::DomainDigestEncoder,
     tag: u8
 )
-    requires tag >= 1u8 && tag <= 73u8
+    requires tag >= 1u8 && tag <= 66u8
 {
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
     let len: u64 = OPT_NAME_LEN[tag as u64] as u64;

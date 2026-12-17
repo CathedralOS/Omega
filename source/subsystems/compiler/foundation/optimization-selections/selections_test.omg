@@ -9,7 +9,7 @@ use optimization-selections/selections.omg as sel;
 
 public data OptSelTestBufs {
     dde: |dde|::DomainDigestEncoder;
-    tags: [u8; 73];
+    tags: [u8; 66];
     tags9: [u8; 9];
     enc_buf: [u8; 32];
     name_buf: [u8; 128];
@@ -201,11 +201,11 @@ public machine test_authoritative_vocabulary(
         bufs: @mutable OptSelTestBufs,
         tag: u8
     )
-        requires tag >= 1u8 && tag <= 74u8
+        requires tag >= 1u8 && tag <= 67u8
         crashes? Trap
-        terminates by 74u8 - tag
+        terminates by 67u8 - tag
     {
-        transition tag <= 73u8 {
+        transition tag <= 66u8 {
             true -> {
                 let nlen: u64 = |cat|::opt_name_len(tag);
                 require_true(nlen > 0u64 && nlen <= 128u64);
@@ -238,37 +238,31 @@ public machine test_catalog_order_duplicates_and_identity(
     satisfies OptSelTests::run
     crashes? Trap
 {
-    let unsorted: [u8; 11] = [
+    let unsorted: [u8; 8] = [
         |cat|::OPT_SHARED_ENTRY_FIXED_VIEW_COPY_AFTER_COMPARE_BEFORE_BRANCH,
         |cat|::OPT_ACTIVE_RESIDENT_IMMEDIATE_U64_MULTI_USE_REMATERIALIZATION,
-        |cat|::OPT_AARCH64_FUSE_COMPARE_I64_ZERO_BRANCH_NON_ZERO_TO_CBNZ,
         |cat|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8,
         |cat|::OPT_PROOF_CHECK_ELISION,
         |cat|::OPT_CONTROL_FLOW_CLEANUP,
         |cat|::OPT_COPY_PROPAGATION,
-        |cat|::OPT_AARCH64_SELECT_SHORTEST_MOVN_SEEDED_I64_MATERIALIZATION,
         |cat|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
-        |cat|::OPT_X86_SELECT_MOV_R32_IMM32_ZERO_EXTENDED_I64_MATERIALIZATION,
-        |cat|::OPT_X86_SELECT_MOV_R64_IMM32_SIGN_EXTENDED_I64_MATERIALIZATION
+        |cat|::OPT_SELECTED_SCALAR_CLEANUP
     ];
-    let expected: [u8; 11] = [
+    let expected: [u8; 8] = [
         |cat|::OPT_CONTROL_FLOW_CLEANUP,
         |cat|::OPT_COPY_PROPAGATION,
         |cat|::OPT_PROOF_CHECK_ELISION,
         |cat|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8,
-        |cat|::OPT_AARCH64_FUSE_COMPARE_I64_ZERO_BRANCH_NON_ZERO_TO_CBNZ,
         |cat|::OPT_SHARED_ENTRY_FIXED_VIEW_COPY_AFTER_COMPARE_BEFORE_BRANCH,
         |cat|::OPT_ACTIVE_RESIDENT_IMMEDIATE_U64_MULTI_USE_REMATERIALIZATION,
-        |cat|::OPT_AARCH64_SELECT_SHORTEST_MOVN_SEEDED_I64_MATERIALIZATION,
         |cat|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
-        |cat|::OPT_X86_SELECT_MOV_R32_IMM32_ZERO_EXTENDED_I64_MATERIALIZATION,
-        |cat|::OPT_X86_SELECT_MOV_R64_IMM32_SIGN_EXTENDED_I64_MATERIALIZATION
+        |cat|::OPT_SELECTED_SCALAR_CLEANUP
     ];
     let built: |sel|::OptimizationSelectionsBuildResult = |sel|::opt_selections_from_tags(@unsorted[..]);
     require_true(built.status == |sel|::OPT_SEL_OK);
     let n: u64 = |sel|::opt_selections_to_tags(built.selections, @mutable bufs.tags[..]);
-    require_true(n == 11u64);
-    require_true(tags_eq(@bufs.tags[..11u64], @expected[..]));
+    require_true(n == 8u64);
+    require_true(tags_eq(@bufs.tags[..8u64], @expected[..]));
 
     // Duplicate rejects before identity.
     let dup_in: [u8; 2] = [
@@ -307,14 +301,10 @@ public machine test_phase_psi_and_post_terminal_projections(
     satisfies OptSelTests::run
     crashes? Trap
 {
-    let input: [u8; 12] = [
+    let input: [u8; 8] = [
         |cat|::OPT_SHARED_ENTRY_FIXED_VIEW_COPY_AFTER_COMPARE_BEFORE_BRANCH,
         |cat|::OPT_ACTIVE_RESIDENT_IMMEDIATE_U64_MULTI_USE_REMATERIALIZATION,
-        |cat|::OPT_AARCH64_FUSE_COMPARE_I64_ZERO_BRANCH_NON_ZERO_TO_CBNZ,
-        |cat|::OPT_AARCH64_SELECT_SHORTEST_MOVN_SEEDED_I64_MATERIALIZATION,
         |cat|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
-        |cat|::OPT_X86_SELECT_MOV_R32_IMM32_ZERO_EXTENDED_I64_MATERIALIZATION,
-        |cat|::OPT_X86_SELECT_MOV_R64_IMM32_SIGN_EXTENDED_I64_MATERIALIZATION,
         |cat|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8,
         |cat|::OPT_SELECTED_INCOMING_U12_EXACT_ADD_IMMEDIATE,
         |cat|::OPT_SELECTED_INCOMING_U12_EXACT_SUBTRACT_IMMEDIATE,
@@ -411,11 +401,11 @@ public machine test_phase_psi_and_post_terminal_projections(
     machine check_post_terminal_all(
         tag: u8
     )
-        requires tag >= 1u8 && tag <= 74u8
+        requires tag >= 1u8 && tag <= 67u8
         crashes? Trap
-        terminates by 74u8 - tag
+        terminates by 67u8 - tag
     {
-        transition tag <= 73u8 {
+        transition tag <= 66u8 {
             true -> {
                 let single: |sel|::OptimizationSelections = |sel|::OptimizationSelections { mask: |cat|::opt_bit(tag) };
                 let res: |sel|::PostTerminalBuildResult = |sel|::post_terminal_selections_new(single);
@@ -440,17 +430,17 @@ public machine test_every_rule_phase_projection(
     satisfies OptSelTests::run
     crashes? Trap
 {
-    require_true(|cat|::OPT_COUNT == bufs.tags.length && |cat|::OPT_COUNT == 73u64);
+    require_true(|cat|::OPT_COUNT == bufs.tags.length && |cat|::OPT_COUNT == 66u64);
     check_rule(1u8);
 
     machine check_rule(
         tag: u8
     )
-        requires tag >= 1u8 && tag <= 74u8
+        requires tag >= 1u8 && tag <= 67u8
         crashes? Trap
-        terminates by 74u8 - tag
+        terminates by 67u8 - tag
     {
-        transition tag <= 73u8 {
+        transition tag <= 66u8 {
             false -> {},
             true -> {
                 let bit: u128 = 1u128 <<% (tag as u128);

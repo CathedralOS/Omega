@@ -475,20 +475,27 @@ fn is_baseline_simd_candidate(caller: &SelectedFunction, callee: &SelectedFuncti
         && (function_has_packed_or_asm(caller) || function_has_vector_carrier(caller))
 }
 
-/// Normalizes packed SIMD wrappers and 128-bit vector carriers at baseline so
-/// targets with packed register forms never spill leaf SIMD operations across
-/// stack frames unless the build explicitly overrides with structural passes.
+/// Normalizes packed SIMD wrappers and 128-bit vector carriers when either
+/// `SelectedAcyclicCallInlining` or `SelectedPackedVectorPromotion` is
+/// explicitly selected (without the other), so leaf SIMD helpers are inlined
+/// and promoted cleanly before structural rewrites run. When neither rule is
+/// selected (including empty selection), this is a literal no-op.
 pub(crate) fn normalize_baseline_simd(
     program: &mut SelectedProgram,
     environment: &ValidatedTargetRegisterEnvironment,
     selections: &OptimizationSelections,
 ) -> Result<(), StructuralRewriteError> {
-    // Baseline vector promotion (`run_promote`) requires leaf SIMD wrappers to
-    // be inlined into callers first; otherwise `SelectedAcyclicCallInlining`
-    // would inline unpromoted/isolated-promoted wrappers after baseline
-    // promotion has already finished, leaving 128-bit values on the stack.
-    let run_promote = !selections.contains(Optimization::SelectedPackedVectorPromotion);
-    let run_inline = !selections.contains(Optimization::SelectedAcyclicCallInlining) || run_promote;
+    let has_inline = selections.contains(Optimization::SelectedAcyclicCallInlining);
+    let has_promote = selections.contains(Optimization::SelectedPackedVectorPromotion);
+    if !has_inline && !has_promote {
+        return Ok(());
+    }
+    // Vector promotion (`run_promote`) requires leaf SIMD wrappers to be
+    // inlined into callers first; otherwise `SelectedAcyclicCallInlining`
+    // would inline unpromoted/isolated-promoted wrappers after promotion has
+    // already finished, leaving 128-bit values on the stack.
+    let run_promote = !has_promote;
+    let run_inline = !has_inline || run_promote;
     if (!run_inline && !run_promote)
         || !program
             .plan

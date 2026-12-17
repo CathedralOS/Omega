@@ -68,7 +68,8 @@ impl StructuralRewrite {
             .with_selected_value_ranges(retained);
         let graph = match self {
             Self::AcyclicCallInlining => Some(InputCallGraph::new(input)),
-            Self::PackedVectorPromotion
+            Self::ScalarCleanup
+            | Self::PackedVectorPromotion
             | Self::GraphSearch(_)
             | Self::ReductionReassociation
             | Self::PressureAwareScheduling => None,

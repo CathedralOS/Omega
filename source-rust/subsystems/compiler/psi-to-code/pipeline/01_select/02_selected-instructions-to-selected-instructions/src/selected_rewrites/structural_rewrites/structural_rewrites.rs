@@ -39,6 +39,7 @@ use std::sync::Arc;
 /// place that binds it to an optimization name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StructuralRewrite {
+    ScalarCleanup,
     AcyclicCallInlining,
     PackedVectorPromotion,
     GraphSearch(crate::aegraph::dp_extract::SearchPolicy),
@@ -66,7 +67,8 @@ impl StructuralRewrite {
     /// Whether this target supplies every instruction form the rewrite emits.
     fn supports(self, environment: &ValidatedTargetRegisterEnvironment) -> bool {
         match self {
-            Self::AcyclicCallInlining
+            Self::ScalarCleanup
+            | Self::AcyclicCallInlining
             | Self::ReductionReassociation
             | Self::PressureAwareScheduling => true,
             Self::GraphSearch(_) => matches!(
@@ -88,6 +90,12 @@ impl StructuralRewrite {
     ) -> Result<Vec<selected_instructions::InlinedCalleeRecord>, StructuralRewriteError> {
         let contracts = &input.contracts;
         match self {
+            Self::ScalarCleanup => {
+                // Addressing and scalar cleanup runs in `normalize_baseline_addressing`
+                // before structural rewrites so `RetainedSelection::after_addressing`
+                // records its output.
+                Ok(Vec::new())
+            }
             Self::GraphSearch(policy) => {
                 let keys = environment.selected_keys();
                 let class = environment

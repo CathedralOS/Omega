@@ -52,12 +52,6 @@ machine build(builder: @mutable BuildPlan) {{
 #[test]
 fn an_unimplemented_native_optimization_names_itself_and_the_target() {
     for (target, architecture, optimization) in [
-        // A post-allocation rule with no executor on any target.
-        (
-            "linux_x86_64",
-            "x86_64",
-            "Aarch64ElideSameViewCopyI64BeforeReturn",
-        ),
         // A post-allocation rule for another architecture.
         ("linux_arm64", "arm64", "X86SelectXorZeroI64Materialization"),
         // Layout rules for another architecture.
