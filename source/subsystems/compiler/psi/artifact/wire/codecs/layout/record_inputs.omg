@@ -13,6 +13,14 @@ public data Input [copy] {
     region: u8;
 }
 
+// The caller owns the operation destination. The callee declares a
+// different result place and each return supplies its own source.
+// Storage IDs, unlike place ordinals, are comparable across machines.
+public data RecordResult [copy] {
+    place: u64;
+    storage: u64;
+}
+
 public data Span [copy] {
     first: u16;
     count: u16;

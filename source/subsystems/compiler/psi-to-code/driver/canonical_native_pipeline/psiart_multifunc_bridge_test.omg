@@ -8,10 +8,12 @@ use {psi_artifact_codec}/integer_evidence.omg as facts;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_abstract_operations}/calls.omg as abstract_calls;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
@@ -682,12 +684,139 @@ public machine test_structural_call_binds_scalar_arguments_in_wire_order(
     require_ok(!compile_helper(bufs));
 }
 
+public machine test_record_identity_returns_the_carrier_and_checks_result_ownership(
+    bufs: @mutable PsiartMultifuncTestBufs
+)
+    satisfies PsiartMultifuncBridgeTests::run
+    crashes? Trap
+{
+    direct_call_input(bufs);
+    identity(@mutable bufs.publish_input);
+    require_ok(compile_helper(bufs));
+    require_ok(bufs.bridge_workspace.input_program.functions[0].result_kind == |abstract_calls|::RESULT_SCALAR);
+    require_ok(bufs.bridge_workspace.input_program.functions[1].result_kind == |abstract_calls|::RESULT_STRUCTURAL);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].terminator_return_kind == |abstract_calls|::RESULT_STRUCTURAL);
+    let call: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
+    require_ok(call.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && call.arguments.count == 1);
+    let field: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[3];
+    require_ok(call.result_value_id != 0 && field.operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE && field.left_value_id == call.result_value_id);
+    require_ok(field.result_value_id != 0 && bufs.bridge_workspace.input_program.blocks[0].terminator_value_id == field.result_value_id);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].terminator_value_id == 1);
+
+    // The signature must name the result place, never the source.
+    bufs.publish_input.machines[1].result_place_id = 3;
+    require_ok(!compile_helper(bufs));
+    bufs.publish_input.machines[1].result_place_id = 4;
+    bufs.publish_input.structural_params[0].access = |selectors|::ACCESS_SHARED_BORROW;
+    bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_SHARED_BORROW;
+    require_ok(!compile_helper(bufs));
+
+    machine identity(
+        input: @mutable |canonical_publish|::CanonicalPublishInput
+    )
+        crashes? Trap
+    {
+        record_argument(input, 1);
+        require_ok(|canonical_publish|::push_structural_call(input, 4, 1, 2, 0, 0, false) == 2);
+        input.struct_ops[2] = |canonical_publish|::PublishedStructOp {
+            op_tag: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+            result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+            id_a: 2,
+            id_b: 7,
+            ..
+        };
+        input.struct_op_count = 3;
+        input.ops[4] = |scalar_body|::ScalarOperation {
+            id: 5,
+            result: input.machines[0].result,
+            kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+            constant: 2,
+            ..
+        };
+        input.op_count = 5;
+        input.blocks.rows[0].op_count = 5;
+        input.machines[0].structural_place_count = 2;
+
+        require_ok(|canonical_publish|::push_parameter_place(input, 0, 1, |selectors|::ACCESS_OWNED, false) == 3);
+        require_ok(|canonical_publish|::push_result_place(input) == 4);
+        input.machine_param_order[0] = 1;
+        input.machine_param_order_count = 1;
+        input.machines[1].param_order_count = 1;
+        input.machines[1].first_structural_place = 2;
+        input.machines[1].structural_place_count = 2;
+        input.machines[1].structural_param_count = 1;
+        input.machines[1].result = |scalar_body|::ScalarValue { .. };
+        input.machines[1].result_kind = |contracts|::MACHINE_RESULT_STRUCTURAL;
+        input.machines[1].result_place_id = 4;
+        input.machines[1].result_structural_type = 1;
+        input.machines[1].result_multiplicity = |selectors|::MULTIPLICITY_UNRESTRICTED;
+        input.blocks.rows[1].first_op = 5;
+        input.blocks.rows[1].op_count = 0;
+        input.blocks.rows[1].exit = |scalar_body|::ScalarExit::ReturnUnit { edge: 1 };
+        require_ok(|canonical_publish|::push_structural_return(input, 1, 1, 3));
+        input.machines[1].block_ext_count = 1;
+    }
+}
+
 machine owned_record(
     input: @mutable |canonical_publish|::CanonicalPublishInput,
     count: u64
 )
     crashes? Trap
     requires 2 <= count && count <= 16
+{
+    record_argument(input, count);
+    input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_CALL_STRUCTURAL_SCALAR,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        id_a: 2,
+        count_a: 1,
+        ..
+    };
+    input.ops[3] = |scalar_body|::ScalarOperation {
+        id: 4,
+        result: input.machines[0].result,
+        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+        constant: 1,
+        ..
+    };
+    input.blocks.rows[0].op_count = 4;
+    input.machines[0].structural_place_count = 1;
+
+    require_ok(|canonical_publish|::push_parameter_place(input, 0, 1, |selectors|::ACCESS_OWNED, false) == 2);
+    input.machine_param_order[0] = 1;
+    input.machine_param_order_count = 1;
+    input.machines[1].param_order_count = 1;
+    input.machines[1].first_structural_place = 1;
+    input.machines[1].structural_place_count = 1;
+    input.machines[1].structural_param_count = 1;
+    input.struct_ops[2] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        id_a: 2,
+        id_b: 7,
+        ..
+    };
+    input.machines[1].result.id = 1;
+    input.ops[4] = |scalar_body|::ScalarOperation {
+        id: 1,
+        result: input.machines[1].result,
+        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+        constant: 2,
+        ..
+    };
+    input.blocks.rows[1].first_op = 4;
+    input.blocks.rows[1].exit = |scalar_body|::ScalarExit::Return { edge: 1, value: 1 };
+    input.struct_op_count = 3;
+    input.op_count = 5;
+}
+
+machine record_argument(
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    count: u64
+)
+    crashes? Trap
+    requires 1 <= count && count <= 16
 {
     let name: u64 = |canonical_publish|::push_name_bytes(input, "root::Row");
     let value: u64 = |canonical_publish|::push_name_bytes(input, "value");
@@ -742,54 +871,14 @@ machine owned_record(
         scalar_value: input.ops[1].result.id,
         ..
     };
-    additional_fields(input, count, 2);
+    match count >= 2 {
+        true -> additional_fields(input, count, 2),
+        false -> {}
+    };
     input.record_field_init_count = count;
     require_ok(|canonical_publish|::push_constructor(input, 3, 1, 0, 0, count) == 1);
     input.struct_args[0] = |canonical_publish|::PublishedStructArg { place_id: 1, access: |selectors|::ACCESS_OWNED, .. };
     input.struct_arg_count = 1;
-    input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
-        op_tag: |structural|::OP_CALL_STRUCTURAL_SCALAR,
-        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
-        id_a: 2,
-        count_a: 1,
-        ..
-    };
-    input.ops[3] = |scalar_body|::ScalarOperation {
-        id: 4,
-        result: input.machines[0].result,
-        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
-        constant: 1,
-        ..
-    };
-    input.blocks.rows[0].op_count = 4;
-    input.machines[0].structural_place_count = 1;
-
-    require_ok(|canonical_publish|::push_parameter_place(input, 0, 1, |selectors|::ACCESS_OWNED, false) == 2);
-    input.machine_param_order[0] = 1;
-    input.machine_param_order_count = 1;
-    input.machines[1].param_order_count = 1;
-    input.machines[1].first_structural_place = 1;
-    input.machines[1].structural_place_count = 1;
-    input.machines[1].structural_param_count = 1;
-    input.struct_ops[2] = |canonical_publish|::PublishedStructOp {
-        op_tag: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
-        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
-        id_a: 2,
-        id_b: 7,
-        ..
-    };
-    input.machines[1].result.id = 1;
-    input.ops[4] = |scalar_body|::ScalarOperation {
-        id: 1,
-        result: input.machines[1].result,
-        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
-        constant: 2,
-        ..
-    };
-    input.blocks.rows[1].first_op = 4;
-    input.blocks.rows[1].exit = |scalar_body|::ScalarExit::Return { edge: 1, value: 1 };
-    input.struct_op_count = 3;
-    input.op_count = 5;
 
     machine additional_fields(
         input: @mutable |canonical_publish|::CanonicalPublishInput,

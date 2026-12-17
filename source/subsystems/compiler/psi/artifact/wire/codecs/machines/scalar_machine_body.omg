@@ -224,6 +224,7 @@ public data ScalarOperation [copy] {
     result: ScalarValue;
     kind: u8;
     record_arguments: |inputs|::Span;
+    record_result: |inputs|::RecordResult;
     // Literal bits, the TrappingInteger primitive, or the direct call's
     // decoded Truth continuation mask (checked against the callee).
     constant: u64;
@@ -344,6 +345,7 @@ public machine local_field_type(
 }
 
 public data ScalarBodyResult [copy] {
+    record_result: |inputs|::RecordResult;
     layout: FieldLayout;
     ok: bool;
     tail_count: u64;
@@ -435,6 +437,7 @@ public data ScalarSuccessor [copy] {
 public data ScalarExit [copy] {
     case Return(edge: u64, value: u64);
     case ReturnUnit(edge: u64);
+    case ReturnStructural(edge: u64, source: u64);
     case Jump(successor: ScalarSuccessor);
     case Conditional(condition: u64, when_true: ScalarSuccessor, when_false: ScalarSuccessor);
     case Crash(edge: u64, cause: u8);
@@ -984,6 +987,11 @@ machine write_terminator(
             head.primary_id = edge;
             head.secondary_id = value;
         },
+        ScalarExit::ReturnStructural { edge, source } -> {
+            head.tag = |terminator|::TAG_RETURN_STRUCTURAL;
+            head.primary_id = edge;
+            head.secondary_id = source;
+        },
         ScalarExit::ReturnUnit { edge } -> {
             head.tag = |terminator|::TAG_RETURN_UNIT;
             head.primary_id = edge;
@@ -1011,6 +1019,7 @@ machine write_terminator(
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
             let result: |codec_bytes|::WriteResult = match exit {
+                ScalarExit::ReturnStructural { .. } -> |codec_bytes|::write_u32(out, prefix.offset, 0u32),
                 ScalarExit::Jump { successor } -> write_successor(out, prefix.offset, arguments, successor),
                 ScalarExit::Conditional { condition as _, when_true, when_false } -> {
                     let first: |codec_bytes|::WriteResult = write_successor(out, prefix.offset, arguments, when_true);
@@ -1122,9 +1131,9 @@ machine read_operations(
                         right: 0,
                         ..
                     };
-                    let call: bool = direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR;
+                    let call: bool = direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR || returns_record(op.kind);
                     transition {
-                        !kind.ok || unit != (op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || op.kind == UNIT_CALL || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE) || storage != (op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || op.kind == |structural|::OP_STRUCTURAL_LEAF_COPY || op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || op.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || local_constructor(op.kind) || op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) || (!unit && !storage && result.id == 0) ->
+                        !kind.ok || unit != (op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || op.kind == UNIT_CALL || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE) || storage != (returns_record(op.kind) || op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || op.kind == |structural|::OP_STRUCTURAL_LEAF_COPY || op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || op.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || local_constructor(op.kind) || op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) || (!unit && !storage && result.id == 0) ->
                             false,
                         (call && (site.block != block_id || next_site >= sites.length)) || (site.operation == op.id) != call || !read_operands(bytes, pos, @mutable op, site, records, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) || !byte_is(bytes, pos, 0) ->
                             false,
@@ -1242,9 +1251,15 @@ public machine read_fixed_array_length(
     }
 }
 
-// Scalar and unit calls share the target, scalar arguments, obligations
-// and crash routes. Only CallUnit and CallStructuralScalar carry the
-// structural argument and claim lists.
+machine returns_record(
+    kind: u8
+) -> bool {
+    kind == |structural|::OP_CALL_STRUCTURAL || kind == |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS
+}
+
+// The compact structural call omits the three scalar lists. Both
+// structural-result forms end with selected evidence. Preserve the
+// destination separately from the ABI scalar that will carry its field.
 machine call_operands(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -1255,17 +1270,28 @@ machine call_operands(
     locals: @mutable |local_records|::Locals,
     entry: bool
 ) -> bool {
-    let target: DecodedTarget = read_target(bytes, pos, arguments, op.argument_start);
+    let compact: bool = op.kind == |structural|::OP_CALL_STRUCTURAL;
+    let record: bool = returns_record(op.kind);
+    let target: DecodedTarget = match compact {
+        true -> {
+            let callee: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            match callee.ok {
+                true -> DecodedTarget { id: callee.value, count: 0 },
+                false -> DecodedTarget { id: 0, count: 0 }
+            }
+        },
+        false -> read_target(bytes, pos, arguments, op.argument_start)
+    };
     op.callee = target.id;
     op.argument_count = target.count;
     transition {
-        target.id == 0 || target.id != site.callee || site.operation != op.id || !empty_lists(bytes, pos, 2) -> false,
+        target.id == 0 || target.id != site.callee || site.operation != op.id || (!compact && !empty_lists(bytes, pos, 2)) -> false,
         op.kind != SCALAR_CALL && (!record_arguments(bytes, pos, op, records, locals, entry) || !count_is(bytes, pos, 0)) -> false,
         !|conditions|::read_obligations(bytes, pos, @mutable op.requirements) -> false,
         _ -> {
             let mask: u8 = read_crash_routes_mask(bytes, pos);
             op.constant = mask as u64;
-            mask != 255u8
+            mask != 255u8 && (!record || count_is(bytes, pos, 0))
         }
     }
 }
@@ -1281,7 +1307,7 @@ machine record_arguments(
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     transition {
         !count.ok -> false,
-        count.value == 0 -> op.kind == UNIT_CALL,
+        count.value == 0 -> op.kind == UNIT_CALL || returns_record(op.kind),
         count.value > 64 || (!entry && (!locals.ordered || locals.closed)) -> false,
         !read(bytes, pos, records, @mutable op.record_arguments, locals, count.value as u64, |sets|::PlaceSet { .. }) -> false,
         _ -> {
@@ -1356,6 +1382,22 @@ machine read_operands(
     transition {
         locals.vacant != 0 && op.kind != |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT -> false,
         locals.discard != 0 -> false,
+        returns_record(op.kind) -> {
+            // Arguments cannot observe the destination of this call.
+            transition {
+                !entry && (!locals.ordered || locals.closed) -> false,
+                !call_operands(bytes, pos, op, site, records, arguments, locals, entry) -> false,
+                _ -> {
+                    let place: u64 = produced.prefix.slot_id;
+                    let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
+                    let carrier: ScalarType = local_field_type(layout, place, 0);
+                    op.record_result = |inputs|::RecordResult { place: place, storage: home.storage };
+                    op.result.scalar_type = carrier;
+                    op.kind = SCALAR_CALL;
+                    home.live && home.count == 1 && home.case_count == 0 && home.extent == 0 && (fixed_integer(carrier) || is_boolean(carrier))
+                }
+            }
+        },
         direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR -> call_operands(bytes, pos, op, site, records, arguments, locals, entry),
         locals.closed && (case_constructor(op.kind) || local_move(op.kind) || op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP) -> false,
         op.kind == |structural|::OP_FIXED_ARRAY_LENGTH -> read_fixed_array_length(bytes, pos, op, locals),
@@ -1889,6 +1931,7 @@ machine ordered_homes(
                 ScalarExit::Jump { successor } -> ordered_homes(table, slot + 1, successor.target, remaining - 1),
                 ScalarExit::Return { .. } -> remaining == 1,
                 ScalarExit::ReturnUnit { .. } -> remaining == 1,
+                ScalarExit::ReturnStructural { .. } -> remaining == 1,
                 ScalarExit::Conditional { .. } -> true,
                 _ -> false
             }
@@ -2133,6 +2176,29 @@ machine read_ordinary_exit(
         decoded.code != |terminator|::OK || head.list_count_b != 0 -> false,
         locals.discard != 0 && head.tag != |terminator|::TAG_JUMP -> false,
         (head.tag == |terminator|::TAG_JUMP || head.tag == |terminator|::TAG_CONDITIONAL) && head.list_count_a != 0 -> false,
+        head.tag == |terminator|::TAG_RETURN_STRUCTURAL -> {
+            let source: u64 = |local_records|::local_id(locals, head.secondary_id);
+            let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+            transition {
+                head.list_count_a != 0 || !count.ok || locals.result_place == 0 || source == 0 || source > locals.slots.length -> false,
+                _ -> {
+                    let home: |local_records|::Place = locals.slots[source - 1];
+                    let carrier: ScalarType = local_field_type(@body.layout, source, 0);
+                    transition {
+                        home.count != 1 || (!fixed_integer(carrier) && !is_boolean(carrier)) -> false,
+                        body.record_result.storage != 0 && body.record_result.storage != home.storage -> false,
+                        !|local_records|::pass_record(locals, source, |tags|::ACCESS_OWNED) -> false,
+                        _ -> {
+                            body.record_result = |inputs|::RecordResult { place: locals.result_place, storage: home.storage };
+                            body.result.scalar_type = carrier;
+                            row.exit = ScalarExit::ReturnStructural { edge: head.primary_id, source: source };
+                            let remaining: |local_records|::RemainingRoots = |local_records|::cleanup(bytes, pos, locals, count.value as u64, false);
+                            remaining.ok && |sets|::empty(remaining.roots) && byte_is(bytes, pos, 0)
+                        }
+                    }
+                }
+            }
+        },
         head.tag == |terminator|::TAG_RETURN || head.tag == |terminator|::TAG_RETURN_UNIT -> {
             row.exit = match head.tag == |terminator|::TAG_RETURN {
                 true -> ScalarExit::Return { edge: head.primary_id, value: head.secondary_id },
@@ -2708,6 +2774,8 @@ machine signature(
     types: @mutable [u32],
     values: @mutable [ScalarValue],
     table: @|inputs|::Table,
+    locals: @|local_records|::Locals,
+    records: @[|record_types|::StructuralRow],
     body: @mutable ScalarBodyResult
 ) -> bool {
     let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
@@ -2727,7 +2795,19 @@ machine signature(
                 _ -> {
                     let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
                     transition {
-                        !kind.ok -> false,
+                        !kind.ok || (kind.value == |contract|::MACHINE_RESULT_STRUCTURAL) != (locals.result_place != 0) -> false,
+                        kind.value == |contract|::MACHINE_RESULT_STRUCTURAL -> {
+                            let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+                            let storage: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+                            let multiplicity: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+                            place.ok && storage.ok && multiplicity.ok && body.record_result.place == |local_records|::local_id(locals, place.value)
+                                && body.record_result.storage != 0 && body.record_result.storage == storage.value && |local_records|::result_matches(
+                                records,
+                                storage.value,
+                                decl.declaration.result_type,
+                                multiplicity.value
+                            ) && empty_lists(bytes, pos, 3) && contract_tail(bytes, pos, values, body)
+                        },
                         kind.value == |contract|::MACHINE_RESULT_UNIT -> {
                             body.result = ScalarValue { id: 0, scalar_type: unit_result_type() };
                             contract_tail(bytes, pos, values, body)
@@ -3642,9 +3722,10 @@ machine check_values(
                     );
                     let guards: CrashGuards = table.guards[block_slot];
                     let valid: bool = match row.exit {
-                        ScalarExit::ReturnUnit { edge as _ } -> body.result.id == 0,
+                        ScalarExit::ReturnStructural { .. } -> body.record_result.storage != 0,
+                        ScalarExit::ReturnUnit { edge as _ } -> body.record_result.storage == 0 && body.result.id == 0,
                         ScalarExit::Return { edge as _, value } ->
-                            same_type(visible_type(table, block_slot, params, body, ops, at, value), body.result.scalar_type),
+                            body.record_result.storage == 0 && same_type(visible_type(table, block_slot, params, body, ops, at, value), body.result.scalar_type),
                         ScalarExit::Jump { successor } -> check_transfer(table, body, block_slot, params, ops, arguments, at, successor),
                         ScalarExit::Conditional { condition, when_true, when_false } ->
                             is_boolean(visible_type(table, block_slot, params, body, ops, at, condition)) && check_transfer(
@@ -4058,10 +4139,10 @@ public machine read_with_records(
         !native_admission && locals.count != 0 -> body,
         !field_layout(@locals, @mutable body.layout, 0) -> body,
         !read_formations(bytes, @mutable pos, sites, machine_id, @mutable tails) || !empty_lists(bytes, @mutable pos, 3) -> body,
-        !read_blocks(@mutable locals, bytes, @mutable pos, operations, sites, arguments, table, @mutable body) || locals.established != locals.count || !|sets|::empty(locals.roots) ->
+        !read_blocks(@mutable locals, bytes, @mutable pos, operations, sites, arguments, table, @mutable body) || locals.established +| ((locals.result_place != 0) as u64) != locals.count || !|sets|::empty(locals.roots) ->
             body,
         locals.ordered && !ordered_homes(table, body.first_block, body.entry_block, body.block_count) -> body,
-        !signature(bytes, identities, @mutable pos, decl_start, decl_end, parameter_types, parameters, @table.records, @mutable body) -> body,
+        !signature(bytes, identities, @mutable pos, decl_start, decl_end, parameter_types, parameters, @table.records, @locals, records, @mutable body) -> body,
         !prepare_flow(table, @mutable body) || (locals.count != 0 && body.cyclic) -> body,
         body.operation_count > operations.length -> body,
         locals.count != 0 && !check_array_reads(table, @body, @mutable operations[..body.operation_count], @mutable array_blocks[..], 0) -> body,
@@ -4239,6 +4320,7 @@ machine unique_edge_source(
                 ScalarExit::Jump { successor } -> successor.edge == edge,
                 ScalarExit::Return { edge as id, value as _ } -> id == edge,
                 ScalarExit::ReturnUnit { edge as id } -> id == edge,
+                ScalarExit::ReturnStructural { edge as id,.. } -> id == edge,
                 ScalarExit::Conditional { condition as _, when_true, when_false } -> when_true.edge == edge || when_false.edge == edge,
                 ScalarExit::Crash { edge as id, cause as _ } -> id == edge
             };
@@ -4339,7 +4421,8 @@ public machine call_at(
         recursive && !forwards_result(table.rows[block], ops[op_index], op_index) -> false,
         ops[op_index].constant != (callee.crash_mask as u64) -> false,
         !|inputs|::matches(@table.records, ops[op_index].record_arguments, callee.layout.parameters.span) -> false,
-        !direct_call(ops[op_index].kind) || (ops[op_index].kind == UNIT_CALL) != (callee.result.id == 0) || !same_type(ops[op_index].result.scalar_type, callee.result.scalar_type) ->
+        ops[op_index].record_result.storage != callee.record_result.storage -> false,
+        !direct_call(ops[op_index].kind) || (ops[op_index].kind == UNIT_CALL) != (callee.result.id == 0 && callee.record_result.storage == 0) || !same_type(ops[op_index].result.scalar_type, callee.result.scalar_type) ->
             false,
         ops[op_index].argument_count != callee.parameter_count || ops[op_index].argument_start > arguments.length || callee.parameter_count > arguments.length - ops[op_index].argument_start ->
             false,

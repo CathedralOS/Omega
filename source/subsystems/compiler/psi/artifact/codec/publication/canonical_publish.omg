@@ -14149,6 +14149,9 @@ machine encode_semantic_module(
                                 _ -> w2
                             }
                         },
+                        // Structural publication requires the checked extension
+                        // with its returned claims and cleanup span above.
+                        |scalar|::ScalarExit::ReturnStructural { .. } -> fail,
                         |scalar|::ScalarExit::Crash { edge, cause } -> {
                             mutable head: |twire|::TerminatorHead = |twire|::empty_terminator_head();
                             head.tag = |twire|::TAG_CRASH;
