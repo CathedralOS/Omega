@@ -1407,6 +1407,8 @@ fn lower_from_side_tables_internal(
         ));
     }
 
+    let defaults =
+        self::context::trait_defaults(input.syntax, input.dense_index, input.resolved, input.typed);
     let mut context = SideTableContext::new(
         input.syntax,
         input.dense_index,
@@ -1414,6 +1416,7 @@ fn lower_from_side_tables_internal(
         input.typed,
         input.prepared,
     );
+    context.defaults = &defaults;
     context.address_type = address_type;
 
     let mut signatures = lower_declarations_and_signatures(
@@ -1689,18 +1692,13 @@ fn lower_from_side_tables_internal(
                 derived_invokes_machines.push(machine_id);
             }
             if !machine_decl.invokes.is_empty()
-                && let Some(&state_handle) = context
-                    .syntax
-                    .items
-                    .state_handles(machine_decl.states)
-                    .get(plan.state_index)
+                && let Some(state_node) = context.machine_state(plan.source, plan.state_index)
             {
                 let invoke_handles: Vec<_> = context
                     .syntax
                     .type_references
                     .type_reference_handles(machine_decl.invokes)
                     .to_vec();
-                let state_node = context.syntax.items.state(state_handle);
                 let param_names: Vec<(String, language_core::BindingRelevance)> = context
                     .syntax
                     .items
@@ -1782,18 +1780,8 @@ fn lower_from_side_tables_internal(
             }
             let machine_name = machine_decl.name.as_str(context.syntax);
             let state_name = context
-                .syntax
-                .items
-                .state_handles(machine_decl.states)
-                .get(plan.state_index)
-                .map(|&state_handle| {
-                    context
-                        .syntax
-                        .items
-                        .state(state_handle)
-                        .name
-                        .as_str(context.syntax)
-                })
+                .machine_state(plan.source, plan.state_index)
+                .map(|state| state.name.as_str(context.syntax))
                 .unwrap_or("entry");
             let machine_identity = identities.intern(machine_name);
             let state_identity = identities.intern(&format!("{machine_name}::{state_name}"));
@@ -2592,12 +2580,7 @@ fn lower_from_side_tables_internal(
         .iter()
         .filter(|plan| plan.state_index == 0)
         .filter_map(|plan| {
-            let self::context::MachineSource::ConformanceMember {
-                conformance_item, ..
-            } = plan.source
-            else {
-                return None;
-            };
+            let conformance_item = plan.source.conformance()?;
             let conformance_symbol = context
                 .resolved
                 .item_symbol(context.dense_index, conformance_item)?;

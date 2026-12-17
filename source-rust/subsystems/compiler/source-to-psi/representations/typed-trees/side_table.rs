@@ -864,6 +864,17 @@ fn hash_call_argument((slot, ordinal): (u32, u32)) -> u64 {
     mix_type_hash((u64::from(slot) << 32) | u64::from(ordinal))
 }
 
+/// A named conformance selected an inherited body. The trait application
+/// contains the captured arguments before the method's own binders enter scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+pub struct TraitDefaultCall {
+    pub expression_slot: u32,
+    pub conformance_symbol: u32,
+    pub trait_application: TypeId,
+    pub signature_index: u32,
+    pub member_index: u32,
+}
+
 /// Sparse instantiated field type keyed by `(receiver_type, field_symbol)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub struct FieldApplicationEntry {
@@ -1079,6 +1090,7 @@ pub struct TypedSideTable {
     pub member_fields: Vec<MemberFieldEntry>,
     pub call_targets: Vec<CallTargetEntry>,
     applied_call_arguments: Vec<AppliedCallArgument>,
+    pub trait_default_calls: Vec<TraitDefaultCall>,
     pub field_applications: Vec<FieldApplicationEntry>,
     pub type_refusals: Vec<TypeRefusal>,
     pub metrics: TypedMetrics,
@@ -1090,6 +1102,8 @@ pub struct TypedSideTable {
     call_targets_index: SparseEntryIndex,
     #[record(skip)]
     applied_call_arguments_index: SparseEntryIndex,
+    #[record(skip)]
+    trait_default_calls_index: SparseEntryIndex,
     #[record(skip)]
     field_applications_index: SparseEntryIndex,
 }
@@ -1109,6 +1123,7 @@ impl PartialEq for TypedSideTable {
             && self.member_fields == other.member_fields
             && self.call_targets == other.call_targets
             && self.applied_call_arguments == other.applied_call_arguments
+            && self.trait_default_calls == other.trait_default_calls
             && self.field_applications == other.field_applications
             && self.type_refusals == other.type_refusals
             && self.metrics == other.metrics
@@ -1135,6 +1150,7 @@ impl TypedSideTable {
             member_fields: Vec::new(),
             call_targets: Vec::new(),
             applied_call_arguments: Vec::new(),
+            trait_default_calls: Vec::new(),
             field_applications: Vec::new(),
             type_refusals: Vec::new(),
             metrics: TypedMetrics::default(),
@@ -1142,6 +1158,7 @@ impl TypedSideTable {
             member_fields_index: SparseEntryIndex::default(),
             call_targets_index: SparseEntryIndex::default(),
             applied_call_arguments_index: SparseEntryIndex::default(),
+            trait_default_calls_index: SparseEntryIndex::default(),
             field_applications_index: SparseEntryIndex::default(),
         }
     }
@@ -1257,6 +1274,25 @@ impl TypedSideTable {
             hash_u32_key,
         )?;
         Some(self.member_fields[position].field_symbol)
+    }
+
+    pub fn record_trait_default_call(&mut self, call: TraitDefaultCall) {
+        self.trait_default_calls_index.record(
+            &mut self.trait_default_calls,
+            call,
+            |entry| entry.expression_slot,
+            hash_u32_key,
+        );
+    }
+
+    pub fn trait_default_call(&self, expression_slot: u32) -> Option<&TraitDefaultCall> {
+        let position = self.trait_default_calls_index.find(
+            &self.trait_default_calls,
+            expression_slot,
+            |entry| entry.expression_slot,
+            hash_u32_key,
+        )?;
+        self.trait_default_calls.get(position)
     }
 
     /// Records or updates a sparse overloaded call target keyed by `expression_slot` in O(1) amortized time.

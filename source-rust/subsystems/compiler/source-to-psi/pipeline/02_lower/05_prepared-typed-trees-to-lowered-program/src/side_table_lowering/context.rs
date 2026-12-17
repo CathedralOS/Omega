@@ -65,6 +65,11 @@ pub(crate) struct LoweredRecordMetadata {
 pub(crate) enum MachineSource {
     /// Top-level or nested `Item::Machine` in `SyntaxTrees::items`.
     Item(ItemHandle),
+    /// A default selected by Stage 03 and closed by Stage 04.
+    TraitDefault {
+        conformance_item: ItemHandle,
+        index: usize,
+    },
     /// Machine declared inside an `Item::Conformance` block.
     ConformanceMember {
         conformance_item: ItemHandle,
@@ -88,6 +93,107 @@ pub(crate) struct SyntheticConformanceSpec {
     pub type_args: Vec<u32>,
     pub const_overrides: Vec<(usize, u64)>,
     pub boundary_id: BoundaryMachineId,
+}
+
+impl MachineSource {
+    pub(super) fn conformance(self) -> Option<ItemHandle> {
+        match self {
+            Self::Item(_) => None,
+            Self::TraitDefault {
+                conformance_item, ..
+            }
+            | Self::ConformanceMember {
+                conformance_item, ..
+            } => Some(conformance_item),
+        }
+    }
+}
+
+/// A trait signature stores its entry state inline. Adapt its header once
+/// per selected declaration, retaining the frozen parameter and body spans.
+pub(super) struct TraitDefault {
+    pub symbol: u32,
+    pub trait_item: ItemHandle,
+    pub machine: Machine,
+    pub state: syntax_trees::item::State,
+}
+
+pub(super) fn trait_defaults(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+) -> Vec<TraitDefault> {
+    let mut defaults = Vec::<TraitDefault>::new();
+    for call in &typed.trait_default_calls {
+        let symbol = prepared_source::side_table::encode_conformance_method_symbol(
+            call.conformance_symbol,
+            call.member_index as usize,
+        );
+        if defaults.iter().any(|entry| entry.symbol == symbol) {
+            continue;
+        }
+        let Some(application) = typed.type_pool.row(call.trait_application) else {
+            continue;
+        };
+        let Some(&trait_item) = syntax.roots.items.iter().find(|&&item| {
+            resolved
+                .item_symbol(dense_index, item)
+                .is_some_and(|id| id.raw() == application.data_first)
+        }) else {
+            continue;
+        };
+        let Item::Trait(definition) = syntax.items.item(trait_item) else {
+            continue;
+        };
+        let Some(&handle) = syntax
+            .items
+            .state_signatures(definition.machines)
+            .get(call.signature_index as usize)
+        else {
+            continue;
+        };
+        let signature = syntax.items.state_signature(handle);
+        let Some(body) = signature.default_body else {
+            continue;
+        };
+        defaults.push(TraitDefault {
+            symbol,
+            trait_item,
+            machine: Machine {
+                name: signature.name.clone(),
+                default_body_trait: definition.name.clone(),
+                is_public: true,
+                lifetime_parameters: signature.lifetime_parameters.clone(),
+                type_parameters: signature.type_parameters,
+                conformance_bounds: signature.conformance_bounds.clone(),
+                terminates_guarantee: signature.terminates_guarantee,
+                service_reach_keyword_source_spans: signature
+                    .service_reach_keyword_source_spans
+                    .clone(),
+                service_reaches: signature.service_reaches,
+                service_reach_is_installation_bound: signature.service_reach_is_installation_bound,
+                invokes: signature.invokes,
+                suspends: signature.suspends,
+                blocks: signature.blocks,
+                suspend_modality: signature.suspend_modality,
+                block_modality: signature.block_modality,
+                admitted_same_stack_bytes: signature.admitted_same_stack_bytes,
+                contracts: signature.contracts,
+                nested_machines: body.nested_machines,
+                ..Machine::default()
+            },
+            state: syntax_trees::item::State {
+                assembly_target_requirement: body.assembly_target_requirement,
+                name: signature.name.clone(),
+                parameters: signature.parameters,
+                return_type: signature.return_type,
+                statements: body.statements,
+                ..Default::default()
+            },
+        });
+    }
+    defaults
 }
 
 /// One specialization/state scheduled for Stage 05 lowering.
@@ -126,6 +232,7 @@ pub(crate) struct SideTableContext<'a> {
     pub resolved: &'a ResolvedSideTable,
     pub typed: &'a TypedSideTable,
     pub prepared: &'a PreparedSideTable,
+    pub(super) defaults: &'a [TraitDefault],
 
     /// Dense map from 1-based `SymbolId` (`symbol_id - 1`) to lowered `StructuralTypeId`.
     symbol_to_record: Vec<Option<StructuralTypeId>>,
@@ -263,6 +370,7 @@ impl<'a> SideTableContext<'a> {
             resolved,
             typed,
             prepared,
+            defaults: &[],
             symbol_to_record: vec![None; initial_symbol_capacity],
             symbol_to_machine: vec![None; initial_symbol_capacity],
             conformance_method_symbol_to_machine: Vec::new(),
@@ -752,6 +860,16 @@ impl<'a> SideTableContext<'a> {
             prepared_source::side_table::decode_conformance_method_symbol(symbol_id)
         {
             let conformance_item = self.item_for_symbol(conformance_symbol_id)?;
+            if let Some(index) = self
+                .defaults
+                .iter()
+                .position(|entry| entry.symbol == symbol_id)
+            {
+                return Some(MachineSource::TraitDefault {
+                    conformance_item,
+                    index,
+                });
+            }
             if let Item::Conformance(conformance) = self.syntax.items.item(conformance_item)
                 && member_index
                     < self
@@ -787,8 +905,26 @@ impl<'a> SideTableContext<'a> {
             )
     }
 
+    pub(super) fn machine_state(
+        &self,
+        source: MachineSource,
+        index: usize,
+    ) -> Option<&'a syntax_trees::item::State> {
+        if let MachineSource::TraitDefault {
+            index: default_index,
+            ..
+        } = source
+        {
+            return (index == 0).then(|| &self.defaults[default_index].state);
+        }
+        let machine = self.machine_decl(source)?;
+        let handle = *self.syntax.items.state_handles(machine.states).get(index)?;
+        Some(self.syntax.items.state(handle))
+    }
+
     pub(crate) fn machine_decl(&self, source: MachineSource) -> Option<&'a Machine> {
         match source {
+            MachineSource::TraitDefault { index, .. } => Some(&self.defaults.get(index)?.machine),
             MachineSource::Item(item_handle) => match self.syntax.items.item(item_handle) {
                 Item::Machine(machine_decl) => Some(machine_decl),
                 _ => None,
@@ -1029,6 +1165,25 @@ impl<'a> SideTableContext<'a> {
         boundary_id
     }
 
+    // An inherited body's lexical author is the trait, even when a
+    // conformance in another module selects the default.
+    fn reflection_caller_source_id(&self, source: MachineSource) -> Option<source_text::SourceId> {
+        match source {
+            MachineSource::Item(_) | MachineSource::TraitDefault { .. } => {
+                Some(self.machine_decl(source)?.name.source_span().source_id)
+            }
+            MachineSource::ConformanceMember {
+                conformance_item, ..
+            } => {
+                let Item::Conformance(conformance) = self.syntax.items.item(conformance_item)
+                else {
+                    return None;
+                };
+                Some(conformance.trait_name.source_span().source_id)
+            }
+        }
+    }
+
     /// Enforce lexical author visibility for `|reflect|::schema::<T>()`:
     /// inspecting a private `data` declaration from a different source module
     /// than the lexical author of the `schema::<T>()` call must be refused
@@ -1099,19 +1254,8 @@ impl<'a> SideTableContext<'a> {
         if data_def.is_public {
             return Ok(());
         }
-        let caller_source_id = match caller_source {
-            MachineSource::Item(item) => match self.syntax.items.item(item) {
-                syntax_trees::item::Item::Machine(m) => m.name.source_span().source_id,
-                _ => return Ok(()),
-            },
-            MachineSource::ConformanceMember {
-                conformance_item, ..
-            } => match self.syntax.items.item(conformance_item) {
-                syntax_trees::item::Item::Conformance(c) => c.trait_name.source_span().source_id,
-                _ => return Ok(()),
-            },
-        };
-        if data_def.name.source_span().source_id != caller_source_id {
+        let caller_source_id = self.reflection_caller_source_id(caller_source);
+        if Some(data_def.name.source_span().source_id) != caller_source_id {
             return Err(crate::reject(
                 caller_machine_id,
                 origin,
@@ -1178,22 +1322,7 @@ impl<'a> SideTableContext<'a> {
             return None;
         };
 
-        let caller_source_id = match caller_source {
-            MachineSource::Item(item) => match self.syntax.items.item(item) {
-                syntax_trees::item::Item::Machine(machine) => {
-                    Some(machine.name.source_span().source_id)
-                }
-                _ => None,
-            },
-            MachineSource::ConformanceMember {
-                conformance_item, ..
-            } => match self.syntax.items.item(conformance_item) {
-                syntax_trees::item::Item::Conformance(conformance) => {
-                    Some(conformance.trait_name.source_span().source_id)
-                }
-                _ => None,
-            },
-        };
+        let caller_source_id = self.reflection_caller_source_id(caller_source);
         let data_source_id = data_def.name.source_span().source_id;
         let data_name = data_def.name.as_str(self.syntax).to_owned();
         let owner_identity = format!("source:{data_source_id:?}::data::{data_name}");

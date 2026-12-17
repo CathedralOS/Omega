@@ -450,6 +450,11 @@ struct ConstDeclRecord {
 #[derive(Debug, Clone, Copy)]
 enum MachineBodySource {
     RootItem(ItemHandle),
+    TraitDefault {
+        trait_item: ItemHandle,
+        signature: syntax_trees::item::StateSignatureHandle,
+        header: usize,
+    },
     ConformanceMember {
         conformance_item: ItemHandle,
         member_index: usize,
@@ -535,6 +540,7 @@ impl BuildFacetKind {
 struct DeclarationIndex {
     consts: Vec<ConstDeclRecord>,
     machines: Vec<MachineTemplateRecord>,
+    default_headers: Vec<Machine>,
     enclosing_type_params: Vec<TypeParameter>,
     conformance_methods: Vec<ConformanceMethodRecord>,
     atomic_type_symbols: Vec<u32>,
@@ -604,6 +610,95 @@ impl DeclarationIndex {
                 index.atomic_type_symbols.push(symbol.raw());
             }
         }
+        for call in &typed.trait_default_calls {
+            let symbol_id = synthesized_conformance_method_symbol(
+                call.conformance_symbol,
+                call.member_index as usize,
+            );
+            if prepared_source::side_table::decode_conformance_method_symbol(symbol_id)
+                != Some((call.conformance_symbol, call.member_index as usize))
+                || index
+                    .machines
+                    .iter()
+                    .any(|template| template.symbol_id == symbol_id)
+            {
+                continue;
+            }
+            let Some(application) = typed.type_pool.row(call.trait_application) else {
+                continue;
+            };
+            let Some(&trait_item) = syntax.roots.items.iter().find(|&&item| {
+                resolved
+                    .item_symbol(dense_index, item)
+                    .is_some_and(|symbol| symbol.raw() == application.data_first)
+            }) else {
+                continue;
+            };
+            let Item::Trait(definition) = syntax.items.item(trait_item) else {
+                continue;
+            };
+            let Some(&signature) = syntax
+                .items
+                .state_signatures(definition.machines)
+                .get(call.signature_index as usize)
+            else {
+                continue;
+            };
+            let declaration = syntax.items.state_signature(signature);
+            let Some(body) = declaration.default_body else {
+                continue;
+            };
+            let Some(declaration_index) = dense_index.item_slot(trait_item) else {
+                continue;
+            };
+            let header = index.default_headers.len();
+            index.default_headers.push(Machine {
+                name: declaration.name.clone(),
+                type_parameters: declaration.type_parameters,
+                conformance_bounds: declaration.conformance_bounds.clone(),
+                nested_machines: body.nested_machines,
+                ..Machine::default()
+            });
+            let (body_expression_base, body_expression_count) = compute_machine_expression_span(
+                syntax,
+                dense_index,
+                &index.default_headers[header],
+                Some(body),
+            );
+            let trait_params = syntax.items.type_parameters(definition.type_parameters);
+            let method_params = syntax.items.type_parameters(declaration.type_parameters);
+            index.machines.push(MachineTemplateRecord {
+                symbol_id,
+                declaration_index,
+                body_source: MachineBodySource::TraitDefault {
+                    trait_item,
+                    signature,
+                    header,
+                },
+                is_nested: true,
+                is_bodyless: false,
+                generic_param_count: trait_params.len() + method_params.len(),
+                enclosing_generic_param_count: 0,
+                enclosing_type_params_start: 0,
+                enclosing_type_params_len: 0,
+                body_expression_base,
+                body_expression_count,
+            });
+            let mut enclosing = trait_params.to_vec();
+            enclosing.extend_from_slice(method_params);
+            for nested in body.nested_machines.handles() {
+                index.index_item(
+                    syntax,
+                    dense_index,
+                    resolved,
+                    typed,
+                    nested,
+                    true,
+                    enclosing.len(),
+                    &enclosing,
+                );
+            }
+        }
         index.consts.sort_unstable_by_key(|record| record.symbol_id);
         index
             .machines
@@ -666,7 +761,7 @@ impl DeclarationIndex {
                 let generic_param_count = own_params.len();
                 if symbol_id != NONE_SENTINEL {
                     let (body_expression_base, body_expression_count) =
-                        compute_machine_expression_span(syntax, dense_index, machine);
+                        compute_machine_expression_span(syntax, dense_index, machine, None);
                     let enclosing_type_params_start = self.enclosing_type_params.len() as u32;
                     let enclosing_type_params_len = enclosing_params.len() as u32;
                     self.enclosing_type_params
@@ -734,7 +829,7 @@ impl DeclarationIndex {
                     let method_symbol_id =
                         synthesized_conformance_method_symbol(symbol_id, member_index);
                     let (body_expression_base, body_expression_count) =
-                        compute_machine_expression_span(syntax, dense_index, machine);
+                        compute_machine_expression_span(syntax, dense_index, machine, None);
                     let conf_params = syntax.items.type_parameters(conformance.type_parameters);
                     let method_params = syntax.items.type_parameters(machine.type_parameters);
                     let method_param_count = method_params.len();
@@ -915,11 +1010,12 @@ impl DeclarationIndex {
     }
 
     fn machine_syntax<'a>(
-        &self,
+        &'a self,
         syntax: &'a SyntaxTrees,
         record: MachineTemplateRecord,
     ) -> Option<&'a Machine> {
         match record.body_source {
+            MachineBodySource::TraitDefault { header, .. } => self.default_headers.get(header),
             MachineBodySource::RootItem(item_handle) => {
                 let Item::Machine(machine) = syntax.items.item(item_handle) else {
                     return None;
@@ -1000,11 +1096,12 @@ fn compute_machine_expression_span(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     machine: &Machine,
+    default_body: Option<syntax_trees::item::MachineBody>,
 ) -> (u32, u32) {
     let mut minimum_slot: Option<u32> = None;
     let mut maximum_slot: Option<u32> = None;
 
-    visit_machine_expressions(syntax, machine, &mut |expression| {
+    visit_machine_expressions(syntax, machine, default_body, &mut |expression| {
         if let Some(slot) = dense_index.expression_slot(expression) {
             minimum_slot = Some(minimum_slot.map_or(slot, |current| current.min(slot)));
             maximum_slot = Some(maximum_slot.map_or(slot, |current| current.max(slot)));
@@ -2952,7 +3049,8 @@ fn evaluate_const_expression_in_env(
                                             && machine.invokes.is_empty()
                                 )
                             }
-                            MachineBodySource::ConformanceMember { .. } => false,
+                            MachineBodySource::ConformanceMember { .. }
+                            | MachineBodySource::TraitDefault { .. } => false,
                         }
                 });
             if is_pure_declared_machine {
@@ -4130,6 +4228,14 @@ fn close_specializations(
                         }
                         _ => &[],
                     },
+                    MachineBodySource::TraitDefault { trait_item, .. } => {
+                        match syntax.items.item(trait_item) {
+                            Item::Trait(definition) => {
+                                syntax.items.type_parameters(definition.type_parameters)
+                            }
+                            _ => &[],
+                        }
+                    }
                     MachineBodySource::RootItem(_) => &[],
                 }
             };
@@ -4148,7 +4254,13 @@ fn close_specializations(
         );
 
         // Walk every expression in the frozen template body without cloning SyntaxTrees.
-        visit_machine_expressions(syntax, machine, &mut |expression| {
+        let default_body = match template_record.body_source {
+            MachineBodySource::TraitDefault { signature, .. } => {
+                syntax.items.state_signature(signature).default_body
+            }
+            _ => None,
+        };
+        visit_machine_expressions(syntax, machine, default_body, &mut |expression| {
             let Some(global_slot) = dense_index.expression_slot(expression) else {
                 return;
             };
@@ -4231,8 +4343,15 @@ fn close_specializations(
                     return;
                 }
 
-                let callee_symbol_id = typed
-                    .call_target_for_expression(global_slot)
+                let inherited = typed.trait_default_call(global_slot);
+                let callee_symbol_id = inherited
+                    .map(|call| {
+                        synthesized_conformance_method_symbol(
+                            call.conformance_symbol,
+                            call.member_index as usize,
+                        )
+                    })
+                    .or_else(|| typed.call_target_for_expression(global_slot))
                     .or_else(|| {
                         resolved
                             .expression_symbol(dense_index, expression)
@@ -4433,6 +4552,39 @@ fn close_specializations(
                     }
                 }
 
+                if let Some(default) = inherited {
+                    let template = index.machine_by_symbol(callee_symbol_id);
+                    let application = typed.type_pool.row(default.trait_application);
+                    if let (Some(template), Some(application)) = (template, application)
+                        && matches!(template.body_source, MachineBodySource::TraitDefault { .. })
+                        && prepared_source::side_table::decode_conformance_method_symbol(
+                            callee_symbol_id,
+                        ) == Some((default.conformance_symbol, default.member_index as usize))
+                        && template.generic_param_count
+                            == application.data_third as usize + call_type_args.len()
+                    {
+                        let captured = typed
+                            .type_pool
+                            .arguments_slice(application.data_second, application.data_third);
+                        call_type_args.splice(
+                            0..0,
+                            captured.iter().map(|&raw| {
+                                TypeId::new(raw).map_or(NONE_SENTINEL, |ty| {
+                                    substitute_type_id(ty, typed, &active_spec_args)
+                                })
+                            }),
+                        );
+                    } else {
+                        prepared.record_refusal(PrepareRefusal {
+                            kind: PrepareRefusalKind::ConformanceMismatch,
+                            span_start,
+                            span_end,
+                            related_symbol_id: default.conformance_symbol,
+                            specialization: Some(caller_spec),
+                        });
+                        return;
+                    }
+                }
                 let receiver_specialized_type = call
                     .receiver
                     .is_valid()
@@ -4838,7 +4990,8 @@ fn close_specializations(
                                     .len(),
                                 _ => 0,
                             },
-                            MachineBodySource::RootItem(_) => 0,
+                            MachineBodySource::RootItem(_)
+                            | MachineBodySource::TraitDefault { .. } => 0,
                         };
                         let provider_spec_args: Option<Vec<u32>> =
                             if provider_template.generic_param_count == call_type_args.len() {
@@ -5802,8 +5955,14 @@ fn unify_type_param_from_reference(
 fn visit_machine_expressions(
     syntax: &SyntaxTrees,
     machine: &Machine,
+    default_body: Option<syntax_trees::item::MachineBody>,
     visit: &mut impl FnMut(ExpressionHandle),
 ) {
+    if let Some(body) = default_body {
+        for &statement in syntax.items.statements(body.statements) {
+            visit_statement_expressions(syntax, statement, visit);
+        }
+    }
     for &state_handle in syntax.items.state_handles(machine.states) {
         let state = syntax.items.state(state_handle);
         for &statement_handle in syntax.items.statements(state.statements) {

@@ -429,8 +429,7 @@ fn lower_single_machine(
         ));
     }
 
-    let states = context.syntax.items.state_handles(machine_decl.states);
-    let Some(&state_handle) = states.get(plan.state_index) else {
+    let Some(state) = context.machine_state(plan.source, plan.state_index) else {
         scratch.record_machine_watermarks();
         return Ok((
             Body {
@@ -441,7 +440,6 @@ fn lower_single_machine(
             None,
         ));
     };
-    let state = context.syntax.items.state(state_handle);
     scratch
         .spec_type_args
         .extend_from_slice(context.plan_type_args(&plan));
@@ -2566,6 +2564,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         return Ok(());
                     }
 
+                    // A folded type test selects one carrier. Do not emit the
+                    // other widths as additional returns in this specialization.
+                    let selected_arm = if !self.spec_type_args.is_empty()
+                        && let ExpressionKind::Boolean(value) = subject_expr.kind
+                    {
+                        self.constant_boolean_arm(&dispatch.arms, value)
+                    } else {
+                        None
+                    };
+
                     // Scalar dispatch: lower each arm as a guarded Statement::Arm, simplifying
                     // boolean literal patterns (`true` / `false`) and closing the final arm.
                     let arm_count = dispatch.arms.len();
@@ -2590,6 +2598,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             )
                         );
                     for (arm_index, arm) in dispatch.arms.iter().enumerate() {
+                        if selected_arm.is_some_and(|selected| selected != arm_index) {
+                            continue;
+                        }
                         let is_last = arm_index + 1 == arm_count;
                         let saved_subjects_len = self.saved_subjects.len();
                         if let Some(pat) = arm.patterns.first()
@@ -2600,7 +2611,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                         let target = self.lower_transition_target(arm.target)?;
                         let arm_origin = SourceOrigin::of(arm.source_span);
-                        let guard = if is_last && exhaustive_bool_pair {
+                        let guard = if selected_arm.is_some() || (is_last && exhaustive_bool_pair) {
                             ArmGuard::Always
                         } else {
                             match arm.patterns.first().map(|pat| pat.pattern) {
@@ -2856,6 +2867,33 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             StatementNode::AssemblyFact(_) => Ok(()),
         }
+    }
+
+    fn constant_boolean_arm(
+        &self,
+        arms: &[syntax_trees::statement::DispatchArm],
+        value: bool,
+    ) -> Option<usize> {
+        for (index, arm) in arms.iter().enumerate() {
+            if arm.patterns.len() > 1 || !matches!(arm.guard, TransitionGuardNode::Always) {
+                return None;
+            }
+            match arm.patterns.first().map(|pattern| pattern.pattern) {
+                None | Some(MatchPattern::Wildcard) => return Some(index),
+                Some(MatchPattern::Value(handle)) => {
+                    let ExpressionNode::Boolean(expected) =
+                        self.context.syntax.expressions.expression(handle)
+                    else {
+                        return None;
+                    };
+                    if *expected == value {
+                        return Some(index);
+                    }
+                }
+                _ => return None,
+            }
+        }
+        None
     }
 
     fn lower_transition_target(
@@ -7278,6 +7316,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     fn effective_type_parameter_names(&self) -> Vec<&str> {
         let mut names = Vec::new();
         match self.source {
+            MachineSource::TraitDefault { index, .. } => {
+                let default = &self.context.defaults[index];
+                if let syntax_trees::item::Item::Trait(definition) =
+                    self.context.syntax.items.item(default.trait_item)
+                {
+                    for params in [definition.type_parameters, default.machine.type_parameters] {
+                        names.extend(
+                            self.context
+                                .syntax
+                                .items
+                                .type_parameters(params)
+                                .iter()
+                                .map(|param| param.name.as_str(self.context.syntax)),
+                        );
+                    }
+                }
+            }
             MachineSource::ConformanceMember {
                 conformance_item, ..
             } => {

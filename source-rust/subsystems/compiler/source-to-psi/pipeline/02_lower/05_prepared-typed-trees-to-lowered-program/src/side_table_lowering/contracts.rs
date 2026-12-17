@@ -3126,6 +3126,9 @@ fn lower_proposition(
         ExpressionNode::Binary(bin) => match bin.operator {
             BinaryOperator::And => {
                 let left = lower_proposition(context, scope, bin.left)?;
+                if matches!(left, Proposition::Falsehood) {
+                    return Ok(left);
+                }
                 let right = if let Some(case_id) = active_case_from_proposition(&left) {
                     let right_scope = scope.with_active_case(case_id);
                     lower_proposition(context, &right_scope, bin.right)?
@@ -4914,7 +4917,7 @@ fn lower_integer_math_term(
                 });
             }
             if let Some((params, body_expr)) =
-                resolve_inline_callable_body(context, expr_handle, &call)
+                resolve_inline_callable_body(context, scope, expr_handle, &call)
                 && params.len() == args.len()
             {
                 let bindings: Vec<(String, ExpressionHandle)> =
@@ -5705,6 +5708,15 @@ fn enclosing_conformance_type_parameters(
     machine_decl: &Machine,
 ) -> Option<arena::HandleSpan<syntax_trees::item::TypeParameter>> {
     let target_span = machine_decl.name.source_span();
+    if let Some(default) = context
+        .defaults
+        .iter()
+        .find(|entry| entry.machine.name.source_span() == target_span)
+        && let syntax_trees::item::Item::Trait(definition) =
+            context.syntax.items.item(default.trait_item)
+    {
+        return Some(definition.type_parameters);
+    }
     for &item_handle in context.syntax.root_item_handles() {
         let syntax_trees::item::Item::Conformance(conf) = context.syntax.root_item(item_handle)
         else {
@@ -6233,7 +6245,8 @@ fn try_lower_inline_call_struct_member(
     let ExpressionNode::Call(call) = context.syntax.expressions.expression(receiver_expr) else {
         return Ok(None);
     };
-    let Some((params, body_expr)) = resolve_inline_callable_body(context, receiver_expr, call)
+    let Some((params, body_expr)) =
+        resolve_inline_callable_body(context, scope, receiver_expr, call)
     else {
         return Ok(None);
     };
@@ -6270,9 +6283,78 @@ fn try_lower_inline_call_struct_member(
 
 pub(super) fn find_inline_machine_by_name<'a>(
     context: &'a SideTableContext<'a>,
+    spec_type_args: &[u32],
     call_expr: ExpressionHandle,
     call: &syntax_trees::expression::TableCallExpression,
 ) -> Option<&'a Machine> {
+    // Typing selects an overload after name resolution. Inline the same
+    // declaration as the executable call, including its exact operand widths.
+    if let Some(slot) = context.dense_index.expression_slot(call_expr)
+        && let Some(symbol) = context.typed.call_target_for_expression(slot)
+        && let Some(item) = context.item_for_symbol(symbol)
+        && let Item::Machine(machine) = context.syntax.items.item(item)
+    {
+        // An abstract operand (such as the result of a generic machine)
+        // only selects a concrete overload after specialization.
+        let arguments = context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments);
+        if !spec_type_args.is_empty()
+            && let Some(selected) = symbol_resolved_trees::side_table::SymbolId::new(symbol)
+            && let Some(overload) = context.resolved.machine_overload(selected)
+            && arguments.iter().any(|&argument| {
+                context
+                    .effective_expression_type(None, argument)
+                    .is_some_and(|ty| {
+                        context.typed.type_pool.kind(ty)
+                            == Some(typed_trees::side_table::TypeKind::GenericParam)
+                    })
+            })
+        {
+            let mut matches = context
+                .resolved
+                .machine_overloads
+                .iter()
+                .filter(|entry| entry.group == overload.group)
+                .filter_map(|entry| {
+                    let item = context.item_for_symbol(entry.machine_symbol.raw())?;
+                    let Item::Machine(candidate) = context.syntax.items.item(item) else {
+                        return None;
+                    };
+                    let state = context.syntax.items.state(
+                        *context
+                            .syntax
+                            .items
+                            .state_handles(candidate.states)
+                            .first()?,
+                    );
+                    let parameters = context.syntax.items.state_parameters(state.parameters);
+                    (parameters.len() == arguments.len()
+                        && parameters
+                            .iter()
+                            .zip(arguments)
+                            .all(|(&parameter, &argument)| {
+                                let formal = context.syntax.items.state_parameter(parameter);
+                                let Some(actual) =
+                                    context.effective_expression_type(None, argument)
+                                else {
+                                    return false;
+                                };
+                                context.type_reference_type(formal.type_reference)
+                                    == Some(substitute_generic_param_type(
+                                        context,
+                                        actual,
+                                        spec_type_args,
+                                    ))
+                            }))
+                    .then_some(candidate)
+                });
+            let unique = matches.next()?;
+            return matches.next().is_none().then_some(unique);
+        }
+        return Some(machine);
+    }
     if let Some(sym) = context
         .effective_expression_symbol(None, call_expr)
         .or_else(|| {
@@ -6589,6 +6671,7 @@ fn lower_inlined_machine_proposition(
 
 fn resolve_inline_callable_body(
     context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
     call_expr: ExpressionHandle,
     call: &syntax_trees::expression::TableCallExpression,
 ) -> Option<(Vec<String>, ExpressionHandle)> {
@@ -6631,7 +6714,7 @@ fn resolve_inline_callable_body(
         }
     }
     // 2. Check pure single-expression helper `Item::Machine`s (root, conformance member, or nested).
-    let machine = find_inline_machine_by_name(context, call_expr, call)?;
+    let machine = find_inline_machine_by_name(context, scope.spec_type_args, call_expr, call)?;
     let state_handles = context.syntax.items.state_handles(machine.states);
     if state_handles.len() != 1 {
         return None;
@@ -6826,13 +6909,16 @@ fn try_inline_proposition_call(
     call_expr: ExpressionHandle,
     call: &syntax_trees::expression::TableCallExpression,
 ) -> Checked<Option<Proposition>> {
-    if let Some((params, body_expr)) = resolve_inline_callable_body(context, call_expr, call) {
+    if let Some((params, body_expr)) = resolve_inline_callable_body(context, scope, call_expr, call)
+    {
         let args = context
             .syntax
             .expressions
             .expression_handles(call.arguments);
         if params.len() == args.len() {
-            if let Some(machine) = find_inline_machine_by_name(context, call_expr, call) {
+            if let Some(machine) =
+                find_inline_machine_by_name(context, scope.spec_type_args, call_expr, call)
+            {
                 check_inlined_machine_argument_domains(context, scope, machine, args)?;
             }
             let bindings: Vec<(String, ExpressionHandle)> =
@@ -6842,7 +6928,9 @@ fn try_inline_proposition_call(
             }
         }
     }
-    if let Some(machine) = find_inline_machine_by_name(context, call_expr, call) {
+    if let Some(machine) =
+        find_inline_machine_by_name(context, scope.spec_type_args, call_expr, call)
+    {
         let args = context
             .syntax
             .expressions
@@ -6860,7 +6948,8 @@ fn try_inline_scalar_call(
     call: &syntax_trees::expression::TableCallExpression,
     expected_scalar: Option<ScalarType>,
 ) -> Checked<Option<(ScalarTerm, ScalarType)>> {
-    let Some((params, body_expr)) = resolve_inline_callable_body(context, call_expr, call) else {
+    let Some((params, body_expr)) = resolve_inline_callable_body(context, scope, call_expr, call)
+    else {
         return Ok(None);
     };
     let args = context
@@ -6870,7 +6959,9 @@ fn try_inline_scalar_call(
     if params.len() != args.len() {
         return Ok(None);
     }
-    if let Some(machine) = find_inline_machine_by_name(context, call_expr, call) {
+    if let Some(machine) =
+        find_inline_machine_by_name(context, scope.spec_type_args, call_expr, call)
+    {
         check_inlined_machine_argument_domains(context, scope, machine, args)?;
     }
     let bindings: Vec<(String, ExpressionHandle)> =

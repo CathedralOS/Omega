@@ -250,6 +250,9 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
                     continue;
                 }
                 let implements = match plan.source {
+                    MachineSource::TraitDefault { .. } => {
+                        machine.name.source_span() == requirement.name.source_span()
+                    }
                     MachineSource::Item(_) => syntax
                         .items
                         .satisfies_clauses(machine.satisfies)
@@ -271,9 +274,7 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
                     }
                 };
                 if implements && plan.state_index == 0 {
-                    let state = syntax
-                        .items
-                        .state(*syntax.items.state_handles(machine.states).first()?);
+                    let state = context.machine_state(plan.source, plan.state_index)?;
                     if !machine.type_parameters.is_empty()
                         || parameters(state.parameters) != formals
                         || context.format_schema_type_reference(state.return_type) != result
