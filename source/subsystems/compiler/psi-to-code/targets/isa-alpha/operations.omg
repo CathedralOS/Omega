@@ -4237,3 +4237,198 @@ public machine emit_upgrade_mutability(
         }
     }
 }
+
+// Mirrors `#20221` `EstablishActivationClaim`: validates the fixed two-case sum
+// layout and 32-bit frame geometry fail-closed, zeroes the full aligned backing
+// reservation (`align8(sum_byte_size) + 8 + bound`), writes the unsigned
+// `bound < committed` 4-byte LE tag (`0` = Established, `1` = Rejected), and
+// stores `data_ptr = dst + payload_offset` and `committed` into both the result
+// descriptor and the backing length word. Aliasing-safe across all registers
+// `< 32`. Clobbers `R3..R6`, `R8`, `R9`, `R11..R15`, `R32`, and `R33`.
+public machine emit_establish_activation_claim(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_ptr_reg: u8,
+    committed_reg: u8,
+    bound: u64,
+    sum_byte_size: u64,
+    tag_byte_offset: u64,
+    tag_byte_size: u8,
+    descriptor_offset: u64
+) -> bool {
+    let max_u32: u64 = 4294967295u64;
+    let invalid_geom: bool = dst_ptr_reg >= 32u8 || committed_reg >= 32u8 || tag_byte_size != 4u8 || sum_byte_size > max_u32 - 7u64 || bound > max_u32
+        || tag_byte_offset > sum_byte_size || sum_byte_size - tag_byte_offset < 4u64 || descriptor_offset > sum_byte_size || sum_byte_size - descriptor_offset < 16u64;
+    transition invalid_geom {
+        true -> false,
+        false -> {
+            let backing_offset: u64 = ((sum_byte_size + 7u64) / 8u64) * 8u64;
+            let payload_offset: u64 = backing_offset + 8u64;
+            let total: u64 = payload_offset + bound;
+            transition total > max_u32 {
+                true -> false,
+                false -> {
+                    |tape|::pair(t, out, |tape|::MOV, 32u8, dst_ptr_reg);
+                    |tape|::pair(t, out, |tape|::MOV, 33u8, committed_reg);
+                    |tape|::pair(t, out, |tape|::MOV, 12u8, 32u8);
+                    match emit_zero_words(t, out, 12u8, total) {
+                        false -> false,
+                        true -> {
+                            // Unsigned `bound < committed` via sign-bit flip into R14 (`0` or `1`).
+                            let sign_bit: u64 = 9223372036854775808u64;
+                            |tape|::immediate(t, out, 14u8, 0u64);
+                            |tape|::immediate(t, out, 3u8, sign_bit);
+                            |tape|::immediate(t, out, 5u8, bound ^ sign_bit);
+                            |tape|::pair(t, out, |tape|::MOV, 6u8, 33u8);
+                            |tape|::pair(t, out, |tape|::ADD, 6u8, 3u8);
+                            |tape|::pair(t, out, |tape|::JLT, 5u8, 6u8);
+                            let rejected: u64 = |tape|::forward(t, out);
+                            |tape|::byte(t, out, |tape|::JMP);
+                            let tag_done: u64 = |tape|::forward(t, out);
+                            |tape|::resolve(t, out, rejected);
+                            |tape|::immediate(t, out, 14u8, 1u64);
+                            |tape|::resolve(t, out, tag_done);
+
+                            |tape|::pair(t, out, |tape|::MOV, 12u8, 32u8);
+                            match tag_byte_offset != 0u64 {
+                                true -> {
+                                    |tape|::immediate(t, out, 3u8, tag_byte_offset);
+                                    |tape|::pair(t, out, |tape|::ADD, 12u8, 3u8);
+                                },
+                                false -> {}
+                            };
+                            match store_le_from_reg(t, out, 12u8, 14u8, 4u8) {
+                                false -> false,
+                                true -> {
+                                    |tape|::pair(t, out, |tape|::MOV, 15u8, 32u8);
+                                    |tape|::immediate(t, out, 3u8, payload_offset);
+                                    |tape|::pair(t, out, |tape|::ADD, 15u8, 3u8);
+                                    emit_store_u64_at(t, out, 32u8, descriptor_offset, 15u8);
+                                    emit_store_u64_at(t, out, 32u8, descriptor_offset + 8u64, 33u8);
+                                    emit_store_u64_at(t, out, 32u8, backing_offset, 33u8);
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine activation_claim_field_offsets_valid(
+    field_offsets: @[u64],
+    count: u64,
+    sum_byte_size: u64,
+    index: u64
+) -> bool
+    requires count <= field_offsets.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index == count {
+        true -> true,
+        false -> {
+            let offset: u64 = field_offsets[index];
+            transition offset > sum_byte_size || sum_byte_size - offset < 16u64 {
+                true -> false,
+                false -> activation_claim_field_offsets_valid(field_offsets, count, sum_byte_size, index + 1u64)
+            }
+        }
+    }
+}
+
+machine emit_activation_claim_fields_loop(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    field_offsets: @[u64],
+    sum_byte_size: u64,
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= field_offsets.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index == count {
+        true -> true,
+        false -> {
+            let offset: u64 = field_offsets[index];
+            transition offset > 18446744073709551599u64 || offset > sum_byte_size || sum_byte_size - offset < 16u64 {
+                true -> false,
+                false -> {
+                    emit_store_u64_at(t, out, 32u8, offset, 14u8);
+                    emit_store_u64_at(t, out, 32u8, offset + 8u64, 15u8);
+                    emit_activation_claim_fields_loop(t, out, field_offsets, sum_byte_size, count, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#20221` `SplitActivationClaim` / `MergeActivationClaim`: reads
+// `(parent_ptr, parent_len)` from `src_ptr_reg`, zeroes `sum_byte_size` bytes
+// at `dst_ptr_reg`, stores 4-byte LE tag `0`, and copies `(parent_ptr, parent_len)`
+// into all `field_offsets` (`is_split == true`) or `field_offsets[0]`
+// (`is_split == false`). Aliasing-safe even when `dst_ptr_reg == src_ptr_reg`.
+// Clobbers `R3..R6`, `R8`, `R9`, `R11..R15`, `R32`, and `R33`.
+public machine emit_divide_activation_claim(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_ptr_reg: u8,
+    src_ptr_reg: u8,
+    sum_byte_size: u64,
+    tag_byte_offset: u64,
+    tag_byte_size: u8,
+    field_offsets: @[u64],
+    is_split: bool
+) -> bool {
+    let invalid_header: bool = dst_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || tag_byte_size != 4u8 || tag_byte_offset > sum_byte_size || sum_byte_size - tag_byte_offset < 4u64
+        || field_offsets.length == 0u64;
+    transition invalid_header {
+        true -> false,
+        false -> {
+            let count: u64 = match is_split {
+                true -> field_offsets.length,
+                false -> 1u64
+            };
+            transition !activation_claim_field_offsets_valid(field_offsets, count, sum_byte_size, 0u64) {
+                true -> false,
+                false -> {
+                    |tape|::pair(t, out, |tape|::MOV, 32u8, dst_ptr_reg);
+                    |tape|::pair(t, out, |tape|::MOV, 33u8, src_ptr_reg);
+                    emit_load_u64_at(t, out, 33u8, 0u64, 14u8);
+                    emit_load_u64_at(t, out, 33u8, 8u64, 15u8);
+                    |tape|::pair(t, out, |tape|::MOV, 12u8, 32u8);
+                    match emit_zero_words(t, out, 12u8, sum_byte_size) {
+                        false -> false,
+                        true -> {
+                            |tape|::immediate(t, out, 13u8, 0u64);
+                            |tape|::pair(t, out, |tape|::MOV, 12u8, 32u8);
+                            match tag_byte_offset != 0u64 {
+                                true -> {
+                                    |tape|::immediate(t, out, 3u8, tag_byte_offset);
+                                    |tape|::pair(t, out, |tape|::ADD, 12u8, 3u8);
+                                },
+                                false -> {}
+                            };
+                            match store_le_from_reg(t, out, 12u8, 13u8, 4u8) {
+                                false -> false,
+                                true -> emit_activation_claim_fields_loop(t, out, field_offsets, sum_byte_size, count, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#20221` `ReleaseActivationClaim`: frame-backed storage is reclaimed
+// automatically on return, so Alpha emission is a no-op that refuses a result.
+public machine emit_release_activation_claim(
+    has_result: bool
+) -> bool {
+    !has_result
+}
