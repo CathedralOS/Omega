@@ -1,0 +1,150 @@
+// Unified entrypoints for `omega_arena` across slab allocation, handles,
+// hierarchy/id tables, paged/retained/rooted/slot storage, and hash/interner tables.
+
+use {wire}/wire_entrypoints.omg as we;
+use arena_slab.omg as slab;
+use handles/handle_set.omg as hs;
+use handles/handles.omg as h;
+use handles/hierarchy.omg as hi;
+use handles/id_table.omg as idt;
+use storage/paged.omg as pg;
+use storage/retained.omg as ret;
+use storage/retained_rows.omg as rrows;
+use storage/rooted.omg as rt;
+use storage/slot_arena.omg as sa;
+use tables/index_hasher.omg as ih;
+use tables/interners.omg as itxt;
+use tables/normalized_set.omg as ns;
+use tables/ordered_roots.omg as ord;
+
+// 0. {wire}/wire_entrypoints.omg
+public machine arena_wire_accessor_kind_is_valid(
+    accessor_kind: u8
+) -> bool {
+    |we|::wire_accessor_kind_is_valid(accessor_kind)
+}
+
+// 1. arena_slab.omg
+public machine arena_extent_ledger_init(
+) -> |slab|::ExtentLedger {
+    |slab|::extent_ledger_init()
+}
+
+// 2. handles/handle_set.omg
+public machine arena_hset_clear(
+    set: @mutable |hs|::HandleSet
+) {
+    |hs|::hset_clear(set);
+}
+
+// 3. handles/handles.omg
+public machine arena_handle_invalid(
+) -> |h|::Handle {
+    |h|::handle_invalid()
+}
+
+public machine arena_handle_from_index(
+    arena_index: u32
+) -> |h|::Handle {
+    |h|::handle_from_arena_index(arena_index)
+}
+
+// 4. handles/hierarchy.omg
+public machine arena_hierarchy_init(
+    hier: @mutable |hi|::HierarchyArena
+) {
+    |hi|::hierarchy_init(hier);
+}
+
+public machine arena_hierarchy_len(
+    hier: @|hi|::HierarchyArena
+) -> u64 {
+    |hi|::hierarchy_len(hier)
+}
+
+// 5. handles/id_table.omg
+public machine arena_id_table_empty(
+) -> |idt|::IdTableRange {
+    |idt|::id_table_empty()
+}
+
+// 6. storage/paged.omg
+public machine arena_frontier_default(
+) -> |pg|::PagedArenaFrontier {
+    |pg|::frontier_default()
+}
+
+public machine arena_frontier_is_valid(
+    frontier: |pg|::PagedArenaFrontier
+) -> bool {
+    |pg|::frontier_is_valid(frontier)
+}
+
+// 7. storage/retained.omg
+public machine arena_handle_to_local(
+    handle: |h|::Handle,
+    page_start: u64
+) -> |h|::Handle {
+    |ret|::handle_to_local(handle, page_start)
+}
+
+// 8. storage/retained_rows.omg
+public machine arena_init_dense_roster(
+    order: @mutable [|h|::Handle],
+    count: u64
+) -> u8 {
+    |rrows|::init_dense_roster(order, count)
+}
+
+// 9. storage/rooted.omg
+public machine arena_association_page_count(
+    length: u64
+) -> u64 {
+    |rt|::association_page_count(length)
+}
+
+// 10. storage/slot_arena.omg
+public machine arena_slot_init(
+    arena: @mutable |sa|::SlotArena
+) {
+    |sa|::slot_arena_init(arena);
+}
+
+// 11. tables/index_hasher.omg
+public machine arena_index_hasher_new(
+) -> |ih|::IndexHasher {
+    |ih|::index_hasher_new()
+}
+
+// 12. tables/interners.omg
+public machine arena_text_position(
+    slot: u64
+) -> |itxt|::TextPosition {
+    |itxt|::text_position(slot)
+}
+
+// 13. tables/normalized_set.omg
+public machine arena_norm_set_init(
+    set: @mutable |ns|::NormalizedIdentitySet
+) {
+    |ns|::norm_set_init(set);
+}
+
+public machine arena_norm_set_len(
+    set: @|ns|::NormalizedIdentitySet
+) -> u64 {
+    |ns|::norm_set_len(set)
+}
+
+// 14. tables/ordered_roots.omg
+public machine arena_ordered_roots_init(
+    arena: @mutable |ord|::OrderedRootArena
+) {
+    |ord|::ordered_roots_init(arena);
+}
+
+public machine arena_ordered_roots_len(
+    arena: @|ord|::OrderedRootArena
+) -> u64 {
+    |ord|::ordered_roots_len(arena)
+}

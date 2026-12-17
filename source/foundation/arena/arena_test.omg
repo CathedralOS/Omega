@@ -15,6 +15,8 @@ use storage/retained_rows.omg as rrows;
 use storage/paged.omg as pg;
 use tables/interners.omg as itxt;
 use storage/rooted.omg as rt;
+use arena_slab.omg as slab;
+use arena_entrypoints.omg as ae;
 
 public data ArenaTestBufs {
     hset_a: |hs|::HandleSet;
@@ -1343,4 +1345,70 @@ public machine test_rooted_arena_and_rows(
         @mutable t_base
     );
     require_true(!t_fail.ok && p_count == 1u64);
+}
+
+public machine test_wired_all_arena_entrypoints(
+    bufs: @mutable ArenaTestBufs
+)
+    satisfies ArenaTests::run
+    crashes? Trap
+{
+    // 0. {wire}/wire_entrypoints.omg
+    require_true(|ae|::arena_wire_accessor_kind_is_valid(1u8));
+    require_true(!|ae|::arena_wire_accessor_kind_is_valid(255u8));
+
+    // 1. arena_slab.omg
+    let ledger: |slab|::ExtentLedger = |ae|::arena_extent_ledger_init();
+    require_true(ledger.ok && ledger.active_bytes == 0u64);
+
+    // 2. handles/handle_set.omg
+    |ae|::arena_hset_clear(@mutable bufs.hset_a);
+
+    // 3. handles/handles.omg
+    let inv_h: |h|::Handle = |ae|::arena_handle_invalid();
+    let idx_h: |h|::Handle = |ae|::arena_handle_from_index(3u32);
+    require_true(inv_h.arena_index != idx_h.arena_index);
+
+    // 4. handles/hierarchy.omg
+    |ae|::arena_hierarchy_init(@mutable bufs.hier);
+    require_true(|ae|::arena_hierarchy_len(@bufs.hier) == 0u64);
+
+    // 5. handles/id_table.omg
+    let idt_empty: |idt|::IdTableRange = |ae|::arena_id_table_empty();
+    require_true(idt_empty.len == 0u64);
+
+    // 6. storage/paged.omg
+    let f_def: |pg|::PagedArenaFrontier = |ae|::arena_frontier_default();
+    require_true(|ae|::arena_frontier_is_valid(f_def));
+
+    // 7. storage/retained.omg
+    let loc_h: |h|::Handle = |ae|::arena_handle_to_local(idx_h, 0u64);
+    require_true(loc_h.arena_index == idx_h.arena_index);
+
+    // 8. storage/retained_rows.omg
+    mutable order_buf: [|h|::Handle; 4] = [inv_h, inv_h, inv_h, inv_h];
+    require_true(|ae|::arena_init_dense_roster(@mutable order_buf[..], 2u64) == 0u8);
+    require_true(|ae|::arena_init_dense_roster(@mutable order_buf[..], 99u64) != 0u8);
+
+    // 9. storage/rooted.omg
+    require_true(|ae|::arena_association_page_count(0u64) == 0u64);
+
+    // 10. storage/slot_arena.omg
+    |ae|::arena_slot_init(@mutable bufs.arena);
+
+    // 11. tables/index_hasher.omg
+    let hasher: |ih|::IndexHasher = |ae|::arena_index_hasher_new();
+    require_true(hasher.state == 0u64);
+
+    // 12. tables/interners.omg
+    let tpos: |itxt|::TextPosition = |ae|::arena_text_position(0u64);
+    require_true(tpos.page == 0u64 && tpos.offset == 0u64);
+
+    // 13. tables/normalized_set.omg
+    |ae|::arena_norm_set_init(@mutable bufs.nset_a);
+    require_true(|ae|::arena_norm_set_len(@bufs.nset_a) == 0u64);
+
+    // 14. tables/ordered_roots.omg
+    |ae|::arena_ordered_roots_init(@mutable bufs.ordered);
+    require_true(|ae|::arena_ordered_roots_len(@bufs.ordered) == 0u64);
 }
