@@ -705,6 +705,7 @@ impl<'a> Storage<'a> {
                     terminal_psi::call_structural_pair_pattern!(..)
                         | OperationKind::CallMachine { .. }
                         | OperationKind::BoundaryCall { .. }
+                        | OperationKind::EstablishElementView { .. }
                         | OperationKind::ByteSequenceSubslice { .. }
                         | OperationKind::StructuralLeafCopy { .. }
                         | OperationKind::MoveStructuralValue { .. }

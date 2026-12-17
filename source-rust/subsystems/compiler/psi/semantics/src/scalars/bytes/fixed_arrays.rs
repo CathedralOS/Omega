@@ -47,7 +47,40 @@ pub(super) fn argument_predicates(
         .map(|required| defaults.clause(required))
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
-    Some(consequences(length, &clauses))
+    let mut predicates = consequences_at(length, &[], &clauses);
+    for prefix_len in 0..argument.path.len() {
+        if !argument.path[prefix_len..]
+            .iter()
+            .all(|step| matches!(step, StructuralPathSegment::Field(_)))
+        {
+            continue;
+        }
+        let Some(enclosing_carrier) = crate::runtime_structural_path_tip(
+            module.types.structural_types.iter(),
+            root,
+            &argument.path[..prefix_len],
+        ) else {
+            continue;
+        };
+        let Some((suffix_fields, _)) = crate::canonical_static_projection(
+            module.types.structural_types.iter(),
+            enclosing_carrier.id,
+            &argument.path[prefix_len..],
+        ) else {
+            continue;
+        };
+        if let Ok(enclosing) = defaults.storage(argument.place, &argument.path[..prefix_len])
+            && let Ok(enclosing_clauses) = enclosing
+                .iter()
+                .map(|required| defaults.clause(required))
+                .collect::<Result<Vec<_>, _>>()
+        {
+            for fact in consequences_at(length, &suffix_fields, &enclosing_clauses).predicates() {
+                predicates.insert(fact);
+            }
+        }
+    }
+    Some(predicates)
 }
 
 fn byte_array_length<'a>(
@@ -145,6 +178,14 @@ fn conjuncts(clauses: &[Proposition]) -> impl Iterator<Item = &Proposition> {
 }
 
 fn consequences(length: u64, clauses: &[Proposition]) -> ByteSequencePredicateSet {
+    consequences_at(length, &[], clauses)
+}
+
+fn consequences_at(
+    length: u64,
+    field_prefix: &[CanonicalStructuralPathSegment],
+    clauses: &[Proposition],
+) -> ByteSequencePredicateSet {
     let mut predicates = ByteSequencePredicateSet::EMPTY;
     if length == 0 {
         predicates = ByteSequencePredicateSet::holding(&[]);
@@ -186,8 +227,11 @@ fn consequences(length: u64, clauses: &[Proposition]) -> ByteSequencePredicateSe
         {
             return None;
         }
-        match path.as_slice() {
-            [CanonicalStructuralPathSegment::FixedIndex(index)] if *index < length => {
+        if path.len() != field_prefix.len() + 1 || !path.starts_with(field_prefix) {
+            return None;
+        }
+        match path.last() {
+            Some(CanonicalStructuralPathSegment::FixedIndex(index)) if *index < length => {
                 usize::try_from(*index).ok()
             }
             _ => None,

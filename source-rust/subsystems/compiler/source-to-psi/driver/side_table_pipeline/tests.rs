@@ -4133,3 +4133,69 @@ machine main() -> i32 {
         "expected plain `@[i32]` passed to `@[i32 in Positive]` to fail closed"
     );
 }
+
+#[test]
+fn stage06_unproved_guarantee_byte_predicates_and_conformance_bool_twins() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    for rel in [
+        "samples/programs/basics/text_greeting/main.omg",
+        "samples/programs/systems/status_report/main.omg",
+        "samples/programs/text/string_catalog/main.omg",
+        "samples/spec/language/static_evidence_premise/local/main.omg",
+    ] {
+        let outcome = publish_sample_entry_with_imports(&root, rel, &library_root);
+        assert!(
+            outcome.is_ok(),
+            "expected {rel} to publish cleanly via side-table pipeline, got: {:?}",
+            outcome.err()
+        );
+    }
+
+    // Fail-closed negative twin 1: `NoKept` returns `false`, so `project::<NoKept>(true)`
+    // must fail closed on `requires Proof::holds(kept)`.
+    let neg_premise = r#"
+trait Kept {
+    machine holds(value: bool) -> bool reaches none;
+}
+machine no_holds(value: bool) -> bool { false }
+NoKept satisfies Kept {
+    machine holds(value: bool) -> bool { no_holds(value) }
+}
+machine project<const Proof: Kept>(kept: bool) -> bool
+requires kept == true
+requires Proof::holds(kept)
+ensures result == Proof::holds(kept)
+{
+    Proof::holds(kept)
+}
+machine main() -> bool {
+    project::<NoKept>(true)
+}
+"#;
+    assert!(
+        check_additive_pipeline(neg_premise).is_err(),
+        "expected `project::<NoKept>(true)` to fail closed in Stage 06"
+    );
+
+    // Fail-closed negative twin 2: a fixed `[u8; 8]` field without an `Ascii` invariant
+    // must NOT satisfy `ensures result in Ascii` via `EstablishElementView` or `ByteSequenceSubslice`.
+    let neg_unqualified_bytes = r#"
+public machine ascii_only(bytes: @[u8]) -> bool reaches none;
+domain [u8]::Ascii requires ascii_only(@self[..]);
+data RawBuffer requires used <= 8 { storage: [u8; 8]; used: u64; }
+machine bad_live(buffer: @RawBuffer) -> @[u8] in Ascii {
+    let prefix: @[u8] = @buffer.storage[..buffer.used];
+    prefix as +Ascii
+}
+machine main() {
+    mutable b: RawBuffer;
+    b.used = 0;
+    _ = bad_live(@b);
+}
+"#;
+    assert!(
+        check_additive_pipeline(neg_unqualified_bytes).is_err(),
+        "expected unqualified `[u8; 8]` subslice to fail closed on `Ascii` guarantee"
+    );
+}

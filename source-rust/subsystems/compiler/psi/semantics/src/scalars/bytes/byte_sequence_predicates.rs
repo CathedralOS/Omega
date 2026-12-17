@@ -342,11 +342,42 @@ fn byte_result_predicates(
     {
         return None;
     }
-    byte_qualification_predicates_in(
+    let mut predicates = byte_qualification_predicates_in(
         module.types.structural_domains.iter(),
         structural_type,
         &result.qualifications,
-    )
+    )?;
+    match &operation.kind {
+        call_structural_pair_pattern!(callee, ..) => {
+            if let Some(contract) =
+                module.invocation_machine_contract(*callee, operation.required_contract)
+                && let Some(callee_result) = contract.result.structural()
+            {
+                shared_clause_byte_predicates(
+                    contract.ensures.iter().map(|clause| &clause.proposition),
+                    callee_result.place,
+                    &mut predicates,
+                );
+            }
+        }
+        OperationKind::CallMachine { contract, .. } => {
+            if let Some(callable) = module.execution.callables.contract(*contract)
+                && let Some(callee_result) = callable.proof_result.structural()
+            {
+                shared_clause_byte_predicates(
+                    callable
+                        .proof
+                        .ensures
+                        .iter()
+                        .map(|clause| &clause.proposition),
+                    callee_result.place,
+                    &mut predicates,
+                );
+            }
+        }
+        _ => {}
+    }
+    Some(predicates)
 }
 
 pub fn shared_byte_field_copy_predicates<'a>(
@@ -1118,15 +1149,23 @@ fn shared_entry_byte_predicates(
     source: PlaceId,
     predicates: &mut ByteSequencePredicateSet,
 ) {
+    shared_clause_byte_predicates(machine.contract.requires.iter(), source, predicates);
+}
+
+fn shared_clause_byte_predicates<'a>(
+    clauses: impl IntoIterator<Item = &'a semantic_vocabulary::Proposition>,
+    source: PlaceId,
+    predicates: &mut ByteSequencePredicateSet,
+) {
     use semantic_vocabulary::{Proposition, ScalarTerm};
 
-    if machine.contract.requires.is_empty() {
+    let mut pending: Vec<&'a Proposition> = clauses.into_iter().collect();
+    if pending.is_empty() {
         return;
     }
-    let mut required = machine.contract.requires.iter().collect::<Vec<_>>();
-    while let Some(clause) = required.pop() {
+    while let Some(clause) = pending.pop() {
         match clause {
-            Proposition::Conjunction(parts) => required.extend(parts),
+            Proposition::Conjunction(parts) => pending.extend(parts),
             Proposition::Equal(ScalarTerm::Boolean(true), term)
             | Proposition::Equal(term, ScalarTerm::Boolean(true)) => {
                 if let ScalarTerm::ByteSequencePredicate {

@@ -871,6 +871,15 @@ pub(crate) fn lower_machine_contracts(
             crate::canonical::Repeated::Merge,
             machine_id,
         )?;
+    } else {
+        maybe_synthesize_pure_boolean_literal_ensures(
+            context,
+            machine_id,
+            spec_type_args,
+            machine_decl,
+            state,
+            signature,
+        )?;
     }
     Ok(())
 }
