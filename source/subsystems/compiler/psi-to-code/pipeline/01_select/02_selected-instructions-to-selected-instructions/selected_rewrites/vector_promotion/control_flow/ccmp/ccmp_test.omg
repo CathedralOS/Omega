@@ -1,5 +1,6 @@
 use ccmp_model.omg as cm;
 use ccmp_fold.omg as cf;
+use ccmp_entrypoints.omg as ep;
 
 public data TestBufs {
     insts: [|cm|::InstRec; 16];
@@ -735,4 +736,29 @@ public machine test_ccmp_spill_refs_block_param_dedup_and_oob_fail_closed(
         @mutable is_multi[..]
     );
     require_true(!bad);
+}
+
+public machine test_ccmp_entrypoints_wiring(
+    bufs: @mutable TestBufs
+)
+    satisfies CcmpTests::run
+    crashes? Trap
+{
+    require_true(|ep|::ccmp_cond_invert(|cm|::COND_EQ) == |cm|::COND_NE);
+    require_true(|ep|::ccmp_is_valid_cond(|cm|::COND_EQ));
+    require_true(!|ep|::ccmp_is_valid_cond(|cm|::COND_NONE));
+
+    let res: |cf|::BlockFoldResult = |ep|::ccmp_fold_block_chains(
+        @mutable bufs.insts[..],
+        0u64,
+        false,
+        false,
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_chains[..],
+        @mutable bufs.metas[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(!res.changed && res.kept_len == 0u64);
 }

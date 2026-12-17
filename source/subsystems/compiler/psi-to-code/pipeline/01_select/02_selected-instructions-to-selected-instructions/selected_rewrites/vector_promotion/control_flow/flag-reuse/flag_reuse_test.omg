@@ -1,5 +1,6 @@
 use flag_state.omg as fs;
 use flag_reuse.omg as fr;
+use flag_reuse_entrypoints.omg as ep;
 
 public data TestBufs {
     insts: [|fs|::InstRec; 16];
@@ -634,4 +635,28 @@ public machine test_flag_reuse_settlement_guard(
         @mutable bufs.delete_flags[..]
     );
     require_true(pos.changed && pos.kept_len == 2u64);
+}
+
+public machine test_flag_reuse_entrypoints_wiring(
+    bufs: @mutable TestBufs
+)
+    satisfies FlagReuseTests::run
+    crashes? Trap
+{
+    require_true(|ep|::flag_reuse_cond_invert(|fs|::COND_EQ) == |fs|::COND_NE);
+    let empty_cmp: |fs|::LiveCompare = |ep|::flag_reuse_live_cmp_none();
+    require_true(empty_cmp.kind == |fs|::LCMP_NONE);
+
+    let res: |fr|::FoldResult = |ep|::flag_reuse_fold_block(
+        @mutable bufs.insts[..],
+        0u64,
+        |fs|::term_other(false),
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_producers[..],
+        @mutable bufs.targets[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(!res.changed && res.kept_len == 0u64);
 }

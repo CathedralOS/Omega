@@ -1,5 +1,6 @@
 use cleanup_passes.omg as cp;
 use compare_branch_and_tbl_split.omg as cb;
+use cleanup_passes_entrypoints.omg as ep;
 
 public trait CleanupPassesTests {
     machine run()
@@ -983,4 +984,19 @@ public machine test_known_widths_integer_add_and_sub_preservation()
     require_true(!sub_zero.has_cb && sub_zero.has_sb && sub_zero.sb == 10u8);
     let sub_min: |cp|::KnownWidths = |cp|::known_widths_sub_imm(w16_signed, |cp|::SIGN_BIT_U64);
     require_true(!sub_min.has_cb && !sub_min.has_sb);
+}
+
+public machine test_cleanup_passes_entrypoints_wiring()
+    satisfies CleanupPassesTests::run
+    crashes? Trap
+{
+    require_true(|ep|::cleanup_passes_ranges_overlap_u32(0u32, 8u32, 4u32, 8u32));
+    require_true(!|ep|::cleanup_passes_ranges_overlap_u32(0u32, 8u32, 8u32, 8u32));
+    require_true(|ep|::cleanup_passes_is_low_bit_mask(255u64));
+    require_true(!|ep|::cleanup_passes_is_low_bit_mask(10u64));
+
+    mutable blk: |cb|::CmpBranchBlock;
+    blk.instruction_count = 0u64;
+    let classes: [u16; 2] = [0u16, 0u16];
+    require_true(!|ep|::cleanup_passes_fuse_compare_zero_branches_block(@mutable blk, @classes[..], 0u16));
 }

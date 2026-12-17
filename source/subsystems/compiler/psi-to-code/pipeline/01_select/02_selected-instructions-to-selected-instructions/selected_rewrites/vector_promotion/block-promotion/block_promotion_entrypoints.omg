@@ -1,0 +1,30 @@
+// Unified package entrypoints for Stage 02 block promotion symbolic byte
+// algebra and inline encoded-scalar classification.
+
+use symbolic_bytes.omg as sym;
+use block_promotion.omg as bp;
+
+public machine block_promotion_sym_word_from_const_u64(
+    value: u64
+) -> |sym|::SymWord8 {
+    |sym|::sym_word_from_const_u64(value)
+}
+
+public machine block_promotion_word_is_all_zero(
+    word: |sym|::SymWord8,
+    byte_width: u8
+) -> bool {
+    |sym|::word_is_all_zero(word, byte_width)
+}
+
+public machine block_promotion_is_specializable_inline_codec(
+    codec: u64
+) -> bool {
+    |bp|::is_specializable_inline_codec(codec)
+}
+
+public machine block_promotion_classify_encoded_scalar_load_ext(
+    codec: u64
+) -> u8 {
+    |bp|::classify_encoded_scalar_load_ext(codec)
+}

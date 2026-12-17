@@ -1,5 +1,6 @@
 use licm.omg;
 use write_and_pointer_analysis.omg as wpa;
+use licm_entrypoints.omg as ep;
 
 public trait LicmTests {
     machine run()
@@ -859,4 +860,22 @@ public machine test_licm_case_edge_roles_structural_edge_writes_and_call_termina
     require_true(!w_out.has_any_write && !w_out.has_unknown_write);
     require_true(!|wpa|::loop_has_call_in_body_or_terminators(@no_insts[..], @term_call[..]));
     require_true(|wpa|::collect_loop_def_mask_with_terminators(@no_insts[..], @term_call[..]) == 0u64);
+}
+
+public machine test_licm_entrypoints_wiring()
+    satisfies LicmTests::run
+    crashes? Trap
+{
+    require_true(|ep|::licm_can_hoist_into_preheader(true, false));
+    require_true(!|ep|::licm_can_hoist_into_preheader(true, true));
+    require_true(!|ep|::licm_can_hoist_into_preheader(false, false));
+
+    let no_insts: [|wpa|::PtrAnalysisInst; 0] = [];
+    mutable term_call: [|wpa|::PtrAnalysisInst; 1];
+    term_call[0u64].instruction_id = 1u32;
+    term_call[0u64].in_loop = true;
+    term_call[0u64].kind_tag = |wpa|::OP_CALL_TERMINATOR;
+    require_true(|ep|::licm_loop_has_call_in_body_or_terminators(@no_insts[..], @term_call[..]));
+    term_call[0u64].in_loop = false;
+    require_true(!|ep|::licm_loop_has_call_in_body_or_terminators(@no_insts[..], @term_call[..]));
 }

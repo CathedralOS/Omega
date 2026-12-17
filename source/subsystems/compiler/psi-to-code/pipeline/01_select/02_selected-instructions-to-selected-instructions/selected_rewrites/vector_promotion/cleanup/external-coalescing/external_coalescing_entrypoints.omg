@@ -1,0 +1,29 @@
+// Unified package entrypoints for Stage 02 external coalescing range/offset
+// checks and 32-byte copy-oct matching.
+
+use external_coalescing.omg as ec;
+use copy_oct_and_rewrite.omg as co;
+
+public machine external_coalescing_ranges_disjoint_16(
+    o1: u32,
+    o2: u32
+) -> bool {
+    |ec|::ranges_disjoint_16(o1, o2)
+}
+
+public machine external_coalescing_packed_mem_offset_supported(
+    is_arm64: bool,
+    byte_offset: u32,
+    width: u32
+) -> bool {
+    |ec|::packed_mem_offset_supported(is_arm64, byte_offset, width)
+}
+
+public machine external_coalescing_match_32byte_copy_oct(
+    qa: |co|::CopyQuad,
+    qb: |co|::CopyQuad,
+    insts: @[|co|::CopyBlockInst],
+    is_arm64: bool
+) -> |co|::CopyOctMatchResult {
+    |co|::match_32byte_copy_oct(qa, qb, insts, is_arm64)
+}
