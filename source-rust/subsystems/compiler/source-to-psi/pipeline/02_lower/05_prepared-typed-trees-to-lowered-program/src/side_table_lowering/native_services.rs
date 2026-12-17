@@ -230,7 +230,7 @@ pub fn native_calling_policy(
 pub fn attach_native_services(
     elaboration: &mut Elaboration,
     surfaces: &[NativeServiceInput<'_>],
-    roots: &[(u32, semantic_vocabulary::MachineId)],
+    roots: &super::SideTableLoweredRoots,
     sources: &source_symbol_table::source_inputs::SourceMap,
 ) -> Result<(), &'static str> {
     if surfaces.is_empty() {
@@ -240,7 +240,7 @@ pub fn attach_native_services(
         super::populate_side_table_proof_scope(
             elaboration,
             semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
-            Some(sources),
+            Some((roots, sources)),
         );
     }
     let module = &mut elaboration.module;
@@ -508,9 +508,8 @@ pub fn attach_native_services(
         if signatures.is_empty() {
             continue;
         }
-        let &(_, machine) = roots
-            .iter()
-            .find(|(root, _)| *root == symbol.raw())
+        let machine = roots
+            .machine_for_symbol(symbol.raw())
             .ok_or("native Calling lost its lowered plan machine")?;
         let policy = terminal_psi::TargetMachineCallable::Machine(machine);
         let policy_declaration = module
