@@ -320,4 +320,17 @@ public machine test_wired_selected_instructions_subpackages(
     // 5. program (`selected_instruction_program`)
     require_ok(|se|::si_is_valid_scalar_storage_codec_word(1025u64));
     require_ok(!|se|::si_is_valid_scalar_storage_codec_word(0u64));
+
+    // 6. analyses (`selected_analyses_dataflow`)
+    let admission_units: [u16; 3] = [3u16, 7u16, 11u16];
+    require_ok(|se|::si_analyses_admission_unit_present(@admission_units[..], 3u64, 7u16));
+    require_ok(!|se|::si_analyses_admission_unit_present(@admission_units[..], 3u64, 9u16));
+
+    // 7. physical-recipes (`physical_recipes`)
+    require_ok(|se|::si_recipes_fixed_control_bytes(0u8) == 208u32);
+    require_ok(|se|::si_recipes_fixed_control_bytes(6u8) == 80u32);
+
+    // 8. published (`backend_selected_body`)
+    require_ok(|se|::si_published_body_instruction_count(77u64, 14u64) == 14u64);
+    require_ok(|se|::si_published_body_instruction_count(77u64, 0u64) == 0u64);
 }
