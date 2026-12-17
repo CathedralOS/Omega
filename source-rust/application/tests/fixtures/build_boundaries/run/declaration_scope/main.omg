@@ -1,0 +1,8 @@
+public boundary trait Meter {
+    machine read(index: u64) -> u64 requires index > 0u64 reaches none;
+    machine read_typed<T>(index: u64, value: T) -> u64 requires index > 0u64 reaches none;
+}
+
+public machine reading() -> u64 reaches none {
+    Meter::read(1u64)
+}

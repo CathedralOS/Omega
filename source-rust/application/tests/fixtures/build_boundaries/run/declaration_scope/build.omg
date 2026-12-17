@@ -1,0 +1,12 @@
+use main.omg as app;
+use {omega}/language/core/process/external_binding.omg as native;
+
+public boundary trait Meter {
+    machine read(index: u64) -> u64 requires index == 0u64 reaches none;
+    machine read_typed<T>(index: u64, value: T) -> u64 requires index == 0u64 reaches none;
+}
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "meter" };
+    Build::export_native::<|app|::reading>(builder, macos_arm64, |native|::ForeignExport::MachOSymbol { symbol: "_reading", section: "" });
+}
