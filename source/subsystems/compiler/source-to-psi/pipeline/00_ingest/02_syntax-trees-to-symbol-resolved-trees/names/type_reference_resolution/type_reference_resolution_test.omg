@@ -4,6 +4,7 @@ use trait_slot_classification.omg;
 use type_reference_queries.omg;
 use value_expression_and_slot_binding.omg as vesb;
 use wrapper_peeling_and_const_slots.omg as wpcs;
+use type_reference_resolution_entrypoints.omg as trre;
 
 public trait Stage02TypeReferenceResolutionTests {
     machine run()
@@ -614,4 +615,27 @@ public machine test_empty_argument_slot_skip_and_nested_scope_filter()
     assert_equal_bool(|trait_slot_classification|::should_record_nested_machine_type_scope(0u64, 0u64, 0u64, 0u64), false);
     assert_equal_bool(|trait_slot_classification|::should_record_nested_machine_type_scope(1u64, 0u64, 0u64, 0u64), true);
     assert_equal_bool(|trait_slot_classification|::should_record_nested_machine_type_scope(0u64, 0u64, 0u64, 2u64), true);
+}
+
+public machine test_wired_all_type_reference_resolution_entrypoints()
+    satisfies Stage02TypeReferenceResolutionTests::run
+    crashes? Trap
+{
+    // 1. trait_slot_classification.omg
+    assert_equal_bool(|trre|::trr_classify_trait_parameter_slot_flags(3u32, true) == 1u8, true);
+    assert_equal_bool(|trre|::trr_classify_trait_parameter_slot_flags(3u32, false) == 0u8, true);
+
+    // 2. type_reference_queries.omg
+    let empty_q: [|type_reference_queries|::TypeReferenceQueryNode; 0] = [];
+    assert_equal_u32(|trre|::trr_unwrap_type_reference_carrier_symbol(@empty_q[..], 0u32, 0u32), |type_reference_queries|::QUERY_ABSENT);
+
+    // 3. value_expression_and_slot_binding.omg
+    assert_equal_bool(|trre|::trr_type_reference_needs_value_resolution(|vesb|::TYPE_REF_UNIT, |vesb|::SYM_INVALID), false);
+    assert_equal_bool(|trre|::trr_type_reference_needs_value_resolution(255u8, |vesb|::SYM_INVALID), true);
+
+    // 4. wrapper_peeling_and_const_slots.omg
+    let peel_node: |wpcs|::SyntaxTypeNode = |wpcs|::SyntaxTypeNode { kind: |wpcs|::SYNTAX_TYPE_REF, .. };
+    let plain_node: |wpcs|::SyntaxTypeNode = |wpcs|::SyntaxTypeNode { kind: 255u8, .. };
+    assert_equal_bool(|trre|::trr_is_peelable_plain_wrapper(peel_node), true);
+    assert_equal_bool(|trre|::trr_is_peelable_plain_wrapper(plain_node), false);
 }

@@ -256,3 +256,20 @@ public machine test_wired_stage02_selections_subpackages(
     require_true(|se|::sel_validate_service_application(true, false, false) != 0u32);
     require_true(|se|::sel_validate_service_application(false, true, false) != 0u32);
 }
+
+public machine test_wired_selections_direct_and_child_entrypoints(
+    bufs: @mutable Stage02SelectionsBufs
+)
+    satisfies Stage02SelectionsTests::run
+    crashes? Trap
+{
+    let empty_machines: [|cr|::MachineOwnerRow; 0] = [];
+    let empty_cands: [|seh|::ExprHandleKey; 0] = [];
+    |se|::sel_plan_conformance_retention(@empty_machines[..], @bufs.handles, @empty_cands[..], @mutable bufs.discarded, @mutable bufs.retention);
+    |se|::sel_member_index_reset(@mutable bufs.members);
+    require_true(bufs.members.len == 0u64);
+    let inv_ek: |seh|::ExprHandleKey = |seh|::ExprHandleKey { arena_index: 0u32, generation: 0u32 };
+    require_true(!|se|::sel_expr_handle_key_is_valid(inv_ek));
+    let ok_ek: |seh|::ExprHandleKey = |seh|::ExprHandleKey { arena_index: 1u32, generation: 1u32 };
+    require_true(|se|::sel_expr_handle_key_is_valid(ok_ek));
+}

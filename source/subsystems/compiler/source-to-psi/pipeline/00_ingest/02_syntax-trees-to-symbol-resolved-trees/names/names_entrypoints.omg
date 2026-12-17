@@ -3,13 +3,17 @@
 use {stage02_blocks_and_spelled_integers}/spelled_integer_carriers.omg as n_spelled;
 use {stage02_body_expression_symbols}/body_expression_symbols.omg as n_body;
 use {stage02_clause_resolution}/domain_zero_gates.omg as n_clause;
+use {stage02_clause_resolution}/clause_resolution_entrypoints.omg as n_clause_ep;
 use {stage02_declaration_targets_and_domains}/domain_homes_and_static_namespaces.omg as n_decl;
 use {stage02_namespace_resolution}/declaration_and_trait_scopes.omg as n_nsres;
 use {stage02_namespace_validation}/evidence_and_imports.omg as n_nsval;
 use {stage02_runtime_callables_and_predicates}/type_predicates.omg as n_pred;
 use {stage02_tables}/handle_map.omg as n_tab;
 use {stage02_top_level_declarations}/declaration_child_matching.omg as n_top;
-use {stage02_type_reference_resolution}/trait_slot_classification.omg as n_tref;
+use {stage02_type_reference_resolution}/type_reference_resolution_entrypoints.omg as n_tref_ep;
+use domain_projections.omg as dp;
+use symbol_table_extension.omg as ste;
+use template_subjects.omg as ts;
 
 public machine names_spelled_integer_bits(
     spelling: @[u8]
@@ -42,7 +46,7 @@ public machine names_membership_gates_zero(
     let nodes: [|n_clause|::ZeroFoldExpressionNode; 1] = [|n_clause|::ZeroFoldExpressionNode { node_kind: 0u32, symbol: 0u32, integer_value: 0i64, boolean_value: false, binary_operator: 0u32, left_expression: 0u32, right_expression: 0u32 }];
     let fields: [u32; 1] = [0u32];
     let facts: [u32; 1] = [0u32];
-    |n_clause|::evaluate_data_zero_gate(summary, @nodes[0u64..0u64], @fields[0u64..0u64], @facts[0u64..0u64])
+    |n_clause_ep|::cr_evaluate_data_zero_gate(summary, @nodes[0u64..0u64], @fields[0u64..0u64], @facts[0u64..0u64])
 }
 
 public machine names_validate_content_projection_home(
@@ -100,5 +104,25 @@ public machine names_classify_trait_slot_flags(
     parameter_kind: u32,
     const_names_trait: bool
 ) -> u8 {
-    |n_tref|::classify_trait_parameter_slot_flags(parameter_kind, const_names_trait)
+    |n_tref_ep|::trr_classify_trait_parameter_slot_flags(parameter_kind, const_names_trait)
+}
+
+public machine names_sym_key_is_valid(
+    key: |dp|::SymKey
+) -> bool {
+    |dp|::sym_key_is_valid(key)
+}
+
+public machine names_classify_root_extension_entry(
+    kind: u8,
+    has_alias: bool,
+    has_lexical_parent: bool
+) -> u8 {
+    |ste|::classify_root_extension_entry(kind, has_alias, has_lexical_parent)
+}
+
+public machine names_template_subjects_reset(
+    tbl: @mutable |ts|::TemplateSubjectTable
+) {
+    |ts|::ts_reset(tbl);
 }

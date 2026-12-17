@@ -2,6 +2,7 @@ use domain_establishment.omg;
 use machine_parameter_requirements.omg;
 use machine_token_bindings.omg;
 use carrier_binder_domain_heads.omg as cbdh;
+use domain_and_token_selections_entrypoints.omg as dtse;
 
 public trait Stage02DomainAndTokenSelectionsTests {
     machine run()
@@ -830,4 +831,86 @@ public machine test_carrier_binder_hoisted_hidden_stack_shadowing()
         |cbdh|::classify_constrained_domain_head(true, 10u64, @type_params[..], @hidden_stack[..], outer_mark, 10u64),
         |cbdh|::CONSTRAINED_HEAD_RECORD
     );
+}
+
+public machine test_wired_all_domain_and_token_selections_entrypoints()
+    satisfies Stage02DomainAndTokenSelectionsTests::run
+    crashes? Trap
+{
+    // 1. carrier_binder_domain_heads.omg
+    let one_type: [bool; 1] = [true];
+    let no_type: [bool; 1] = [false];
+    assert_equal_u32(
+        match |dtse|::dts_data_needs_carrier_binder_scan(@one_type[..]) {
+            true -> 1u32,
+            false -> 0u32
+        },
+        1u32
+    );
+    assert_equal_u32(
+        match |dtse|::dts_data_needs_carrier_binder_scan(@no_type[..]) {
+            true -> 1u32,
+            false -> 0u32
+        },
+        0u32
+    );
+
+    // 2. domain_establishment.omg
+    mutable empty_doms: [|domain_establishment|::DomainDefinitionRow; 0] = [];
+    let empty_confs: [|domain_establishment|::ConformanceCandidateRow; 0] = [];
+    mutable empty_upd: [|domain_establishment|::StagedDomainPolicyUpdate; 0] = [];
+    let de_res: |domain_establishment|::DomainPolicySelectionResult = |dtse|::dts_normalize_domain_establishment_routes(
+        @mutable empty_doms[..],
+        0u64,
+        @empty_confs[..],
+        @mutable empty_upd[..]
+    );
+    assert_equal_u32(de_res.updated_count, 0u32);
+
+    // 3. machine_parameter_requirements.omg
+    mutable empty_tps: [|machine_parameter_requirements|::TypeParameterRequirementRow; 0] = [];
+    let empty_traits: [|machine_parameter_requirements|::TraitGraphNode; 0] = [];
+    let empty_reqs: [|machine_parameter_requirements|::TraitGraphRequirement; 0] = [];
+    let empty_parents: [u32; 0] = [];
+    mutable empty_bm: [u64; 0] = [];
+    mutable empty_ws: [u32; 0] = [];
+    mutable empty_rep: [|machine_parameter_requirements|::StagedNominalReplacement; 0] = [];
+    let mpr_res: |machine_parameter_requirements|::RequirementNormalizationResult = |dtse|::dts_normalize_nominal_machine_parameter_requirements(
+        @mutable empty_tps[..],
+        0u64,
+        @empty_traits[..],
+        @empty_reqs[..],
+        @empty_parents[..],
+        @mutable empty_bm[..],
+        @mutable empty_ws[..],
+        @mutable empty_rep[..]
+    );
+    assert_equal_u32(mpr_res.updated_count, 0u32);
+
+    // 4. machine_token_bindings.omg
+    let empty_b: [|machine_token_bindings|::TokenBindingRow; 0] = [];
+    let empty_syms: [u32; 0] = [];
+    let empty_ops: [|machine_token_bindings|::EntryOperandRow; 0] = [];
+    let empty_nodes: [|machine_token_bindings|::TypeShapeNode; 0] = [];
+    let empty_ch: [u32; 0] = [];
+    mutable qws: [u32; 0] = [];
+    mutable bscr: [|machine_token_bindings|::BinderOrdinalSlot; 0] = [];
+    mutable fstk: [|machine_token_bindings|::WorkFrame; 0] = [];
+    mutable rec_b: [|machine_token_bindings|::RecordedTokenBinding; 0] = [];
+    mutable diags: [|machine_token_bindings|::TokenBindingDiagnosticRow; 0] = [];
+    mutable pcmp: [|machine_token_bindings|::PendingTokenShapeComparisonRow; 0] = [];
+    let mtb_res: |machine_token_bindings|::TokenBindingAuditResult = |dtse|::dts_reject_duplicate_direct_token_bindings(
+        @empty_b[..],
+        @empty_syms[..],
+        @empty_ops[..],
+        @empty_nodes[..],
+        @empty_ch[..],
+        @mutable qws[..],
+        @mutable bscr[..],
+        @mutable fstk[..],
+        @mutable rec_b[..],
+        @mutable diags[..],
+        @mutable pcmp[..]
+    );
+    assert_equal_u32(mtb_res.diagnostic_count, 0u32);
 }

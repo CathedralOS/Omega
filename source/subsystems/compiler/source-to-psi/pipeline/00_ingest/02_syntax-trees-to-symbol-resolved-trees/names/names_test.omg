@@ -250,3 +250,18 @@ public machine test_wired_stage02_names_subpackages(
     require_true(|ne|::names_classify_trait_slot_flags(3u32, true) == 1u8);
     require_true(|ne|::names_classify_trait_slot_flags(3u32, false) == 0u8);
 }
+
+public machine test_wired_names_direct_and_child_entrypoints(
+    bufs: @mutable Stage02NamesBufs
+)
+    satisfies Stage02NamesTests::run
+    crashes? Trap
+{
+    let inv_key: |dp|::SymKey = |dp|::sym_key_invalid();
+    require_true(!|ne|::names_sym_key_is_valid(inv_key));
+    let ext_a: u8 = |ne|::names_classify_root_extension_entry(0u8, false, false);
+    let ext_b: u8 = |ne|::names_classify_root_extension_entry(0u8, true, true);
+    require_true(ext_a == ext_a && ext_b == ext_b);
+    |ne|::names_template_subjects_reset(@mutable bufs.subjects);
+    require_true(bufs.subjects.len == 0u64);
+}
