@@ -1,6 +1,7 @@
 use call_boundary.omg as cb;
 use runtime_spill_uses.omg as u;
 use structural_uses.omg as su;
+use victim_uses.omg as vu;
 use dominance.omg as dom;
 use snapshot_and_case_payload.omg as scp;
 use unit_effects_and_constraints.omg as uec;
@@ -1872,4 +1873,249 @@ public machine test_structural_use_chunk_load_and_byte_copy_resolution()
     // 4. Truncated transfer (missing second chunk) fails closed.
     let r_trunc: |su|::StructuralUseOutcome = |su|::resolve_structural_use_chunks(req12, @accs_12[0u64..1u64], @mutable loads[..], @mutable seen[..]);
     require_ok(r_trunc.status == |su|::SU_ERR_UNSUPPORTED_USE);
+}
+
+public machine test_victim_uses_foreign_transport_lineage_and_case_payloads()
+    satisfies RuntimeSpillUsesTests::run
+    crashes? Trap
+{
+    // 1. Foreign-call return transport exclusion.
+    let calls: [|vu|::ForeignCallReturnRow; 2] = [
+        |vu|::ForeignCallReturnRow {
+            call_inst_id: 50u32,
+            has_structural_home: true,
+            structural_home_id: 900u64,
+            has_scalar_home: false,
+            scalar_source_value: 0u64,
+            block_resolved: true,
+            transport_resolved: true,
+            inst_in_pre_norm_window: false
+        },
+        |vu|::ForeignCallReturnRow {
+            call_inst_id: 60u32,
+            has_structural_home: false,
+            structural_home_id: 0u64,
+            has_scalar_home: true,
+            scalar_source_value: 777u64,
+            block_resolved: true,
+            transport_resolved: true,
+            inst_in_pre_norm_window: true
+        }
+    ];
+    require_ok(|vu|::is_foreign_call_return_transport(|vu|::ORIGIN_ABI_TRANSPORT, 51u32, 0u64, 900u64, @calls[..]));
+    require_ok(!|vu|::is_foreign_call_return_transport(|vu|::ORIGIN_ABI_TRANSPORT, 51u32, 0u64, 901u64, @calls[..]));
+    require_ok(|vu|::is_foreign_call_return_transport(|vu|::ORIGIN_INSTRUCTION_RESULT, 61u32, 777u64, 0u64, @calls[..]));
+    // Normalized result outside pre-normalization window remains spillable.
+    let calls_post_norm: [|vu|::ForeignCallReturnRow; 1] = [|vu|::ForeignCallReturnRow { call_inst_id: 60u32, has_structural_home: false, structural_home_id: 0u64, has_scalar_home: true, scalar_source_value: 777u64, block_resolved: true, transport_resolved: true, inst_in_pre_norm_window: false }];
+    require_ok(!|vu|::is_foreign_call_return_transport(|vu|::ORIGIN_INSTRUCTION_RESULT, 65u32, 777u64, 0u64, @calls_post_norm[..]));
+
+    // 2. Victim lineage + spill width + scratch/private-slot checks.
+    let inp_ok: |vu|::VictimAdmissionInput = |vu|::VictimAdmissionInput {
+        origin_kind: |vu|::ORIGIN_INSTRUCTION_SCRATCH,
+        origin_inst_id: 12u32,
+        origin_inst_block_found: true,
+        origin_inst_block: 2u64,
+        origin_source_value: 0u64,
+        origin_home_id: 0u64,
+        origin_byte_offset: 0u32,
+        origin_block_found: false,
+        origin_block: 0u64,
+        origin_param_index: 0u64,
+        entry_block: 0u64,
+        entry_block_found: true,
+        entry_boundary: false,
+        has_entry_fixed_view: false,
+        def_site_kind: |vu|::DEF_SITE_NONE,
+        def_site_matches_block_and_pos: false,
+        def_site_matches_func_pos: false,
+        struct_param_matches_contract: false,
+        scalar_kind: |vu|::SCALAR_KIND_FLOAT64,
+        integer_bits: 0u16,
+        class_fits_word: false,
+        scalar_float_scratch_def: true,
+        private_slot_already_exists: false,
+        is_foreign_return_transport: false
+    };
+    let adm: |vu|::VictimAdmissionOutcome = |vu|::admit_victim_lineage_and_width(inp_ok);
+    require_ok(adm.status == |vu|::VU_OK && adm.lineage_kind == |vu|::LINEAGE_SCRATCH && adm.width == |vu|::WIDTH_WORD && adm.has_definition_inst
+        && adm.definition_inst_id == 12u32);
+
+    // Float scratch without class_fits_word or scalar_float_scratch_def rejected.
+    mutable inp_bad_scratch: |vu|::VictimAdmissionInput = inp_ok;
+    inp_bad_scratch.scalar_float_scratch_def = false;
+    require_ok(|vu|::admit_victim_lineage_and_width(inp_bad_scratch).status == |vu|::VU_ERR_UNSUPPORTED_VALUE);
+
+    // Already-spilled private slot rejected with VU_ERR_UNSUPPORTED_USE.
+    mutable inp_dup_slot: |vu|::VictimAdmissionInput = inp_ok;
+    inp_dup_slot.private_slot_already_exists = true;
+    require_ok(|vu|::admit_victim_lineage_and_width(inp_dup_slot).status == |vu|::VU_ERR_UNSUPPORTED_USE);
+
+    // 3. Case payload sign extension and load width checks.
+    require_ok(|vu|::case_payload_sign_extension(|vu|::SCALAR_KIND_SIGNED_INT, 8u16) == |vu|::SIGN_EXT_I8);
+    require_ok(|vu|::case_payload_sign_extension(|vu|::SCALAR_KIND_SIGNED_INT, 32u16) == |vu|::SIGN_EXT_I32);
+    require_ok(|vu|::case_payload_sign_extension(|vu|::SCALAR_KIND_UNSIGNED_INT, 16u16) == |vu|::SIGN_EXT_NONE);
+    let lw4: |vu|::CasePayloadLoadOutcome = |vu|::case_payload_load_width(|vu|::SCALAR_KIND_FLOAT32, 0u16, |vu|::INST_LOAD32, 12u32);
+    require_ok(lw4.valid && lw4.expected_bytes == 4u32 && lw4.byte_offset == 12u32);
+    require_ok(!|vu|::case_payload_load_width(|vu|::SCALAR_KIND_FLOAT32, 0u16, |vu|::INST_LOAD64, 12u32).valid);
+}
+
+public machine test_victim_uses_self_copy_chain_and_spill_reload_unwrap()
+    satisfies RuntimeSpillUsesTests::run
+    crashes? Trap
+{
+    // 1. 2-step pure self-copy chain: v_snap(11) = Copy(victim 10) at pos 2; arg(12) = Copy(11) at pos 4.
+    let step0: |vu|::SelfCopyStepRow = |vu|::SelfCopyStepRow {
+        found_in_block: true,
+        def_pos: 4u64,
+        inst_id: 204u32,
+        inst_kind: |vu|::INST_COPY_I64,
+        clean_effects_and_prov: true,
+        no_mem_or_call: true,
+        exact_two_ops_pure_copy: true,
+        src_reg: 11u32,
+        dst_reg: 12u32,
+        referenced_in_other_block: false,
+        extra_use_in_block_or_succ: false,
+        other_live_origin_anchored: false
+    };
+    let step1: |vu|::SelfCopyStepRow = |vu|::SelfCopyStepRow {
+        found_in_block: true,
+        def_pos: 2u64,
+        inst_id: 202u32,
+        inst_kind: |vu|::INST_COPY_I64,
+        clean_effects_and_prov: true,
+        no_mem_or_call: true,
+        exact_two_ops_pure_copy: true,
+        src_reg: 10u32,
+        dst_reg: 11u32,
+        referenced_in_other_block: false,
+        extra_use_in_block_or_succ: false,
+        other_live_origin_anchored: false
+    };
+    let ch2: |vu|::SelfCopyChainOutcome = |vu|::verify_pure_self_copy_chain(12u32, 10u32, step0, step1);
+    require_ok(ch2.ok && ch2.elided_count == 2u8 && ch2.elided0 == 204u32 && ch2.elided1 == 202u32);
+
+    // Out-of-order step1 (def_pos >= step0.def_pos) fails closed.
+    mutable step1_bad: |vu|::SelfCopyStepRow = step1;
+    step1_bad.def_pos = 5u64;
+    require_ok(!|vu|::verify_pure_self_copy_chain(12u32, 10u32, step0, step1_bad).ok);
+
+    // 2. Multi-step `unwrap_local_spill_reload`:
+    //   pos 0: Store64(slot 1, reg 5)
+    //   pos 1: Store64(slot 2, reg 9)  [preserves slot 1!]
+    //   pos 2: FrameAddress(slot 1) -> reg 20
+    //   pos 3: Load64(ptr=20) -> reg 21
+    //   pos 4: Store64(slot 3, reg 21)
+    //   pos 5: Load64Frame(slot 3) -> reg 22
+    // Unwrapping reg 22 -> 21 -> 5!
+    let insts: [|vu|::SpillUnwrapInstRow; 6] = [
+        |vu|::SpillUnwrapInstRow {
+            inst_id: 1u32,
+            kind: |vu|::INST_STORE64,
+            constraint_and_effects_ok: true,
+            no_edges_or_mem_access: true,
+            is_local_spill_slot: true,
+            local_slot_id: 1u64,
+            byte_offset: 0u32,
+            has_op0: true,
+            op0_is_use: true,
+            op0_is_def: false,
+            op0_reg: 5u32,
+            has_op1: false,
+            op1_is_def: false,
+            op1_reg: 0u32,
+            operand_count: 1u8
+        },
+        |vu|::SpillUnwrapInstRow {
+            inst_id: 2u32,
+            kind: |vu|::INST_STORE64,
+            constraint_and_effects_ok: true,
+            no_edges_or_mem_access: true,
+            is_local_spill_slot: true,
+            local_slot_id: 2u64,
+            byte_offset: 0u32,
+            has_op0: true,
+            op0_is_use: true,
+            op0_is_def: false,
+            op0_reg: 9u32,
+            has_op1: false,
+            op1_is_def: false,
+            op1_reg: 0u32,
+            operand_count: 1u8
+        },
+        |vu|::SpillUnwrapInstRow {
+            inst_id: 3u32,
+            kind: |vu|::INST_FRAME_ADDRESS,
+            constraint_and_effects_ok: true,
+            no_edges_or_mem_access: true,
+            is_local_spill_slot: true,
+            local_slot_id: 1u64,
+            byte_offset: 0u32,
+            has_op0: true,
+            op0_is_use: false,
+            op0_is_def: true,
+            op0_reg: 20u32,
+            has_op1: false,
+            op1_is_def: false,
+            op1_reg: 0u32,
+            operand_count: 1u8
+        },
+        |vu|::SpillUnwrapInstRow {
+            inst_id: 4u32,
+            kind: |vu|::INST_LOAD64,
+            constraint_and_effects_ok: true,
+            no_edges_or_mem_access: true,
+            is_local_spill_slot: false,
+            local_slot_id: 0u64,
+            byte_offset: 0u32,
+            has_op0: true,
+            op0_is_use: true,
+            op0_is_def: false,
+            op0_reg: 20u32,
+            has_op1: true,
+            op1_is_def: true,
+            op1_reg: 21u32,
+            operand_count: 2u8
+        },
+        |vu|::SpillUnwrapInstRow {
+            inst_id: 5u32,
+            kind: |vu|::INST_STORE64,
+            constraint_and_effects_ok: true,
+            no_edges_or_mem_access: true,
+            is_local_spill_slot: true,
+            local_slot_id: 3u64,
+            byte_offset: 0u32,
+            has_op0: true,
+            op0_is_use: true,
+            op0_is_def: false,
+            op0_reg: 21u32,
+            has_op1: false,
+            op1_is_def: false,
+            op1_reg: 0u32,
+            operand_count: 1u8
+        },
+        |vu|::SpillUnwrapInstRow {
+            inst_id: 6u32,
+            kind: |vu|::INST_LOAD64_FRAME,
+            constraint_and_effects_ok: true,
+            no_edges_or_mem_access: true,
+            is_local_spill_slot: true,
+            local_slot_id: 3u64,
+            byte_offset: 0u32,
+            has_op0: true,
+            op0_is_use: false,
+            op0_is_def: true,
+            op0_reg: 22u32,
+            has_op1: false,
+            op1_is_def: false,
+            op1_reg: 0u32,
+            operand_count: 1u8
+        }
+    ];
+    require_ok(|vu|::unwrap_local_spill_reload(@insts[..], 22u32) == 5u32);
+
+    // Intervening unknown/effectful instruction blocks unwrapping past pos 1 -> stops at 21!
+    mutable blocked: [|vu|::SpillUnwrapInstRow; 6] = insts;
+    blocked[1u64].kind = |vu|::INST_OTHER;
+    require_ok(|vu|::unwrap_local_spill_reload(@blocked[..], 22u32) == 21u32);
 }
