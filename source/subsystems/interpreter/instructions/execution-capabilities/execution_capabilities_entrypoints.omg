@@ -1,0 +1,65 @@
+// Unified package entrypoint for `interpreter/instructions/execution-capabilities`:
+// wires capability/import path checks, execution state and resume-loop decisions,
+// and startup/host-payload transformations behind one surface.
+
+use execution_capabilities.omg as cap;
+use execution_state_and_loop.omg as esl;
+use startup_and_transformations.omg as sat;
+
+public machine classify_native_address_borrow(
+    result_is_structural: bool,
+    declaration_exists: bool,
+    shape_is_reference: bool,
+    reference_access: u32
+) -> |cap|::NativeAddressBorrowClassification {
+    |cap|::classify_native_address_borrow(result_is_structural, declaration_exists, shape_is_reference, reference_access)
+}
+
+public machine validate_private_entry_ram_recipes(
+    recipes: @[|cap|::PrivateEntryRamRecipeCheck],
+    recipe_count: u64
+) -> u32 {
+    |cap|::validate_private_entry_ram_recipes(recipes, recipe_count)
+}
+
+public machine validate_assembly_return(
+    check: |cap|::AssemblyReturnCheck
+) -> u32 {
+    |cap|::validate_assembly_return(check)
+}
+
+public machine live_claim_path_multiplicity(
+    path_length: u64,
+    declared_multiplicity: u32
+) -> u32 {
+    |esl|::live_claim_path_multiplicity(path_length, declared_multiplicity)
+}
+
+public machine classify_resume_entry_action(
+    has_sticky_failure: bool,
+    has_external_completion: bool,
+    has_result: bool,
+    has_crash: bool,
+    unbound_external_demand_count: u64
+) -> u32 {
+    |esl|::classify_resume_entry_action(has_sticky_failure, has_external_completion, has_result, has_crash, unbound_external_demand_count)
+}
+
+public machine classify_retained_host_structural_payload(
+    access_is_owned: bool,
+    is_zero_initialized: bool,
+    requires_materialized_custody: bool,
+    has_materialized_input_for_argument: bool
+) -> u32 {
+    |sat|::classify_retained_host_structural_payload(access_is_owned, is_zero_initialized, requires_materialized_custody, has_materialized_input_for_argument)
+}
+
+public machine validate_callable_scalar_read(
+    value_present: bool,
+    is_callable: bool,
+    contract_exists: bool,
+    descriptor_exists: bool,
+    descriptor_contract_matches: bool
+) -> u32 {
+    |sat|::validate_callable_scalar_read(value_present, is_callable, contract_exists, descriptor_exists, descriptor_contract_matches)
+}

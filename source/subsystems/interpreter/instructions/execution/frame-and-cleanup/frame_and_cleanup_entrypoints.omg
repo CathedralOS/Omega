@@ -1,0 +1,76 @@
+// Unified package entrypoint for `interpreter/instructions/execution/frame-and-cleanup`:
+// wires cleanup-frontier delta overlays, intrusive frame-store slots, and
+// concrete scalar spill codecs behind one surface.
+
+use cleanup_delta.omg as cd;
+use frame_store.omg as fs;
+use scalar_spills.omg as sp;
+
+public machine delta_contains(
+    st: |cd|::CleanupDeltaState,
+    id: u64
+) -> bool
+    requires id <= 62u64
+{
+    |cd|::delta_contains(st, id)
+}
+
+public machine delta_add(
+    st: |cd|::CleanupDeltaState,
+    id: u64
+) -> |cd|::DeltaEditResult
+    requires id <= 62u64
+{
+    |cd|::delta_add(st, id)
+}
+
+public machine delta_discard(
+    st: |cd|::CleanupDeltaState,
+    id: u64
+) -> |cd|::CleanupDeltaState
+    requires id <= 62u64
+{
+    |cd|::delta_discard(st, id)
+}
+
+public machine classify_home_retirement(
+    has_structural: bool,
+    has_packed_array: bool
+) -> u8 {
+    |cd|::classify_home_retirement(has_structural, has_packed_array)
+}
+
+public machine new_frame_store(
+) -> |fs|::FrameStore {
+    |fs|::new_frame_store()
+}
+
+public machine push_frame(
+    st: |fs|::FrameStore,
+    caller_tag: u64
+) -> |fs|::FrameStore {
+    |fs|::push_frame(st, caller_tag)
+}
+
+public machine get_frame_slot(
+    st: |fs|::FrameStore,
+    home: u64
+) -> |fs|::FrameSlot {
+    |fs|::get_frame_slot(st, home)
+}
+
+public machine encode_spill_scalar(
+    kind: u8,
+    bit_width: u64,
+    raw_bits: u64
+) -> |sp|::SpillEncoded {
+    |sp|::encode_spill_scalar(kind, bit_width, raw_bits)
+}
+
+public machine decode_spill_scalar(
+    kind: u8,
+    encoded: [u8; 8],
+    width: u64
+) -> |sp|::SpillDecoded {
+    |sp|::decode_spill_scalar(kind, encoded, width)
+}

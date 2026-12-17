@@ -1,0 +1,54 @@
+// Unified package entrypoint for `interpreter/instructions/execution/atomics-and-call-args`:
+// wires atomic u64 execution, call-argument carrier partitioning, and
+// component-reference origin resolution behind one surface.
+
+use atomic_operations.omg as atom;
+use call_arguments.omg as args;
+use component_references.omg as cref;
+
+public machine execute_atomic_u64(
+    access: u64,
+    ordering_legal: bool,
+    op: u64,
+    cell: u64,
+    expected: u64,
+    operand: u64,
+    once_payload_when_matched: u64,
+    once_payload_when_unmatched: u64
+) -> |atom|::AtomicOutcome {
+    |atom|::execute_atomic_u64(access, ordering_legal, op, cell, expected, operand, once_payload_when_matched, once_payload_when_unmatched)
+}
+
+public machine partition_call_arguments(
+    params: [|args|::CallParamSpec; 8],
+    param_count: u64,
+    arg_count: u64
+) -> |args|::PartitionOutcome {
+    |args|::partition_call_arguments(params, param_count, arg_count)
+}
+
+public machine validate_carrier_partition(
+    params: [|args|::CallParamSpec; 8],
+    param_count: u64,
+    part: |args|::CarrierPartition
+) -> bool {
+    |args|::validate_carrier_partition(params, param_count, part)
+}
+
+public machine access_covers(
+    supplied: u64,
+    required: u64
+) -> bool {
+    |cref|::access_covers(supplied, required)
+}
+
+public machine resolve_component_reference_origin(
+    has_special_view: bool,
+    actual_identity: u64,
+    actual_path_len: u64,
+    required_access: u64,
+    args_list: [|cref|::CallerBorrowArg; 8],
+    arg_count: u64
+) -> |cref|::ComponentRefMatch {
+    |cref|::resolve_component_reference_origin(has_special_view, actual_identity, actual_path_len, required_access, args_list, arg_count)
+}
