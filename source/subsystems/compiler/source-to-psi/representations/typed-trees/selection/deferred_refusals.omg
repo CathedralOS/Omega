@@ -103,28 +103,22 @@ machine lower_bound(
     order: @[u64],
     declaration: |storage|::SymbolHandle,
     request: u8,
-    start: u64,
-    length: u64
+    lo: u64,
+    hi: u64,
+    remaining: u64
 ) -> u64
-    requires start <= order.length, length <= order.length - start
+    requires lo <= hi, hi <= order.length
     ensures result <= order.length
-    terminates by length
+    terminates by remaining
 {
-    let half: u64 = length / 2u64;
-    transition half < length && half < order.length - start {
-        false -> start,
+    transition lo < hi && remaining > 0u64 {
+        false -> lo,
         true -> {
-            let middle: u64 = start + half;
-            match middle < order.length {
-                false -> order.length,
-                true -> {
-                    let index: u64 = row_index(order[middle], rows.length);
-                    let remaining: u64 = length - half;
-                    match remaining > 0u64 && index < rows.length && precedes(rows[index], declaration, request) {
-                        true -> lower_bound(rows, order, declaration, request, middle + 1u64, remaining - 1u64),
-                        false -> lower_bound(rows, order, declaration, request, start, half)
-                    }
-                }
+            let middle: u64 = lo + ((hi - lo) / 2u64);
+            let index: u64 = row_index(order[middle], rows.length);
+            match index < rows.length && precedes(rows[index], declaration, request) {
+                true -> lower_bound(rows, order, declaration, request, middle + 1u64, hi, remaining - 1u64),
+                false -> lower_bound(rows, order, declaration, request, lo, middle, remaining - 1u64)
             }
         }
     }
@@ -144,7 +138,7 @@ machine insertion_position(
             let last: u64 = row_index(order[order.length - 1u64], rows.length);
             match last < rows.length && precedes(rows[last], declaration, request) {
                 true -> order.length,
-                false -> lower_bound(rows, order, declaration, request, 0u64, order.length)
+                false -> lower_bound(rows, order, declaration, request, 0u64, order.length, order.length)
             }
         }
     }
@@ -277,7 +271,7 @@ public machine deferred_refusal(
     match count <= rows.length && count <= order.length {
         false -> 0u64,
         true -> {
-            let start: u64 = lower_bound(rows, @order[..count], declaration, 0u8, 0u64, count);
+            let start: u64 = lower_bound(rows, @order[..count], declaration, 0u8, 0u64, count, count);
             select_refusal(rows, @order[..count], declaration, start, 0u64)
         }
     }

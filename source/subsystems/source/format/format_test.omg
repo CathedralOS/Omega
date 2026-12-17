@@ -102,7 +102,7 @@ machine contains_bytes(
 }
 
 // 1:1 port of `formats_machine_with_vertical_params_clauses_and_hybrid_braces`
-machine fmt_machine_vertical_params_clauses_hybrid_braces(
+public machine fmt_machine_vertical_params_clauses_hybrid_braces(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
@@ -114,7 +114,7 @@ machine fmt_machine_vertical_params_clauses_hybrid_braces(
 }
 
 // 1:1 port of `compacts_only_empty_transition_and_match_arms`
-machine fmt_compact_empty_transition_and_match_arms(
+public machine fmt_compact_empty_transition_and_match_arms(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
@@ -126,7 +126,7 @@ machine fmt_compact_empty_transition_and_match_arms(
 }
 
 // 1:1 port of `formats_zero_arg_and_single_arg_machines_according_to_rules`
-machine fmt_zero_arg_and_single_arg_machines(
+public machine fmt_zero_arg_and_single_arg_machines(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
@@ -137,7 +137,7 @@ machine fmt_zero_arg_and_single_arg_machines(
     require_true(check_format_exact(bufs, @input[..], @expected[..]));
 }
 
-machine fmt_numeric_boundaries(
+public machine fmt_numeric_boundaries(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
@@ -149,7 +149,7 @@ machine fmt_numeric_boundaries(
 }
 
 // 1:1 port of `preserves_comments_literals_and_touching_right_shift_operators`
-machine fmt_preserves_comments_literals_and_right_shifts(
+public machine fmt_preserves_comments_literals_and_right_shifts(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
@@ -193,7 +193,7 @@ machine fmt_preserves_comments_literals_and_right_shifts(
 }
 
 // 1:1 port of `strips_trailing_commas_in_record_literals_under_never_policy`
-machine fmt_strips_trailing_commas_in_records(
+public machine fmt_strips_trailing_commas_in_records(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
@@ -205,7 +205,7 @@ machine fmt_strips_trailing_commas_in_records(
 }
 
 // 1:1 port of `strips_redundant_default_import_aliases_and_keeps_explicit_ones`
-machine fmt_strips_redundant_default_import_aliases(
+public machine fmt_strips_redundant_default_import_aliases(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
@@ -217,7 +217,7 @@ machine fmt_strips_redundant_default_import_aliases(
 }
 
 // Negative controls: invalid UTF-8, unterminated comment, illegal token, output overflow fail closed.
-machine fmt_neg_invalid_inputs_fail_closed(
+public machine fmt_neg_invalid_inputs_fail_closed(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
@@ -239,7 +239,7 @@ machine fmt_neg_invalid_inputs_fail_closed(
 }
 
 // Generics, lifetimes, punctuation gluing (`-` + `|`), deref `$p`, and empty data `{}` stay exact.
-machine fmt_generics_lifetimes_and_no_punct_glue(
+public machine fmt_generics_lifetimes_and_no_punct_glue(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run

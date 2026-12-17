@@ -236,7 +236,7 @@ machine require_true(
     }
 }
 
-machine lex_lifecycle_example(
+public machine lex_lifecycle_example(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
@@ -245,7 +245,7 @@ machine lex_lifecycle_example(
     require_true(|lex|::lifecycle_example(ts));
 }
 
-machine lex_file_qualifier(
+public machine lex_file_qualifier(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
@@ -260,7 +260,7 @@ machine lex_file_qualifier(
         && small.tokens[8].kind == |lex|::TOK_BLOCKS && small.tokens[12].kind == |lex|::TOK_MATCH);
 }
 
-machine lex_compact_budget(
+public machine lex_compact_budget(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
@@ -276,7 +276,7 @@ machine lex_compact_budget(
     require_true(ts.err_pos == 2 && small.err_pos == ts.err_pos && ts.count == 1 && small.count == ts.count);
 }
 
-machine lex_empty(
+public machine lex_empty(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
@@ -285,7 +285,7 @@ machine lex_empty(
     require_true(test_lex_empty(ts));
 }
 
-machine lex_basic(
+public machine lex_basic(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
@@ -294,7 +294,7 @@ machine lex_basic(
     require_true(test_lex_basic(ts));
 }
 
-machine lex_contextual_move(
+public machine lex_contextual_move(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
@@ -312,7 +312,7 @@ machine lex_contextual_move(
     require_true(ts.tokens[2].kind == |lex|::TOK_IDENT && ts.tokens[2].start == 8 && ts.tokens[3].kind == |lex|::TOK_LPAREN);
 }
 
-machine lex_keyword_prefixes_and_retired(
+public machine lex_keyword_prefixes_and_retired(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
@@ -321,7 +321,7 @@ machine lex_keyword_prefixes_and_retired(
     require_true(test_lex_keyword_prefixes_and_retired(ts));
 }
 
-machine lex_comments_and_ops(
+public machine lex_comments_and_ops(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
@@ -330,7 +330,7 @@ machine lex_comments_and_ops(
     require_true(test_lex_comments_and_ops(ts));
 }
 
-machine lex_eof_single_ops(
+public machine lex_eof_single_ops(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
@@ -339,7 +339,7 @@ machine lex_eof_single_ops(
     require_true(test_lex_eof_single_ops(ts));
 }
 
-machine lex_string_escapes(
+public machine lex_string_escapes(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
@@ -348,7 +348,7 @@ machine lex_string_escapes(
     require_true(test_lex_string_escapes(ts));
 }
 
-machine lex_neg_bad_escapes(
+public machine lex_neg_bad_escapes(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
@@ -357,7 +357,7 @@ machine lex_neg_bad_escapes(
     require_true(test_lex_neg_bad_escapes(ts));
 }
 
-machine lex_neg_whitespace_and_illegal(
+public machine lex_neg_whitespace_and_illegal(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
@@ -366,7 +366,7 @@ machine lex_neg_whitespace_and_illegal(
     require_true(test_lex_neg_whitespace_and_illegal(ts));
 }
 
-machine lex_high_byte_after_ident(
+public machine lex_high_byte_after_ident(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
@@ -375,7 +375,7 @@ machine lex_high_byte_after_ident(
     require_true(test_high_byte_after_ident(ts, 128));
 }
 
-machine lex_neg_unterminated(
+public machine lex_neg_unterminated(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
@@ -384,7 +384,7 @@ machine lex_neg_unterminated(
     require_true(test_lex_neg_unterminated(ts));
 }
 
-machine lex_int_radix_and_suffixes(
+public machine lex_int_radix_and_suffixes(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
@@ -393,7 +393,7 @@ machine lex_int_radix_and_suffixes(
     require_true(test_lex_int_radix_and_suffixes(ts));
 }
 
-machine lex_literal_carriers(
+public machine lex_literal_carriers(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
@@ -447,7 +447,7 @@ machine lex_literal_carriers(
     }
 }
 
-machine lex_neg_bad_int_literals(
+public machine lex_neg_bad_int_literals(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
@@ -456,7 +456,7 @@ machine lex_neg_bad_int_literals(
     require_true(test_lex_neg_bad_int_literals(ts));
 }
 
-machine lex_numeric_boundaries(
+public machine lex_numeric_boundaries(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
@@ -488,7 +488,7 @@ machine lex_numeric_boundaries(
     require_true(scaled.ok && scaled.bits == 1075838976 && !dot.ok);
 }
 
-machine lex_use_digit_components(
+public machine lex_use_digit_components(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
@@ -497,7 +497,7 @@ machine lex_use_digit_components(
     require_true(test_lex_use_digit_components(ts));
 }
 
-machine lex_use_digit_prefixed_segments(
+public machine lex_use_digit_prefixed_segments(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run

@@ -19,7 +19,7 @@ machine expect(
     }
 }
 
-machine boundary_execution_and_contract_queries_test()
+public machine boundary_execution_and_contract_queries_test()
     satisfies PsiInterfacesBoundaryMachinesTests::run
     crashes? Trap
 {
@@ -142,7 +142,7 @@ machine boundary_execution_and_contract_queries_test()
     expect(inst_out[0] == 11u64);
 }
 
-machine interface_queries_binary_search_and_uniqueness_test()
+public machine interface_queries_binary_search_and_uniqueness_test()
     satisfies PsiInterfacesBoundaryMachinesTests::run
     crashes? Trap
 {
@@ -341,7 +341,7 @@ machine interface_queries_binary_search_and_uniqueness_test()
     expect(|q|::find_service(@dup_svcs[..], 3u64, 3u64) == 3u64);
 }
 
-machine root_introduction_report_identity_test()
+public machine root_introduction_report_identity_test()
     satisfies PsiInterfacesBoundaryMachinesTests::run
     crashes? Trap
 {
