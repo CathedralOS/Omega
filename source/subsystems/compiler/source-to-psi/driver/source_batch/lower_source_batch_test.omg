@@ -848,6 +848,19 @@ public machine test_application_publishes_fixed_width_integer_projections()
     check(result.ok && result.entry_machine_id != 0 && result.written > 0 && result.written <= bytes.length);
 }
 
+public machine test_application_publishes_local_and_borrowed_fixed_width_field_stores()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let code: @[u8] = "data Row { small: u24; large: i41; } machine change(p: @mutable Row) { p.large = -17; } machine main() crashes? Trap { mutable r: Row; r.small = 16777213; change(@mutable r); transition r.small == 16777213 && r.large == -17 { true -> {}, false -> { crash Trap; } } }";
+    check(|envelope|::parse_through_check_text(code, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    check(result.ok && result.entry_machine_id != 0 && result.written > 0 && result.written <= bytes.length);
+}
+
 public machine test_application_publishes_wide_integer_locals()
     satisfies LowerSourceBatchTests::run
     crashes? Trap

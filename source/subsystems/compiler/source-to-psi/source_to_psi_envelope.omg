@@ -1147,15 +1147,18 @@ machine direct_field(
     roots: @|parser|::ParsedRootItems,
     typed: @|tside|::TypedSyntaxSideTable,
     member: |values|::TableMemberExpression,
-    ty: u32
+    ty: u32,
+    allow_aggregate: bool
 ) -> bool {
     // A call has its own checked result place. Project it just like
     // the local that would hold the result. Stores still need a local.
     let id: u64 = member.receiver.arena_index as u64;
+    // Use the wire field declaration for both reads and writes. Integer
+    // widths outside the built-in roster have interned type IDs.
+    let scalar: bool = |field_storage|::scalar_field(typed, ty) || float_scalar(typed, ty);
     transition member.selector.tag == |semantics|::PATTERN_SELECTOR_NAME && member.qualifier.start == member.qualifier.end && member.file_qualifier.start == member.file_qualifier.end
-            && (|field_storage|::scalar_field(typed, ty) || float_scalar(typed, ty) || |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_DATA
-            || fixed_nested_scalar_array(typed, ty)) && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length
-            && id <= typed.expr_types.length {
+            && (scalar || (allow_aggregate && (|tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_DATA || fixed_nested_scalar_array(typed, ty))))
+            && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length {
         false -> false,
         true -> {
             let receiver: |values|::ExpressionNode = roots.tables.expressions.nodes[id - 1];
@@ -1209,8 +1212,7 @@ machine supported_local_store(
                         @workspace.lowered,
                         |tside|::type_data_a(@workspace.typed.pool, type_id)
                     ) in |lpir|::SourceRecord::Cases;
-                    (scalar_value(type_id) || float_scalar(@workspace.typed, type_id) || case_value) && local_receiver(roots, workspace, receiver, 16u64)
-                        && direct_field(roots, @workspace.typed, value, type_id)
+                    local_receiver(roots, workspace, receiver, 16u64) && direct_field(roots, @workspace.typed, value, type_id, case_value)
                 },
                 |values|::ExpressionNode::Unary { expression } ->
                     expression.operator in |values|::UnaryOperator::Dereference && writable_scalar_deref(
@@ -1813,7 +1815,7 @@ machine supported_expressions(
                 |values|::ExpressionNode::Borrow { expression } ->
                     index < typed.expr_types.length && direct_borrow(roots, typed, expression, typed.expr_types[index]),
                 |values|::ExpressionNode::Member { value } ->
-                    index < typed.expr_types.length && (direct_field(roots, typed, value, typed.expr_types[index]) || direct_array_length(
+                    index < typed.expr_types.length && (direct_field(roots, typed, value, typed.expr_types[index], true) || direct_array_length(
                         roots,
                         typed,
                         value,
