@@ -3697,3 +3697,341 @@ public machine test_noltis_intrusive_u32_forty_eight_classes_and_fail_closed(
     );
     require_true(!bad_root.ok);
 }
+
+machine build_oracle_300_chain_loop(
+    idx: u64,
+    classes: @mutable [|bo|::OracleClassSpan],
+    choices: @mutable [|bo|::OracleChoice],
+    child_edges: @mutable [u32]
+)
+    requires idx <= 297u64 && 300u64 <= classes.length && 302u64 <= choices.length && 301u64 <= child_edges.length
+    terminates by 297u64 - idx
+{
+    transition idx < 297u64 {
+        false -> {},
+        true -> {
+            match idx == 0u64 {
+                true -> {
+                    classes[0u64] = |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 1u32 };
+                    choices[0u64] = |bo|::OracleChoice {
+                        has_bytes: true,
+                        bytes: 0u32,
+                        children_start: 0u32,
+                        children_len: 0u32
+                    };
+                },
+                false -> {
+                    let edge_slot: u64 = idx - 1u64;
+                    classes[idx] = |bo|::OracleClassSpan { choices_start: idx as u32, choices_len: 1u32 };
+                    choices[idx] = |bo|::OracleChoice {
+                        has_bytes: true,
+                        bytes: 1u32,
+                        children_start: edge_slot as u32,
+                        children_len: 1u32
+                    };
+                    child_edges[edge_slot] = edge_slot as u32;
+                }
+            };
+            build_oracle_300_chain_loop(idx + 1u64, classes, choices, child_edges)
+        }
+    }
+}
+
+public machine test_byte_oracle_u32_unbounded_300_classes_and_fail_closed(
+    _bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    // 300 classes (> ORACLE_MAX_CLASSES=256): 297-class chain + 2 consumers + root join.
+    mutable classes: [|bo|::OracleClassSpan; 300];
+    mutable choices: [|bo|::OracleChoice; 302];
+    mutable child_edges: [u32; 301];
+    build_oracle_300_chain_loop(0u64, @mutable classes[..], @mutable choices[..], @mutable child_edges[..]);
+
+    // Class 297: [4B (), 1B (296)]
+    classes[297u64] = |bo|::OracleClassSpan { choices_start: 297u32, choices_len: 2u32 };
+    choices[297u64] = |bo|::OracleChoice {
+        has_bytes: true,
+        bytes: 4u32,
+        children_start: 0u32,
+        children_len: 0u32
+    };
+    choices[298u64] = |bo|::OracleChoice {
+        has_bytes: true,
+        bytes: 1u32,
+        children_start: 296u32,
+        children_len: 1u32
+    };
+    child_edges[296u64] = 296u32;
+
+    // Class 298: [4B (), 1B (296)]
+    classes[298u64] = |bo|::OracleClassSpan { choices_start: 299u32, choices_len: 2u32 };
+    choices[299u64] = |bo|::OracleChoice {
+        has_bytes: true,
+        bytes: 4u32,
+        children_start: 0u32,
+        children_len: 0u32
+    };
+    choices[300u64] = |bo|::OracleChoice {
+        has_bytes: true,
+        bytes: 1u32,
+        children_start: 297u32,
+        children_len: 1u32
+    };
+    child_edges[297u64] = 296u32;
+
+    // Class 299: [0B (297, 298)]
+    classes[299u64] = |bo|::OracleClassSpan { choices_start: 301u32, choices_len: 1u32 };
+    choices[301u64] = |bo|::OracleChoice {
+        has_bytes: true,
+        bytes: 0u32,
+        children_start: 298u32,
+        children_len: 2u32
+    };
+    child_edges[298u64] = 297u32;
+    child_edges[299u64] = 298u32;
+    child_edges[300u64] = 296u32;
+
+    mutable minimum: [u32; 300];
+    mutable reached: [bool; 300];
+    mutable incoming: [u32; 300];
+    mutable pending: [u32; 1024];
+    mutable demanded: [bool; 300];
+    mutable order: [u32; 300];
+    mutable plan_choice: [u32; 300];
+    mutable best_choice: [u32; 300];
+    mutable frames: [|bo|::OracleSearchFrameU32; 300];
+    mutable active: [bool; 300];
+    mutable complete: [bool; 300];
+    mutable verify_stack: [|bo|::OracleVerifyFrameU32; 1024];
+
+    // 1. Standalone root [299]: 4 + 4 = 8B beats 296 + 1 + 1 = 298B.
+    let single_root: [u32; 1] = [299u32];
+    let res_standalone: |bo|::OracleOutcome = |bo|::oracle_solve_u32(
+        300u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @single_root[..],
+        2000u64,
+        @mutable minimum[..],
+        @mutable reached[..],
+        @mutable incoming[..],
+        @mutable pending[..],
+        @mutable demanded[..],
+        @mutable order[..],
+        @mutable plan_choice[..],
+        @mutable best_choice[..],
+        @mutable frames[..]
+    );
+    require_true(res_standalone.status == |bo|::ORACLE_OK && res_standalone.bytes == 8u64);
+    require_true(best_choice[299u64] == 0u32 && best_choice[297u64] == 0u32 && best_choice[298u64] == 0u32 && best_choice[296u64] == |bo|::ORACLE_NO_CHOICE
+        && best_choice[0u64] == |bo|::ORACLE_NO_CHOICE);
+    let ver_standalone: |bo|::OracleOutcome = |bo|::oracle_verify_u32(
+        300u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @single_root[..],
+        @best_choice[..],
+        @mutable active[..],
+        @mutable complete[..],
+        @mutable verify_stack[..]
+    );
+    require_true(ver_standalone.status == |bo|::ORACLE_OK && ver_standalone.bytes == 8u64);
+
+    // 2. Shared roots [299, 296]: sharing reverses both consumers to 296 + 1 + 1 = 298B.
+    let shared_roots: [u32; 2] = [299u32, 296u32];
+    let res_shared: |bo|::OracleOutcome = |bo|::oracle_solve_u32(
+        300u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @shared_roots[..],
+        2000u64,
+        @mutable minimum[..],
+        @mutable reached[..],
+        @mutable incoming[..],
+        @mutable pending[..],
+        @mutable demanded[..],
+        @mutable order[..],
+        @mutable plan_choice[..],
+        @mutable best_choice[..],
+        @mutable frames[..]
+    );
+    require_true(res_shared.status == |bo|::ORACLE_OK && res_shared.bytes == 298u64);
+    require_true(best_choice[299u64] == 0u32 && best_choice[297u64] == 1u32 && best_choice[298u64] == 1u32 && best_choice[296u64] == 0u32 && best_choice[0u64] == 0u32);
+    let ver_shared: |bo|::OracleOutcome = |bo|::oracle_verify_u32(
+        300u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @shared_roots[..],
+        @best_choice[..],
+        @mutable active[..],
+        @mutable complete[..],
+        @mutable verify_stack[..]
+    );
+    require_true(ver_shared.status == |bo|::ORACLE_OK && ver_shared.bytes == 298u64);
+
+    // 3. Negative twin: tight budget fails closed without returning incumbent.
+    let res_budget: |bo|::OracleOutcome = |bo|::oracle_solve_u32(
+        300u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @shared_roots[..],
+        2u64,
+        @mutable minimum[..],
+        @mutable reached[..],
+        @mutable incoming[..],
+        @mutable pending[..],
+        @mutable demanded[..],
+        @mutable order[..],
+        @mutable plan_choice[..],
+        @mutable best_choice[..],
+        @mutable frames[..]
+    );
+    require_true(res_budget.status == |bo|::ORACLE_ERR_BUDGET);
+
+    // 4. Negative twin: undersized pending/verify_stack scratch fail closed.
+    mutable tiny_pending: [u32; 1];
+    let res_tiny_pending: |bo|::OracleOutcome = |bo|::oracle_solve_u32(
+        300u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @shared_roots[..],
+        2000u64,
+        @mutable minimum[..],
+        @mutable reached[..],
+        @mutable incoming[..],
+        @mutable tiny_pending[..],
+        @mutable demanded[..],
+        @mutable order[..],
+        @mutable plan_choice[..],
+        @mutable best_choice[..],
+        @mutable frames[..]
+    );
+    require_true(res_tiny_pending.status == |bo|::ORACLE_ERR_GRAPH_LIMIT);
+
+    // Re-solve cleanly so best_choice holds the valid 300-class witness before verifier twins.
+    let res_recheck: |bo|::OracleOutcome = |bo|::oracle_solve_u32(
+        300u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @shared_roots[..],
+        2000u64,
+        @mutable minimum[..],
+        @mutable reached[..],
+        @mutable incoming[..],
+        @mutable pending[..],
+        @mutable demanded[..],
+        @mutable order[..],
+        @mutable plan_choice[..],
+        @mutable best_choice[..],
+        @mutable frames[..]
+    );
+    require_true(res_recheck.status == |bo|::ORACLE_OK);
+
+    mutable tiny_verify: [|bo|::OracleVerifyFrameU32; 4];
+    let ver_tiny: |bo|::OracleOutcome = |bo|::oracle_verify_u32(
+        300u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @shared_roots[..],
+        @best_choice[..],
+        @mutable active[..],
+        @mutable complete[..],
+        @mutable tiny_verify[..]
+    );
+    require_true(ver_tiny.status == |bo|::ORACLE_ERR_GRAPH_LIMIT);
+
+    // 5. Negative twin: missing demanded choice fails closed in verifier.
+    let saved_296: u32 = best_choice[296u64];
+    best_choice[296u64] = |bo|::ORACLE_NO_CHOICE;
+    let ver_missing: |bo|::OracleOutcome = |bo|::oracle_verify_u32(
+        300u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @shared_roots[..],
+        @best_choice[..],
+        @mutable active[..],
+        @mutable complete[..],
+        @mutable verify_stack[..]
+    );
+    require_true(ver_missing.status == |bo|::ORACLE_ERR_INVALID_PLAN);
+    best_choice[296u64] = saved_296;
+
+    // 6. Negative twin: unknown bytes at leaf class 0 fails closed in both solver and verifier.
+    choices[0u64].has_bytes = false;
+    let res_unknown: |bo|::OracleOutcome = |bo|::oracle_solve_u32(
+        300u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @shared_roots[..],
+        2000u64,
+        @mutable minimum[..],
+        @mutable reached[..],
+        @mutable incoming[..],
+        @mutable pending[..],
+        @mutable demanded[..],
+        @mutable order[..],
+        @mutable plan_choice[..],
+        @mutable best_choice[..],
+        @mutable frames[..]
+    );
+    require_true(res_unknown.status == |bo|::ORACLE_ERR_UNKNOWN_BYTES);
+    let ver_unknown: |bo|::OracleOutcome = |bo|::oracle_verify_u32(
+        300u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @shared_roots[..],
+        @best_choice[..],
+        @mutable active[..],
+        @mutable complete[..],
+        @mutable verify_stack[..]
+    );
+    require_true(ver_unknown.status == |bo|::ORACLE_ERR_UNKNOWN_BYTES);
+    choices[0u64].has_bytes = true;
+
+    // 7. Negative twin: cycle from class 0 back to class 296 fails closed in both solver and verifier.
+    choices[0u64].children_start = 300u32;
+    choices[0u64].children_len = 1u32;
+    let res_cycle: |bo|::OracleOutcome = |bo|::oracle_solve_u32(
+        300u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @shared_roots[..],
+        2000u64,
+        @mutable minimum[..],
+        @mutable reached[..],
+        @mutable incoming[..],
+        @mutable pending[..],
+        @mutable demanded[..],
+        @mutable order[..],
+        @mutable plan_choice[..],
+        @mutable best_choice[..],
+        @mutable frames[..]
+    );
+    require_true(res_cycle.status == |bo|::ORACLE_ERR_CYCLE);
+    let ver_cycle: |bo|::OracleOutcome = |bo|::oracle_verify_u32(
+        300u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @shared_roots[..],
+        @best_choice[..],
+        @mutable active[..],
+        @mutable complete[..],
+        @mutable verify_stack[..]
+    );
+    require_true(ver_cycle.status == |bo|::ORACLE_ERR_CYCLE);
+}
