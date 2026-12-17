@@ -1,5 +1,6 @@
 // Parent facade wiring all 18 `package-manager/review/evidence` child subpackages
-// (4 direct + 14 nested `encoding/*`, `recovery/*`, `validation/*`) into
+// (4 direct + 14 nested `encoding/*`, `recovery/*`, `validation/*`) and all 15
+// direct modules (`encoding/*` (8), `recovery/*` (3), `validation/*` (4)) into
 // `review_evidence`.
 
 use {review_evidence_calling_and_signatures}/review_evidence_calling_and_signatures.omg as ev_call;
@@ -20,6 +21,21 @@ use {review_evidence_public_and_signature_checks}/public_and_signature_checks.om
 use {review_evidence_representation_and_terminal_checks}/representation_and_terminal_checks.omg as val_rep;
 use {shapes_and_policy_validation}/policy_validation_helpers.omg as val_shape;
 use {signature_and_declaration_validation}/signature_telescope.omg as val_sig;
+use encoding/calling_and_representation.omg as dir_car;
+use encoding/encode_callable_and_calling.omg as dir_ecc;
+use encoding/encode_public_providers_and_values.omg as dir_epv;
+use encoding/framing_and_operator_policy.omg as dir_fop;
+use encoding/policy_rows.omg as dir_pr;
+use encoding/record_contracts_and_expressions.omg as dir_rce;
+use encoding/record_policy_records_and_signatures.omg as dir_rps;
+use encoding/text_encoder_and_membership.omg as dir_tem;
+use recovery/recovery_calling_and_clauses.omg as dir_rcc;
+use recovery/recovery_policy_components.omg as dir_rpc;
+use recovery/recovery_reader_and_intrinsics.omg as dir_rri;
+use validation/baseline_validation.omg as dir_bv;
+use validation/permission_acceptance.omg as dir_pa;
+use validation/provider_and_boundary_validation.omg as dir_pbv;
+use validation/public_and_callable_validation.omg as dir_pcv;
 
 public machine ev_keys_unique_u64(
     keys: @[u64]
@@ -183,4 +199,104 @@ public machine ev_val_sig_matches_lifetime_partition(
     partition: @[u32]
 ) -> bool {
     |val_sig|::matches_normalized_lifetime_partition(arguments, partition)
+}
+
+public machine ev_dir_is_power_of_two_u64(
+    value: u64
+) -> bool {
+    |dir_car|::is_power_of_two_u64(value)
+}
+
+public machine ev_dir_writer_new(
+    byte_limit: u64,
+    max_nesting_depth: u64
+) -> |dir_ecc|::PolicyBinaryWriter {
+    |dir_ecc|::writer_new(byte_limit, max_nesting_depth)
+}
+
+public machine ev_dir_selected_provider_policy_magic(
+) -> @[u8] {
+    |dir_epv|::selected_provider_policy_magic()
+}
+
+public machine ev_dir_policy_reader_init(
+    input_len: u64,
+    limits: |dir_fop|::PolicyRecoveryLimits
+) -> |dir_fop|::ReaderInitResult {
+    |dir_fop|::policy_reader_init(input_len, limits)
+}
+
+public machine ev_dir_row_kind_requires_runtime_consent(
+    kind: u8
+) -> bool {
+    |dir_pr|::row_kind_requires_runtime_consent(kind)
+}
+
+public machine ev_dir_primitive_is_integer(
+    primitive_type: u8
+) -> bool {
+    |dir_rce|::primitive_is_integer(primitive_type)
+}
+
+public machine ev_dir_is_power_of_two_u32(
+    value: u32
+) -> bool {
+    |dir_rps|::is_power_of_two_u32(value)
+}
+
+public machine ev_dir_label_is_valid(
+    value: @[u8]
+) -> bool {
+    |dir_tem|::label_is_valid(value)
+}
+
+public machine ev_dir_recover_nominal_owner(
+    recovery_reader: @mutable |dir_rri|::PolicyRecoveryReader,
+    input_bytes: @[u8]
+) -> |dir_rcc|::DecodedNominalIdentity {
+    |dir_rcc|::recover_nominal_owner(recovery_reader, input_bytes)
+}
+
+public machine ev_dir_component_envelope_magic(
+    component_kind: u8
+) -> @[u8] {
+    |dir_rpc|::component_envelope_magic(component_kind)
+}
+
+public machine ev_dir_recovery_limits_default(
+) -> |dir_rri|::PackagePolicyRecoveryLimits {
+    |dir_rri|::recovery_limits_default()
+}
+
+public machine ev_dir_binary_search_u64_slice(
+    pool: @[u64],
+    start: u64,
+    len: u64,
+    needle: u64
+) -> bool {
+    |dir_bv|::binary_search_u64_slice(pool, start, len, needle)
+}
+
+public machine ev_dir_policy_row_accepted_entry(
+    row: |dir_pr|::PackagePolicyRow,
+    key_pool: @[u8]
+) -> |dir_pa|::AcceptedEntryResult {
+    |dir_pa|::policy_row_accepted_entry(row, key_pool)
+}
+
+public machine ev_dir_matches_owner(
+    owner_kind: u8,
+    owner_pkg: u64,
+    has_expected_pkg: bool,
+    expected_pkg: u64
+) -> bool {
+    |dir_pbv|::matches_owner(owner_kind, owner_pkg, has_expected_pkg, expected_pkg)
+}
+
+public machine ev_dir_crash_guards_contain_truth(
+    guards: @[|dir_pcv|::CrashGuardSummary],
+    start: u64,
+    len: u64
+) -> bool {
+    |dir_pcv|::crash_guards_contain_truth(guards, start, len)
 }
