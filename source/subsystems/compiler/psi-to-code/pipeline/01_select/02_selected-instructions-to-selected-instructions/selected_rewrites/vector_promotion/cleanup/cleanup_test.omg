@@ -1459,3 +1459,166 @@ public machine test_cleanup_settlements_spill_use_counts_and_exact_flag_units()
     assert_eq_bool(|cl|::can_fold_boolean_branch_in_block(false, false, false, true), false);
     assert_eq_bool(|cl|::can_fold_boolean_branch_in_block(false, false, true, false), false);
 }
+
+// Mirrors Rust `#20016` (`merge_transfers` inlined_obligations preservation,
+// `has_any_obligations`, and zero-unit rejection in `work_settles_only_claimed_sites`).
+public machine test_provenance_inlined_obligations_and_zero_unit_work_guard()
+    satisfies CleanupTests::run
+    crashes? Trap
+{
+    // 1. Zero-unit work settlement guard (positive + negative twins).
+    let ops: [u64; 1] = [10u64];
+    let edges: [u64; 1] = [10u64];
+    let valid_work: [|prov|::WorkSettlementEntry; 2] = [
+        |prov|::WorkSettlementEntry {
+            site_kind: |prov|::WORK_SITE_OPERATION,
+            site_id: 10u64,
+            units: 1u64
+        },
+        |prov|::WorkSettlementEntry {
+            site_kind: |prov|::WORK_SITE_EDGE,
+            site_id: 10u64,
+            units: 2u64
+        }
+    ];
+    let zero_unit_work: [|prov|::WorkSettlementEntry; 1] = [|prov|::WorkSettlementEntry { site_kind: |prov|::WORK_SITE_OPERATION, site_id: 10u64, units: 0u64 }];
+    assert_eq_bool(|prov|::work_settles_only_claimed_sites(@ops[..], @edges[..], @valid_work[..]), true);
+    assert_eq_bool(|prov|::work_settles_only_claimed_sites(@ops[..], @edges[..], @zero_unit_work[..]), false);
+
+    // 2. `has_any_obligations` covers caller and inlined obligations.
+    let no_obls: [u64; 0] = [];
+    let one_obl: [u64; 1] = [7u64];
+    let no_inlined: [|prov|::InlinedObligationEntry; 0] = [];
+    let one_inlined: [|prov|::InlinedObligationEntry; 1] = [|prov|::InlinedObligationEntry { machine_id: 2u64, obligation_id: 7u64 }];
+    assert_eq_bool(|prov|::has_any_obligations(@no_obls[..], @no_inlined[..]), false);
+    assert_eq_bool(|prov|::has_any_obligations(@one_obl[..], @no_inlined[..]), true);
+    assert_eq_bool(|prov|::has_any_obligations(@no_obls[..], @one_inlined[..]), true);
+
+    // 3. Small path (`total <= 16`): preserves target order first, then newest source, then older,
+    //    deduplicating exact `(machine_id, obligation_id)` pairs while keeping same obligation_id
+    //    from distinct callee machines separate.
+    let target_inlined: [|prov|::InlinedObligationEntry; 2] = [
+        |prov|::InlinedObligationEntry { machine_id: 2u64, obligation_id: 10u64 },
+        |prov|::InlinedObligationEntry { machine_id: 3u64, obligation_id: 10u64 }
+    ];
+    // Span 0 (older): [(2, 10), (4, 20), (5, 30)]
+    // Span 1 (newest): [(3, 10), (5, 30), (5, 30), (6, 40)]
+    let small_pool: [|prov|::InlinedObligationEntry; 7] = [
+        |prov|::InlinedObligationEntry { machine_id: 2u64, obligation_id: 10u64 },
+        |prov|::InlinedObligationEntry { machine_id: 4u64, obligation_id: 20u64 },
+        |prov|::InlinedObligationEntry { machine_id: 5u64, obligation_id: 30u64 },
+        |prov|::InlinedObligationEntry { machine_id: 3u64, obligation_id: 10u64 },
+        |prov|::InlinedObligationEntry { machine_id: 5u64, obligation_id: 30u64 },
+        |prov|::InlinedObligationEntry { machine_id: 5u64, obligation_id: 30u64 },
+        |prov|::InlinedObligationEntry { machine_id: 6u64, obligation_id: 40u64 }
+    ];
+    let small_spans: [|prov|::SpanRange; 2] = [
+        |prov|::SpanRange { start: 0u64, len: 3u64 },
+        |prov|::SpanRange { start: 3u64, len: 4u64 }
+    ];
+    mutable small_out: [|prov|::InlinedObligationEntry; 16];
+    mutable small_pos: [u64; 16];
+    mutable small_rem: [bool; 16];
+    let r_small: |prov|::MergeResult = |prov|::merge_inlined_obligation_transfers(
+        @target_inlined[..],
+        @small_pool[..],
+        @small_spans[..],
+        @mutable small_out[..],
+        @mutable small_pos[..],
+        @mutable small_rem[..]
+    );
+    assert_eq_bool(r_small.ok, true);
+    assert_eq_u64(r_small.len, 5u64);
+    // Expected order: (2,10), (3,10), (5,30), (6,40), (4,20)
+    assert_eq_u64(small_out[0u64].machine_id, 2u64);
+    assert_eq_u64(small_out[0u64].obligation_id, 10u64);
+    assert_eq_u64(small_out[1u64].machine_id, 3u64);
+    assert_eq_u64(small_out[1u64].obligation_id, 10u64);
+    assert_eq_u64(small_out[2u64].machine_id, 5u64);
+    assert_eq_u64(small_out[2u64].obligation_id, 30u64);
+    assert_eq_u64(small_out[3u64].machine_id, 6u64);
+    assert_eq_u64(small_out[3u64].obligation_id, 40u64);
+    assert_eq_u64(small_out[4u64].machine_id, 4u64);
+    assert_eq_u64(small_out[4u64].obligation_id, 20u64);
+
+    // 4. Large O(n log n) heapsort path (`total > 16`): exact insertion-order deduplication.
+    mutable large_pool: [|prov|::InlinedObligationEntry; 24];
+    fill_large_inlined_pool(@mutable large_pool[..], 0u64);
+    let large_spans: [|prov|::SpanRange; 2] = [
+        |prov|::SpanRange { start: 0u64, len: 12u64 },
+        |prov|::SpanRange { start: 12u64, len: 12u64 }
+    ];
+    mutable large_out: [|prov|::InlinedObligationEntry; 32];
+    mutable large_pos: [u64; 32];
+    mutable large_rem: [bool; 32];
+    let r_large: |prov|::MergeResult = |prov|::merge_inlined_obligation_transfers(
+        @target_inlined[..],
+        @large_pool[..],
+        @large_spans[..],
+        @mutable large_out[..],
+        @mutable large_pos[..],
+        @mutable large_rem[..]
+    );
+    // Target has (2,10), (3,10); newest span 1 has (10,0..11); older span 0 repeats (10,0..5) and adds (20,6..11) -> 2 + 12 + 6 = 20.
+    assert_eq_bool(r_large.ok, true);
+    assert_eq_u64(r_large.len, 20u64);
+    assert_eq_u64(large_out[0u64].machine_id, 2u64);
+    assert_eq_u64(large_out[1u64].machine_id, 3u64);
+    assert_eq_u64(large_out[2u64].machine_id, 10u64);
+    assert_eq_u64(large_out[2u64].obligation_id, 0u64);
+    assert_eq_u64(large_out[13u64].machine_id, 10u64);
+    assert_eq_u64(large_out[13u64].obligation_id, 11u64);
+    assert_eq_u64(large_out[14u64].machine_id, 20u64);
+    assert_eq_u64(large_out[14u64].obligation_id, 6u64);
+    assert_eq_u64(large_out[19u64].machine_id, 20u64);
+    assert_eq_u64(large_out[19u64].obligation_id, 11u64);
+
+    // 5. Negative twins: undersized output or scratch fails closed (`ok == false`).
+    mutable tiny_out: [|prov|::InlinedObligationEntry; 3];
+    let r_tiny_out: |prov|::MergeResult = |prov|::merge_inlined_obligation_transfers(
+        @target_inlined[..],
+        @small_pool[..],
+        @small_spans[..],
+        @mutable tiny_out[..],
+        @mutable small_pos[..],
+        @mutable small_rem[..]
+    );
+    assert_eq_bool(r_tiny_out.ok, false);
+
+    mutable tiny_pos: [u64; 8];
+    let r_tiny_scratch: |prov|::MergeResult = |prov|::merge_inlined_obligation_transfers(
+        @target_inlined[..],
+        @large_pool[..],
+        @large_spans[..],
+        @mutable large_out[..],
+        @mutable tiny_pos[..],
+        @mutable large_rem[..]
+    );
+    assert_eq_bool(r_tiny_scratch.ok, false);
+
+    machine fill_large_inlined_pool(
+        pool: @mutable [|prov|::InlinedObligationEntry],
+        idx: u64
+    )
+        requires pool.length == 24u64 && idx <= 12u64
+        terminates by 12u64 - idx
+        reaches none
+    {
+        match idx >= 12u64 {
+            true -> {},
+            false -> {
+                // Older span 0: first 6 overlap newest span 1 `(10, 0..6)`, next 6 are `(20, 6..12)`.
+                pool[idx] = |prov|::InlinedObligationEntry {
+                    machine_id: match idx < 6u64 {
+                        true -> 10u64,
+                        false -> 20u64
+                    },
+                    obligation_id: idx
+                };
+                // Newest span 1: `(10, 0..12)`.
+                pool[12u64 + idx] = |prov|::InlinedObligationEntry { machine_id: 10u64, obligation_id: idx };
+                fill_large_inlined_pool(pool, idx + 1u64)
+            }
+        }
+    }
+}

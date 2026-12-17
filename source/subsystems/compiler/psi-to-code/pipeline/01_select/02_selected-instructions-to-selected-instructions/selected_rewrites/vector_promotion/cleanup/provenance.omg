@@ -22,6 +22,11 @@ public data WorkSettlementEntry [copy] {
     units: u64;
 }
 
+public data InlinedObligationEntry [copy] {
+    machine_id: u64;
+    obligation_id: u64;
+}
+
 public data MergeResult [copy] {
     ok: bool;
     len: u64;
@@ -985,11 +990,374 @@ public machine work_settles_only_claimed_sites(
                             false -> false
                         }
                 };
-                match dup || !claimed {
+                match item.units == 0u64 || dup || !claimed {
                     true -> false,
                     false -> check_loop(op_list, edge_list, work_list, idx + 1u64)
                 }
             }
         }
     }
+}
+
+// =========================================================================
+// 4. Inlined obligations transfer merge (`#20016`)
+// =========================================================================
+
+machine inlined_obl_eq(
+    left: InlinedObligationEntry,
+    right: InlinedObligationEntry
+) -> bool
+    reaches none
+{
+    left.machine_id == right.machine_id && left.obligation_id == right.obligation_id
+}
+
+machine inlined_obl_key_lt(
+    left: InlinedObligationEntry,
+    right: InlinedObligationEntry
+) -> bool
+    reaches none
+{
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && left.obligation_id < right.obligation_id)
+}
+
+machine inlined_obl_pos_lt(
+    items: @[InlinedObligationEntry],
+    a_pos: u64,
+    b_pos: u64
+) -> bool
+    requires a_pos < items.length && b_pos < items.length
+    reaches none
+{
+    let left: InlinedObligationEntry = items[a_pos];
+    let right: InlinedObligationEntry = items[b_pos];
+    inlined_obl_key_lt(left, right) || (inlined_obl_eq(left, right) && a_pos < b_pos)
+}
+
+machine copy_inlined_obl_slice(
+    src: @[InlinedObligationEntry],
+    src_start: u64,
+    len: u64,
+    dst: @mutable [InlinedObligationEntry],
+    dst_start: u64,
+    offset: u64
+)
+    requires src_start <= src.length && len <= src.length - src_start
+    requires dst_start <= dst.length && len <= dst.length - dst_start
+    requires offset <= len
+    terminates by len - offset
+    reaches none
+{
+    match offset >= len {
+        true -> {},
+        false -> {
+            dst[dst_start + offset] = src[src_start + offset];
+            copy_inlined_obl_slice(src, src_start, len, dst, dst_start, offset + 1u64)
+        }
+    }
+}
+
+machine gather_inlined_obl_rev(
+    pool: @[InlinedObligationEntry],
+    spans: @[SpanRange],
+    rem: u64,
+    out: @mutable [InlinedObligationEntry],
+    written: u64
+) -> GatherPrefix
+    requires rem <= spans.length && written <= out.length
+    ensures !result.ok || (result.written >= written && result.written <= out.length)
+    terminates by rem
+    reaches none
+{
+    match rem == 0u64 {
+        true -> GatherPrefix { ok: true, written: written, prefix: 0u64 },
+        false -> {
+            let idx: u64 = rem - 1u64;
+            let sp: SpanRange = spans[idx];
+            match sp.start > pool.length || sp.len > pool.length - sp.start || sp.len > out.length - written {
+                true -> GatherPrefix { ok: false, written: 0u64, prefix: 0u64 },
+                false -> {
+                    copy_inlined_obl_slice(pool, sp.start, sp.len, out, written, 0u64);
+                    gather_inlined_obl_rev(pool, spans, idx, out, written + sp.len)
+                }
+            }
+        }
+    }
+}
+
+machine inlined_obl_contains_before(
+    items: @[InlinedObligationEntry],
+    limit: u64,
+    needle: InlinedObligationEntry,
+    idx: u64
+) -> bool
+    requires limit <= items.length && idx <= limit
+    terminates by limit - idx
+    reaches none
+{
+    match idx >= limit {
+        true -> false,
+        false ->
+            match inlined_obl_eq(items[idx], needle) {
+                true -> true,
+                false -> inlined_obl_contains_before(items, limit, needle, idx + 1u64)
+            }
+    }
+}
+
+machine dedup_inlined_obl_small(
+    items: @mutable [InlinedObligationEntry],
+    total: u64,
+    cursor: u64,
+    kept: u64
+) -> u64
+    requires total <= items.length && kept <= cursor && cursor <= total
+    ensures result <= total
+    terminates by total - cursor
+    reaches none
+{
+    match cursor >= total {
+        true -> kept,
+        false -> {
+            let cur: InlinedObligationEntry = items[cursor];
+            match inlined_obl_contains_before(@items[..], kept, cur, 0u64) {
+                true -> dedup_inlined_obl_small(items, total, cursor + 1u64, kept),
+                false -> {
+                    items[kept] = cur;
+                    dedup_inlined_obl_small(items, total, cursor + 1u64, kept + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sift_down_inlined_obl_pos(
+    items: @[InlinedObligationEntry],
+    pos: @mutable [u64],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= MAX_HEAP_LEN && heap_len <= pos.length && heap_len <= items.length && root < heap_len
+    terminates by fuel
+    reaches none
+{
+    match fuel == 0u64 {
+        true -> {},
+        false -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < pos.length {
+                false -> {},
+                true -> {
+                    let p_root: u64 = pos[root];
+                    let p_left: u64 = pos[left];
+                    let best0: u64 = match p_root < items.length && p_left < items.length && inlined_obl_pos_lt(items, p_root, p_left) {
+                        true -> left,
+                        false -> root
+                    };
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_len && right < pos.length && best0 < pos.length {
+                        true -> {
+                            let p_best0: u64 = pos[best0];
+                            let p_right: u64 = pos[right];
+                            match p_best0 < items.length && p_right < items.length && inlined_obl_pos_lt(items, p_best0, p_right) {
+                                true -> right,
+                                false -> best0
+                            }
+                        },
+                        false -> best0
+                    };
+                    match best < heap_len && best != root {
+                        false -> {},
+                        true -> {
+                            let tmp: u64 = pos[root];
+                            pos[root] = pos[best];
+                            pos[best] = tmp;
+                            sift_down_inlined_obl_pos(items, pos, best, heap_len, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_inlined_obl_heap(
+    items: @[InlinedObligationEntry],
+    pos: @mutable [u64],
+    n: u64,
+    rem: u64
+)
+    requires n <= MAX_HEAP_LEN && n <= pos.length && n <= items.length && rem <= n
+    terminates by rem
+    reaches none
+{
+    match rem == 0u64 {
+        true -> {},
+        false -> {
+            let idx: u64 = rem - 1u64;
+            sift_down_inlined_obl_pos(items, pos, idx, n, 64u64);
+            build_inlined_obl_heap(items, pos, n, idx)
+        }
+    }
+}
+
+machine drain_inlined_obl_heap(
+    items: @[InlinedObligationEntry],
+    pos: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= MAX_HEAP_LEN && heap_len <= pos.length && heap_len <= items.length
+    terminates by heap_len
+    reaches none
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let tmp: u64 = pos[0u64];
+            pos[0u64] = pos[last];
+            pos[last] = tmp;
+            sift_down_inlined_obl_pos(items, pos, 0u64, last, 64u64);
+            drain_inlined_obl_heap(items, pos, last)
+        }
+    }
+}
+
+machine mark_dup_inlined_obl_sorted(
+    items: @[InlinedObligationEntry],
+    pos: @[u64],
+    total: u64,
+    target_prefix: u64,
+    idx: u64,
+    first_pos: u64,
+    removed: @mutable [bool]
+)
+    requires total <= items.length && total <= pos.length && total <= removed.length && first_pos < total && idx <= total
+    terminates by total - idx
+    reaches none
+{
+    match idx >= total {
+        true -> {},
+        false -> {
+            let cur_pos: u64 = pos[idx];
+            match cur_pos < total {
+                false -> mark_dup_inlined_obl_sorted(items, pos, total, target_prefix, idx + 1u64, first_pos, removed),
+                true ->
+                    match !inlined_obl_eq(items[cur_pos], items[first_pos]) {
+                        true -> mark_dup_inlined_obl_sorted(items, pos, total, target_prefix, idx + 1u64, cur_pos, removed),
+                        false -> {
+                            match cur_pos >= target_prefix {
+                                true -> {
+                                    removed[cur_pos] = true;
+                                },
+                                false -> {}
+                            };
+                            mark_dup_inlined_obl_sorted(items, pos, total, target_prefix, idx + 1u64, first_pos, removed)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine compact_inlined_obl_removed(
+    items: @mutable [InlinedObligationEntry],
+    removed: @[bool],
+    total: u64,
+    cursor: u64,
+    kept: u64
+) -> u64
+    requires total <= items.length && total <= removed.length && kept <= cursor && cursor <= total
+    ensures result <= total
+    terminates by total - cursor
+    reaches none
+{
+    match cursor >= total {
+        true -> kept,
+        false ->
+            match removed[cursor] {
+                true -> compact_inlined_obl_removed(items, removed, total, cursor + 1u64, kept),
+                false -> {
+                    items[kept] = items[cursor];
+                    compact_inlined_obl_removed(items, removed, total, cursor + 1u64, kept + 1u64)
+                }
+            }
+    }
+}
+
+// Mirrors `provenance.rs::merge_transfers` (`#20016`) +
+// `SelectedInstructionProvenance::extend_inlined_obligations`:
+// preserves `target_inlined` first and appends unique `(machine_id, obligation_id)`
+// entries from `source_spans` in reverse transfer order (newest source first) in
+// O(n log n) time with zero heap allocation.
+public machine merge_inlined_obligation_transfers(
+    target_inlined: @[InlinedObligationEntry],
+    source_pool: @[InlinedObligationEntry],
+    source_spans: @[SpanRange],
+    out_inlined: @mutable [InlinedObligationEntry],
+    pos_scratch: @mutable [u64],
+    removed_scratch: @mutable [bool]
+) -> MergeResult
+    reaches none
+{
+    match target_inlined.length > out_inlined.length {
+        true -> MergeResult { ok: false, len: 0u64 },
+        false -> {
+            copy_inlined_obl_slice(target_inlined, 0u64, target_inlined.length, out_inlined, 0u64, 0u64);
+            let gathered: GatherPrefix = gather_inlined_obl_rev(source_pool, source_spans, source_spans.length, out_inlined, target_inlined.length);
+            match !gathered.ok {
+                true -> MergeResult { ok: false, len: 0u64 },
+                false -> {
+                    let total: u64 = gathered.written;
+                    match total == target_inlined.length {
+                        true -> MergeResult { ok: true, len: total },
+                        false ->
+                            match total <= 16u64 {
+                                true -> {
+                                    let final_len: u64 = dedup_inlined_obl_small(out_inlined, total, target_inlined.length, target_inlined.length);
+                                    MergeResult { ok: true, len: final_len }
+                                },
+                                false ->
+                                    match total > MAX_HEAP_LEN || total > pos_scratch.length || total > removed_scratch.length {
+                                        true -> MergeResult { ok: false, len: 0u64 },
+                                        false -> {
+                                            init_positions_and_removed(pos_scratch, removed_scratch, total, 0u64);
+                                            build_inlined_obl_heap(@out_inlined[..], pos_scratch, total, total / 2u64);
+                                            drain_inlined_obl_heap(@out_inlined[..], pos_scratch, total);
+                                            let first_pos: u64 = pos_scratch[0u64];
+                                            match first_pos < total {
+                                                false -> MergeResult { ok: false, len: 0u64 },
+                                                true -> {
+                                                    mark_dup_inlined_obl_sorted(
+                                                        @out_inlined[..],
+                                                        @pos_scratch[..],
+                                                        total,
+                                                        target_inlined.length,
+                                                        1u64,
+                                                        first_pos,
+                                                        removed_scratch
+                                                    );
+                                                    let final_len: u64 = compact_inlined_obl_removed(out_inlined, @removed_scratch[..], total, 0u64, 0u64);
+                                                    MergeResult { ok: true, len: final_len }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `SelectedInstructionProvenance::has_any_obligations` (`#20016`).
+public machine has_any_obligations(
+    obligations: @[u64],
+    inlined_obligations: @[InlinedObligationEntry]
+) -> bool
+    reaches none
+{
+    obligations.length > 0u64 || inlined_obligations.length > 0u64
 }
