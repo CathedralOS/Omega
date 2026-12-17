@@ -33,3 +33,49 @@ public machine test_stage02_resolve_envelope()
     require_ok(bad_res.status == |stage02|::STAGE02_ERR_ARG_GATE);
     require_ok(!bad_res.arg_resolution_active);
 }
+
+public machine test_stage02_resolve_closure_phases()
+    satisfies SyntaxTreesToSymbolResolvedTreesTests::run
+    crashes? Trap
+{
+    let base: |stage02|::Stage02ResolveSpec = |stage02|::default_stage02_resolve_spec(1u64);
+    let ok: |stage02|::Stage02ResolveEnvelopeResult = |stage02|::admit_stage02_resolve_closure(base);
+    require_ok(ok.status == |stage02|::STAGE02_OK);
+    require_ok(ok.arg_resolution_active);
+    require_ok(ok.checked_subpackages == 30u64);
+
+    // Phase 1 negative twin: invalid asm block exit refuses blocks/calls admission.
+    mutable p1_spec: |stage02|::Stage02ResolveSpec = base;
+    p1_spec.asm_block_exit = 99u8;
+    let p1: |stage02|::Stage02ResolveEnvelopeResult = |stage02|::admit_stage02_resolve_closure(p1_spec);
+    require_ok(p1.status == |stage02|::STAGE02_ERR_BLOCKS_AND_CALLS);
+    require_ok(p1.checked_subpackages == 1u64);
+
+    // Phase 2 negative twin: invalid scalar landing refuses constants/targets admission.
+    mutable p2_spec: |stage02|::Stage02ResolveSpec = base;
+    p2_spec.declared_landing = 0u32;
+    let p2: |stage02|::Stage02ResolveEnvelopeResult = |stage02|::admit_stage02_resolve_closure(p2_spec);
+    require_ok(p2.status == |stage02|::STAGE02_ERR_CONSTANTS_AND_TARGETS);
+    require_ok(p2.checked_subpackages == 7u64);
+
+    // Phase 3 negative twin: missing termination guarantee refuses types/closures admission.
+    mutable p3_spec: |stage02|::Stage02ResolveSpec = base;
+    p3_spec.terminates_guarantee = false;
+    let p3: |stage02|::Stage02ResolveEnvelopeResult = |stage02|::admit_stage02_resolve_closure(p3_spec);
+    require_ok(p3.status == |stage02|::STAGE02_ERR_TYPES_AND_CLOSURES);
+    require_ok(p3.checked_subpackages == 13u64);
+
+    // Phase 4 negative twin: zero expression handle generation refuses names/scopes admission.
+    mutable p4_spec: |stage02|::Stage02ResolveSpec = base;
+    p4_spec.expr_handle_generation = 0u32;
+    let p4: |stage02|::Stage02ResolveEnvelopeResult = |stage02|::admit_stage02_resolve_closure(p4_spec);
+    require_ok(p4.status == |stage02|::STAGE02_ERR_NAMES_AND_SCOPES);
+    require_ok(p4.checked_subpackages == 19u64);
+
+    // Phase 5 negative twin: non-fixed roster bitwidth refuses tables/slots admission.
+    mutable p5_spec: |stage02|::Stage02ResolveSpec = base;
+    p5_spec.fixed_roster_bits = 24u64;
+    let p5: |stage02|::Stage02ResolveEnvelopeResult = |stage02|::admit_stage02_resolve_closure(p5_spec);
+    require_ok(p5.status == |stage02|::STAGE02_ERR_TABLES_AND_SLOTS);
+    require_ok(p5.checked_subpackages == 25u64);
+}
