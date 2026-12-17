@@ -1663,3 +1663,34 @@ public machine test_wired_cleanup_subpackage_entrypoints()
     q.slot_size = 12u64;
     require_true(!|ce|::licm_load_hoist_safe(q));
 }
+
+public machine test_wired_cleanup_direct_modules_entrypoints()
+    satisfies CleanupTests::run
+    crashes? Trap
+{
+    // 1. cleanup via facade: single-block vs multi-block vreg locality tracking.
+    let s1: u64 = |ce|::cleanup_record_vreg_block(|cl|::NO_BLOCK, 3u64);
+    require_true(|ce|::cleanup_is_vreg_local_to_block(s1, 3u64));
+    require_true(!|ce|::cleanup_is_vreg_local_to_block(s1, 4u64));
+    let s2: u64 = |ce|::cleanup_record_vreg_block(s1, 4u64);
+    require_true(!|ce|::cleanup_is_vreg_local_to_block(s2, 3u64));
+    require_true(!|ce|::cleanup_is_vreg_local_to_block(s2, 4u64));
+
+    // 2. dead_local_stores via facade: byte range bitmask positive + zero-width fail-closed.
+    require_true(|ce|::cleanup_byte_range_mask(4u64, 4u64) == 0xf0u64);
+    require_true(|ce|::cleanup_byte_range_mask(4u64, 0u64) == 0u64);
+
+    // 3. provenance via facade: claimed work settlement + obligation detection positive & fail-closed.
+    let ops: [u64; 1] = [10u64];
+    let edges: [u64; 1] = [20u64];
+    let work_ok: [|prov|::WorkSettlementEntry; 1] = [|prov|::WorkSettlementEntry { site_kind: |prov|::WORK_SITE_OPERATION, site_id: 10u64, units: 1u64 }];
+    let work_bad: [|prov|::WorkSettlementEntry; 1] = [|prov|::WorkSettlementEntry { site_kind: |prov|::WORK_SITE_OPERATION, site_id: 99u64, units: 1u64 }];
+    require_true(|ce|::cleanup_work_settles_only_claimed_sites(@ops[..], @edges[..], @work_ok[..]));
+    require_true(!|ce|::cleanup_work_settles_only_claimed_sites(@ops[..], @edges[..], @work_bad[..]));
+
+    let no_obls: [u64; 0] = [];
+    let some_obls: [u64; 1] = [7u64];
+    let no_inlined: [|prov|::InlinedObligationEntry; 0] = [];
+    require_true(!|ce|::cleanup_has_any_obligations(@no_obls[..], @no_inlined[..]));
+    require_true(|ce|::cleanup_has_any_obligations(@some_obls[..], @no_inlined[..]));
+}

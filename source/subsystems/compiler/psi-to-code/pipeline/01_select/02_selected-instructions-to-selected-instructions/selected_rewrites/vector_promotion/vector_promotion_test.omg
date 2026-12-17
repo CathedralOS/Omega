@@ -842,3 +842,22 @@ public machine test_wired_vector_promotion_subpackage_entrypoints()
     };
     require_true(!|vpe|::vp_plan_divisibility(div_pow2).folded);
 }
+
+public machine test_wired_vector_promotion_direct_module_entrypoints()
+    satisfies VectorPromotionTests::run
+    crashes? Trap
+{
+    // vector_promotion via facade: offset legality, CFG reachability, and movemask pair fusion.
+    require_true(|vpe|::vp_external_offset_supported(|vp|::ARCH_X86_64, 64u64));
+    require_true(!|vpe|::vp_external_offset_supported(99u32, 64u64));
+    require_true(|vpe|::vp_packed_mem_offset_supported(|vp|::ARCH_X86_64, 16u32, 16u32));
+    require_true(!|vpe|::vp_packed_mem_offset_supported(|vp|::ARCH_X86_64, 16u32, 0u32));
+
+    let adj: [u64; 3] = [2u64, 4u64, 0u64];
+    require_true(|vpe|::vp_reach_from(@adj[..], 3u64, 1u64) == 7u64);
+    require_true(|vpe|::vp_reach_from(@adj[..], 3u64, 4u64) == 4u64);
+
+    require_true(|vpe|::vp_can_fuse_movemask_pair(1u64, 2u64, true, true, false, true));
+    require_true(!|vpe|::vp_can_fuse_movemask_pair(1u64, 1u64, true, true, false, true));
+    require_true(!|vpe|::vp_can_fuse_movemask_pair(1u64, 2u64, true, true, true, true));
+}

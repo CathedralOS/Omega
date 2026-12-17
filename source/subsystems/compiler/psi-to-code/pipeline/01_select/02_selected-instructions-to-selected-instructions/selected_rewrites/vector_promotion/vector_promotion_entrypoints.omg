@@ -1,6 +1,6 @@
-// Parent facade wiring all 20 `vector_promotion` child subpackages
-// (4 direct + 16 nested `addressing/*`, `control_flow/*`, `scalar/*`,
-// `vectors/*`) into `vector_promotion`.
+// Parent facade wiring direct modules (`vector_promotion`, `vzeroupper_and_movemask`)
+// and all 20 `vector_promotion` child subpackages (4 direct + 16 nested
+// `addressing/*`, `control_flow/*`, `scalar/*`, `vectors/*`) into `vector_promotion`.
 
 use {block_promotion}/block_promotion.omg as bp;
 use {block_state}/block_state.omg as bs;
@@ -26,6 +26,7 @@ use {selected_strength_reduce}/mul_div_model.omg as sr_mod;
 use {strength_reduce_and_cleanup}/strength_reduce.omg as sr_cl;
 use {packed_inst_promotion}/packed_inst_promotion.omg as packed_prom;
 use {vec256_promotion}/splat_and_block_params.omg as vec256;
+use vector_promotion.omg as vp;
 use vzeroupper_and_movemask.omg as vz;
 
 public machine classify_inline_scalar_codec(
@@ -303,4 +304,41 @@ public machine vp_lower_divisibility(
     registers: |sr_div|::DivisibilityRegisters
 ) -> |sr_div|::DivisibilityRewrite {
     |sr_div|::lower_divisibility(input, registers)
+}
+
+// Wires direct module `vector_promotion`.
+public machine vp_external_offset_supported(
+    arch: u32,
+    offset: u64
+) -> bool {
+    |vp|::external_offset_supported(arch, offset)
+}
+
+public machine vp_packed_mem_offset_supported(
+    arch: u32,
+    offset: u32,
+    width: u32
+) -> bool {
+    |vp|::packed_mem_offset_supported(arch, offset, width)
+}
+
+public machine vp_reach_from(
+    adj_masks: @[u64],
+    num_blocks: u64,
+    start_mask: u64
+) -> u64
+    requires num_blocks <= adj_masks.length && num_blocks <= 64u64
+{
+    |vp|::reach_from(adj_masks, num_blocks, start_mask)
+}
+
+public machine vp_can_fuse_movemask_pair(
+    lhs_vreg: u64,
+    rhs_vreg: u64,
+    lhs_has_mm_def: bool,
+    rhs_has_mm_def: bool,
+    any_chain_deleted: bool,
+    has_vec_bitwise_op: bool
+) -> bool {
+    |vp|::can_fuse_movemask_pair(lhs_vreg, rhs_vreg, lhs_has_mm_def, rhs_has_mm_def, any_chain_deleted, has_vec_bitwise_op)
 }
