@@ -1359,3 +1359,93 @@ public machine test_stage01_target_lowering_closure_phases(
     require_ok(p3.status == |tl|::TL_ERR_PREPARATION_AND_ROOTS);
     require_ok(bufs.doms.length == 8u64);
 }
+
+public machine test_csr_rpo_dominator_tree_and_backedge_detection(
+    bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+{
+    mutable rpo: [u32; 8];
+    mutable rpo_rank: [u32; 8];
+    mutable child_offsets: [u32; 9];
+    mutable child_targets: [u32; 8];
+    mutable preorder: [|dt|::PreorderEntry; 8];
+
+    // 1. Twin of `dominator_tree_orders_children_by_rpo_for_asymmetric_dag_joins`:
+    // entry(0) -> branch_a(1) -> deep(2) -> join(3), and entry(0) -> join(3).
+    // RPO-ordered dominator children of 0 are [1, 3], so preorder visits [0, 1, 2, 3].
+    let dag_from: [u64; 4] = [0u64, 0u64, 1u64, 2u64];
+    let dag_to: [u64; 4] = [1u64, 3u64, 2u64, 3u64];
+    let dag: |dt|::DomTreeSummary = |dt|::build_dominator_tree(
+        4u64,
+        0u64,
+        @dag_from[..],
+        @dag_to[..],
+        @mutable bufs.doms[..],
+        @mutable bufs.idoms[..],
+        @mutable rpo[..],
+        @mutable rpo_rank[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable preorder[..]
+    );
+    require_ok(dag.ok && dag.reachable_count == 4u32 && !dag.has_backedge && dag.total_children == 3u32);
+    require_ok(child_offsets[0u64] == 0u32 && child_offsets[1u64] == 2u32);
+    require_ok(child_targets[0u64] == 1u32 && child_targets[1u64] == 3u32);
+    require_ok(preorder[0u64].block_id == 0u32 && preorder[0u64].dominator == |dt|::NO_DOMINATOR_U32);
+    require_ok(preorder[1u64].block_id == 1u32 && preorder[1u64].dominator == 0u32);
+    require_ok(preorder[2u64].block_id == 2u32 && preorder[2u64].dominator == 1u32);
+    require_ok(preorder[3u64].block_id == 3u32 && preorder[3u64].dominator == 0u32);
+
+    // 2. Cyclic CFG sets `has_backedge == true`.
+    let cyc_from: [u64; 4] = [0u64, 1u64, 2u64, 2u64];
+    let cyc_to: [u64; 4] = [1u64, 2u64, 1u64, 3u64];
+    let cyc: |dt|::DomTreeSummary = |dt|::build_dominator_tree(
+        4u64,
+        0u64,
+        @cyc_from[..],
+        @cyc_to[..],
+        @mutable bufs.doms[..],
+        @mutable bufs.idoms[..],
+        @mutable rpo[..],
+        @mutable rpo_rank[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable preorder[..]
+    );
+    require_ok(cyc.ok && cyc.has_backedge && cyc.reachable_count == 4u32 && cyc.total_children == 3u32);
+
+    // 3. Fail-closed on out-of-bounds edge target and unreachable block.
+    let oob_from: [u64; 1] = [0u64];
+    let oob_to: [u64; 1] = [9u64];
+    require_ok(!|dt|::build_dominator_tree(
+        2u64,
+        0u64,
+        @oob_from[..],
+        @oob_to[..],
+        @mutable bufs.doms[..],
+        @mutable bufs.idoms[..],
+        @mutable rpo[..],
+        @mutable rpo_rank[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable preorder[..]
+    ).ok);
+
+    let unr_from: [u64; 1] = [0u64];
+    let unr_to: [u64; 1] = [1u64];
+    require_ok(!|dt|::build_dominator_tree(
+        3u64,
+        0u64,
+        @unr_from[..],
+        @unr_to[..],
+        @mutable bufs.doms[..],
+        @mutable bufs.idoms[..],
+        @mutable rpo[..],
+        @mutable rpo_rank[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable preorder[..]
+    ).ok);
+}
