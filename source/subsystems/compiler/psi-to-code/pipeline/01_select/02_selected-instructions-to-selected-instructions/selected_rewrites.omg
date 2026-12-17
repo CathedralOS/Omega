@@ -59,6 +59,16 @@ public const STAGE02_ERR_ADDRESS_OFFSET: u64 = 1u64;
 public const STAGE02_ERR_ADDRESS_MODE: u64 = 2u64;
 public const STAGE02_ERR_INLINE_CODEC: u64 = 3u64;
 public const STAGE02_ERR_EXTERNAL_OFFSET: u64 = 4u64;
+public const STAGE02_ERR_PHASE_ADDRESS_AEGRAPH: u64 = 5u64;
+public const STAGE02_ERR_PHASE_CLEANUP_REWRITES: u64 = 6u64;
+public const STAGE02_ERR_PHASE_PROMOTIONS: u64 = 7u64;
+public const STAGE02_ERR_PHASE_PRESSURE_ORDER: u64 = 8u64;
+public const STAGE02_ERR_PHASE_STRENGTH_STRUCTURAL: u64 = 9u64;
+
+public data Stage02RewriteClosureResult [copy] {
+    status: u64;
+    checked_subpackages: u64;
+}
 
 public data Stage02RewriteEnvelopeResult [copy] {
     status: u64;
@@ -80,6 +90,263 @@ public machine stage02_address_mode_admitted(
     requires scale > 0u32
 {
     |s2_afs|::admitted_offset(combined, scale, arch) && |s2_amf|::offset_admitted(arch, combined, scale, true)
+}
+
+machine check_acse_empty_inst(
+) -> bool {
+    let inst: |s2_acse|::InstRec = |s2_acse|::inst_empty();
+    inst.kind == |s2_acse|::INST_OTHER
+}
+
+machine check_ab_zero_s128(
+) -> bool {
+    let z: |s2_ab|::Signed128 = |s2_ab|::s128_zero();
+    z.high == 0u64 && z.low == 0u64
+}
+
+machine check_adp_zero_mask(
+) -> bool {
+    let m: |s2_adp|::Mask128 = |s2_adp|::mask128_zero();
+    m.lo == 0u64 && m.hi == 0u64
+}
+
+machine check_aeg_range_none(
+) -> bool {
+    !|s2_aeg|::range_none().has
+}
+
+machine check_arw_flags_none(
+) -> bool {
+    !|s2_arw|::known_flags_none().has
+}
+
+machine check_ach_chains_empty(
+) -> bool {
+    |s2_ach|::empty_chains_state().count == 0u64
+}
+
+machine check_asc_screen_empty(
+) -> bool {
+    |s2_asc|::empty_screen_state(false).eligible == 0u64
+}
+
+machine check_ci_empty_lookup(
+) -> bool {
+    let empty_fn_index: |s2_ci|::MachineIndex;
+    |s2_ci|::lookup_machine_function(@empty_fn_index, 42u64) == 0u64
+}
+
+machine check_cln_empty_gpr(
+) -> bool {
+    let empty_sym_bytes: [|s2_cln|::SymByte; 0] = [];
+    !|s2_cln|::match_gpr_bytes(@empty_sym_bytes[..], 0u64).matched
+}
+
+machine check_ifc_empty_origin(
+) -> bool {
+    let empty_origin: |s2_ifc|::InstOriginVregs;
+    !|s2_ifc|::origin_has_any(empty_origin)
+}
+
+machine check_po_zero_delta(
+) -> bool {
+    let zero_delta: |s2_po|::SignedDelta128 = |s2_po|::SignedDelta128 { negative: false, magnitude_hi: 0u64, magnitude_lo: 0u64 };
+    |s2_po|::signed_delta_eq(zero_delta, zero_delta)
+}
+
+machine check_po_discovery(
+    discovery_extent_budget: u64
+) -> bool {
+    let empty_disc_blocks: [|s2_po_disc|::DiscoveryBlockSpan; 0] = [];
+    let empty_disc_rows: [|s2_po_core|::SelectedRow; 0] = [];
+    let empty_disc_edges: [|s2_po_disc|::EdgeUse; 0] = [];
+    mutable empty_disc_sites: [|s2_po_disc|::ReductionSite; 0] = [];
+    let disc: |s2_po_disc|::DiscoveryOutcome = |s2_po_disc|::scan_function_reductions(
+        @empty_disc_blocks[..],
+        0u64,
+        @empty_disc_rows[..],
+        @empty_disc_edges[..],
+        0u64,
+        0u64,
+        discovery_extent_budget,
+        |s2_po_disc|::DISCOVERY_SITE_LIMIT,
+        @mutable empty_disc_sites[..],
+        0u64
+    );
+    !disc.hit_extent_limit && !disc.hit_site_limit && disc.site_count == 0u64
+}
+
+machine check_po_feedback_single_block_rejected(
+) -> bool {
+    !|s2_po_fb|::feedback_extent(|s2_po_fb|::FeedbackExtentInput {
+        block_count: 1u64,
+        register_count: 4u64,
+        call_count: 0u64,
+        has_memory_accesses: false,
+        has_foreign_calls: false,
+        has_boundary_settlements: false,
+        ids_are_positions: true,
+        total_rows_with_terminators: 4u64,
+        xor_count: 0u64
+    }).admitted
+}
+
+machine check_sp_empty_reach(
+) -> bool {
+    let empty_u32: [u32; 0] = [];
+    mutable empty_reached: [bool; 0] = [];
+    mutable empty_expanded: [bool; 0] = [];
+    mutable empty_pending: [u32; 0] = [];
+    |s2_sp|::calls_stay_within_reach(
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        0u32,
+        @empty_u32[..],
+        @mutable empty_reached[..],
+        @mutable empty_expanded[..],
+        @mutable empty_pending[..]
+    )
+}
+
+machine verify_phase_address_aegraph(
+    trial_mode: u8,
+    trial_site_count: u64
+) -> bool {
+    let ok0: bool = check_acse_empty_inst();
+    let ok1: bool = check_ab_zero_s128();
+    let ok2: bool = check_adp_zero_mask();
+    let ok3: bool = check_aeg_range_none();
+    let ok4: bool = check_arw_flags_none();
+    let ok5: bool = |s2_atr|::trial_spec_valid(trial_mode, trial_site_count);
+    let ok6: bool = check_ach_chains_empty();
+    let ok7: bool = check_asc_screen_empty();
+    let ok8: bool = |s2_actx|::round_up_alignment(20i64) == 32i64;
+    ok0 && ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8
+}
+
+machine verify_phase_cleanup_rewrites(
+    bool_consumer_kind: u8
+) -> bool {
+    let ok0: bool = |s2_bs|::sym_unknown().kind == |s2_bs|::SYM_UNKNOWN;
+    let ok1: bool = check_ci_empty_lookup();
+    let ok2: bool = check_cln_empty_gpr();
+    let ok3: bool = |s2_ccr|::declared_bool_consumer(bool_consumer_kind);
+    let ok4: bool = !|s2_cer|::declared_call_consumer(0u8);
+    let ok5: bool = |s2_ess|::const_bottom().state == |s2_ess|::LATTICE_BOTTOM;
+    let ok6: bool = |s2_ec|::packed_mem_offset_supported(false, 0u32, 16u32);
+    let ok7: bool = check_ifc_empty_origin();
+    ok0 && ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7
+}
+
+machine check_lfdc_sides_equal(
+    shadow_left_reg: u32
+) -> bool {
+    let victim: |s2_lfdc|::CompareSides = |s2_lfdc|::CompareSides {
+        left_reg: 1u32,
+        left_has_bits: false,
+        left_bits: 0u64,
+        right_kind: |s2_lfdc|::RIGHT_REGISTER,
+        right_reg: 2u32,
+        right_has_bits: false,
+        right_bits: 0u64
+    };
+    let shadow: |s2_lfdc|::CompareSides = |s2_lfdc|::CompareSides {
+        left_reg: shadow_left_reg,
+        left_has_bits: false,
+        left_bits: 0u64,
+        right_kind: |s2_lfdc|::RIGHT_REGISTER,
+        right_reg: 2u32,
+        right_has_bits: false,
+        right_bits: 0u64
+    };
+    |s2_lfdc|::sides_equal(victim, shadow).equal
+}
+
+machine verify_phase_promotions(
+    compare_left_reg: u32
+) -> bool {
+    let ok0: bool = |s2_licm|::min_u64(4u64, 8u64) == 4u64;
+    let ok1: bool = check_lfdc_sides_equal(compare_left_reg);
+    let ok2: bool = !|s2_pip|::no_bsl_match().matched;
+    let ok3: bool = |s2_pm|::select_u16(true, 1u16, 2u16) == 1u16;
+    let ok4: bool = |s2_pmc|::is_materialize_bool(1u8);
+    let ok5: bool = !|s2_sfp|::needs_float_edge_argument_copy(|s2_sfp|::FloatEdgeArgCopyQuery {
+        already_seen_on_edge: false,
+        defined_in_block: true,
+        matches_target_param_xmm: true,
+        has_supported_type_and_origin: true
+    });
+    ok0 && ok1 && ok2 && ok3 && ok4 && ok5
+}
+
+machine verify_phase_pressure_order(
+    discovery_extent_budget: u64
+) -> bool {
+    let ok0: bool = check_po_zero_delta();
+    let ok1: bool = check_po_discovery(discovery_extent_budget);
+    let ok2: bool = check_po_feedback_single_block_rejected();
+    let ok3: bool = !|s2_po_lat|::row_is_pure(|s2_po_lat|::empty_latency_row());
+    ok0 && ok1 && ok2 && ok3
+}
+
+machine verify_phase_strength_structural(
+    mul_constant: u64
+) -> bool {
+    let ok0: bool = |s2_sa|::bit_u64(3u64) == 8u64;
+    let ok1: bool = !|s2_sr|::empty_word_fold().matched;
+    let ok2: bool = |s2_src|::decompose_mul_constant(mul_constant, 3u8, 3u8).kind != 0u8;
+    let ok3: bool = check_sp_empty_reach();
+    ok0 && ok1 && ok2 && ok3
+}
+
+public machine admit_stage02_rewrite_closure(
+    trial_mode: u8,
+    trial_site_count: u64,
+    bool_consumer_kind: u8,
+    compare_left_reg: u32,
+    discovery_extent_budget: u64,
+    mul_constant: u64
+) -> Stage02RewriteClosureResult {
+    transition verify_phase_address_aegraph(trial_mode, trial_site_count) {
+        false -> Stage02RewriteClosureResult {
+                status: STAGE02_ERR_PHASE_ADDRESS_AEGRAPH,
+                checked_subpackages: 0u64
+            },
+        true -> {
+            transition verify_phase_cleanup_rewrites(bool_consumer_kind) {
+                false -> Stage02RewriteClosureResult {
+                        status: STAGE02_ERR_PHASE_CLEANUP_REWRITES,
+                        checked_subpackages: 9u64
+                    },
+                true -> {
+                    transition verify_phase_promotions(compare_left_reg) {
+                        false -> Stage02RewriteClosureResult {
+                                status: STAGE02_ERR_PHASE_PROMOTIONS,
+                                checked_subpackages: 17u64
+                            },
+                        true -> {
+                            transition verify_phase_pressure_order(discovery_extent_budget) {
+                                false -> Stage02RewriteClosureResult {
+                                        status: STAGE02_ERR_PHASE_PRESSURE_ORDER,
+                                        checked_subpackages: 23u64
+                                    },
+                                true -> {
+                                    transition verify_phase_strength_structural(mul_constant) {
+                                        false -> Stage02RewriteClosureResult {
+                                                status: STAGE02_ERR_PHASE_STRENGTH_STRUCTURAL,
+                                                checked_subpackages: 27u64
+                                            },
+                                        true -> Stage02RewriteClosureResult { status: STAGE02_OK, checked_subpackages: 31u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine validate_stage02_rewrite_envelope(
@@ -160,109 +427,52 @@ public machine validate_stage02_rewrite_envelope(
                                         dominates_self: false
                                     },
                                 true -> {
-                                    // Exercise all remaining Stage 02 sub-packages on live paths.
-                                    let empty_fn_index: |s2_ci|::MachineIndex;
-                                    let empty_origin: |s2_ifc|::InstOriginVregs;
-                                    let empty_sym_bytes: [|s2_cln|::SymByte; 0] = [];
-                                    let empty_u32: [u32; 0] = [];
-                                    mutable empty_reached: [bool; 0] = [];
-                                    mutable empty_expanded: [bool; 0] = [];
-                                    mutable empty_pending: [u32; 0] = [];
-                                    _ = |s2_acse|::inst_empty();
-                                    _ = |s2_ab|::s128_zero();
-                                    _ = |s2_adp|::mask128_zero();
-                                    _ = |s2_aeg|::range_none();
-                                    _ = |s2_arw|::known_flags_none();
-                                    _ = |s2_atr|::trial_spec_valid(|s2_atr|::MODE_OBSERVE, 0u64);
-                                    _ = |s2_ach|::empty_chains_state();
-                                    _ = |s2_asc|::empty_screen_state(false);
-                                    _ = |s2_actx|::round_up_alignment(0i64);
-                                    _ = |s2_bs|::sym_unknown();
-                                    _ = |s2_ci|::lookup_machine_function(@empty_fn_index, 0u64);
-                                    let inv_a: u8 = |s2_ccmp|::cond_invert(cond_u8);
-                                    _ = |s2_cln|::match_gpr_bytes(@empty_sym_bytes[..], 0u64);
-                                    let overlap: bool = |s2_clnp|::ranges_overlap_u32(0u32, 8u32, 4u32, 8u32);
-                                    _ = |s2_ccr|::declared_bool_consumer(0u8);
-                                    _ = |s2_cer|::declared_call_consumer(0u8);
-                                    let flag_units: u64 = |s2_dca|::count_published_flag_units(flag_defs, flag_clobbers);
-                                    _ = |s2_ess|::const_bottom();
-                                    _ = |s2_ec|::packed_mem_offset_supported(false, 0u32, 16u32);
-                                    let nzcv: u8 = |s2_fcac|::aarch64_nzcv_true(cond_u8);
-                                    let inv_b: u8 = |s2_fr|::cond_invert(cond_u8);
-                                    _ = |s2_ifc|::origin_has_any(empty_origin);
-                                    _ = |s2_licm|::min_u64(4u64, 8u64);
-                                    let dom_self: bool = |s2_lsa|::dominates_flat(dom_bits, 0u64, 0u64);
-                                    let part_idx: u64 = |s2_lfr|::partition_point_u32(sorted_u32, needle_u32);
-                                    _ = |s2_lfdc|::compare_operand_arity(0u8);
-                                    _ = |s2_pip|::no_bsl_match();
-                                    _ = |s2_pm|::select_u16(true, 1u16, 2u16);
-                                    _ = |s2_pmc|::is_materialize_bool(1u8);
-                                    _ = |s2_po|::signed_delta_eq(
-                                        |s2_po|::SignedDelta128 { negative: false, magnitude_hi: 0u64, magnitude_lo: 0u64 },
-                                        |s2_po|::SignedDelta128 { negative: false, magnitude_hi: 0u64, magnitude_lo: 0u64 }
-                                    );
-                                    let empty_disc_blocks: [|s2_po_disc|::DiscoveryBlockSpan; 0] = [];
-                                    let empty_disc_rows: [|s2_po_core|::SelectedRow; 0] = [];
-                                    let empty_disc_edges: [|s2_po_disc|::EdgeUse; 0] = [];
-                                    mutable empty_disc_sites: [|s2_po_disc|::ReductionSite; 0] = [];
-                                    _ = |s2_po_disc|::scan_function_reductions(
-                                        @empty_disc_blocks[..],
+                                    let closure: Stage02RewriteClosureResult = admit_stage02_rewrite_closure(
+                                        |s2_atr|::MODE_OBSERVE,
                                         0u64,
-                                        @empty_disc_rows[..],
-                                        @empty_disc_edges[..],
-                                        0u64,
-                                        0u64,
+                                        |s2_ccr|::SEM_MAT_BOOL_EQ,
+                                        1u32,
                                         |s2_po_disc|::DISCOVERY_EXTENT_LIMIT,
-                                        |s2_po_disc|::DISCOVERY_SITE_LIMIT,
-                                        @mutable empty_disc_sites[..],
-                                        0u64
+                                        3u64
                                     );
-                                    _ = |s2_po_fb|::feedback_extent(|s2_po_fb|::FeedbackExtentInput {
-                                        block_count: 1u64,
-                                        register_count: 4u64,
-                                        call_count: 0u64,
-                                        has_memory_accesses: false,
-                                        has_foreign_calls: false,
-                                        has_boundary_settlements: false,
-                                        ids_are_positions: true,
-                                        total_rows_with_terminators: 4u64,
-                                        xor_count: 0u64
-                                    });
-                                    _ = |s2_po_lat|::row_is_pure(|s2_po_lat|::empty_latency_row());
-                                    _ = |s2_sfp|::needs_float_edge_argument_copy(|s2_sfp|::FloatEdgeArgCopyQuery {
-                                        already_seen_on_edge: false,
-                                        defined_in_block: true,
-                                        matches_target_param_xmm: true,
-                                        has_supported_type_and_origin: true
-                                    });
-                                    let pow2: bool = |s2_si|::is_power_of_two_u64(imm_u64);
-                                    _ = |s2_sa|::bit_u64(0u64);
-                                    _ = |s2_sr|::empty_word_fold();
-                                    _ = |s2_src|::decompose_mul_constant(3u64, 3u8, 3u8);
-                                    _ = |s2_sp|::calls_stay_within_reach(
-                                        @empty_u32[..],
-                                        @empty_u32[..],
-                                        @empty_u32[..],
-                                        0u32,
-                                        @empty_u32[..],
-                                        @mutable empty_reached[..],
-                                        @mutable empty_expanded[..],
-                                        @mutable empty_pending[..]
-                                    );
-                                    let splat: u64 = |s2_v256|::splat_lane_mask(lane_bytes);
-                                    Stage02RewriteEnvelopeResult {
-                                        status: STAGE02_OK,
-                                        inverted_cond: match inv_a == inv_b {
-                                            true -> inv_a,
-                                            false -> inv_b
-                                        },
-                                        nzcv_true: nzcv,
-                                        published_flag_units: flag_units,
-                                        partition_index: part_idx,
-                                        splat_mask: splat,
-                                        pow2_ok: pow2,
-                                        ranges_overlap: overlap,
-                                        dominates_self: dom_self
+                                    match closure.status == STAGE02_OK {
+                                        false ->
+                                            Stage02RewriteEnvelopeResult {
+                                                status: closure.status,
+                                                inverted_cond: 0u8,
+                                                nzcv_true: 0u8,
+                                                published_flag_units: 0u64,
+                                                partition_index: 0u64,
+                                                splat_mask: 0u64,
+                                                pow2_ok: false,
+                                                ranges_overlap: false,
+                                                dominates_self: false
+                                            },
+                                        true -> {
+                                            let inv_a: u8 = |s2_ccmp|::cond_invert(cond_u8);
+                                            let overlap: bool = |s2_clnp|::ranges_overlap_u32(0u32, 8u32, 4u32, 8u32);
+                                            let flag_units: u64 = |s2_dca|::count_published_flag_units(flag_defs, flag_clobbers);
+                                            let nzcv: u8 = |s2_fcac|::aarch64_nzcv_true(cond_u8);
+                                            let inv_b: u8 = |s2_fr|::cond_invert(cond_u8);
+                                            let dom_self: bool = |s2_lsa|::dominates_flat(dom_bits, 0u64, 0u64);
+                                            let part_idx: u64 = |s2_lfr|::partition_point_u32(sorted_u32, needle_u32);
+                                            let pow2: bool = |s2_si|::is_power_of_two_u64(imm_u64);
+                                            let splat: u64 = |s2_v256|::splat_lane_mask(lane_bytes);
+                                            Stage02RewriteEnvelopeResult {
+                                                status: STAGE02_OK,
+                                                inverted_cond: match inv_a == inv_b {
+                                                    true -> inv_a,
+                                                    false -> inv_b
+                                                },
+                                                nzcv_true: nzcv,
+                                                published_flag_units: flag_units,
+                                                partition_index: part_idx,
+                                                splat_mask: splat,
+                                                pow2_ok: pow2,
+                                                ranges_overlap: overlap,
+                                                dominates_self: dom_self
+                                            }
+                                        }
                                     }
                                 }
                             }
