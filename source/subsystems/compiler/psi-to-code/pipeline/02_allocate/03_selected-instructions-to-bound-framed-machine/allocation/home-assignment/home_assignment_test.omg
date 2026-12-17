@@ -2454,3 +2454,161 @@ public machine test_certificate_propagation_csr_and_saved_bound_bipartite()
     );
     require_ok(!bad_sb.ok);
 }
+
+machine fill_path_edges_loop(
+    edges: @mutable [|cs|::GraphEdge],
+    count: u64,
+    idx: u64
+)
+    requires count <= edges.length && idx <= count && count <= 1000u64
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            edges[idx] = |cs|::GraphEdge { left_vertex: idx, right_vertex: idx + 1u64 };
+            fill_path_edges_loop(edges, count, idx + 1u64)
+        }
+    }
+}
+
+machine fill_identity_order_u32_loop(
+    buf: @mutable [u32],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count && count <= 1000u64
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = idx as u32;
+            fill_identity_order_u32_loop(buf, count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_chordal_bitset_graph_80_vertices_and_fail_closed_twins()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    // 1. 80-vertex chordal path (crosses the 64-vertex word boundary with row_words == 2).
+    let n: u64 = 80u64;
+    let row_words: u64 = |cs|::bitset_row_words(n);
+    require_ok(row_words == 2u64);
+
+    mutable path_edges: [|cs|::GraphEdge; 79];
+    fill_path_edges_loop(@mutable path_edges[..], 79u64, 0u64);
+
+    mutable path_links: [u64; 160];
+    let built_path: |cs|::BitsetGraphBuildResult = |cs|::build_chordal_bitset_graph(n, row_words, @path_edges[..], @mutable path_links[..]);
+    require_ok(built_path.valid && built_path.edge_count == 79u64);
+    require_ok(|cs|::bitset_is_linked(n, row_words, @path_links[..], 63u64, 64u64));
+    require_ok(!|cs|::bitset_is_linked(n, row_words, @path_links[..], 60u64, 66u64));
+
+    mutable live_words: [u64; 2];
+    mutable live_neighbors: [u64; 2];
+    mutable previous: [u32; 80];
+    mutable bfs_queue: [u32; 80];
+    mutable neighbors_buf: [u32; 80];
+    mutable candidate_cycle: [u32; 80];
+    mutable out_witness: [u32; 80];
+    mutable rank_table: [u32; 80];
+
+    let order_res: |cs|::BitsetClassifyResult = |cs|::classify_chordal_bitset_graph(
+        n,
+        row_words,
+        @path_links[..],
+        @mutable live_words[..],
+        @mutable live_neighbors[..],
+        @mutable previous[..],
+        @mutable bfs_queue[..],
+        @mutable neighbors_buf[..],
+        @mutable candidate_cycle[..],
+        @mutable out_witness[..]
+    );
+    require_ok(order_res.kind == |cs|::CERT_ORDER && order_res.witness_len == n);
+    require_ok(|cs|::check_chordal_bitset_certificate(
+        n,
+        row_words,
+        @path_links[..],
+        order_res.kind,
+        @out_witness[..],
+        order_res.witness_len,
+        @mutable rank_table[..]
+    ));
+
+    // Chordality-loss prediction across the 64-vertex word boundary.
+    mutable seen_words: [u64; 2];
+    mutable pred_queue: [u32; 80];
+    require_ok(|cs|::predict_loses_chordality_bitset(n, row_words, @path_links[..], 60u64, 66u64, @mutable seen_words[..], @mutable pred_queue[..]));
+    require_ok(!|cs|::predict_loses_chordality_bitset(n, row_words, @path_links[..], 62u64, 64u64, @mutable seen_words[..], @mutable pred_queue[..]));
+
+    // 2. Closing a chordless 5-cycle across the word boundary (62-63-64-65-66-62).
+    mutable hole_edges: [|cs|::GraphEdge; 80];
+    fill_path_edges_loop(@mutable hole_edges[..], 79u64, 0u64);
+    hole_edges[79u64] = |cs|::GraphEdge { left_vertex: 62u64, right_vertex: 66u64 };
+    mutable hole_links: [u64; 160];
+    let built_hole: |cs|::BitsetGraphBuildResult = |cs|::build_chordal_bitset_graph(n, row_words, @hole_edges[..], @mutable hole_links[..]);
+    require_ok(built_hole.valid && built_hole.edge_count == 80u64);
+
+    let hole_res: |cs|::BitsetClassifyResult = |cs|::classify_chordal_bitset_graph(
+        n,
+        row_words,
+        @hole_links[..],
+        @mutable live_words[..],
+        @mutable live_neighbors[..],
+        @mutable previous[..],
+        @mutable bfs_queue[..],
+        @mutable neighbors_buf[..],
+        @mutable candidate_cycle[..],
+        @mutable out_witness[..]
+    );
+    require_ok(hole_res.kind == |cs|::CERT_HOLE && hole_res.witness_len == 5u64);
+    require_ok(|cs|::check_chordal_bitset_certificate(
+        n,
+        row_words,
+        @hole_links[..],
+        hole_res.kind,
+        @out_witness[..],
+        hole_res.witness_len,
+        @mutable rank_table[..]
+    ));
+    // Same hole witness must be rejected on the chordal path.
+    require_ok(!|cs|::check_chordal_bitset_certificate(
+        n,
+        row_words,
+        @path_links[..],
+        hole_res.kind,
+        @out_witness[..],
+        hole_res.witness_len,
+        @mutable rank_table[..]
+    ));
+
+    // 3. Negative twins: forged elimination order on non-chordal graph, self-edge, and undersized buffer fail closed.
+    mutable forged_order: [u32; 80];
+    fill_identity_order_u32_loop(@mutable forged_order[..], n, 0u64);
+    require_ok(!|cs|::check_chordal_bitset_certificate(n, row_words, @hole_links[..], |cs|::CERT_ORDER, @forged_order[..], n, @mutable rank_table[..]));
+
+    let self_edge: [|cs|::GraphEdge; 1] = [|cs|::GraphEdge { left_vertex: 10u64, right_vertex: 10u64 }];
+    let bad_self: |cs|::BitsetGraphBuildResult = |cs|::build_chordal_bitset_graph(n, row_words, @self_edge[..], @mutable hole_links[..]);
+    require_ok(!bad_self.valid);
+
+    mutable tiny_links: [u64; 4];
+    let bad_cap: |cs|::BitsetGraphBuildResult = |cs|::build_chordal_bitset_graph(n, row_words, @path_edges[..], @mutable tiny_links[..]);
+    require_ok(!bad_cap.valid);
+    let bad_cls: |cs|::BitsetClassifyResult = |cs|::classify_chordal_bitset_graph(
+        n,
+        row_words,
+        @tiny_links[..],
+        @mutable live_words[..],
+        @mutable live_neighbors[..],
+        @mutable previous[..],
+        @mutable bfs_queue[..],
+        @mutable neighbors_buf[..],
+        @mutable candidate_cycle[..],
+        @mutable out_witness[..]
+    );
+    require_ok(bad_cls.kind == |cs|::CERT_NONE);
+}
