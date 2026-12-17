@@ -6322,3 +6322,319 @@ machine test_scalar_representation_view()
         }
     }
 }
+
+machine test_projected_cases_initializers_and_byte_operands()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable code_buf: [u8; 2048];
+
+    // 1. Projected sum case membership chasing a slice descriptor pointer + stride-16 runtime index.
+    check_projected_membership(@mutable code_buf[..], 0u64, 0u64);
+    check_projected_membership(@mutable code_buf[..], 1u64, 1u64);
+
+    // 2. Projected sum case dispatch + payload read (and fail-closed trap on unmatched tag).
+    check_projected_dispatch(@mutable code_buf[..], 0u64, false, 10u64);
+    check_projected_dispatch(@mutable code_buf[..], 1u64, false, 877u64);
+    check_projected_dispatch(@mutable code_buf[..], 2u64, true, 0u64);
+
+    // 3. Projected structural byte copy (`emit_copy_projected_bytes`) through deref + static offset.
+    check_copy_projected(@mutable code_buf[..], 333u64);
+
+    // 4. Projected byte-sequence backing pointers (view slot vs bounded owned field) + equality.
+    check_projected_byte_operands(@mutable code_buf[..], false, 1u64);
+    check_projected_byte_operands(@mutable code_buf[..], true, 0u64);
+
+    // 5. Fail-closed validation checks.
+    mutable bad_tape: |tape|::Tape;
+    bad_tape.writing = true;
+    let empty_slots: [|operations|::AlphaCasePointerSlot; 0] = [];
+    let empty_indices: [|operations|::AlphaRuntimeIndex; 0] = [];
+    let empty_steps: [|operations|::AlphaPathStep; 0] = [];
+    let scalar_desc_slot: [|operations|::AlphaCasePointerSlot; 1] = [|operations|::AlphaCasePointerSlot { byte_offset: 0u64, index_start: 0u64, index_end: 0u64, scalar_descriptor: true }];
+    let oob_slot: [|operations|::AlphaCasePointerSlot; 1] = [|operations|::AlphaCasePointerSlot { byte_offset: 0u64, index_start: 0u64, index_end: 2u64, scalar_descriptor: false }];
+    let inverted_slot: [|operations|::AlphaCasePointerSlot; 1] = [|operations|::AlphaCasePointerSlot { byte_offset: 0u64, index_start: 1u64, index_end: 0u64, scalar_descriptor: false }];
+    let overlapping_slots: [|operations|::AlphaCasePointerSlot; 2] = [
+        |operations|::AlphaCasePointerSlot {
+            byte_offset: 0u64,
+            index_start: 0u64,
+            index_end: 1u64,
+            scalar_descriptor: false
+        },
+        |operations|::AlphaCasePointerSlot {
+            byte_offset: 0u64,
+            index_start: 0u64,
+            index_end: 1u64,
+            scalar_descriptor: false
+        }
+    ];
+    let one_index: [|operations|::AlphaRuntimeIndex; 1] = [|operations|::AlphaRuntimeIndex { index_reg: 17u8, stride: 16u64 }];
+    let bad_reg_index: [|operations|::AlphaRuntimeIndex; 1] = [|operations|::AlphaRuntimeIndex { index_reg: 32u8, stride: 16u64 }];
+    require_true(!|operations|::emit_case_base_address(@mutable bad_tape, @mutable code_buf[..], 32u8, @empty_slots[..], @empty_indices[..], 18u8));
+    require_true(!|operations|::emit_case_base_address(@mutable bad_tape, @mutable code_buf[..], 16u8, @empty_slots[..], @empty_indices[..], 32u8));
+    require_true(!|operations|::emit_case_base_address(@mutable bad_tape, @mutable code_buf[..], 16u8, @scalar_desc_slot[..], @empty_indices[..], 18u8));
+    require_true(!|operations|::emit_case_base_address(@mutable bad_tape, @mutable code_buf[..], 16u8, @oob_slot[..], @one_index[..], 18u8));
+    require_true(!|operations|::emit_case_base_address(@mutable bad_tape, @mutable code_buf[..], 16u8, @inverted_slot[..], @one_index[..], 18u8));
+    require_true(!|operations|::emit_case_base_address(@mutable bad_tape, @mutable code_buf[..], 16u8, @overlapping_slots[..], @one_index[..], 18u8));
+    require_true(!|operations|::emit_case_base_address(@mutable bad_tape, @mutable code_buf[..], 16u8, @empty_slots[..], @bad_reg_index[..], 18u8));
+    require_true(!|operations|::emit_sum_case_membership_projected(
+        @mutable bad_tape,
+        @mutable code_buf[..],
+        16u8,
+        @scalar_desc_slot[..],
+        @empty_indices[..],
+        |operations|::ALPHA_SUM_TAGGED,
+        0u64,
+        8u8,
+        1u64,
+        18u8
+    ));
+    let dummy_arms: [|operations|::AlphaCaseArm; 1] = [|operations|::AlphaCaseArm { case_tag: 0u64, target_offset: 0u64 }];
+    require_true(!|operations|::emit_sum_case_dispatch_projected(
+        @mutable bad_tape,
+        @mutable code_buf[..],
+        16u8,
+        @oob_slot[..],
+        @one_index[..],
+        |operations|::ALPHA_SUM_TAGGED,
+        0u64,
+        8u8,
+        @dummy_arms[..]
+    ));
+    require_true(!|operations|::emit_copy_projected_bytes(@mutable bad_tape, @mutable code_buf[..], 32u8, 16u8, @empty_steps[..], 16u64));
+    require_true(!|operations|::emit_projected_byte_sequence_backing_ptr(@mutable bad_tape, @mutable code_buf[..], 16u8, @empty_steps[..], true, 32u8));
+
+    machine emit_setup_sum_slice(
+        t: @mutable |tape|::Tape,
+        out: @mutable [u8]
+    ) {
+        // Descriptor at 64 -> backing array ptr 128.
+        |tape|::immediate(t, out, 20u8, 64u64);
+        |tape|::immediate(t, out, 21u8, 128u64);
+        |tape|::pair(t, out, |tape|::STORE, 20u8, 21u8);
+        // Elem 0 at 128: tag=0, payload=0.
+        |tape|::immediate(t, out, 22u8, 0u64);
+        |tape|::pair(t, out, |tape|::STORE, 21u8, 22u8);
+        |tape|::immediate(t, out, 23u8, 8u64);
+        |tape|::pair(t, out, |tape|::ADD, 21u8, 23u8);
+        |tape|::pair(t, out, |tape|::STORE, 21u8, 22u8);
+        // Elem 1 at 144: tag=1, payload=777.
+        |tape|::pair(t, out, |tape|::ADD, 21u8, 23u8);
+        |tape|::immediate(t, out, 22u8, 1u64);
+        |tape|::pair(t, out, |tape|::STORE, 21u8, 22u8);
+        |tape|::pair(t, out, |tape|::ADD, 21u8, 23u8);
+        |tape|::immediate(t, out, 22u8, 777u64);
+        |tape|::pair(t, out, |tape|::STORE, 21u8, 22u8);
+        // Elem 2 at 160: tag=9 (unmatched), payload=0.
+        |tape|::pair(t, out, |tape|::ADD, 21u8, 23u8);
+        |tape|::immediate(t, out, 22u8, 9u64);
+        |tape|::pair(t, out, |tape|::STORE, 21u8, 22u8);
+    }
+
+    machine check_projected_membership(
+        code_buf: @mutable [u8],
+        idx: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        emit_setup_sum_slice(@mutable tape_state, code_buf);
+        let slots: [|operations|::AlphaCasePointerSlot; 1] = [|operations|::AlphaCasePointerSlot { byte_offset: 0u64, index_start: 0u64, index_end: 0u64, scalar_descriptor: false }];
+        let indices: [|operations|::AlphaRuntimeIndex; 1] = [|operations|::AlphaRuntimeIndex { index_reg: 17u8, stride: 16u64 }];
+        require_true(|operations|::emit_sum_case_membership_projected(
+            @mutable tape_state,
+            code_buf,
+            16u8,
+            @slots[..],
+            @indices[..],
+            |operations|::ALPHA_SUM_TAGGED,
+            0u64,
+            8u8,
+            1u64,
+            18u8
+        ));
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, 18u8);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, 64u64, idx, 18u8);
+                require_true(res.ok && res.value == expected);
+            }
+        }
+    }
+
+    machine check_projected_dispatch(
+        code_buf: @mutable [u8],
+        idx: u64,
+        expect_trap: bool,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable arm_offsets: [u64; 2];
+        mutable pass1: |tape|::Tape;
+        pass1.writing = false;
+        emit_dispatch_prog(@mutable pass1, code_buf, @mutable arm_offsets[..]);
+        mutable pass2: |tape|::Tape;
+        pass2.writing = true;
+        emit_dispatch_prog(@mutable pass2, code_buf, @mutable arm_offsets[..]);
+        let len: u64 = pass2.length;
+        require_true(pass1.length == len);
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, 64u64, idx, 0u8);
+                match expect_trap {
+                    true -> require_true(!res.ok),
+                    false -> require_true(res.ok && res.value == expected)
+                };
+            }
+        }
+
+        machine emit_dispatch_prog(
+            t: @mutable |tape|::Tape,
+            out: @mutable [u8],
+            offsets: @mutable [u64]
+        )
+            requires offsets.length >= 2u64
+            crashes? Trap
+        {
+            emit_setup_sum_slice(t, out);
+            let slots: [|operations|::AlphaCasePointerSlot; 1] = [|operations|::AlphaCasePointerSlot { byte_offset: 0u64, index_start: 0u64, index_end: 0u64, scalar_descriptor: false }];
+            let indices: [|operations|::AlphaRuntimeIndex; 1] = [|operations|::AlphaRuntimeIndex { index_reg: 17u8, stride: 16u64 }];
+            let arms: [|operations|::AlphaCaseArm; 2] = [
+                |operations|::AlphaCaseArm { case_tag: 0u64, target_offset: offsets[0u64] },
+                |operations|::AlphaCaseArm { case_tag: 1u64, target_offset: offsets[1u64] }
+            ];
+            require_true(|operations|::emit_sum_case_dispatch_projected(
+                t,
+                out,
+                16u8,
+                @slots[..],
+                @indices[..],
+                |operations|::ALPHA_SUM_TAGGED,
+                0u64,
+                8u8,
+                @arms[..]
+            ));
+
+            offsets[0u64] = t.length;
+            |tape|::immediate(t, out, 0u8, 10u64);
+            |tape|::byte(t, out, |tape|::HALT);
+            |tape|::byte(t, out, 0u8);
+
+            offsets[1u64] = t.length;
+            require_true(|operations|::emit_case_base_address(t, out, 16u8, @slots[..], @indices[..], 18u8));
+            require_true(|operations|::emit_structural_scalar_field_read(t, out, 18u8, 8u64, 8u8, false, 0u8));
+            |tape|::immediate(t, out, 19u8, 100u64);
+            |tape|::pair(t, out, |tape|::ADD, 0u8, 19u8);
+            |tape|::byte(t, out, |tape|::HALT);
+            |tape|::byte(t, out, 0u8);
+        }
+    }
+
+    machine check_copy_projected(
+        code_buf: @mutable [u8],
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        // Pointer at 64 points to record at 128; nested 16-byte pair sits at 128 + 16 = 144.
+        |tape|::immediate(@mutable tape_state, code_buf, 16u8, 64u64);
+        |tape|::immediate(@mutable tape_state, code_buf, 17u8, 128u64);
+        |tape|::pair(@mutable tape_state, code_buf, |tape|::STORE, 16u8, 17u8);
+        |tape|::immediate(@mutable tape_state, code_buf, 18u8, 144u64);
+        |tape|::immediate(@mutable tape_state, code_buf, 19u8, 111u64);
+        |tape|::pair(@mutable tape_state, code_buf, |tape|::STORE, 18u8, 19u8);
+        |tape|::immediate(@mutable tape_state, code_buf, 18u8, 152u64);
+        |tape|::immediate(@mutable tape_state, code_buf, 19u8, 222u64);
+        |tape|::pair(@mutable tape_state, code_buf, |tape|::STORE, 18u8, 19u8);
+
+        // Copy projected pair into destination local at 256.
+        |tape|::immediate(@mutable tape_state, code_buf, 20u8, 256u64);
+        let steps: [|operations|::AlphaPathStep; 2] = [
+            |operations|::AlphaPathStep {
+                step_kind: |operations|::ALPHA_PATH_DEREF_PTR,
+                static_offset: 0u64,
+                index_reg: 0u8,
+                element_stride: 0u64
+            },
+            |operations|::AlphaPathStep {
+                step_kind: |operations|::ALPHA_PATH_STATIC_OFFSET,
+                static_offset: 16u64,
+                index_reg: 0u8,
+                element_stride: 0u64
+            }
+        ];
+        require_true(|operations|::emit_copy_projected_bytes(@mutable tape_state, code_buf, 20u8, 16u8, @steps[..], 16u64));
+        require_true(|operations|::emit_structural_scalar_field_read(@mutable tape_state, code_buf, 20u8, 0u64, 8u8, false, 21u8));
+        require_true(|operations|::emit_structural_scalar_field_read(@mutable tape_state, code_buf, 20u8, 8u64, 8u8, false, 22u8));
+        |tape|::pair(@mutable tape_state, code_buf, |tape|::ADD, 21u8, 22u8);
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, 21u8);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, 0u64, 0u64, 21u8);
+                require_true(res.ok && res.value == expected);
+            }
+        }
+    }
+
+    machine check_projected_byte_operands(
+        code_buf: @mutable [u8],
+        mismatch_first_byte: bool,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        // Holder at 64:
+        //   field 0 (+0): ViewSlot { ptr: 320, len: 2 } -> bytes "hi" at 320
+        //   field 1 (+16): BoundedOwned { len: 2, bytes: "hi" (or "xi") } at 80 (backing at 88)
+        |tape|::immediate(@mutable tape_state, code_buf, 16u8, 64u64);
+        |tape|::immediate(@mutable tape_state, code_buf, 17u8, 320u64);
+        |tape|::pair(@mutable tape_state, code_buf, |tape|::STORE, 16u8, 17u8);
+        |tape|::immediate(@mutable tape_state, code_buf, 18u8, 104u64); // 'h'
+        |tape|::pair(@mutable tape_state, code_buf, |tape|::STOREB, 17u8, 18u8);
+        |tape|::immediate(@mutable tape_state, code_buf, 17u8, 321u64);
+        |tape|::immediate(@mutable tape_state, code_buf, 18u8, 105u64); // 'i'
+        |tape|::pair(@mutable tape_state, code_buf, |tape|::STOREB, 17u8, 18u8);
+
+        let first_byte: u64 = match mismatch_first_byte {
+            true -> 120u64, // 'x'
+            false -> 104u64 // 'h'
+        };
+        |tape|::immediate(@mutable tape_state, code_buf, 17u8, 88u64);
+        |tape|::immediate(@mutable tape_state, code_buf, 18u8, first_byte);
+        |tape|::pair(@mutable tape_state, code_buf, |tape|::STOREB, 17u8, 18u8);
+        |tape|::immediate(@mutable tape_state, code_buf, 17u8, 89u64);
+        |tape|::immediate(@mutable tape_state, code_buf, 18u8, 105u64); // 'i'
+        |tape|::pair(@mutable tape_state, code_buf, |tape|::STOREB, 17u8, 18u8);
+
+        let view_steps: [|operations|::AlphaPathStep; 0] = [];
+        let bounded_steps: [|operations|::AlphaPathStep; 1] = [|operations|::AlphaPathStep { step_kind: |operations|::ALPHA_PATH_STATIC_OFFSET, static_offset: 16u64, index_reg: 0u8, element_stride: 0u64 }];
+        require_true(|operations|::emit_projected_byte_sequence_backing_ptr(@mutable tape_state, code_buf, 16u8, @view_steps[..], true, 20u8));
+        require_true(|operations|::emit_projected_byte_sequence_backing_ptr(@mutable tape_state, code_buf, 16u8, @bounded_steps[..], false, 21u8));
+        |tape|::immediate(@mutable tape_state, code_buf, 22u8, 2u64);
+        require_true(|operations|::emit_byte_sequence_equal(@mutable tape_state, code_buf, 20u8, 22u8, 21u8, 22u8, 23u8));
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, 23u8);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, 0u64, 0u64, 23u8);
+                require_true(res.ok && res.value == expected);
+            }
+        }
+    }
+}
