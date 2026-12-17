@@ -10,6 +10,7 @@ use recolor.omg as rc;
 use consecutive_tuples.omg as ct;
 use chordal_structure.omg as cs;
 use exact_home_solver.omg as es;
+use home_assignment_entrypoints.omg as hae;
 
 public trait HomeAssignmentTests {
     machine run()
@@ -2184,4 +2185,133 @@ public machine test_aarch64_float_vector_bridge_cross_class_coalescing()
     mutable homes_plain: [u16; 2] = [|pl|::VIEW_NONE, |pl|::VIEW_NONE];
     let st_plain: u32 = |pl|::assign_homes_packed(@specs[..], 4u64, @mutable homes_plain[..]);
     require_ok(st_plain == |pl|::ASSIGN_OK && homes_plain[0u64] == 0u16 && homes_plain[1u64] == 3u16);
+}
+
+public machine test_wired_all_home_assignment_entrypoints()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    // 1. chordal_structure: 2-vertex edge builds 2-vertex chordal graph.
+    let verts: [u64; 2] = [10u64, 20u64];
+    let edges: [|cs|::GraphEdge; 1] = [|cs|::GraphEdge { left_vertex: 10u64, right_vertex: 20u64 }];
+    let graph: |cs|::ChordalGraph = |hae|::ha_build_chordal_graph(@verts[..], @edges[..]);
+    require_ok(graph.vertex_count == 2u64);
+
+    // 2. consecutive_tuples: empty workspace returns zero score cleanly (fail-closed on out-of-range domain).
+    mutable tuple_ws: |ct|::ConsecutiveTuplesWorkspace;
+    tuple_ws.domain_count = 0u64;
+    tuple_ws.entry_count = 0u64;
+    let empty_views: [u16; 0] = [];
+    let empty_masks: [u64; 0] = [];
+    let t_score: |ct|::TupleScore = |hae|::ha_score_view_consecutive_mask(@tuple_ws, 0u64, 0u64, @empty_views[..], @empty_masks[..], @empty_views[..]);
+    require_ok(t_score.matched == 0u64 && t_score.feasible == 0u64);
+
+    // 3. domain: live-range point ordering and minimum.
+    let p_early: |dm|::LiveRangePoint = |dm|::LiveRangePoint { block: 1u32, step: 2u32 };
+    let p_late: |dm|::LiveRangePoint = |dm|::LiveRangePoint { block: 1u32, step: 5u32 };
+    require_ok(|hae|::ha_point_lt(p_early, p_late) && !|hae|::ha_point_lt(p_late, p_early));
+    let p_min: |dm|::LiveRangePoint = |hae|::ha_point_min(p_late, p_early);
+    require_ok(p_min.block == 1u32 && p_min.step == 2u32);
+
+    // 4. exact_home_solver: interfering views vs disjoint views, and early overlap.
+    let v_a: |es|::ViewSpec = |es|::ViewSpec { read_mask: 1u64, write_mask: 1u64, saved_mask: 0u64 };
+    let v_b: |es|::ViewSpec = |es|::ViewSpec { read_mask: 2u64, write_mask: 2u64, saved_mask: 0u64 };
+    require_ok(|hae|::ha_views_interfere(v_a, v_a) && !|hae|::ha_views_interfere(v_a, v_b));
+    require_ok(|hae|::ha_early_overlaps(v_a, v_a) && !|hae|::ha_early_overlaps(v_a, v_b));
+
+    // 5. physical_requirement_and_two_address: matching spans pass; mismatched vreg fails closed.
+    let req_ok: |pt|::PhysicalReqFacts = |pt|::PhysicalReqFacts {
+        legality_vreg: 3u32,
+        legality_class: 1u16,
+        range_vreg: 3u32,
+        range_class: 1u16,
+        span_count: 1u32,
+        entry_transition_count: 0u32,
+        early_clobber_point_count: 0u32,
+        occurrence_count: 1u32,
+        fragment_count: 0u32,
+        edge_connector_count: 0u32,
+        fixed_constraint_count: 0u32
+    };
+    mutable req_bad: |pt|::PhysicalReqFacts = req_ok;
+    req_bad.range_vreg = 4u32;
+    let no_words: [u64; 0] = [];
+    require_ok(|hae|::ha_validate_physical_requirement(req_ok, @no_words[..], false) == |pt|::REQ_OK);
+    require_ok(|hae|::ha_validate_physical_requirement(req_bad, @no_words[..], false) == |pt|::REQ_ERR_VREG_MISMATCH);
+
+    // 6. placement: packed selection key preserves domain index and cross-class affinity matching.
+    let key: u64 = |hae|::ha_pack_selection_key(3u8, 2u16, 17u32, 9u16);
+    require_ok(|hae|::ha_packed_key_domain_index(key) == 9u64);
+    let phys_views: [|pl|::PhysicalViewUnit; 2] = [
+        |pl|::PhysicalViewUnit { class_id: 1u16, has_base_unit: true, base_unit: 0u16 },
+        |pl|::PhysicalViewUnit { class_id: 2u16, has_base_unit: true, base_unit: 0u16 }
+    ];
+    require_ok(|hae|::ha_affinity_views_match(@phys_views[..], 0u16, 1u16));
+    require_ok(!|hae|::ha_affinity_views_match(@phys_views[..], 0u16, 9u16));
+
+    // 7. prepared_affinities: loop depth weights double up to 16.
+    let depths: [u32; 3] = [0u32, 2u32, 5u32];
+    require_ok(|hae|::ha_affinity_weight_for_block(@depths[..], 0u32) == 1u16);
+    require_ok(|hae|::ha_affinity_weight_for_block(@depths[..], 1u32) == 4u16);
+    require_ok(|hae|::ha_affinity_weight_for_block(@depths[..], 2u32) == 16u16);
+
+    // 8. prepared_conflicts: pack/unpack neighbor preserves id and relation pair.
+    let pair: |pc|::DomainPair = |pc|::DomainPair { interferes: true, left_defines: true, right_defines: false };
+    let packed: u32 = |hae|::ha_pack_neighbor(42u32, pair);
+    let unpacked: |pc|::DomainPair = |hae|::ha_neighbor_pair(packed);
+    require_ok(|hae|::ha_neighbor_id(packed) == 42u32 && unpacked.interferes && unpacked.left_defines && !unpacked.right_defines);
+
+    // 9. preservation_preference: neutral model picks lowest available view and VIEW_INVALID on empty mask.
+    let model: |pp|::PreservationModel = |pp|::neutral_preservation_model();
+    require_ok(|hae|::ha_pick_preferred_view(model, 6u64, 0u64) == 1u16);
+    require_ok(|hae|::ha_pick_preferred_view(model, 0u64, 0u64) == |pp|::VIEW_INVALID);
+
+    // 10. production: single-domain scalar placement succeeds; zero-domain-mask fails closed.
+    mutable prob: |es|::SolverProblem;
+    prob.view_count = 1u64;
+    prob.domain_count = 1u64;
+    prob.interference_len = 0u64;
+    prob.early_len = 0u64;
+    prob.copies_len = 0u64;
+    prob.views[0u64] = v_a;
+    prob.domain_masks[0u64] = 1u64;
+    mutable placed_homes: [u64; 1] = [0u64];
+    require_ok(|hae|::ha_place_scalar_homes(@prob, @mutable placed_homes[..]) && placed_homes[0u64] == 0u64);
+    prob.domain_masks[0u64] = 0u64;
+    require_ok(!|hae|::ha_place_scalar_homes(@prob, @mutable placed_homes[..]));
+
+    // 11. recolor: assign_domain_home writes leader and extra members.
+    let rdom: |rc|::RecolorDomain = |rc|::RecolorDomain {
+        leader_vreg: 0u32,
+        members_start: 0u32,
+        members_len: 1u32,
+        candidates_mask: 1u64,
+        conflicts_start: 0u32,
+        conflicts_len: 0u32,
+        affinities_start: 0u32,
+        affinities_len: 0u32
+    };
+    let extras: [u32; 1] = [2u32];
+    mutable rc_homes: [u16; 3] = [0u16, 0u16, 0u16];
+    |hae|::ha_assign_domain_home(rdom, @extras[..], 7u16, @mutable rc_homes[..]);
+    require_ok(rc_homes[0u64] == 7u16 && rc_homes[1u64] == 0u16 && rc_homes[2u64] == 7u16);
+
+    // 12. same_home: root lookup resolves merged leader and reports multi-member component.
+    let regs: [u32; 2] = [5u32, 9u32];
+    let roots: [u32; 10] = [
+        |sh|::ROOT_UNASSIGNED,
+        |sh|::ROOT_UNASSIGNED,
+        |sh|::ROOT_UNASSIGNED,
+        |sh|::ROOT_UNASSIGNED,
+        |sh|::ROOT_UNASSIGNED,
+        0u32,
+        |sh|::ROOT_UNASSIGNED,
+        |sh|::ROOT_UNASSIGNED,
+        |sh|::ROOT_UNASSIGNED,
+        0u32
+    ];
+    let offsets: [u32; 3] = [0u32, 2u32, 2u32];
+    require_ok(|hae|::ha_same_home_leader(@regs[..], 2u64, @roots[..], 9u32) == 5u32);
+    require_ok(|hae|::ha_same_home_has_multiple_members(2u64, @roots[..], @offsets[..], 9u32));
+    require_ok(!|hae|::ha_same_home_has_multiple_members(2u64, @roots[..], @offsets[..], 1u32));
 }

@@ -1,0 +1,168 @@
+// Package facade wiring all 12 Stage 03 `home_assignment` modules
+// (`chordal_structure`, `consecutive_tuples`, `domain`, `exact_home_solver`,
+// `physical_requirement_and_two_address`, `placement`, `prepared_affinities`,
+// `prepared_conflicts`, `preservation_preference`, `production`, `recolor`,
+// `same_home`) behind a single package entrypoint.
+
+use chordal_structure.omg as cs;
+use consecutive_tuples.omg as ct;
+use domain.omg as dm;
+use exact_home_solver.omg as es;
+use physical_requirement_and_two_address.omg as pt;
+use placement.omg as pl;
+use prepared_affinities.omg as pa;
+use prepared_conflicts.omg as pc;
+use preservation_preference.omg as pp;
+use production.omg as prod;
+use recolor.omg as rc;
+use same_home.omg as sh;
+
+public machine ha_build_chordal_graph(
+    vertex_ids: @[u64],
+    edges: @[|cs|::GraphEdge]
+) -> |cs|::ChordalGraph {
+    |cs|::build_chordal_graph(vertex_ids, edges)
+}
+
+public machine ha_score_view_consecutive_mask(
+    ws: @|ct|::ConsecutiveTuplesWorkspace,
+    domain_index: u64,
+    class_pos: u64,
+    class_views: @[u16],
+    viable_masks: @[u64],
+    homes: @[u16]
+) -> |ct|::TupleScore {
+    |ct|::score_view_consecutive_mask(ws, domain_index, class_pos, class_views, viable_masks, homes)
+}
+
+public machine ha_point_lt(
+    a: |dm|::LiveRangePoint,
+    b: |dm|::LiveRangePoint
+) -> bool {
+    |dm|::point_lt(a, b)
+}
+
+public machine ha_point_min(
+    a: |dm|::LiveRangePoint,
+    b: |dm|::LiveRangePoint
+) -> |dm|::LiveRangePoint {
+    |dm|::point_min(a, b)
+}
+
+public machine ha_views_interfere(
+    left_view: |es|::ViewSpec,
+    right_view: |es|::ViewSpec
+) -> bool {
+    |es|::views_interfere(left_view, right_view)
+}
+
+public machine ha_early_overlaps(
+    def_view: |es|::ViewSpec,
+    use_view: |es|::ViewSpec
+) -> bool {
+    |es|::early_overlaps(def_view, use_view)
+}
+
+public machine ha_validate_physical_requirement(
+    facts: |pt|::PhysicalReqFacts,
+    referenced_words: @[u64],
+    has_referenced_table: bool
+) -> u8 {
+    |pt|::validate_physical_requirement(facts, referenced_words, has_referenced_table)
+}
+
+public machine ha_pack_selection_key(
+    viable: u8,
+    degree: u16,
+    first_point: u32,
+    domain_index: u16
+) -> u64 {
+    |pl|::pack_selection_key(viable, degree, first_point, domain_index)
+}
+
+public machine ha_packed_key_domain_index(
+    key: u64
+) -> u64 {
+    |pl|::packed_key_domain_index(key)
+}
+
+public machine ha_affinity_views_match(
+    views: @[|pl|::PhysicalViewUnit],
+    left_view: u16,
+    right_view: u16
+) -> bool {
+    |pl|::affinity_views_match(views, left_view, right_view)
+}
+
+public machine ha_affinity_weight_for_block(
+    block_depths: @[u32],
+    block_index: u32
+) -> u16 {
+    |pa|::affinity_weight_for_block(block_depths, block_index)
+}
+
+public machine ha_pack_neighbor(
+    neighbor: u32,
+    pair: |pc|::DomainPair
+) -> u32 {
+    |pc|::pack_neighbor(neighbor, pair)
+}
+
+public machine ha_neighbor_id(
+    packed: u32
+) -> u32 {
+    |pc|::neighbor_id(packed)
+}
+
+public machine ha_neighbor_pair(
+    packed: u32
+) -> |pc|::DomainPair {
+    |pc|::neighbor_pair(packed)
+}
+
+public machine ha_pick_preferred_view(
+    model: |pp|::PreservationModel,
+    mask: u64,
+    used_mask: u64
+) -> u16 {
+    |pp|::pick_preferred_view(model, mask, used_mask)
+}
+
+public machine ha_place_scalar_homes(
+    problem: @|es|::SolverProblem,
+    homes: @mutable [u64]
+) -> bool {
+    |prod|::place_scalar_homes(problem, homes)
+}
+
+public machine ha_assign_domain_home(
+    domain: |rc|::RecolorDomain,
+    extra_members: @[u32],
+    view: u16,
+    homes: @mutable [u16]
+) {
+    |rc|::assign_domain_home(domain, extra_members, view, homes);
+}
+
+public machine ha_same_home_leader(
+    registers: @[u32],
+    reg_count: u64,
+    root_by_id: @[u32],
+    vreg: u32
+) -> u32
+    requires reg_count <=
+    registers.length
+{
+    |sh|::same_home_leader(registers, reg_count, root_by_id, vreg)
+}
+
+public machine ha_same_home_has_multiple_members(
+    reg_count: u64,
+    root_by_id: @[u32],
+    member_offsets: @[u32],
+    vreg: u32
+) -> bool
+    requires member_offsets.length > reg_count
+{
+    |sh|::same_home_has_multiple_members(reg_count, root_by_id, member_offsets, vreg)
+}
