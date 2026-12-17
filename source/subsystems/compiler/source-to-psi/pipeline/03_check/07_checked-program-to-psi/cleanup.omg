@@ -248,8 +248,17 @@ public machine branch_discards(
             settle || pending.count == 0 -> carry_edge(input, roots, flow, target, InheritedLocals { .. }),
             target == 0 || block >= program.blocks.length -> false,
             _ -> {
-                let kind: u8 = program.blocks[block].terminator_kind;
-                (kind == |ir|::TERM_RETURN || kind == |ir|::TERM_BRANCH || kind == |ir|::TERM_JUMP) && carry_edge(input, roots, flow, target, pending)
+                let arm: |ir|::LoweredBlock = program.blocks[block];
+                // Only a value-producing arm supplies a continuation argument.
+                // A bare jump cannot extend the lifetime of a borrowed resident.
+                let supplies: bool = arm.terminator_kind == |ir|::TERM_JUMP && arm.term_val_a != |ir|::VALUE_NONE;
+                (arm.terminator_kind == |ir|::TERM_RETURN || arm.terminator_kind == |ir|::TERM_BRANCH || supplies) && carry_edge(
+                    input,
+                    roots,
+                    flow,
+                    target,
+                    pending
+                )
             }
         }
     }
