@@ -729,6 +729,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 scalar_type: ScalarType::Integer(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_),
                 ..
             } => true,
+            StorageShape::AtomicCell(_, qual) => qual.is_none(),
             StorageShape::FixedArray { element, .. } => {
                 self.record_has_zero_representation(*element, depth + 1)
             }
