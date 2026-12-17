@@ -1,10 +1,11 @@
-// Unified entrypoints for all 4 `selected_analyses_live_ranges` modules:
-// `constraints_and_affinities`, `fragments`, `interference`, and
-// `virtual_interferences`.
+// Unified entrypoints for all 5 `selected_analyses_live_ranges` modules:
+// `constraints_and_affinities`, `fragments`, `interference`,
+// `scalar_ranges`, and `virtual_interferences`.
 
 use constraints_and_affinities.omg as ca;
 use fragments.omg as fr;
 use interference.omg as intf;
+use scalar_ranges.omg as sr;
 use virtual_interferences.omg as vi;
 
 // 1. constraints_and_affinities.omg
@@ -44,4 +45,45 @@ public machine lr_vi_contains_sorted(
     pair: |intf|::InterferencePair
 ) -> bool {
     |vi|::vi_contains_sorted(lower_ids, run_ends, higher_ids, header, pair)
+}
+
+// 5. scalar_ranges.omg
+public machine lr_compute_scalar_ranges(
+    blocks: @[|sr|::ScalarBlockSpan],
+    block_count: u64,
+    block_params: @[u64],
+    insts: @[|sr|::ScalarInstSpan],
+    inst_reads: @[u64],
+    succs: @[u64],
+    pred_head: @mutable [u32],
+    pred_nodes: @mutable [|sr|::PredEdgeNode],
+    call_offsets: @mutable [u32],
+    call_points: @mutable [u32],
+    definitions: @mutable [|sr|::ScalarEvent],
+    reads: @mutable [|sr|::ScalarEvent],
+    ends: @mutable [u32],
+    touched: @mutable [u32],
+    out_domains: @mutable [|fr|::BlockPointDomain],
+    out_vregs: @mutable [|sr|::ScalarVregSummary],
+    out_frags: @mutable [|fr|::LiveRangeFragment]
+) -> |sr|::ScalarRangesOutcome {
+    |sr|::compute_scalar_ranges(
+        blocks,
+        block_count,
+        block_params,
+        insts,
+        inst_reads,
+        succs,
+        pred_head,
+        pred_nodes,
+        call_offsets,
+        call_points,
+        definitions,
+        reads,
+        ends,
+        touched,
+        out_domains,
+        out_vregs,
+        out_frags
+    )
 }

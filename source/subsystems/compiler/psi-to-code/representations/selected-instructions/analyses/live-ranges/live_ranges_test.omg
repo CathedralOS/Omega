@@ -1,6 +1,7 @@
 use fragments.omg as fr;
 use interference.omg as intf;
 use constraints_and_affinities.omg as ca;
+use scalar_ranges.omg as sr;
 use virtual_interferences.omg as vi;
 use live_ranges_entrypoints.omg as lre;
 
@@ -754,4 +755,264 @@ public machine test_wired_all_live_ranges_entrypoints(
     mutable hdr: |vi|::VirtualInterferencesHeader;
     let pair: |intf|::InterferencePair = |intf|::InterferencePair { lower: 1u32, higher: 2u32 };
     require_true(!|lre|::lr_vi_contains_sorted(@empty_u32[..], @empty_u64[..], @empty_u32[..], hdr, pair));
+
+    // 5. scalar_ranges.omg (empty CFG produces OK with 0 vregs)
+    let empty_blocks: [|sr|::ScalarBlockSpan; 0] = [];
+    let empty_insts: [|sr|::ScalarInstSpan; 0] = [];
+    mutable p_head: [u32; 1];
+    mutable p_nodes: [|sr|::PredEdgeNode; 1];
+    mutable c_offsets: [u32; 1];
+    mutable c_points: [u32; 1];
+    mutable defs: [|sr|::ScalarEvent; 1];
+    mutable reads: [|sr|::ScalarEvent; 1];
+    mutable ends: [u32; 1];
+    mutable touched: [u32; 1];
+    mutable domains: [|fr|::BlockPointDomain; 1];
+    mutable vregs: [|sr|::ScalarVregSummary; 1];
+    mutable frags: [|fr|::LiveRangeFragment; 1];
+    let sr_empty: |sr|::ScalarRangesOutcome = |lre|::lr_compute_scalar_ranges(
+        @empty_blocks[..],
+        0u64,
+        @empty_u64[..],
+        @empty_insts[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable p_head[..],
+        @mutable p_nodes[..],
+        @mutable c_offsets[..],
+        @mutable c_points[..],
+        @mutable defs[..],
+        @mutable reads[..],
+        @mutable ends[..],
+        @mutable touched[..],
+        @mutable domains[..],
+        @mutable vregs[..],
+        @mutable frags[..]
+    );
+    require_true(sr_empty.status == |sr|::SCALAR_OK && sr_empty.vreg_count == 0u64 && sr_empty.frag_count == 0u64);
+}
+
+public machine test_scalar_ranges_diamond_backedge_call_crossing_and_fail_closed(
+    bufs: @mutable LiveRangesTestBufs
+)
+    satisfies LiveRangesTests::run
+    crashes? Trap
+{
+    bufs.carried[0u64] = true;
+    // Exact 4-block diamond + backedge CFG mirroring Rust `scalar.rs::tests::diamond_backedge_and_call_boundary_crossing`:
+    // Block 0 (src=1): param v1; inst0 def v2; inst1 call reads [v2], writes v3 -> succs [2, 3]
+    // Block 1 (src=2): inst2 reads [v1] -> succs [4]
+    // Block 2 (src=3): inst3 reads [v3] -> succs [4]
+    // Block 3 (src=4): inst4 reads [v1] -> succs [2]
+    let blocks: [|sr|::ScalarBlockSpan; 4] = [
+        |sr|::ScalarBlockSpan {
+            source_block: 1u64,
+            param_start: 0u32,
+            param_len: 1u32,
+            inst_start: 0u32,
+            inst_len: 2u32,
+            succ_start: 0u32,
+            succ_len: 2u32
+        },
+        |sr|::ScalarBlockSpan {
+            source_block: 2u64,
+            param_start: 0u32,
+            param_len: 0u32,
+            inst_start: 2u32,
+            inst_len: 1u32,
+            succ_start: 2u32,
+            succ_len: 1u32
+        },
+        |sr|::ScalarBlockSpan {
+            source_block: 3u64,
+            param_start: 0u32,
+            param_len: 0u32,
+            inst_start: 3u32,
+            inst_len: 1u32,
+            succ_start: 3u32,
+            succ_len: 1u32
+        },
+        |sr|::ScalarBlockSpan {
+            source_block: 4u64,
+            param_start: 0u32,
+            param_len: 0u32,
+            inst_start: 4u32,
+            inst_len: 1u32,
+            succ_start: 4u32,
+            succ_len: 1u32
+        }
+    ];
+    let params: [u64; 1] = [1u64];
+    let insts: [|sr|::ScalarInstSpan; 5] = [
+        |sr|::ScalarInstSpan {
+            read_start: 0u32,
+            read_len: 0u32,
+            has_write: true,
+            write_value: 2u64,
+            is_call: false
+        },
+        |sr|::ScalarInstSpan {
+            read_start: 0u32,
+            read_len: 1u32,
+            has_write: true,
+            write_value: 3u64,
+            is_call: true
+        },
+        |sr|::ScalarInstSpan {
+            read_start: 1u32,
+            read_len: 1u32,
+            has_write: false,
+            write_value: 0u64,
+            is_call: false
+        },
+        |sr|::ScalarInstSpan {
+            read_start: 2u32,
+            read_len: 1u32,
+            has_write: false,
+            write_value: 0u64,
+            is_call: false
+        },
+        |sr|::ScalarInstSpan {
+            read_start: 3u32,
+            read_len: 1u32,
+            has_write: false,
+            write_value: 0u64,
+            is_call: false
+        }
+    ];
+    let inst_reads: [u64; 4] = [2u64, 1u64, 3u64, 1u64];
+    let succs: [u64; 5] = [2u64, 3u64, 4u64, 4u64, 2u64];
+
+    mutable p_head: [u32; 4];
+    mutable p_nodes: [|sr|::PredEdgeNode; 8];
+    mutable c_offsets: [u32; 5];
+    mutable c_points: [u32; 4];
+    mutable defs: [|sr|::ScalarEvent; 4];
+    mutable reads: [|sr|::ScalarEvent; 8];
+    mutable ends: [u32; 4];
+    mutable touched: [u32; 4];
+    mutable domains: [|fr|::BlockPointDomain; 4];
+    mutable vregs: [|sr|::ScalarVregSummary; 4];
+    mutable frags: [|fr|::LiveRangeFragment; 16];
+
+    let ok: |sr|::ScalarRangesOutcome = |lre|::lr_compute_scalar_ranges(
+        @blocks[..],
+        4u64,
+        @params[..],
+        @insts[..],
+        @inst_reads[..],
+        @succs[..],
+        @mutable p_head[..],
+        @mutable p_nodes[..],
+        @mutable c_offsets[..],
+        @mutable c_points[..],
+        @mutable defs[..],
+        @mutable reads[..],
+        @mutable ends[..],
+        @mutable touched[..],
+        @mutable domains[..],
+        @mutable vregs[..],
+        @mutable frags[..]
+    );
+    require_true(ok.status == |sr|::SCALAR_OK && ok.block_count == 4u64 && ok.vreg_count == 3u64 && ok.frag_count == 7u64);
+    // v1 crosses call at point 4 in block 0; v2 dies at call; v3 defined by call.
+    require_true(vregs[0u64].value == 1u64 && vregs[0u64].frag_len == 4u32 && vregs[0u64].crosses_call);
+    require_true(vregs[1u64].value == 2u64 && vregs[1u64].frag_len == 1u32 && !vregs[1u64].crosses_call);
+    require_true(vregs[2u64].value == 3u64 && vregs[2u64].frag_len == 2u32 && !vregs[2u64].crosses_call);
+    // Verify exact fragment bounds for v2 [2, 4) in block 0 and v3 [4, 5) in block 0 + [0, 2) in block 2.
+    require_true(frags[4u64].block == 0u32 && frags[4u64].start == 2u32 && frags[4u64].end == 4u32);
+    require_true(frags[5u64].block == 0u32 && frags[5u64].start == 4u32 && frags[5u64].end == 5u32);
+    require_true(frags[6u64].block == 2u32 && frags[6u64].start == 0u32 && frags[6u64].end == 2u32);
+
+    // Negative twin 1: missing successor fails closed with SCALAR_ERR_MISSING_SUCCESSOR.
+    let bad_succs: [u64; 5] = [99u64, 3u64, 4u64, 4u64, 2u64];
+    let r_miss: |sr|::ScalarRangesOutcome = |lre|::lr_compute_scalar_ranges(
+        @blocks[..],
+        4u64,
+        @params[..],
+        @insts[..],
+        @inst_reads[..],
+        @bad_succs[..],
+        @mutable p_head[..],
+        @mutable p_nodes[..],
+        @mutable c_offsets[..],
+        @mutable c_points[..],
+        @mutable defs[..],
+        @mutable reads[..],
+        @mutable ends[..],
+        @mutable touched[..],
+        @mutable domains[..],
+        @mutable vregs[..],
+        @mutable frags[..]
+    );
+    require_true(r_miss.status == |sr|::SCALAR_ERR_MISSING_SUCCESSOR && r_miss.error_value == 99u64);
+
+    // Negative twin 2: duplicate definition fails closed with SCALAR_ERR_DUPLICATE_DEF.
+    let dup_blocks: [|sr|::ScalarBlockSpan; 1] = [|sr|::ScalarBlockSpan { source_block: 1u64, param_start: 0u32, param_len: 2u32, inst_start: 0u32, inst_len: 0u32, succ_start: 0u32, succ_len: 0u32 }];
+    let dup_params: [u64; 2] = [5u64, 5u64];
+    let r_dup: |sr|::ScalarRangesOutcome = |lre|::lr_compute_scalar_ranges(
+        @dup_blocks[..],
+        1u64,
+        @dup_params[..],
+        @insts[..],
+        @inst_reads[..],
+        @succs[..],
+        @mutable p_head[..],
+        @mutable p_nodes[..],
+        @mutable c_offsets[..],
+        @mutable c_points[..],
+        @mutable defs[..],
+        @mutable reads[..],
+        @mutable ends[..],
+        @mutable touched[..],
+        @mutable domains[..],
+        @mutable vregs[..],
+        @mutable frags[..]
+    );
+    require_true(r_dup.status == |sr|::SCALAR_ERR_DUPLICATE_DEF && r_dup.error_value == 5u64);
+
+    // Negative twin 3: undefined read fails closed with SCALAR_ERR_UNDEFINED_READ.
+    let undef_reads: [u64; 4] = [2u64, 1u64, 77u64, 1u64];
+    let r_undef: |sr|::ScalarRangesOutcome = |lre|::lr_compute_scalar_ranges(
+        @blocks[..],
+        4u64,
+        @params[..],
+        @insts[..],
+        @undef_reads[..],
+        @succs[..],
+        @mutable p_head[..],
+        @mutable p_nodes[..],
+        @mutable c_offsets[..],
+        @mutable c_points[..],
+        @mutable defs[..],
+        @mutable reads[..],
+        @mutable ends[..],
+        @mutable touched[..],
+        @mutable domains[..],
+        @mutable vregs[..],
+        @mutable frags[..]
+    );
+    require_true(r_undef.status == |sr|::SCALAR_ERR_UNDEFINED_READ && r_undef.error_value == 77u64);
+
+    // Negative twin 4: undersized pred_nodes buffer fails closed with SCALAR_ERR_CAPACITY.
+    let r_cap: |sr|::ScalarRangesOutcome = |lre|::lr_compute_scalar_ranges(
+        @blocks[..],
+        4u64,
+        @params[..],
+        @insts[..],
+        @inst_reads[..],
+        @succs[..],
+        @mutable p_head[..],
+        @mutable p_nodes[0u64..2u64],
+        @mutable c_offsets[..],
+        @mutable c_points[..],
+        @mutable defs[..],
+        @mutable reads[..],
+        @mutable ends[..],
+        @mutable touched[..],
+        @mutable domains[..],
+        @mutable vregs[..],
+        @mutable frags[..]
+    );
+    require_true(r_cap.status == |sr|::SCALAR_ERR_CAPACITY);
 }
