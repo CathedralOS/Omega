@@ -1,0 +1,62 @@
+// Package facade wiring all 7 canonical `compiler_build_model` modules:
+// `accounting`, `admission`, `behavior_exclusions`, `contracts`, `receipts`,
+// `values`, and `work`.
+
+use accounting.omg as acc;
+use admission.omg as adm;
+use behavior_exclusions.omg as be;
+use contracts.omg as c;
+use receipts.omg as rec;
+use values.omg as val;
+use work.omg as wk;
+
+public machine bm_sponsor_new(
+    sponsor_id: u64,
+    limits: |c|::BuildEvaluationSponsorLimits,
+    measurement: |c|::EvaluationMeasurementIdentity,
+    out: @mutable |acc|::BuildEvaluationSponsor
+) -> u8 {
+    |acc|::sponsor_new(sponsor_id, limits, measurement, out)
+}
+
+public machine bm_require_admitted_invocation(
+    receipt: |adm|::AdmittedEvaluationReceipt,
+    artifact_id: u64,
+    has_target: bool,
+    target_id: u64,
+    declaration_id: u64
+) -> u8 {
+    |adm|::require_admitted_invocation(receipt, artifact_id, has_target, target_id, declaration_id)
+}
+
+public machine bm_source_span_eq(
+    a: |be|::SourceSpanRecord,
+    b: |be|::SourceSpanRecord
+) -> bool {
+    |be|::source_span_eq(a, b)
+}
+
+public machine bm_measurement_current(
+) -> |c|::EvaluationMeasurementIdentity {
+    |c|::measurement_current()
+}
+
+public machine bm_preparations_add(
+    preps: @mutable |rec|::DependencyPreparations,
+    item: |rec|::DependencyPreparation
+) -> bool {
+    |rec|::preparations_add(preps, item)
+}
+
+public machine bm_behavior_exclusion_publish(
+    authored: |val|::AuthoredBehaviorExclusion
+) -> |val|::PublishBehaviorExclusionResult {
+    |val|::behavior_exclusion_publish(authored)
+}
+
+public machine bm_unsponsored_meter(
+    has_quantum: bool,
+    quantum: u64
+) -> |wk|::EvaluationWorkMeter {
+    |wk|::unsponsored_meter(has_quantum, quantum)
+}

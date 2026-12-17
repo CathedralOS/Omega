@@ -1748,3 +1748,71 @@ public machine test_wired_provider_plan_admission_and_closure_recovery(
     );
     require_true(bound_fail.status == |prov|::CLOSURE_VERIFY_ERR_REACH_UPPER_BOUND);
 }
+
+public machine test_wired_all_direct_build_providers_modules(
+    bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap
+{
+    require_true(|pe|::prov_role_canonical_tag(|acc|::ROLE_CONSOLE_IO) != |acc|::ROLE_INVALID);
+    let good_usage: |eb|::EvaluatedBindingUsage = |eb|::EvaluatedBindingUsage {
+        usage_schema_version: 1u32,
+        step_schedule_marker: 1u32,
+        work_units: 5u64,
+        work_budget: 10u64,
+        build_log_bytes: 0u64,
+        filesystem_operation_attempts: 0u64,
+        peak_live_cells: 0u64,
+        peak_live_text_bytes: 0u64,
+        result_cells: 0u64,
+        result_text_bytes: 0u64
+    };
+    require_true(|pe|::prov_evaluated_binding_usage_validate(@good_usage) == |eb|::EVAL_BIND_OK);
+    let empty_st: |pl|::ShortText = |pe|::prov_empty_short_text();
+    require_true(empty_st.len == 0u64);
+    let empty_u64: [u64; 0] = [];
+    mutable ext_apps: [|cr|::ExternalApplicationCheck; 8];
+    mutable svcs: [u64; 8];
+    mutable specs: [|cr|::SpecializationFilterRow; 8];
+    let bad_cmp: |cr|::CandidateRecoveryComparison = |cr|::CandidateRecoveryComparison {
+        plans_preserved: false,
+        toolchain_identities_preserved: true,
+        all_recovered_identities_retained: true,
+        report_fingerprint_matches: true,
+        reach_resolutions_match: true,
+        specializations_match: true,
+        external_applications_match: true,
+        identity_table_matches: true
+    };
+    let crec: |prov|::ClosureRecoveryVerificationResult = |pe|::prov_recover_and_verify_provider_closure(
+        bad_cmp,
+        @empty_u64[..],
+        0u64,
+        @empty_u64[..],
+        0u64,
+        @empty_u64[..],
+        0u64,
+        ext_apps,
+        0u64,
+        svcs,
+        0u64,
+        svcs,
+        0u64,
+        specs,
+        0u64
+    );
+    require_true(crec.status == |prov|::CLOSURE_VERIFY_ERR_CANDIDATE);
+    let c1: |ri|::DomainCoordinate = |ri|::DomainCoordinate { arena_index: 1u32, generation: 0u32, semantic_id: 1u32 };
+    let c2: |ri|::DomainCoordinate = |ri|::DomainCoordinate { arena_index: 2u32, generation: 0u32, semantic_id: 1u32 };
+    require_true(|pe|::prov_domain_coord_cmp(c1, c1) == 0i8);
+    require_true(|pe|::prov_domain_coord_cmp(c1, c2) < 0i8);
+    let empty_meths: [|sel|::SchemaMethodSummary; 0] = [];
+    let empty_rows: [|sel|::PlanRowSummary; 0] = [];
+    require_true(|pe|::prov_validate_provider_plan_rows(0u64, 1u64, 1u64, true, @empty_meths[..], @empty_rows[..]) == |sel|::PLAN_ERR_EMPTY_IDENTITY);
+    mutable d1: [u8; 32];
+    d1[0u64] = 5u8;
+    let cp: |ss|::ServiceCallingPlan = |ss|::ServiceCallingPlan { report_fingerprint: 7u64, commitment: d1, promise: d1 };
+    require_true(|pe|::prov_calling_plan_agrees(@cp, @cp, |ss|::AGREE_EXACT_APPLICATION));
+    require_true(bufs.plan_a.name.len <= 64u64);
+}
