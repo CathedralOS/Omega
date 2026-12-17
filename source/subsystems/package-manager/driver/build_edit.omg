@@ -1,0 +1,1016 @@
+// Digest-bound, conservative edit planning for `build.omg` dependency
+// declarations.
+//
+// 1:1 port of:
+//   - `dependencies/declarations/dependencies/edit/edit.rs`
+//   - `dependencies/declarations/dependencies/edit/planning.rs`
+//   - `dependencies/declarations/editable_build/dependency_import.rs::manual_proposal`
+//   - `dependencies/declarations/dependencies/read/error.rs`
+//   - `transaction/planning.rs::proposed`
+//
+// Zero `terminates?`: every traversal uses a proved `terminates by` bound.
+
+use {pm_dependency_declarations_edit}/rendering_and_layout.omg as rendering;
+use {pm_dependency_declarations_projection}/projection_and_policy.omg as projection;
+use {wire}/record_views.omg as views;
+
+public data ManualReason [copy] {
+    case AcceptedRequestMissing;
+    case AcceptedRequestAmbiguous;
+    case NonCanonicalBuildSignature;
+    case NonCanonicalBuildBodyLayout;
+    case CandidateAlreadyPresent;
+    case GeneratedEditRejected;
+}
+
+public data EditPlanStatus [copy] {
+    case Unchanged;
+    case Automatic;
+    case Manual(reason: ManualReason);
+    case ExpectedGitDependency;
+    case InvalidBuild(error: u8);
+    case CapacityExceeded;
+}
+
+public data LayoutDiscovery [copy] {
+    case Found(layout: |rendering|::BuildLayout);
+    case NonCanonicalSignature;
+    case NonCanonicalBodyLayout;
+}
+
+public data DependencyRequest [copy] {
+    source_kind: u8;
+    has_alias: bool;
+    alias: |views|::FieldSpan;
+    primary: |views|::FieldSpan;
+    revision: |views|::FieldSpan;
+    selection_kind: u8;
+    selection_package: |views|::FieldSpan;
+}
+
+public data EditPlanOutcome [copy] {
+    status: EditPlanStatus;
+    expected_sha256: [u8; 32];
+    replacement_length: u64;
+    manual_current_length: u64;
+    manual_proposal_length: u64;
+    matched_row_index: u64;
+}
+
+public data GitManualPatchResult [copy] {
+    ok: bool;
+    current_length: u64;
+    proposal_length: u64;
+}
+
+machine empty_outcome(
+    status: EditPlanStatus,
+    digest: [u8; 32]
+) -> EditPlanOutcome {
+    EditPlanOutcome {
+        status: status,
+        expected_sha256: digest,
+        replacement_length: 0u64,
+        manual_current_length: 0u64,
+        manual_proposal_length: 0u64,
+        matched_row_index: 0u64
+    }
+}
+
+public machine manual_reason_message(
+    reason: ManualReason
+) -> @[u8] {
+    match reason {
+        ManualReason::NonCanonicalBuildSignature -> "dependency editing requires one mutable BuildPlan parameter on the free build machine",
+        ManualReason::NonCanonicalBuildBodyLayout -> "the build entry closing brace has a noncanonical inline layout",
+        ManualReason::AcceptedRequestMissing -> "the accepted dependency row is not present in the current build projection",
+        ManualReason::AcceptedRequestAmbiguous -> "the accepted dependency row occurs more than once in the current build projection",
+        ManualReason::CandidateAlreadyPresent -> "the candidate dependency row is already present separately from the accepted row",
+        ManualReason::GeneratedEditRejected -> "the generated source did not project to the exact requested dependency rows"
+    }
+}
+
+public machine projection_error_message(
+    error_code: u8
+) -> @[u8] {
+    match error_code {
+        |projection|::ERR_AUTHORED_VOCABULARY -> "package build must not declare toolchain dependency vocabulary",
+        |projection|::ERR_SCOPED_BUILD_MACHINE -> "package build machine must be free, not scoped",
+        |projection|::ERR_DUPLICATE_BUILD_MACHINES -> "package build declares `build` more than once",
+        |projection|::ERR_MISSING_BUILD_MACHINE -> "no free Build entry to edit",
+        |projection|::ERR_INVALID_BUILD_MACHINE -> "package build must be a bodyful, unscoped, nontarget, nongeneric ordinary machine",
+        |projection|::ERR_MISSING_BUILD_ENTRY -> "package build machine has no callable entry",
+        |projection|::ERR_INVALID_BUILD_PARAMETER -> "package build machine requires one parameter of type `@mutable BuildPlan`",
+        |projection|::ERR_WRONG_DEPENDENCY_RECEIVER ->
+            "dependency request must use a static Build call with the root build machine's first parameter as its first operand",
+        |projection|::ERR_WRONG_DEPENDENCY_ARGUMENTS ->
+            "an editable product registration takes a literal Source or a fresh dependency description. Build-scope registrations take a description, and staged options need a source edit",
+        |projection|::ERR_UNSUPPORTED_DEPENDENCY_SHAPE ->
+            "automatic dependency editing requires unconditional root Build registrations of a literal Source or a fresh dependency description. A configured alias must immediately precede registration, and options or computed registrations need a source edit",
+        |projection|::ERR_SOURCE_NOT_LITERAL -> "dependency source must be a direct `Source::Bundled`, `Source::Path`, or `Source::Git` literal",
+        |projection|::ERR_WRONG_SOURCE_TYPE -> "dependency source literal must construct `Source`",
+        |projection|::ERR_MISSING_SOURCE_CASE -> "dependency source must select the `Source::Bundled`, `Source::Path`, or `Source::Git` case",
+        |projection|::ERR_WRONG_SOURCE_FIELDS -> "dependency source literal has noncanonical fields",
+        |projection|::ERR_UNSUPPORTED_SOURCE_CASE -> "unsupported dependency source case",
+        |projection|::ERR_SOURCE_FIELD_NOT_STRING -> "dependency source field must be a direct string literal",
+        |projection|::ERR_SOURCE_FIELD_NOT_UTF8 -> "dependency source field must contain UTF-8 bytes",
+        |projection|::ERR_SELECTION_NOT_LITERAL -> "Git package selection must be a direct `PackageSelection::Root` or `PackageSelection::Named` literal",
+        |projection|::ERR_WRONG_SELECTION_TYPE -> "Git package selection literal must construct `PackageSelection`",
+        |projection|::ERR_MISSING_SELECTION_CASE -> "Git package selection must select `PackageSelection::Root` or `PackageSelection::Named`",
+        |projection|::ERR_WRONG_SELECTION_FIELDS -> "Git package selection literal has noncanonical fields",
+        |projection|::ERR_UNSUPPORTED_SELECTION_CASE -> "unsupported Git package selection case",
+        |projection|::ERR_INVALID_SELECTED_PACKAGE -> "selected package must use canonical snake_case spelling",
+        |projection|::ERR_ALIAS_NOT_STRING -> "dependency alias must be a direct string literal",
+        |projection|::ERR_ALIAS_NOT_UTF8 -> "dependency alias must contain UTF-8 bytes",
+        |projection|::ERR_INVALID_ALIAS -> "dependency alias must use snake_case Omega identifier spelling",
+        _ -> "package build exceeds hosted declaration projection capacity"
+    }
+}
+
+machine bytes_equal_loop(
+    left_bytes: @[u8],
+    right_bytes: @[u8],
+    byte_index: u64
+) -> bool
+    requires left_bytes.length == right_bytes.length
+    requires byte_index <= left_bytes.length
+    terminates by left_bytes.length - byte_index
+{
+    transition byte_index < left_bytes.length {
+        false -> true,
+        true ->
+            match left_bytes[byte_index] == right_bytes[byte_index] {
+                true -> bytes_equal_loop(left_bytes, right_bytes, byte_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine bytes_equal(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool {
+    transition left_bytes.length == right_bytes.length {
+        false -> false,
+        true -> bytes_equal_loop(left_bytes, right_bytes, 0u64)
+    }
+}
+
+machine text_span_equals_bytes(
+    pool: @[u8],
+    span: |projection|::TextSpan,
+    expected: @[u8]
+) -> bool {
+    let start: u64 = span.start;
+    let length: u64 = span.len;
+    transition start <= pool.length && length <= pool.length - start {
+        false -> false,
+        true -> bytes_equal(@pool[start..start + length], expected)
+    }
+}
+
+machine text_spans_equal(
+    left_pool: @[u8],
+    left_span: |projection|::TextSpan,
+    right_pool: @[u8],
+    right_span: |projection|::TextSpan
+) -> bool {
+    let left_start: u64 = left_span.start;
+    let left_length: u64 = left_span.len;
+    let right_start: u64 = right_span.start;
+    let right_length: u64 = right_span.len;
+    transition left_start <= left_pool.length && left_length <= left_pool.length - left_start && right_start <= right_pool.length && right_length <= right_pool.length - right_start {
+        false -> false,
+        true -> bytes_equal(@left_pool[left_start..left_start + left_length], @right_pool[right_start..right_start + right_length])
+    }
+}
+
+machine field_span_equals_text_span(
+    pool: @[u8],
+    text_span: |projection|::TextSpan,
+    request_bytes: @[u8],
+    field_span: |views|::FieldSpan
+) -> bool {
+    let text_start: u64 = text_span.start;
+    let text_length: u64 = text_span.len;
+    let field_offset: u64 = field_span.offset;
+    let field_length: u64 = field_span.length;
+    transition text_start <= pool.length && text_length <= pool.length - text_start && field_offset <= request_bytes.length && field_length <= request_bytes.length - field_offset {
+        false -> false,
+        true -> bytes_equal(@pool[text_start..text_start + text_length], @request_bytes[field_offset..field_offset + field_length])
+    }
+}
+
+machine request_kind_to_projection(
+    source_kind: u8
+) -> u8 {
+    match source_kind {
+        |rendering|::SRC_BUNDLED -> |projection|::SOURCE_KIND_BUNDLED,
+        |rendering|::SRC_PATH -> |projection|::SOURCE_KIND_PATH,
+        |rendering|::SRC_GIT -> |projection|::SOURCE_KIND_GIT,
+        _ -> |projection|::SOURCE_KIND_NONE
+    }
+}
+
+machine selection_kind_to_projection(
+    selection_kind: u8
+) -> u8 {
+    match selection_kind {
+        |rendering|::SEL_NAMED -> |projection|::SELECTION_NAMED,
+        _ -> |projection|::SELECTION_ROOT
+    }
+}
+
+public machine projected_row_matches_request(
+    pool: @[u8],
+    row: @|projection|::ProjectedRow,
+    request_bytes: @[u8],
+    request: @DependencyRequest
+) -> bool {
+    let expected_kind: u8 = request_kind_to_projection(request.source_kind);
+    transition row.source_kind != expected_kind || row.has_alias != request.has_alias {
+        true -> false,
+        false -> {
+            let alias_matches: bool = match request.has_alias {
+                false -> true,
+                true -> field_span_equals_text_span(pool, row.alias_span, request_bytes, request.alias)
+            };
+            transition !alias_matches || !field_span_equals_text_span(pool, row.primary_span, request_bytes, request.primary) {
+                true -> false,
+                false -> {
+                    transition request.source_kind != |rendering|::SRC_GIT {
+                        true -> true,
+                        false -> {
+                            let expected_selection: u8 = selection_kind_to_projection(request.selection_kind);
+                            transition row.selection_kind != expected_selection || !field_span_equals_text_span(
+                                    pool,
+                                    row.revision_span,
+                                    request_bytes,
+                                    request.revision
+                                ) {
+                                true -> false,
+                                false ->
+                                    match request.selection_kind == |rendering|::SEL_NAMED {
+                                        false -> true,
+                                        true -> field_span_equals_text_span(pool, row.selection_package, request_bytes, request.selection_package)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine projected_row_matches_git_candidate(
+    pool: @[u8],
+    row: @|projection|::ProjectedRow,
+    request_bytes: @[u8],
+    accepted: @DependencyRequest,
+    next_revision: @[u8]
+) -> bool {
+    transition accepted.source_kind != |rendering|::SRC_GIT || row.source_kind != |projection|::SOURCE_KIND_GIT || row.has_alias != accepted.has_alias {
+        true -> false,
+        false -> {
+            let alias_matches: bool = match accepted.has_alias {
+                false -> true,
+                true -> field_span_equals_text_span(pool, row.alias_span, request_bytes, accepted.alias)
+            };
+            let expected_selection: u8 = selection_kind_to_projection(accepted.selection_kind);
+            transition !alias_matches || row.selection_kind != expected_selection || !field_span_equals_text_span(
+                    pool,
+                    row.primary_span,
+                    request_bytes,
+                    accepted.primary
+                ) || !text_span_equals_bytes(pool, row.revision_span, next_revision) {
+                true -> false,
+                false ->
+                    match accepted.selection_kind == |rendering|::SEL_NAMED {
+                        false -> true,
+                        true -> field_span_equals_text_span(pool, row.selection_package, request_bytes, accepted.selection_package)
+                    }
+            }
+        }
+    }
+}
+
+public machine projected_rows_equal(
+    left_pool: @[u8],
+    left_row: @|projection|::ProjectedRow,
+    right_pool: @[u8],
+    right_row: @|projection|::ProjectedRow
+) -> bool {
+    transition left_row.source_kind != right_row.source_kind || left_row.has_alias != right_row.has_alias {
+        true -> false,
+        false -> {
+            let alias_matches: bool = match left_row.has_alias {
+                false -> true,
+                true -> text_spans_equal(left_pool, left_row.alias_span, right_pool, right_row.alias_span)
+            };
+            transition !alias_matches || !text_spans_equal(left_pool, left_row.primary_span, right_pool, right_row.primary_span) {
+                true -> false,
+                false -> {
+                    transition left_row.source_kind != |projection|::SOURCE_KIND_GIT {
+                        true -> true,
+                        false -> {
+                            transition left_row.selection_kind != right_row.selection_kind || !text_spans_equal(
+                                    left_pool,
+                                    left_row.revision_span,
+                                    right_pool,
+                                    right_row.revision_span
+                                ) {
+                                true -> false,
+                                false ->
+                                    match left_row.selection_kind == |projection|::SELECTION_NAMED {
+                                        false -> true,
+                                        true -> text_spans_equal(left_pool, left_row.selection_package, right_pool, right_row.selection_package)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine rows_contain_request_loop(
+    pool: @[u8],
+    rows: @[|projection|::ProjectedRow],
+    row_count: u64,
+    row_index: u64,
+    request_bytes: @[u8],
+    request: @DependencyRequest
+) -> bool
+    requires row_count <= rows.length
+    requires row_index <= row_count
+    terminates by row_count - row_index
+{
+    transition row_index < row_count {
+        false -> false,
+        true ->
+            match projected_row_matches_request(pool, @rows[row_index], request_bytes, request) {
+                true -> true,
+                false -> rows_contain_request_loop(pool, rows, row_count, row_index + 1u64, request_bytes, request)
+            }
+    }
+}
+
+machine rows_contain_git_candidate_loop(
+    pool: @[u8],
+    rows: @[|projection|::ProjectedRow],
+    row_count: u64,
+    row_index: u64,
+    request_bytes: @[u8],
+    accepted: @DependencyRequest,
+    next_revision: @[u8]
+) -> bool
+    requires row_count <= rows.length
+    requires row_index <= row_count
+    terminates by row_count - row_index
+{
+    transition row_index < row_count {
+        false -> false,
+        true ->
+            match projected_row_matches_git_candidate(pool, @rows[row_index], request_bytes, accepted, next_revision) {
+                true -> true,
+                false -> rows_contain_git_candidate_loop(pool, rows, row_count, row_index + 1u64, request_bytes, accepted, next_revision)
+            }
+    }
+}
+
+data MatchScanResult [copy] {
+    match_count: u64;
+    first_index: u64;
+}
+
+machine count_matching_rows_loop(
+    pool: @[u8],
+    rows: @[|projection|::ProjectedRow],
+    row_count: u64,
+    row_index: u64,
+    request_bytes: @[u8],
+    accepted: @DependencyRequest,
+    found_count: u64,
+    first_index: u64
+) -> MatchScanResult
+    requires row_count <= rows.length
+    requires row_index <= row_count
+    terminates by row_count - row_index
+{
+    transition row_index < row_count {
+        false -> MatchScanResult { match_count: found_count, first_index: first_index },
+        true -> {
+            match projected_row_matches_request(pool, @rows[row_index], request_bytes, accepted) {
+                false -> count_matching_rows_loop(pool, rows, row_count, row_index + 1u64, request_bytes, accepted, found_count, first_index),
+                true -> {
+                    let next_first: u64 = match found_count == 0u64 {
+                        true -> row_index,
+                        false -> first_index
+                    };
+                    let next_count: u64 = match found_count < 2u64 {
+                        true -> found_count + 1u64,
+                        false -> found_count
+                    };
+                    count_matching_rows_loop(pool, rows, row_count, row_index + 1u64, request_bytes, accepted, next_count, next_first)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `editable_build/dependency_import.rs::DependencyImport::manual_proposal`.
+public machine format_manual_proposal_with_import(
+    import_alias: @[u8],
+    insert_import: bool,
+    statement: @[u8],
+    output: @mutable [u8]
+) -> |rendering|::WriteResult {
+    transition !insert_import {
+        true -> |rendering|::append_bytes(output, 0u64, statement),
+        false -> {
+            let is_default: bool = bytes_equal(import_alias, "dependency");
+            let step1: |rendering|::WriteResult = |rendering|::append_bytes(output, 0u64, "Add at file scope\nuse {omega}/build/dependency.omg");
+            let step2: |rendering|::WriteResult = match step1.ok && step1.len <= output.length {
+                false -> |rendering|::WriteResult { ok: false, len: 0u64 },
+                true ->
+                    match is_default {
+                        true -> step1,
+                        false -> {
+                            let step2a: |rendering|::WriteResult = |rendering|::append_bytes(output, step1.len, " as ");
+                            match step2a.ok && step2a.len <= output.length {
+                                true -> |rendering|::append_bytes(output, step2a.len, import_alias),
+                                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+                            }
+                        }
+                    }
+            };
+            let step3: |rendering|::WriteResult = match step2.ok && step2.len <= output.length {
+                true -> |rendering|::append_bytes(output, step2.len, ";\n\nAdd inside the Build machine\n"),
+                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+            };
+            match step3.ok && step3.len <= output.length {
+                true -> |rendering|::append_bytes(output, step3.len, statement),
+                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+            }
+        }
+    }
+}
+
+// 1:1 port of `planning.rs:88-111` manual patch formatting for Git revision updates.
+public machine format_git_revision_manual_patch(
+    purpose_is_product: bool,
+    repository: @[u8],
+    has_alias: bool,
+    alias: @[u8],
+    current_revision: @[u8],
+    next_revision: @[u8],
+    current_output: @mutable [u8],
+    proposal_output: @mutable [u8]
+) -> GitManualPatchResult {
+    let cur1: |rendering|::WriteResult = |rendering|::append_bytes(current_output, 0u64, "revision: ");
+    let cur2: |rendering|::WriteResult = match cur1.ok && cur1.len <= current_output.length {
+        true -> |rendering|::append_display_literal_bytes(current_output, cur1.len, current_revision),
+        false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+    };
+    transition !cur2.ok {
+        true -> GitManualPatchResult { ok: false, current_length: 0u64, proposal_length: 0u64 },
+        false -> {
+            let owner_prefix: @[u8] = match purpose_is_product {
+                true -> "In the Build that supplies ",
+                false -> "In the preparing Build that supplies "
+            };
+            let p1: |rendering|::WriteResult = |rendering|::append_bytes(proposal_output, 0u64, owner_prefix);
+            let p2: |rendering|::WriteResult = match p1.ok && p1.len <= proposal_output.length {
+                true -> |rendering|::append_display_literal_bytes(proposal_output, p1.len, repository),
+                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+            };
+            let p3: |rendering|::WriteResult = match p2.ok && p2.len <= proposal_output.length {
+                false -> |rendering|::WriteResult { ok: false, len: 0u64 },
+                true ->
+                    match !has_alias {
+                        true -> p2,
+                        false -> {
+                            let p3a: |rendering|::WriteResult = |rendering|::append_bytes(proposal_output, p2.len, " as `");
+                            let p3b: |rendering|::WriteResult = match p3a.ok && p3a.len <= proposal_output.length {
+                                true -> |rendering|::append_bytes(proposal_output, p3a.len, alias),
+                                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+                            };
+                            match p3b.ok && p3b.len <= proposal_output.length {
+                                true -> |rendering|::append_bytes(proposal_output, p3b.len, "`"),
+                                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+                            }
+                        }
+                    }
+            };
+            let p4: |rendering|::WriteResult = match p3.ok && p3.len <= proposal_output.length {
+                true -> |rendering|::append_bytes(proposal_output, p3.len, ", change revision "),
+                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+            };
+            let p5: |rendering|::WriteResult = match p4.ok && p4.len <= proposal_output.length {
+                true -> |rendering|::append_display_literal_bytes(proposal_output, p4.len, current_revision),
+                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+            };
+            let p6: |rendering|::WriteResult = match p5.ok && p5.len <= proposal_output.length {
+                true -> |rendering|::append_bytes(proposal_output, p5.len, " to "),
+                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+            };
+            let p7: |rendering|::WriteResult = match p6.ok && p6.len <= proposal_output.length {
+                true -> |rendering|::append_display_literal_bytes(proposal_output, p6.len, next_revision),
+                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+            };
+            let p8: |rendering|::WriteResult = match p7.ok && p7.len <= proposal_output.length {
+                true -> |rendering|::append_bytes(proposal_output, p7.len, "."),
+                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+            };
+            match p8.ok {
+                true -> GitManualPatchResult { ok: true, current_length: cur2.len, proposal_length: p8.len },
+                false -> GitManualPatchResult { ok: false, current_length: 0u64, proposal_length: 0u64 }
+            }
+        }
+    }
+}
+
+// 1:1 port of `transaction/planning.rs::proposed` manual-patch diagnostic formatting.
+public machine format_manual_patch_diagnostic(
+    reason: ManualReason,
+    proposed_statement: @[u8],
+    output: @mutable [u8]
+) -> |rendering|::WriteResult {
+    let p1: |rendering|::WriteResult = |rendering|::append_bytes(output, 0u64, "build.omg needs a manually placed dependency edit: ");
+    let p2: |rendering|::WriteResult = match p1.ok && p1.len <= output.length {
+        true -> |rendering|::append_bytes(output, p1.len, manual_reason_message(reason)),
+        false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+    };
+    let p3: |rendering|::WriteResult = match p2.ok && p2.len <= output.length {
+        true -> |rendering|::append_bytes(output, p2.len, "\n"),
+        false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+    };
+    let p4: |rendering|::WriteResult = match p3.ok && p3.len <= output.length {
+        true -> |rendering|::append_bytes(output, p3.len, proposed_statement),
+        false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+    };
+    match p4.ok && p4.len <= output.length {
+        true ->
+            |rendering|::append_bytes(
+                output,
+                p4.len,
+                "\nAccepted project files are unchanged; edit the declaration and run omega packages update to review it."
+            ),
+        false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+    }
+}
+
+machine request_spans_valid(
+    request_bytes: @[u8],
+    request: @DependencyRequest
+) -> bool {
+    let primary_ok: bool = |views|::field_span_within(request.primary, request_bytes.length);
+    let alias_ok: bool = !request.has_alias || |views|::field_span_within(request.alias, request_bytes.length);
+    let git_ok: bool = match request.source_kind == |rendering|::SRC_GIT {
+        false -> true,
+        true ->
+            |views|::field_span_within(request.revision, request_bytes.length) && (request.selection_kind != |rendering|::SEL_NAMED || |views|::field_span_within(
+                request.selection_package,
+                request_bytes.length
+            ))
+    };
+    primary_ok && alias_ok && git_ok
+}
+
+machine slice_field(
+    bytes: @[u8],
+    span: |views|::FieldSpan
+) -> @[u8] {
+    let offset: u64 = span.offset;
+    let length: u64 = span.length;
+    transition offset <= bytes.length && length <= bytes.length - offset {
+        true -> @bytes[offset..offset + length],
+        false -> @"" [..]
+    }
+}
+
+// 1:1 port of `planning.rs::plan_dependency_addition_from_source` (generation step).
+// Caller validates `verify_dependency_addition_roundtrip` after re-projecting
+// `replacement_output[..outcome.replacement_length]` and converts failure into
+// `EditPlanStatus::Manual { reason: ManualReason::GeneratedEditRejected }` while
+// retaining `manual_proposal_output[..outcome.manual_proposal_length]`.
+public machine plan_dependency_addition_from_projected(
+    source: @[u8],
+    projection_pool: @[u8],
+    projected_rows: @[|projection|::ProjectedRow],
+    projected_row_count: u64,
+    receiver_name: @[u8],
+    import_aliases: @[|rendering|::AliasSpan],
+    import_pool: @[u8],
+    layout_discovery: LayoutDiscovery,
+    request_bytes: @[u8],
+    request: @DependencyRequest,
+    statement_scratch: @mutable [u8],
+    inserted_scratch: @mutable [u8],
+    replacement_output: @mutable [u8],
+    manual_proposal_output: @mutable [u8]
+) -> EditPlanOutcome {
+    let digest: [u8; 32] = |rendering|::source_digest(source);
+    transition projected_row_count > projected_rows.length || !request_spans_valid(request_bytes, request) {
+        true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
+        false -> {
+            transition rows_contain_request_loop(projection_pool, projected_rows, projected_row_count, 0u64, request_bytes, request) {
+                true -> empty_outcome(EditPlanStatus::Unchanged, digest),
+                false -> {
+                    mutable alias_buffer: [u8; 64];
+                    let import_choice: |rendering|::DependencyImportChoice = |rendering|::dependency_import_for_edit(
+                        import_aliases,
+                        import_pool,
+                        request.has_alias,
+                        @mutable alias_buffer[..]
+                    );
+                    transition !import_choice.ok || import_choice.alias_len > alias_buffer.length {
+                        true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
+                        false -> {
+                            let import_alias: @[u8] = @alias_buffer[0u64..import_choice.alias_len];
+                            let alias_slice: @[u8] = match request.has_alias {
+                                true -> slice_field(request_bytes, request.alias),
+                                false -> @"" [..]
+                            };
+                            let primary_slice: @[u8] = slice_field(request_bytes, request.primary);
+                            let revision_slice: @[u8] = match request.source_kind == |rendering|::SRC_GIT {
+                                true -> slice_field(request_bytes, request.revision),
+                                false -> @"" [..]
+                            };
+                            let selection_slice: @[u8] = match request.source_kind == |rendering|::SRC_GIT && request.selection_kind == |rendering|::SEL_NAMED {
+                                true -> slice_field(request_bytes, request.selection_package),
+                                false -> @"" [..]
+                            };
+                            mutable scratch_base: [u8; 64];
+                            mutable scratch_reg: [u8; 80];
+                            mutable scratch_dep: [u8; 80];
+                            let statement_res: |rendering|::WriteResult = |rendering|::canonical_dependency_statement(
+                                request.source_kind,
+                                request.has_alias,
+                                alias_slice,
+                                primary_slice,
+                                revision_slice,
+                                request.selection_kind,
+                                selection_slice,
+                                source,
+                                import_alias,
+                                receiver_name,
+                                @mutable scratch_base,
+                                @mutable scratch_reg,
+                                @mutable scratch_dep,
+                                statement_scratch
+                            );
+                            transition !statement_res.ok || statement_res.len > statement_scratch.length {
+                                true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
+                                false -> {
+                                    let statement: @[u8] = @statement_scratch[0u64..statement_res.len];
+                                    let proposal_res: |rendering|::WriteResult = format_manual_proposal_with_import(
+                                        import_alias,
+                                        import_choice.insert,
+                                        statement,
+                                        manual_proposal_output
+                                    );
+                                    transition !proposal_res.ok {
+                                        true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
+                                        false -> {
+                                            match layout_discovery {
+                                                LayoutDiscovery::NonCanonicalBodyLayout ->
+                                                    EditPlanOutcome {
+                                                        status: EditPlanStatus::Manual { reason: ManualReason::NonCanonicalBuildBodyLayout },
+                                                        expected_sha256: digest,
+                                                        replacement_length: 0u64,
+                                                        manual_current_length: 0u64,
+                                                        manual_proposal_length: proposal_res.len,
+                                                        matched_row_index: 0u64
+                                                    },
+                                                LayoutDiscovery::NonCanonicalSignature ->
+                                                    EditPlanOutcome {
+                                                        status: EditPlanStatus::Manual { reason: ManualReason::NonCanonicalBuildSignature },
+                                                        expected_sha256: digest,
+                                                        replacement_length: 0u64,
+                                                        manual_current_length: 0u64,
+                                                        manual_proposal_length: proposal_res.len,
+                                                        matched_row_index: 0u64
+                                                    },
+                                                LayoutDiscovery::Found { layout } -> {
+                                                    let inserted_res: |rendering|::WriteResult = |rendering|::layout_insert_statement(
+                                                        layout,
+                                                        source,
+                                                        statement,
+                                                        inserted_scratch
+                                                    );
+                                                    transition !inserted_res.ok || inserted_res.len > inserted_scratch.length {
+                                                        true ->
+                                                            EditPlanOutcome {
+                                                                status: EditPlanStatus::Manual { reason: ManualReason::NonCanonicalBuildBodyLayout },
+                                                                expected_sha256: digest,
+                                                                replacement_length: 0u64,
+                                                                manual_current_length: 0u64,
+                                                                manual_proposal_length: proposal_res.len,
+                                                                matched_row_index: 0u64
+                                                            },
+                                                        false -> {
+                                                            let included_res: |rendering|::WriteResult = |rendering|::dependency_import_include_in(
+                                                                import_alias,
+                                                                import_choice.insert,
+                                                                @inserted_scratch[0u64..inserted_res.len],
+                                                                replacement_output
+                                                            );
+                                                            transition !included_res.ok {
+                                                                true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
+                                                                false ->
+                                                                    EditPlanOutcome {
+                                                                        status: EditPlanStatus::Automatic,
+                                                                        expected_sha256: digest,
+                                                                        replacement_length: included_res.len,
+                                                                        manual_current_length: 0u64,
+                                                                        manual_proposal_length: proposal_res.len,
+                                                                        matched_row_index: 0u64
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_prefix_rows_loop(
+    before_pool: @[u8],
+    before_rows: @[|projection|::ProjectedRow],
+    after_pool: @[u8],
+    after_rows: @[|projection|::ProjectedRow],
+    count: u64,
+    row_index: u64
+) -> bool
+    requires count <= before_rows.length
+    requires count <= after_rows.length
+    requires row_index <= count
+    terminates by count - row_index
+{
+    transition row_index < count {
+        false -> true,
+        true ->
+            match projected_rows_equal(before_pool, @before_rows[row_index], after_pool, @after_rows[row_index]) {
+                true -> verify_prefix_rows_loop(before_pool, before_rows, after_pool, after_rows, count, row_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine verify_dependency_addition_roundtrip(
+    before_pool: @[u8],
+    before_rows: @[|projection|::ProjectedRow],
+    before_count: u64,
+    request_bytes: @[u8],
+    added_request: @DependencyRequest,
+    after_pool: @[u8],
+    after_rows: @[|projection|::ProjectedRow],
+    after_count: u64
+) -> bool {
+    transition before_count <= before_rows.length && after_count <= after_rows.length && after_count > 0u64 && before_count == after_count - 1u64
+            && request_spans_valid(request_bytes, added_request) {
+        false -> false,
+        true ->
+            verify_prefix_rows_loop(before_pool, before_rows, after_pool, after_rows, before_count, 0u64) && projected_row_matches_request(
+                after_pool,
+                @after_rows[before_count],
+                request_bytes,
+                added_request
+            )
+    }
+}
+
+// 1:1 port of `planning.rs::plan_git_revision_from_source` (generation step).
+// Caller looks up the revision field span on `projected_rows[matched_row_index]`
+// (or passes `has_revision_span = false` if missing/non-struct-literal), and
+// validates `verify_git_revision_roundtrip` after re-projecting the spliced source.
+public machine plan_git_revision_from_projected(
+    source: @[u8],
+    projection_pool: @[u8],
+    projected_rows: @[|projection|::ProjectedRow],
+    projected_row_count: u64,
+    purpose_is_product: bool,
+    request_bytes: @[u8],
+    accepted: @DependencyRequest,
+    next_revision: @[u8],
+    has_revision_span: bool,
+    revision_value_span: |views|::FieldSpan,
+    replacement_output: @mutable [u8],
+    manual_current_output: @mutable [u8],
+    manual_proposal_output: @mutable [u8]
+) -> EditPlanOutcome {
+    let digest: [u8; 32] = |rendering|::source_digest(source);
+    transition accepted.source_kind != |rendering|::SRC_GIT {
+        true -> empty_outcome(EditPlanStatus::ExpectedGitDependency, digest),
+        false -> {
+            transition projected_row_count > projected_rows.length || !request_spans_valid(request_bytes, accepted) {
+                true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
+                false -> {
+                    let repository: @[u8] = slice_field(request_bytes, accepted.primary);
+                    let current_revision: @[u8] = slice_field(request_bytes, accepted.revision);
+                    let alias: @[u8] = match accepted.has_alias {
+                        true -> slice_field(request_bytes, accepted.alias),
+                        false -> @"" [..]
+                    };
+                    let patch: GitManualPatchResult = format_git_revision_manual_patch(
+                        purpose_is_product,
+                        repository,
+                        accepted.has_alias,
+                        alias,
+                        current_revision,
+                        next_revision,
+                        manual_current_output,
+                        manual_proposal_output
+                    );
+                    transition !patch.ok {
+                        true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
+                        false -> {
+                            transition !purpose_is_product {
+                                true ->
+                                    EditPlanOutcome {
+                                        status: EditPlanStatus::Manual { reason: ManualReason::AcceptedRequestMissing },
+                                        expected_sha256: digest,
+                                        replacement_length: 0u64,
+                                        manual_current_length: patch.current_length,
+                                        manual_proposal_length: patch.proposal_length,
+                                        matched_row_index: 0u64
+                                    },
+                                false -> {
+                                    let scan: MatchScanResult = count_matching_rows_loop(
+                                        projection_pool,
+                                        projected_rows,
+                                        projected_row_count,
+                                        0u64,
+                                        request_bytes,
+                                        accepted,
+                                        0u64,
+                                        0u64
+                                    );
+                                    transition {
+                                        scan.match_count == 0u64 ->
+                                            EditPlanOutcome {
+                                                status: EditPlanStatus::Manual { reason: ManualReason::AcceptedRequestMissing },
+                                                expected_sha256: digest,
+                                                replacement_length: 0u64,
+                                                manual_current_length: patch.current_length,
+                                                manual_proposal_length: patch.proposal_length,
+                                                matched_row_index: 0u64
+                                            },
+                                        bytes_equal(current_revision, next_revision) ->
+                                            EditPlanOutcome {
+                                                status: EditPlanStatus::Unchanged,
+                                                expected_sha256: digest,
+                                                replacement_length: 0u64,
+                                                manual_current_length: patch.current_length,
+                                                manual_proposal_length: patch.proposal_length,
+                                                matched_row_index: scan.first_index
+                                            },
+                                        scan.match_count > 1u64 ->
+                                            EditPlanOutcome {
+                                                status: EditPlanStatus::Manual { reason: ManualReason::AcceptedRequestAmbiguous },
+                                                expected_sha256: digest,
+                                                replacement_length: 0u64,
+                                                manual_current_length: patch.current_length,
+                                                manual_proposal_length: patch.proposal_length,
+                                                matched_row_index: scan.first_index
+                                            },
+                                        rows_contain_git_candidate_loop(projection_pool, projected_rows, projected_row_count, 0u64, request_bytes, accepted, next_revision) ->
+                                            EditPlanOutcome {
+                                                status: EditPlanStatus::Manual { reason: ManualReason::CandidateAlreadyPresent },
+                                                expected_sha256: digest,
+                                                replacement_length: 0u64,
+                                                manual_current_length: patch.current_length,
+                                                manual_proposal_length: patch.proposal_length,
+                                                matched_row_index: scan.first_index
+                                            },
+                                        !has_revision_span || revision_value_span.offset > source.length || revision_value_span.length > source.length - revision_value_span.offset ->
+                                            EditPlanOutcome {
+                                                status: EditPlanStatus::Manual { reason: ManualReason::GeneratedEditRejected },
+                                                expected_sha256: digest,
+                                                replacement_length: 0u64,
+                                                manual_current_length: patch.current_length,
+                                                manual_proposal_length: patch.proposal_length,
+                                                matched_row_index: scan.first_index
+                                            },
+                                        _ -> {
+                                            let span_start: u64 = revision_value_span.offset;
+                                            let span_end: u64 = span_start + revision_value_span.length;
+                                            let s1: |rendering|::WriteResult = |rendering|::append_bytes(replacement_output, 0u64, @source[0u64..span_start]);
+                                            let s2: |rendering|::WriteResult = match s1.ok && s1.len <= replacement_output.length {
+                                                true -> |rendering|::append_display_literal_bytes(replacement_output, s1.len, next_revision),
+                                                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+                                            };
+                                            let s3: |rendering|::WriteResult = match s2.ok && s2.len <= replacement_output.length {
+                                                true -> |rendering|::append_bytes(replacement_output, s2.len, @source[span_end..source.length]),
+                                                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+                                            };
+                                            match s3.ok {
+                                                false -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
+                                                true ->
+                                                    EditPlanOutcome {
+                                                        status: EditPlanStatus::Automatic,
+                                                        expected_sha256: digest,
+                                                        replacement_length: s3.len,
+                                                        manual_current_length: patch.current_length,
+                                                        manual_proposal_length: patch.proposal_length,
+                                                        matched_row_index: scan.first_index
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_git_revision_rows_loop(
+    before_pool: @[u8],
+    before_rows: @[|projection|::ProjectedRow],
+    after_pool: @[u8],
+    after_rows: @[|projection|::ProjectedRow],
+    count: u64,
+    matched_index: u64,
+    request_bytes: @[u8],
+    accepted: @DependencyRequest,
+    next_revision: @[u8],
+    row_index: u64
+) -> bool
+    requires count <= before_rows.length
+    requires count <= after_rows.length
+    requires row_index <= count
+    terminates by count - row_index
+{
+    transition row_index < count {
+        false -> true,
+        true -> {
+            let row_ok: bool = match row_index == matched_index {
+                true -> projected_row_matches_git_candidate(after_pool, @after_rows[row_index], request_bytes, accepted, next_revision),
+                false -> projected_rows_equal(before_pool, @before_rows[row_index], after_pool, @after_rows[row_index])
+            };
+            match row_ok {
+                true ->
+                    verify_git_revision_rows_loop(
+                        before_pool,
+                        before_rows,
+                        after_pool,
+                        after_rows,
+                        count,
+                        matched_index,
+                        request_bytes,
+                        accepted,
+                        next_revision,
+                        row_index + 1u64
+                    ),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine verify_git_revision_roundtrip(
+    before_pool: @[u8],
+    before_rows: @[|projection|::ProjectedRow],
+    before_count: u64,
+    matched_index: u64,
+    request_bytes: @[u8],
+    accepted: @DependencyRequest,
+    next_revision: @[u8],
+    after_pool: @[u8],
+    after_rows: @[|projection|::ProjectedRow],
+    after_count: u64
+) -> bool {
+    transition before_count <= before_rows.length && after_count <= after_rows.length && after_count == before_count && matched_index < before_count
+            && request_spans_valid(request_bytes, accepted) {
+        false -> false,
+        true ->
+            verify_git_revision_rows_loop(
+                before_pool,
+                before_rows,
+                after_pool,
+                after_rows,
+                before_count,
+                matched_index,
+                request_bytes,
+                accepted,
+                next_revision,
+                0u64
+            )
+    }
+}

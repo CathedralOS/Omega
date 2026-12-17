@@ -1,8 +1,11 @@
 use driver/accepted_graph.omg;
+use driver/build_edit.omg as edit;
 use driver/proposal_recovery.omg as proposal_codec;
 use driver/publication_recovery.omg as recovery;
 use driver/review_admission.omg as admission;
 use driver/command_plan.omg as command;
+use {pm_dependency_declarations_edit}/rendering_and_layout.omg as edit_render;
+use {pm_dependency_declarations_projection}/projection_and_policy.omg as edit_proj;
 use {wire}/codec_bytes.omg as wire;
 use {wire}/hashes/blake3.omg;
 use {wire}/record_views.omg as views;
@@ -2014,4 +2017,535 @@ public machine test_recovery_distinguishes_absent_lock_and_noop_build()
         }
     );
     require_condition(|recovery|::next_action(|recovery|::Request::ResumeUpdate, intent, intent, true, "abc", "new\nbuild", true, "", 4096, 4096) in |recovery|::Action::ChangedLock);
+}
+
+machine require_prefix_bytes_eq(
+    buffer: @[u8],
+    length: u64,
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    transition length <= buffer.length {
+        true -> require_condition(|review_render|::bytes_eq(@buffer[..length], expected)),
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine verify_build_edit_addition_cases()
+    crashes? Trap
+{
+    let base_source: @[u8] = "machine build(plan: @mutable BuildPlan) {\n    plan.product = BuildProduct::Package { name: \"app\" };\n}\n";
+    let body_open_end: u64 = 41u64;
+    let body_close_start: u64 = 100u64;
+    let layout: |edit_render|::BuildLayout = |edit_render|::BuildLayout {
+        indent_start: 0u64,
+        indent_len: 0u64,
+        body_open_end: body_open_end,
+        body_close_start: body_close_start,
+        entry_end_start: body_close_start
+    };
+    let expected_digest: [u8; 32] = |edit_render|::source_digest(base_source);
+    mutable empty_rows: [|edit_proj|::ProjectedRow; 2];
+    mutable empty_aliases: [|edit_render|::AliasSpan; 1];
+    mutable statement_buf: [u8; 512];
+    mutable inserted_buf: [u8; 1024];
+    mutable replacement_buf: [u8; 1024];
+    mutable proposal_buf: [u8; 512];
+
+    // 1. Automatic path addition without alias (no dependency import inserted).
+    let req_bytes: @[u8] = "../kitkit";
+    let path_no_alias: |edit|::DependencyRequest = |edit|::DependencyRequest {
+        source_kind: |edit_render|::SRC_PATH,
+        has_alias: false,
+        alias: |views|::FieldSpan { offset: 0u64, length: 0u64 },
+        primary: |views|::FieldSpan { offset: 0u64, length: 6u64 },
+        revision: |views|::FieldSpan { offset: 0u64, length: 0u64 },
+        selection_kind: |edit_render|::SEL_ROOT,
+        selection_package: |views|::FieldSpan { offset: 0u64, length: 0u64 }
+    };
+    let added_plain: |edit|::EditPlanOutcome = |edit|::plan_dependency_addition_from_projected(
+        base_source,
+        @"" [..],
+        @empty_rows[..],
+        0u64,
+        "plan",
+        @empty_aliases[..0],
+        @"" [..],
+        |edit|::LayoutDiscovery::Found { layout: layout },
+        req_bytes,
+        @path_no_alias,
+        @mutable statement_buf[..],
+        @mutable inserted_buf[..],
+        @mutable replacement_buf[..],
+        @mutable proposal_buf[..]
+    );
+    require_condition(added_plain.status in |edit|::EditPlanStatus::Automatic);
+    require_condition(|review_render|::bytes_eq(@added_plain.expected_sha256[..], @expected_digest[..]));
+    let expected_plain: @[u8] = "machine build(plan: @mutable BuildPlan) {\n    plan.product = BuildProduct::Package { name: \"app\" };\n    let kit_registration: DependencyRegistration = Build::dependency(plan, Source::Path { location: \"../kit\" });\n}\n";
+    require_prefix_bytes_eq(@replacement_buf[..], added_plain.replacement_length, expected_plain);
+
+    // Roundtrip verification positive + negative twins.
+    let after_pool: @[u8] = "../kit../other";
+    mutable after_rows: [|edit_proj|::ProjectedRow; 2];
+    after_rows[0] = |edit_proj|::ProjectedRow {
+        source_expr: 1u64,
+        source_kind: |edit_proj|::SOURCE_KIND_PATH,
+        has_alias: false,
+        alias_span: |edit_proj|::empty_span(),
+        primary_span: |edit_proj|::TextSpan { start: 0u64, len: 6u64 },
+        revision_span: |edit_proj|::empty_span(),
+        selection_kind: |edit_proj|::SELECTION_ROOT,
+        selection_package: |edit_proj|::empty_span()
+    };
+    require_condition(|edit|::verify_dependency_addition_roundtrip(
+        @"" [..],
+        @empty_rows[..],
+        0u64,
+        req_bytes,
+        @path_no_alias,
+        after_pool,
+        @after_rows[..],
+        1u64
+    ));
+    require_condition(!|edit|::verify_dependency_addition_roundtrip(
+        @"" [..],
+        @empty_rows[..],
+        0u64,
+        req_bytes,
+        @path_no_alias,
+        after_pool,
+        @after_rows[..],
+        0u64
+    ));
+    after_rows[0].primary_span = |edit_proj|::TextSpan { start: 6u64, len: 8u64 };
+    require_condition(!|edit|::verify_dependency_addition_roundtrip(
+        @"" [..],
+        @empty_rows[..],
+        0u64,
+        req_bytes,
+        @path_no_alias,
+        after_pool,
+        @after_rows[..],
+        1u64
+    ));
+
+    // 2. Unchanged when identical request is already projected.
+    after_rows[0].primary_span = |edit_proj|::TextSpan { start: 0u64, len: 6u64 };
+    let unchanged_res: |edit|::EditPlanOutcome = |edit|::plan_dependency_addition_from_projected(
+        base_source,
+        after_pool,
+        @after_rows[..],
+        1u64,
+        "plan",
+        @empty_aliases[..0],
+        @"" [..],
+        |edit|::LayoutDiscovery::Found { layout: layout },
+        req_bytes,
+        @path_no_alias,
+        @mutable statement_buf[..],
+        @mutable inserted_buf[..],
+        @mutable replacement_buf[..],
+        @mutable proposal_buf[..]
+    );
+    require_condition(unchanged_res.status in |edit|::EditPlanStatus::Unchanged);
+
+    // 3. Automatic path addition WITH alias and colliding `dependency` import -> picks `dependency_2` and inserts import.
+    let path_with_alias: |edit|::DependencyRequest = |edit|::DependencyRequest {
+        source_kind: |edit_render|::SRC_PATH,
+        has_alias: true,
+        alias: |views|::FieldSpan { offset: 6u64, length: 3u64 },
+        primary: |views|::FieldSpan { offset: 0u64, length: 6u64 },
+        revision: |views|::FieldSpan { offset: 0u64, length: 0u64 },
+        selection_kind: |edit_render|::SEL_ROOT,
+        selection_package: |views|::FieldSpan { offset: 0u64, length: 0u64 }
+    };
+    empty_aliases[0] = |edit_render|::AliasSpan { start: 0u64, len: 10u64, is_dependency_import: false };
+    let added_aliased: |edit|::EditPlanOutcome = |edit|::plan_dependency_addition_from_projected(
+        base_source,
+        @"" [..],
+        @empty_rows[..],
+        0u64,
+        "plan",
+        @empty_aliases[..1],
+        "dependency",
+        |edit|::LayoutDiscovery::Found { layout: layout },
+        req_bytes,
+        @path_with_alias,
+        @mutable statement_buf[..],
+        @mutable inserted_buf[..],
+        @mutable replacement_buf[..],
+        @mutable proposal_buf[..]
+    );
+    require_condition(added_aliased.status in |edit|::EditPlanStatus::Automatic);
+    let expected_aliased: @[u8] = "use {omega}/build/dependency.omg as dependency_2;\n\nmachine build(plan: @mutable BuildPlan) {\n    plan.product = BuildProduct::Package { name: \"app\" };\n    mutable kit_dependency: DependencyDescription = |dependency_2|::from_source(Source::Path { location: \"../kit\" });\n    |dependency_2|::with_alias(@mutable kit_dependency, \"kit\");\n    let kit_registration: DependencyRegistration = Build::dependency(plan, kit_dependency);\n}\n";
+    require_prefix_bytes_eq(@replacement_buf[..], added_aliased.replacement_length, expected_aliased);
+
+    // 4. Manual(NonCanonicalBuildSignature) + exact Rust manual proposal & diagnostic formatting.
+    let manual_sig: |edit|::EditPlanOutcome = |edit|::plan_dependency_addition_from_projected(
+        base_source,
+        @"" [..],
+        @empty_rows[..],
+        0u64,
+        "plan",
+        @empty_aliases[..0],
+        @"" [..],
+        |edit|::LayoutDiscovery::NonCanonicalSignature,
+        req_bytes,
+        @path_with_alias,
+        @mutable statement_buf[..],
+        @mutable inserted_buf[..],
+        @mutable replacement_buf[..],
+        @mutable proposal_buf[..]
+    );
+    require_condition(
+        match manual_sig.status {
+            |edit|::EditPlanStatus::Manual { reason } -> reason in |edit|::ManualReason::NonCanonicalBuildSignature,
+            _ -> false
+        }
+    );
+    let expected_proposal: @[u8] = "Add at file scope\nuse {omega}/build/dependency.omg;\n\nAdd inside the Build machine\nmutable kit_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: \"../kit\" });\n|dependency|::with_alias(@mutable kit_dependency, \"kit\");\nlet kit_registration: DependencyRegistration = Build::dependency(plan, kit_dependency);";
+    require_prefix_bytes_eq(@proposal_buf[..], manual_sig.manual_proposal_length, expected_proposal);
+    mutable diag_buf: [u8; 1024];
+    let diag: |edit_render|::WriteResult = |edit|::format_manual_patch_diagnostic(
+        |edit|::ManualReason::NonCanonicalBuildSignature,
+        expected_proposal,
+        @mutable diag_buf[..]
+    );
+    require_condition(diag.ok && diag.len > 100u64);
+
+    // 5. Manual(NonCanonicalBuildBodyLayout) on inline closing brace.
+    let inline_source: @[u8] = "machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: \"app\" }; }\n";
+    let inline_layout: |edit_render|::BuildLayout = |edit_render|::BuildLayout {
+        indent_start: 0u64,
+        indent_len: 0u64,
+        body_open_end: 41u64,
+        body_close_start: 96u64,
+        entry_end_start: 96u64
+    };
+    let manual_inline: |edit|::EditPlanOutcome = |edit|::plan_dependency_addition_from_projected(
+        inline_source,
+        @"" [..],
+        @empty_rows[..],
+        0u64,
+        "plan",
+        @empty_aliases[..0],
+        @"" [..],
+        |edit|::LayoutDiscovery::Found { layout: inline_layout },
+        req_bytes,
+        @path_no_alias,
+        @mutable statement_buf[..],
+        @mutable inserted_buf[..],
+        @mutable replacement_buf[..],
+        @mutable proposal_buf[..]
+    );
+    require_condition(
+        match manual_inline.status {
+            |edit|::EditPlanStatus::Manual { reason } -> reason in |edit|::ManualReason::NonCanonicalBuildBodyLayout,
+            _ -> false
+        }
+    );
+}
+
+machine verify_build_edit_git_revision_cases()
+    crashes? Trap
+{
+    let git_source: @[u8] = "machine build(b: @mutable BuildPlan) {\n    _ = Build::dependency(b, Source::Git { repository: \"https://github.com/acme/kit.git\", revision: \"v1\", selection: PackageSelection::Root });\n}\n";
+    // Span of `"v1"` inside git_source: starts at byte 139, length 4.
+    let rev_span: |views|::FieldSpan = |views|::FieldSpan { offset: 139u64, length: 4u64 };
+    require_condition(|review_render|::bytes_eq(@git_source[139u64..143u64], "\"v1\""));
+
+    let pool: @[u8] = "https://github.com/acme/kit.gitv1v2kit";
+    let repo_t: |edit_proj|::TextSpan = |edit_proj|::TextSpan { start: 0u64, len: 31u64 };
+    let v1_t: |edit_proj|::TextSpan = |edit_proj|::TextSpan { start: 31u64, len: 2u64 };
+    let v2_t: |edit_proj|::TextSpan = |edit_proj|::TextSpan { start: 33u64, len: 2u64 };
+    let alias_t: |edit_proj|::TextSpan = |edit_proj|::TextSpan { start: 35u64, len: 3u64 };
+
+    mutable rows: [|edit_proj|::ProjectedRow; 2];
+    rows[0] = |edit_proj|::ProjectedRow {
+        source_expr: 1u64,
+        source_kind: |edit_proj|::SOURCE_KIND_GIT,
+        has_alias: true,
+        alias_span: alias_t,
+        primary_span: repo_t,
+        revision_span: v1_t,
+        selection_kind: |edit_proj|::SELECTION_ROOT,
+        selection_package: |edit_proj|::empty_span()
+    };
+    let accepted_git: |edit|::DependencyRequest = |edit|::DependencyRequest {
+        source_kind: |edit_render|::SRC_GIT,
+        has_alias: true,
+        alias: |views|::FieldSpan { offset: 35u64, length: 3u64 },
+        primary: |views|::FieldSpan { offset: 0u64, length: 31u64 },
+        revision: |views|::FieldSpan { offset: 31u64, length: 2u64 },
+        selection_kind: |edit_render|::SEL_ROOT,
+        selection_package: |views|::FieldSpan { offset: 0u64, length: 0u64 }
+    };
+    mutable replacement_buf: [u8; 512];
+    mutable current_buf: [u8; 128];
+    mutable proposal_buf: [u8; 512];
+
+    // 1. Automatic Git revision replacement v1 -> v2.
+    let updated: |edit|::EditPlanOutcome = |edit|::plan_git_revision_from_projected(
+        git_source,
+        pool,
+        @rows[..],
+        1u64,
+        true,
+        pool,
+        @accepted_git,
+        "v2",
+        true,
+        rev_span,
+        @mutable replacement_buf[..],
+        @mutable current_buf[..],
+        @mutable proposal_buf[..]
+    );
+    require_condition(updated.status in |edit|::EditPlanStatus::Automatic);
+    require_condition(updated.matched_row_index == 0u64);
+    let expected_git: @[u8] = "machine build(b: @mutable BuildPlan) {\n    _ = Build::dependency(b, Source::Git { repository: \"https://github.com/acme/kit.git\", revision: \"v2\", selection: PackageSelection::Root });\n}\n";
+    require_prefix_bytes_eq(@replacement_buf[..], updated.replacement_length, expected_git);
+    require_prefix_bytes_eq(@current_buf[..], updated.manual_current_length, "revision: \"v1\"");
+    require_prefix_bytes_eq(
+        @proposal_buf[..],
+        updated.manual_proposal_length,
+        "In the Build that supplies \"https://github.com/acme/kit.git\" as `kit`, change revision \"v1\" to \"v2\"."
+    );
+
+    // Roundtrip verification positive + negative twins.
+    mutable after_rows: [|edit_proj|::ProjectedRow; 2];
+    after_rows[0] = rows[0];
+    after_rows[0].revision_span = v2_t;
+    require_condition(|edit|::verify_git_revision_roundtrip(pool, @rows[..], 1u64, 0u64, pool, @accepted_git, "v2", pool, @after_rows[..], 1u64));
+    require_condition(!|edit|::verify_git_revision_roundtrip(pool, @rows[..], 1u64, 0u64, pool, @accepted_git, "v2", pool, @rows[..], 1u64));
+
+    // 2. Unchanged when next_revision == current_revision.
+    let same_rev: |edit|::EditPlanOutcome = |edit|::plan_git_revision_from_projected(
+        git_source,
+        pool,
+        @rows[..],
+        1u64,
+        true,
+        pool,
+        @accepted_git,
+        "v1",
+        true,
+        rev_span,
+        @mutable replacement_buf[..],
+        @mutable current_buf[..],
+        @mutable proposal_buf[..]
+    );
+    require_condition(same_rev.status in |edit|::EditPlanStatus::Unchanged);
+
+    // 3. Preparing Build (!purpose_is_product) -> Manual(AcceptedRequestMissing) with "preparing Build".
+    let build_scope: |edit|::EditPlanOutcome = |edit|::plan_git_revision_from_projected(
+        git_source,
+        pool,
+        @rows[..],
+        1u64,
+        false,
+        pool,
+        @accepted_git,
+        "v2",
+        true,
+        rev_span,
+        @mutable replacement_buf[..],
+        @mutable current_buf[..],
+        @mutable proposal_buf[..]
+    );
+    require_condition(
+        match build_scope.status {
+            |edit|::EditPlanStatus::Manual { reason } -> reason in |edit|::ManualReason::AcceptedRequestMissing,
+            _ -> false
+        }
+    );
+    require_prefix_bytes_eq(
+        @proposal_buf[..],
+        build_scope.manual_proposal_length,
+        "In the preparing Build that supplies \"https://github.com/acme/kit.git\" as `kit`, change revision \"v1\" to \"v2\"."
+    );
+
+    // 4. Duplicate accepted row -> Manual(AcceptedRequestAmbiguous).
+    rows[1] = rows[0];
+    let ambig: |edit|::EditPlanOutcome = |edit|::plan_git_revision_from_projected(
+        git_source,
+        pool,
+        @rows[..],
+        2u64,
+        true,
+        pool,
+        @accepted_git,
+        "v2",
+        true,
+        rev_span,
+        @mutable replacement_buf[..],
+        @mutable current_buf[..],
+        @mutable proposal_buf[..]
+    );
+    require_condition(
+        match ambig.status {
+            |edit|::EditPlanStatus::Manual { reason } -> reason in |edit|::ManualReason::AcceptedRequestAmbiguous,
+            _ -> false
+        }
+    );
+
+    // 5. Candidate already present -> Manual(CandidateAlreadyPresent).
+    rows[1].revision_span = v2_t;
+    let present: |edit|::EditPlanOutcome = |edit|::plan_git_revision_from_projected(
+        git_source,
+        pool,
+        @rows[..],
+        2u64,
+        true,
+        pool,
+        @accepted_git,
+        "v2",
+        true,
+        rev_span,
+        @mutable replacement_buf[..],
+        @mutable current_buf[..],
+        @mutable proposal_buf[..]
+    );
+    require_condition(
+        match present.status {
+            |edit|::EditPlanStatus::Manual { reason } -> reason in |edit|::ManualReason::CandidateAlreadyPresent,
+            _ -> false
+        }
+    );
+
+    // 6. Missing revision span -> Manual(GeneratedEditRejected).
+    let no_span: |edit|::EditPlanOutcome = |edit|::plan_git_revision_from_projected(
+        git_source,
+        pool,
+        @rows[..],
+        1u64,
+        true,
+        pool,
+        @accepted_git,
+        "v2",
+        false,
+        rev_span,
+        @mutable replacement_buf[..],
+        @mutable current_buf[..],
+        @mutable proposal_buf[..]
+    );
+    require_condition(
+        match no_span.status {
+            |edit|::EditPlanStatus::Manual { reason } -> reason in |edit|::ManualReason::GeneratedEditRejected,
+            _ -> false
+        }
+    );
+
+    // 7. Non-Git request -> ExpectedGitDependency.
+    let non_git: |edit|::DependencyRequest = |edit|::DependencyRequest {
+        source_kind: |edit_render|::SRC_PATH,
+        has_alias: false,
+        alias: |views|::FieldSpan { offset: 0u64, length: 0u64 },
+        primary: |views|::FieldSpan { offset: 0u64, length: 4u64 },
+        revision: |views|::FieldSpan { offset: 0u64, length: 0u64 },
+        selection_kind: |edit_render|::SEL_ROOT,
+        selection_package: |views|::FieldSpan { offset: 0u64, length: 0u64 }
+    };
+    let wrong_kind: |edit|::EditPlanOutcome = |edit|::plan_git_revision_from_projected(
+        git_source,
+        pool,
+        @rows[..],
+        1u64,
+        true,
+        pool,
+        @non_git,
+        "v2",
+        true,
+        rev_span,
+        @mutable replacement_buf[..],
+        @mutable current_buf[..],
+        @mutable proposal_buf[..]
+    );
+    require_condition(wrong_kind.status in |edit|::EditPlanStatus::ExpectedGitDependency);
+}
+
+machine verify_extract_root_git_edges_cases()
+    crashes? Trap
+{
+    let lock_text: @[u8] = accepted_graph_lock_text();
+    mutable decoded_pool: [u8; 512];
+    mutable edges_out: [|accepted_graph|::RootGitEdge; 4];
+
+    // 1. Root-authored Git dependency `lib` extracts both root edges sharing `github "example" "pkg"`.
+    let lib_res: |accepted_graph|::RootGitEdgesOutcome = |accepted_graph|::extract_root_git_edges_for_selected_update(
+        lock_text,
+        |views|::FieldSpan { offset: 0u64, length: 3u64 },
+        "lib",
+        @mutable decoded_pool[..],
+        @mutable edges_out[..]
+    );
+    require_condition(lib_res.status in |accepted_graph|::UpdateSelectionStatus::Selected);
+    require_condition(lib_res.edge_count == 2u64 && !lib_res.capacity_exceeded);
+    let lib_edge0: |accepted_graph|::RootGitEdge = edges_out[0];
+    require_condition(lib_edge0.purpose_is_product && !lib_edge0.selection_named && !lib_edge0.has_alias);
+    require_condition(|views|::view_bytes_equal(@decoded_pool[..], lib_edge0.repository, "https://github.com/example/pkg"));
+    require_condition(|views|::view_bytes_equal(@decoded_pool[..], lib_edge0.revision, "main"));
+    let lib_edge1: |accepted_graph|::RootGitEdge = edges_out[1];
+    require_condition(lib_edge1.purpose_is_product && !lib_edge1.selection_named && lib_edge1.has_alias);
+    require_condition(|views|::view_bytes_equal(@decoded_pool[..], lib_edge1.alias, "dual_alias"));
+
+    // 2. Root-authored Git dependency `dup_a` extracts both product and build-scope edges in lockstep.
+    let dup_res: |accepted_graph|::RootGitEdgesOutcome = |accepted_graph|::extract_root_git_edges_for_selected_update(
+        lock_text,
+        |views|::FieldSpan { offset: 0u64, length: 5u64 },
+        "dup_a",
+        @mutable decoded_pool[..],
+        @mutable edges_out[..]
+    );
+    require_condition(dup_res.status in |accepted_graph|::UpdateSelectionStatus::Selected);
+    require_condition(dup_res.edge_count == 2u64 && !dup_res.capacity_exceeded);
+    let dup_edge0: |accepted_graph|::RootGitEdge = edges_out[0];
+    require_condition(dup_edge0.purpose_is_product && dup_edge0.has_alias);
+    require_condition(|views|::view_bytes_equal(@decoded_pool[..], dup_edge0.repository, "https://github.com/org_a/shared"));
+    require_condition(|views|::view_bytes_equal(@decoded_pool[..], dup_edge0.revision, "v1"));
+    require_condition(|views|::view_bytes_equal(@decoded_pool[..], dup_edge0.alias, "dup_a"));
+    let dup_edge1: |accepted_graph|::RootGitEdge = edges_out[1];
+    require_condition(!dup_edge1.purpose_is_product && dup_edge1.has_alias);
+    require_condition(|views|::view_bytes_equal(@decoded_pool[..], dup_edge1.alias, "dual_alias"));
+
+    // 3. Local dependency refuses with RevisionNeedsRootGitDependency.
+    let local_res: |accepted_graph|::RootGitEdgesOutcome = |accepted_graph|::extract_root_git_edges_for_selected_update(
+        lock_text,
+        |views|::FieldSpan { offset: 0u64, length: 9u64 },
+        "local_dep",
+        @mutable decoded_pool[..],
+        @mutable edges_out[..]
+    );
+    require_condition(local_res.status in |accepted_graph|::UpdateSelectionStatus::RevisionNeedsRootGitDependency);
+
+    // 4. Transitive Git dependency refuses with RevisionNeedsRootGitDependency.
+    let trans_res: |accepted_graph|::RootGitEdgesOutcome = |accepted_graph|::extract_root_git_edges_for_selected_update(
+        lock_text,
+        |views|::FieldSpan { offset: 0u64, length: 9u64 },
+        "trans_git",
+        @mutable decoded_pool[..],
+        @mutable edges_out[..]
+    );
+    require_condition(trans_res.status in |accepted_graph|::UpdateSelectionStatus::RevisionNeedsRootGitDependency);
+
+    // 5. Multi-target alias refuses with RevisionNeedsOneSelection.
+    let multi_res: |accepted_graph|::RootGitEdgesOutcome = |accepted_graph|::extract_root_git_edges_for_selected_update(
+        lock_text,
+        |views|::FieldSpan { offset: 0u64, length: 10u64 },
+        "dual_alias",
+        @mutable decoded_pool[..],
+        @mutable edges_out[..]
+    );
+    require_condition(multi_res.status in |accepted_graph|::UpdateSelectionStatus::RevisionNeedsOneSelection);
+}
+
+public machine test_build_edit_planning_and_root_git_edges()
+    satisfies PublicationRecoveryTests::run
+    crashes? Trap
+{
+    verify_build_edit_addition_cases();
+    verify_build_edit_git_revision_cases();
+    verify_extract_root_git_edges_cases();
 }
