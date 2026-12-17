@@ -15,7 +15,7 @@ public const ABI_AAPCS64: u8 = 1u8;
 public const ABI_DARWIN: u8 = 2u8;
 
 // Total required AArch64 base register constraints (`operation_keys.rs`).
-public const AARCH64_REQUIRED_CONSTRAINT_COUNT: u64 = 428u64;
+public const AARCH64_REQUIRED_CONSTRAINT_COUNT: u64 = 429u64;
 
 // Canonical AArch64 register unit IDs for clobber filtering.
 const UNIT_X0: u16 = 0u16;
@@ -142,6 +142,7 @@ public const INSN_ACCESSOR_READ: u32 = 900u32;
 public const INSN_ACCESSOR_WRITE: u32 = 901u32;
 public const INSN_SYSTEM_REGISTER_READ: u32 = 902u32;
 public const INSN_SYSTEM_REGISTER_WRITE: u32 = 903u32;
+public const INSN_PACKED_CONVERT_F16X8_F32X8_REG: u32 = 1269u32;
 
 public data OptKey [copy] {
     some: bool;
