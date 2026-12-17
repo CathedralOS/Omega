@@ -2667,7 +2667,7 @@ machine finish_prep_expr(
                         |exprs|::ExpressionNode::Float { .. } -> |pside|::const_float(),
                         |exprs|::ExpressionNode::StructLiteral { value } ->
                             match all_record_fields_const(@tables.expressions, value.fields, value.fields.count, prepared) {
-                                true -> |pside|::const_struct(),
+                                true -> |pside|::const_struct(handle.arena_index, resolved.active_module),
                                 false -> {
                                     match require_const {
                                         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),

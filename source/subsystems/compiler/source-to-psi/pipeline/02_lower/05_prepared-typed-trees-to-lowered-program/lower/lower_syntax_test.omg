@@ -409,6 +409,66 @@ public machine test_lower_match_to_multiblock_cfg_and_refuse_unsupported()
         }
     };
 
+    // Replace the Boolean selector with a domain over the first integer.
+    // The selected arm must branch on the predicate applied to that capture.
+    let ready_name: u32 = |rside|::intern_name(@mutable resolved.names, "u64::Ready");
+    let subject_name: u32 = |rside|::intern_name(@mutable resolved.names, "self");
+    let ready: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, ready_name, true, 1, 0, 0);
+    let subject: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, ready, subject_name, false, 0, 0, 0);
+    set_sym_type(@mutable typed, ready, |tside|::TYPE_U64);
+    set_sym_type(@mutable typed, subject, |tside|::TYPE_U64);
+    require_ok(ready > 0 && ready as u64 <= typed.domain_predicates.length);
+    let domain_slot: u64 = (ready - 1) as u64;
+    typed.domain_predicates[domain_slot] = |tside|::DomainPredicate {
+        subject: subject,
+        facts: make_span(0, 1),
+        direct_const_indices: true,
+        ..
+    };
+    tables.expressions.subjects[0].subject = make_handle(5);
+    tables.expressions.nodes[5] = tables.expressions.nodes[1];
+    resolved.expr_syms[5] = first_sym;
+    typed.expr_types[5] = |tside|::TYPE_U64;
+    tables.expressions.nodes[3] = tables.expressions.nodes[1];
+    resolved.expr_syms[3] = ready;
+    typed.expr_types[3] = |tside|::TYPE_U64;
+    tables.expressions.nodes[6] = tables.expressions.nodes[1];
+    resolved.expr_syms[6] = subject;
+    typed.expr_types[6] = |tside|::TYPE_U64;
+    tables.expressions.nodes[7] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(73), .. };
+    typed.expr_types[7] = |tside|::TYPE_U64;
+    prepared.expr_const[7] = |pside|::const_uint(73);
+    tables.expressions.nodes[8] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(6),
+            operator: |exprs|::BinaryOperator::GreaterOrEqual,
+            right: make_handle(7),
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    };
+    typed.expr_types[8] = |tside|::TYPE_BOOL;
+    typed.fact_values[0] = make_handle(8);
+    tables.expressions.count = 9;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, sel_decl, sel_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.blocks[0].terminator_kind == |lpir|::TERM_BRANCH);
+    let condition: u64 = program.blocks[0].term_val_a as u64;
+    require_ok(condition > 0 && condition <= program.insts.length);
+    let comparison: |lpir|::LoweredInst = program.insts[condition - 1];
+    require_ok(comparison.op == |lpir|::OP_GE && comparison.type_id == |tside|::TYPE_BOOL);
+    let captured: u64 = comparison.arg_a as u64;
+    require_ok(captured > 0 && captured < condition && captured <= program.insts.length);
+    require_ok(program.insts[captured - 1].op == |lpir|::OP_LOAD_LOCAL && program.insts[captured - 1].arg_a == 2);
+    require_ok(program.blocks[1].term_target_true == 4 && program.blocks[2].term_target_true == 4);
+
+    // A non-Boolean fact cannot serve as a branch condition.
+    typed.fact_values[0] = make_handle(6);
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, sel_decl, sel_sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+    typed.fact_values[0] = make_handle(8);
+
     // The span claims three arms but only two have been published.
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Match {
         value: |exprs|::TableMatchExpression { subjects: make_span(0u64, 1u64), arms: make_span(0u64, 3u64) }
@@ -2957,6 +3017,29 @@ public machine test_const_generic_param_value_lowering_twins()
             require_ok(|lowerer|::is_ok(@program) && program.inst_count >= 1u32);
             require_ok(program.insts[0].op == |lpir|::OP_CONST_INT && program.insts[0].type_id == |tside|::TYPE_U64 && program.insts[0].imm_u64 == 2u64);
 
+            // The type checker interns inferred integer arguments. Preserve
+            // both halves of the value, including when the low word is zero.
+            let extent: u32 = |tside|::intern_u64_argument(@mutable typed.pool, 4294967296u64);
+            require_ok(extent != |tside|::TYPE_NONE);
+            let inferred: [u32; 1] = [extent];
+            |pside|::init_prepared_side_table(@mutable prepared);
+            require_ok(|pside|::register_application(@mutable prepared, cap_fn_sym, 0, false, 79, @const_syms[..], @inferred[..]) != |pside|::SPEC_NONE);
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine("capacity Capacity", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, cap_fn_sym, @mutable program);
+            require_ok(|lowerer|::is_ok(@program) && program.inst_count == 1);
+            require_ok(program.insts[0].op == |lpir|::OP_CONST_INT && program.insts[0].imm_u64 == 4294967296u64);
+            resolved.generic_binders[slot].plain_types = true;
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine("capacity Capacity", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, cap_fn_sym, @mutable program);
+            require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
+            resolved.generic_binders[slot].plain_types = false;
+
+            set_sym_type(@mutable typed, cap_param_sym, |tside|::TYPE_U32);
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine("capacity Capacity", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, cap_fn_sym, @mutable program);
+            require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
+            set_sym_type(@mutable typed, cap_param_sym, |tside|::TYPE_U64);
+
             // Negative twin: non-const generic parameter (type param `UnitData`) used as a value refuses fail-closed.
             |pside|::init_prepared_side_table(@mutable prepared);
             let data_name: u32 = |rside|::intern_name(@mutable resolved.names, "UnitData");
@@ -2967,6 +3050,33 @@ public machine test_const_generic_param_value_lowering_twins()
             |lowerer|::init_lowered_program(@mutable program);
             |lowerer|::lower_machine("capacity Capacity", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, cap_fn_sym, @mutable program);
             require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_LOCAL);
+
+            // A named record must reconstruct its own literal. A different
+            // module with the same expression index supplies no evidence.
+            let record_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, data_sym, 0, 0);
+            let returning: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, record_type);
+            let constant_name: u32 = |rside|::intern_name(@mutable resolved.names, "NAMED");
+            let constant: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, constant_name, true, 2, 0, 5);
+            set_sym_type(@mutable typed, data_sym, record_type);
+            set_sym_type(@mutable typed, cap_fn_sym, returning);
+            set_sym_type(@mutable typed, cap_param_sym, record_type);
+            set_sym_type(@mutable typed, constant, record_type);
+            tables.expressions.nodes[1] = |exprs|::ExpressionNode::StructLiteral { value: |exprs|::TableStructLiteral { .. } };
+            tables.expressions.count = 2;
+            typed.expr_types[0] = record_type;
+            typed.expr_types[1] = record_type;
+            resolved.expr_syms[1] = data_sym;
+            let named: [u32; 1] = [constant];
+            |pside|::init_prepared_side_table(@mutable prepared);
+            |pside|::set_sym_const(@mutable prepared, constant, |pside|::const_struct(2, resolved.active_module));
+            require_ok(|pside|::register_parameterized_spec(@mutable prepared, cap_fn_sym, 0, false, 80, @named[..]) != |pside|::SPEC_NONE);
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine("capacity Capacity", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, cap_fn_sym, @mutable program);
+            require_ok(|lowerer|::is_ok(@program) && program.inst_count == 1 && program.insts[0].op == |lpir|::OP_STRUCT_INIT);
+            |pside|::set_sym_const(@mutable prepared, constant, |pside|::const_struct(2, resolved.active_module +% 1));
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine("capacity Capacity", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, cap_fn_sym, @mutable program);
+            require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
         }
     };
 }

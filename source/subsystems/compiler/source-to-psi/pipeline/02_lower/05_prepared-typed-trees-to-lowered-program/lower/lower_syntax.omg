@@ -1566,58 +1566,84 @@ machine layout_query_type(
     }
 }
 
-data SpecConstValue [copy] {
-    found: bool;
-    value: u64;
+machine generic_parameter(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    let id: u64 = symbol as u64;
+    id > 0 && id <= resolved.symbol_kind.length && resolved.symbol_kind[id - 1] == |rside|::KIND_GENERIC_PARAM
 }
 
-machine spec_const_param_value(
+// Field reads already accept a borrowed record. Only the dereference
+// introduced for a predicate binding is implicit. Leave authored reads intact.
+machine projection_receiver(
+    program: @|lpir|::LoweredProgram,
     resolved: @|rside|::ResolvedSyntaxSideTable,
-    specs: @|pside|::SpecializationTable,
-    spec_id: u32,
-    param_sym: u32
-) -> SpecConstValue {
-    let spec_slot: u64 = match spec_id > 0u32 {
-        true -> (spec_id - 1u32) as u64,
-        false -> |pside|::MAX_SPECS
+    values: @ExprValueMap,
+    handle: |rel|::PageHandle
+) -> u32 {
+    let receiver: u32 = get_expr_val(values, handle);
+    let id: u64 = receiver as u64;
+    let symbol: u32 = |rows|::head_symbol(resolved, handle);
+    match id > 0 && id <= program.insts.length && predicate_value(values, symbol) == receiver && program.insts[id - 1].op == |lpir|::OP_DEREF {
+        true -> program.insts[id - 1].arg_a,
+        false -> receiver
+    }
+}
+
+// Expand the prepared literal on its own page so its field operands go
+// through the ordinary constructor, including declaration-order placement.
+machine schedule_record_constant(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    instance: u32,
+    handle: |rel|::PageHandle,
+    stack: @mutable LowerWorkStack,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    let symbol: u32 = |rows|::head_symbol(resolved, handle);
+    let constant: |pside|::ConstValue = name_constant(resolved, typed, prepared, instance, symbol);
+    let index: u64 = constant.record_expression as u64;
+    let literal: |rel|::PageHandle = |rel|::PageHandle {
+        arena_index: constant.record_expression,
+        generation: handle.generation
     };
-    transition spec_slot < (specs.count as u64) && spec_slot < |pside|::MAX_SPECS {
-        false -> SpecConstValue { .. },
-        true -> {
-            let raw_owner: u64 = specs.template_sym[spec_slot] as u64;
-            let raw_slot: u64 = match raw_owner > 0u64 {
-                true -> raw_owner - 1u64,
-                false -> resolved.type_parameters.length
-            };
-            let owner: u64 = match raw_slot < resolved.type_parameters.length && raw_slot < resolved.symbol_parent.length {
-                false -> raw_owner,
-                true ->
-                    match resolved.type_parameters[raw_slot].count == 0u32 && specs.arg_count[spec_slot] > 0u32 && resolved.symbol_parent[raw_slot] != 0u32 {
-                        true -> resolved.symbol_parent[raw_slot] as u64,
-                        false -> raw_owner
-                    }
-            };
-            let id: u64 = param_sym as u64;
+    transition {
+        constant.kind != |pside|::CONST_STRUCT -> {},
+        constant.record_module != resolved.active_module || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || get_expr_type(typed, literal) != get_expr_type(typed, handle) || !(tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::StructLiteral) ->
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+        _ -> push_work(stack, WORK_EXPR_EXPAND, literal, 0, program)
+    }
+}
+
+// A static value may name a declaration, carry a literal, or be inferred
+// from a type equation. All three use the same specialization position.
+machine name_constant(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    instance: u32,
+    symbol: u32
+) -> |pside|::ConstValue {
+    let id: u64 = symbol as u64;
+    let owner: u64 = instance as u64;
+    transition {
+        id == 0 || id > resolved.symbol_kind.length -> |pside|::const_none(),
+        resolved.symbol_kind[id - 1] != |rside|::KIND_GENERIC_PARAM -> |pside|::get_sym_const(prepared, symbol),
+        owner == 0 || owner > prepared.specs.count as u64 || owner > |pside|::MAX_SPECS -> |pside|::const_none(),
+        _ -> {
+            let position: u64 = |instance_types|::argument_position(resolved, @prepared.specs, owner - 1, symbol);
             transition {
-                owner == 0u64 || owner > resolved.type_parameters.length || id == 0u64 || id > resolved.symbol_kind.length || id > resolved.symbol_parent.length || id > resolved.symbol_decl_index.length || id >(resolved.symbol_count as u64) ->
-                    SpecConstValue { .. },
-                resolved.symbol_kind[id - 1u64] != |rside|::KIND_GENERIC_PARAM || (resolved.symbol_parent[id - 1u64] as u64) != owner -> SpecConstValue { .. },
-                _ -> {
-                    let first: u64 = resolved.type_parameters[owner - 1u64].start.arena_index as u64;
-                    let index: u64 = resolved.symbol_decl_index[id - 1u64] as u64;
-                    let start: u64 = specs.arg_start[spec_slot] as u64;
-                    let count: u64 = specs.arg_count[spec_slot] as u64;
-                    transition first > 0u64 && index >= first - 1u64 && index - (first - 1u64) < count && start <= |pside|::MAX_SPEC_ARGS && count <= |pside|::MAX_SPEC_ARGS - start {
-                        false -> SpecConstValue { .. },
-                        true -> {
-                            let position: u64 = start + (index - (first - 1u64));
-                            transition position < specs.has_const_value.length && position < specs.const_values.length && specs.has_const_value[position] {
-                                true -> SpecConstValue { found: true, value: specs.const_values[position] },
-                                false -> SpecConstValue { .. }
-                            }
-                        }
-                    }
-                }
+                position >= |pside|::MAX_SPEC_ARGS || position >= prepared.specs.type_args_count as u64 -> |pside|::const_none(),
+                prepared.specs.has_const_value[position] -> |pside|::argument_const_value(@prepared.specs, position),
+                prepared.specs.structured_types[position] != 0 ->
+                    match |tside|::argument_extent(@typed.pool, prepared.specs.structured_types[position]) {
+                        |tside|::FixedArrayLength::Literal { value } -> |pside|::const_uint(value),
+                        _ -> |pside|::const_none()
+                    },
+                _ -> |pside|::get_sym_const(prepared, prepared.specs.type_args[position])
             }
         }
     }
@@ -2378,7 +2404,7 @@ machine finish_lower_expr(
                                         false -> numeric_policy_from_type_id(resolved, typed, expr_ty)
                                     };
                                     let bound: u32 = predicate_value(val_map, sym);
-                                    let sym_const: |pside|::ConstValue = |pside|::get_sym_const(prepared, sym);
+                                    let sym_const: |pside|::ConstValue = name_constant(resolved, typed, prepared, val_map.owner_spec, sym);
                                     let constructor: u32 = match sym_const.kind == |pside|::CONST_CASE {
                                         true -> sym_const.case_symbol,
                                         false -> sym
@@ -2398,6 +2424,20 @@ machine finish_lower_expr(
                                         bound != |lpir|::VALUE_NONE -> bound,
                                         |tside|::is_variant(typed, constructor) ->
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_CASE_INIT, expr_ty, next_arg, 0, constructor as u64),
+                                        sym_const.kind == |pside|::CONST_STRUCT -> {
+                                            let literal: |rel|::PageHandle = |rel|::PageHandle {
+                                                arena_index: sym_const.record_expression,
+                                                generation: handle.generation
+                                            };
+                                            let record: u32 = get_expr_val(val_map, literal);
+                                            match record == 0 {
+                                                true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, sym),
+                                                false -> {}
+                                            };
+                                            record
+                                        },
+                                        sym_const.kind == |pside|::CONST_UINT && generic_parameter(resolved, sym) && |tside|::is_int_type(@typed.pool, expr_ty) ->
+                                            |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_INT, expr_ty, 0, 0, sym_const.u64_val),
                                         sym_const.kind != |pside|::CONST_NONE -> emit_const_value(program, block_id, expr_ty, sym_const),
                                         _ -> {
                                             let cur_local_count: u32 = match program.local_count >= local_start {
@@ -2419,16 +2459,7 @@ machine finish_lower_expr(
                                                         expr_ty,
                                                         8u64
                                                     ) != |tside|::TYPE_NONE;
-                                                    let const_param: SpecConstValue = match kind == |rside|::KIND_GENERIC_PARAM && |tside|::is_int_type(
-                                                            @typed.pool,
-                                                            expr_ty
-                                                        ) {
-                                                        true -> spec_const_param_value(resolved, @prepared.specs, val_map.owner_spec, sym),
-                                                        false -> SpecConstValue { .. }
-                                                    };
                                                     match {
-                                                        const_param.found ->
-                                                            |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_INT, expr_ty, 0u32, 0u32, const_param.value),
                                                         kind == |rside|::KIND_MACHINE -> {
                                                             let spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, sym);
                                                             match spec != |pside|::SPEC_NONE && peel_callable_machine_type(typed, expr_ty, 8u64) != |tside|::TYPE_NONE {
@@ -2625,7 +2656,7 @@ machine finish_lower_expr(
                                     }
                                 },
                                 |exprs|::ExpressionNode::Member { value } -> {
-                                    let recv_val: u32 = get_expr_val(val_map, value.receiver);
+                                    let recv_val: u32 = projection_receiver(program, resolved, val_map, value.receiver);
                                     let ty: u32 = |tside|::reference_carrier(@typed.pool, get_expr_type(typed, value.receiver));
                                     let kind: u8 = |tside|::type_kind(@typed.pool, ty);
                                     // Typing admits exactly one built-in collection member.
@@ -3653,19 +3684,29 @@ machine fold_fact(
                 true -> get_expr_val(values, work.aux_handle),
                 false -> values.fact_result
             };
+            // A domain guard consumes Boolean results only. Check each term
+            // before an AND can hide a missing or non-Boolean operand.
+            let index_of_term: u64 = term as u64;
             let prior: u32 = work.aux_u32;
-            let combined: u32 = match prior == 0 {
-                true -> term,
-                false -> |lpir|::append_inst(program, block, |lpir|::OP_LOG_AND, |tside|::TYPE_BOOL, prior, term, 0)
-            };
             transition {
-                term == 0 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-                remaining == 1 -> {
-                    values.fact_result = combined;
-                },
+                term == 0 || term > program.inst_count || index_of_term > program.insts.length ->
+                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                program.insts[index_of_term - 1].type_id != |tside|::TYPE_BOOL ->
+                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, 0),
                 _ -> {
-                    let next: |rel|::PageHandle = |rel|::PageHandle { arena_index: row.arena_index + 1, generation: row.generation };
-                    schedule_fact(typed, next, remaining - 1, combined, work.aux_handle.arena_index, stack, program)
+                    let combined: u32 = match prior == 0 {
+                        true -> term,
+                        false -> |lpir|::append_inst(program, block, |lpir|::OP_LOG_AND, |tside|::TYPE_BOOL, prior, term, 0)
+                    };
+                    transition {
+                        remaining == 1 -> {
+                            values.fact_result = combined;
+                        },
+                        _ -> {
+                            let next: |rel|::PageHandle = |rel|::PageHandle { arena_index: row.arena_index + 1, generation: row.generation };
+                            schedule_fact(typed, next, remaining - 1, combined, work.aux_handle.arena_index, stack, program)
+                        }
+                    }
                 }
             }
         }
@@ -3867,6 +3908,17 @@ machine drain_lower_worklist(
                                                                             };
                                                                         }
                                                                     },
+                                                                |exprs|::ExpressionNode::Name { .. } ->
+                                                                    schedule_record_constant(
+                                                                        tables,
+                                                                        resolved,
+                                                                        typed,
+                                                                        prepared,
+                                                                        val_map.owner_spec,
+                                                                        work.handle,
+                                                                        stack,
+                                                                        program
+                                                                    ),
                                                                 |exprs|::ExpressionNode::Member { value } ->
                                                                     push_work(stack, WORK_EXPR_EXPAND, value.receiver, 0u32, program),
                                                                 |exprs|::ExpressionNode::StructLiteral { value } ->
@@ -4506,7 +4558,7 @@ machine lower_single_machine(
                         };
                         match {
                             arity != expected_arity -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
-                            arity != 0 && !valid_instance(resolved, typed, @prepared.specs, binder_owner, slot) ->
+                            arity != 0 && !valid_instance(resolved, typed, prepared, binder_owner, slot) ->
                                 |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, machine_sym),
                             _ ->
                                 lower_instance(
@@ -4535,21 +4587,49 @@ machine lower_single_machine(
     machine valid_instance(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
-        specs: @|pside|::SpecializationTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
         owner: u64,
         slot: u64
     ) -> bool
         requires slot < |pside|::MAX_SPECS
     {
-        let start: u64 = specs.arg_start[slot] as u64;
-        let count: u64 = specs.arg_count[slot] as u64;
-        let used: u64 = specs.type_args_count as u64;
+        let start: u64 = prepared.specs.arg_start[slot] as u64;
+        let count: u64 = prepared.specs.arg_count[slot] as u64;
+        let used: u64 = prepared.specs.type_args_count as u64;
         transition owner > 0 && owner <= |rside|::MAX_SYMBOLS && owner <= (resolved.symbol_count as u64) {
             false -> false,
             true -> {
                 let plain_types: bool = resolved.generic_binders[owner - 1].plain_types;
-                resolved.type_parameters[owner - 1].count == specs.arg_count[slot] && used <= |pside|::MAX_SPEC_ARGS && start <= used && count <= used - start
-                    && closed_arguments(resolved, typed, specs, start, count, plain_types)
+                resolved.type_parameters[owner - 1].count == prepared.specs.arg_count[slot] && used <= |pside|::MAX_SPEC_ARGS && start <= used
+                    && count <= used - start && closed_arguments(resolved, typed, prepared, owner, start, count, plain_types)
+            }
+        }
+    }
+
+    // A mixed parameter list alone does not make each slot a value
+    // parameter. Match the argument to its own declared carrier.
+    machine parameter_type(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        owner: u64,
+        remaining: u64
+    ) -> u32 {
+        transition owner > 0 && owner <= resolved.type_parameters.length {
+            false -> |tside|::TYPE_NONE,
+            true -> {
+                let parameters: |rel|::PageHandleSpan = resolved.type_parameters[owner - 1];
+                let first: u64 = parameters.start.arena_index as u64;
+                let count: u64 = parameters.count as u64;
+                transition first > 0 && remaining > 0 && remaining <= count {
+                    false -> |tside|::TYPE_NONE,
+                    true -> {
+                        let index: u64 = (first - 1) + (count - remaining);
+                        transition index <= 4294967295 {
+                            false -> |tside|::TYPE_NONE,
+                            true -> get_sym_type(typed, |rside|::find_child_by_decl_and_kind(resolved, owner as u32, index as u32, |rside|::KIND_GENERIC_PARAM))
+                        }
+                    }
+                }
             }
         }
     }
@@ -4557,7 +4637,8 @@ machine lower_single_machine(
     machine closed_arguments(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
-        specs: @|pside|::SpecializationTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        owner: u64,
         start: u64,
         count: u64,
         plain_types: bool
@@ -4568,22 +4649,30 @@ machine lower_single_machine(
             count == 0 -> true,
             start >= |pside|::MAX_SPEC_ARGS -> false,
             _ -> {
-                let symbol: u32 = specs.type_args[start];
+                let symbol: u32 = prepared.specs.type_args[start];
                 let id: u64 = symbol as u64;
-                let structure: u32 = specs.structured_types[start];
-                let is_const: bool = specs.has_const_value[start];
+                let structure: u32 = prepared.specs.structured_types[start];
+                let is_const: bool = prepared.specs.has_const_value[start];
                 let valid: bool = match {
                     is_const -> !plain_types && symbol == |rside|::SYMBOL_NONE && structure == |tside|::TYPE_NONE,
+                    structure != |tside|::TYPE_NONE && (|tside|::argument_extent(@typed.pool, structure) in |tside|::FixedArrayLength::Literal) ->
+                        !plain_types && symbol == |rside|::SYMBOL_NONE && parameter_type(resolved, typed, owner, count) == |tside|::TYPE_U64,
                     structure != |tside|::TYPE_NONE ->
                         symbol == |rside|::SYMBOL_NONE && |tside|::structured_argument(resolved, @typed.pool, structure) == structure,
+                    id == 0 || id > |rside|::MAX_SYMBOLS || id > resolved.symbol_count as u64 || resolved.type_parameters[id - 1].count != 0 -> false,
+                    resolved.symbol_kind[id - 1] == |rside|::KIND_CONSTANT -> {
+                        let carrier: u32 = get_sym_type(typed, symbol);
+                        let value: |pside|::ConstValue = |pside|::get_sym_const(prepared, symbol);
+                        !plain_types && carrier != |tside|::TYPE_NONE && parameter_type(resolved, typed, owner, count) == carrier && (value.kind == |pside|::CONST_STRUCT
+                            || value.kind == |pside|::CONST_UINT || value.kind == |pside|::CONST_INT || value.kind == |pside|::CONST_BOOL || value.kind == |pside|::CONST_CASE)
+                    },
+                    resolved.symbol_kind[id - 1] == |rside|::KIND_CONFORMANCE -> !plain_types,
                     _ ->
-                        id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) && resolved.type_parameters[id - 1].count == 0
-                            && ((!plain_types && resolved.symbol_kind[id - 1] == |rside|::KIND_CONFORMANCE) || ((resolved.symbol_kind[id - 1] == |rside|::KIND_BUILTIN_TYPE
-                            || resolved.symbol_kind[id - 1] == |rside|::KIND_DATA || (!plain_types && resolved.symbol_kind[id - 1] == |rside|::KIND_MACHINE))
-                            && get_sym_type(typed, symbol) != |tside|::TYPE_NONE))
+                        (resolved.symbol_kind[id - 1] == |rside|::KIND_BUILTIN_TYPE || resolved.symbol_kind[id - 1] == |rside|::KIND_DATA || (!plain_types
+                            && resolved.symbol_kind[id - 1] == |rside|::KIND_MACHINE)) && get_sym_type(typed, symbol) != |tside|::TYPE_NONE
                 };
                 transition valid {
-                    true -> closed_arguments(resolved, typed, specs, start + 1, count - 1, plain_types),
+                    true -> closed_arguments(resolved, typed, prepared, owner, start + 1, count - 1, plain_types),
                     false -> false
                 }
             }
