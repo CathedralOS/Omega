@@ -3413,6 +3413,7 @@ dependencies = [
  "diagnostics",
  "language-core",
  "layout-planning",
+ "layout-plans",
  "numeric-literals",
  "numerics",
  "prepared-source",
