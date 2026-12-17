@@ -4,7 +4,9 @@
 use keywords.omg as kw;
 use punctuation.omg as punct;
 use compact.omg as tokens;
+use delimiters.omg as delim;
 use token_stream.omg as ts;
+use tokens_entrypoints.omg as tep;
 
 public data TokensTestBufs {
     stream_a: |tokens|::CompactTokenStream;
@@ -171,4 +173,45 @@ public machine test_token_stream_storage_and_equality(
     require_true(float.has_exponent && !float.empty_exponent && float.has_suffix);
     require_true(|tokens|::compact_is_trivia(|tokens|::KIND_COMMENT_LINE));
     require_true(!|tokens|::compact_is_trivia(bufs.stream_a.kinds[0]));
+}
+
+public machine test_wired_all_tokens_entrypoints(
+    bufs: @mutable TokensTestBufs
+)
+    satisfies TokensTests::run
+    crashes? Trap
+{
+    let _s: @mutable |tokens|::CompactTokenStream = @mutable bufs.stream_a;
+
+    // 1. compact.omg
+    require_true(|tep|::tokens_compact_is_trivia(|tokens|::KIND_COMMENT_LINE));
+    require_true(!|tep|::tokens_compact_is_trivia(|tokens|::KIND_IDENTIFIER));
+
+    // 2. delimiters.omg (nested comma skipped; top-level comma found at index 4)
+    let kinds: [u8; 6] = [
+        |delim|::LEFT_PAREN,
+        |delim|::COMMA,
+        |delim|::RIGHT_PAREN,
+        |tokens|::KIND_IDENTIFIER,
+        |delim|::COMMA,
+        |tokens|::KIND_IDENTIFIER
+    ];
+    require_true(|tep|::tokens_scan_top_level(@kinds[..], |delim|::COMMA, |delim|::ScanScope::Input) == 4u64);
+    require_true(|tep|::tokens_scan_top_level(@kinds[..], |delim|::RIGHT_BRACE, |delim|::ScanScope::Input) == 6u64);
+
+    // 3. keywords.omg (positive keyword vs fail-closed non-keyword)
+    let km_ok: |kw|::KeywordMatch = |tep|::tokens_keyword_from_lexeme("machine");
+    let km_no: |kw|::KeywordMatch = |tep|::tokens_keyword_from_lexeme("not_a_keyword");
+    require_true(km_ok.found);
+    require_true(!km_no.found);
+
+    // 4. punctuation.omg (positive operator vs fail-closed identifier)
+    let pm_ok: |punct|::PunctuationMatch = |tep|::tokens_punctuation_matching_prefix("-> x");
+    let pm_no: |punct|::PunctuationMatch = |tep|::tokens_punctuation_matching_prefix("abc");
+    require_true(pm_ok.found && pm_ok.len == 2u64);
+    require_true(!pm_no.found);
+
+    // 5. token_stream.omg
+    let sp: @[u8] = |tep|::tokens_spelling("alpha beta", |tokens|::TokenSpan { start: 6u32, end: 10u32 });
+    require_true(sp.length == 4u64 && sp[0u64] == 98u8 && sp[3u64] == 97u8);
 }

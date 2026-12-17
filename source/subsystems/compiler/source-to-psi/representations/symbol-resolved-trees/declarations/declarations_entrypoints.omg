@@ -1,0 +1,79 @@
+// Unified entrypoints for all 7 `source_declarations` modules:
+// `declaration_selection`, `domain_contracts`, `flat_span_positions`,
+// `machine_contracts`, `product_operands`, `source_selections`, and `span_index`.
+
+use {omega_source_text}/source_text.omg as st;
+use {source_admission}/custody.omg as cu;
+use declaration_selection.omg as ds;
+use domain_contracts.omg as dc;
+use flat_span_positions.omg as fsp;
+use machine_contracts.omg as mc;
+use product_operands.omg as po;
+use source_selections.omg as ss;
+use span_index.omg as si;
+
+// 1. declaration_selection.omg
+public machine decl_intrinsic_simple(
+    kind: u8
+) -> |ds|::AuthoredDeclarationSelectionIntrinsic
+    reaches none
+{
+    |ds|::intrinsic_simple(kind)
+}
+
+// 2. domain_contracts.omg
+public machine decl_domain_semantic_roles_is_empty(
+    roles: |dc|::DomainSemanticRoles
+) -> bool
+    reaches none
+{
+    |dc|::domain_semantic_roles_is_empty(roles)
+}
+
+// 3. flat_span_positions.omg
+public machine decl_fsp_hash_span(
+    span: |st|::SourceSpan
+) -> u64
+    reaches none
+{
+    |fsp|::fsp_hash_span(span)
+}
+
+// 4. machine_contracts.omg
+public machine decl_machine_supply_is_boundary(
+    mode: |mc|::MachineSupplyMode
+) -> bool
+    reaches none
+{
+    |mc|::machine_supply_is_boundary_declaration(mode)
+}
+
+// 5. product_operands.omg
+public machine decl_parse_file_qualifier_alias(
+    text: @[u8]
+) -> |cu|::TextSpan
+    ensures result.start <= 1u64 && result.len <= text.length
+    reaches none
+{
+    |po|::parse_file_qualifier_alias(text)
+}
+
+// 6. source_selections.omg
+public machine decl_suffix_retain_base(
+    r: |ss|::SuffixRebase,
+    occurrence: u64
+) -> |ss|::OptionalOccurrence
+    reaches none
+{
+    |ss|::suffix_rebase_retain_base(r, occurrence)
+}
+
+// 7. span_index.omg
+public machine decl_span_eq(
+    a: |st|::SourceSpan,
+    b: |st|::SourceSpan
+) -> bool
+    reaches none
+{
+    |si|::si_span_eq(a, b)
+}

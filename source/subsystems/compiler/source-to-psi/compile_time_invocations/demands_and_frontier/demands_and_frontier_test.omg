@@ -4,6 +4,7 @@ use demand_order.omg as order_engine;
 use frontier.omg as frontier_engine;
 use demanded_values.omg as value_engine;
 use compile_time_invocations.omg as invocation_driver;
+use demands_and_frontier_entrypoints.omg as daf_ep;
 
 public trait DemandsAndFrontierTests {
     machine run()
@@ -3247,4 +3248,33 @@ public machine test_registered_subjects_defer_only_implicit_test_demands()
         @mutable out.selected_output[..]
     );
     assert_true(invalid.refusal in |demand_types|::DemandRefusal::InvalidSubjectDeclaration);
+}
+
+public machine test_wired_all_demands_and_frontier_entrypoints()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    // 1. compile_time_invocations.omg
+    assert_true(|daf_ep|::daf_driver_refusal_is_none(|invocation_driver|::DriverRefusalTag::None));
+
+    // 2. demand_order.omg (empty demand order has empty bounds)
+    let empty_order: |order_engine|::DemandOrderState = |order_engine|::demand_order_empty();
+    let bounds: |order_engine|::NeedSliceBounds = |daf_ep|::daf_demand_order_needs_bounds(@empty_order, 0u64);
+    assert_true(bounds.start_offset == 0u64 && bounds.end_offset == 0u64);
+
+    // 3. demanded_values.omg (positive layout waits for itself vs negative access plan)
+    assert_true(|daf_ep|::daf_value_kind_waits_for_itself(|value_engine|::VALUE_KIND_LAYOUT));
+    assert_true(!|daf_ep|::daf_value_kind_waits_for_itself(|value_engine|::VALUE_KIND_ACCESS_PLAN));
+
+    // 4. demands.omg (positive valid key vs fail-closed NO_SYMBOL_KEY)
+    let valid_sym: |demand_types|::SymbolKey = |demand_types|::SymbolKey { arena_index: 1u32, generation: 1u32 };
+    assert_true(|daf_ep|::daf_symbol_key_is_valid(valid_sym));
+    assert_true(!|daf_ep|::daf_symbol_key_is_valid(|demand_types|::NO_SYMBOL_KEY));
+
+    // 5. frontier.omg
+    let fok: |frontier_engine|::FrontierError = |daf_ep|::daf_frontier_ok();
+    assert_true(fok.status == |frontier_engine|::FRONTIER_STATUS_OK);
+
+    // 6. typed_invocation.omg
+    assert_true(|daf_ep|::daf_typed_invocation_refusal_is_none(|invocation_lifecycle|::TypedInvocationRefusal::None));
 }
