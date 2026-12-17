@@ -1,0 +1,1073 @@
+// Complete structural contents admission, canonical path ordering,
+// endpoint-probing sequence grouping, streaming byte-array prefix cursor,
+// zeroed sequence override validation, and immutable byte/sequence staging rules.
+// Mirrors `source-rust/subsystems/interpreter/embedding/boundary_inputs/contents.rs`.
+// Canonical path segment kinds (`semantic_vocabulary::CanonicalStructuralPathSegment`).
+public const CONTENTS_PATH_REFERENT: u8 = 0u8;
+public const CONTENTS_PATH_CASE: u8 = 1u8;
+public const CONTENTS_PATH_FIELD: u8 = 2u8;
+public const CONTENTS_PATH_FIXED_INDEX: u8 = 3u8;
+
+// Storage leaf kinds (`storage::structural_storage::contents::StorageLeafKind`).
+public const CONTENTS_LEAF_SCALAR: u8 = 0u8;
+public const CONTENTS_LEAF_CASE: u8 = 1u8;
+public const CONTENTS_LEAF_BYTE_FIELD: u8 = 2u8;
+public const CONTENTS_LEAF_OPAQUE: u8 = 3u8;
+public const CONTENTS_LEAF_BYTE_ARRAY: u8 = 4u8;
+public const CONTENTS_LEAF_EMPTY_SCALAR_ARRAY: u8 = 5u8;
+
+// Supplied boundary storage contents kinds (`TerminalStorageContents`).
+public const CONTENTS_VALUE_SCALAR: u8 = 0u8;
+public const CONTENTS_VALUE_CASE: u8 = 1u8;
+public const CONTENTS_VALUE_BYTES: u8 = 2u8;
+public const CONTENTS_VALUE_ELEMENTS: u8 = 3u8;
+
+// Field namespace classification (`StructuralFieldNamespace`).
+public const CONTENTS_FIELD_NS_MEMBER: u8 = 0u8;
+public const CONTENTS_FIELD_NS_CASE_PAYLOAD: u8 = 1u8;
+
+// Contents admission / validation status codes.
+public const CONTENTS_STATUS_OK: u8 = 0u8;
+public const CONTENTS_ERR_UNSORTED_OR_DUPLICATE_PATHS: u8 = 1u8;
+public const CONTENTS_ERR_LEAF_COUNT_MISMATCH: u8 = 2u8;
+public const CONTENTS_ERR_ERASED_BINDING: u8 = 3u8;
+public const CONTENTS_ERR_UNSUPPORTED_BACKING: u8 = 4u8;
+public const CONTENTS_ERR_VISIBLE_COUNT_MISMATCH: u8 = 5u8;
+public const CONTENTS_ERR_PATH_MISMATCH: u8 = 6u8;
+public const CONTENTS_ERR_NO_SEQUENCE_DESCRIPTOR: u8 = 7u8;
+public const CONTENTS_ERR_INVALID_LEAF_OR_VALUE: u8 = 8u8;
+public const CONTENTS_ERR_ZEROED_ARG_REQUIRED: u8 = 9u8;
+public const CONTENTS_ERR_MISSING_RECEIVER: u8 = 10u8;
+public const CONTENTS_ERR_RECORD_REQUIRED: u8 = 11u8;
+public const CONTENTS_ERR_EXPECTED_SINGLE_FIELD_ELEMENTS: u8 = 12u8;
+public const CONTENTS_ERR_MISSING_SEQUENCE_FIELD: u8 = 13u8;
+public const CONTENTS_ERR_EXPECTED_STRUCTURAL_FIELD: u8 = 14u8;
+public const CONTENTS_ERR_MISSING_EMPTY_SEQUENCE_BACKING: u8 = 15u8;
+public const CONTENTS_ERR_IMMUTABLE_BACKING_REQUIRED: u8 = 16u8;
+public const CONTENTS_ERR_INCOMPLETE_IMMUTABLE_ROSTER: u8 = 17u8;
+public const CONTENTS_ERR_QUALIFIED_IMMUTABLE_CONTENTS: u8 = 18u8;
+public const CONTENTS_ERR_UNDECLARED_PATH: u8 = 19u8;
+public const CONTENTS_ERR_OVERLAPPING_QUALIFICATIONS: u8 = 20u8;
+public const CONTENTS_ERR_INVALID_IMMUTABLE_BYTE_DECL: u8 = 21u8;
+public const CONTENTS_ERR_INVALID_BYTE_FIELD_PREDICATES: u8 = 22u8;
+public const CONTENTS_ERR_NON_BYTE_STORAGE: u8 = 23u8;
+
+// Leaf staging dispatch actions.
+public const STAGE_ACTION_NONE: u8 = 0u8;
+public const STAGE_ACTION_SEQUENCE: u8 = 1u8;
+public const STAGE_ACTION_IMMUTABLE_BYTES: u8 = 2u8;
+public const STAGE_ACTION_SCALAR: u8 = 3u8;
+public const STAGE_ACTION_DEFERRED_BYTE_ARRAY_ELEMENT: u8 = 4u8;
+public const STAGE_ACTION_CASE: u8 = 5u8;
+
+// Immutable byte staging targets.
+public const BYTE_STAGE_NONE: u8 = 0u8;
+public const BYTE_STAGE_DESCRIPTOR: u8 = 1u8;
+public const BYTE_STAGE_FIELD: u8 = 2u8;
+
+public const BYTE_ARRAY_PREFIX_CURSOR_CAPACITY: u64 = 64u64;
+
+public data ContentsPathSegment [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public data ContentsPathSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data ContentsLeafDescriptor [copy] {
+    kind: u8;
+    path: ContentsPathSpan;
+    leaf_id: u64;
+}
+
+public data SequenceElementGroup [copy] {
+    group_start: u64;
+    group_count: u64;
+    next_cursor: u64;
+}
+
+public data ByteArrayValueSpan [copy] {
+    start: u64;
+    count: u64;
+}
+
+public data ByteArrayPrefixCursor [copy] {
+    sorted_indices: [u64; 64];
+    count: u64;
+    cursor: u64;
+    overflowed: bool;
+}
+
+public data LeafStageDispatch [copy] {
+    status: u8;
+    action: u8;
+}
+
+public data ImmutableByteStageResult [copy] {
+    status: u8;
+    target: u8;
+    field_namespace: u8;
+}
+
+// Lexicographical canonical path comparison returning -1, 0, or 1.
+machine compare_segments(
+    left: ContentsPathSegment,
+    right: ContentsPathSegment
+) -> i8
+    reaches none
+{
+    match left.kind < right.kind {
+        true -> -1i8,
+        false ->
+            match left.kind > right.kind {
+                true -> 1i8,
+                false ->
+                    match left.value < right.value {
+                        true -> -1i8,
+                        false ->
+                            match left.value > right.value {
+                                true -> 1i8,
+                                false -> 0i8
+                            }
+                    }
+            }
+    }
+}
+
+machine compare_contents_paths_loop(
+    left_segs: @[ContentsPathSegment],
+    left_start: u64,
+    left_len: u64,
+    right_segs: @[ContentsPathSegment],
+    right_start: u64,
+    right_len: u64,
+    common_len: u64,
+    index: u64
+) -> i8
+    requires left_start <= left_segs.length
+    requires left_len <= left_segs.length - left_start
+    requires right_start <= right_segs.length
+    requires right_len <= right_segs.length - right_start
+    requires common_len <= left_len && common_len <= right_len
+    requires index <= common_len
+    terminates by common_len - index
+    reaches none
+{
+    match index < common_len {
+        false ->
+            match left_len < right_len {
+                true -> -1i8,
+                false ->
+                    match left_len > right_len {
+                        true -> 1i8,
+                        false -> 0i8
+                    }
+            },
+        true -> {
+            let cmp: i8 = compare_segments(left_segs[left_start + index], right_segs[right_start + index]);
+            match cmp != 0i8 {
+                true -> cmp,
+                false -> compare_contents_paths_loop(left_segs, left_start, left_len, right_segs, right_start, right_len, common_len, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine compare_contents_paths(
+    left_segs: @[ContentsPathSegment],
+    left_span: ContentsPathSpan,
+    right_segs: @[ContentsPathSegment],
+    right_span: ContentsPathSpan
+) -> i8
+    reaches none
+{
+    match left_span.start <= left_segs.length && left_span.len <= left_segs.length - left_span.start && right_span.start <= right_segs.length
+            && right_span.len <= right_segs.length - right_span.start {
+        false -> 0i8,
+        true -> {
+            let common_len: u64 = match left_span.len < right_span.len {
+                true -> left_span.len,
+                false -> right_span.len
+            };
+            compare_contents_paths_loop(left_segs, left_span.start, left_span.len, right_segs, right_span.start, right_span.len, common_len, 0u64)
+        }
+    }
+}
+
+machine path_starts_with_loop(
+    path_segs: @[ContentsPathSegment],
+    path_start: u64,
+    path_len: u64,
+    prefix_segs: @[ContentsPathSegment],
+    prefix_start: u64,
+    prefix_len: u64,
+    index: u64
+) -> bool
+    requires path_start <= path_segs.length
+    requires path_len <= path_segs.length - path_start
+    requires prefix_start <= prefix_segs.length
+    requires prefix_len <= prefix_segs.length - prefix_start
+    requires prefix_len <= path_len
+    requires index <= prefix_len
+    terminates by prefix_len - index
+    reaches none
+{
+    match index < prefix_len {
+        false -> true,
+        true ->
+            match compare_segments(path_segs[path_start + index], prefix_segs[prefix_start + index]) != 0i8 {
+                true -> false,
+                false -> path_starts_with_loop(path_segs, path_start, path_len, prefix_segs, prefix_start, prefix_len, index + 1u64)
+            }
+    }
+}
+
+public machine contents_path_starts_with(
+    path_segs: @[ContentsPathSegment],
+    path_span: ContentsPathSpan,
+    prefix_segs: @[ContentsPathSegment],
+    prefix_span: ContentsPathSpan
+) -> bool
+    reaches none
+{
+    match path_span.start <= path_segs.length && path_span.len <= path_segs.length - path_span.start && prefix_span.start <= prefix_segs.length
+            && prefix_span.len <= prefix_segs.length - prefix_span.start && prefix_span.len <= path_span.len {
+        false -> false,
+        true -> path_starts_with_loop(path_segs, path_span.start, path_span.len, prefix_segs, prefix_span.start, prefix_span.len, 0u64)
+    }
+}
+
+machine verify_strictly_sorted_loop(
+    paths: @[ContentsPathSpan],
+    count: u64,
+    segs: @[ContentsPathSegment],
+    index: u64
+) -> bool
+    requires count <= paths.length
+    requires index >= 1u64 && index <= count
+    terminates by count - index
+    reaches none
+{
+    match index < count {
+        false -> true,
+        true ->
+            match compare_contents_paths(segs, paths[index - 1u64], segs, paths[index]) < 0i8 {
+                false -> false,
+                true -> verify_strictly_sorted_loop(paths, count, segs, index + 1u64)
+            }
+    }
+}
+
+public machine verify_contents_paths_strictly_sorted(
+    paths: @[ContentsPathSpan],
+    count: u64,
+    segs: @[ContentsPathSegment]
+) -> bool
+    requires count <= paths.length
+    reaches none
+{
+    match count <= 1u64 {
+        true -> true,
+        false -> verify_strictly_sorted_loop(paths, count, segs, 1u64)
+    }
+}
+
+// Endpoint-probing `partition_point_sorted` for prefix match (`contents.rs:7-22`).
+machine bsearch_prefix_partition(
+    paths: @[ContentsPathSpan],
+    lo: u64,
+    hi: u64,
+    remaining: u64,
+    path_segs: @[ContentsPathSegment],
+    prefix_segs: @[ContentsPathSegment],
+    prefix_span: ContentsPathSpan
+) -> u64
+    requires lo <= hi && hi <= paths.length
+    ensures result >= lo && result <= hi
+    terminates by remaining
+    reaches none
+{
+    match lo < hi && remaining > 0u64 {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match contents_path_starts_with(path_segs, paths[mid], prefix_segs, prefix_span) {
+                true -> bsearch_prefix_partition(paths, mid + 1u64, hi, remaining - 1u64, path_segs, prefix_segs, prefix_span),
+                false -> bsearch_prefix_partition(paths, lo, mid, remaining - 1u64, path_segs, prefix_segs, prefix_span)
+            }
+        }
+    }
+}
+
+public machine partition_point_by_prefix(
+    paths: @[ContentsPathSpan],
+    start: u64,
+    end: u64,
+    path_segs: @[ContentsPathSegment],
+    prefix_segs: @[ContentsPathSegment],
+    prefix_span: ContentsPathSpan
+) -> u64
+    requires start <= end && end <= paths.length
+    ensures result >= start && result <= end
+    reaches none
+{
+    match start == end {
+        true -> start,
+        false ->
+            match contents_path_starts_with(path_segs, paths[start], prefix_segs, prefix_span) {
+                false -> start,
+                true -> {
+                    let last_index: u64 = end - 1u64;
+                    match contents_path_starts_with(path_segs, paths[last_index], prefix_segs, prefix_span) {
+                        true -> end,
+                        false ->
+                            match last_index <= start + 1u64 {
+                                true -> start + 1u64,
+                                false -> bsearch_prefix_partition(paths, start + 1u64, last_index, end - start, path_segs, prefix_segs, prefix_span)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Endpoint-probing `partition_point_sorted` for `value.path < target` (`contents.rs:7-22`, `414`).
+machine bsearch_less_than_path(
+    paths: @[ContentsPathSpan],
+    lo: u64,
+    hi: u64,
+    remaining: u64,
+    path_segs: @[ContentsPathSegment],
+    target_segs: @[ContentsPathSegment],
+    target_span: ContentsPathSpan
+) -> u64
+    requires lo <= hi && hi <= paths.length
+    ensures result >= lo && result <= hi
+    terminates by remaining
+    reaches none
+{
+    match lo < hi && remaining > 0u64 {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match compare_contents_paths(path_segs, paths[mid], target_segs, target_span) < 0i8 {
+                true -> bsearch_less_than_path(paths, mid + 1u64, hi, remaining - 1u64, path_segs, target_segs, target_span),
+                false -> bsearch_less_than_path(paths, lo, mid, remaining - 1u64, path_segs, target_segs, target_span)
+            }
+        }
+    }
+}
+
+public machine partition_point_less_than_path(
+    paths: @[ContentsPathSpan],
+    start: u64,
+    end: u64,
+    path_segs: @[ContentsPathSegment],
+    target_segs: @[ContentsPathSegment],
+    target_span: ContentsPathSpan
+) -> u64
+    requires start <= end && end <= paths.length
+    ensures result >= start && result <= end
+    reaches none
+{
+    match start == end {
+        true -> start,
+        false ->
+            match compare_contents_paths(path_segs, paths[start], target_segs, target_span) < 0i8 {
+                false -> start,
+                true -> {
+                    let last_index: u64 = end - 1u64;
+                    match compare_contents_paths(path_segs, paths[last_index], target_segs, target_span) < 0i8 {
+                        true -> end,
+                        false ->
+                            match last_index <= start + 1u64 {
+                                true -> start + 1u64,
+                                false -> bsearch_less_than_path(paths, start + 1u64, last_index, end - start, path_segs, target_segs, target_span)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `take_sequence_element` (`contents.rs:27-39`).
+public machine take_sequence_element_group(
+    paths: @[ContentsPathSpan],
+    cursor: u64,
+    total_count: u64,
+    path_segs: @[ContentsPathSegment],
+    prefix_segs: @[ContentsPathSegment],
+    prefix_span: ContentsPathSpan
+) -> SequenceElementGroup
+    requires total_count <= paths.length
+    requires cursor <= total_count
+    ensures result.next_cursor <= total_count
+    ensures result.group_start == cursor
+    ensures result.group_count <= total_count - cursor
+    ensures result.next_cursor == cursor + result.group_count
+    reaches none
+{
+    match cursor < total_count && contents_path_starts_with(path_segs, paths[cursor], prefix_segs, prefix_span) {
+        false -> SequenceElementGroup { group_start: cursor, group_count: 0u64, next_cursor: cursor },
+        true -> {
+            let next_cursor: u64 = partition_point_by_prefix(paths, cursor + 1u64, total_count, path_segs, prefix_segs, prefix_span);
+            let group_count: u64 = next_cursor - cursor;
+            SequenceElementGroup {
+                group_start: cursor,
+                group_count: group_count,
+                next_cursor: next_cursor
+            }
+        }
+    }
+}
+
+// Mirrors deferred `ByteArray` span extraction (`contents.rs:414-419`).
+public machine locate_byte_array_value_span(
+    value_paths: @[ContentsPathSpan],
+    value_count: u64,
+    value_segs: @[ContentsPathSegment],
+    array_segs: @[ContentsPathSegment],
+    array_path: ContentsPathSpan
+) -> ByteArrayValueSpan
+    requires value_count <= value_paths.length
+    ensures result.start <= value_count
+    ensures result.count <= value_count - result.start
+    reaches none
+{
+    let start: u64 = partition_point_less_than_path(value_paths, 0u64, value_count, value_segs, array_segs, array_path);
+    let end: u64 = partition_point_by_prefix(value_paths, start, value_count, value_segs, array_segs, array_path);
+    ByteArrayValueSpan { start: start, count: end - start }
+}
+
+// Mirrors `in_path_order` and `ordered_contents_leaves` (`contents.rs:43-70`).
+machine is_index_list_sorted_by_path(
+    leaves: @[ContentsLeafDescriptor],
+    leaf_count: u64,
+    leaf_segs: @[ContentsPathSegment],
+    indices: @[u64],
+    count: u64,
+    pos: u64
+) -> bool
+    requires leaf_count <= leaves.length
+    requires count <= indices.length
+    requires pos >= 1u64 && pos <= count
+    terminates by count - pos
+    reaches none
+{
+    match pos < count {
+        false -> true,
+        true -> {
+            let prev_idx: u64 = indices[pos - 1u64];
+            let curr_idx: u64 = indices[pos];
+            match prev_idx < leaf_count && curr_idx < leaf_count {
+                false -> false,
+                true ->
+                    match compare_contents_paths(leaf_segs, leaves[prev_idx].path, leaf_segs, leaves[curr_idx].path) <= 0i8 {
+                        false -> false,
+                        true -> is_index_list_sorted_by_path(leaves, leaf_count, leaf_segs, indices, count, pos + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine insert_index_down_by_path(
+    leaves: @[ContentsLeafDescriptor],
+    leaf_count: u64,
+    leaf_segs: @[ContentsPathSegment],
+    indices: @mutable [u64],
+    pos: u64
+)
+    requires leaf_count <= leaves.length
+    requires pos < indices.length
+    terminates by pos
+    reaches none
+{
+    transition pos > 0u64 {
+        false -> {},
+        true -> {
+            let prev_idx: u64 = indices[pos - 1u64];
+            let curr_idx: u64 = indices[pos];
+            transition prev_idx < leaf_count && curr_idx < leaf_count && compare_contents_paths(
+                    leaf_segs,
+                    leaves[prev_idx].path,
+                    leaf_segs,
+                    leaves[curr_idx].path
+                ) > 0i8 {
+                false -> {},
+                true -> {
+                    indices[pos] = prev_idx;
+                    indices[pos - 1u64] = curr_idx;
+                    insert_index_down_by_path(leaves, leaf_count, leaf_segs, indices, pos - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_indices_by_path_loop(
+    leaves: @[ContentsLeafDescriptor],
+    leaf_count: u64,
+    leaf_segs: @[ContentsPathSegment],
+    indices: @mutable [u64],
+    count: u64,
+    pos: u64
+)
+    requires leaf_count <= leaves.length
+    requires count <= indices.length
+    requires pos >= 1u64 && pos <= count
+    terminates by count - pos
+    reaches none
+{
+    transition pos < count {
+        false -> {},
+        true -> {
+            insert_index_down_by_path(leaves, leaf_count, leaf_segs, indices, pos);
+            sort_indices_by_path_loop(leaves, leaf_count, leaf_segs, indices, count, pos + 1u64)
+        }
+    }
+}
+
+machine sort_indices_if_needed(
+    leaves: @[ContentsLeafDescriptor],
+    leaf_count: u64,
+    leaf_segs: @[ContentsPathSegment],
+    indices: @mutable [u64],
+    count: u64
+)
+    requires leaf_count <= leaves.length
+    requires count <= indices.length
+    reaches none
+{
+    match count <= 1u64 {
+        true -> {},
+        false ->
+            match is_index_list_sorted_by_path(leaves, leaf_count, leaf_segs, @indices[..], count, 1u64) {
+                true -> {},
+                false -> {
+                    sort_indices_by_path_loop(leaves, leaf_count, leaf_segs, indices, count, 1u64);
+                }
+            }
+    }
+}
+
+machine collect_visible_leaf_indices(
+    leaves: @[ContentsLeafDescriptor],
+    leaf_count: u64,
+    index: u64,
+    out_indices: @mutable [u64],
+    written: u64
+) -> u64
+    requires leaf_count <= leaves.length
+    requires index <= leaf_count
+    requires written <= out_indices.length
+    ensures result <= out_indices.length
+    terminates by leaf_count - index
+    reaches none
+{
+    match index < leaf_count {
+        false -> written,
+        true -> {
+            let kind: u8 = leaves[index].kind;
+            let is_array_descriptor: bool = kind == CONTENTS_LEAF_BYTE_ARRAY || kind == CONTENTS_LEAF_EMPTY_SCALAR_ARRAY;
+            match is_array_descriptor {
+                true -> collect_visible_leaf_indices(leaves, leaf_count, index + 1u64, out_indices, written),
+                false ->
+                    match written < out_indices.length {
+                        false -> written,
+                        true -> {
+                            out_indices[written] = index;
+                            collect_visible_leaf_indices(leaves, leaf_count, index + 1u64, out_indices, written + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine order_visible_contents_leaves(
+    leaves: @[ContentsLeafDescriptor],
+    leaf_count: u64,
+    leaf_segs: @[ContentsPathSegment],
+    out_ordered_indices: @mutable [u64]
+) -> u64
+    requires leaf_count <= leaves.length
+    ensures result <= out_ordered_indices.length
+    reaches none
+{
+    let visible_count: u64 = collect_visible_leaf_indices(leaves, leaf_count, 0u64, out_ordered_indices, 0u64);
+    sort_indices_if_needed(leaves, leaf_count, leaf_segs, out_ordered_indices, visible_count);
+    visible_count
+}
+
+// Mirrors `byte_array_prefix_cursor` (`contents.rs:74-95`).
+machine collect_byte_array_indices(
+    leaves: @[ContentsLeafDescriptor],
+    leaf_count: u64,
+    index: u64,
+    written: u64,
+    cursor_state: @mutable ByteArrayPrefixCursor
+) -> u64
+    requires leaf_count <= leaves.length
+    requires index <= leaf_count
+    requires written <= BYTE_ARRAY_PREFIX_CURSOR_CAPACITY
+    ensures result <= BYTE_ARRAY_PREFIX_CURSOR_CAPACITY
+    terminates by leaf_count - index
+    reaches none
+{
+    match index < leaf_count {
+        false -> written,
+        true ->
+            match leaves[index].kind == CONTENTS_LEAF_BYTE_ARRAY {
+                false -> collect_byte_array_indices(leaves, leaf_count, index + 1u64, written, cursor_state),
+                true ->
+                    match written < BYTE_ARRAY_PREFIX_CURSOR_CAPACITY {
+                        false -> {
+                            cursor_state.overflowed = true;
+                            written
+                        },
+                        true -> {
+                            cursor_state.sorted_indices[written] = index;
+                            collect_byte_array_indices(leaves, leaf_count, index + 1u64, written + 1u64, cursor_state)
+                        }
+                    }
+            }
+    }
+}
+
+public machine init_byte_array_prefix_cursor(
+    leaves: @[ContentsLeafDescriptor],
+    leaf_count: u64,
+    leaf_segs: @[ContentsPathSegment]
+) -> ByteArrayPrefixCursor
+    requires leaf_count <= leaves.length
+    ensures result.count <= BYTE_ARRAY_PREFIX_CURSOR_CAPACITY
+    ensures result.cursor == 0u64
+    reaches none
+{
+    mutable state: ByteArrayPrefixCursor = zero_value::<ByteArrayPrefixCursor>();
+    let collected: u64 = collect_byte_array_indices(leaves, leaf_count, 0u64, 0u64, @mutable state);
+    state.count = collected;
+    state.cursor = 0u64;
+    sort_indices_if_needed(leaves, leaf_count, leaf_segs, @mutable state.sorted_indices[..], collected);
+    state
+}
+
+machine advance_byte_array_cursor_loop(
+    state: @mutable ByteArrayPrefixCursor,
+    leaves: @[ContentsLeafDescriptor],
+    leaf_count: u64,
+    leaf_segs: @[ContentsPathSegment],
+    query_segs: @[ContentsPathSegment],
+    query_span: ContentsPathSpan,
+    remaining: u64
+) -> bool
+    requires leaf_count <= leaves.length
+    requires state.count <= BYTE_ARRAY_PREFIX_CURSOR_CAPACITY
+    requires state.cursor <= state.count
+    terminates by remaining
+    reaches none
+{
+    match state.cursor < state.count && remaining > 0u64 {
+        false -> false,
+        true -> {
+            let leaf_index: u64 = state.sorted_indices[state.cursor];
+            match leaf_index < leaf_count {
+                false -> false,
+                true -> {
+                    let array_path: ContentsPathSpan = leaves[leaf_index].path;
+                    match contents_path_starts_with(query_segs, query_span, leaf_segs, array_path) {
+                        true -> true,
+                        false ->
+                            match compare_contents_paths(leaf_segs, array_path, query_segs, query_span) > 0i8 {
+                                true -> false,
+                                false -> {
+                                    state.cursor = state.cursor + 1u64;
+                                    advance_byte_array_cursor_loop(state, leaves, leaf_count, leaf_segs, query_segs, query_span, remaining - 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine advance_byte_array_prefix_cursor(
+    state: @mutable ByteArrayPrefixCursor,
+    leaves: @[ContentsLeafDescriptor],
+    leaf_count: u64,
+    leaf_segs: @[ContentsPathSegment],
+    query_segs: @[ContentsPathSegment],
+    query_span: ContentsPathSpan
+) -> bool
+    requires leaf_count <= leaves.length
+    requires state.count <= BYTE_ARRAY_PREFIX_CURSOR_CAPACITY
+    requires state.cursor <= state.count
+    reaches none
+{
+    let remaining: u64 = state.count - state.cursor;
+    advance_byte_array_cursor_loop(state, leaves, leaf_count, leaf_segs, query_segs, query_span, remaining)
+}
+
+// Mirrors `stage_structural_contents` admission checks (`contents.rs:271-334`).
+machine any_value_has_backing(
+    value_kinds: @[u8],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= value_kinds.length
+    requires index <= count
+    terminates by count - index
+    reaches none
+{
+    match index < count {
+        false -> false,
+        true ->
+            match value_kinds[index] == CONTENTS_VALUE_BYTES || value_kinds[index] == CONTENTS_VALUE_ELEMENTS {
+                true -> true,
+                false -> any_value_has_backing(value_kinds, count, index + 1u64)
+            }
+    }
+}
+
+data LeafInventory [copy] {
+    has_opaque_or_byte_field: bool;
+    deferred_array_count: u64;
+}
+
+machine scan_leaf_inventory(
+    leaves: @[ContentsLeafDescriptor],
+    leaf_count: u64,
+    index: u64,
+    has_opaque_or_byte_field: bool,
+    deferred_array_count: u64
+) -> LeafInventory
+    requires leaf_count <= leaves.length
+    requires index <= leaf_count
+    requires deferred_array_count <= index
+    ensures result.deferred_array_count <= leaf_count
+    terminates by leaf_count - index
+    reaches none
+{
+    match index < leaf_count {
+        false -> LeafInventory {
+                has_opaque_or_byte_field: has_opaque_or_byte_field,
+                deferred_array_count: deferred_array_count
+            },
+        true -> {
+            let kind: u8 = leaves[index].kind;
+            let next_opaque: bool = has_opaque_or_byte_field || kind == CONTENTS_LEAF_BYTE_FIELD || kind == CONTENTS_LEAF_OPAQUE;
+            let next_deferred: u64 = match kind == CONTENTS_LEAF_BYTE_ARRAY || kind == CONTENTS_LEAF_EMPTY_SCALAR_ARRAY {
+                true -> deferred_array_count + 1u64,
+                false -> deferred_array_count
+            };
+            scan_leaf_inventory(leaves, leaf_count, index + 1u64, next_opaque, next_deferred)
+        }
+    }
+}
+
+public machine validate_structural_contents_admission(
+    value_paths: @[ContentsPathSpan],
+    value_kinds: @[u8],
+    value_count: u64,
+    value_segs: @[ContentsPathSegment],
+    plan_has_count: bool,
+    plan_leaf_count: u64,
+    requires_erased_establishment: bool,
+    leaves: @[ContentsLeafDescriptor],
+    leaf_count: u64
+) -> u8
+    requires value_count <= value_paths.length
+    requires value_count <= value_kinds.length
+    requires leaf_count <= leaves.length
+    reaches none
+{
+    match verify_contents_paths_strictly_sorted(value_paths, value_count, value_segs) {
+        false -> CONTENTS_ERR_UNSORTED_OR_DUPLICATE_PATHS,
+        true ->
+            match plan_has_count && plan_leaf_count != value_count {
+                true -> CONTENTS_ERR_LEAF_COUNT_MISMATCH,
+                false ->
+                    match requires_erased_establishment {
+                        true -> CONTENTS_ERR_ERASED_BINDING,
+                        false -> {
+                            let has_backing: bool = any_value_has_backing(value_kinds, value_count, 0u64);
+                            let inv: LeafInventory = scan_leaf_inventory(leaves, leaf_count, 0u64, false, 0u64);
+                            match !has_backing && inv.has_opaque_or_byte_field {
+                                true -> CONTENTS_ERR_UNSUPPORTED_BACKING,
+                                false -> {
+                                    let visible_count: u64 = leaf_count - inv.deferred_array_count;
+                                    match visible_count != value_count {
+                                        true -> CONTENTS_ERR_VISIBLE_COUNT_MISMATCH,
+                                        false -> CONTENTS_STATUS_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors per-(leaf, value) staging dispatch (`contents.rs:351-405`).
+public machine classify_contents_leaf_staging(
+    leaf_kind: u8,
+    value_kind: u8,
+    path_matches: bool,
+    inside_byte_array: bool
+) -> LeafStageDispatch
+    reaches none
+{
+    match value_kind == CONTENTS_VALUE_ELEMENTS {
+        true ->
+            match path_matches {
+                false -> LeafStageDispatch {
+                        status: CONTENTS_ERR_PATH_MISMATCH,
+                        action: STAGE_ACTION_NONE
+                    },
+                true ->
+                    match leaf_kind == CONTENTS_LEAF_OPAQUE {
+                        false -> LeafStageDispatch {
+                                status: CONTENTS_ERR_NO_SEQUENCE_DESCRIPTOR,
+                                action: STAGE_ACTION_NONE
+                            },
+                        true -> LeafStageDispatch { status: CONTENTS_STATUS_OK, action: STAGE_ACTION_SEQUENCE }
+                    }
+            },
+        false ->
+            match value_kind == CONTENTS_VALUE_BYTES {
+                true ->
+                    match path_matches {
+                        false -> LeafStageDispatch {
+                                status: CONTENTS_ERR_PATH_MISMATCH,
+                                action: STAGE_ACTION_NONE
+                            },
+                        true -> LeafStageDispatch {
+                                status: CONTENTS_STATUS_OK,
+                                action: STAGE_ACTION_IMMUTABLE_BYTES
+                            }
+                    },
+                false ->
+                    match leaf_kind == CONTENTS_LEAF_SCALAR && value_kind == CONTENTS_VALUE_SCALAR {
+                        true ->
+                            match inside_byte_array {
+                                true -> LeafStageDispatch {
+                                        status: CONTENTS_STATUS_OK,
+                                        action: STAGE_ACTION_DEFERRED_BYTE_ARRAY_ELEMENT
+                                    },
+                                false -> LeafStageDispatch { status: CONTENTS_STATUS_OK, action: STAGE_ACTION_SCALAR }
+                            },
+                        false ->
+                            match leaf_kind == CONTENTS_LEAF_CASE && value_kind == CONTENTS_VALUE_CASE {
+                                true -> LeafStageDispatch { status: CONTENTS_STATUS_OK, action: STAGE_ACTION_CASE },
+                                false -> LeafStageDispatch {
+                                        status: CONTENTS_ERR_INVALID_LEAF_OR_VALUE,
+                                        action: STAGE_ACTION_NONE
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `bind_zeroed_sequences` guards (`contents.rs:138-184`).
+public machine validate_bind_zeroed_sequence_override(
+    argument_is_zero_initialized: bool,
+    receiver_exists: bool,
+    root_is_record: bool,
+    path_is_single_field: bool,
+    contents_is_elements: bool,
+    field_exists_and_non_erased: bool,
+    field_is_structural: bool,
+    destination_view_exists: bool,
+    destination_view_len: u64
+) -> u8
+    reaches none
+{
+    match argument_is_zero_initialized {
+        false -> CONTENTS_ERR_ZEROED_ARG_REQUIRED,
+        true ->
+            match receiver_exists {
+                false -> CONTENTS_ERR_MISSING_RECEIVER,
+                true ->
+                    match root_is_record {
+                        false -> CONTENTS_ERR_RECORD_REQUIRED,
+                        true ->
+                            match path_is_single_field && contents_is_elements {
+                                false -> CONTENTS_ERR_EXPECTED_SINGLE_FIELD_ELEMENTS,
+                                true ->
+                                    match field_exists_and_non_erased {
+                                        false -> CONTENTS_ERR_MISSING_SEQUENCE_FIELD,
+                                        true ->
+                                            match field_is_structural {
+                                                false -> CONTENTS_ERR_EXPECTED_STRUCTURAL_FIELD,
+                                                true ->
+                                                    match destination_view_exists && destination_view_len == 0u64 {
+                                                        false -> CONTENTS_ERR_MISSING_EMPTY_SEQUENCE_BACKING,
+                                                        true -> CONTENTS_STATUS_OK
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `immutable_contents_root` (`contents.rs:448-485`).
+public machine validate_immutable_contents_root(
+    root_qualifications_empty: bool,
+    root_projected_qualifications_empty: bool,
+    declared_path_resolved: bool,
+    memberships_disjoint_from_write: bool
+) -> u8
+    reaches none
+{
+    match root_qualifications_empty && root_projected_qualifications_empty {
+        true -> CONTENTS_STATUS_OK,
+        false ->
+            match declared_path_resolved {
+                false -> CONTENTS_ERR_UNDECLARED_PATH,
+                true ->
+                    match memberships_disjoint_from_write {
+                        false -> CONTENTS_ERR_OVERLAPPING_QUALIFICATIONS,
+                        true -> CONTENTS_STATUS_OK
+                    }
+            }
+    }
+}
+
+// Mirrors `stage_immutable_sequence_contents` roster guards (`contents.rs:502-527`).
+machine all_sequence_paths_in_range(
+    paths: @[ContentsPathSpan],
+    count: u64,
+    segs: @[ContentsPathSegment],
+    sequence_length: u64,
+    index: u64
+) -> bool
+    requires count <= paths.length
+    requires index <= count
+    terminates by count - index
+    reaches none
+{
+    match index < count {
+        false -> true,
+        true -> {
+            let span: ContentsPathSpan = paths[index];
+            let head_ok: bool = match span.len > 0u64 && span.start < segs.length {
+                false -> false,
+                true -> {
+                    let head: ContentsPathSegment = segs[span.start];
+                    head.kind == CONTENTS_PATH_FIXED_INDEX && head.value < sequence_length
+                }
+            };
+            match head_ok {
+                false -> false,
+                true -> all_sequence_paths_in_range(paths, count, segs, sequence_length, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_immutable_sequence_contents_roster(
+    is_immutable_element_view: bool,
+    root_qualifications_empty: bool,
+    root_projected_qualifications_empty: bool,
+    decl_owns_linear_claim: bool,
+    element_owns_linear_claim: bool,
+    element_no_code_affine_cleanup: bool,
+    element_descriptor_cleanup: bool,
+    sequence_length: u64,
+    value_paths: @[ContentsPathSpan],
+    value_count: u64,
+    value_segs: @[ContentsPathSegment]
+) -> u8
+    requires value_count <= value_paths.length
+    reaches none
+{
+    match is_immutable_element_view {
+        false -> CONTENTS_ERR_IMMUTABLE_BACKING_REQUIRED,
+        true -> {
+            let roster_ok: bool = root_qualifications_empty && root_projected_qualifications_empty && !decl_owns_linear_claim && !element_owns_linear_claim
+                && element_no_code_affine_cleanup && element_descriptor_cleanup && verify_contents_paths_strictly_sorted(value_paths, value_count, value_segs)
+                && all_sequence_paths_in_range(value_paths, value_count, value_segs, sequence_length, 0u64);
+            match roster_ok {
+                false -> CONTENTS_ERR_INCOMPLETE_IMMUTABLE_ROSTER,
+                true -> CONTENTS_STATUS_OK
+            }
+        }
+    }
+}
+
+// Mirrors `stage_immutable_contents` (`contents.rs:551-629`).
+public machine validate_immutable_byte_contents(
+    root_qualifications_empty: bool,
+    root_projected_qualifications_empty: bool,
+    leaf_kind: u8,
+    is_shared_readable_byte_view: bool,
+    decl_owns_linear_claim: bool,
+    byte_predicates_hold: bool,
+    penultimate_segment_is_case: bool
+) -> ImmutableByteStageResult
+    reaches none
+{
+    match !root_qualifications_empty || !root_projected_qualifications_empty {
+        true ->
+            ImmutableByteStageResult {
+                status: CONTENTS_ERR_QUALIFIED_IMMUTABLE_CONTENTS,
+                target: BYTE_STAGE_NONE,
+                field_namespace: CONTENTS_FIELD_NS_MEMBER
+            },
+        false ->
+            match leaf_kind == CONTENTS_LEAF_OPAQUE {
+                true ->
+                    match is_shared_readable_byte_view && !decl_owns_linear_claim {
+                        false ->
+                            ImmutableByteStageResult {
+                                status: CONTENTS_ERR_INVALID_IMMUTABLE_BYTE_DECL,
+                                target: BYTE_STAGE_NONE,
+                                field_namespace: CONTENTS_FIELD_NS_MEMBER
+                            },
+                        true ->
+                            ImmutableByteStageResult {
+                                status: CONTENTS_STATUS_OK,
+                                target: BYTE_STAGE_DESCRIPTOR,
+                                field_namespace: CONTENTS_FIELD_NS_MEMBER
+                            }
+                    },
+                false ->
+                    match leaf_kind == CONTENTS_LEAF_BYTE_FIELD {
+                        true ->
+                            match is_shared_readable_byte_view && byte_predicates_hold {
+                                false ->
+                                    ImmutableByteStageResult {
+                                        status: CONTENTS_ERR_INVALID_BYTE_FIELD_PREDICATES,
+                                        target: BYTE_STAGE_NONE,
+                                        field_namespace: CONTENTS_FIELD_NS_MEMBER
+                                    },
+                                true -> {
+                                    let ns: u8 = match penultimate_segment_is_case {
+                                        true -> CONTENTS_FIELD_NS_CASE_PAYLOAD,
+                                        false -> CONTENTS_FIELD_NS_MEMBER
+                                    };
+                                    ImmutableByteStageResult {
+                                        status: CONTENTS_STATUS_OK,
+                                        target: BYTE_STAGE_FIELD,
+                                        field_namespace: ns
+                                    }
+                                }
+                            },
+                        false ->
+                            ImmutableByteStageResult {
+                                status: CONTENTS_ERR_NON_BYTE_STORAGE,
+                                target: BYTE_STAGE_NONE,
+                                field_namespace: CONTENTS_FIELD_NS_MEMBER
+                            }
+                    }
+            }
+    }
+}
