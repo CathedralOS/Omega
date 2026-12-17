@@ -1,5 +1,6 @@
 use shift_chain.omg as sc;
 use forbidden_root.omg as fr;
+use shift_and_forbidden_root_entrypoints.omg as entrypoints;
 
 public trait ShiftAndForbiddenRootTests {
     machine run()
@@ -13,8 +14,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -240,4 +240,18 @@ public machine test_correlated_forbidden_root_intervals()
     require_true(both_res.forbidden_0 == -1i64);
     require_true(both_res.forbidden_1 == -2i64);
     require_true(both_res.is_falsehood);
+}
+
+public machine test_wired_all_shift_and_forbidden_root_entrypoints()
+    satisfies ShiftAndForbiddenRootTests::run
+    crashes? Trap
+{
+    let solved: |fr|::RootSolveResult = |entrypoints|::shift_and_forbidden_root_solve_affine(2i64, -6i64, 0i64);
+    require_true(solved.ok && solved.has_root && solved.root == 3i64);
+
+    let eval_res: |fr|::AffineForm = |entrypoints|::shift_and_forbidden_root_eval_affine(2i64, -6i64, 3i64);
+    require_true(eval_res.ok && eval_res.offset == 0i64);
+
+    require_true(|entrypoints|::shift_and_forbidden_root_is_fixed_native_bits(64u16));
+    require_true(!|entrypoints|::shift_and_forbidden_root_is_fixed_native_bits(7u16));
 }

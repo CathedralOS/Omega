@@ -1,0 +1,30 @@
+// Canonical package entrypoint facade for affine_and_quotient_bounds.
+// Wires bitwise_prefix_image and quotient_remainder_bounds through one package boundary.
+
+use bitwise_prefix_image.omg as prefix_image;
+use quotient_remainder_bounds.omg as quotient_bounds;
+
+public machine affine_and_quotient_bounds_bitwise_prefix_image(
+    lower: u64,
+    upper: u64,
+    literal: u64,
+    is_and: bool
+) -> |prefix_image|::BitwisePrefixImage {
+    |prefix_image|::bitwise_prefix_image(lower, upper, literal, is_and)
+}
+
+public machine affine_and_quotient_bounds_unconditional_remainder_holds(
+    divisor: i64,
+    bound: i64,
+    term_on_left: bool,
+    strict: bool
+) -> bool {
+    |quotient_bounds|::unconditional_remainder_bound_holds(divisor, bound, term_on_left, strict)
+}
+
+public machine affine_and_quotient_bounds_implication_holds(
+    interval: |quotient_bounds|::DividendInterval,
+    goal: |quotient_bounds|::QuotientRemConclusion
+) -> bool {
+    |quotient_bounds|::quotient_or_remainder_implication_holds(interval, goal)
+}

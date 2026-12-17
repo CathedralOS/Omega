@@ -1,5 +1,6 @@
 use bitwise_decider.omg as bd;
 use additive_automaton.omg as aa;
+use kernel_word_deciders_entrypoints.omg as entrypoints;
 
 public trait KernelWordDecidersTests {
     machine run()
@@ -410,4 +411,47 @@ machine decide_increment(
         @mutable current[..],
         @mutable next[..]
     )
+}
+
+public machine test_wired_all_kernel_word_deciders_entrypoints()
+    satisfies KernelWordDecidersTests::run
+    crashes? Trap
+{
+    let tape: [|bd|::BitwiseTapeNode; 1] = [|bd|::BitwiseTapeNode { kind: |bd|::BitwiseOpKind::Atom, arg_a: 0u64, arg_b: 0u64, constant_val: 0u64 }];
+    mutable bvals: [u64; 2];
+    let bw: |bd|::BitwiseDecision = |entrypoints|::kernel_word_deciders_decide_bitwise_relation(
+        @tape[..],
+        @mutable bvals[..],
+        0u64,
+        0u64,
+        1u8,
+        8u8,
+        false,
+        |bd|::BitwiseGoalKind::Equal
+    );
+    require_true(bw.holds);
+
+    let terms: [|aa|::AddTerm; 4] = increment_terms();
+    let comps: [|aa|::AddComparison; 2] = increment_comparisons();
+    let lits: [u64; 2] = [1u64, 10u64];
+    mutable vals: [bool; 4];
+    mutable seen: [u64; 16];
+    mutable cur_s: [u16; 8];
+    mutable nxt_s: [u16; 8];
+    let add_res: |aa|::AdditiveResult = |entrypoints|::kernel_word_deciders_decide_additive_implication(
+        @terms[..],
+        @comps[..],
+        @lits[..],
+        1u8,
+        8u16,
+        false,
+        4u16,
+        4u16,
+        2u16,
+        @mutable vals[..],
+        @mutable seen[..],
+        @mutable cur_s[..],
+        @mutable nxt_s[..]
+    );
+    require_true(add_res.ok);
 }

@@ -1,0 +1,41 @@
+// Canonical package entrypoint facade for forbidden_root_chains.
+// Wires forbidden_root_chains and inline_forbidden_roots through one package boundary.
+
+use forbidden_root_chains.omg as chains;
+use inline_forbidden_roots.omg as inline_roots;
+
+public machine forbidden_root_chains_encode_disjunct_3(
+    disjunct_index: u64
+) -> |chains|::Disjunct3Encoding {
+    |chains|::encode_disjunct_3(disjunct_index)
+}
+
+public machine forbidden_root_chains_solve_divisor(
+    rev_ops: [u64; 8],
+    rev_lits: [i64; 8],
+    count: u64,
+    target_val: i64
+) -> |chains|::SolveResult {
+    |chains|::solve_divisor_chain(rev_ops, rev_lits, count, target_val)
+}
+
+public machine forbidden_root_chains_collect_inline_roots(
+    lo: i64,
+    hi: i64,
+    has_zero_root: bool,
+    zero_root: i64,
+    has_m1_root: bool,
+    m1_root: i64,
+    dividend_at_m1: i64,
+    carrier_min: i64
+) -> |inline_roots|::InlineForbiddenRoots {
+    |inline_roots|::collect_forbidden_roots(lo, hi, has_zero_root, zero_root, has_m1_root, m1_root, dividend_at_m1, carrier_min)
+}
+
+public machine forbidden_root_chains_classify_interval(
+    lo: i64,
+    hi: i64,
+    set: |inline_roots|::InlineForbiddenRoots
+) -> u8 {
+    |inline_roots|::classify_forbidden_roots_interval(lo, hi, set)
+}

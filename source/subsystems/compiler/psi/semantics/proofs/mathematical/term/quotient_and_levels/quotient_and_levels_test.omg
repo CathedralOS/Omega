@@ -1,5 +1,6 @@
 use universe_levels_and_arity.omg as ula;
 use quotient_family_laws.omg as qfl;
+use quotient_and_levels_entrypoints.omg as entrypoints;
 
 public trait QuotientAndLevelsTests {
     machine run()
@@ -191,4 +192,23 @@ public machine test_quotient_family_laws_and_effective()
     require_true(sym.ok && sym.level_count == 1u8 && sym.levels[0u64] == 7u32 && sym.arg_count == 4u8);
     // Out-of-range declaration ID 20 must fail closed
     require_true(!|qfl|::quotient_law_spec(20u32).valid);
+}
+
+public machine test_wired_all_quotient_and_levels_entrypoints()
+    satisfies QuotientAndLevelsTests::run
+    crashes? Trap
+{
+    let bad_spec: |qfl|::QuotientLawSpec = |entrypoints|::quotient_and_levels_law_spec(20u32);
+    require_true(!bad_spec.valid);
+
+    let sym_args: [u32; 4] = [401u32, 402u32, 403u32, 404u32];
+    let sym: |qfl|::LawApplication = |entrypoints|::quotient_and_levels_build_identity_law(12u32, 7u32, @sym_args[..]);
+    require_true(sym.ok && sym.level_count == 1u8 && sym.arg_count == 4u8);
+
+    let nodes: [|ula|::LevelNode; 2] = [
+        |ula|::LevelNode { tag: 0u8, value: 0u32, left: 0u32, right: 0u32 },
+        |ula|::LevelNode { tag: 1u8, value: 0u32, left: 0u32, right: 0u32 }
+    ];
+    require_true(|entrypoints|::quotient_and_levels_level_parameter_arity(@nodes[..], 0u32) == 0u32);
+    require_true(|entrypoints|::quotient_and_levels_level_parameter_arity(@nodes[..], 1u32) == 1u32);
 }

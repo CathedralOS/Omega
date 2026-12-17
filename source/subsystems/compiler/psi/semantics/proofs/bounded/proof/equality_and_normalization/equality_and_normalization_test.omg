@@ -1,5 +1,6 @@
 use equality_transitivity.omg as et;
 use math_relation_normalization.omg as mrn;
+use equality_and_normalization_entrypoints.omg as entrypoints;
 
 public trait EqualityAndNormalizationTests {
     machine run()
@@ -13,8 +14,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -113,4 +113,26 @@ public machine test_fixed_and_math_relation_normalization()
     require_true(!|mrn|::propositions_match_normalized(fixed_noncomp, math_eq_canon));
     // Two distinct Fixed rows do NOT cross-normalize to each other
     require_true(!|mrn|::propositions_match_normalized(fixed_eq, fixed_other_order));
+}
+
+public machine test_wired_all_equality_and_normalization_entrypoints()
+    satisfies EqualityAndNormalizationTests::run
+    crashes? Trap
+{
+    let eq_v: |et|::EqualityVerdict = |entrypoints|::equality_and_normalization_check_math_transitivity(1u64, 2u64, 2u64, 3u64, 1u64, 3u64);
+    let is_valid: bool = match eq_v {
+        |et|::EqualityVerdict::Valid -> true,
+        _ -> false
+    };
+    require_true(is_valid);
+
+    let row: |mrn|::RelationRow = |mrn|::RelationRow {
+        domain: |mrn|::RelationDomain::Fixed,
+        op: |mrn|::RelationOp::Equal,
+        carrier_id: 1u16,
+        is_computational: true,
+        left_id: 10i64,
+        right_id: 20i64
+    };
+    require_true(|entrypoints|::equality_and_normalization_propositions_match(row, row));
 }
