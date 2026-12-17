@@ -4689,6 +4689,19 @@ machine lower_single_machine(
 
 // The type pool erases region arguments. Within one signature, a
 // forwarded implementation must keep each of its written binders.
+machine same_binder(
+    source: @[u8],
+    table: @|references|::TypeReferenceTable,
+    input: |ids|::Identifier,
+    result: |ids|::Identifier
+) -> bool {
+    let span: |rel|::SyntaxSpan = input.source_span.span;
+    transition input.kind == |ids|::IDENT_KIND_SOURCE_BACKED && input.source_gen == result.source_gen && span.start < span.end && span.end <= source.length {
+        true -> ident_matches(source, @table.generated_names, result, @source[span.start..span.end]),
+        false -> false
+    }
+}
+
 machine same_regions(
     source: @[u8],
     table: @|references|::TypeReferenceTable,
@@ -4705,12 +4718,9 @@ machine same_regions(
         _ -> {
             let input: |ids|::Identifier = table.lifetimes[left - 1];
             let result: |ids|::Identifier = table.lifetimes[right - 1];
-            let span: |rel|::SyntaxSpan = input.source_span.span;
-            transition {
-                input.kind != |ids|::IDENT_KIND_SOURCE_BACKED || input.source_gen != result.source_gen || span.start >= span.end || span.end > source.length ->
-                    false,
-                !ident_matches(source, @table.generated_names, result, @source[span.start..span.end]) -> false,
-                _ -> same_regions(source, table, left + 1, right + 1, remaining - 1)
+            transition same_binder(source, table, input, result) {
+                false -> false,
+                true -> same_regions(source, table, left + 1, right + 1, remaining - 1)
             }
         }
     }
@@ -5124,8 +5134,8 @@ machine lower_instance(
                 let pslot: u64 = base + offset;
                 let param: |machines|::StateParameterNode = parameters.items[pslot];
                 let param_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, machine_sym, pslot as u32, |rside|::KIND_PARAMETER);
-                let param_ty: u32 = instance_type(@val_map.substitutions, get_sym_type(typed, param_sym), program);
                 let declared: u32 = get_sym_type(typed, param_sym);
+                let param_ty: u32 = instance_type(@val_map.substitutions, declared, program);
                 match val_map.substitutions.active && |tside|::type_kind(@typed.pool, declared) == |tside|::TY_KIND_GENERIC_INSTANCE && declared == |tside|::type_data_c(
                         @typed.pool,
                         get_sym_type(typed, machine_sym)
