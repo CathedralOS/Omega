@@ -1714,3 +1714,30 @@ public machine test_wired_input_trees_entrypoints()
     require_true(|ie|::validate_input_symlink_target(@safe_target[..], @link_path[..]) == |pp|::PATH_OK);
     require_true(|ie|::validate_input_symlink_target(@escape_target[..], @link_path[..]) == |pp|::PATH_SYMLINK_ESCAPES_ROOT);
 }
+
+public machine test_wired_all_build_inputs_direct_modules()
+    satisfies BuildInputsTests::run
+    crashes? Trap
+{
+    // 1. build_handoffs.omg
+    require_true(|ie|::inputs_resolve_instance_purpose(|dg|::PURPOSE_PRODUCT, |dg|::PURPOSE_PRODUCT) == |dg|::PURPOSE_PRODUCT);
+    require_true(|ie|::inputs_resolve_instance_purpose(|dg|::PURPOSE_PRODUCT, |dg|::PURPOSE_BUILD) == |dg|::PURPOSE_BUILD);
+
+    // 2. dependency_graph.omg (positive snake_case vs fail-closed uppercase/empty)
+    require_true(|ie|::inputs_is_snake_case("build_inputs"));
+    require_true(!|ie|::inputs_is_snake_case("BuildInputs"));
+    require_true(!|ie|::inputs_is_snake_case(""));
+
+    // 3. input_identity.omg
+    let hdom: [u8; 32] = |ie|::inputs_handoff_digest_domain();
+    require_true(hdom[0u64] != 0u8);
+
+    // 4. inputs_subpackages.omg
+    let m_dep: u8 = |ie|::inputs_snapshot_capture_mode(true);
+    let m_root: u8 = |ie|::inputs_snapshot_capture_mode(false);
+    require_true(m_dep != m_root);
+
+    // 5. package_construction.omg (excluded .git/target vs included source)
+    require_true(|ie|::inputs_is_local_package_root_excluded(".git"));
+    require_true(!|ie|::inputs_is_local_package_root_excluded("source"));
+}

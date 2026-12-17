@@ -1,0 +1,69 @@
+// Unified entrypoints for all 6 `build_input_trees` modules:
+// `captured_source`, `namespace_and_memory_tree`, `portable_paths`,
+// `required_outputs_roster`, `source_snapshot_rows`, and `staged_output_tree`.
+
+use captured_source.omg as cs;
+use namespace_and_memory_tree.omg as nmt;
+use portable_paths.omg as pp;
+use required_outputs_roster.omg as ror;
+use source_snapshot_rows.omg as ssr;
+use staged_output_tree.omg as sot;
+
+// 1. captured_source.omg
+public machine trees_snapshot_path_is_canonical(
+    path: @[u8],
+    allow_empty: bool
+) -> bool {
+    |cs|::snapshot_path_is_canonical(path, allow_empty)
+}
+
+// 2. namespace_and_memory_tree.omg
+public machine trees_admit_namespace_entry(
+    pool: @[u8],
+    rows: @mutable [|nmt|::NamespaceEntry],
+    len: u64,
+    path: |nmt|::PathSpan,
+    kind: u8
+) -> |nmt|::NamespaceInsertResult
+    requires len <= rows.length
+    requires path.start <= pool.length
+    requires path.len <= pool.length - path.start
+{
+    |nmt|::admit_namespace_entry(pool, rows, len, path, kind)
+}
+
+// 3. portable_paths.omg
+public machine trees_validate_canonical_relative_path(
+    path: @[u8]
+) -> u8 {
+    |pp|::validate_canonical_relative_path(path)
+}
+
+// 4. required_outputs_roster.omg
+public machine trees_all_required_outputs_produced(
+    pool: @[u8],
+    required: @[|nmt|::PathSpan],
+    req_len: u64,
+    completed_sorted: @[|nmt|::PathSpan],
+    comp_len: u64
+) -> bool
+    requires req_len <= required.length
+    requires comp_len <= completed_sorted.length
+{
+    |ror|::all_required_outputs_produced(pool, required, req_len, completed_sorted, comp_len)
+}
+
+// 5. source_snapshot_rows.omg
+public machine trees_charge_capture_path_bytes(
+    aggregate: u64,
+    path_len: u64,
+    limit: u64
+) -> |ssr|::CeilingChargeResult {
+    |ssr|::charge_capture_path_bytes(aggregate, path_len, limit)
+}
+
+// 6. staged_output_tree.omg
+public machine trees_zero_commitment(
+) -> |sot|::BuildStagedOutputTreeCommitment {
+    |sot|::zero_commitment()
+}
