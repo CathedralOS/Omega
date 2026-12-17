@@ -1,0 +1,120 @@
+// Parent facade wiring all 11 Stage 06 storage child subpackages
+// (`backing`, `bindings`, `establishment`, `lifecycle`, `loans`, `log`,
+// `omission`, `reaching`, `reads`, `structure`, `views`) into
+// `stage06_storage_places`.
+
+use {stage06_storage_backing}/byte_views_and_predicates.omg as s_backing;
+use {stage06_storage_bindings}/bindings_and_entry.omg as s_bindings;
+use {stage06_storage_establishment}/establishment.omg as s_est;
+use {stage06_storage_lifecycle}/owned_cleanup.omg as s_life;
+use {stage06_storage_loans}/ancestry.omg as s_loans;
+use {stage06_storage_log}/interning_and_index.omg as s_log;
+use {stage06_storage_omission}/omission.omg as s_omit;
+use {stage06_storage_reaching}/provenance.omg as s_reach;
+use {stage06_storage_reaching}/lattice_and_solver.omg as s_reach_lat;
+use {stage06_storage_reads}/observations.omg as s_reads;
+use {stage06_storage_structure}/shapes.omg as s_struct;
+use {stage06_storage_views}/byte_views_and_predicates.omg as s_views;
+
+public machine backing_is_plain_byte_element(
+    has_requires: bool,
+    has_scalar_restriction: bool,
+    is_primitive_int: bool,
+    is_unsigned: bool,
+    is_address: bool,
+    bits: u64
+) -> bool {
+    |s_backing|::is_plain_byte_element(has_requires, has_scalar_restriction, is_primitive_int, is_unsigned, is_address, bits)
+}
+
+public machine binding_segment_kind_is_canonical(
+    kind: u64
+) -> bool {
+    |s_bindings|::is_canonical_segment_kind(kind)
+}
+
+public machine establishment_is_deferred_recast(
+    is_establish_ref_with_storage: bool,
+    has_structural_result: bool,
+    result_is_reference: bool,
+    ref_access: u64
+) -> bool {
+    |s_est|::is_deferred_recast_establishment(is_establish_ref_with_storage, has_structural_result, result_is_reference, ref_access)
+}
+
+public machine lifecycle_storage_family_refusal(
+    detail_code: u64
+) -> u64 {
+    |s_life|::storage_family_refusal_reason(detail_code)
+}
+
+public machine loans_lookup_parent_slot(
+    obligation: u64,
+    formed_count: u64,
+    by_obligation: @[u64]
+) -> u64 {
+    |s_loans|::lookup_loan_parent(obligation, formed_count, by_obligation)
+}
+
+public machine log_written_roots_contains(
+    words: @[u64],
+    root_id: u64
+) -> bool {
+    |s_log|::written_roots_contains(words, root_id)
+}
+
+public machine omission_field_segments_equal(
+    left_field_id: u64,
+    right_field_id: u64
+) -> bool {
+    |s_omit|::seg_eq(|s_omit|::seg_field(left_field_id), |s_omit|::seg_field(right_field_id))
+}
+
+public machine reaching_named_case_kind(
+    entry_place_id: u64,
+    entry_case_id: u64,
+    query_place_id: u64,
+    after_op: u64
+) -> u64 {
+    let table: [|s_reach|::CaseNameEntry; 1] = [|s_reach|::CaseNameEntry { place_id: entry_place_id, case_id: entry_case_id }];
+    let reached: |s_reach_lat|::Reached = |s_reach|::named_case_lookup(@table[..], query_place_id, after_op);
+    reached.kind
+}
+
+public machine reads_classify_recordable_source(
+    has_read_leaf: bool,
+    has_indexed_view: bool,
+    view_is_store: bool,
+    view_is_wide_byte: bool,
+    is_provider_referent: bool,
+    view_has_provider_origin: bool,
+    view_has_nonempty_payload_origins: bool
+) -> u64 {
+    |s_reads|::classify_recordable_read(|s_reads|::ReadSourceInput {
+        has_read_leaf: has_read_leaf,
+        has_indexed_view: has_indexed_view,
+        view_is_store: view_is_store,
+        view_is_wide_byte: view_is_wide_byte,
+        is_provider_referent: is_provider_referent,
+        view_has_provider_origin: view_has_provider_origin,
+        view_has_nonempty_payload_origins: view_has_nonempty_payload_origins
+    })
+}
+
+public machine structure_has_declaration_at_id(
+    declared_id: u64,
+    query_id: u64
+) -> bool {
+    mutable td: |s_struct|::StructuralTypeDecl = |s_struct|::empty_type_decl();
+    td.type_id = declared_id;
+    let table: [|s_struct|::StructuralTypeDecl; 1] = [td];
+    let lookup: |s_struct|::TypeDeclLookup = |s_struct|::lookup_declaration(@table[..], query_id);
+    lookup.found
+}
+
+public machine views_structural_access_covers(
+    available_access: u64,
+    requested_access: u64
+) -> bool {
+    |s_views|::structural_access_covers(available_access, requested_access)
+}

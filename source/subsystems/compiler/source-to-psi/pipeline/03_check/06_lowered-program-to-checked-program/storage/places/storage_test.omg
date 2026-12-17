@@ -4,6 +4,7 @@
 use lineage.omg as lin;
 use leaves.omg as lf;
 use projected_callables.omg as pc;
+use storage_entrypoints.omg as se;
 
 public trait StorageTests {
     machine run()
@@ -1067,4 +1068,55 @@ public machine test_projected_callable_origin_worklist_fails_closed_on_bad_csr_a
     assert_true(|pc|::merge_sorted_origin_sets(0u64, @dst_o[..], 2u64, @src_tail[..], @mutable tiny_out[0u64..1u64]).merged_count == |pc|::NOT_FOUND);
     assert_true(|pc|::merge_sorted_origin_sets(2u64, @dst_o[..], 2u64, @src_tail[..], @mutable tiny_out[..]).merged_count == |pc|::NOT_FOUND);
     assert_true(|pc|::merge_sorted_origin_sets(2u64, @dst_o[..], 2u64, @src_mix[..], @mutable tiny_out[..]).merged_count == |pc|::NOT_FOUND);
+}
+
+public machine test_wired_stage06_storage_subpackages()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    // 1. backing (`stage06_storage_backing`)
+    assert_true(|se|::backing_is_plain_byte_element(false, false, true, true, false, 8u64));
+    assert_true(!|se|::backing_is_plain_byte_element(false, false, true, true, false, 16u64));
+
+    // 2. bindings (`stage06_storage_bindings`)
+    assert_true(|se|::binding_segment_kind_is_canonical(0u64));
+    assert_true(!|se|::binding_segment_kind_is_canonical(5u64));
+
+    // 3. establishment (`stage06_storage_establishment`)
+    assert_true(|se|::establishment_is_deferred_recast(true, true, true, 2u64));
+    assert_true(!|se|::establishment_is_deferred_recast(true, true, true, 1u64));
+
+    // 4. lifecycle (`stage06_storage_lifecycle`)
+    assert_true(|se|::lifecycle_storage_family_refusal(1u64) == 1u64);
+    assert_true(|se|::lifecycle_storage_family_refusal(0u64) == 4u64);
+
+    // 5. loans (`stage06_storage_loans`)
+    let by_ob: [u64; 2] = [0u64, 18446744073709551615u64];
+    assert_true(|se|::loans_lookup_parent_slot(0u64, 1u64, @by_ob[..]) == 0u64);
+    assert_true(|se|::loans_lookup_parent_slot(1u64, 1u64, @by_ob[..]) == 18446744073709551615u64);
+
+    // 6. log (`stage06_storage_log`)
+    let words: [u64; 1] = [4u64];
+    assert_true(|se|::log_written_roots_contains(@words[..], 3u64));
+    assert_true(!|se|::log_written_roots_contains(@words[..], 0u64));
+
+    // 7. omission (`stage06_storage_omission`)
+    assert_true(|se|::omission_field_segments_equal(7u64, 7u64));
+    assert_true(!|se|::omission_field_segments_equal(7u64, 8u64));
+
+    // 8. reaching (`stage06_storage_reaching`)
+    assert_true(|se|::reaching_named_case_kind(10u64, 2u64, 10u64, 5u64) == 11u64);
+    assert_true(|se|::reaching_named_case_kind(10u64, 2u64, 99u64, 5u64) == 12u64);
+
+    // 9. reads (`stage06_storage_reads`)
+    assert_true(|se|::reads_classify_recordable_source(true, false, false, false, false, false, false) == 1u64);
+    assert_true(|se|::reads_classify_recordable_source(true, false, false, false, true, false, false) == 0u64);
+
+    // 10. structure (`stage06_storage_structure`)
+    assert_true(|se|::structure_has_declaration_at_id(1u64, 1u64));
+    assert_true(!|se|::structure_has_declaration_at_id(1u64, 2u64));
+
+    // 11. views (`stage06_storage_views`)
+    assert_true(|se|::views_structural_access_covers(2u64, 1u64));
+    assert_true(!|se|::views_structural_access_covers(1u64, 2u64));
 }
