@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/layout/place_set.omg as sets;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 // Only nonescaping records with direct scalar fields and read-only scalar arrays reach this path.
 // Wire admission proves the declaration, place owner, and stored scalar type.
@@ -45,8 +46,8 @@ public data LocalFields {
     layout: |body|::FieldLayout;
     known_zero_ext: [u8; |ir|::MAX_ABSTRACT_VREGS];
     fields: [FieldBytes; 64];
-    homes: [RecordHome; 64];
-    arrays: [ArrayHome; 64];
+    homes: [RecordHome; |sets|::CAPACITY];
+    arrays: [ArrayHome; |sets|::CAPACITY];
 }
 
 public data FieldStep [copy] {
@@ -155,7 +156,7 @@ machine establish(
         index: u64
     ) -> bool
         requires index <= count && count <= stores.length && count <= 64u64 && base <= 64u64 - count
-        requires place > 0 && place <= 64
+        requires place > 0 && place <= |sets|::CAPACITY
         terminates by count - index
     {
         transition index < count {
