@@ -22,4 +22,5 @@ machine build(
     _ = builder.tests.group::<|test|::PageBoundaryTests::run, |test|::with_emit_bufs>();
     _ = builder.tests.group::<|test|::EmitPipelineTests::run, |test|::with_emit_bufs>();
     _ = builder.tests.group::<|test|::ShiftImageTests::run, |test|::with_emit_bufs>();
+    _ = builder.tests.group::<|test|::BitOpImageTests::run, |test|::with_emit_bufs>();
 }

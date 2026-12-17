@@ -91,6 +91,19 @@ const ARM64_OPC_CSINC_X_ZERO: u32 = 2594113504u32; // 0x9A9F_07E0 (CSET)
 const ARM64_OPC_UDIV_X: u32 = 2596276224u32; // 0x9AC0_0800
 const ARM64_OPC_SDIV_X: u32 = 2596277248u32; // 0x9AC0_0C00
 const ARM64_OPC_MSUB_X: u32 = 2600501248u32; // 0x9B00_8000
+const ARM64_OPC_CLZ_X: u32 = 3670020096u32; // 0xDAC0_1000 (CLZ Xd, Xn)
+const ARM64_OPC_CLZ_W: u32 = 1522536448u32; // 0x5AC0_1000 (CLZ Wd, Wn)
+const ARM64_OPC_RBIT_X: u32 = 3670016000u32; // 0xDAC0_0000 (RBIT Xd, Xn)
+const ARM64_OPC_RBIT_W: u32 = 1522532352u32; // 0x5AC0_0000 (RBIT Wd, Wn)
+const ARM64_OPC_REV_X: u32 = 3670019072u32; // 0xDAC0_0C00 (REV Xd, Xn)
+const ARM64_OPC_REV_W: u32 = 1522534400u32; // 0x5AC0_0800 (REV Wd, Wn)
+const ARM64_OPC_REV16_W: u32 = 1522533376u32; // 0x5AC0_0400 (REV16 Wd, Wn)
+const ARM64_OPC_SUB_W_16: u32 = 1358970880u32; // 0x5100_4000 (SUB Wd, Wn, #16)
+const ARM64_OPC_SUB_W_24: u32 = 1358979072u32; // 0x5100_6000 (SUB Wd, Wn, #24)
+const ARM64_OPC_ORR_W_BIT8: u32 = 840433664u32; // 0x3218_0000 (ORR Wd, Wn, #0x100)
+const ARM64_OPC_ORR_W_BIT16: u32 = 839909376u32; // 0x3210_0000 (ORR Wd, Wn, #0x10000)
+const ARM64_OPC_UXTB_W: u32 = 1392516096u32; // 0x5300_1C00 (UBFM Wd, Wn, #0, #7)
+const ARM64_OPC_UXTH_W: u32 = 1392524288u32; // 0x5300_3C00 (UBFM Wd, Wn, #0, #15)
 
 const MAX_BRANCH_PATCHES: u64 = 2u64 * |bound_ir|::MAX_BOUND_BLOCKS;
 const MAX_CALL_PATCHES: u64 = |bound_ir|::MAX_BOUND_FUNCTIONS;
@@ -2074,6 +2087,244 @@ machine append_x86_integer_input(
     }
 }
 
+machine append_x86_scalar_bit_op(
+    text_store: @mutable [u8],
+    aux: u8,
+    width: u8,
+    lhs: u8,
+    dst: u8,
+    pos: u64,
+    workspace: @mutable EmitScratch
+) -> u64
+    requires lhs < 16u8 && dst < 16u8
+{
+    let low_dst: u8 = dst & 7u8;
+    let hi_dst: bool = dst >= 8u8;
+    transition {
+        pos > REL32_SPAN -> INVALID_OFFSET,
+        aux == |selected_ir|::SEL_BIT_OP_LEADING_ZEROS -> {
+            match width {
+                64u8 -> {
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_leading_zeros(true, lhs, dst, @mutable workspace.instruction_scratch[..]);
+                    match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
+                        true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store),
+                        false -> INVALID_OFFSET
+                    }
+                },
+                32u8 -> {
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_leading_zeros(false, lhs, dst, @mutable workspace.instruction_scratch[..]);
+                    match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
+                        true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store),
+                        false -> INVALID_OFFSET
+                    }
+                },
+                16u8 -> {
+                    let p1: u64 = append_x86_integer_input(text_store, lhs, dst, 16u16, false, pos, workspace);
+                    transition p1 > REL32_SPAN {
+                        true -> INVALID_OFFSET,
+                        false -> {
+                            let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_leading_zeros(
+                                false,
+                                dst,
+                                dst,
+                                @mutable workspace.instruction_scratch[..]
+                            );
+                            transition enc.ok && enc.next_len <= workspace.instruction_scratch.length {
+                                false -> INVALID_OFFSET,
+                                true -> {
+                                    let p2: u64 = append_text_slice(@workspace.instruction_scratch[..], enc.next_len, p1, text_store);
+                                    transition p2 > REL32_SPAN {
+                                        true -> INVALID_OFFSET,
+                                        false ->
+                                            match hi_dst {
+                                                true -> {
+                                                    let sub16_hi: [u8; 4] = [65u8, 131u8, 232u8 | low_dst, 16u8];
+                                                    append_text_slice(@sub16_hi[..], 4u64, p2, text_store)
+                                                },
+                                                false -> {
+                                                    let sub16_lo: [u8; 3] = [131u8, 232u8 | low_dst, 16u8];
+                                                    append_text_slice(@sub16_lo[..], 3u64, p2, text_store)
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                8u8 -> {
+                    let p1: u64 = append_x86_integer_input(text_store, lhs, dst, 8u16, false, pos, workspace);
+                    transition p1 > REL32_SPAN {
+                        true -> INVALID_OFFSET,
+                        false -> {
+                            let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_leading_zeros(
+                                false,
+                                dst,
+                                dst,
+                                @mutable workspace.instruction_scratch[..]
+                            );
+                            transition enc.ok && enc.next_len <= workspace.instruction_scratch.length {
+                                false -> INVALID_OFFSET,
+                                true -> {
+                                    let p2: u64 = append_text_slice(@workspace.instruction_scratch[..], enc.next_len, p1, text_store);
+                                    transition p2 > REL32_SPAN {
+                                        true -> INVALID_OFFSET,
+                                        false ->
+                                            match hi_dst {
+                                                true -> {
+                                                    let sub24_hi: [u8; 4] = [65u8, 131u8, 232u8 | low_dst, 24u8];
+                                                    append_text_slice(@sub24_hi[..], 4u64, p2, text_store)
+                                                },
+                                                false -> {
+                                                    let sub24_lo: [u8; 3] = [131u8, 232u8 | low_dst, 24u8];
+                                                    append_text_slice(@sub24_lo[..], 3u64, p2, text_store)
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> INVALID_OFFSET
+            }
+        },
+        aux == |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS -> {
+            match width {
+                64u8 -> {
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_trailing_zeros(true, lhs, dst, @mutable workspace.instruction_scratch[..]);
+                    match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
+                        true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store),
+                        false -> INVALID_OFFSET
+                    }
+                },
+                32u8 -> {
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_trailing_zeros(false, lhs, dst, @mutable workspace.instruction_scratch[..]);
+                    match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
+                        true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store),
+                        false -> INVALID_OFFSET
+                    }
+                },
+                16u8 -> {
+                    let p1: u64 = append_x86_copy_i64(text_store, dst, lhs, pos, workspace);
+                    transition p1 > REL32_SPAN {
+                        true -> INVALID_OFFSET,
+                        false -> {
+                            // `OR dst32, 0x10000; BSF dst32, dst32` (branch-free, immune to dirty upper bits).
+                            let p2: u64 = match hi_dst {
+                                true -> {
+                                    let or16_hi: [u8; 7] = [65u8, 129u8, 200u8 | low_dst, 0u8, 0u8, 1u8, 0u8];
+                                    append_text_slice(@or16_hi[..], 7u64, p1, text_store)
+                                },
+                                false -> {
+                                    let or16_lo: [u8; 6] = [129u8, 200u8 | low_dst, 0u8, 0u8, 1u8, 0u8];
+                                    append_text_slice(@or16_lo[..], 6u64, p1, text_store)
+                                }
+                            };
+                            transition p2 > REL32_SPAN {
+                                true -> INVALID_OFFSET,
+                                false -> {
+                                    let modrm_self: u8 = 192u8 | (low_dst << 3u8) | low_dst;
+                                    match hi_dst {
+                                        true -> {
+                                            let bsf_hi: [u8; 4] = [69u8, 15u8, 188u8, modrm_self];
+                                            append_text_slice(@bsf_hi[..], 4u64, p2, text_store)
+                                        },
+                                        false -> {
+                                            let bsf_lo: [u8; 3] = [15u8, 188u8, modrm_self];
+                                            append_text_slice(@bsf_lo[..], 3u64, p2, text_store)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                8u8 -> {
+                    let p1: u64 = append_x86_copy_i64(text_store, dst, lhs, pos, workspace);
+                    transition p1 > REL32_SPAN {
+                        true -> INVALID_OFFSET,
+                        false -> {
+                            // `OR dst32, 0x100; BSF dst32, dst32` (branch-free, immune to dirty upper bits).
+                            let p2: u64 = match hi_dst {
+                                true -> {
+                                    let or8_hi: [u8; 7] = [65u8, 129u8, 200u8 | low_dst, 0u8, 1u8, 0u8, 0u8];
+                                    append_text_slice(@or8_hi[..], 7u64, p1, text_store)
+                                },
+                                false -> {
+                                    let or8_lo: [u8; 6] = [129u8, 200u8 | low_dst, 0u8, 1u8, 0u8, 0u8];
+                                    append_text_slice(@or8_lo[..], 6u64, p1, text_store)
+                                }
+                            };
+                            transition p2 > REL32_SPAN {
+                                true -> INVALID_OFFSET,
+                                false -> {
+                                    let modrm_self: u8 = 192u8 | (low_dst << 3u8) | low_dst;
+                                    match hi_dst {
+                                        true -> {
+                                            let bsf_hi: [u8; 4] = [69u8, 15u8, 188u8, modrm_self];
+                                            append_text_slice(@bsf_hi[..], 4u64, p2, text_store)
+                                        },
+                                        false -> {
+                                            let bsf_lo: [u8; 3] = [15u8, 188u8, modrm_self];
+                                            append_text_slice(@bsf_lo[..], 3u64, p2, text_store)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> INVALID_OFFSET
+            }
+        },
+        aux == |selected_ir|::SEL_BIT_OP_SWAP_BYTES -> {
+            match width {
+                64u8 -> {
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_swap_bytes(true, lhs, dst, @mutable workspace.instruction_scratch[..]);
+                    match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
+                        true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store),
+                        false -> INVALID_OFFSET
+                    }
+                },
+                32u8 -> {
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_swap_bytes(false, lhs, dst, @mutable workspace.instruction_scratch[..]);
+                    match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
+                        true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store),
+                        false -> INVALID_OFFSET
+                    }
+                },
+                16u8 -> {
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_swap_bytes(false, lhs, dst, @mutable workspace.instruction_scratch[..]);
+                    transition enc.ok && enc.next_len <= workspace.instruction_scratch.length {
+                        false -> INVALID_OFFSET,
+                        true -> {
+                            let p1: u64 = append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store);
+                            transition p1 > REL32_SPAN {
+                                true -> INVALID_OFFSET,
+                                false ->
+                                    match hi_dst {
+                                        true -> {
+                                            let shr16_hi: [u8; 4] = [65u8, 193u8, 232u8 | low_dst, 16u8];
+                                            append_text_slice(@shr16_hi[..], 4u64, p1, text_store)
+                                        },
+                                        false -> {
+                                            let shr16_lo: [u8; 3] = [193u8, 232u8 | low_dst, 16u8];
+                                            append_text_slice(@shr16_lo[..], 3u64, p1, text_store)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                },
+                8u8 -> append_x86_integer_input(text_store, lhs, dst, 8u16, false, pos, workspace),
+                _ -> INVALID_OFFSET
+            }
+        },
+        _ -> INVALID_OFFSET
+    }
+}
+
 machine encode_integer_form(
     text_store: @mutable [u8],
     arch: u8,
@@ -2733,6 +2984,44 @@ machine encode_x86_64_instruction(
                             append_text_slice(@seq[..], 3u64, after_copy, text_store)
                         }
                     };
+                    match next_len > REL32_SPAN {
+                        true -> EncodeCursor {
+                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> EncodeCursor {
+                                status: EMIT_OK,
+                                site: 0u64,
+                                text_len: next_len,
+                                encoded_count: cursor.encoded_count +% 1u64
+                            }
+                    }
+                }
+            }
+        },
+        op == |selected_ir|::SEL_OP_BIT_OP -> {
+            let valid_aux: bool = inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_LEADING_ZEROS || inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS
+                || inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_SWAP_BYTES;
+            let valid_width: bool = inst.shift_amount == 8u8 || inst.shift_amount == 16u8 || inst.shift_amount == 32u8 || inst.shift_amount == 64u8;
+            transition {
+                dst >= 16u8 || lhs >= 16u8 ->
+                    EncodeCursor {
+                        status: EMIT_REFUSAL_INVALID_PREG,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                !valid_aux || !valid_width || inst.source_right_preg != |bound_ir|::PHYS_REG_NONE ->
+                    EncodeCursor {
+                        status: EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                _ -> {
+                    let next_len: u64 = append_x86_scalar_bit_op(text_store, inst.auxiliary_kind, inst.shift_amount, lhs, dst, cursor.text_len, workspace);
                     match next_len > REL32_SPAN {
                         true -> EncodeCursor {
                                 status: EMIT_REFUSAL_CODE_ENCODING,
@@ -4725,6 +5014,93 @@ machine encode_aarch64_instruction(
                     };
                     let word: u32 = base_opc | (immr << 16u32) | (imms << 10u32) | ((lhs as u32) << 5u32) | (dst as u32);
                     let next_len: u64 = append_u32_le_text(word, cursor.text_len, text_store);
+                    match next_len > REL32_SPAN {
+                        true -> EncodeCursor {
+                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> EncodeCursor {
+                                status: EMIT_OK,
+                                site: 0u64,
+                                text_len: next_len,
+                                encoded_count: cursor.encoded_count +% 1u64
+                            }
+                    }
+                }
+            }
+        },
+        op == |selected_ir|::SEL_OP_BIT_OP -> {
+            let aux: u8 = inst.auxiliary_kind;
+            let width: u8 = inst.shift_amount;
+            let valid_aux: bool = aux == |selected_ir|::SEL_BIT_OP_LEADING_ZEROS || aux == |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS || aux == |selected_ir|::SEL_BIT_OP_SWAP_BYTES;
+            let valid_width: bool = width == 8u8 || width == 16u8 || width == 32u8 || width == 64u8;
+            transition {
+                dst > 30u8 || lhs > 30u8 -> EncodeCursor {
+                        status: EMIT_REFUSAL_INVALID_PREG,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                !valid_aux || !valid_width || inst.source_right_preg != |bound_ir|::PHYS_REG_NONE ->
+                    EncodeCursor {
+                        status: EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                _ -> {
+                    let dst_u: u32 = dst as u32;
+                    let lhs_u: u32 = lhs as u32;
+                    let next_len: u64 = match aux {
+                        |selected_ir|::SEL_BIT_OP_LEADING_ZEROS ->
+                            match width {
+                                64u8 -> append_u32_le_text(ARM64_OPC_CLZ_X | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store),
+                                32u8 -> append_u32_le_text(ARM64_OPC_CLZ_W | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store),
+                                16u8 -> {
+                                    let p1: u64 = append_u32_le_text(ARM64_OPC_UXTH_W | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store);
+                                    let p2: u64 = append_u32_le_text(ARM64_OPC_CLZ_W | (dst_u << 5u32) | dst_u, p1, text_store);
+                                    append_u32_le_text(ARM64_OPC_SUB_W_16 | (dst_u << 5u32) | dst_u, p2, text_store)
+                                },
+                                _ -> {
+                                    let p1: u64 = append_u32_le_text(ARM64_OPC_UXTB_W | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store);
+                                    let p2: u64 = append_u32_le_text(ARM64_OPC_CLZ_W | (dst_u << 5u32) | dst_u, p1, text_store);
+                                    append_u32_le_text(ARM64_OPC_SUB_W_24 | (dst_u << 5u32) | dst_u, p2, text_store)
+                                }
+                            },
+                        |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS ->
+                            match width {
+                                64u8 -> {
+                                    let p1: u64 = append_u32_le_text(ARM64_OPC_RBIT_X | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store);
+                                    append_u32_le_text(ARM64_OPC_CLZ_X | (dst_u << 5u32) | dst_u, p1, text_store)
+                                },
+                                32u8 -> {
+                                    let p1: u64 = append_u32_le_text(ARM64_OPC_RBIT_W | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store);
+                                    append_u32_le_text(ARM64_OPC_CLZ_W | (dst_u << 5u32) | dst_u, p1, text_store)
+                                },
+                                16u8 -> {
+                                    let p1: u64 = append_u32_le_text(ARM64_OPC_ORR_W_BIT16 | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store);
+                                    let p2: u64 = append_u32_le_text(ARM64_OPC_RBIT_W | (dst_u << 5u32) | dst_u, p1, text_store);
+                                    append_u32_le_text(ARM64_OPC_CLZ_W | (dst_u << 5u32) | dst_u, p2, text_store)
+                                },
+                                _ -> {
+                                    let p1: u64 = append_u32_le_text(ARM64_OPC_ORR_W_BIT8 | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store);
+                                    let p2: u64 = append_u32_le_text(ARM64_OPC_RBIT_W | (dst_u << 5u32) | dst_u, p1, text_store);
+                                    append_u32_le_text(ARM64_OPC_CLZ_W | (dst_u << 5u32) | dst_u, p2, text_store)
+                                }
+                            },
+                        _ ->
+                            match width {
+                                64u8 -> append_u32_le_text(ARM64_OPC_REV_X | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store),
+                                32u8 -> append_u32_le_text(ARM64_OPC_REV_W | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store),
+                                16u8 -> {
+                                    let p1: u64 = append_u32_le_text(ARM64_OPC_UXTH_W | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store);
+                                    append_u32_le_text(ARM64_OPC_REV16_W | (dst_u << 5u32) | dst_u, p1, text_store)
+                                },
+                                _ -> append_u32_le_text(ARM64_OPC_UXTB_W | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store)
+                            }
+                    };
                     match next_len > REL32_SPAN {
                         true -> EncodeCursor {
                                 status: EMIT_REFUSAL_CODE_ENCODING,
