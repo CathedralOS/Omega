@@ -741,7 +741,7 @@ public machine compose_arrival_domains(
             transition (!scope.has_delivery) {
                 true -> ARRIVAL_ERR_MISSING_DELIVERY,
                 false -> {
-                    transition (scope.fatal_count > 64u64 || scope.ack_count > 64u64 - scope.fatal_count) {
+                    transition (scope.fatal_count > 256u64 || scope.ack_count > 256u64 - scope.fatal_count) {
                         true -> ARRIVAL_ERR_CAPACITY,
                         false -> {
                             let expected_len: u64 = scope.fatal_count + scope.ack_count;
@@ -780,6 +780,275 @@ public machine compose_arrival_domains(
                                                                 }
                                                             }
                                                         }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 Omega port of `SimultaneousPlacementPlan` from `arrival.rs`: computes
+/// each entry's sorted, deduplicated simultaneous dedicated-stack placements
+/// directly into a flat CSR (`sim_offsets[0..=n]`, `sim_placements[0..total]`)
+/// without per-entry vectors, duplicate pushes, or post-sorting.
+public machine compute_simultaneous_placements_csr(
+    entries: @[ArrivalEntryInput],
+    sim_offsets: @mutable [u32],
+    sim_placements: @mutable [u64]
+) -> u32
+    requires entries.length <= 256u64
+    requires entries.length + 1u64 <= sim_offsets.length
+    requires sim_placements.length <= 1000000u64
+{
+    let sorted_ok: bool = check_placements_strictly_sorted(entries, 0u64);
+    transition !sorted_ok {
+        true -> ARRIVAL_ERR_LOST_ROSTER,
+        false -> {
+            let nmi_idx: u64 = find_vector_iter(entries, 2u16, 0u64);
+            let mc_idx: u64 = find_vector_iter(entries, 18u16, 0u64);
+            let no_collision: bool = check_nested_collisions(entries, nmi_idx, mc_idx, 0u64);
+            transition !no_collision {
+                true -> ARRIVAL_ERR_RELOAD_DEDICATED_TOP,
+                false -> {
+                    let has_nmi_dom: bool = nmi_idx < entries.length && entries[nmi_idx].has_dedicated_domain;
+                    let has_mc_dom: bool = mc_idx < entries.length && entries[mc_idx].has_dedicated_domain;
+                    let nmi_p: u64 = match nmi_idx < entries.length {
+                        true -> entries[nmi_idx].placement_index,
+                        false -> 0u64
+                    };
+                    let mc_p: u64 = match mc_idx < entries.length {
+                        true -> entries[mc_idx].placement_index,
+                        false -> 0u64
+                    };
+                    let nested_count: u64 = match has_nmi_dom && has_mc_dom {
+                        true -> 2u64,
+                        false ->
+                            match has_nmi_dom || has_mc_dom {
+                                true -> 1u64,
+                                false -> 0u64
+                            }
+                    };
+                    let nested_first: u64 = match has_nmi_dom && has_mc_dom {
+                        true ->
+                            match nmi_p <= mc_p {
+                                true -> nmi_p,
+                                false -> mc_p
+                            },
+                        false ->
+                            match has_nmi_dom {
+                                true -> nmi_p,
+                                false -> mc_p
+                            }
+                    };
+                    let nested_second: u64 = match nmi_p <= mc_p {
+                        true -> mc_p,
+                        false -> nmi_p
+                    };
+                    fill_sim_rows(entries, nmi_idx, mc_idx, nested_count, nested_first, nested_second, 0u64, 0u64, sim_offsets, sim_placements)
+                }
+            }
+        }
+    }
+
+    machine check_placements_strictly_sorted(
+        entries: @[ArrivalEntryInput],
+        idx: u64
+    ) -> bool
+        requires entries.length <= 256u64 && idx <= entries.length
+        terminates by entries.length - idx
+    {
+        transition idx + 1u64 >= entries.length {
+            true -> true,
+            false ->
+                match entries[idx].placement_index < entries[idx + 1u64].placement_index {
+                    false -> false,
+                    true -> check_placements_strictly_sorted(entries, idx + 1u64)
+                }
+        }
+    }
+
+    machine check_nested_collisions(
+        entries: @[ArrivalEntryInput],
+        nmi_idx: u64,
+        mc_idx: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= entries.length
+        terminates by entries.length - idx
+    {
+        transition idx >= entries.length {
+            true -> true,
+            false -> {
+                let entry: ArrivalEntryInput = entries[idx];
+                let hit_nmi: bool = entry.has_dedicated_domain && nmi_idx < entries.length && idx != nmi_idx && entries[nmi_idx].has_dedicated_domain
+                    && entries[nmi_idx].domain_class == entry.domain_class;
+                let hit_mc: bool = entry.has_dedicated_domain && mc_idx < entries.length && idx != mc_idx && entries[mc_idx].has_dedicated_domain
+                    && entries[mc_idx].domain_class == entry.domain_class;
+                match hit_nmi || hit_mc {
+                    true -> false,
+                    false -> check_nested_collisions(entries, nmi_idx, mc_idx, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine write_other_dedicated(
+        entries: @[ArrivalEntryInput],
+        skip_idx: u64,
+        scan_idx: u64,
+        write_cursor: u64,
+        sim_placements: @mutable [u64]
+    ) -> u64
+        requires scan_idx <= entries.length
+        requires write_cursor <= sim_placements.length
+        requires sim_placements.length <= 1000000u64
+        terminates by entries.length - scan_idx
+    {
+        transition scan_idx >= entries.length {
+            true -> write_cursor,
+            false -> {
+                let e: ArrivalEntryInput = entries[scan_idx];
+                transition scan_idx != skip_idx && e.has_dedicated_domain {
+                    false -> write_other_dedicated(entries, skip_idx, scan_idx + 1u64, write_cursor, sim_placements),
+                    true -> {
+                        transition write_cursor < sim_placements.length {
+                            false -> sim_placements.length + 1u64,
+                            true -> {
+                                sim_placements[write_cursor] = e.placement_index;
+                                write_other_dedicated(entries, skip_idx, scan_idx + 1u64, write_cursor + 1u64, sim_placements)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_sim_rows(
+        entries: @[ArrivalEntryInput],
+        nmi_idx: u64,
+        mc_idx: u64,
+        nested_count: u64,
+        nested_first: u64,
+        nested_second: u64,
+        idx: u64,
+        write_cursor: u64,
+        sim_offsets: @mutable [u32],
+        sim_placements: @mutable [u64]
+    ) -> u32
+        requires entries.length <= 256u64
+        requires entries.length + 1u64 <= sim_offsets.length
+        requires idx <= entries.length
+        requires write_cursor <= sim_placements.length
+        requires sim_placements.length <= 1000000u64
+        terminates by entries.length - idx
+    {
+        transition idx >= entries.length {
+            true -> {
+                sim_offsets[idx] = write_cursor as u32;
+                ARRIVAL_OK
+            },
+            false -> {
+                sim_offsets[idx] = write_cursor as u32;
+                let entry: ArrivalEntryInput = entries[idx];
+                transition !entry.has_dedicated_domain {
+                    true ->
+                        fill_sim_rows(
+                            entries,
+                            nmi_idx,
+                            mc_idx,
+                            nested_count,
+                            nested_first,
+                            nested_second,
+                            idx + 1u64,
+                            write_cursor,
+                            sim_offsets,
+                            sim_placements
+                        ),
+                    false -> {
+                        transition idx == nmi_idx || idx == mc_idx {
+                            true -> {
+                                let next_cur: u64 = write_other_dedicated(entries, idx, 0u64, write_cursor, sim_placements);
+                                transition next_cur <= sim_placements.length {
+                                    false -> ARRIVAL_ERR_CAPACITY,
+                                    true ->
+                                        fill_sim_rows(
+                                            entries,
+                                            nmi_idx,
+                                            mc_idx,
+                                            nested_count,
+                                            nested_first,
+                                            nested_second,
+                                            idx + 1u64,
+                                            next_cur,
+                                            sim_offsets,
+                                            sim_placements
+                                        )
+                                }
+                            },
+                            false -> {
+                                transition nested_count == 0u64 {
+                                    true ->
+                                        fill_sim_rows(
+                                            entries,
+                                            nmi_idx,
+                                            mc_idx,
+                                            nested_count,
+                                            nested_first,
+                                            nested_second,
+                                            idx + 1u64,
+                                            write_cursor,
+                                            sim_offsets,
+                                            sim_placements
+                                        ),
+                                    false -> {
+                                        transition nested_count == 1u64 {
+                                            true -> {
+                                                transition write_cursor < sim_placements.length {
+                                                    false -> ARRIVAL_ERR_CAPACITY,
+                                                    true -> {
+                                                        sim_placements[write_cursor] = nested_first;
+                                                        fill_sim_rows(
+                                                            entries,
+                                                            nmi_idx,
+                                                            mc_idx,
+                                                            nested_count,
+                                                            nested_first,
+                                                            nested_second,
+                                                            idx + 1u64,
+                                                            write_cursor + 1u64,
+                                                            sim_offsets,
+                                                            sim_placements
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            false -> {
+                                                transition write_cursor + 2u64 <= sim_placements.length {
+                                                    false -> ARRIVAL_ERR_CAPACITY,
+                                                    true -> {
+                                                        sim_placements[write_cursor] = nested_first;
+                                                        sim_placements[write_cursor + 1u64] = nested_second;
+                                                        fill_sim_rows(
+                                                            entries,
+                                                            nmi_idx,
+                                                            mc_idx,
+                                                            nested_count,
+                                                            nested_first,
+                                                            nested_second,
+                                                            idx + 1u64,
+                                                            write_cursor + 2u64,
+                                                            sim_offsets,
+                                                            sim_placements
+                                                        )
                                                     }
                                                 }
                                             }

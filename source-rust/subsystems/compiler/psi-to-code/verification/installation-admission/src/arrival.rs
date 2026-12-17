@@ -367,54 +367,100 @@ pub fn compose(
             "fatal arrival has no matching physical entry stack provision",
         ))?;
     let mut domain_peaks = DomainPeakTable::new();
-    let mut simultaneous = vec![Vec::new(); inputs.len()];
-    let mut history = Vec::with_capacity(3);
+    let mut history = [0usize; 3];
     for first in 0..inputs.len() {
-        history.clear();
-        history.push(first);
+        history[0] = first;
         histories(
             &inputs,
             [nmi_index, mc_index],
             &mut history,
+            1,
             &mut domain_peaks,
-            &mut simultaneous,
         )?;
     }
+    let simultaneous_plan = SimultaneousPlacementPlan::new(&inputs, nmi_index, mc_index);
     let root_peak = domain_peaks.root_peak();
     for row in requirements {
         let index = inputs
             .binary_search_by_key(&row.placement_index, |entry| entry.placement)
             .map_err(|_| Error::Mismatch("arrival requirement is outside its complete roster"))?;
-        if simultaneous[index].len() > 1
-            && !simultaneous[index].windows(2).all(|pair| pair[0] < pair[1])
-        {
-            if !simultaneous[index].is_sorted() {
-                simultaneous[index].sort_unstable();
-            }
-            simultaneous[index].dedup();
-        }
         let domain_bytes = domain_peaks.get(inputs[index].domain);
         row.arrival = Some(InstalledArrivalStackDemand {
             physical_entry,
             root_reserve_bytes: root_peak,
             domain_bytes,
-            simultaneous_placements: std::mem::take(&mut simultaneous[index]),
+            simultaneous_placements: simultaneous_plan.for_entry(&inputs, index),
         });
     }
     Ok(())
 }
 
+struct SimultaneousPlacementPlan {
+    nmi_index: Option<usize>,
+    mc_index: Option<usize>,
+    dedicated_placements: Vec<usize>,
+    nested_dedicated: [usize; 2],
+    nested_dedicated_len: usize,
+}
+
+impl SimultaneousPlacementPlan {
+    fn new(inputs: &[Entry], nmi_index: Option<usize>, mc_index: Option<usize>) -> Self {
+        let dedicated_placements: Vec<usize> = inputs
+            .iter()
+            .filter(|entry| entry.domain.is_some())
+            .map(|entry| entry.placement)
+            .collect();
+        let mut nested_dedicated = [0usize; 2];
+        let mut nested_dedicated_len = 0usize;
+        for nested in [nmi_index, mc_index].into_iter().flatten() {
+            if inputs[nested].domain.is_some() {
+                nested_dedicated[nested_dedicated_len] = inputs[nested].placement;
+                nested_dedicated_len += 1;
+            }
+        }
+        if nested_dedicated_len == 2 && nested_dedicated[0] > nested_dedicated[1] {
+            nested_dedicated.swap(0, 1);
+        }
+        Self {
+            nmi_index,
+            mc_index,
+            dedicated_placements,
+            nested_dedicated,
+            nested_dedicated_len,
+        }
+    }
+
+    fn for_entry(&self, inputs: &[Entry], index: usize) -> Vec<usize> {
+        if inputs[index].domain.is_none() {
+            return Vec::new();
+        }
+        if Some(index) == self.nmi_index || Some(index) == self.mc_index {
+            let own = inputs[index].placement;
+            let mut result = Vec::with_capacity(self.dedicated_placements.len().saturating_sub(1));
+            for &placement in &self.dedicated_placements {
+                if placement != own {
+                    result.push(placement);
+                }
+            }
+            result
+        } else {
+            self.nested_dedicated[..self.nested_dedicated_len].to_vec()
+        }
+    }
+}
+
 fn histories(
     entries: &[Entry],
     nested_targets: [Option<usize>; 2],
-    history: &mut Vec<usize>,
+    history: &mut [usize; 3],
+    history_len: usize,
     domain_peaks: &mut DomainPeakTable,
-    simultaneous: &mut [Vec<usize>],
 ) -> Result<(), Error> {
+    let active_history = &history[..history_len];
     let mut active = None;
     let mut occupancy = [(None, 0u64); 4];
     let mut occupancy_len = 1usize;
-    for &index in history.iter() {
+    for &index in active_history {
         let entry = &entries[index];
         if let Some(domain) = entry.domain {
             active = Some(domain);
@@ -443,11 +489,11 @@ fn histories(
     for &(domain, bytes) in &occupancy[..occupancy_len] {
         domain_peaks.record(domain, bytes);
     }
-    for (position, &left) in history.iter().enumerate() {
+    for (position, &left) in active_history.iter().enumerate() {
         if entries[left].domain.is_none() {
             continue;
         }
-        for &right in &history[position + 1..] {
+        for &right in &active_history[position + 1..] {
             if entries[right].domain.is_none() {
                 continue;
             }
@@ -456,24 +502,111 @@ fn histories(
                     "simultaneous arrivals reload one dedicated stack top",
                 ));
             }
-            simultaneous[left].push(entries[right].placement);
-            simultaneous[right].push(entries[left].placement);
         }
     }
-    for next in nested_targets.into_iter().flatten() {
-        if history.contains(&next) {
-            continue;
+    if history_len < history.len() {
+        for next in nested_targets.into_iter().flatten() {
+            if history[..history_len].contains(&next) {
+                continue;
+            }
+            history[history_len] = next;
+            histories(
+                entries,
+                nested_targets,
+                history,
+                history_len + 1,
+                domain_peaks,
+            )?;
         }
-        history.push(next);
-        histories(entries, nested_targets, history, domain_peaks, simultaneous)?;
-        history.pop();
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::DomainPeakTable;
+    use super::{DomainPeakTable, Entry, SimultaneousPlacementPlan};
+
+    #[test]
+    fn simultaneous_placement_plan_matches_recursive_histories_across_modes() {
+        for (nmi_dom, mc_dom) in [
+            (None, None),
+            (Some(1u16), None),
+            (None, Some(2u16)),
+            (Some(1u16), Some(2u16)),
+        ] {
+            // 72 entries sorted by placement_index, with NMI at placement 40 (index 40)
+            // and MC at placement 10 (index 10) to verify out-of-order nested placement sorting.
+            let mut inputs = Vec::with_capacity(72);
+            for i in 0..72usize {
+                let vector = match i {
+                    10 => 18u16,
+                    40 => 2u16,
+                    2 => 10u16,
+                    18 => 40u16,
+                    _ => i as u16,
+                };
+                let domain = match vector {
+                    2 => nmi_dom,
+                    18 => mc_dom,
+                    v if v % 7 == 0 => Some(3u16),
+                    _ => None,
+                };
+                inputs.push(Entry {
+                    placement: i * 10 + 5,
+                    vector,
+                    domain,
+                    bytes: 64,
+                    alignment: 16,
+                });
+            }
+            let nmi_index = inputs.iter().position(|e| e.vector == 2);
+            let mc_index = inputs.iter().position(|e| e.vector == 18);
+
+            // Reference recursive traversal collecting simultaneous pairs.
+            fn ref_histories(
+                entries: &[Entry],
+                nested: [Option<usize>; 2],
+                hist: &mut Vec<usize>,
+                sim: &mut [Vec<usize>],
+            ) {
+                for (pos, &left) in hist.iter().enumerate() {
+                    if entries[left].domain.is_none() {
+                        continue;
+                    }
+                    for &right in &hist[pos + 1..] {
+                        if entries[right].domain.is_none() {
+                            continue;
+                        }
+                        sim[left].push(entries[right].placement);
+                        sim[right].push(entries[left].placement);
+                    }
+                }
+                for next in nested.into_iter().flatten() {
+                    if !hist.contains(&next) {
+                        hist.push(next);
+                        ref_histories(entries, nested, hist, sim);
+                        hist.pop();
+                    }
+                }
+            }
+            let mut expected = vec![Vec::new(); inputs.len()];
+            let mut hist = Vec::with_capacity(3);
+            for first in 0..inputs.len() {
+                hist.clear();
+                hist.push(first);
+                ref_histories(&inputs, [nmi_index, mc_index], &mut hist, &mut expected);
+            }
+            for row in &mut expected {
+                row.sort_unstable();
+                row.dedup();
+            }
+
+            let plan = SimultaneousPlacementPlan::new(&inputs, nmi_index, mc_index);
+            for (idx, exp) in expected.iter().enumerate() {
+                assert_eq!(&plan.for_entry(&inputs, idx), exp);
+            }
+        }
+    }
 
     #[test]
     fn domain_peak_table_tracks_root_inline_and_overflow_domains() {

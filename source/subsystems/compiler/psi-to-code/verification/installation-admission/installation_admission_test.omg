@@ -707,3 +707,135 @@ public machine test_wired_installation_admission_entrypoints(
     require_true(ram_rc <= 100u32);
     require_true(|iae|::ia_bit_for_block(3u64) == 8u64);
 }
+
+machine fill_72_arrival_vectors_iter(
+    entries: @mutable [|arr|::ArrivalEntryInput],
+    reqs: @mutable [|grd|::InstalledStackRequirement],
+    idx: u64
+)
+    requires 72u64 <= entries.length && 72u64 <= reqs.length && idx <= 72u64
+    terminates by 72u64 - idx
+{
+    transition idx >= 72u64 {
+        true -> {},
+        false -> {
+            // Place MC (vector 18) at index 10 and NMI (vector 2) at index 40 so
+            // placement_index order has MC < NMI (verifying sorted nested output).
+            let vec_num: u16 = match idx == 10u64 {
+                true -> 18u16,
+                false ->
+                    match idx == 40u64 {
+                        true -> 2u16,
+                        false ->
+                            match idx == 2u64 {
+                                true -> 10u16,
+                                false ->
+                                    match idx == 18u64 {
+                                        true -> 40u16,
+                                        false -> idx as u16
+                                    }
+                            }
+                    }
+            };
+            let is_nmi: bool = vec_num == 2u16;
+            let is_mc: bool = vec_num == 18u16;
+            let is_worker_dom: bool = idx == 0u64 || idx == 25u64 || idx == 70u64;
+            let has_dom: bool = is_nmi || is_mc || is_worker_dom;
+            let dom_cls: u16 = match is_nmi {
+                true -> 1u16,
+                false ->
+                    match is_mc {
+                        true -> 2u16,
+                        false ->
+                            match is_worker_dom {
+                                true -> 3u16,
+                                false -> 0u16
+                            }
+                    }
+            };
+            entries[idx] = |arr|::ArrivalEntryInput {
+                placement_index: idx * 10u64 + 5u64,
+                vector: vec_num,
+                has_dedicated_domain: has_dom,
+                domain_class: dom_cls,
+                bytes: 64u64,
+                alignment: 16u32
+            };
+            reqs[idx] = |grd|::InstalledStackRequirement {
+                installation_machine: 1u32,
+                operation_id: 2u32,
+                placement_index: idx * 10u64 + 5u64,
+                psi: 6666u64,
+                target: 1u32,
+                entry_machine: 1u32,
+                body_bytes: 64u64,
+                bridge_bytes: 0u64,
+                call_stack_bias: 0u64,
+                alignment: 16u32,
+                has_fault_exclusion: true,
+                has_arrival: false,
+                arrival_root_reserve: 0u64,
+                arrival_domain_bytes: 0u64
+            };
+            fill_72_arrival_vectors_iter(entries, reqs, idx + 1u64)
+        }
+    }
+}
+
+public machine test_arrival_simultaneous_placements_csr_past_64_vectors(
+    bufs: @mutable InstallationAdmissionBufs
+)
+    satisfies InstallationAdmissionTests::run
+    crashes? Trap
+{
+    mutable entries72: [|arr|::ArrivalEntryInput; 72];
+    mutable reqs72: [|grd|::InstalledStackRequirement; 72];
+    fill_72_arrival_vectors_iter(@mutable entries72[..], @mutable reqs72[..], 0u64);
+
+    // 1. Compose arrival domains over 72 vectors (>64 vectors now admitted).
+    let scope: |arr|::ArrivalScopeSpec = |arr|::ArrivalScopeSpec {
+        machine_id: 1u32,
+        operation_id: 2u32,
+        fatal_count: 32u64,
+        ack_count: 40u64,
+        has_delivery: true,
+        delivery_psi: 6666u64,
+        delivery_entry: 1u32,
+        has_context_anchor: true
+    };
+    let root: |arr|::PhysicalStackRoot = |arr|::PhysicalStackRoot { present: true, adapter_machine: 1u32, semantic_entry: 1u32 };
+    let compose_ok: u32 = |iae|::ia_compose_arrival_domains(scope, @entries72[..], @mutable reqs72[..], root, @mutable bufs.arr_scratch);
+    require_true(compose_ok == |arr|::ARRIVAL_OK);
+
+    // 2. Compute flat CSR simultaneous placements for all 72 entries:
+    // Dedicated indices: 0 (p=5, dom=3), 10 (MC, p=105, dom=2), 25 (p=255, dom=3), 40 (NMI, p=405, dom=1), 70 (p=705, dom=3).
+    mutable sim_offsets: [u32; 73];
+    mutable sim_placements: [u64; 32];
+    let sim_ok: u32 = |iae|::ia_compute_simultaneous_placements_csr(@entries72[..], @mutable sim_offsets[..], @mutable sim_placements[..]);
+    require_true(sim_ok == |arr|::ARRIVAL_OK);
+
+    // Entry 0 (worker dom=3): simultaneous with [MC=105, NMI=405].
+    require_true(sim_offsets[0u64] == 0u32 && sim_offsets[1u64] == 2u32);
+    require_true(sim_placements[0u64] == 105u64 && sim_placements[1u64] == 405u64);
+    // Entry 1 (interrupted): empty.
+    require_true(sim_offsets[1u64] == sim_offsets[2u64]);
+    // Entry 10 (MC): simultaneous with [5, 255, 405, 705] at offsets 2..6.
+    require_true(sim_offsets[10u64] == 2u32 && sim_offsets[11u64] == 6u32);
+    require_true(sim_placements[2u64] == 5u64 && sim_placements[3u64] == 255u64 && sim_placements[4u64] == 405u64 && sim_placements[5u64] == 705u64);
+    // Entry 25 (worker dom=3): simultaneous with [MC=105, NMI=405] at offsets 6..8.
+    require_true(sim_offsets[25u64] == 6u32 && sim_offsets[26u64] == 8u32);
+    require_true(sim_placements[6u64] == 105u64 && sim_placements[7u64] == 405u64);
+    // Entry 40 (NMI): simultaneous with [5, 105, 255, 705] at offsets 8..12.
+    require_true(sim_offsets[40u64] == 8u32 && sim_offsets[41u64] == 12u32);
+    require_true(sim_placements[8u64] == 5u64 && sim_placements[9u64] == 105u64 && sim_placements[10u64] == 255u64 && sim_placements[11u64] == 705u64);
+    // Entry 70 (worker dom=3): simultaneous with [MC=105, NMI=405] at offsets 12..14.
+    require_true(sim_offsets[70u64] == 12u32 && sim_offsets[71u64] == 14u32);
+    require_true(sim_placements[12u64] == 105u64 && sim_placements[13u64] == 405u64);
+    // Total simultaneous entries: 2 (idx 0) + 4 (MC) + 2 (idx 25) + 4 (NMI) + 2 (idx 70) = 14.
+    require_true(sim_offsets[72u64] == 14u32);
+
+    // 3. Dedicated collision with NMI must fail closed with ARRIVAL_ERR_RELOAD_DEDICATED_TOP.
+    entries72[25u64].domain_class = 1u16;
+    let collide_rc: u32 = |iae|::ia_compute_simultaneous_placements_csr(@entries72[..], @mutable sim_offsets[..], @mutable sim_placements[..]);
+    require_true(collide_rc == |arr|::ARRIVAL_ERR_RELOAD_DEDICATED_TOP);
+}
