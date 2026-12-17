@@ -12,6 +12,11 @@ pub(crate) fn fold_selected_address(
     let rewritten = admission::rewritten(&admitted);
     let access = rewritten.id;
     function.blocks[admitted.block_index].instructions[admitted.consumer_index] = rewritten;
+    let changed_machine = function.machine;
+    crate::selected_rewrites::rewrites::invalidate_selected_value_ranges(
+        &mut transformed,
+        &[changed_machine],
+    );
     Ok(
         sealed!(ValidatedAddressFold, AddressFoldReceipt, source, transformed, function_index: function_index, access: access),
     )

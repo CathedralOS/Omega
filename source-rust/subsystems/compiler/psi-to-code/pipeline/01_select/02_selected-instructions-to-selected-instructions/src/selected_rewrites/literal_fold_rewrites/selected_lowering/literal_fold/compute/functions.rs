@@ -14,6 +14,7 @@ pub(crate) fn derive_function_folds(
     let source_plan = selected.selected_plan();
     let mut transformed = source_plan.clone();
     let mut functions = Vec::with_capacity(source_plan.functions.len());
+    let mut changed_machines = Vec::new();
 
     for (function_index, source) in source_plan.functions.iter().enumerate() {
         validate_dense_identifiers(function_index, source)?;
@@ -26,12 +27,17 @@ pub(crate) fn derive_function_folds(
                 &actions,
                 rows,
             )?;
+            changed_machines.push(source.machine);
         }
         functions.push(FunctionLiteralFold {
             machine: source.machine,
             actions,
         });
     }
+    crate::selected_rewrites::rewrites::invalidate_selected_value_ranges(
+        &mut transformed,
+        &changed_machines,
+    );
 
     Ok((functions, transformed))
 }

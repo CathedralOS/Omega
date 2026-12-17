@@ -190,6 +190,18 @@ pub(crate) fn admit<'source>(
     for operand in consumer.operands.iter().filter(|operand| {
         operand.access == RegisterOperandAccess::Use && operand.virtual_register == destination
     }) {
+        if operand.fixed_view.is_some()
+            && !matches!(
+                source_register.origin,
+                selected_instructions::VirtualRegisterOrigin::InstructionResult { .. }
+                    | selected_instructions::VirtualRegisterOrigin::EntryParameter { .. }
+                    | selected_instructions::VirtualRegisterOrigin::BlockParameter { .. }
+                    | selected_instructions::VirtualRegisterOrigin::StructuralObservation { .. }
+                    | selected_instructions::VirtualRegisterOrigin::AbiTransport { .. }
+            )
+        {
+            return Err(CopiedCallOperandError::UnsupportedUse);
+        }
         if !observe_view(operand.fixed_view) {
             return Err(CopiedCallOperandError::UnsupportedUse);
         }

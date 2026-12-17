@@ -3,10 +3,11 @@ use register_model::{
     RegisterOperandConstraint, RegisterUnitId, TargetRegisterEnvironmentConstraintKeys,
 };
 use selected_instructions::{
-    MachineAlternative, MachineEffectDeclaration, MachineEncodedControlEffect,
-    MachineEncodedMemoryEffect, MachineEncodedStackEffect, MachineEncodedTrapBehavior,
-    MachineMemoryEffect, MachineSemanticKind, SaturatingCarrier, SelectedFunction,
-    SelectedInstruction, SelectedInstructionKind, SelectedOperand, VirtualRegisterId,
+    MachineAlternative, MachineAlternativeApplicability, MachineEffectDeclaration,
+    MachineEncodedControlEffect, MachineEncodedMemoryEffect, MachineEncodedStackEffect,
+    MachineEncodedTrapBehavior, MachineMemoryEffect, MachineSemanticKind, SaturatingCarrier,
+    SelectedFunction, SelectedInstruction, SelectedInstructionKind, SelectedOperand,
+    VirtualRegisterId,
 };
 use semantic_vocabulary::{IntegerSign, IntegerValue, ScalarType};
 
@@ -271,17 +272,33 @@ impl PairMachineEffects {
     }
 
     pub(crate) fn admits_rewritten(self, declaration: &MachineEffectDeclaration) -> bool {
+        let has_baseline = declaration.alternatives.iter().any(|alternative| {
+            !matches!(
+                alternative.applicability,
+                MachineAlternativeApplicability::OptimizationSelected { .. }
+            )
+        });
         match self.non_unit {
             PairNonUnitSurface::Isolated => {
-                isolated_declaration(declaration)
+                has_baseline
+                    && isolated_declaration(declaration)
                     && declaration.alternatives.iter().all(|alternative| {
+                        // Optimization-selected alternatives (such as x86-64 `xor r32, r32`
+                        // for `X86SelectXorZeroI64Materialization`) are only chosen post-allocation
+                        // after unit-liveness proves their extra clobbers are dead; baseline
+                        // alternatives emitted by selected lowering must remain clobber-free.
                         isolated_alternative(alternative)
                             && alternative.encoded.implicit_unit_uses.is_empty()
-                            && alternative.encoded.implicit_unit_clobbers.is_empty()
+                            && (alternative.encoded.implicit_unit_clobbers.is_empty()
+                                || matches!(
+                                    alternative.applicability,
+                                    MachineAlternativeApplicability::OptimizationSelected { .. }
+                                ))
                     })
             }
             PairNonUnitSurface::IndexedPointerRead { .. } => {
-                declaration.memory == MachineMemoryEffect::ReadPointerV1
+                has_baseline
+                    && declaration.memory == MachineMemoryEffect::ReadPointerV1
                     && declaration.alternatives.iter().all(|alternative| {
                         matches!(
                             alternative.encoded.memory,
@@ -290,7 +307,11 @@ impl PairMachineEffects {
                             && alternative.encoded.control
                                 == MachineEncodedControlEffect::FallThroughV1
                             && alternative.encoded.implicit_unit_uses.is_empty()
-                            && alternative.encoded.implicit_unit_clobbers.is_empty()
+                            && (alternative.encoded.implicit_unit_clobbers.is_empty()
+                                || matches!(
+                                    alternative.applicability,
+                                    MachineAlternativeApplicability::OptimizationSelected { .. }
+                                ))
                     })
             }
         }
@@ -714,6 +735,51 @@ fn scalar_materialization_requires_a_known_fitting_carrier() {
         scalar_materialize_value(0, ScalarType::Integer(parameter)),
         None
     );
+}
+
+#[cfg(test)]
+#[test]
+fn literal_fold_admits_rewritten_rejects_baseline_flag_clobber() {
+    use register_environment::baseline_target_register_environment;
+    use std::sync::Arc;
+    use target::NativeTarget;
+
+    let environment = baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
+    let catalog = crate::selected_rewrites::analyses::prepared_machine_effect_catalog(
+        environment.target(),
+        environment.constraints(),
+    )
+    .unwrap();
+    let materialize_decl = catalog
+        .catalog()
+        .declarations
+        .iter()
+        .find(|decl| decl.semantic == MachineSemanticKind::MaterializeI64)
+        .expect("x86_64 MaterializeI64 declaration");
+
+    // Positive: x86_64 MaterializeI64 is admitted because its baseline alternative is
+    // flag-transparent and only the OptimizationSelected xor-zero alternative clobbers flags.
+    assert!(PairMachineEffects::ISOLATED.admits_rewritten(materialize_decl));
+
+    // Negative: if a baseline (non-OptimizationSelected) alternative clobbers a unit,
+    // admits_rewritten must fail closed.
+    let mut bad_decl = materialize_decl.clone();
+    let mut alternatives: Vec<_> = bad_decl.alternatives.iter().cloned().collect();
+    let baseline = alternatives
+        .iter_mut()
+        .find(|alt| {
+            !matches!(
+                alt.applicability,
+                MachineAlternativeApplicability::OptimizationSelected { .. }
+            )
+        })
+        .expect("baseline alternative");
+    Arc::make_mut(baseline)
+        .encoded
+        .implicit_unit_clobbers
+        .push(RegisterUnitId(0));
+    bad_decl.alternatives = alternatives.into();
+    assert!(!PairMachineEffects::ISOLATED.admits_rewritten(&bad_decl));
 }
 
 fn scalar_materialize_value(bits: u64, scalar: ScalarType) -> Option<IntegerValue> {

@@ -565,4 +565,627 @@ mod tests {
             "expected MaterializeI64(5) + ExactAddI64 to fold into ExactAddI64Immediate(5)"
         );
     }
+
+    fn value_ranges_for_vreg(
+        register: VirtualRegisterId,
+    ) -> Arc<selected_instructions::SelectedValueRanges> {
+        Arc::new(selected_instructions::SelectedValueRanges {
+            register_ranges: Arc::from([(
+                register,
+                operation_evidence::value_ranges::ValueRange { min: 0, max: 100 },
+            )]),
+            block_offsets: Arc::from([]),
+            block_entries: Arc::from([]),
+        })
+    }
+
+    #[test]
+    fn selected_lowering_and_x86_literal_extension_invalidate_ranges_and_fold() {
+        let environment =
+            baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
+        let keys = environment.selected_keys();
+        let CallerAndCallee {
+            mut caller,
+            mut callee,
+            ..
+        } = caller_and_callee(&environment);
+        Arc::make_mut(&mut callee.contracts).virtual_registers[0].entry_fixed_view = None;
+
+        let lit_row = environment.constraint(keys.materialize_i64).unwrap();
+        let zext_row = environment
+            .constraint(
+                keys.for_semantic(selected_instructions::MachineSemanticKind::ZeroExtendU8)
+                    .unwrap(),
+            )
+            .unwrap();
+        let gp_class = zext_row.operands[0].class;
+        let u64_type = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap(),
+        );
+        let lit_reg = VirtualRegisterId(2);
+        let ext_reg = VirtualRegisterId(3);
+        let lit_id = SelectedInstructionId(2);
+        let ext_id = SelectedInstructionId(3);
+        let lit_op = OperationId::new(30).unwrap();
+        let ext_op = OperationId::new(31).unwrap();
+        let lit_val = ValueId::new(30).unwrap();
+        let ext_val = ValueId::new(31).unwrap();
+
+        let contracts = Arc::make_mut(&mut caller.contracts);
+        contracts.provenance.operations.extend([lit_op, ext_op]);
+        contracts.virtual_registers.extend([
+            VirtualRegister {
+                id: lit_reg,
+                scalar_type: u64_type,
+                class: gp_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: lit_id,
+                    source_value: lit_val,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: ext_reg,
+                scalar_type: u64_type,
+                class: gp_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: ext_id,
+                    source_value: ext_val,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ]);
+
+        let lit_inst = SelectedInstruction {
+            id: lit_id,
+            kind: SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(0x1234),
+            },
+            constraint: lit_row.key,
+            operands: vec![selected_operand(&lit_row.operands[0], lit_reg)],
+            implicit_uses: lit_row.implicit_uses.clone(),
+            implicit_defs: lit_row.implicit_defs.clone(),
+            clobbers: lit_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![lit_op],
+                    values: vec![lit_val],
+                    edges: Vec::new(),
+                    obligations: Vec::new(),
+                    work: vec![WorkSettlement {
+                        site: PsiProvenance::Operation(lit_op),
+                        units: 1,
+                    }],
+                },
+            ),
+        };
+        let ext_inst = SelectedInstruction {
+            id: ext_id,
+            kind: SelectedInstructionKind::ZeroExtendU8,
+            constraint: zext_row.key,
+            operands: vec![
+                selected_operand(&zext_row.operands[0], lit_reg),
+                selected_operand(&zext_row.operands[1], ext_reg),
+            ],
+            implicit_uses: zext_row.implicit_uses.clone(),
+            implicit_defs: zext_row.implicit_defs.clone(),
+            clobbers: zext_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![ext_op],
+                    values: vec![ext_val],
+                    edges: Vec::new(),
+                    obligations: Vec::new(),
+                    work: vec![WorkSettlement {
+                        site: PsiProvenance::Operation(ext_op),
+                        units: 1,
+                    }],
+                },
+            ),
+        };
+        caller.blocks[1].instructions.extend([lit_inst, ext_inst]);
+        if let selected_instructions::SelectedTerminator::Return { instruction, .. } =
+            &mut caller.blocks[1].terminator
+        {
+            instruction.operands[0].virtual_register = ext_reg;
+            instruction.id = SelectedInstructionId(4);
+        }
+
+        let caller_machine = caller.machine;
+        let callee_machine = callee.machine;
+        let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
+        plan.target = NativeTarget::windows_x64();
+        plan.entry = caller_machine;
+        plan.functions = vec![caller, callee].into();
+        let mut range_entries = vec![
+            (caller_machine, value_ranges_for_vreg(ext_reg)),
+            (callee_machine, value_ranges_for_vreg(VirtualRegisterId(0))),
+        ];
+        range_entries.sort_by_key(|(machine, _)| *machine);
+        plan.contracts = Arc::new(
+            (*plan.contracts)
+                .clone()
+                .with_selected_value_ranges(range_entries),
+        );
+        let baseline_plan = Arc::new(plan);
+        selected_instructions::verify_selected_plan_invariants(&baseline_plan).unwrap();
+
+        let program = SelectedProgram {
+            work_schedule: baseline_plan.work_schedule,
+            plan: Arc::clone(&baseline_plan),
+            optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([2; 32]),
+        };
+        let selections = OptimizationSelections::new([
+            Optimization::SelectedIncomingLiteralExtensionElimination,
+        ])
+        .unwrap();
+        let budget = OptimizationWorkBudget::new(1000, 1000, 10000, 1000, 1000).unwrap();
+        let custody = StagedOptimizedCustodyCore {
+            psi: program.plan.psi,
+            target: program.plan.target,
+            entry: program.plan.entry,
+            selection: OptimizationSelectionIdentity::from_bytes([3; 32]),
+            budget_per_pass: budget,
+            optimization_unit: program.optimization_unit,
+            work_schedule: program.work_schedule,
+            register_environment: environment.identity(),
+        };
+        let input = SelectedOptimizationInput {
+            program,
+            custody,
+            register_environment: environment,
+            selections,
+            budget_per_pass: budget,
+            record: SelectedOptimizationRecord::default(),
+        };
+        let liveness = stage_optimized_liveness(input).unwrap();
+        let ranges = stage_optimized_live_ranges(liveness).unwrap();
+        let availability =
+            availability_for_phase(OptimizationExecutionPhase::SelectedLowering).unwrap();
+        let legality = stage_optimized_allocation_legality(ranges, availability).unwrap();
+        let run = run_selected_lowering_optimizations(legality).unwrap();
+        let current = run.current();
+        let rewritten_plan = current.selected.selected_plan();
+        assert!(
+            rewritten_plan.functions[0].blocks[1]
+                .instructions
+                .iter()
+                .any(|inst| matches!(
+                    inst.kind,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(0x34),
+                    }
+                )),
+            "expected MaterializeI64(0x1234) + ZeroExtendU8 to fold into MaterializeI64(0x34) on x86_64"
+        );
+        assert!(
+            rewritten_plan
+                .contracts
+                .selected_value_ranges(caller_machine)
+                .is_none(),
+            "mutated function must have stale selected_value_ranges invalidated"
+        );
+        assert!(
+            rewritten_plan
+                .contracts
+                .selected_value_ranges(callee_machine)
+                .is_some(),
+            "untouched function must retain its selected_value_ranges"
+        );
+        selected_instructions::verify_selected_plan_invariants_delta(
+            rewritten_plan,
+            &baseline_plan,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn pre_allocation_copy_removal_invalidates_changed_function_value_ranges() {
+        let environment =
+            baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
+        let keys = environment.selected_keys();
+        let CallerAndCallee {
+            mut caller,
+            mut callee,
+            ..
+        } = caller_and_callee(&environment);
+        Arc::make_mut(&mut callee.contracts).virtual_registers[0].entry_fixed_view = None;
+
+        let copy_row = environment.constraint(keys.copy_i64).unwrap();
+        let gp_class = copy_row.operands[0].class;
+        let source_reg = VirtualRegisterId(1);
+        let u64_type = caller.contracts.virtual_registers[1].scalar_type;
+        let copy_reg = VirtualRegisterId(2);
+        let ret_reg = VirtualRegisterId(3);
+        let copy_id = SelectedInstructionId(2);
+        let copy2_id = SelectedInstructionId(3);
+        let copy_op = OperationId::new(40).unwrap();
+        let copy2_op = OperationId::new(41).unwrap();
+        let copy_val = ValueId::new(40).unwrap();
+        let copy2_val = ValueId::new(41).unwrap();
+
+        let contracts = Arc::make_mut(&mut caller.contracts);
+        contracts.provenance.operations.extend([copy_op, copy2_op]);
+        contracts.virtual_registers.extend([
+            VirtualRegister {
+                id: copy_reg,
+                scalar_type: u64_type,
+                class: gp_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: copy_id,
+                    source_value: copy_val,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: ret_reg,
+                scalar_type: u64_type,
+                class: gp_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: copy2_id,
+                    source_value: copy2_val,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ]);
+        let copy_inst = SelectedInstruction {
+            id: copy_id,
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: copy_row.key,
+            operands: vec![
+                selected_operand(&copy_row.operands[0], source_reg),
+                selected_operand(&copy_row.operands[1], copy_reg),
+            ],
+            implicit_uses: copy_row.implicit_uses.clone(),
+            implicit_defs: copy_row.implicit_defs.clone(),
+            clobbers: copy_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![copy_op],
+                    values: vec![copy_val],
+                    edges: Vec::new(),
+                    obligations: Vec::new(),
+                    work: vec![WorkSettlement {
+                        site: PsiProvenance::Operation(copy_op),
+                        units: 1,
+                    }],
+                },
+            ),
+        };
+        let copy2_inst = SelectedInstruction {
+            id: copy2_id,
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: copy_row.key,
+            operands: vec![
+                selected_operand(&copy_row.operands[0], copy_reg),
+                selected_operand(&copy_row.operands[1], ret_reg),
+            ],
+            implicit_uses: copy_row.implicit_uses.clone(),
+            implicit_defs: copy_row.implicit_defs.clone(),
+            clobbers: copy_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![copy2_op],
+                    values: vec![copy2_val],
+                    edges: Vec::new(),
+                    obligations: Vec::new(),
+                    work: vec![WorkSettlement {
+                        site: PsiProvenance::Operation(copy2_op),
+                        units: 1,
+                    }],
+                },
+            ),
+        };
+        caller.blocks[1]
+            .instructions
+            .extend([copy_inst, copy2_inst]);
+        if let selected_instructions::SelectedTerminator::Return { instruction, .. } =
+            &mut caller.blocks[1].terminator
+        {
+            instruction.operands[0].virtual_register = ret_reg;
+            instruction.id = SelectedInstructionId(4);
+        }
+
+        let caller_machine = caller.machine;
+        let callee_machine = callee.machine;
+        let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
+        plan.target = NativeTarget::windows_x64();
+        plan.entry = caller_machine;
+        plan.functions = vec![caller, callee].into();
+        let mut range_entries = vec![
+            (caller_machine, value_ranges_for_vreg(copy_reg)),
+            (callee_machine, value_ranges_for_vreg(VirtualRegisterId(0))),
+        ];
+        range_entries.sort_by_key(|(machine, _)| *machine);
+        plan.contracts = Arc::new(
+            (*plan.contracts)
+                .clone()
+                .with_selected_value_ranges(range_entries),
+        );
+        let baseline_plan = Arc::new(plan);
+        selected_instructions::verify_selected_plan_invariants(&baseline_plan).unwrap();
+
+        let program = SelectedProgram {
+            work_schedule: baseline_plan.work_schedule,
+            plan: Arc::clone(&baseline_plan),
+            optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([4; 32]),
+        };
+        let selections =
+            OptimizationSelections::new([Optimization::SelectedSameBlockCopyI64Removal]).unwrap();
+        let budget = OptimizationWorkBudget::new(1000, 1000, 10000, 1000, 1000).unwrap();
+        let custody = StagedOptimizedCustodyCore {
+            psi: program.plan.psi,
+            target: program.plan.target,
+            entry: program.plan.entry,
+            selection: OptimizationSelectionIdentity::from_bytes([5; 32]),
+            budget_per_pass: budget,
+            optimization_unit: program.optimization_unit,
+            work_schedule: program.work_schedule,
+            register_environment: environment.identity(),
+        };
+        let input = SelectedOptimizationInput {
+            program,
+            custody,
+            register_environment: environment,
+            selections,
+            budget_per_pass: budget,
+            record: SelectedOptimizationRecord::default(),
+        };
+        let liveness = stage_optimized_liveness(input).unwrap();
+        let ranges = stage_optimized_live_ranges(liveness).unwrap();
+        let availability =
+            availability_for_phase(OptimizationExecutionPhase::PreAllocation).unwrap();
+        let legality = stage_optimized_allocation_legality(ranges, availability).unwrap();
+        let run = run_pre_allocation_optimizations(legality).unwrap();
+        let rewritten = run.rewritten();
+        let rewritten_plan = rewritten.selected.selected_plan();
+        assert_eq!(
+            run.custody.removal_count(),
+            1,
+            "expected CopyI64 to be removed by pre-allocation"
+        );
+        assert!(
+            rewritten_plan
+                .contracts
+                .selected_value_ranges(caller_machine)
+                .is_none(),
+            "mutated function must have stale selected_value_ranges invalidated"
+        );
+        assert!(
+            rewritten_plan
+                .contracts
+                .selected_value_ranges(callee_machine)
+                .is_some(),
+            "untouched function must retain its selected_value_ranges"
+        );
+        selected_instructions::verify_selected_plan_invariants_delta(
+            rewritten_plan,
+            &baseline_plan,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn aarch64_pre_allocation_many_blocks_does_not_exhaust_validation_budget() {
+        use selected_instructions::{
+            MachineSemanticKind, SelectedBlock, SelectedBlockId, SelectedBlockOrigin,
+            SelectedBlocks, SelectedFunction, SelectedFunctionContracts, SelectedSuccessor,
+            SelectedSuccessorRole, SelectedTerminator,
+        };
+        use semantic_vocabulary::{BlockId, EdgeId, MachineId};
+
+        let environment =
+            baseline_target_register_environment(NativeTarget::macos_arm64()).unwrap();
+        let keys = environment.selected_keys();
+        let cmp_row = environment.constraint(keys.compare_i64_zero).unwrap();
+        let branch_row = environment
+            .constraint(
+                keys.for_semantic(MachineSemanticKind::ConditionalBranchNonZero)
+                    .unwrap(),
+            )
+            .unwrap();
+        let ret_row = environment
+            .constraint(
+                keys.for_semantic(MachineSemanticKind::ReturnScalar)
+                    .unwrap(),
+            )
+            .unwrap();
+        let gp_class = cmp_row.operands[0].class;
+        let u64_type = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap(),
+        );
+        let arg_reg = VirtualRegisterId(0);
+        let block_count = 80usize;
+        let mut blocks = Vec::with_capacity(block_count);
+        let mut next_inst = 0u32;
+        for block_idx in 0..block_count {
+            let block_id = SelectedBlockId(block_idx as u32);
+            let source_block = BlockId::new((block_idx + 1) as u64).unwrap();
+            if block_idx + 1 < block_count {
+                let cmp_id = SelectedInstructionId(next_inst);
+                next_inst += 1;
+                let branch_id = SelectedInstructionId(next_inst);
+                next_inst += 1;
+                let next_block = SelectedBlockId((block_idx + 1) as u32);
+                let exit_block = SelectedBlockId((block_count - 1) as u32);
+                let cmp_inst = SelectedInstruction {
+                    id: cmp_id,
+                    kind: SelectedInstructionKind::CompareI64Zero,
+                    constraint: cmp_row.key,
+                    operands: vec![selected_operand(&cmp_row.operands[0], arg_reg)],
+                    implicit_uses: cmp_row.implicit_uses.clone(),
+                    implicit_defs: cmp_row.implicit_defs.clone(),
+                    clobbers: cmp_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                };
+                let branch_inst = SelectedInstruction {
+                    id: branch_id,
+                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                    constraint: branch_row.key,
+                    operands: Vec::new(),
+                    implicit_uses: branch_row.implicit_uses.clone(),
+                    implicit_defs: branch_row.implicit_defs.clone(),
+                    clobbers: branch_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                };
+                blocks.push(SelectedBlock {
+                    id: block_id,
+                    origin: SelectedBlockOrigin::Source(source_block),
+                    instructions: vec![cmp_inst],
+                    terminator: SelectedTerminator::ConditionalBranch {
+                        instruction: branch_inst,
+                        when_nonzero: SelectedSuccessor {
+                            role: SelectedSuccessorRole::Semantic,
+                            block: next_block,
+                            source_target: BlockId::new((block_idx + 2) as u64).unwrap(),
+                            psi_edge: Some(EdgeId::new((block_idx * 2 + 1) as u64).unwrap()),
+                            bindings: Vec::new(),
+                            structural_bindings: Vec::new(),
+                            structural_case: None,
+                            work: Vec::new(),
+                        },
+                        when_zero: SelectedSuccessor {
+                            role: SelectedSuccessorRole::Semantic,
+                            block: exit_block,
+                            source_target: BlockId::new(block_count as u64).unwrap(),
+                            psi_edge: Some(EdgeId::new((block_idx * 2 + 2) as u64).unwrap()),
+                            bindings: Vec::new(),
+                            structural_bindings: Vec::new(),
+                            structural_case: None,
+                            work: Vec::new(),
+                        },
+                    },
+                });
+            } else {
+                let ret_id = SelectedInstructionId(next_inst);
+                next_inst += 1;
+                let ret_inst = SelectedInstruction {
+                    id: ret_id,
+                    kind: SelectedInstructionKind::ReturnScalar,
+                    constraint: ret_row.key,
+                    operands: vec![selected_operand(&ret_row.operands[0], arg_reg)],
+                    implicit_uses: ret_row.implicit_uses.clone(),
+                    implicit_defs: ret_row.implicit_defs.clone(),
+                    clobbers: ret_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                };
+                blocks.push(SelectedBlock {
+                    id: block_id,
+                    origin: SelectedBlockOrigin::Source(source_block),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: ret_inst,
+                        psi_return_edge: EdgeId::new((block_idx * 2 + 1) as u64).unwrap(),
+                    },
+                });
+            }
+        }
+        let machine = MachineId::new(1).unwrap();
+        let function = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine,
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![VirtualRegister {
+                    id: arg_reg,
+                    scalar_type: u64_type,
+                    class: gp_class,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(1).unwrap(),
+                        parameter_index: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                }],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(blocks),
+        };
+        let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
+        plan.target = NativeTarget::macos_arm64();
+        plan.entry = machine;
+        plan.functions = vec![function].into();
+        let baseline_plan = Arc::new(plan);
+        selected_instructions::verify_selected_plan_invariants(&baseline_plan).unwrap();
+
+        let all_pre_alloc = OptimizationSelections::new([
+            Optimization::SelectedSameBlockCopyI64Removal,
+            Optimization::SelectedRedundantExtensionRemoval,
+            Optimization::SelectedAddressOffsetFold,
+            Optimization::SelectedConstantBooleanFold,
+            Optimization::SelectedConstantBranchFold,
+            Optimization::SelectedDeadCompareRemoval,
+            Optimization::SelectedRedundantCompareRemoval,
+            Optimization::SelectedEquivalentCompareRemoval,
+            Optimization::SelectedCopiedCallOperandFold,
+            Optimization::SelectedStoredLoadForwarding,
+        ])
+        .unwrap();
+
+        let run_with_budget = |budget: OptimizationWorkBudget| {
+            let program = SelectedProgram {
+                work_schedule: baseline_plan.work_schedule,
+                plan: Arc::clone(&baseline_plan),
+                optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([6; 32]),
+            };
+            let custody = StagedOptimizedCustodyCore {
+                psi: program.plan.psi,
+                target: program.plan.target,
+                entry: program.plan.entry,
+                selection: OptimizationSelectionIdentity::from_bytes([7; 32]),
+                budget_per_pass: budget,
+                optimization_unit: program.optimization_unit,
+                work_schedule: program.work_schedule,
+                register_environment: environment.identity(),
+            };
+            let input = SelectedOptimizationInput {
+                program,
+                custody,
+                register_environment: environment.clone(),
+                selections: all_pre_alloc.clone(),
+                budget_per_pass: budget,
+                record: SelectedOptimizationRecord::default(),
+            };
+            let liveness = stage_optimized_liveness(input).unwrap();
+            let ranges = stage_optimized_live_ranges(liveness).unwrap();
+            let availability =
+                availability_for_phase(OptimizationExecutionPhase::PreAllocation).unwrap();
+            let legality = stage_optimized_allocation_legality(ranges, availability).unwrap();
+            run_pre_allocation_optimizations(legality)
+        };
+
+        // Default 64M validation budget must succeed even across 80 blocks with 78
+        // redundant-compare removals (where the old O(B^3 * U) formula exceeded 64M).
+        let default_budget =
+            OptimizationWorkBudget::new(1_000_000, 100_000, 64_000_000, 100_000, 1_000_000)
+                .unwrap();
+        let run = run_with_budget(default_budget).unwrap();
+        assert!(
+            run.custody.usage().validation_steps < 10_000_000,
+            "expected actual validation steps < 10_000_000, got {}",
+            run.custody.usage().validation_steps
+        );
+
+        // Negative twin: a 1-step budget must still fail closed with a budget error.
+        let tiny_budget =
+            OptimizationWorkBudget::new(1_000_000, 100_000, 1, 100_000, 1_000_000).unwrap();
+        assert!(
+            run_with_budget(tiny_budget).is_err(),
+            "tiny validation budget must still fail closed"
+        );
+    }
 }

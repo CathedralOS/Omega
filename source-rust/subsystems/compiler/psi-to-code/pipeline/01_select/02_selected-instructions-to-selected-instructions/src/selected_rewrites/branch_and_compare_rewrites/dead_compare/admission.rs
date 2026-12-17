@@ -10,11 +10,11 @@ use selected_instructions::{
 use super::DeadCompareError;
 use crate::selected_rewrites::ValidatedSelectedAnalysis;
 use crate::selected_rewrites::rewrites::block_edges::{
-    block_instructions, edge_surface, member_position, terminator_successors,
+    block_instructions, member_position, terminator_successors,
 };
 use crate::selected_rewrites::rewrites::condition_state::{
-    BlockAdjacency, EventSite, adjacency, backward_cone, entry_index, instruction_at,
-    reaching_events, same_block_reaching_event,
+    BlockAdjacency, ConditionStateError, ConditionWork, EventSite, adjacency, adjacency_and_cone,
+    entry_index, instruction_at, reaching_events, same_block_reaching_event,
 };
 use crate::selected_rewrites::rewrites::plan_function;
 
@@ -101,7 +101,10 @@ pub(crate) fn audit_stable_paths<E: Copy>(
     compare_index: usize,
     unit_sites: &[EventSite],
     registers: &[VirtualRegisterId],
+    work: &mut ConditionWork,
     violation: E,
+    overflow: E,
+    budget: E,
 ) -> Result<(), E> {
     let Some(compare_block) = function.blocks.get(block_index) else {
         return Err(violation);
@@ -115,7 +118,9 @@ pub(crate) fn audit_stable_paths<E: Copy>(
         && site_block == block_index
         && site_pos < compare_index
     {
-        for instruction in &compare_block.instructions[(site_pos + 1)..=compare_index] {
+        let span = &compare_block.instructions[(site_pos + 1)..=compare_index];
+        work.charge(span.len().max(1), || overflow, || budget)?;
+        for instruction in span {
             if instruction.operands.iter().any(|operand| {
                 registers.contains(&operand.virtual_register)
                     && (operand.access != RegisterOperandAccess::Use || operand.early_clobber)
@@ -130,6 +135,7 @@ pub(crate) fn audit_stable_paths<E: Copy>(
         Some(existing) => existing,
         None => {
             owned_graph = adjacency(function);
+            work.charge(function.blocks.len().max(1), || overflow, || budget)?;
             &owned_graph
         }
     };
@@ -148,6 +154,7 @@ pub(crate) fn audit_stable_paths<E: Copy>(
             continue;
         }
         visited[flat_idx] = true;
+        work.charge(1, || overflow, || budget)?;
         if site != compare_site && unit_sites.binary_search(&site).is_ok() {
             continue;
         }
@@ -163,6 +170,7 @@ pub(crate) fn audit_stable_paths<E: Copy>(
             continue;
         }
         for &predecessor in graph.preds(block) {
+            work.charge(1, || overflow, || budget)?;
             for successor in terminator_successors(&function.blocks[predecessor].terminator) {
                 if successor.block != function.blocks[block].id {
                     continue;
@@ -215,7 +223,8 @@ type ShadowAgreement<V> = fn(
     &ShadowVictim<V>,
     &SelectedInstruction,
     &mut Vec<VirtualRegisterId>,
-) -> bool;
+    &mut ConditionWork,
+) -> Result<bool, ConditionStateError>;
 
 enum CompareUnits {
     Inline {
@@ -282,13 +291,20 @@ pub(crate) fn admit_shadowed_compare<'source, E: Copy, V>(
     function_index: usize,
     compare: SelectedInstructionId,
     environment: &'source ValidatedTargetRegisterEnvironment,
-    budget: OptimizationWorkBudget,
+    work: &mut ConditionWork,
     refusals: ShadowRefusals<E>,
     victim_read: impl FnOnce(&SelectedInstruction) -> Option<ShadowVictim<V>>,
     agreement: ShadowAgreement<V>,
-    per_unit: impl FnOnce(&crate::selected_rewrites::rewrites::ConePropagation) -> Result<usize, E>,
 ) -> Result<Admission<'source>, E> {
-    let (plan, function) = plan_function(source, function_index, environment, || refusals.source)?;
+    let map_state_error = |error: ConditionStateError| match error {
+        ConditionStateError::Overflow => refusals.overflow,
+        ConditionStateError::Budget => refusals.budget,
+        ConditionStateError::Use | ConditionStateError::Producer | ConditionStateError::Literal => {
+            refusals.unsupported_use
+        }
+    };
+    work.charge(1, || refusals.overflow, || refusals.budget)?;
+    let (_plan, function) = plan_function(source, function_index, environment, || refusals.source)?;
     let (block_index, compare_index) = member_position(function, compare).ok_or(refusals.source)?;
     let block = &function.blocks[block_index];
     let compare_instruction = &block.instructions[compare_index];
@@ -309,25 +325,18 @@ pub(crate) fn admit_shadowed_compare<'source, E: Copy, V>(
     for &unit in units.as_slice() {
         let defined = compare_instruction.implicit_defs.contains(&unit);
         let sites = if let Some(site) =
-            same_block_reaching_event(function, block_index, compare_index, unit)
+            same_block_reaching_event(function, block_index, compare_index, unit, work)
+                .map_err(map_state_error)?
         {
             vec![site]
         } else {
-            let (graph, cone) = cfg_and_cone.get_or_insert_with(|| {
-                let graph = adjacency(function);
-                let cone = backward_cone(&graph, block_index);
-                (graph, cone)
-            });
-            reaching_events(
-                function,
-                entry,
-                graph,
-                cone,
-                block_index,
-                compare_index,
-                unit,
-            )
-            .map_err(|_| refusals.unsupported_use)?
+            if cfg_and_cone.is_none() {
+                cfg_and_cone =
+                    Some(adjacency_and_cone(function, block_index, work).map_err(map_state_error)?);
+            }
+            let (graph, cone) = cfg_and_cone.as_ref().expect("cfg_and_cone initialized");
+            reaching_events(function, entry, graph, cone, block_index, unit, work)
+                .map_err(map_state_error)?
         };
         let mut unit_sites = Vec::new();
         let mut audited = Vec::new();
@@ -336,7 +345,15 @@ pub(crate) fn admit_shadowed_compare<'source, E: Copy, V>(
             if defined {
                 if !event.implicit_defs.contains(&unit)
                     || event.clobbers.contains(&unit)
-                    || !agreement(function, compare_instruction, &victim, event, &mut audited)
+                    || !agreement(
+                        function,
+                        compare_instruction,
+                        &victim,
+                        event,
+                        &mut audited,
+                        work,
+                    )
+                    .map_err(map_state_error)?
                 {
                     return Err(refusals.unsupported_use);
                 }
@@ -361,71 +378,22 @@ pub(crate) fn admit_shadowed_compare<'source, E: Copy, V>(
                 compare_index,
                 &unit_sites,
                 &audited,
+                work,
                 refusals.unsupported_use,
+                refusals.overflow,
+                refusals.budget,
             )?;
         }
     }
-    let steps = compare_removal_steps(plan, function, units.len(), per_unit, || refusals.overflow)?;
-    crate::selected_rewrites::rewrites::charge_steps(
-        steps,
-        budget,
-        || refusals.overflow,
-        || refusals.budget,
-    )?;
+    let commit_steps =
+        crate::selected_rewrites::rewrites::function_scan(function).ok_or(refusals.overflow)?;
+    work.charge(commit_steps, || refusals.overflow, || refusals.budget)?;
     Ok(Admission {
         function,
         block_index,
         block: block.id,
         compare_index,
     })
-}
-
-pub(crate) fn compare_removal_steps<E>(
-    plan: &SelectedInstructionPlan,
-    function: &SelectedFunction,
-    units: usize,
-    per_unit: impl FnOnce(&crate::selected_rewrites::rewrites::ConePropagation) -> Result<usize, E>,
-    overflow: impl Fn() -> E + Copy,
-) -> Result<usize, E> {
-    let cone = crate::selected_rewrites::rewrites::cone_propagation(function, overflow)?;
-    let function_scan = cone.function_scan;
-    let edge_count = cone.edge_count;
-    let per_unit = per_unit(&cone)?;
-    let walk_setup = cone.walk_setup_base;
-    let transport_rows = function
-        .blocks
-        .iter()
-        .try_fold(0usize, |total, block| {
-            terminator_successors(&block.terminator)
-                .iter()
-                .try_fold(total, |total, successor| {
-                    total.checked_add(edge_surface(successor))
-                })
-        })
-        .ok_or_else(overflow)?;
-    let audit = units
-        .checked_mul(
-            function_scan
-                .checked_add(edge_count)
-                .and_then(|total| total.checked_add(transport_rows))
-                .ok_or_else(overflow)?,
-        )
-        .ok_or_else(overflow)?;
-    crate::selected_rewrites::rewrites::rewrite_scan(plan, function)
-        .and_then(|total| {
-            total
-                .checked_add(function_scan)?
-                .checked_add(function.virtual_registers.len())?
-                .checked_add(function.calls.len())?
-                .checked_add(function.memory_accesses.len())
-        })
-        .and_then(|total| {
-            total
-                .checked_add(walk_setup)?
-                .checked_add(units.checked_mul(per_unit)?)?
-                .checked_add(audit)
-        })
-        .ok_or_else(overflow)
 }
 
 fn audit_dead_unit(
@@ -608,22 +576,31 @@ pub(crate) fn remove_compare<'source, S, E, V>(
         usize,
         SelectedInstructionId,
         &'source ValidatedTargetRegisterEnvironment,
-        OptimizationWorkBudget,
+        &mut ConditionWork,
     ) -> Result<Admission<'source>, E>,
     map_error: impl Fn(DeadCompareError) -> E,
     seal: impl Fn(&'source S, usize, SelectedInstructionId, SelectedInstructionPlan) -> Result<V, E>,
-) -> Result<V, E>
+) -> (Result<V, E>, u64)
 where
     S: ValidatedSelectedAnalysis + ?Sized,
 {
-    let admitted = admit(source, function_index, compare, environment, budget)?;
-    let mut transformed = source.selected_plan().clone();
-    apply(
-        &admitted,
-        &mut transformed.functions[function_index],
-        map_error,
-    )?;
-    seal(source, function_index, compare, transformed)
+    let mut work = ConditionWork::new(budget);
+    let result =
+        admit(source, function_index, compare, environment, &mut work).and_then(|admitted| {
+            let mut transformed = source.selected_plan().clone();
+            apply(
+                &admitted,
+                &mut transformed.functions[function_index],
+                map_error,
+            )?;
+            let changed_machine = transformed.functions[function_index].machine;
+            crate::selected_rewrites::rewrites::invalidate_selected_value_ranges(
+                &mut transformed,
+                &[changed_machine],
+            );
+            seal(source, function_index, compare, transformed)
+        });
+    (result, work.used())
 }
 
 pub(crate) fn agree_compare_removal_row<E>(

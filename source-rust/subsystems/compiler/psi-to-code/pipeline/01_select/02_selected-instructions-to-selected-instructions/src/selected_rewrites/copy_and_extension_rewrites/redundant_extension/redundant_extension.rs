@@ -11,6 +11,11 @@ pub(crate) fn remove_selected_redundant_extension(
     let function = &mut transformed.functions[function_index];
     function.blocks[admitted.block_index].instructions[admitted.extension_index] =
         admission::rewritten(&admitted);
+    let changed_machine = function.machine;
+    crate::selected_rewrites::rewrites::invalidate_selected_value_ranges(
+        &mut transformed,
+        &[changed_machine],
+    );
     Ok(
         sealed!(ValidatedRedundantExtension, RedundantExtensionReceipt, source, transformed, function_index: function_index, extension: extension),
     )

@@ -9,6 +9,11 @@ pub(crate) fn remove_selected_copy(
     let admitted = admission::admit(source, function_index, copy, environment, budget)?;
     let mut transformed = source.selected_plan().clone();
     admission::apply(&admitted, &mut transformed.functions[function_index])?;
+    let changed_machine = transformed.functions[function_index].machine;
+    crate::selected_rewrites::rewrites::invalidate_selected_value_ranges(
+        &mut transformed,
+        &[changed_machine],
+    );
     Ok(
         sealed!(ValidatedCopyRemoval, CopyRemovalReceipt, source, transformed, function_index: function_index, copy: copy),
     )

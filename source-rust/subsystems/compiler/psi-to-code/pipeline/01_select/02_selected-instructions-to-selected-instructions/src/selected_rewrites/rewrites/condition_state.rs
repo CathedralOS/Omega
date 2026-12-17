@@ -13,6 +13,50 @@ pub(crate) enum ConditionStateError {
     Use,
     Producer,
     Literal,
+    Overflow,
+    Budget,
+}
+
+/// Counts actual selected-instruction and CFG steps inspected by a condition-state
+/// rewrite candidate, including declined candidates, and enforces its step budget.
+pub(crate) struct ConditionWork {
+    used: u64,
+    limit: u64,
+}
+
+impl ConditionWork {
+    pub(crate) fn new(budget: optimization_core::OptimizationWorkBudget) -> Self {
+        Self {
+            used: 0,
+            limit: budget.validation_steps(),
+        }
+    }
+
+    pub(crate) fn used(&self) -> u64 {
+        self.used
+    }
+
+    pub(crate) fn charge<E>(
+        &mut self,
+        steps: usize,
+        overflow: impl Fn() -> E,
+        exceeded: impl FnOnce() -> E,
+    ) -> Result<(), E> {
+        let steps = u64::try_from(steps).map_err(|_| overflow())?;
+        self.used = self.used.checked_add(steps).ok_or_else(overflow)?;
+        if self.used > self.limit {
+            return Err(exceeded());
+        }
+        Ok(())
+    }
+
+    fn charge_state(&mut self, steps: usize) -> Result<(), ConditionStateError> {
+        self.charge(
+            steps,
+            || ConditionStateError::Overflow,
+            || ConditionStateError::Budget,
+        )
+    }
 }
 
 fn literal_bits(value: IntegerValue) -> Option<u64> {
@@ -32,18 +76,26 @@ pub(crate) fn immediate_bits(value: IntegerValue) -> Option<u64> {
 pub(crate) fn materialized_bits(
     function: &SelectedFunction,
     register: VirtualRegisterId,
+    work: &mut ConditionWork,
 ) -> Result<u64, ConditionStateError> {
-    let mut producers = function.blocks.iter().flat_map(|block| {
-        block_instructions(block).filter(|instruction| {
-            instruction.operands.iter().any(|operand| {
+    let mut found: Option<&SelectedInstruction> = None;
+    let mut scanned = 0usize;
+    for block in &function.blocks {
+        for instruction in block_instructions(block) {
+            scanned += 1;
+            if instruction.operands.iter().any(|operand| {
                 operand.access != RegisterOperandAccess::Use && operand.virtual_register == register
-            })
-        })
-    });
-    let producer = producers.next().ok_or(ConditionStateError::Producer)?;
-    if producers.next().is_some() {
-        return Err(ConditionStateError::Producer);
+            }) {
+                if found.is_some() {
+                    work.charge_state(scanned.max(1))?;
+                    return Err(ConditionStateError::Producer);
+                }
+                found = Some(instruction);
+            }
+        }
     }
+    work.charge_state(scanned.max(1))?;
+    let producer = found.ok_or(ConditionStateError::Producer)?;
     materialized_literal(producer, register)
 }
 
@@ -92,6 +144,7 @@ fn plain_use(
 pub(crate) fn constant_operands(
     function: &SelectedFunction,
     compare: &SelectedInstruction,
+    work: &mut ConditionWork,
 ) -> Result<(u64, u64), ConditionStateError> {
     #[allow(clippy::wildcard_enum_match_arm)]
     // Targeted scalar-compare recognizer; non-compare instructions fail closed with ConditionStateError::Use.
@@ -103,11 +156,12 @@ pub(crate) fn constant_operands(
             let left = plain_use(compare, 0)?;
             let right = plain_use(compare, 1)?;
             if left == right {
+                work.charge_state(1)?;
                 return Ok((0, 0));
             }
             Ok((
-                materialized_bits(function, left)?,
-                materialized_bits(function, right)?,
+                materialized_bits(function, left, work)?,
+                materialized_bits(function, right, work)?,
             ))
         }
         SelectedInstructionKind::CompareI64Immediate { immediate } => {
@@ -116,14 +170,14 @@ pub(crate) fn constant_operands(
             }
             let left = plain_use(compare, 0)?;
             let immediate = immediate_bits(immediate).ok_or(ConditionStateError::Literal)?;
-            Ok((materialized_bits(function, left)?, immediate))
+            Ok((materialized_bits(function, left, work)?, immediate))
         }
         SelectedInstructionKind::CompareI64Zero => {
             if compare.operands.len() != 1 {
                 return Err(ConditionStateError::Use);
             }
             let left = plain_use(compare, 0)?;
-            Ok((materialized_bits(function, left)?, 0))
+            Ok((materialized_bits(function, left, work)?, 0))
         }
         _ => Err(ConditionStateError::Use),
     }
@@ -140,6 +194,7 @@ pub(crate) fn resolved_operands(
     function: &SelectedFunction,
     producer: &SelectedInstruction,
     resolution: ConditionOperandResolution,
+    work: &mut ConditionWork,
 ) -> Result<(u64, u64), ConditionStateError> {
     let grammar_kind = matches!(
         (resolution, producer.kind),
@@ -157,7 +212,7 @@ pub(crate) fn resolved_operands(
     if !grammar_kind {
         return Err(ConditionStateError::Use);
     }
-    constant_operands(function, producer)
+    constant_operands(function, producer, work)
 }
 
 pub(crate) fn resolved_unit_surface(
@@ -290,26 +345,52 @@ pub(crate) fn same_block_reaching_event(
     block_index: usize,
     read_position: usize,
     unit: RegisterUnitId,
-) -> Option<EventSite> {
-    function.blocks[block_index].instructions[..read_position]
-        .iter()
-        .rposition(|instruction| instruction_writes_unit(instruction, unit))
-        .map(|position| (block_index, position))
+    work: &mut ConditionWork,
+) -> Result<Option<EventSite>, ConditionStateError> {
+    let prefix = &function.blocks[block_index].instructions[..read_position];
+    let mut scanned = 0usize;
+    for (position, instruction) in prefix.iter().enumerate().rev() {
+        scanned += 1;
+        if instruction_writes_unit(instruction, unit) {
+            work.charge_state(scanned)?;
+            return Ok(Some((block_index, position)));
+        }
+    }
+    work.charge_state(scanned.max(1))?;
+    Ok(None)
+}
+
+pub(crate) fn adjacency_and_cone(
+    function: &SelectedFunction,
+    target: usize,
+    work: &mut ConditionWork,
+) -> Result<(BlockAdjacency, Vec<bool>), ConditionStateError> {
+    let graph = adjacency(function);
+    let setup_steps = graph
+        .block_count()
+        .checked_add(graph.succ_targets.len())
+        .ok_or(ConditionStateError::Overflow)?;
+    work.charge_state(setup_steps.max(1))?;
+    let cone = backward_cone(&graph, target);
+    Ok((graph, cone))
 }
 
 fn block_last_unit_write(
     block: &selected_instructions::SelectedBlock,
     index: usize,
     unit: RegisterUnitId,
-) -> Option<EventSite> {
+) -> (Option<EventSite>, usize) {
     if instruction_writes_unit(terminator_instruction(&block.terminator), unit) {
-        return Some((index, block.instructions.len()));
+        return (Some((index, block.instructions.len())), 1);
     }
-    block
-        .instructions
-        .iter()
-        .rposition(|instruction| instruction_writes_unit(instruction, unit))
-        .map(|position| (index, position))
+    let mut scanned = 1usize;
+    for (position, instruction) in block.instructions.iter().enumerate().rev() {
+        scanned += 1;
+        if instruction_writes_unit(instruction, unit) {
+            return (Some((index, position)), scanned);
+        }
+    }
+    (None, scanned)
 }
 
 pub(crate) fn reaching_event(
@@ -318,13 +399,9 @@ pub(crate) fn reaching_event(
     graph: &BlockAdjacency,
     cone: &[bool],
     block_index: usize,
-    read_position: usize,
     unit: RegisterUnitId,
+    work: &mut ConditionWork,
 ) -> Result<EventSite, ConditionStateError> {
-    if let Some(site) = same_block_reaching_event(function, block_index, read_position, unit) {
-        return Ok(site);
-    }
-
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum LatticeEvent {
         Unset,
@@ -351,9 +428,14 @@ pub(crate) fn reaching_event(
     let mut last_event: Vec<Option<EventSite>> = Vec::with_capacity(block_count);
     let mut in_queue = vec![false; block_count];
     let mut pending = VecDeque::new();
+    let mut scan_steps = 0usize;
     for (index, block) in function.blocks.iter().enumerate() {
         let site = if cone[index] {
-            block_last_unit_write(block, index, unit)
+            let (site, scanned) = block_last_unit_write(block, index, unit);
+            scan_steps = scan_steps
+                .checked_add(scanned)
+                .ok_or(ConditionStateError::Overflow)?;
+            site
         } else {
             None
         };
@@ -363,10 +445,13 @@ pub(crate) fn reaching_event(
             pending.push_back(index);
         }
     }
+    work.charge_state(scan_steps.max(1))?;
     let mut entry_events = vec![LatticeEvent::Unset; block_count];
     entry_events[entry] = LatticeEvent::One(ReachingEvent::Unknown);
     while let Some(current) = pending.pop_front() {
         in_queue[current] = false;
+        let succs = graph.succs(current);
+        work.charge_state(1 + succs.len())?;
         let contribution = match last_event[current] {
             Some(site) => LatticeEvent::One(ReachingEvent::At(site)),
             None => entry_events[current],
@@ -374,7 +459,7 @@ pub(crate) fn reaching_event(
         if contribution == LatticeEvent::Unset {
             continue;
         }
-        for &successor in graph.succs(current) {
+        for &successor in succs {
             if cone[successor] && entry_events[successor].join(contribution) && !in_queue[successor]
             {
                 in_queue[successor] = true;
@@ -396,21 +481,23 @@ pub(crate) fn reaching_events(
     graph: &BlockAdjacency,
     cone: &[bool],
     block_index: usize,
-    read_position: usize,
     unit: RegisterUnitId,
+    work: &mut ConditionWork,
 ) -> Result<Vec<EventSite>, ConditionStateError> {
-    if let Some(site) = same_block_reaching_event(function, block_index, read_position, unit) {
-        return Ok(vec![site]);
-    }
     let block_count = function.blocks.len();
     // Bit 0 represents `Unknown`; bit `1 + writer_slot` represents `writer_sites[writer_slot]`.
     let mut writer_sites: Vec<EventSite> = Vec::new();
     let mut block_writer_bit = vec![0u32; block_count];
     let mut in_queue = vec![false; block_count];
     let mut pending = VecDeque::new();
+    let mut scan_steps = 0usize;
     for (index, block) in function.blocks.iter().enumerate() {
         let site = if cone[index] {
-            block_last_unit_write(block, index, unit)
+            let (site, scanned) = block_last_unit_write(block, index, unit);
+            scan_steps = scan_steps
+                .checked_add(scanned)
+                .ok_or(ConditionStateError::Overflow)?;
+            site
         } else {
             None
         };
@@ -423,6 +510,7 @@ pub(crate) fn reaching_events(
             pending.push_back(index);
         }
     }
+    work.charge_state(scan_steps.max(1))?;
     if writer_sites.is_empty() {
         return Err(ConditionStateError::Use);
     }
@@ -433,11 +521,13 @@ pub(crate) fn reaching_events(
 
     while let Some(current) = pending.pop_front() {
         in_queue[current] = false;
+        let succs = graph.succs(current);
         let writer_bit = block_writer_bit[current];
         if writer_bit != 0 {
+            work.charge_state(1 + succs.len())?;
             let word = (writer_bit as usize) >> 6;
             let mask = 1u64 << ((writer_bit as usize) & 63);
-            for &successor in graph.succs(current) {
+            for &successor in succs {
                 if !cone[successor] {
                     continue;
                 }
@@ -452,6 +542,12 @@ pub(crate) fn reaching_events(
             }
             continue;
         }
+        let step_cost = succs
+            .len()
+            .checked_mul(word_count)
+            .and_then(|edge_work| edge_work.checked_add(1))
+            .ok_or(ConditionStateError::Overflow)?;
+        work.charge_state(step_cost)?;
         let src_row = current * word_count;
         if entry_bits[src_row..src_row + word_count]
             .iter()
@@ -459,7 +555,7 @@ pub(crate) fn reaching_events(
         {
             continue;
         }
-        for &successor in graph.succs(current) {
+        for &successor in succs {
             if !cone[successor] || successor == current {
                 continue;
             }
