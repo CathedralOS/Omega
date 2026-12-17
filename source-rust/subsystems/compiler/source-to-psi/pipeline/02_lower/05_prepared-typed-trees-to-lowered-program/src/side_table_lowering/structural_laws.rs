@@ -332,7 +332,7 @@ impl Reader<'_, '_> {
             }
             ExpressionNode::Call(call) => {
                 let function =
-                    super::contracts::find_inline_machine_by_name(context, expression, call)?;
+                    super::contracts::find_inline_machine_by_name(context, &[], expression, call)?;
                 let state = entry(syntax, function)?;
                 if data_symbol(context, state.return_type) != Some(self.carrier.symbol)
                     || !function.service_reaches.is_empty()
@@ -465,7 +465,7 @@ fn carrier_for(context: &SideTableContext<'_>, expression: ExpressionHandle) -> 
     operands.into_iter().find_map(|operand| {
         if let ExpressionNode::Call(call) = syntax.expressions.expression(operand)
             && let Some(function) =
-                super::contracts::find_inline_machine_by_name(context, operand, call)
+                super::contracts::find_inline_machine_by_name(context, &[], operand, call)
             && let Some(state) = entry(syntax, function)
         {
             return data_symbol(context, state.return_type);

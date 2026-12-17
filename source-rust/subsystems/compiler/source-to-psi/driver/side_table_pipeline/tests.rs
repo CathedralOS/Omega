@@ -4442,6 +4442,130 @@ fn use_import_tail_recursive_predicate_follows_statement_subjects() {
 }
 
 #[test]
+fn inherited_default_preserves_invocation_arguments_and_checks_its_body() {
+    let source = r#"
+trait Read<Value> {
+    machine read<const Count: u64>(value: Value) -> u64
+    ensures result == Count
+    { Count }
+    machine echo<Other>(value: Other) -> Other { value }
+}
+Selected satisfies Read<u8> {}
+machine main() crashes? Trap {
+    let first: u64 = Selected::read::<7u64>(0u8);
+    let second: u64 = Selected::read::<19u64>(0u8);
+    let echoed: u64 = Selected::echo::<u64>(second);
+    transition first == 7u64 && echoed == 19u64 {
+        true -> done(),
+        _ -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let artifact =
+        publish_additive_portable_for_entry(source, "main", false).expect("default call");
+    let execution = execute_sealed_psi_artifact(&artifact);
+    assert!(
+        matches!(
+            execution,
+            SealedPsiExecutionOutcome::Executed(
+                terminal_interpreter::TerminalExecutionStatus::Complete(_)
+            )
+        ),
+        "{execution:?}"
+    );
+    let invalid = source.replace("{ Count }", "{ 0u64 }");
+    let Err(errors) = publish_additive_portable_for_entry(&invalid, "main", false) else {
+        panic!("a false default guarantee must be refused");
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("cannot prove ensures clause")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn inherited_supplier_and_numeric_publication_twins() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    let aliases = "samples/spec/language/transparent_generic_aliases";
+    let scientific = "samples/programs/scientific/w100";
+    let mut failures = Vec::new();
+    let mut check = |path: String, positive: bool| {
+        let entry = format!("{path}/main.omg");
+        match publish_additive_sample_entry_for_parity(&root, &entry, &library_root, true, "main") {
+            Ok(artifact) if positive => {
+                assert_sealed_psi_artifact(&artifact);
+                // target_body declares a boundary whose implementation is supplied by Build.
+                if entry.starts_with(aliases) && !entry.ends_with("/target_body/main.omg") {
+                    let outcome = execute_sealed_psi_artifact(&artifact);
+                    if !matches!(
+                        outcome,
+                        SealedPsiExecutionOutcome::Executed(
+                            terminal_interpreter::TerminalExecutionStatus::Complete(_)
+                        )
+                    ) {
+                        failures.push(format!("{entry} did not complete: {outcome:?}"));
+                    }
+                }
+            }
+            Ok(_) => failures.push(format!("unexpected publication of {entry}")),
+            Err(errors) if positive => failures.push(format!("{entry}: {errors:?}")),
+            Err(errors) => {
+                let expected = if entry.contains("/invalid_alias/") {
+                    "conflicting loans"
+                } else {
+                    "TypeMismatch"
+                };
+                if !errors.iter().any(|error| error.message.contains(expected)) {
+                    failures.push(format!("{entry} expected {expected}: {errors:?}"));
+                }
+            }
+        }
+    };
+    check(format!("{aliases}/rhs_captured_supplier"), true);
+    check(format!("{aliases}/invalid_rhs_captured_supplier"), false);
+    for case in [
+        "call_result",
+        "const_name",
+        "field",
+        "match_join",
+        "other_machine",
+        "other_state",
+        "parameter",
+        "target_body",
+    ] {
+        check(format!("{aliases}/rhs_captured_supplier/{case}"), true);
+        check(
+            format!("{aliases}/rhs_captured_supplier/invalid_{case}"),
+            false,
+        );
+    }
+    for (family, first, second, invalid) in [
+        (
+            "nf02_numeric_accuracy_policy",
+            "classification",
+            "error_budget",
+            "invalid_suffix",
+        ),
+        (
+            "nf03_complex_carrier_ops",
+            "phasor_power",
+            "quadrature_rotation",
+            "invalid_alias",
+        ),
+    ] {
+        check(format!("{scientific}/{family}/{first}"), true);
+        check(format!("{scientific}/{family}/{second}"), true);
+        check(format!("{scientific}/{family}/{invalid}"), false);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn transparent_generic_aliases_const_extent_and_captured_supplier_twins() {
     let root = repo_root();
     let library_root = root.join("source/library");

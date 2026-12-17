@@ -51,6 +51,25 @@ pub(crate) fn lower_declarations_and_signatures(
         );
     }
 
+    for default in context.defaults {
+        if let Some(source) = context.machine_source_for_symbol(default.symbol) {
+            machine_sources.push((default.symbol, source));
+            for nested in default.machine.nested_machines.handles() {
+                index_item_tree(
+                    context,
+                    nested,
+                    true,
+                    true,
+                    &mut data_items,
+                    &mut machine_sources,
+                    &mut boundary_items,
+                    &mut nested_in_generic,
+                    &mut nested_in_conformance,
+                );
+            }
+        }
+    }
+
     // Pass 1b: Pre-register compiler-builtin shorthand atomic cell types (`AtomicBool`,
     // `AtomicI8`..`AtomicI64`, `AtomicU8`..`AtomicU128`) referenced in user declarations so
     // records containing atomic cell fields lower with canonical `StorageShape::AtomicCell`.
@@ -1123,9 +1142,7 @@ fn plan_machine_states(
 
     for state_index in 0..state_count {
         let machine_id = MachineId::new((signatures.len() + 1) as u64).expect("nonzero machine id");
-        let state = states
-            .get(state_index)
-            .map(|&state_handle| context.syntax.items.state(state_handle));
+        let state = context.machine_state(source, state_index);
         let mut signature = lower_machine_signature(
             context,
             machine_id,
@@ -1135,10 +1152,7 @@ fn plan_machine_states(
             machine_decl,
             state,
         )?;
-        if let MachineSource::ConformanceMember {
-            conformance_item, ..
-        } = source
-        {
+        if let Some(conformance_item) = source.conformance() {
             validate_conformance_member_crash_ceiling(
                 context,
                 machine_id,
@@ -1181,7 +1195,11 @@ fn plan_machine_states(
             if is_monomorphic && let MachineSource::Item(item_handle) = source {
                 context.bind_item_machine(item_handle, machine_id);
             }
-            context.bind_machine_name(machine_name.clone(), machine_id);
+            // Inherited bodies are addressable only through their closed
+            // specialization. They do not introduce a free machine name.
+            if !matches!(source, MachineSource::TraitDefault { .. }) {
+                context.bind_machine_name(machine_name.clone(), machine_id);
+            }
             if let MachineSource::ConformanceMember {
                 conformance_item, ..
             } = source
@@ -1718,6 +1736,16 @@ fn resolve_machine_type_param_reference(
             .items
             .type_parameters(machine_decl.type_parameters);
         if !machine_tparams.is_empty() {
+            // Default specializations store the applied trait first and the
+            // method's own parameters last. A method-local ordinal starts at zero.
+            let method_args =
+                if context.defaults.iter().any(|entry| {
+                    entry.machine.name.source_span() == machine_decl.name.source_span()
+                }) {
+                    &spec_type_args[spec_type_args.len().saturating_sub(machine_tparams.len())..]
+                } else {
+                    spec_type_args
+                };
             let target_ref = match context
                 .syntax
                 .type_references
@@ -1733,7 +1761,7 @@ fn resolve_machine_type_param_reference(
                 if let Some(ordinal) = machine_tparams
                     .iter()
                     .position(|tp| tp.name.as_str(context.syntax) == name)
-                    && let Some(&raw_arg) = spec_type_args.get(ordinal)
+                    && let Some(&raw_arg) = method_args.get(ordinal)
                     && let Some(arg_type) = TypeId::new(raw_arg)
                 {
                     return arg_type;
@@ -2172,8 +2200,7 @@ fn collect_reachable_machine_sources(
         let mut referenced_names: Vec<String> = Vec::new();
         let mut referenced_qualified: Vec<(String, String)> = Vec::new();
 
-        for &state_handle in context.syntax.items.state_handles(machine_decl.states) {
-            let state = context.syntax.items.state(state_handle);
+        for state in (0..).map_while(|index| context.machine_state(source, index)) {
             for &stmt_handle in context.syntax.items.statements(state.statements) {
                 collect_machine_refs_in_stmt(
                     context,
@@ -2212,6 +2239,7 @@ fn collect_reachable_machine_sources(
             };
             let cand_name = cand_decl.name.as_str(context.syntax);
             let matched = match candidate {
+                MachineSource::TraitDefault { .. } => false,
                 MachineSource::ConformanceMember {
                     conformance_item, ..
                 } => {
@@ -2333,6 +2361,15 @@ fn collect_machine_refs_in_expr(
         return;
     }
     if let Some(slot) = context.dense_index.expression_slot(expr_handle)
+        && let Some(default) = context.typed.trait_default_call(slot)
+    {
+        symbols.push(
+            prepared_source::side_table::encode_conformance_method_symbol(
+                default.conformance_symbol,
+                default.member_index as usize,
+            ),
+        );
+    } else if let Some(slot) = context.dense_index.expression_slot(expr_handle)
         && let Some(call_sym) = context.typed.call_target_for_expression(slot)
     {
         symbols.push(call_sym);

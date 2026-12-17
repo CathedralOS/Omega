@@ -312,8 +312,17 @@ impl MethodEffects {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct InheritedMethod {
+    application: TypeId,
+    signature_index: u32,
+    member_index: u32,
+    method_owner: u32,
+}
+
 struct ConformanceMethod {
     conformance_symbol: u32,
+    inherited: Option<InheritedMethod>,
     alias: String,
     name: String,
     signature: TypeId,
@@ -2695,6 +2704,7 @@ impl<'input> SideTableTyper<'input> {
                     if let Some(conf_alias) = &alias_name {
                         self.conformance_member_types.push(ConformanceMethod {
                             conformance_symbol: conf_sym,
+                            inherited: None,
                             alias: conf_alias.clone(),
                             name: method_name.clone(),
                             signature: sig_ty,
@@ -2767,7 +2777,7 @@ impl<'input> SideTableTyper<'input> {
         // Verify all required (non-default) trait methods are supplied by this conformance,
         // and register inherited default trait methods under the conformance alias.
         if let Some(schema) = &trait_schema {
-            for declared in &schema.methods {
+            for (signature_index, declared) in schema.methods.iter().enumerate() {
                 if !provided_methods.iter().any(|name| name == &declared.name) {
                     if declared.has_default {
                         if let Some(conf_alias) = &alias_name {
@@ -2778,6 +2788,24 @@ impl<'input> SideTableTyper<'input> {
                             );
                             self.conformance_member_types.push(ConformanceMethod {
                                 conformance_symbol: conf_sym,
+                                inherited: Some(InheritedMethod {
+                                    application: self.typed.type_pool.intern_generic_instance(
+                                        schema.symbol_id,
+                                        &lowered_trait_args
+                                            .iter()
+                                            .map(|ty| ty.raw())
+                                            .collect::<Vec<_>>(),
+                                    ),
+                                    signature_index: signature_index as u32,
+                                    member_index: (self
+                                        .ast
+                                        .items
+                                        .conformance_members(conformance.members)
+                                        .len()
+                                        + signature_index)
+                                        as u32,
+                                    method_owner: declared.method_generic_owner,
+                                }),
                                 alias: conf_alias.clone(),
                                 name: declared.name.clone(),
                                 signature: substituted,
@@ -3027,6 +3055,15 @@ impl<'input> SideTableTyper<'input> {
             .0
     }
 
+    fn signature_generic_owner(span: SourceSpan) -> u32 {
+        span.source_id
+            .0
+            .wrapping_mul(1_000_003)
+            .wrapping_add(span.span.start.wrapping_mul(31))
+            .wrapping_add(span.span.end)
+            .wrapping_add(0x4000_0000) as u32
+    }
+
     fn lower_state_signature_type_with_owner(
         &mut self,
         signature: &StateSignature,
@@ -3036,13 +3073,7 @@ impl<'input> SideTableTyper<'input> {
         // Use a deterministic synthetic owner key for signature-local generic parameters
         // so trait/callable method type parameters (e.g. `<const Count: u64>`, `<T>`)
         // stay in scope while lowering the signature's parameter and return types.
-        let sig_owner = span
-            .source_id
-            .0
-            .wrapping_mul(1_000_003)
-            .wrapping_add(span.span.start.wrapping_mul(31))
-            .wrapping_add(span.span.end)
-            .wrapping_add(0x4000_0000) as u32;
+        let sig_owner = Self::signature_generic_owner(span);
         let saved_generics = self.push_generic_parameters(sig_owner, signature.type_parameters);
         let mut parameter_types = Vec::new();
         for &parameter_handle in self.ast.items.state_parameters(signature.parameters) {
@@ -3587,6 +3618,15 @@ impl<'input> SideTableTyper<'input> {
         handle: TypeReferenceHandle,
         fallback_span: SourceSpan,
     ) -> Option<TypeId> {
+        self.lower_type_reference_for_application(handle, fallback_span, false)
+    }
+
+    fn lower_type_reference_for_application(
+        &mut self,
+        handle: TypeReferenceHandle,
+        fallback_span: SourceSpan,
+        alias_argument: bool,
+    ) -> Option<TypeId> {
         if !handle.is_valid() {
             return Some(TypeId::UNIT);
         }
@@ -3650,7 +3690,13 @@ impl<'input> SideTableTyper<'input> {
                                 }
                             }
                         }
-                        let gp_type = if active_gp.is_const && self.type_argument_depth == 0 {
+                        // Alias expansion and type-argument positions must preserve the
+                        // generic parameter for substitution; ordinary value parameters
+                        // keep their runtime carrier.
+                        let gp_type = if active_gp.is_const
+                            && self.type_argument_depth == 0
+                            && !alias_argument
+                        {
                             active_gp.const_type.unwrap_or(TypeId::U64)
                         } else {
                             self.typed.type_pool.intern(
@@ -4156,6 +4202,7 @@ impl<'input> SideTableTyper<'input> {
                     }
                 }
                 let mut lowered_arguments = Vec::new();
+                let applies_alias = self.find_alias(owner_symbol_id).is_some();
                 self.type_argument_depth += 1;
                 let enclosing = self.type_argument_owner.replace(owner_symbol_id);
                 for (arg_index, argument_ref) in arg_handles.into_iter().enumerate() {
@@ -4175,9 +4222,11 @@ impl<'input> SideTableTyper<'input> {
                     {
                         expected_ty
                     } else {
-                        let Some(ty) =
-                            self.lower_type_reference(argument_ref, base_name.source_span())
-                        else {
+                        let Some(ty) = self.lower_type_reference_for_application(
+                            argument_ref,
+                            base_name.source_span(),
+                            applies_alias,
+                        ) else {
                             self.type_argument_depth -= 1;
                             self.type_argument_owner = enclosing;
                             return None;
@@ -4211,7 +4260,7 @@ impl<'input> SideTableTyper<'input> {
                 }
                 self.type_argument_depth -= 1;
                 self.type_argument_owner = enclosing;
-                if self.find_alias(owner_symbol_id).is_some() {
+                if applies_alias {
                     self.resolve_applied_alias_type(
                         owner_symbol_id,
                         &lowered_arguments,
@@ -4382,6 +4431,11 @@ impl<'input> SideTableTyper<'input> {
                     for &sig_handle in self.ast.items.state_signatures(trait_def.machines) {
                         let sig = self.ast.items.state_signature(sig_handle);
                         if let Some(default_body) = sig.default_body {
+                            let saved_method_params = self.push_existing_owner_generic_params(
+                                Self::signature_generic_owner(sig.name.source_span()),
+                            );
+                            let saved_method_lifetimes =
+                                self.push_lifetimes(&sig.lifetime_parameters);
                             let saved_locals = self.local_bindings.len();
                             for &param_handle in self.ast.items.state_parameters(sig.parameters) {
                                 let param = self.ast.items.state_parameter(param_handle);
@@ -4402,10 +4456,13 @@ impl<'input> SideTableTyper<'input> {
                             let return_ty = self
                                 .lower_type_reference(sig.return_type, sig.name.source_span())
                                 .unwrap_or(TypeId::UNIT);
+                            self.type_contracts(sig.contracts, return_ty);
                             for &stmt_handle in self.ast.items.statements(default_body.statements) {
                                 self.type_statement(stmt_handle, return_ty);
                             }
                             self.local_bindings.truncate(saved_locals);
+                            self.active_generic_params.truncate(saved_method_params);
+                            self.active_lifetimes.truncate(saved_method_lifetimes);
                         }
                     }
                     self.active_generic_params.truncate(saved_generics);
@@ -8064,6 +8121,7 @@ impl<'input> SideTableTyper<'input> {
         }
 
         let mut trait_call_bindings: Vec<(u32, TypeId)> = Vec::new();
+        let mut inherited_method = None;
         let mut trait_method_generic_owner: Option<u32> = None;
         let callee_type = if let Some(symbol) = target_symbol {
             self.lookup_local(Some(symbol), callee_name)
@@ -8096,6 +8154,7 @@ impl<'input> SideTableTyper<'input> {
                     let entry = self.conformance_method_entry(owner, callee_name)?;
                     let sig = entry.signature;
                     let conf_sym = entry.conformance_symbol;
+                    inherited_method = entry.inherited.map(|method| (conf_sym, method));
                     if !receiver_type_args.is_empty() {
                         let raw_args: Vec<u32> =
                             receiver_type_args.iter().map(|ty| ty.raw()).collect();
@@ -8192,6 +8251,7 @@ impl<'input> SideTableTyper<'input> {
                 .map(|entry| {
                     let sig = entry.signature;
                     let conf_sym = entry.conformance_symbol;
+                    inherited_method = entry.inherited.map(|method| (conf_sym, method));
                     if !receiver_type_args.is_empty() {
                         let raw_args: Vec<u32> =
                             receiver_type_args.iter().map(|ty| ty.raw()).collect();
@@ -8359,6 +8419,22 @@ impl<'input> SideTableTyper<'input> {
             return TypeId::new(sig_row.data_third);
         }
 
+        if let Some((conformance_symbol, method)) = inherited_method
+            && let Some(expression_slot) = self.dense_index.expression_slot(handle)
+        {
+            // Close the supplier in its defining scope, before the method can shadow it.
+            let trait_application =
+                self.substitute_and_expand_aliases(method.application, &trait_call_bindings, span);
+            self.typed
+                .record_trait_default_call(typed_trees::side_table::TraitDefaultCall {
+                    expression_slot,
+                    conformance_symbol,
+                    trait_application,
+                    signature_index: method.signature_index,
+                    member_index: method.member_index,
+                });
+            trait_method_generic_owner = Some(method.method_owner);
+        }
         let generic_owner = trait_method_generic_owner.or_else(|| target_symbol.map(SymbolId::raw));
         let explicit_args =
             self.lower_explicit_call_type_arguments(handle, call, generic_owner, span);
