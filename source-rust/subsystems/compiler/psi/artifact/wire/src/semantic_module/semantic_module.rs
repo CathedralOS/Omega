@@ -178,10 +178,15 @@ pub fn decode_closed_parts_within(
     // A published operation can be discharged independently of layout.
     // Index its coordinates for structural checks, then bind every seal to
     // its unique site and exact goal on the restored module before returning.
-    let sealed = seals
+    let mut sealed: Vec<(
+        semantic_vocabulary::MachineId,
+        semantic_vocabulary::ObligationId,
+    )> = seals
         .iter()
         .map(|seal| (seal.machine, seal.obligation))
         .collect();
+    sealed.sort_unstable();
+    sealed.dedup();
     validate_structural_foundation(&analyses, &sealed)?;
     // Canonical shape only; source-bound `verify_identity_formations` replays
     // the kernel. Decoding does not re-decide a carried judgment.
