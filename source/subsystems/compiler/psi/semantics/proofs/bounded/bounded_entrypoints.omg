@@ -1,0 +1,91 @@
+// Package facade wiring all 9 canonical `psi_proof_admission` modules:
+// - `admission/admission_and_classicality`
+// - `admission/wrapping_forbidden_and_truth`
+// - `floating_point/float_meaning_and_denotation`
+// - `floating_point/ieee_and_shift_cast_chains`
+// - `integer_rules/affine/affine_prefix_and_mapping`
+// - `integer_rules/arithmetic/open_terms_and_order`
+// - `kernel/equality_and_order_rules`
+// - `kernel/kernel_decision_rules`
+// - `predicate_denotation/propositional_and_traversal`
+
+use admission/admission_and_classicality.omg as ac;
+use admission/wrapping_forbidden_and_truth.omg as wft;
+use floating_point/float_meaning_and_denotation.omg as fmd;
+use floating_point/ieee_and_shift_cast_chains.omg as isc;
+use integer_rules/affine/affine_prefix_and_mapping.omg as apm;
+use integer_rules/arithmetic/open_terms_and_order.omg as oto;
+use kernel/equality_and_order_rules.omg as eor;
+use kernel/kernel_decision_rules.omg as kdr;
+use predicate_denotation/propositional_and_traversal.omg as pat;
+
+public machine pa_accepted_rule_foundation(
+    rule: u8
+) -> u8 {
+    |ac|::accepted_rule_foundation(rule)
+}
+
+public machine pa_decide_wrapping_equality(
+    nodes: @[|wft|::WrapRingNode],
+    left: u16,
+    right: u16,
+    bits: u16
+) -> bool {
+    |wft|::decide_wrapping_equality(nodes, left, right, bits)
+}
+
+public machine pa_is_finite_nonzero_f32(
+    bits: u32
+) -> bool {
+    |fmd|::is_finite_nonzero_f32(bits)
+}
+
+public machine pa_check_ieee_order_chain(
+    conclusion: |isc|::IeeeOrderEdge,
+    premises: @[|isc|::IeeeOrderEdge]
+) -> u8 {
+    |isc|::check_ieee_order_chain(conclusion, premises)
+}
+
+public machine pa_bitwise_prefix_image(
+    lower: u64,
+    upper: u64,
+    literal: u64,
+    is_and: bool
+) -> |apm|::PrefixImageResult {
+    |apm|::bitwise_prefix_image(lower, upper, literal, is_and)
+}
+
+public machine pa_monomial_single(
+    var_id: u32
+) -> |oto|::Monomial {
+    |oto|::monomial_single(var_id)
+}
+
+public machine pa_check_reflexive_equality(
+    conclusion: |eor|::BinaryRelation
+) -> u8 {
+    |eor|::check_reflexive_equality(conclusion)
+}
+
+public machine pa_decide_quotient_reconstruction(
+    nodes: @[|kdr|::IntMathTermNode],
+    left: u16,
+    right: u16
+) -> bool {
+    |kdr|::decide_quotient_reconstruction(nodes, left, right)
+}
+
+public machine pa_roster_record(
+    indices: @mutable [u32],
+    props: @mutable [u32],
+    count: u64,
+    index: u32,
+    prop_id: u32
+) -> u64
+    requires indices.length == props.length
+    requires count <= indices.length
+    ensures result <= indices.length
+{
+    |pat|::roster_record(indices, props, count, index, prop_id)
+}
