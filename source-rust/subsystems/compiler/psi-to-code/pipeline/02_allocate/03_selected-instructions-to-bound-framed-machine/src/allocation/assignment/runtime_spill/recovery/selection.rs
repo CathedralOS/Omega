@@ -384,10 +384,10 @@ impl<'ranges> FailedDomain<'ranges> {
                 }
             }
             let reg_count = index.live_points.len();
-            let total_neighbors: usize = components
-                .members(component)
-                .into_iter()
-                .map(|member| index.register_degree(member))
+            let component_members = components.members_slice(component);
+            let total_neighbors: usize = component_members
+                .iter()
+                .map(|&member| index.register_degree(member))
                 .sum();
             if total_neighbors > 256 && reg_count <= 65_536 && (component.0 as usize) < reg_count {
                 let mut relieved_bits = vec![0u64; reg_count.div_ceil(64)];
@@ -401,7 +401,7 @@ impl<'ranges> FailedDomain<'ranges> {
                     true
                 };
                 set_bit(&mut relieved_bits, component);
-                for member in components.members(component) {
+                for &member in &*component_members {
                     for &other in index.register_neighbors(self.ranges, member).iter() {
                         if !set_bit(&mut relieved_bits, components.leader(other)) {
                             overflow = true;
@@ -436,13 +436,16 @@ impl<'ranges> FailedDomain<'ranges> {
                     return;
                 }
             }
-            let mut relieved = vec![component];
-            for member in components.members(component) {
+            let mut relieved = Vec::with_capacity(total_neighbors + 1);
+            relieved.push(component);
+            for &member in &*component_members {
                 for &other in index.register_neighbors(self.ranges, member).iter() {
                     relieved.push(components.leader(other));
                 }
             }
-            relieved.sort_unstable();
+            if !relieved.is_sorted() {
+                relieved.sort_unstable();
+            }
             relieved.dedup();
             pending.retain(|failure| match failure {
                 crate::allocation::RegisterHomeError::NoCompatibleHome { function, register } => {
