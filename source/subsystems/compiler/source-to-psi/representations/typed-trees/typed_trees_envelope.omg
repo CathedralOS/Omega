@@ -5,6 +5,7 @@ use {typed_trees_region_scopes_and_projection}/region_scopes_and_retention.omg a
 use {typed_trees_selection_and_scoped_occurrences}/declaration_selection.omg as tt_73;
 use {typed_trees_static_operand_binding}/static_operand_binding.omg as tt_84;
 use {typed_trees_type_system_indices}/slice_view_and_policy_indices.omg as tt_93;
+use typed_trees_entrypoints.omg as tte;
 
 public const TT_OK: u8 = 0u8;
 public const TT_ERR_WRITEBACK: u8 = 1u8;
@@ -235,4 +236,17 @@ public machine typed_trees_envelope_ready(
 ) -> bool {
     let res: TypedTreesEnvelopeResult = validate_typed_trees_envelope(1u64, 2u64);
     res.status == TT_OK && res.writeback_needed && res.checked_subpackages == 7u64
+}
+
+public machine tt_pattern_coordinate_slot_hash(
+    arena_index: u32,
+    generation: u32
+) -> u64 {
+    |tte|::tte_pattern_coordinate_slot_hash(arena_index, generation)
+}
+
+public machine tt_deferred_request_is_violation(
+    request: u8
+) -> bool {
+    |tte|::tte_deferred_request_is_violation(request)
 }

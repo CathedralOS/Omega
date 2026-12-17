@@ -1,4 +1,16 @@
 use typed_trees_envelope.omg as env;
+use typed_trees_entrypoints.omg as tte;
+use callables/calling_vocabulary.omg as cv;
+use definitions/domains/domain_aliases.omg as da;
+use definitions/machine_parameter_scope.omg as mps;
+use package_openings.omg as po;
+use proofs/refinement_ceilings.omg as rc;
+use selection/deferred_refusals.omg as dr;
+use selection/live_application_retention.omg as lr;
+use selection/selection_exclusions.omg as se;
+use services/service_reach.omg as sr;
+use storage/symbol_rebinding.omg as srb;
+use type_records/type_occurrences.omg as to;
 
 public trait TypedTreesEnvelopeTests {
     machine run()
@@ -82,4 +94,66 @@ public machine test_typed_trees_closure_positive_and_negative_twins()
     bad_idx.carrier_arena_index = 999u32;
     let idx_res: |env|::TypedTreesClosureResult = |env|::admit_typed_trees_closure(bad_idx);
     require_ok(idx_res.status == |env|::TT_ERR_TYPE_INDEX);
+}
+
+public machine test_wired_all_typed_trees_entrypoints()
+    satisfies TypedTreesEnvelopeTests::run
+    crashes? Trap
+{
+    // 1. callables/calling_vocabulary.omg
+    let empty_row: |cv|::CallingTraitRow = |cv|::CallingTraitRow { .. };
+    require_ok(!|tte|::tte_has_calling_interface(empty_row, empty_row));
+
+    // 2. definitions/domains/domain_aliases.omg (fail-closed on empty graph)
+    let empty_da: |da|::DomainAliasGraph = zero_value::<|da|::DomainAliasGraph>();
+    mutable da_scratch: |da|::DomainAliasScratch = zero_value::<|da|::DomainAliasScratch>();
+    require_ok(|tte|::tte_resolve_domain_alias_leaves(@empty_da, @mutable da_scratch, 1u32) == |da|::DA_ERR_NO_DECLARATION);
+
+    // 3. definitions/machine_parameter_scope.omg (fail-closed on empty graph)
+    let empty_mps: |mps|::MachineScopeGraph = zero_value::<|mps|::MachineScopeGraph>();
+    mutable mps_scratch: |mps|::MachineScopeScratch = zero_value::<|mps|::MachineScopeScratch>();
+    let mps_res: |mps|::MachineContractLookup = |tte|::tte_lookup_machine_parameter_contract(@empty_mps, @mutable mps_scratch, 1u32, 2u32);
+    require_ok(!mps_res.found);
+
+    // 4. expressions/pattern_components.omg
+    require_ok(|env|::tt_pattern_coordinate_slot_hash(1u32, 2u32) != |env|::tt_pattern_coordinate_slot_hash(2u32, 2u32));
+
+    // 5. package_openings.omg
+    let ka: |po|::HandleKey = |po|::HandleKey { arena_index: 1u32, generation: 1u32 };
+    let kb: |po|::HandleKey = |po|::HandleKey { arena_index: 2u32, generation: 1u32 };
+    require_ok(|tte|::tte_handle_key_cmp(ka, ka) == 1u8 && |tte|::tte_handle_key_cmp(ka, kb) == 0u8);
+
+    // 6. proofs/refinement_ceilings.omg
+    mutable rc_set: |rc|::SortedIdentitySet = zero_value::<|rc|::SortedIdentitySet>();
+    require_ok(|tte|::tte_rc_set_insert(@mutable rc_set, 5u32) == |rc|::RC_OK && rc_set.len == 1u64);
+
+    // 7. selection/deferred_refusals.omg
+    require_ok(!|env|::tt_deferred_request_is_violation(|dr|::REQ_RECEIVER_CALL_SELECTION));
+    require_ok(|env|::tt_deferred_request_is_violation(|dr|::REQ_CALL_RESULT_DOMAIN_MISMATCH));
+
+    // 8. selection/live_application_retention.omg
+    let empty_lr: |lr|::RetentionResult = zero_value::<|lr|::RetentionResult>();
+    require_ok(!|tte|::tte_has_captured_supply(@empty_lr, 1u32, 2u64));
+
+    // 9. selection/selection_exclusions.omg
+    mutable ex: |se|::AuthoredSelectionExclusions = zero_value::<|se|::AuthoredSelectionExclusions>();
+    |tte|::tte_exclusions_init(@mutable ex);
+    require_ok(|tte|::tte_exclusions_insert(@mutable ex, 42u64) && ex.len == 1u64);
+
+    // 10. services/service_reach.omg
+    let empty_sr: |sr|::CanonicalServiceTable = |tte|::tte_canonical_service_table_empty();
+    require_ok(empty_sr.entry_count == 0u64);
+
+    // 11. storage/symbol_rebinding.omg
+    mutable rb: |srb|::PreparedSymbolRebinding = zero_value::<|srb|::PreparedSymbolRebinding>();
+    |tte|::tte_rebinding_init(@mutable rb);
+    require_ok(|tte|::tte_rebinding_insert_execution(@mutable rb, 10u64, 20u64) == |srb|::REBIND_NONE);
+    require_ok(|tte|::tte_rebinding_insert_execution(@mutable rb, 10u64, 30u64) == 20u64);
+
+    // 12. type_records/type_occurrences.omg
+    mutable sym_set: |to|::SortedSymbolSet = zero_value::<|to|::SortedSymbolSet>();
+    require_ok(|tte|::tte_to_set_insert(@mutable sym_set, 9u32) == 1u8);
+    require_ok(|tte|::tte_to_set_insert(@mutable sym_set, 9u32) == 0u8);
+    require_ok(|tte|::tte_to_set_contains(@sym_set, 9u32));
+    require_ok(!|tte|::tte_to_set_contains(@sym_set, 10u32));
 }
