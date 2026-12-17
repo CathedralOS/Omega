@@ -7,12 +7,13 @@ public const DOMAIN_NONE: u32 = 4294967295u32;
 public data CopyAffinityDesc [copy] {
     source: u32;
     destination: u32;
+    block_index: u32;
 }
 
 public data DomainAffinity [copy] {
     partner: u32;
-    has_partner_domain: bool;
     partner_domain: u32;
+    weight: u16;
 }
 
 public data AffinityRange [copy] {
@@ -22,10 +23,30 @@ public data AffinityRange [copy] {
 
 public machine empty_affinity(
 ) -> DomainAffinity {
-    DomainAffinity {
-        partner: 0u32,
-        has_partner_domain: false,
-        partner_domain: 0u32
+    DomainAffinity { partner: 0u32, partner_domain: DOMAIN_NONE, weight: 1u16 }
+}
+
+public machine affinity_has_partner_domain(
+    affinity: DomainAffinity
+) -> bool {
+    affinity.partner_domain != DOMAIN_NONE
+}
+
+public machine affinity_weight_for_block(
+    block_depths: @[u32],
+    block_index: u32
+) -> u16 {
+    let block_idx: u64 = block_index as u64;
+    let depth: u32 = match block_idx < block_depths.length {
+        true -> block_depths[block_idx],
+        false -> 0u32
+    };
+    match depth {
+        0u32 -> 1u16,
+        1u32 -> 2u16,
+        2u32 -> 4u16,
+        3u32 -> 8u16,
+        _ -> 16u16
     }
 }
 
@@ -154,7 +175,8 @@ machine maybe_scatter_entry(
     domain_count: u64,
     d: u32,
     partner: u32,
-    partner_domain: u32
+    partner_domain: u32,
+    weight: u16
 )
     requires offsets.length > domain_count
 {
@@ -167,8 +189,8 @@ machine maybe_scatter_entry(
                 true -> {
                     entries[wpos64] = DomainAffinity {
                         partner: partner,
-                        has_partner_domain: partner_domain != DOMAIN_NONE,
-                        partner_domain: partner_domain
+                        partner_domain: partner_domain,
+                        weight: weight
                     };
                     offsets[d64] = wpos + 1u32;
                 },
@@ -182,6 +204,7 @@ machine maybe_scatter_entry(
 machine scatter_affinities_loop(
     affinities: @[CopyAffinityDesc],
     domain_of: @[u32],
+    block_depths: @[u32],
     domain_count: u64,
     idx: u64,
     offsets: @mutable [u32],
@@ -195,13 +218,14 @@ machine scatter_affinities_loop(
             let aff: CopyAffinityDesc = affinities[idx];
             let sd: u32 = lookup_domain(domain_of, domain_count, aff.source);
             let dd: u32 = lookup_domain(domain_of, domain_count, aff.destination);
-            maybe_scatter_entry(offsets, entries, domain_count, sd, aff.destination, dd);
+            let weight: u16 = affinity_weight_for_block(block_depths, aff.block_index);
+            maybe_scatter_entry(offsets, entries, domain_count, sd, aff.destination, dd, weight);
             let dd_distinct: u32 = match dd != sd {
                 true -> dd,
                 _ -> DOMAIN_NONE
             };
-            maybe_scatter_entry(offsets, entries, domain_count, dd_distinct, aff.source, sd);
-            scatter_affinities_loop(affinities, domain_of, domain_count, idx + 1u64, offsets, entries)
+            maybe_scatter_entry(offsets, entries, domain_count, dd_distinct, aff.source, sd, weight);
+            scatter_affinities_loop(affinities, domain_of, block_depths, domain_count, idx + 1u64, offsets, entries)
         },
         _ -> {}
     }
@@ -225,12 +249,13 @@ machine shift_right_loop(
     }
 }
 
-// Builds flat CSR `offsets[0..=domain_count]` and `entries[0..total]`,
-// returning `total` entry count.
-public machine build_prepared_affinities(
+// Builds flat CSR `offsets[0..=domain_count]` and `entries[0..total]` with
+// loop-depth weights (`1 << min(block_depths[block], 4)`), returning `total`.
+public machine build_prepared_affinities_weighted(
     domain_count: u64,
     domain_of: @[u32],
     affinities: @[CopyAffinityDesc],
+    block_depths: @[u32],
     offsets: @mutable [u32],
     entries: @mutable [DomainAffinity]
 ) -> u64
@@ -249,13 +274,28 @@ public machine build_prepared_affinities(
                     0u64
                 },
                 _ -> {
-                    scatter_affinities_loop(affinities, domain_of, domain_count, 0u64, offsets, entries);
+                    scatter_affinities_loop(affinities, domain_of, block_depths, domain_count, 0u64, offsets, entries);
                     shift_right_loop(offsets, domain_count);
                     total
                 }
             }
         }
     }
+}
+
+// Builds flat CSR `offsets[0..=domain_count]` and `entries[0..total]` with
+// unit weight (`1u16`), returning `total` entry count.
+public machine build_prepared_affinities(
+    domain_count: u64,
+    domain_of: @[u32],
+    affinities: @[CopyAffinityDesc],
+    offsets: @mutable [u32],
+    entries: @mutable [DomainAffinity]
+) -> u64
+    requires offsets.length > domain_count
+{
+    let empty_depths: [u32; 0] = [];
+    build_prepared_affinities_weighted(domain_count, domain_of, affinities, @empty_depths[..], offsets, entries)
 }
 
 public machine get_domain_affinity_range(

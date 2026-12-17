@@ -229,7 +229,7 @@ pub(super) fn coalesce(
             partners
                 .iter()
                 .filter(|partner| {
-                    partner.partner_domain != Some(index)
+                    partner.partner_domain_index() != Some(index)
                         && exchange
                             .homes
                             .get(partner.partner.0 as usize)
@@ -273,7 +273,7 @@ pub(super) fn coalesce(
                     .get_domain_affinities(blocker)
                     .iter()
                     .filter(|peer| {
-                        peer.partner_domain == Some(index)
+                        peer.partner_domain_index() == Some(index)
                             || assigned.get(peer.partner.0 as usize).copied().flatten() == Some(old)
                     })
                     .map(|partner| usize::from(partner.weight))

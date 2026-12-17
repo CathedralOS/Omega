@@ -63,7 +63,7 @@ impl Trial<'_, '_> {
         let mut weighted = 0;
         for row in self.copies.get_domain_affinities(index) {
             self.charge()?;
-            if let Some(peer) = row.partner_domain
+            if let Some(peer) = row.partner_domain_index()
                 && peer != index
                 && self.colors[peer] == view
             {
@@ -120,7 +120,7 @@ impl Trial<'_, '_> {
             }
             for row in self.copies.get_domain_affinities(index) {
                 self.charge()?;
-                if let Some(peer) = row.partner_domain
+                if let Some(peer) = row.partner_domain_index()
                     && self.colors[peer] == old
                     && self.accepts(peer, view)
                     && self.membership_epoch[peer] != exchange_epoch
@@ -142,7 +142,7 @@ impl Trial<'_, '_> {
                 let target = self.colors[index];
                 for row in self.copies.get_domain_affinities(index) {
                     self.charge()?;
-                    if let Some(peer) = row.partner_domain
+                    if let Some(peer) = row.partner_domain_index()
                         && self.colors[peer] != target
                         && self.accepts(peer, target)
                     {
@@ -162,7 +162,7 @@ impl Trial<'_, '_> {
         for index in 0..self.domains.len() {
             for row in self.copies.get_domain_affinities(index) {
                 self.charge()?;
-                let Some(peer) = row.partner_domain else {
+                let Some(peer) = row.partner_domain_index() else {
                     continue;
                 };
                 let wanted = self.colors[peer];

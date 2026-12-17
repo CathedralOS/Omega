@@ -1,26 +1,20 @@
 use register_model::RegisterViewId;
 use selected_instructions::{SelectedFunction, SelectedInstructionKind, VirtualRegisterId};
 
-use super::prepared_affinities::PreparedAffinities;
+use super::prepared_affinities::{NO_DOMAIN, PreparedAffinities};
 use super::prepared_conflicts::PreparedConflicts;
 
 #[derive(Clone, Copy)]
 struct TwoAddressHint {
     partner: VirtualRegisterId,
-    partner_domain: Option<usize>,
+    partner_domain: u32,
     /// Positive for two-address coalescing preference (`dst == lhs`, or either
     /// operand for commutative ops); negative for avoiding destructive aliasing
     /// (`dst == rhs` on non-commutative x86-64 ops).
     weight: i16,
 }
 
-type RawTwoAddressEdge = (
-    VirtualRegisterId,
-    Option<usize>,
-    VirtualRegisterId,
-    Option<usize>,
-    i16,
-);
+type RawTwoAddressEdge = (VirtualRegisterId, u32, VirtualRegisterId, u32, i16);
 
 #[derive(Default)]
 pub(crate) struct PreparedTwoAddressPreferences {
@@ -97,12 +91,8 @@ impl PreparedTwoAddressPreferences {
         let Some(function) = selected else {
             return;
         };
-        let lookup = |id: VirtualRegisterId| -> Option<usize> {
-            domain_of
-                .get(id.0 as usize)
-                .copied()
-                .filter(|&d| d != u32::MAX)
-                .map(|d| d as usize)
+        let lookup = |id: VirtualRegisterId| -> u32 {
+            domain_of.get(id.0 as usize).copied().unwrap_or(NO_DOMAIN)
         };
         let raw_edges = &mut self.raw_edges;
         let mut push_edge = |a: VirtualRegisterId, b: VirtualRegisterId, weight: i16| {
@@ -111,11 +101,12 @@ impl PreparedTwoAddressPreferences {
             }
             let da = lookup(a);
             let db = lookup(b);
-            if da.is_none() && db.is_none() {
+            if da == NO_DOMAIN && db == NO_DOMAIN {
                 return;
             }
-            if let (Some(da), Some(db)) = (da, db)
-                && (da == db || conflicts.constrained(da, db))
+            if da != NO_DOMAIN
+                && db != NO_DOMAIN
+                && (da == db || conflicts.constrained(da as usize, db as usize))
             {
                 return;
             }
@@ -252,11 +243,11 @@ impl PreparedTwoAddressPreferences {
 
         self.offsets.resize(domain_count + 1, 0);
         for &(_, da, _, db, _) in &self.raw_edges {
-            if let Some(da) = da {
-                self.offsets[da + 1] += 1;
+            if da != NO_DOMAIN {
+                self.offsets[da as usize + 1] += 1;
             }
-            if let Some(db) = db {
-                self.offsets[db + 1] += 1;
+            if db != NO_DOMAIN {
+                self.offsets[db as usize + 1] += 1;
             }
         }
         for i in 0..domain_count {
@@ -266,13 +257,13 @@ impl PreparedTwoAddressPreferences {
             self.offsets[domain_count] as usize,
             TwoAddressHint {
                 partner: VirtualRegisterId(0),
-                partner_domain: None,
+                partner_domain: NO_DOMAIN,
                 weight: 0,
             },
         );
         for &(a, da, b, db, weight) in &self.raw_edges {
-            if let Some(da) = da {
-                let c = &mut self.offsets[da];
+            if da != NO_DOMAIN {
+                let c = &mut self.offsets[da as usize];
                 self.entries[*c as usize] = TwoAddressHint {
                     partner: b,
                     partner_domain: db,
@@ -280,8 +271,8 @@ impl PreparedTwoAddressPreferences {
                 };
                 *c += 1;
             }
-            if let Some(db) = db {
-                let c = &mut self.offsets[db];
+            if db != NO_DOMAIN {
+                let c = &mut self.offsets[db as usize];
                 self.entries[*c as usize] = TwoAddressHint {
                     partner: a,
                     partner_domain: da,
@@ -311,7 +302,7 @@ impl PreparedTwoAddressPreferences {
 
     fn partner_targets_view_slice(
         partner: VirtualRegisterId,
-        partner_domain: Option<usize>,
+        partner_domain: u32,
         view: RegisterViewId,
         viable: &[Vec<RegisterViewId>],
         active: &[bool],
@@ -321,9 +312,10 @@ impl PreparedTwoAddressPreferences {
         if let Some(partner_view) = homes.get(partner.0 as usize).copied().flatten() {
             return partner_view == view;
         }
-        let Some(pd) = partner_domain else {
+        if partner_domain == NO_DOMAIN {
             return false;
-        };
+        }
+        let pd = partner_domain as usize;
         active[pd]
             && viable[pd].binary_search(&view).is_ok()
             && affinities
@@ -335,7 +327,7 @@ impl PreparedTwoAddressPreferences {
     #[inline]
     fn partner_target_mask(
         partner: VirtualRegisterId,
-        partner_domain: Option<usize>,
+        partner_domain: u32,
         viable_masks: &[u128],
         active: &[bool],
         homes: &[Option<RegisterViewId>],
@@ -348,9 +340,10 @@ impl PreparedTwoAddressPreferences {
                 0
             };
         }
-        let Some(pd) = partner_domain else {
+        if partner_domain == NO_DOMAIN {
             return 0;
-        };
+        }
+        let pd = partner_domain as usize;
         if active[pd] && !assigned_partner_mask.is_empty() {
             assigned_partner_mask[pd] & viable_masks[pd]
         } else {
@@ -437,19 +430,22 @@ impl PreparedTwoAddressPreferences {
                     .copied()
                     .flatten()
                     .is_none()
-                && let Some(partner_domain) = hint.partner_domain
-                && active[partner_domain]
-                && viable[partner_domain].binary_search(&view).is_ok()
-                && !self.domain_avoids_view_slice(
-                    partner_domain,
-                    view,
-                    viable,
-                    active,
-                    homes,
-                    affinities,
-                )
+                && hint.partner_domain != NO_DOMAIN
             {
-                active_compat += 1;
+                let partner_domain = hint.partner_domain as usize;
+                if active[partner_domain]
+                    && viable[partner_domain].binary_search(&view).is_ok()
+                    && !self.domain_avoids_view_slice(
+                        partner_domain,
+                        view,
+                        viable,
+                        active,
+                        homes,
+                        affinities,
+                    )
+                {
+                    active_compat += 1;
+                }
             }
         }
         (direct_score, active_compat)
@@ -495,9 +491,10 @@ impl PreparedTwoAddressPreferences {
                     .copied()
                     .flatten()
                     .is_none()
-                && let Some(partner_domain) = hint.partner_domain
-                && active[partner_domain]
+                && hint.partner_domain != NO_DOMAIN
+                && active[hint.partner_domain as usize]
             {
+                let partner_domain = hint.partner_domain as usize;
                 let candidate = viable_masks[partner_domain] & search_mask & !target_mask;
                 if candidate != 0 {
                     candidate
@@ -594,7 +591,7 @@ impl PreparedTwoAddressPreferences {
 
 #[cfg(test)]
 mod narrow_mask_tests {
-    use super::{PreparedTwoAddressPreferences, TwoAddressHint};
+    use super::{NO_DOMAIN, PreparedTwoAddressPreferences, TwoAddressHint};
     use register_model::RegisterViewId;
     use selected_instructions::VirtualRegisterId;
 
@@ -610,17 +607,17 @@ mod narrow_mask_tests {
             entries: vec![
                 TwoAddressHint {
                     partner: VirtualRegisterId(1),
-                    partner_domain: Some(1),
+                    partner_domain: 1,
                     weight: 1,
                 },
                 TwoAddressHint {
                     partner: VirtualRegisterId(2),
-                    partner_domain: None,
+                    partner_domain: NO_DOMAIN,
                     weight: -2,
                 },
                 TwoAddressHint {
                     partner: VirtualRegisterId(3),
-                    partner_domain: None,
+                    partner_domain: NO_DOMAIN,
                     weight: -2,
                 },
             ],
@@ -650,7 +647,7 @@ mod narrow_mask_tests {
             offsets: vec![0, 1],
             entries: vec![TwoAddressHint {
                 partner: VirtualRegisterId(1),
-                partner_domain: None,
+                partner_domain: NO_DOMAIN,
                 weight: 1,
             }],
             raw_edges: Vec::new(),
@@ -666,7 +663,7 @@ mod narrow_mask_tests {
             offsets: vec![0, 1, 1],
             entries: vec![TwoAddressHint {
                 partner: VirtualRegisterId(1),
-                partner_domain: Some(1),
+                partner_domain: 1,
                 weight: 1,
             }],
             raw_edges: Vec::new(),
@@ -688,7 +685,7 @@ mod narrow_mask_tests {
             offsets: vec![0, 1, 1],
             entries: vec![TwoAddressHint {
                 partner: VirtualRegisterId(1),
-                partner_domain: Some(1),
+                partner_domain: 1,
                 weight: -2,
             }],
             raw_edges: Vec::new(),
