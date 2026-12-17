@@ -1,0 +1,1039 @@
+// 1:1 Omega port of:
+//   - `source-rust/subsystems/interpreter/memory/primitives/primitive_storage/access.rs`
+//   - `source-rust/subsystems/interpreter/memory/primitives/primitive_storage/homes.rs`
+//
+// Primitive storage access resolution, multi-dimensional scalar-array leaf
+// offsets, canonical scalar view path walking, atomic cell & scalar leaf field
+// disambiguation, array-cell window bounds, original-scalar write validation,
+// primitive-loan reborrow matrix, bound byte-element storage, aggregate-view
+// encoding attachment, and primitive-home contract admission.
+
+use primitive_storage.omg as ps;
+
+public const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+public const OBS_ORDINARY_SHARED: u8 = 0u8;
+public const OBS_ORDINARY_EXCLUSIVE: u8 = 1u8;
+public const OBS_OWNED_SNAPSHOT: u8 = 2u8;
+public const OBS_EXCLUSIVE_SNAPSHOT: u8 = 3u8;
+public const OBS_ATOMIC_EVENT: u8 = 4u8;
+
+public const WALK_SEG_CASE: u8 = 0u8;
+public const WALK_SEG_FIELD: u8 = 1u8;
+public const WALK_SEG_FIXED_INDEX: u8 = 2u8;
+
+public const FIELD_NS_MEMBER: u8 = 0u8;
+public const FIELD_NS_CASE_PAYLOAD: u8 = 1u8;
+
+public const ARRAY_HOME_FRAME: u8 = 0u8;
+public const ARRAY_HOME_COMPONENT: u8 = 1u8;
+public const ARRAY_HOME_RUNTIME: u8 = 2u8;
+
+public const ARRAY_CELL_NONE: u8 = 0u8;
+public const ARRAY_CELL_FRAME: u8 = 1u8;
+public const ARRAY_CELL_STRUCTURAL: u8 = 2u8;
+
+public const BYTE_BINDING_REPRESENTATION: u8 = 0u8;
+public const BYTE_BINDING_IMMUTABLE: u8 = 1u8;
+public const BYTE_BINDING_MUTABLE_FIELD: u8 = 2u8;
+public const BYTE_BINDING_MUTABLE_OWNER: u8 = 3u8;
+public const BYTE_BINDING_MUTABLE_ARRAY: u8 = 4u8;
+
+public const HOME_KIND_LOCAL: u8 = 0u8;
+public const HOME_KIND_BYTE_LITERAL: u8 = 1u8;
+public const HOME_KIND_PARAMETER: u8 = 2u8;
+public const HOME_KIND_OP_RESULT: u8 = 3u8;
+public const HOME_KIND_NONE: u8 = 4u8;
+
+public const PSA_OK: u8 = 0u8;
+public const PSA_ERR_MALFORMED: u8 = 1u8;
+public const PSA_ERR_PLACE_MISSING: u8 = 2u8;
+public const PSA_ERR_LOST_RESIDENT_CELL: u8 = 3u8;
+
+public const ATOMIC_ENDPOINT_SCALAR_FIELD: u8 = 0u8;
+public const ATOMIC_ENDPOINT_SCALAR_LEAF_FIELD: u8 = 1u8;
+public const ATOMIC_ENDPOINT_SCALAR: u8 = 2u8;
+
+public data FixedArrayStepSpec [copy] {
+    is_fixed_index_segment: bool;
+    is_literal_fixed_array: bool;
+    index: u64;
+    length: u64;
+    leaf_count: u64;
+}
+
+public data ArrayLeafOffsetOutcome [copy] {
+    status: u8;
+    leaf_offset: u64;
+}
+
+public data ObservationClassOutcome [copy] {
+    status: u8;
+    observation_kind: u8;
+}
+
+public data ViewWalkStep [copy] {
+    segment_kind: u8;
+    // For WALK_SEG_CASE:
+    shape_is_sum_or_mixed: bool;
+    case_matches_actual: bool;
+    case_found: bool;
+    case_id: u64;
+    // For WALK_SEG_FIELD:
+    field_found: bool;
+    field_id: u64;
+    field_is_atomic: bool;
+    field_has_scalar_type: bool;
+    field_scalar_type: u8;
+    field_is_structural_child: bool;
+    // For WALK_SEG_FIXED_INDEX:
+    shape_is_literal_fixed_array: bool;
+    fixed_index: u64;
+    array_length: u64;
+}
+
+public data ViewStorageResolveOutcome [copy] {
+    status: u8;
+    endpoint_kind: u8;
+    field_namespace: u8;
+    field_id: u64;
+    element_index: u64;
+    shared_view: bool;
+}
+
+public data AtomicCellStorageOutcome [copy] {
+    status: u8;
+    endpoint_kind: u8;
+}
+
+public data ScalarLeafFieldOutcome [copy] {
+    status: u8;
+    field_namespace: u8;
+    field_id: u64;
+}
+
+public data ArrayCellOutcome [copy] {
+    status: u8;
+    cell_kind: u8;
+    resolved_index: u64;
+}
+
+public data ByteElementStorageOutcome [copy] {
+    status: u8;
+    endpoint_kind: u8;
+    resolved_index: u64;
+}
+
+public data LiveStructuralTypeOutcome [copy] {
+    status: u8;
+    structural_type: u64;
+}
+
+public data PrimitiveHomeContractInput [copy] {
+    home_structural_type: u64;
+    writing: bool;
+    path_is_empty: bool;
+    path_contains_referent: bool;
+    home_kind: u8;
+    candidate_structural_type: u64;
+    // For HOME_KIND_PARAMETER:
+    param_access: u8;
+    param_preserves_custody: bool;
+    // For HOME_KIND_OP_RESULT:
+    result_claims_empty: bool;
+    // For PARAMETER and OP_RESULT writes:
+    preserves_domains: bool;
+}
+
+public data PrimitiveHomeContractOutcome [copy] {
+    status: u8;
+    structural_type: u64;
+    shared_view: bool;
+}
+
+public data AggregateViewEncodingOutcome [copy] {
+    status: u8;
+    encoding: |ps|::PrimitiveStorageEncoding;
+}
+
+machine is_exclusive_borrow(
+    access: u8
+) -> bool
+    reaches none
+{
+    access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW
+}
+
+machine is_reading_borrow(
+    access: u8
+) -> bool
+    reaches none
+{
+    access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
+}
+
+machine compute_array_leaf_offset_loop(
+    steps: @[FixedArrayStepSpec],
+    step_count: u64,
+    index: u64,
+    acc: u64
+) -> ArrayLeafOffsetOutcome
+    requires step_count <= steps.length
+    requires index <= step_count
+    terminates by step_count - index
+    reaches none
+{
+    match index < step_count {
+        false -> ArrayLeafOffsetOutcome { status: PSA_OK, leaf_offset: acc },
+        true -> {
+            let st: FixedArrayStepSpec = steps[index];
+            match !st.is_fixed_index_segment || !st.is_literal_fixed_array || st.index >= st.length || st.leaf_count == 0u64 {
+                true -> ArrayLeafOffsetOutcome { status: PSA_ERR_MALFORMED, leaf_offset: 0u64 },
+                false ->
+                    match st.index > U64_MAX_VALUE / st.leaf_count {
+                        true -> ArrayLeafOffsetOutcome { status: PSA_ERR_MALFORMED, leaf_offset: 0u64 },
+                        false -> {
+                            // Use bounded check via division-safe guard: we guard max leaf_count * index by checking
+                            // `st.index <= 1048576 && st.leaf_count <= 1048576` or iterative checked multiply.
+                            match st.index > 4294967295u64 || st.leaf_count > 4294967295u64 {
+                                true -> ArrayLeafOffsetOutcome { status: PSA_ERR_MALFORMED, leaf_offset: 0u64 },
+                                false -> {
+                                    let delta: u64 = st.index * st.leaf_count;
+                                    match acc > U64_MAX_VALUE - delta {
+                                        true -> ArrayLeafOffsetOutcome { status: PSA_ERR_MALFORMED, leaf_offset: 0u64 },
+                                        false -> compute_array_leaf_offset_loop(steps, step_count, index + 1u64, acc + delta)
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `access.rs::primitive_home_access_within` scalar-array leaf-offset computation (lines 165-199).
+public machine compute_scalar_array_leaf_offset(
+    steps: @[FixedArrayStepSpec],
+    step_count: u64,
+    array_type_matches: bool,
+    structural_place_also_present: bool,
+    array_len: u64,
+    cell_scalar_type_matches: bool
+) -> ArrayLeafOffsetOutcome
+    requires step_count <= steps.length
+    reaches none
+{
+    match !array_type_matches || structural_place_also_present {
+        true -> ArrayLeafOffsetOutcome { status: PSA_ERR_MALFORMED, leaf_offset: 0u64 },
+        false -> {
+            let walked: ArrayLeafOffsetOutcome = compute_array_leaf_offset_loop(steps, step_count, 0u64, 0u64);
+            match walked.status != PSA_OK {
+                true -> walked,
+                false ->
+                    match walked.leaf_offset >= array_len || !cell_scalar_type_matches {
+                        true -> ArrayLeafOffsetOutcome { status: PSA_ERR_MALFORMED, leaf_offset: 0u64 },
+                        false -> walked
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `access.rs::primitive_home_access_within` primitive-loan validation (lines 84-101).
+public machine validate_primitive_loan_access(
+    path_is_empty: bool,
+    structural_value_matches_referent: bool,
+    referent_type_matches_home: bool,
+    param_type_matches_home: bool,
+    param_access_matches_loan: bool,
+    param_multiplicity: u8,
+    writing: bool,
+    loan_access: u8
+) -> u8
+    reaches none
+{
+    let access_ok: bool = match writing {
+        true -> is_exclusive_borrow(loan_access),
+        false -> is_reading_borrow(loan_access)
+    };
+    match !path_is_empty || !structural_value_matches_referent || !referent_type_matches_home || !param_type_matches_home || !param_access_matches_loan
+            || param_multiplicity != MULT_UNRESTRICTED || !access_ok {
+        true -> PSA_ERR_MALFORMED,
+        false -> PSA_OK
+    }
+}
+
+// Mirrors `access.rs::boundary_scalar_storage` access-to-observation mapping (lines 231-247).
+public machine classify_boundary_scalar_observation(
+    access: u8
+) -> ObservationClassOutcome
+    reaches none
+{
+    match access == ACCESS_OWNED {
+        true -> ObservationClassOutcome { status: PSA_OK, observation_kind: OBS_OWNED_SNAPSHOT },
+        false ->
+            match access == ACCESS_MUTABLE_BORROW {
+                true -> ObservationClassOutcome { status: PSA_OK, observation_kind: OBS_EXCLUSIVE_SNAPSHOT },
+                false ->
+                    match access == ACCESS_SHARED_BORROW {
+                        true -> ObservationClassOutcome { status: PSA_OK, observation_kind: OBS_ORDINARY_SHARED },
+                        false -> ObservationClassOutcome { status: PSA_ERR_MALFORMED, observation_kind: 0u8 }
+                    }
+            }
+    }
+}
+
+machine fail_view_resolve(
+) -> ViewStorageResolveOutcome
+    reaches none
+{
+    ViewStorageResolveOutcome {
+        status: PSA_ERR_MALFORMED,
+        endpoint_kind: 0u8,
+        field_namespace: 0u8,
+        field_id: 0u64,
+        element_index: 0u64,
+        shared_view: false
+    }
+}
+
+machine walk_scalar_view_steps_loop(
+    steps: @[ViewWalkStep],
+    step_count: u64,
+    index: u64,
+    has_selected_case: bool,
+    scalar_type: u8,
+    observation_kind: u8,
+    shared_view: bool,
+    projected_identity_and_prefix_valid: bool,
+    has_ref_byte_region: bool,
+    ref_byte_region_hit_at_field: bool,
+    ref_byte_region_scalar_at_field: u8,
+    ref_byte_region_hit_at_end: bool,
+    ref_byte_region_scalar_at_end: u8,
+    tail_is_byte_array: bool,
+    tail_byte_array_len: u64,
+    tail_byte_array_index: u64,
+    has_primitive_at_view: bool,
+    has_byte_prefix_at_view: bool,
+    tail_is_field_leaf: bool,
+    tail_field_id: u64,
+    tail_field_namespace: u8
+) -> ViewStorageResolveOutcome
+    requires step_count <= steps.length
+    requires index <= step_count
+    terminates by step_count - index
+    reaches none
+{
+    match index < step_count {
+        false ->
+            match ref_byte_region_hit_at_end {
+                true ->
+                    match ref_byte_region_scalar_at_end != scalar_type {
+                        true -> fail_view_resolve(),
+                        false ->
+                            ViewStorageResolveOutcome {
+                                status: PSA_OK,
+                                endpoint_kind: |ps|::ENDPOINT_PROJECTION,
+                                field_namespace: FIELD_NS_MEMBER,
+                                field_id: 0u64,
+                                element_index: 0u64,
+                                shared_view: shared_view
+                            }
+                    },
+                false ->
+                    match tail_is_byte_array {
+                        true ->
+                            match scalar_type != |ps|::SCALAR_TYPE_U8 || tail_byte_array_index >= tail_byte_array_len || has_primitive_at_view {
+                                true -> fail_view_resolve(),
+                                false ->
+                                    ViewStorageResolveOutcome {
+                                        status: PSA_OK,
+                                        endpoint_kind: |ps|::ENDPOINT_ARRAY_ELEMENT,
+                                        field_namespace: FIELD_NS_MEMBER,
+                                        field_id: 0u64,
+                                        element_index: tail_byte_array_index,
+                                        shared_view: shared_view
+                                    }
+                            },
+                        false ->
+                            match has_byte_prefix_at_view {
+                                true -> fail_view_resolve(),
+                                false ->
+                                    match tail_is_field_leaf {
+                                        true ->
+                                            ViewStorageResolveOutcome {
+                                                status: PSA_OK,
+                                                endpoint_kind: |ps|::ENDPOINT_SCALAR_FIELD,
+                                                field_namespace: tail_field_namespace,
+                                                field_id: tail_field_id,
+                                                element_index: 0u64,
+                                                shared_view: shared_view
+                                            },
+                                        false ->
+                                            ViewStorageResolveOutcome {
+                                                status: PSA_OK,
+                                                endpoint_kind: |ps|::ENDPOINT_SCALAR,
+                                                field_namespace: FIELD_NS_MEMBER,
+                                                field_id: 0u64,
+                                                element_index: 0u64,
+                                                shared_view: shared_view
+                                            }
+                                    }
+                            }
+                    }
+            },
+        true -> {
+            let st: ViewWalkStep = steps[index];
+            let is_last: bool = index == step_count - 1u64;
+            match st.segment_kind == WALK_SEG_CASE {
+                true ->
+                    match !st.shape_is_sum_or_mixed || has_selected_case || !st.case_matches_actual || !st.case_found {
+                        true -> fail_view_resolve(),
+                        false ->
+                            walk_scalar_view_steps_loop(
+                                steps,
+                                step_count,
+                                index + 1u64,
+                                true,
+                                scalar_type,
+                                observation_kind,
+                                shared_view,
+                                projected_identity_and_prefix_valid,
+                                has_ref_byte_region,
+                                ref_byte_region_hit_at_field,
+                                ref_byte_region_scalar_at_field,
+                                ref_byte_region_hit_at_end,
+                                ref_byte_region_scalar_at_end,
+                                tail_is_byte_array,
+                                tail_byte_array_len,
+                                tail_byte_array_index,
+                                has_primitive_at_view,
+                                has_byte_prefix_at_view,
+                                tail_is_field_leaf,
+                                tail_field_id,
+                                tail_field_namespace
+                            )
+                    },
+                false ->
+                    match st.segment_kind == WALK_SEG_FIELD {
+                        true ->
+                            match !st.field_found {
+                                true -> fail_view_resolve(),
+                                false -> {
+                                    let leaf_scalar_hit: bool = is_last && (!st.field_is_atomic || observation_kind == OBS_EXCLUSIVE_SNAPSHOT)
+                                        && st.field_has_scalar_type && st.field_scalar_type == scalar_type;
+                                    match leaf_scalar_hit {
+                                        true ->
+                                            match !projected_identity_and_prefix_valid {
+                                                true -> fail_view_resolve(),
+                                                false ->
+                                                    match has_ref_byte_region && ref_byte_region_hit_at_field {
+                                                        true ->
+                                                            match ref_byte_region_scalar_at_field != scalar_type || st.field_is_atomic {
+                                                                true -> fail_view_resolve(),
+                                                                false ->
+                                                                    ViewStorageResolveOutcome {
+                                                                        status: PSA_OK,
+                                                                        endpoint_kind: |ps|::ENDPOINT_PROJECTION,
+                                                                        field_namespace: FIELD_NS_MEMBER,
+                                                                        field_id: st.field_id,
+                                                                        element_index: 0u64,
+                                                                        shared_view: shared_view
+                                                                    }
+                                                            },
+                                                        false -> {
+                                                            let ns: u8 = match has_selected_case {
+                                                                true -> FIELD_NS_CASE_PAYLOAD,
+                                                                false -> FIELD_NS_MEMBER
+                                                            };
+                                                            ViewStorageResolveOutcome {
+                                                                status: PSA_OK,
+                                                                endpoint_kind: |ps|::ENDPOINT_SCALAR_FIELD,
+                                                                field_namespace: ns,
+                                                                field_id: st.field_id,
+                                                                element_index: 0u64,
+                                                                shared_view: shared_view
+                                                            }
+                                                        }
+                                                    }
+                                            },
+                                        false ->
+                                            match !st.field_is_structural_child {
+                                                true -> fail_view_resolve(),
+                                                false ->
+                                                    walk_scalar_view_steps_loop(
+                                                        steps,
+                                                        step_count,
+                                                        index + 1u64,
+                                                        false,
+                                                        scalar_type,
+                                                        observation_kind,
+                                                        shared_view,
+                                                        projected_identity_and_prefix_valid,
+                                                        has_ref_byte_region,
+                                                        ref_byte_region_hit_at_field,
+                                                        ref_byte_region_scalar_at_field,
+                                                        ref_byte_region_hit_at_end,
+                                                        ref_byte_region_scalar_at_end,
+                                                        tail_is_byte_array,
+                                                        tail_byte_array_len,
+                                                        tail_byte_array_index,
+                                                        has_primitive_at_view,
+                                                        has_byte_prefix_at_view,
+                                                        tail_is_field_leaf,
+                                                        tail_field_id,
+                                                        tail_field_namespace
+                                                    )
+                                            }
+                                    }
+                                }
+                            },
+                        false ->
+                            match st.segment_kind == WALK_SEG_FIXED_INDEX && !has_selected_case && st.shape_is_literal_fixed_array && st.fixed_index < st.array_length {
+                                false -> fail_view_resolve(),
+                                true ->
+                                    walk_scalar_view_steps_loop(
+                                        steps,
+                                        step_count,
+                                        index + 1u64,
+                                        false,
+                                        scalar_type,
+                                        observation_kind,
+                                        shared_view,
+                                        projected_identity_and_prefix_valid,
+                                        has_ref_byte_region,
+                                        ref_byte_region_hit_at_field,
+                                        ref_byte_region_scalar_at_field,
+                                        ref_byte_region_hit_at_end,
+                                        ref_byte_region_scalar_at_end,
+                                        tail_is_byte_array,
+                                        tail_byte_array_len,
+                                        tail_byte_array_index,
+                                        has_primitive_at_view,
+                                        has_byte_prefix_at_view,
+                                        tail_is_field_leaf,
+                                        tail_field_id,
+                                        tail_field_namespace
+                                    )
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `access.rs::resolve_scalar_view_storage` (lines 249-461).
+public machine resolve_scalar_view_storage_walk(
+    steps: @[ViewWalkStep],
+    step_count: u64,
+    scalar_type: u8,
+    observation_kind: u8,
+    projected_identity_and_prefix_valid: bool,
+    has_ref_byte_region: bool,
+    ref_byte_region_hit_at_field: bool,
+    ref_byte_region_scalar_at_field: u8,
+    ref_byte_region_hit_at_end: bool,
+    ref_byte_region_scalar_at_end: u8,
+    tail_is_byte_array: bool,
+    tail_byte_array_len: u64,
+    tail_byte_array_index: u64,
+    has_primitive_at_view: bool,
+    has_byte_prefix_at_view: bool,
+    tail_is_field_leaf: bool,
+    tail_field_id: u64,
+    tail_field_namespace: u8
+) -> ViewStorageResolveOutcome
+    requires step_count <= steps.length
+    reaches none
+{
+    let shared_view: bool = observation_kind == OBS_ORDINARY_SHARED;
+    walk_scalar_view_steps_loop(
+        steps,
+        step_count,
+        0u64,
+        false,
+        scalar_type,
+        observation_kind,
+        shared_view,
+        projected_identity_and_prefix_valid,
+        has_ref_byte_region,
+        ref_byte_region_hit_at_field,
+        ref_byte_region_scalar_at_field,
+        ref_byte_region_hit_at_end,
+        ref_byte_region_scalar_at_end,
+        tail_is_byte_array,
+        tail_byte_array_len,
+        tail_byte_array_index,
+        has_primitive_at_view,
+        has_byte_prefix_at_view,
+        tail_is_field_leaf,
+        tail_field_id,
+        tail_field_namespace
+    )
+}
+
+// Mirrors `access.rs::atomic_cell_storage` (lines 463-522).
+public machine validate_atomic_cell_storage(
+    has_view: bool,
+    view_is_aggregate: bool,
+    view_backing_matches_parent: bool,
+    atomic_cell_found: bool,
+    path_ends_with_field: bool,
+    field_identity_and_atomic_match: bool,
+    static_field_projection_found: bool,
+    path_is_empty: bool,
+    declared_shape_matches_atomic_cell: bool,
+    leaf_path_ends_with_field: bool
+) -> AtomicCellStorageOutcome
+    reaches none
+{
+    let view_ok: bool = !has_view || (view_is_aggregate && view_backing_matches_parent);
+    match !view_ok || !atomic_cell_found {
+        true -> AtomicCellStorageOutcome { status: PSA_ERR_MALFORMED, endpoint_kind: 0u8 },
+        false ->
+            match path_ends_with_field {
+                true ->
+                    match !field_identity_and_atomic_match || !static_field_projection_found {
+                        true -> AtomicCellStorageOutcome { status: PSA_ERR_MALFORMED, endpoint_kind: 0u8 },
+                        false -> AtomicCellStorageOutcome { status: PSA_OK, endpoint_kind: ATOMIC_ENDPOINT_SCALAR_FIELD }
+                    },
+                false ->
+                    match !path_is_empty || !declared_shape_matches_atomic_cell {
+                        true -> AtomicCellStorageOutcome { status: PSA_ERR_MALFORMED, endpoint_kind: 0u8 },
+                        false ->
+                            match leaf_path_ends_with_field {
+                                true -> AtomicCellStorageOutcome {
+                                        status: PSA_OK,
+                                        endpoint_kind: ATOMIC_ENDPOINT_SCALAR_LEAF_FIELD
+                                    },
+                                false ->
+                                    match !has_view {
+                                        true -> AtomicCellStorageOutcome { status: PSA_OK, endpoint_kind: ATOMIC_ENDPOINT_SCALAR },
+                                        false -> AtomicCellStorageOutcome { status: PSA_ERR_MALFORMED, endpoint_kind: 0u8 }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `access.rs::scalar_leaf_field` (lines 524-618).
+public machine resolve_scalar_leaf_field(
+    member_found: bool,
+    member_field_id: u64,
+    payload_found: bool,
+    payload_field_id: u64,
+    observation_kind: u8,
+    atomic_cell_matches_scalar: bool,
+    view_shape_is_atomic_cell: bool,
+    mutable_presentation_matches: bool,
+    has_primitive_stored_type: bool,
+    reference_view_admits: bool
+) -> ScalarLeafFieldOutcome
+    reaches none
+{
+    match member_found == payload_found {
+        true -> ScalarLeafFieldOutcome {
+                status: PSA_ERR_MALFORMED,
+                field_namespace: 0u8,
+                field_id: 0u64
+            },
+        false -> {
+            let ns: u8 = match member_found {
+                true -> FIELD_NS_MEMBER,
+                false -> FIELD_NS_CASE_PAYLOAD
+            };
+            let fid: u64 = match member_found {
+                true -> member_field_id,
+                false -> payload_field_id
+            };
+            match observation_kind == OBS_ATOMIC_EVENT {
+                true ->
+                    match !atomic_cell_matches_scalar || !view_shape_is_atomic_cell {
+                        true -> ScalarLeafFieldOutcome {
+                                status: PSA_ERR_MALFORMED,
+                                field_namespace: 0u8,
+                                field_id: 0u64
+                            },
+                        false -> ScalarLeafFieldOutcome { status: PSA_OK, field_namespace: ns, field_id: fid }
+                    },
+                false -> {
+                    let shared: bool = observation_kind == OBS_ORDINARY_SHARED;
+                    match (!shared && !mutable_presentation_matches) || !has_primitive_stored_type || !reference_view_admits {
+                        true -> ScalarLeafFieldOutcome {
+                                status: PSA_ERR_MALFORMED,
+                                field_namespace: 0u8,
+                                field_id: 0u64
+                            },
+                        false -> ScalarLeafFieldOutcome { status: PSA_OK, field_namespace: ns, field_id: fid }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `homes.rs::array_cell` (lines 4-56).
+public machine resolve_array_cell_window(
+    endpoint_kind: u8,
+    array_home_kind: u8,
+    index: u64,
+    runtime_payload_len: u64,
+    window_start: u64,
+    window_end: u64,
+    frame_array_type_matches: bool,
+    frame_array_len: u64
+) -> ArrayCellOutcome
+    reaches none
+{
+    match endpoint_kind == |ps|::ENDPOINT_OWNED_ARRAY_ELEMENT {
+        true ->
+            match !frame_array_type_matches || index >= frame_array_len {
+                true -> ArrayCellOutcome {
+                        status: PSA_ERR_MALFORMED,
+                        cell_kind: ARRAY_CELL_NONE,
+                        resolved_index: 0u64
+                    },
+                false -> ArrayCellOutcome {
+                        status: PSA_OK,
+                        cell_kind: ARRAY_CELL_FRAME,
+                        resolved_index: index
+                    }
+            },
+        false ->
+            match endpoint_kind == |ps|::ENDPOINT_ARRAY_ELEMENT {
+                false -> ArrayCellOutcome {
+                        status: PSA_OK,
+                        cell_kind: ARRAY_CELL_NONE,
+                        resolved_index: 0u64
+                    },
+                true ->
+                    match array_home_kind == ARRAY_HOME_COMPONENT {
+                        true -> ArrayCellOutcome {
+                                status: PSA_OK,
+                                cell_kind: ARRAY_CELL_NONE,
+                                resolved_index: 0u64
+                            },
+                        false ->
+                            match array_home_kind == ARRAY_HOME_RUNTIME {
+                                true ->
+                                    match index >= runtime_payload_len {
+                                        true -> ArrayCellOutcome {
+                                                status: PSA_ERR_MALFORMED,
+                                                cell_kind: ARRAY_CELL_NONE,
+                                                resolved_index: 0u64
+                                            },
+                                        false -> ArrayCellOutcome {
+                                                status: PSA_OK,
+                                                cell_kind: ARRAY_CELL_STRUCTURAL,
+                                                resolved_index: index
+                                            }
+                                    },
+                                false ->
+                                    match window_start > U64_MAX_VALUE - index {
+                                        true -> ArrayCellOutcome {
+                                                status: PSA_ERR_MALFORMED,
+                                                cell_kind: ARRAY_CELL_NONE,
+                                                resolved_index: 0u64
+                                            },
+                                        false -> {
+                                            let resolved: u64 = window_start + index;
+                                            match resolved >= window_end || !frame_array_type_matches || resolved >= frame_array_len {
+                                                true -> ArrayCellOutcome {
+                                                        status: PSA_ERR_MALFORMED,
+                                                        cell_kind: ARRAY_CELL_NONE,
+                                                        resolved_index: 0u64
+                                                    },
+                                                false -> ArrayCellOutcome {
+                                                        status: PSA_OK,
+                                                        cell_kind: ARRAY_CELL_FRAME,
+                                                        resolved_index: resolved
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `homes.rs::record_original_scalar_write` (lines 58-136).
+public machine classify_original_scalar_write(
+    endpoint_kind: u8,
+    array_element_len: u64,
+    array_element_index: u64,
+    array_cell_kind: u8,
+    frame_cell_is_resident: bool,
+    structural_capture_is_resident: bool
+) -> u8
+    reaches none
+{
+    match endpoint_kind == |ps|::ENDPOINT_PROJECTION || endpoint_kind == |ps|::ENDPOINT_SCALAR || endpoint_kind == |ps|::ENDPOINT_SCALAR_FIELD {
+        true -> PSA_OK,
+        false ->
+            match endpoint_kind == |ps|::ENDPOINT_REPRESENTATION_BYTE || endpoint_kind == |ps|::ENDPOINT_CASE_TAG_BYTE || endpoint_kind == |ps|::ENDPOINT_VIEW_BYTE {
+                true -> PSA_ERR_MALFORMED,
+                false -> {
+                    let bounds_ok: bool = endpoint_kind != |ps|::ENDPOINT_ARRAY_ELEMENT || array_element_index < array_element_len;
+                    match !bounds_ok {
+                        true -> PSA_ERR_MALFORMED,
+                        false ->
+                            match array_cell_kind == ARRAY_CELL_FRAME {
+                                true ->
+                                    match frame_cell_is_resident {
+                                        true -> PSA_OK,
+                                        false -> PSA_ERR_LOST_RESIDENT_CELL
+                                    },
+                                false ->
+                                    match array_cell_kind == ARRAY_CELL_STRUCTURAL {
+                                        true ->
+                                            match structural_capture_is_resident {
+                                                true -> PSA_OK,
+                                                false -> PSA_ERR_LOST_RESIDENT_CELL
+                                            },
+                                        false -> PSA_ERR_MALFORMED
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `homes.rs::capture_primitive_loan` parameter & existing-loan reborrow checks (lines 137-178).
+public machine validate_capture_primitive_loan_reborrow(
+    param_is_primitive_scalar: bool,
+    param_access: u8,
+    arg_access: u8,
+    param_multiplicity: u8,
+    has_existing_loan: bool,
+    existing_referent_matches: bool,
+    existing_type_matches: bool,
+    existing_loan_access: u8
+) -> u8
+    reaches none
+{
+    let param_borrow_ok: bool = param_access == ACCESS_SHARED_BORROW || param_access == ACCESS_MUTABLE_BORROW || param_access == ACCESS_WRITE_ONLY_BORROW;
+    match !param_is_primitive_scalar || param_access != arg_access || !param_borrow_ok || param_multiplicity != MULT_UNRESTRICTED {
+        true -> PSA_ERR_MALFORMED,
+        false ->
+            match !has_existing_loan {
+                true -> PSA_OK,
+                false -> {
+                    let forbidden_escalation: bool = (param_access != ACCESS_SHARED_BORROW && existing_loan_access == ACCESS_SHARED_BORROW) || (param_access == ACCESS_SHARED_BORROW
+                        && existing_loan_access == ACCESS_WRITE_ONLY_BORROW) || (param_access == ACCESS_MUTABLE_BORROW && existing_loan_access == ACCESS_WRITE_ONLY_BORROW);
+                    match !existing_referent_matches || !existing_type_matches || forbidden_escalation {
+                        true -> PSA_ERR_MALFORMED,
+                        false -> PSA_OK
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `homes.rs::bound_byte_element_storage` (lines 370-436).
+public machine resolve_bound_byte_element_storage(
+    index: u64,
+    descriptor_len: u64,
+    binding_kind: u8,
+    representation_access_covers: bool,
+    requested_access: u8,
+    mutable_array_extent_matches: bool,
+    mutable_array_offset: u64
+) -> ByteElementStorageOutcome
+    reaches none
+{
+    match index >= descriptor_len {
+        true -> ByteElementStorageOutcome {
+                status: PSA_ERR_MALFORMED,
+                endpoint_kind: 0u8,
+                resolved_index: 0u64
+            },
+        false ->
+            match binding_kind == BYTE_BINDING_REPRESENTATION {
+                true ->
+                    match representation_access_covers {
+                        false -> ByteElementStorageOutcome {
+                                status: PSA_ERR_MALFORMED,
+                                endpoint_kind: 0u8,
+                                resolved_index: 0u64
+                            },
+                        true -> ByteElementStorageOutcome {
+                                status: PSA_OK,
+                                endpoint_kind: |ps|::ENDPOINT_REPRESENTATION_BYTE,
+                                resolved_index: index
+                            }
+                    },
+                false ->
+                    match binding_kind == BYTE_BINDING_IMMUTABLE || binding_kind == BYTE_BINDING_MUTABLE_FIELD || binding_kind == BYTE_BINDING_MUTABLE_OWNER {
+                        true ->
+                            match requested_access == ACCESS_SHARED_BORROW {
+                                false -> ByteElementStorageOutcome {
+                                        status: PSA_ERR_MALFORMED,
+                                        endpoint_kind: 0u8,
+                                        resolved_index: 0u64
+                                    },
+                                true -> ByteElementStorageOutcome {
+                                        status: PSA_OK,
+                                        endpoint_kind: |ps|::ENDPOINT_VIEW_BYTE,
+                                        resolved_index: index
+                                    }
+                            },
+                        false ->
+                            match binding_kind == BYTE_BINDING_MUTABLE_ARRAY && mutable_array_extent_matches && mutable_array_offset <= U64_MAX_VALUE - index {
+                                false -> ByteElementStorageOutcome {
+                                        status: PSA_ERR_MALFORMED,
+                                        endpoint_kind: 0u8,
+                                        resolved_index: 0u64
+                                    },
+                                true ->
+                                    ByteElementStorageOutcome {
+                                        status: PSA_OK,
+                                        endpoint_kind: |ps|::ENDPOINT_ARRAY_ELEMENT,
+                                        resolved_index: mutable_array_offset + index
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `homes.rs::live_structural_type` (lines 438-453).
+public machine resolve_live_structural_type(
+    has_structural_value: bool,
+    structural_value_type: u64,
+    has_scalar_array: bool,
+    scalar_array_type: u64
+) -> LiveStructuralTypeOutcome
+    reaches none
+{
+    match has_structural_value {
+        true ->
+            match has_scalar_array {
+                true -> LiveStructuralTypeOutcome { status: PSA_ERR_MALFORMED, structural_type: 0u64 },
+                false -> LiveStructuralTypeOutcome { status: PSA_OK, structural_type: structural_value_type }
+            },
+        false ->
+            match has_scalar_array {
+                true -> LiveStructuralTypeOutcome { status: PSA_OK, structural_type: scalar_array_type },
+                false -> LiveStructuralTypeOutcome { status: PSA_ERR_PLACE_MISSING, structural_type: 0u64 }
+            }
+    }
+}
+
+// Mirrors `homes.rs::primitive_home_contract` (lines 727-846).
+public machine evaluate_primitive_home_contract(
+    input: PrimitiveHomeContractInput
+) -> PrimitiveHomeContractOutcome
+    reaches none
+{
+    let fail: PrimitiveHomeContractOutcome = PrimitiveHomeContractOutcome {
+        status: PSA_ERR_MALFORMED,
+        structural_type: 0u64,
+        shared_view: false
+    };
+    match input.candidate_structural_type != input.home_structural_type {
+        true -> fail,
+        false ->
+            match input.home_kind == HOME_KIND_LOCAL {
+                true -> PrimitiveHomeContractOutcome {
+                        status: PSA_OK,
+                        structural_type: input.candidate_structural_type,
+                        shared_view: false
+                    },
+                false ->
+                    match input.home_kind == HOME_KIND_BYTE_LITERAL {
+                        true ->
+                            match input.writing {
+                                true -> fail,
+                                false -> PrimitiveHomeContractOutcome {
+                                        status: PSA_OK,
+                                        structural_type: input.candidate_structural_type,
+                                        shared_view: true
+                                    }
+                            },
+                        false ->
+                            match input.home_kind == HOME_KIND_PARAMETER {
+                                true -> {
+                                    let access_ok: bool = (!input.path_is_empty && input.param_access == ACCESS_OWNED) || match input.writing {
+                                        true -> is_exclusive_borrow(input.param_access),
+                                        false -> is_reading_borrow(input.param_access)
+                                    };
+                                    let write_ok: bool = !input.writing || (input.param_preserves_custody && input.preserves_domains);
+                                    match access_ok && write_ok {
+                                        false -> fail,
+                                        true ->
+                                            PrimitiveHomeContractOutcome {
+                                                status: PSA_OK,
+                                                structural_type: input.candidate_structural_type,
+                                                shared_view: input.param_access == ACCESS_SHARED_BORROW
+                                            }
+                                    }
+                                },
+                                false ->
+                                    match input.home_kind == HOME_KIND_OP_RESULT {
+                                        false -> fail,
+                                        true ->
+                                            match input.writing && input.path_is_empty {
+                                                true -> fail,
+                                                false -> {
+                                                    let write_ok: bool = !input.writing || ((input.result_claims_empty || input.path_contains_referent)
+                                                        && input.preserves_domains);
+                                                    match write_ok {
+                                                        false -> fail,
+                                                        true ->
+                                                            PrimitiveHomeContractOutcome {
+                                                                status: PSA_OK,
+                                                                structural_type: input.candidate_structural_type,
+                                                                shared_view: false
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `homes.rs::aggregate_view_primitive_access` encoding attachment (lines 664-683).
+public machine resolve_aggregate_view_scalar_encoding(
+    existing_encoding: |ps|::PrimitiveStorageEncoding,
+    stored_stored_scalar: u8,
+    stored_logical_scalar: u8,
+    observed_stored_scalar: u8,
+    observed_logical_scalar: u8,
+    view_is_compatible: bool
+) -> AggregateViewEncodingOutcome
+    reaches none
+{
+    match (existing_encoding.has_encoding && existing_encoding.stored_scalar_type != stored_stored_scalar) || !view_is_compatible {
+        true -> AggregateViewEncodingOutcome { status: PSA_ERR_MALFORMED, encoding: existing_encoding },
+        false ->
+            match stored_stored_scalar != stored_logical_scalar || observed_logical_scalar != stored_logical_scalar || observed_stored_scalar != stored_stored_scalar {
+                true ->
+                    AggregateViewEncodingOutcome {
+                        status: PSA_OK,
+                        encoding: |ps|::PrimitiveStorageEncoding {
+                            has_encoding: true,
+                            view_scalar_type: observed_stored_scalar,
+                            stored_scalar_type: stored_stored_scalar
+                        }
+                    },
+                false -> AggregateViewEncodingOutcome { status: PSA_OK, encoding: existing_encoding }
+            }
+    }
+}

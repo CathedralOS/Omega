@@ -2,6 +2,7 @@ use activation_storage.omg as act;
 use runtime_indexes.omg as ridx;
 use overlay.omg as ovl;
 use primitive_storage.omg as ps;
+use primitive_storage_access.omg as psa;
 use aggregate_projection.omg as agp;
 
 public trait InterpreterMemoryPrimitivesExtraTests {
@@ -723,4 +724,290 @@ public machine test_encoded_boolean_and_width_checks()
     expect_true(|ps|::scalar_reference_observation(@wider, @cells).status == |ps|::STORAGE_ERROR_SCALAR_RANGE);
     let invalid: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_BOOL, |ps|::SCALAR_TYPE_U16);
     expect_true(|ps|::scalar_reference_observation(@invalid, @cells).status == |ps|::STORAGE_ERROR_TYPE_MISMATCH);
+}
+
+public machine test_primitive_storage_access_array_offsets_view_walk_and_atomics()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap
+{
+    // 1. Multi-dimensional scalar array leaf offset: [2][3] -> (1, 2) = 1*3 + 2 = 5.
+    let dims: [|psa|::FixedArrayStepSpec; 2] = [
+        |psa|::FixedArrayStepSpec {
+            is_fixed_index_segment: true,
+            is_literal_fixed_array: true,
+            index: 1u64,
+            length: 2u64,
+            leaf_count: 3u64
+        },
+        |psa|::FixedArrayStepSpec {
+            is_fixed_index_segment: true,
+            is_literal_fixed_array: true,
+            index: 2u64,
+            length: 3u64,
+            leaf_count: 1u64
+        }
+    ];
+    let leaf: |psa|::ArrayLeafOffsetOutcome = |psa|::compute_scalar_array_leaf_offset(@dims[..], 2u64, true, false, 6u64, true);
+    expect_true(leaf.status == |psa|::PSA_OK && leaf.leaf_offset == 5u64);
+    expect_true(|psa|::compute_scalar_array_leaf_offset(@dims[..], 2u64, true, true, 6u64, true).status == |psa|::PSA_ERR_MALFORMED);
+    expect_true(|psa|::compute_scalar_array_leaf_offset(@dims[..], 2u64, true, false, 5u64, true).status == |psa|::PSA_ERR_MALFORMED);
+
+    // 2. Primitive loan access & boundary scalar observation classification.
+    expect_true(|psa|::validate_primitive_loan_access(true, true, true, true, true, |psa|::MULT_UNRESTRICTED, true, |psa|::ACCESS_WRITE_ONLY_BORROW) == |psa|::PSA_OK);
+    expect_true(|psa|::validate_primitive_loan_access(true, true, true, true, true, |psa|::MULT_UNRESTRICTED, false, |psa|::ACCESS_WRITE_ONLY_BORROW) == |psa|::PSA_ERR_MALFORMED);
+    expect_true(|psa|::validate_primitive_loan_access(true, true, true, true, true, |psa|::MULT_UNRESTRICTED, true, |psa|::ACCESS_SHARED_BORROW) == |psa|::PSA_ERR_MALFORMED);
+    expect_true(|psa|::classify_boundary_scalar_observation(|psa|::ACCESS_OWNED).observation_kind == |psa|::OBS_OWNED_SNAPSHOT);
+    expect_true(|psa|::classify_boundary_scalar_observation(|psa|::ACCESS_MUTABLE_BORROW).observation_kind == |psa|::OBS_EXCLUSIVE_SNAPSHOT);
+    expect_true(|psa|::classify_boundary_scalar_observation(|psa|::ACCESS_SHARED_BORROW).observation_kind == |psa|::OBS_ORDINARY_SHARED);
+    expect_true(|psa|::classify_boundary_scalar_observation(|psa|::ACCESS_WRITE_ONLY_BORROW).status == |psa|::PSA_ERR_MALFORMED);
+
+    // 3. Canonical scalar view walk: Case(7) -> Field(42, u32) resolves to CASE_PAYLOAD scalar field;
+    //    atomic field refused for OrdinaryReference, allowed for ExclusiveSnapshot.
+    let steps: [|psa|::ViewWalkStep; 2] = [
+        |psa|::ViewWalkStep {
+            segment_kind: |psa|::WALK_SEG_CASE,
+            shape_is_sum_or_mixed: true,
+            case_matches_actual: true,
+            case_found: true,
+            case_id: 7u64,
+            field_found: false,
+            field_id: 0u64,
+            field_is_atomic: false,
+            field_has_scalar_type: false,
+            field_scalar_type: 0u8,
+            field_is_structural_child: false,
+            shape_is_literal_fixed_array: false,
+            fixed_index: 0u64,
+            array_length: 0u64
+        },
+        |psa|::ViewWalkStep {
+            segment_kind: |psa|::WALK_SEG_FIELD,
+            shape_is_sum_or_mixed: false,
+            case_matches_actual: false,
+            case_found: false,
+            case_id: 0u64,
+            field_found: true,
+            field_id: 42u64,
+            field_is_atomic: false,
+            field_has_scalar_type: true,
+            field_scalar_type: |ps|::SCALAR_TYPE_U32,
+            field_is_structural_child: false,
+            shape_is_literal_fixed_array: false,
+            fixed_index: 0u64,
+            array_length: 0u64
+        }
+    ];
+    let walk_ok: |psa|::ViewStorageResolveOutcome = |psa|::resolve_scalar_view_storage_walk(
+        @steps[..],
+        2u64,
+        |ps|::SCALAR_TYPE_U32,
+        |psa|::OBS_ORDINARY_SHARED,
+        true,
+        false,
+        false,
+        0u8,
+        false,
+        0u8,
+        false,
+        0u64,
+        0u64,
+        false,
+        false,
+        false,
+        0u64,
+        0u8
+    );
+    expect_true(walk_ok.status == |psa|::PSA_OK && walk_ok.endpoint_kind == |ps|::ENDPOINT_SCALAR_FIELD && walk_ok.field_namespace == |psa|::FIELD_NS_CASE_PAYLOAD
+        && walk_ok.field_id == 42u64 && walk_ok.shared_view);
+
+    mutable atomic_steps: [|psa|::ViewWalkStep; 2] = steps;
+    atomic_steps[1u64].field_is_atomic = true;
+    expect_true(|psa|::resolve_scalar_view_storage_walk(
+        @atomic_steps[..],
+        2u64,
+        |ps|::SCALAR_TYPE_U32,
+        |psa|::OBS_ORDINARY_SHARED,
+        true,
+        false,
+        false,
+        0u8,
+        false,
+        0u8,
+        false,
+        0u64,
+        0u64,
+        false,
+        false,
+        false,
+        0u64,
+        0u8
+    ).status == |psa|::PSA_ERR_MALFORMED);
+    expect_true(|psa|::resolve_scalar_view_storage_walk(
+        @atomic_steps[..],
+        2u64,
+        |ps|::SCALAR_TYPE_U32,
+        |psa|::OBS_EXCLUSIVE_SNAPSHOT,
+        true,
+        false,
+        false,
+        0u8,
+        false,
+        0u8,
+        false,
+        0u64,
+        0u64,
+        false,
+        false,
+        false,
+        0u64,
+        0u8
+    ).status == |psa|::PSA_OK);
+
+    // 4. Atomic cell storage & scalar leaf field member/payload XOR disambiguation.
+    expect_true(|psa|::validate_atomic_cell_storage(false, false, false, true, true, true, true, false, false, false).endpoint_kind == |psa|::ATOMIC_ENDPOINT_SCALAR_FIELD);
+    expect_true(|psa|::validate_atomic_cell_storage(true, true, true, true, false, false, false, true, true, false).status == |psa|::PSA_ERR_MALFORMED);
+    let leaf_ok: |psa|::ScalarLeafFieldOutcome = |psa|::resolve_scalar_leaf_field(
+        true,
+        11u64,
+        false,
+        0u64,
+        |psa|::OBS_ORDINARY_SHARED,
+        false,
+        false,
+        false,
+        true,
+        true
+    );
+    expect_true(leaf_ok.status == |psa|::PSA_OK && leaf_ok.field_namespace == |psa|::FIELD_NS_MEMBER && leaf_ok.field_id == 11u64);
+    // Ambiguous member + payload rejected.
+    expect_true(|psa|::resolve_scalar_leaf_field(true, 11u64, true, 12u64, |psa|::OBS_ORDINARY_SHARED, false, false, false, true, true).status == |psa|::PSA_ERR_MALFORMED);
+}
+
+public machine test_primitive_storage_homes_windows_reborrow_and_contracts()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap
+{
+    // 1. Array cell window resolution & original scalar write classification.
+    let frame_cell: |psa|::ArrayCellOutcome = |psa|::resolve_array_cell_window(
+        |ps|::ENDPOINT_ARRAY_ELEMENT,
+        |psa|::ARRAY_HOME_FRAME,
+        2u64,
+        0u64,
+        4u64,
+        8u64,
+        true,
+        16u64
+    );
+    expect_true(frame_cell.status == |psa|::PSA_OK && frame_cell.cell_kind == |psa|::ARRAY_CELL_FRAME && frame_cell.resolved_index == 6u64);
+    expect_true(|psa|::resolve_array_cell_window(|ps|::ENDPOINT_ARRAY_ELEMENT, |psa|::ARRAY_HOME_FRAME, 4u64, 0u64, 4u64, 8u64, true, 16u64).status == |psa|::PSA_ERR_MALFORMED);
+    expect_true(|psa|::classify_original_scalar_write(|ps|::ENDPOINT_ARRAY_ELEMENT, 8u64, 2u64, |psa|::ARRAY_CELL_FRAME, true, false) == |psa|::PSA_OK);
+    expect_true(|psa|::classify_original_scalar_write(|ps|::ENDPOINT_ARRAY_ELEMENT, 8u64, 2u64, |psa|::ARRAY_CELL_FRAME, false, false) == |psa|::PSA_ERR_LOST_RESIDENT_CELL);
+    expect_true(|psa|::classify_original_scalar_write(|ps|::ENDPOINT_VIEW_BYTE, 8u64, 2u64, |psa|::ARRAY_CELL_NONE, false, false) == |psa|::PSA_ERR_MALFORMED);
+
+    // 2. Primitive loan reborrow lattice: Mutable -> Shared/WriteOnly allowed; Shared -> Mutable and WriteOnly -> Shared/Mutable refused.
+    expect_true(|psa|::validate_capture_primitive_loan_reborrow(
+        true,
+        |psa|::ACCESS_SHARED_BORROW,
+        |psa|::ACCESS_SHARED_BORROW,
+        |psa|::MULT_UNRESTRICTED,
+        true,
+        true,
+        true,
+        |psa|::ACCESS_MUTABLE_BORROW
+    ) == |psa|::PSA_OK);
+    expect_true(|psa|::validate_capture_primitive_loan_reborrow(
+        true,
+        |psa|::ACCESS_WRITE_ONLY_BORROW,
+        |psa|::ACCESS_WRITE_ONLY_BORROW,
+        |psa|::MULT_UNRESTRICTED,
+        true,
+        true,
+        true,
+        |psa|::ACCESS_MUTABLE_BORROW
+    ) == |psa|::PSA_OK);
+    expect_true(|psa|::validate_capture_primitive_loan_reborrow(
+        true,
+        |psa|::ACCESS_MUTABLE_BORROW,
+        |psa|::ACCESS_MUTABLE_BORROW,
+        |psa|::MULT_UNRESTRICTED,
+        true,
+        true,
+        true,
+        |psa|::ACCESS_SHARED_BORROW
+    ) == |psa|::PSA_ERR_MALFORMED);
+    expect_true(|psa|::validate_capture_primitive_loan_reborrow(
+        true,
+        |psa|::ACCESS_SHARED_BORROW,
+        |psa|::ACCESS_SHARED_BORROW,
+        |psa|::MULT_UNRESTRICTED,
+        true,
+        true,
+        true,
+        |psa|::ACCESS_WRITE_ONLY_BORROW
+    ) == |psa|::PSA_ERR_MALFORMED);
+
+    // 3. Bound byte element storage & live structural type XOR.
+    let ma_elem: |psa|::ByteElementStorageOutcome = |psa|::resolve_bound_byte_element_storage(
+        3u64,
+        8u64,
+        |psa|::BYTE_BINDING_MUTABLE_ARRAY,
+        false,
+        |psa|::ACCESS_MUTABLE_BORROW,
+        true,
+        10u64
+    );
+    expect_true(ma_elem.status == |psa|::PSA_OK && ma_elem.endpoint_kind == |ps|::ENDPOINT_ARRAY_ELEMENT && ma_elem.resolved_index == 13u64);
+    expect_true(|psa|::resolve_bound_byte_element_storage(3u64, 8u64, |psa|::BYTE_BINDING_IMMUTABLE, false, |psa|::ACCESS_MUTABLE_BORROW, false, 0u64).status == |psa|::PSA_ERR_MALFORMED);
+    expect_true(|psa|::resolve_live_structural_type(false, 0u64, false, 0u64).status == |psa|::PSA_ERR_PLACE_MISSING);
+    expect_true(|psa|::resolve_live_structural_type(true, 5u64, true, 5u64).status == |psa|::PSA_ERR_MALFORMED);
+    expect_true(|psa|::resolve_live_structural_type(false, 0u64, true, 9u64).structural_type == 9u64);
+
+    // 4. Primitive home contract & aggregate view encoding attachment.
+    let lit_read: |psa|::PrimitiveHomeContractInput = |psa|::PrimitiveHomeContractInput {
+        home_structural_type: 7u64,
+        writing: false,
+        path_is_empty: false,
+        path_contains_referent: false,
+        home_kind: |psa|::HOME_KIND_BYTE_LITERAL,
+        candidate_structural_type: 7u64,
+        param_access: 0u8,
+        param_preserves_custody: false,
+        result_claims_empty: true,
+        preserves_domains: true
+    };
+    let lit_ok: |psa|::PrimitiveHomeContractOutcome = |psa|::evaluate_primitive_home_contract(lit_read);
+    expect_true(lit_ok.status == |psa|::PSA_OK && lit_ok.shared_view);
+    mutable lit_write: |psa|::PrimitiveHomeContractInput = lit_read;
+    lit_write.writing = true;
+    expect_true(|psa|::evaluate_primitive_home_contract(lit_write).status == |psa|::PSA_ERR_MALFORMED);
+
+    let op_write_ref: |psa|::PrimitiveHomeContractInput = |psa|::PrimitiveHomeContractInput {
+        home_structural_type: 7u64,
+        writing: true,
+        path_is_empty: false,
+        path_contains_referent: true,
+        home_kind: |psa|::HOME_KIND_OP_RESULT,
+        candidate_structural_type: 7u64,
+        param_access: 0u8,
+        param_preserves_custody: false,
+        result_claims_empty: false,
+        preserves_domains: true
+    };
+    expect_true(|psa|::evaluate_primitive_home_contract(op_write_ref).status == |psa|::PSA_OK);
+
+    let no_enc: |ps|::PrimitiveStorageEncoding = |ps|::PrimitiveStorageEncoding {
+        has_encoding: false,
+        view_scalar_type: 0u8,
+        stored_scalar_type: 0u8
+    };
+    let enc_out: |psa|::AggregateViewEncodingOutcome = |psa|::resolve_aggregate_view_scalar_encoding(
+        no_enc,
+        |ps|::SCALAR_TYPE_U16,
+        |ps|::SCALAR_TYPE_U16,
+        |ps|::SCALAR_TYPE_I16,
+        |ps|::SCALAR_TYPE_I32,
+        true
+    );
+    expect_true(enc_out.status == |psa|::PSA_OK && enc_out.encoding.has_encoding && enc_out.encoding.stored_scalar_type == |ps|::SCALAR_TYPE_U16
+        && enc_out.encoding.view_scalar_type == |ps|::SCALAR_TYPE_I16);
 }
