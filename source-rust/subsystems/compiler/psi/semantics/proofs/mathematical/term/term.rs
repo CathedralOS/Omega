@@ -892,6 +892,19 @@ impl TermInternTable {
         self.slots = next;
     }
 
+    #[inline]
+    fn clear_retain_capacity(&mut self) {
+        if self.slots.len() > 2048 {
+            self.slots = Vec::new();
+            self.len = 0;
+            return;
+        }
+        if self.len != 0 {
+            self.slots.fill([0u32; 2]);
+            self.len = 0;
+        }
+    }
+
     fn iter_indices(&self) -> impl Iterator<Item = u32> + '_ {
         self.slots
             .iter()
@@ -1103,6 +1116,19 @@ impl BinaryInternTable {
             next[pos] = slot;
         }
         self.slots = next;
+    }
+
+    #[inline]
+    fn clear_retain_capacity(&mut self) {
+        if self.slots.len() > 2048 {
+            self.slots = Vec::new();
+            self.len = 0;
+            return;
+        }
+        if self.len != 0 {
+            self.slots.fill([0u32; 3]);
+            self.len = 0;
+        }
     }
 
     fn iter_slots(&self) -> impl Iterator<Item = [u32; 3]> + '_ {
@@ -1437,35 +1463,83 @@ impl TermArena {
     /// Creates a fresh delta arena sharing `prefix` without copying any of its
     /// terms, binding summaries, or hash-consing table.
     pub(crate) fn from_frozen_prefix(prefix: Arc<FrozenTermPrefix>) -> Self {
-        let prefix_id = prefix.prefix_id;
-        let base_len = prefix.terms.len() as u32;
-        let cached_two = prefix.cached_two;
-        let cached_two_zero = prefix.cached_two_zero;
-        let cached_two_one = prefix.cached_two_one;
-        let cached_empty = prefix.cached_empty;
-        let cached_type_zero = prefix.cached_type_zero;
-        let cached_strict_zero = prefix.cached_strict_zero;
-        let cached_vars = prefix.cached_vars;
-        let mut binding_requirements = Vec::with_capacity(65);
-        binding_requirements.push(BindingSummary::NONE);
-        Self {
-            base: Some(prefix),
-            base_len,
+        let mut arena = Self {
+            base: None,
+            base_len: 0,
             terms: Arena::with_capacity(64),
-            binding_requirements,
+            binding_requirements: Vec::with_capacity(65),
             intern: TermInternTable::default(),
             binary_intern: BinaryInternTable::default(),
             all_valid_and_interned: true,
-            prefix_id,
-            cached_two,
-            cached_two_zero,
-            cached_two_one,
-            cached_empty,
-            cached_type_zero,
-            cached_strict_zero,
-            cached_vars,
+            prefix_id: 0,
+            cached_two: None,
+            cached_two_zero: None,
+            cached_two_one: None,
+            cached_empty: None,
+            cached_type_zero: None,
+            cached_strict_zero: None,
+            cached_vars: [None; 16],
             zero_level_constants: Vec::new(),
+        };
+        arena.reset_to_frozen_prefix(prefix);
+        arena
+    }
+
+    /// Clears local delta terms and intern tables while keeping the current
+    /// frozen prefix binding and bounded buffer capacities.
+    pub fn clear_local_terms_retain_capacity(&mut self) {
+        if self.terms.len() > 2048 {
+            self.terms = Arena::with_capacity(64);
+        } else {
+            self.terms.reset_retain_capacity();
         }
+        if self.binding_requirements.capacity() > 2048 {
+            self.binding_requirements = Vec::with_capacity(65);
+        } else {
+            self.binding_requirements.clear();
+        }
+        self.binding_requirements.push(BindingSummary::NONE);
+        self.intern.clear_retain_capacity();
+        self.binary_intern.clear_retain_capacity();
+        if self.zero_level_constants.capacity() > 512 {
+            self.zero_level_constants = Vec::new();
+        } else {
+            self.zero_level_constants.clear();
+        }
+    }
+
+    /// Resets this delta arena to share `prefix`, reusing its local backing
+    /// buffers instead of reallocating or growing hash-consing tables per proof.
+    pub(crate) fn reset_to_frozen_prefix(&mut self, prefix: Arc<FrozenTermPrefix>) {
+        self.clear_local_terms_retain_capacity();
+        self.prefix_id = prefix.prefix_id;
+        self.base_len = prefix.terms.len() as u32;
+        self.cached_two = prefix.cached_two;
+        self.cached_two_zero = prefix.cached_two_zero;
+        self.cached_two_one = prefix.cached_two_one;
+        self.cached_empty = prefix.cached_empty;
+        self.cached_type_zero = prefix.cached_type_zero;
+        self.cached_strict_zero = prefix.cached_strict_zero;
+        self.cached_vars = prefix.cached_vars;
+        self.base = Some(prefix);
+        self.all_valid_and_interned = true;
+    }
+
+    /// Resets this arena to an empty, valid, hash-consed state while retaining
+    /// its local backing buffers up to a bounded cap.
+    pub fn reset_empty(&mut self) {
+        self.clear_local_terms_retain_capacity();
+        self.base = None;
+        self.base_len = 0;
+        self.prefix_id = 0;
+        self.all_valid_and_interned = true;
+        self.cached_two = None;
+        self.cached_two_zero = None;
+        self.cached_two_one = None;
+        self.cached_empty = None;
+        self.cached_type_zero = None;
+        self.cached_strict_zero = None;
+        self.cached_vars = [None; 16];
     }
 
     #[inline]
@@ -1627,41 +1701,37 @@ impl TermArena {
     }
 
     #[inline]
-    pub(crate) fn insert_apply(
-        &mut self,
-        function: TermHandle,
-        argument: TermHandle,
-    ) -> TermHandle {
+    pub fn insert_apply(&mut self, function: TermHandle, argument: TermHandle) -> TermHandle {
         self.insert_interned_binary_kind(BINARY_KIND_APPLY, function, argument, 0)
     }
 
     #[inline]
-    pub(crate) fn insert_pi(&mut self, domain: TermHandle, codomain: TermHandle) -> TermHandle {
+    pub fn insert_pi(&mut self, domain: TermHandle, codomain: TermHandle) -> TermHandle {
         self.insert_interned_binary_kind(BINARY_KIND_PI, domain, codomain, 1)
     }
 
     #[inline]
-    pub(crate) fn insert_lambda(&mut self, domain: TermHandle, body: TermHandle) -> TermHandle {
+    pub fn insert_lambda(&mut self, domain: TermHandle, body: TermHandle) -> TermHandle {
         self.insert_interned_binary_kind(BINARY_KIND_LAMBDA, domain, body, 1)
     }
 
     #[inline]
-    pub(crate) fn insert_refl(&mut self, ty: TermHandle, value: TermHandle) -> TermHandle {
+    pub fn insert_refl(&mut self, ty: TermHandle, value: TermHandle) -> TermHandle {
         self.insert_interned_binary_kind(BINARY_KIND_REFL, ty, value, 0)
     }
 
     #[inline]
-    pub(crate) fn insert_sigma(&mut self, domain: TermHandle, codomain: TermHandle) -> TermHandle {
+    pub fn insert_sigma(&mut self, domain: TermHandle, codomain: TermHandle) -> TermHandle {
         self.insert_interned_binary_kind(BINARY_KIND_SIGMA, domain, codomain, 1)
     }
 
     #[inline]
-    pub(crate) fn insert_pair(&mut self, first: TermHandle, second: TermHandle) -> TermHandle {
+    pub fn insert_pair(&mut self, first: TermHandle, second: TermHandle) -> TermHandle {
         self.insert_interned_binary_kind(BINARY_KIND_PAIR, first, second, 0)
     }
 
     #[inline]
-    pub(crate) fn insert_variable(&mut self, index: u32) -> TermHandle {
+    pub fn insert_variable(&mut self, index: u32) -> TermHandle {
         if self.all_valid_and_interned
             && let Some(&Some(handle)) = self.cached_vars.get(index as usize)
         {
@@ -1671,7 +1741,28 @@ impl TermArena {
     }
 
     #[inline]
-    pub(crate) fn insert_two(&mut self) -> TermHandle {
+    pub fn insert_constant(&mut self, declaration: u32) -> TermHandle {
+        if self.all_valid_and_interned {
+            let slot = declaration as usize;
+            let base_zlc_len = self.base_zero_level_constants_len();
+            if slot < base_zlc_len {
+                if let Some(base) = &self.base
+                    && let Some(handle) = base.zero_level_constants[slot]
+                {
+                    return handle;
+                }
+            } else if let Some(&Some(handle)) = self.zero_level_constants.get(slot - base_zlc_len) {
+                return handle;
+            }
+        }
+        self.insert(Term::Constant {
+            declaration,
+            levels: Vec::new(),
+        })
+    }
+
+    #[inline]
+    pub fn insert_two(&mut self) -> TermHandle {
         if self.all_valid_and_interned
             && let Some(handle) = self.cached_two
         {
@@ -1681,7 +1772,7 @@ impl TermArena {
     }
 
     #[inline]
-    pub(crate) fn insert_two_zero(&mut self) -> TermHandle {
+    pub fn insert_two_zero(&mut self) -> TermHandle {
         if self.all_valid_and_interned
             && let Some(handle) = self.cached_two_zero
         {
@@ -1691,7 +1782,7 @@ impl TermArena {
     }
 
     #[inline]
-    pub(crate) fn insert_two_one(&mut self) -> TermHandle {
+    pub fn insert_two_one(&mut self) -> TermHandle {
         if self.all_valid_and_interned
             && let Some(handle) = self.cached_two_one
         {
@@ -1701,7 +1792,7 @@ impl TermArena {
     }
 
     #[inline]
-    pub(crate) fn insert_type_zero(&mut self) -> TermHandle {
+    pub fn insert_type_zero(&mut self) -> TermHandle {
         if self.all_valid_and_interned
             && let Some(handle) = self.cached_type_zero
         {
@@ -1711,7 +1802,7 @@ impl TermArena {
     }
 
     #[inline]
-    pub(crate) fn insert_strict_zero(&mut self) -> TermHandle {
+    pub fn insert_strict_zero(&mut self) -> TermHandle {
         if self.all_valid_and_interned
             && let Some(handle) = self.cached_strict_zero
         {

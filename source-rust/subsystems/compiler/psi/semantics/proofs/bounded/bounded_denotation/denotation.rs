@@ -116,6 +116,66 @@ impl<K: Eq + Hash, V> FlatIndexMap<K, V> {
         }
     }
 
+    #[inline]
+    pub(super) fn clear(&mut self) {
+        if self.entries.is_empty() {
+            return;
+        }
+        if self.entries.capacity() > 256 || self.buckets.len() > 512 {
+            self.entries = Vec::new();
+            self.buckets = Vec::new();
+            return;
+        }
+        self.entries.clear();
+        if !self.buckets.is_empty() {
+            self.buckets.fill(0);
+        }
+    }
+
+    #[inline]
+    pub(super) fn get_or_insert_with_hash(
+        &mut self,
+        hash: u64,
+        key: &K,
+        make_key: impl FnOnce() -> K,
+        make_value: impl FnOnce() -> V,
+    ) -> &V {
+        if self.buckets.is_empty() {
+            if let Some(pos) = self
+                .entries
+                .iter()
+                .position(|(entry_hash, existing, _)| *entry_hash == hash && existing == key)
+            {
+                return &self.entries[pos].2;
+            }
+            if self.entries.len() < Self::LINEAR_LIMIT {
+                self.entries.push((hash, make_key(), make_value()));
+                return &self.entries.last().expect("entry just pushed").2;
+            }
+            self.grow(16);
+        }
+        if (self.entries.len() + 1) * 10 >= self.buckets.len() * 7 {
+            self.grow(self.buckets.len() * 2);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = (hash as usize) & mask;
+        loop {
+            let bucket = self.buckets[slot];
+            if bucket == 0 {
+                self.entries.push((hash, make_key(), make_value()));
+                debug_assert!(self.entries.len() <= u32::MAX as usize);
+                self.buckets[slot] = self.entries.len() as u32;
+                return &self.entries.last().expect("entry just pushed").2;
+            }
+            let idx = (bucket - 1) as usize;
+            let (entry_hash, existing, _) = &self.entries[idx];
+            if *entry_hash == hash && existing == key {
+                return &self.entries[idx].2;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
     pub(super) fn values(&self) -> impl Iterator<Item = &V> {
         self.entries.iter().map(|(_, _, v)| v)
     }
@@ -293,6 +353,16 @@ impl ClosedMathValues {
         }
     }
 
+    pub(super) fn reset(&mut self, base_len: u32) {
+        self.base_len = base_len;
+        self.prefix.clear();
+        if self.local.capacity() > 256 {
+            self.local = Vec::new();
+        } else {
+            self.local.clear();
+        }
+    }
+
     pub(super) fn record(&mut self, pos: u32, value: BigInt) {
         if pos < self.base_len {
             self.prefix.insert(pos, value);
@@ -373,6 +443,105 @@ pub(super) struct DenotationTables {
     pub(super) carrier_bounds: FlatIndexMap<(ScalarTerm, bool), u32>,
 }
 
+impl DenotationTables {
+    pub(super) fn reset_for_prefix(
+        &mut self,
+        base_len: u32,
+        theory: mathematical_kernel::arithmetic::IntegerTheory,
+    ) {
+        let Self {
+            meaning_carriers,
+            projections,
+            projected_terms,
+            comparisons,
+            integer_float_exact,
+            float_integer_exact_core,
+            float_integer_exact,
+            atoms,
+            declaration_identity_predicates,
+            float_integer_conversion_predicates,
+            binary_scalar_predicates,
+            carriers,
+            terms,
+            content_carriers,
+            content_families,
+            content_parameters,
+            content_terms,
+            integer,
+            integer_theory,
+            integer_less_than,
+            integer_less_or_equal,
+            binary_ops,
+            numeral_zero,
+            numeral_ctors,
+            numeral_prefixes,
+            laws,
+            numeral_equations,
+            numeral_quotients,
+            positive_orders,
+            pow2_literal_eqs,
+            math_terms,
+            closed_math_values,
+            scalar_integer_terms,
+            indexed_reads,
+            integer_operations,
+            integer_operation_by_decl,
+            carrier_bounds,
+        } = self;
+
+        meaning_carriers.clear();
+        projections.clear();
+        projected_terms.clear();
+        comparisons.clear();
+        integer_float_exact.clear();
+        float_integer_exact_core.clear();
+        float_integer_exact.clear();
+        atoms.clear();
+        declaration_identity_predicates.clear();
+        float_integer_conversion_predicates.clear();
+        binary_scalar_predicates.clear();
+        carriers.clear();
+        terms.clear();
+        content_carriers.clear();
+        *content_families = [None; 2];
+        content_parameters.clear();
+        content_terms.clear();
+        *integer_theory = theory;
+        if let Some(core) = theory.core() {
+            *integer = Some(core.int);
+            *integer_less_than = Some(core.int_lt);
+            *integer_less_or_equal = Some(core.int_le);
+            *binary_ops = [Some(core.int_add), Some(core.int_sub), Some(core.int_mul)];
+            *numeral_zero = Some(core.int_zero);
+            *numeral_ctors = [
+                Some(core.int_double),
+                Some(core.int_odd),
+                Some(core.int_neg),
+            ];
+        } else {
+            *integer = None;
+            *integer_less_than = None;
+            *integer_less_or_equal = None;
+            *binary_ops = [None; 3];
+            *numeral_zero = None;
+            *numeral_ctors = [None; 3];
+        }
+        numeral_prefixes.clear();
+        laws.clear();
+        numeral_equations.clear();
+        numeral_quotients.clear();
+        positive_orders.clear();
+        pow2_literal_eqs.clear();
+        math_terms.clear();
+        closed_math_values.reset(base_len);
+        scalar_integer_terms.clear();
+        indexed_reads.clear();
+        integer_operations.clear();
+        integer_operation_by_decl.clear();
+        carrier_bounds.clear();
+    }
+}
+
 pub(super) struct Denotation {
     pub(super) arena: TermArena,
     pub(super) type_zero: TermHandle,
@@ -414,11 +583,64 @@ impl Denotation {
         denotation
     }
 
+    pub(super) fn clear_transient_state(&mut self, prefix_len: usize) {
+        self.declarations.truncate(prefix_len);
+        self.arena.clear_local_terms_retain_capacity();
+        self.boolean_equality = TermHandle::invalid();
+        self.decisions.clear();
+        let base_len = u32::try_from(prefix_len).unwrap_or(u32::MAX);
+        self.tables
+            .reset_for_prefix(base_len, self.tables.integer_theory);
+        self.denotations.clear();
+        self.data.clear();
+    }
+
+    pub(super) fn reset_for_checked_integer_prefix(
+        &mut self,
+        same_tier: bool,
+        prefix: &mathematical_kernel::arithmetic::CheckedIntegerPrefix,
+    ) {
+        let prefix_len = prefix.signature_len();
+        if same_tier {
+            self.declarations.truncate(prefix_len);
+        } else {
+            self.declarations.clear();
+            self.declarations
+                .extend_from_slice(prefix.signature_declarations());
+        }
+        prefix.reset_arena(&mut self.arena);
+        self.type_zero = self.arena.insert_type_zero();
+        self.two = self.arena.insert_two();
+        self.two_zero = self.arena.insert_two_zero();
+        self.two_one = self.arena.insert_two_one();
+        self.boolean_equality = TermHandle::invalid();
+        self.decisions.clear();
+        let base_len = u32::try_from(prefix_len).unwrap_or(u32::MAX);
+        self.tables.reset_for_prefix(base_len, prefix.theory());
+        self.denotations.clear();
+        self.data.clear();
+    }
+
+    pub(super) fn reset_empty(&mut self) {
+        self.declarations.clear();
+        self.arena.reset_empty();
+        self.type_zero = self.arena.insert_type_zero();
+        self.two = self.arena.insert_two();
+        self.two_zero = self.arena.insert_two_zero();
+        self.two_one = self.arena.insert_two_one();
+        self.boolean_equality = TermHandle::invalid();
+        self.decisions.clear();
+        self.tables
+            .reset_for_prefix(0, mathematical_kernel::arithmetic::IntegerTheory::default());
+        self.denotations.clear();
+        self.data.clear();
+    }
+
     pub(super) fn new_in(mut arena: TermArena, declarations: Vec<Declaration>) -> Self {
-        let type_zero = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
-        let two = arena.insert(Term::Two);
-        let two_zero = arena.insert(Term::TwoZero);
-        let two_one = arena.insert(Term::TwoOne);
+        let type_zero = arena.insert_type_zero();
+        let two = arena.insert_two();
+        let two_zero = arena.insert_two_zero();
+        let two_one = arena.insert_two_one();
         let prefix_decl_len = u32::try_from(declarations.len()).unwrap_or(u32::MAX);
         let tables = DenotationTables {
             closed_math_values: ClosedMathValues::with_base_len(prefix_decl_len),
@@ -439,20 +661,25 @@ impl Denotation {
         }
     }
 
+    #[inline]
     pub(super) fn var(&mut self, index: u32) -> TermHandle {
-        self.arena.insert(Term::Variable(index))
+        self.arena.insert_variable(index)
     }
+    #[inline]
     pub(super) fn pi(&mut self, domain: TermHandle, codomain: TermHandle) -> TermHandle {
-        self.arena.insert(Term::Pi { domain, codomain })
+        self.arena.insert_pi(domain, codomain)
     }
+    #[inline]
     pub(super) fn lam(&mut self, domain: TermHandle, body: TermHandle) -> TermHandle {
-        self.arena.insert(Term::Lambda { domain, body })
+        self.arena.insert_lambda(domain, body)
     }
+    #[inline]
     pub(super) fn sigma(&mut self, domain: TermHandle, codomain: TermHandle) -> TermHandle {
-        self.arena.insert(Term::Sigma { domain, codomain })
+        self.arena.insert_sigma(domain, codomain)
     }
+    #[inline]
     pub(super) fn pair(&mut self, first: TermHandle, second: TermHandle) -> TermHandle {
-        self.arena.insert(Term::Pair { first, second })
+        self.arena.insert_pair(first, second)
     }
     /// `(λ (x : ty). x) term`: the kernel checks `term` against `ty` and infers `ty`.
     pub(super) fn ascribe(&mut self, ty: TermHandle, term: TermHandle) -> TermHandle {
@@ -466,14 +693,16 @@ impl Denotation {
     pub(super) fn snd(&mut self, pair: TermHandle) -> TermHandle {
         self.arena.insert(Term::Snd { pair })
     }
+    #[inline]
     pub(super) fn app(&mut self, function: TermHandle, argument: TermHandle) -> TermHandle {
-        self.arena.insert(Term::Apply { function, argument })
+        self.arena.insert_apply(function, argument)
     }
     pub(super) fn id(&mut self, ty: TermHandle, left: TermHandle, right: TermHandle) -> TermHandle {
         self.arena.insert(Term::Id { ty, left, right })
     }
+    #[inline]
     pub(super) fn refl(&mut self, ty: TermHandle, value: TermHandle) -> TermHandle {
-        self.arena.insert(Term::Refl { ty, value })
+        self.arena.insert_refl(ty, value)
     }
     pub(super) fn empty_elim(&mut self, ty: TermHandle, scrutinee: TermHandle) -> TermHandle {
         self.arena.insert(Term::EmptyElim { ty, scrutinee })
@@ -498,11 +727,9 @@ impl Denotation {
             .map_err(|_| BoundedDenotationError::DepthLimitExceeded)
     }
 
+    #[inline]
     pub(super) fn constant(&mut self, decl: u32) -> TermHandle {
-        self.arena.insert(Term::Constant {
-            declaration: decl,
-            levels: Vec::new(),
-        })
+        self.arena.insert_constant(decl)
     }
 
     pub(super) fn record_closed_math_value(&mut self, pos: u32, value: BigInt) {

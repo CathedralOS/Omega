@@ -93,12 +93,26 @@ impl MathematicalJudgmentReceipt {
         proof_evidence: &MathematicalProofEvidence,
         assumption_closure: usize,
     ) -> Self {
+        Self::from_counts(
+            proof_evidence.signature.len(),
+            assumption_closure,
+            proof_evidence.context.len(),
+            arena.len(),
+        )
+    }
+
+    fn from_counts(
+        declarations: usize,
+        assumption_closure: usize,
+        context_depth: usize,
+        arena_slots: usize,
+    ) -> Self {
         let sat = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         MathematicalJudgmentReceipt {
-            declarations: sat(proof_evidence.signature.len()),
+            declarations: sat(declarations),
             assumption_closure: sat(assumption_closure),
-            context_depth: sat(proof_evidence.context.len()),
-            arena_slots: sat(arena.len()),
+            context_depth: sat(context_depth),
+            arena_slots: sat(arena_slots),
         }
     }
 }
@@ -287,6 +301,186 @@ pub(crate) fn verify_bounded_proof_evidence_with_receipt(
         assumption_closure,
     );
     Ok((denoted, receipt))
+}
+
+struct PooledBoundedVerifier {
+    tier: Option<mathematical_kernel::arithmetic::IntegerTheoryTier>,
+    denotation: Option<Denotation>,
+    scratch: elaboration::ElaborationScratch,
+}
+
+impl PooledBoundedVerifier {
+    fn new() -> Self {
+        Self {
+            tier: None,
+            denotation: Some(Denotation::new()),
+            scratch: elaboration::ElaborationScratch::default(),
+        }
+    }
+}
+
+std::thread_local! {
+    static BOUNDED_VERIFIER_POOL: std::cell::RefCell<Option<PooledBoundedVerifier>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct BoundedVerifierGuard {
+    verifier: Option<PooledBoundedVerifier>,
+}
+
+impl BoundedVerifierGuard {
+    fn acquire() -> Self {
+        let verifier = BOUNDED_VERIFIER_POOL
+            .with(|slot| slot.borrow_mut().take())
+            .unwrap_or_else(PooledBoundedVerifier::new);
+        Self {
+            verifier: Some(verifier),
+        }
+    }
+
+    fn get_mut(&mut self) -> &mut PooledBoundedVerifier {
+        self.verifier
+            .as_mut()
+            .expect("pooled bounded verifier stays live until drop")
+    }
+}
+
+impl Drop for BoundedVerifierGuard {
+    fn drop(&mut self) {
+        if let Some(mut verifier) = self.verifier.take()
+            && let Some(denotation) = verifier.denotation.as_mut()
+        {
+            let prefix_len = verifier.tier.map_or(0, |tier| {
+                mathematical_kernel::arithmetic::CheckedIntegerPrefix::get(tier).signature_len()
+            });
+            denotation.clear_transient_state(prefix_len);
+            verifier.scratch.clear();
+            let _ = BOUNDED_VERIFIER_POOL.try_with(|slot| {
+                if let Ok(mut cell) = slot.try_borrow_mut()
+                    && cell.is_none()
+                {
+                    *cell = Some(verifier);
+                }
+            });
+        }
+    }
+}
+
+/// Verifies `proof` through the mathematical core and returns only its
+/// [`MathematicalJudgmentReceipt`], reusing the calling thread's denotation
+/// workspace and verifying `CheckedIntegerPrefix` deltas directly without
+/// copying or comparing the verified prefix declarations on every obligation.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn verify_bounded_proof_evidence_receipt_only(
+    context: &PropositionContext,
+    goal: &Proposition,
+    assumptions: &[Proposition],
+    semantic_axioms: &[Proposition],
+    machine_parameter_values: &[ValueId],
+    proof: &ProofNode,
+    budget: &mut Budget,
+    prevalidated: bool,
+) -> Result<MathematicalJudgmentReceipt, BoundedDenotationError> {
+    #[cfg(test)]
+    crate::bounded_observations::record_denotation();
+    let tier = required_integer_theory_tier(goal, assumptions, semantic_axioms, proof);
+    let prefix = tier.map(mathematical_kernel::arithmetic::CheckedIntegerPrefix::get);
+    let mut guard = BoundedVerifierGuard::acquire();
+    let verifier = guard.get_mut();
+    let same_tier = verifier.tier == tier;
+    let mut denotation = verifier
+        .denotation
+        .take()
+        .expect("pooled verifier holds a denotation");
+    match prefix {
+        Some(prefix) => denotation.reset_for_checked_integer_prefix(same_tier, prefix),
+        None => denotation.reset_empty(),
+    }
+    verifier.tier = tier;
+
+    let scratch = std::mem::take(&mut verifier.scratch);
+    let mut elab = Elaboration::uninitialized(
+        denotation,
+        scratch,
+        context,
+        assumptions,
+        semantic_axioms,
+        machine_parameter_values,
+        prevalidated,
+    );
+    let elaborated = (|| {
+        elab.initialize(goal)?;
+        let term = elab.node(proof)?;
+        if proof.conclusion != *goal {
+            return Err(BoundedDenotationError::ProofEvidence(
+                ProofError::ProofEvidenceConclusionMismatch(crate::StatementMismatch::between(
+                    goal,
+                    &proof.conclusion,
+                )),
+            ));
+        }
+        Ok(term)
+    })();
+    let (denotation, scratch, expected) = elab.into_reusable_parts();
+    verifier.denotation = Some(denotation);
+    verifier.scratch = scratch;
+    let term = elaborated?;
+    let denotation = verifier
+        .denotation
+        .as_mut()
+        .expect("pooled verifier holds a denotation");
+
+    match prefix {
+        Some(prefix) => {
+            let prefix_len = prefix.signature_len();
+            debug_assert!(denotation.declarations.len() >= prefix_len);
+            debug_assert_eq!(
+                &denotation.declarations[..prefix_len],
+                prefix.signature_declarations()
+            );
+            let assumption_closure = prefix
+                .verify_delta_proof_evidence_with_assumption_count(
+                    &mut denotation.arena,
+                    &denotation.declarations[prefix_len..],
+                    0,
+                    &verifier.scratch.context_bindings,
+                    term,
+                    expected,
+                    budget,
+                )
+                .map_err(BoundedDenotationError::Kernel)?;
+            Ok(MathematicalJudgmentReceipt::from_counts(
+                denotation.declarations.len(),
+                assumption_closure,
+                verifier.scratch.context_bindings.len(),
+                denotation.arena.len(),
+            ))
+        }
+        None => {
+            let evidence = MathematicalProofEvidence {
+                signature: std::mem::take(&mut denotation.declarations),
+                level_arity: 0,
+                context: std::mem::take(&mut verifier.scratch.context_bindings),
+                term,
+                expected,
+            };
+            let verified =
+                verify_mathematical_proof_evidence(&mut denotation.arena, &evidence, budget)
+                    .map_err(BoundedDenotationError::Kernel);
+            let receipt = verified.map(|()| {
+                let assumption_closure =
+                    proof_evidence_assumption_closure_count(&denotation.arena, &evidence);
+                MathematicalJudgmentReceipt::with_assumption_closure(
+                    &denotation.arena,
+                    &evidence,
+                    assumption_closure,
+                )
+            });
+            denotation.declarations = evidence.signature;
+            verifier.scratch.context_bindings = evidence.context;
+            receipt
+        }
+    }
 }
 
 /// Chooses the smallest kernel-checked [`IntegerTheoryTier`] prefix that covers
@@ -1253,5 +1447,135 @@ mod tier_tests {
         assert!(set.contains(0));
         assert!(set.contains(u64::MAX));
         assert!(!set.contains(999_999));
+    }
+
+    #[test]
+    fn pooled_receipt_only_matches_fresh_verification_across_tiers_and_errors() {
+        let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+        let a = ValueId::new(1).unwrap();
+        let b = ValueId::new(2).unwrap();
+        let ctx = PropositionContext::from_value_types([
+            (a, ScalarType::Integer(i32_ty)),
+            (b, ScalarType::Boolean),
+        ])
+        .unwrap();
+
+        // Tier None: pure boolean assumption.
+        let bool_goal = Proposition::Equal(
+            ScalarTerm::value(b, ScalarType::Boolean),
+            ScalarTerm::Boolean(true),
+        );
+        let bool_proof = ProofNode {
+            conclusion: bool_goal.clone(),
+            rule: ProofRule::Assumption { index: 0 },
+        };
+
+        // Tier Order/Standard: integer order weakening.
+        let int_lt = Proposition::LessThan(
+            ScalarTerm::value(a, ScalarType::Integer(i32_ty)),
+            ScalarTerm::integer(i32_ty, IntegerValue::Signed(5)).unwrap(),
+        );
+        let int_le = Proposition::LessOrEqual(
+            ScalarTerm::value(a, ScalarType::Integer(i32_ty)),
+            ScalarTerm::integer(i32_ty, IntegerValue::Signed(5)).unwrap(),
+        );
+        let int_proof = ProofNode {
+            conclusion: int_le.clone(),
+            rule: ProofRule::IntegerOrderWeakening {
+                relation: std::sync::Arc::new(ProofNode {
+                    conclusion: int_lt.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+            },
+        };
+
+        // Invalid proof (wrong conclusion) to verify error recovery leaves pool clean.
+        let bad_goal = Proposition::LessOrEqual(
+            ScalarTerm::value(a, ScalarType::Integer(i32_ty)),
+            ScalarTerm::integer(i32_ty, IntegerValue::Signed(4)).unwrap(),
+        );
+
+        let expected_bool = verify_bounded_proof_evidence_with_receipt(
+            &ctx,
+            &bool_goal,
+            std::slice::from_ref(&bool_goal),
+            &[],
+            &[],
+            &bool_proof,
+            &mut Budget::default(),
+            false,
+        )
+        .unwrap()
+        .1;
+        let expected_int = verify_bounded_proof_evidence_with_receipt(
+            &ctx,
+            &int_le,
+            std::slice::from_ref(&int_lt),
+            &[],
+            &[],
+            &int_proof,
+            &mut Budget::default(),
+            false,
+        )
+        .unwrap()
+        .1;
+
+        for _ in 0..2 {
+            assert_eq!(
+                verify_bounded_proof_evidence_receipt_only(
+                    &ctx,
+                    &bool_goal,
+                    std::slice::from_ref(&bool_goal),
+                    &[],
+                    &[],
+                    &bool_proof,
+                    &mut Budget::default(),
+                    false,
+                )
+                .unwrap(),
+                expected_bool
+            );
+            assert_eq!(
+                verify_bounded_proof_evidence_receipt_only(
+                    &ctx,
+                    &int_le,
+                    std::slice::from_ref(&int_lt),
+                    &[],
+                    &[],
+                    &int_proof,
+                    &mut Budget::default(),
+                    false,
+                )
+                .unwrap(),
+                expected_int
+            );
+            assert!(
+                verify_bounded_proof_evidence_receipt_only(
+                    &ctx,
+                    &bad_goal,
+                    std::slice::from_ref(&int_lt),
+                    &[],
+                    &[],
+                    &int_proof,
+                    &mut Budget::default(),
+                    false,
+                )
+                .is_err()
+            );
+            assert_eq!(
+                verify_bounded_proof_evidence_receipt_only(
+                    &ctx,
+                    &int_le,
+                    std::slice::from_ref(&int_lt),
+                    &[],
+                    &[],
+                    &int_proof,
+                    &mut Budget::default(),
+                    false,
+                )
+                .unwrap(),
+                expected_int
+            );
+        }
     }
 }

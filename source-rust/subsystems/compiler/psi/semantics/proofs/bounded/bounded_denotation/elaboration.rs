@@ -35,6 +35,31 @@ struct ElaborationTermTable {
 }
 
 impl ElaborationTermTable {
+    pub(super) fn clear(&mut self) {
+        if !self.scoped_entries.is_empty() {
+            if self.scoped_entries.capacity() > 256 || self.scoped_buckets.len() > 512 {
+                self.scoped_entries = Vec::new();
+                self.scoped_buckets = Vec::new();
+            } else {
+                self.scoped_entries.clear();
+                if !self.scoped_buckets.is_empty() {
+                    self.scoped_buckets.fill(EMPTY_TERM_BUCKET);
+                }
+            }
+        }
+        if !self.ambient_entries.is_empty() {
+            if self.ambient_entries.capacity() > 256 || self.ambient_buckets.len() > 512 {
+                self.ambient_entries = Vec::new();
+                self.ambient_buckets = Vec::new();
+            } else {
+                self.ambient_entries.clear();
+                if !self.ambient_buckets.is_empty() {
+                    self.ambient_buckets.fill(EMPTY_TERM_BUCKET);
+                }
+            }
+        }
+    }
+
     fn hash_scoped_key(scope_id: u64, node_address: usize) -> usize {
         let mixed = scope_id.wrapping_mul(0x9e37_79b9_7f4a_7c15)
             ^ (node_address as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
@@ -214,6 +239,35 @@ impl ElaborationTermTable {
     }
 }
 
+#[derive(Default)]
+pub(super) struct ElaborationScratch {
+    pub(super) context_bindings: Vec<TermHandle>,
+    pub(super) local_roster: Vec<Proposition>,
+    pub(super) local_positions: Vec<u32>,
+    term_table: ElaborationTermTable,
+}
+
+impl ElaborationScratch {
+    pub(super) fn clear(&mut self) {
+        if self.context_bindings.capacity() > 512 {
+            self.context_bindings = Vec::new();
+        } else {
+            self.context_bindings.clear();
+        }
+        if self.local_roster.capacity() > 128 {
+            self.local_roster = Vec::new();
+        } else {
+            self.local_roster.clear();
+        }
+        if self.local_positions.capacity() > 128 {
+            self.local_positions = Vec::new();
+        } else {
+            self.local_positions.clear();
+        }
+        self.term_table.clear();
+    }
+}
+
 pub(super) struct Elaboration<'a> {
     pub(super) denotation: Denotation,
     pub(super) context: &'a PropositionContext,
@@ -225,6 +279,7 @@ pub(super) struct Elaboration<'a> {
     pub(super) expected: TermHandle,
     pub(super) local_roster: Vec<Proposition>,
     pub(super) local_positions: Vec<u32>,
+    term_table: ElaborationTermTable,
     pub(super) depth: u32,
     pub(super) scope_id: u64,
     pub(super) next_scope: u64,
@@ -533,7 +588,7 @@ impl<'a> Elaboration<'a> {
     /// `denotation` may already declare what the propositions name, such as
     /// a theorem's sum inputs.
     pub(super) fn new(
-        mut denotation: Denotation,
+        denotation: Denotation,
         context: &'a PropositionContext,
         goal: &Proposition,
         assumptions: &'a [Proposition],
@@ -541,35 +596,42 @@ impl<'a> Elaboration<'a> {
         machine_parameter_values: &'a [ValueId],
         prevalidated: bool,
     ) -> Result<Self, BoundedDenotationError> {
-        if !prevalidated {
-            for prop in std::iter::once(goal)
-                .chain(assumptions)
-                .chain(semantic_axioms)
-            {
-                context
-                    .validate(prop)
-                    .map_err(|e| proof_evidence_error!(ProofError::MalformedProposition(e)))?;
-            }
-        }
-        let mut context_bindings = Vec::with_capacity(assumptions.len() + semantic_axioms.len());
-        for prop in assumptions.iter().chain(semantic_axioms) {
-            context_bindings.push(denotation.denote(prop)?);
-        }
-        let expected = denotation.denote(goal)?;
-        let depth = u32::try_from(assumptions.len() + semantic_axioms.len())
-            .map_err(|_| BoundedDenotationError::DepthLimitExceeded)?;
-        Ok(Self {
+        let mut elab = Self::uninitialized(
+            denotation,
+            ElaborationScratch::default(),
+            context,
+            assumptions,
+            semantic_axioms,
+            machine_parameter_values,
+            prevalidated,
+        );
+        elab.initialize(goal)?;
+        Ok(elab)
+    }
+
+    pub(super) fn uninitialized(
+        denotation: Denotation,
+        mut scratch: ElaborationScratch,
+        context: &'a PropositionContext,
+        assumptions: &'a [Proposition],
+        semantic_axioms: &'a [Proposition],
+        machine_parameter_values: &'a [ValueId],
+        prevalidated: bool,
+    ) -> Self {
+        scratch.clear();
+        Self {
             denotation,
             context,
             ambient_assumptions: assumptions,
             axioms: semantic_axioms,
             machine_parameter_values,
             ambient: assumptions.len(),
-            context_bindings,
-            expected,
-            local_roster: Vec::new(),
-            local_positions: Vec::new(),
-            depth,
+            context_bindings: scratch.context_bindings,
+            expected: TermHandle::invalid(),
+            local_roster: scratch.local_roster,
+            local_positions: scratch.local_positions,
+            term_table: scratch.term_table,
+            depth: 0,
             scope_id: 0,
             next_scope: 1,
             prevalidated,
@@ -577,7 +639,42 @@ impl<'a> Elaboration<'a> {
             rules: crate::proof::AcceptedRuleSet::default(),
             assumptions: PremiseRoster::default(),
             semantic_axioms: PremiseRoster::default(),
-        })
+        }
+    }
+
+    pub(super) fn initialize(&mut self, goal: &Proposition) -> Result<(), BoundedDenotationError> {
+        if !self.prevalidated {
+            for prop in std::iter::once(goal)
+                .chain(self.ambient_assumptions)
+                .chain(self.axioms)
+            {
+                self.context
+                    .validate(prop)
+                    .map_err(|e| proof_evidence_error!(ProofError::MalformedProposition(e)))?;
+            }
+        }
+        let total = self.ambient_assumptions.len() + self.axioms.len();
+        self.context_bindings.reserve(total);
+        for prop in self.ambient_assumptions.iter().chain(self.axioms) {
+            self.context_bindings.push(self.denotation.denote(prop)?);
+        }
+        self.expected = self.denotation.denote(goal)?;
+        self.depth =
+            u32::try_from(total).map_err(|_| BoundedDenotationError::DepthLimitExceeded)?;
+        Ok(())
+    }
+
+    pub(super) fn into_reusable_parts(self) -> (Denotation, ElaborationScratch, TermHandle) {
+        (
+            self.denotation,
+            ElaborationScratch {
+                context_bindings: self.context_bindings,
+                local_roster: self.local_roster,
+                local_positions: self.local_positions,
+                term_table: self.term_table,
+            },
+            self.expected,
+        )
     }
 
     fn position_at(&self, index: usize) -> u32 {
@@ -592,7 +689,7 @@ impl<'a> Elaboration<'a> {
         self.denotation.arena.insert(term)
     }
     pub(super) fn variable(&mut self, pos: u32) -> TermHandle {
-        self.proof_term(Term::Variable(self.depth - 1 - pos))
+        self.denotation.arena.insert_variable(self.depth - 1 - pos)
     }
     pub(super) fn push_hypothesis(&mut self, prop: &Proposition) -> Scope {
         let s = Scope::current(self);
@@ -650,6 +747,20 @@ impl<'a> Elaboration<'a> {
         subjects: &[u32],
         budget: &mut Budget,
     ) -> Result<TermHandle, BoundedDenotationError> {
+        let mut term_table = std::mem::take(&mut self.term_table);
+        term_table.clear();
+        let result = self.drive_with_table(&mut term_table, proof, subjects, budget);
+        self.term_table = term_table;
+        result
+    }
+
+    fn drive_with_table(
+        &mut self,
+        term_table: &mut ElaborationTermTable,
+        proof: &ProofNode,
+        subjects: &[u32],
+        budget: &mut Budget,
+    ) -> Result<TermHandle, BoundedDenotationError> {
         enum W<'p> {
             Node(&'p ProofNode),
             Case(Case<'p>),
@@ -672,7 +783,6 @@ impl<'a> Elaboration<'a> {
         // same de Bruijn `TermHandle`. Nodes that cite only ambient premises
         // (`!uses_local`) are also reusable across sibling and deeper scopes
         // by shifting their free de Bruijn variables when `self.depth` grows.
-        let mut term_table = ElaborationTermTable::default();
         'drive: loop {
             let (mut val, mut val_uses_local) = match cur {
                 W::Node(p) => {
