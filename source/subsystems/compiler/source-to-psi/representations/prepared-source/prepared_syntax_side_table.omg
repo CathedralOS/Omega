@@ -170,6 +170,13 @@ public machine machine_spec(
 
 // During preparation each open source call belongs to a single template.
 // Each generated copy can in turn select a different callee for that slot.
+public data OpenArgument [copy] {
+    case Symbol(symbol: u32);
+    case Constant(value: u64);
+    case Structure(type_id: u32);
+    case Substitute(type_id: u32);
+}
+
 public data OpenTarget [copy] {
     case Machine(symbol: u32, first: u32, count: u32);
     case Boundary(application: u32);
@@ -208,7 +215,7 @@ public data PreparedSyntaxSideTable {
     open_call_next: [u16; MAX_SPEC_ARGS];
     open_call_indexed_count: u32;
     open_call_epoch: u16;
-    open_arguments: [u32; MAX_SPEC_ARGS];
+    open_arguments: [OpenArgument; MAX_SPEC_ARGS];
     open_argument_count: u32;
     closed_calls: [ClosedCall; MAX_PREPARED_EXPRS];
     closed_count: u32;
