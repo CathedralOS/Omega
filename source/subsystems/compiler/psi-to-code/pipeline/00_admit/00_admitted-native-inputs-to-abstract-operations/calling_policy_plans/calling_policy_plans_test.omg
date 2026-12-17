@@ -2,6 +2,7 @@ use boundary_signatures.omg as bs;
 use build_time_decoding.omg as btd;
 use calling_policies.omg as cp;
 use calling_policy_entrypoints.omg as cpe;
+use policy_signature.omg as ps;
 
 public trait AdmitCallingPolicyPlansTests {
     machine run()
@@ -894,4 +895,259 @@ public machine test_boundary_signatures_fail_closed_invariants()
     require_ok(|bs|::build_native_call_projection(@dup_formal_native[..], 1u64, false, 0u32).status == |bs|::OPAQUE_MOVE_ERR_PROJECTION_DUPLICATE_SEMANTIC);
     let oob_formal_native: [|bs|::NativeParamGeometryRow; 1] = [|bs|::NativeParamGeometryRow { identity: 1u64, native_ordinal: 0u32, origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL, formal_ordinal: 3u32, shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC, semantic_root: 0u16 }];
     require_ok(|bs|::build_native_call_projection(@oob_formal_native[..], 1u64, false, 0u32).status == |bs|::OPAQUE_MOVE_ERR_PROJECTION_SEMANTIC_OUT_OF_RANGE);
+}
+
+public machine test_policy_signature_capacities_and_nominal_binder_guard()
+    satisfies AdmitCallingPolicyPlansTests::run
+    crashes? Trap
+{
+    // 1. Signature capacity ceilings.
+    let no_demands: [|ps|::CallbackDemandRow; 0] = [];
+    let ok_counts: |ps|::PolicySignatureCounts = |ps|::PolicySignatureCounts {
+        storage_valid: true,
+        parameter_count: 32u64,
+        shape_count: 256u64,
+        field_count: 256u64,
+        native_parameter_count: 32u64,
+        callback_binder_count: 64u64,
+        callback_demand_count: 0u64,
+        has_result: false,
+        result_root: 0u16
+    };
+    require_ok(|ps|::check_policy_signature_capacities(ok_counts, @no_demands[..]) == |ps|::PS_OK);
+
+    mutable over_params: |ps|::PolicySignatureCounts = ok_counts;
+    over_params.parameter_count = 33u64;
+    require_ok(|ps|::check_policy_signature_capacities(over_params, @no_demands[..]) == |ps|::PS_ERR_CAP_PARAMETERS);
+
+    mutable over_shapes: |ps|::PolicySignatureCounts = ok_counts;
+    over_shapes.shape_count = 257u64;
+    require_ok(|ps|::check_policy_signature_capacities(over_shapes, @no_demands[..]) == |ps|::PS_ERR_CAP_SHAPES);
+
+    let bad_field_demand: [|ps|::CallbackDemandRow; 1] = [|ps|::CallbackDemandRow { dest_kind: |btd|::TARGET_KIND_FIELD, dest_parameter_id: 1u64, dest_layout_id: 2u64, dest_steps_len: 17u64, dest_step0: 0u64, dest_step1: 0u64, requirement_id: 12u64 }];
+    mutable one_demand_counts: |ps|::PolicySignatureCounts = ok_counts;
+    one_demand_counts.callback_demand_count = 1u64;
+    require_ok(|ps|::check_policy_signature_capacities(one_demand_counts, @bad_field_demand[..]) == |ps|::PS_ERR_CAP_CALLBACK_FIELD_STEPS);
+
+    // 2. Mirrors `nominal_callback_binder_cannot_disappear_with_an_empty_demand_list`.
+    let no_shapes: [|bs|::BoundaryShapeNode; 0] = [];
+    let no_native: [|ps|::NativeParamSpecRow; 0] = [];
+    let no_plan_params: [|ps|::PlanAbiShapeRow; 0] = [];
+    let no_binders: [|ps|::CallbackBinderRow; 0] = [];
+    let no_mats: [|ps|::CallbackMatRow; 0] = [];
+    let dummy_abi: |ps|::PlanAbiShapeRow = |ps|::PlanAbiShapeRow {
+        abi_class: |btd|::VALUE_CLASS_INTEGER,
+        byte_size: 8u32,
+        alignment: 8u16
+    };
+    let empty_ok: |ps|::PolicyValidationOutcome = |ps|::validate_calling_policy_result(
+        |btd|::PLAN_RESULT_ACCEPTED,
+        false,
+        true,
+        0u64,
+        false,
+        0u16,
+        @no_shapes[..],
+        @no_native[..],
+        false,
+        0u64,
+        @no_plan_params[..],
+        false,
+        dummy_abi,
+        @no_binders[..],
+        @no_demands[..],
+        @no_mats[..]
+    );
+    require_ok(empty_ok.status == |ps|::PS_OK && !empty_ok.used_callback_validator);
+
+    let one_binder: [|ps|::CallbackBinderRow; 1] = [|ps|::CallbackBinderRow { binder_id: 11u64, requirement_id: 12u64 }];
+    require_ok(|ps|::validate_calling_policy_result(
+        |btd|::PLAN_RESULT_ACCEPTED,
+        false,
+        true,
+        0u64,
+        false,
+        0u16,
+        @no_shapes[..],
+        @no_native[..],
+        false,
+        0u64,
+        @no_plan_params[..],
+        false,
+        dummy_abi,
+        @one_binder[..],
+        @no_demands[..],
+        @no_mats[..]
+    ).status == |ps|::PS_ERR_OMITTED_CALLBACK_BINDER);
+}
+
+public machine test_policy_signature_native_only_callback_and_dispatch_only()
+    satisfies AdmitCallingPolicyPlansTests::run
+    crashes? Trap
+{
+    // Mirrors `canonical_input_keeps_native_only_arguments_and_callback_obligations`.
+    let shapes: [|bs|::BoundaryShapeNode; 1] = [|bs|::BoundaryShapeNode { class_tag: |bs|::SHAPE_CLASS_INTEGER, element_shape: 0u16, first_field: 0u16, field_count: 0u16, byte_size: 8u32, alignment: 8u16 }];
+    let native_params: [|ps|::NativeParamSpecRow; 2] = [
+        |ps|::NativeParamSpecRow {
+            geom: |bs|::NativeParamGeometryRow {
+                identity: 13u64,
+                native_ordinal: 0u32,
+                origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+                formal_ordinal: 0u32,
+                shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+                semantic_root: 0u16
+            },
+            fp_byte_size: 0u16,
+            fp_alignment: 0u16
+        },
+        |ps|::NativeParamSpecRow {
+            geom: |bs|::NativeParamGeometryRow {
+                identity: 14u64,
+                native_ordinal: 1u32,
+                origin_kind: |bs|::NATIVE_ORIGIN_PRIVATE_CALLBACK,
+                formal_ordinal: 0u32,
+                shape_kind: |bs|::NATIVE_SHAPE_TARGET_FN_PTR,
+                semantic_root: 0u16
+            },
+            fp_byte_size: 8u16,
+            fp_alignment: 8u16
+        }
+    ];
+    let word: |ps|::PlanAbiShapeRow = |ps|::PlanAbiShapeRow {
+        abi_class: |btd|::VALUE_CLASS_INTEGER,
+        byte_size: 8u32,
+        alignment: 8u16
+    };
+    let two_words: [|ps|::PlanAbiShapeRow; 2] = [word, word];
+    let one_word: [|ps|::PlanAbiShapeRow; 1] = [word];
+    let bad_fp_words: [|ps|::PlanAbiShapeRow; 2] = [
+        word,
+        |ps|::PlanAbiShapeRow {
+            abi_class: |btd|::VALUE_CLASS_INTEGER,
+            byte_size: 4u32,
+            alignment: 4u16
+        }
+    ];
+    let binders: [|ps|::CallbackBinderRow; 1] = [|ps|::CallbackBinderRow { binder_id: 11u64, requirement_id: 12u64 }];
+    let demands: [|ps|::CallbackDemandRow; 1] = [|ps|::CallbackDemandRow { dest_kind: |btd|::TARGET_KIND_PARAMETER, dest_parameter_id: 14u64, dest_layout_id: 0u64, dest_steps_len: 0u64, dest_step0: 0u64, dest_step1: 0u64, requirement_id: 12u64 }];
+    let mats: [|ps|::CallbackMatRow; 1] = [|ps|::CallbackMatRow { binder_id: 11u64, dest_kind: |btd|::TARGET_KIND_PARAMETER, dest_parameter_id: 14u64, dest_layout_id: 0u64, dest_steps_len: 0u64, dest_step0: 0u64, dest_step1: 0u64 }];
+    let no_mats: [|ps|::CallbackMatRow; 0] = [];
+
+    // 1. Both semantic + private callback placed -> OK.
+    let r_full: |ps|::PolicyValidationOutcome = |ps|::validate_calling_policy_result(
+        |btd|::PLAN_RESULT_ACCEPTED,
+        false,
+        true,
+        1u64,
+        false,
+        0u16,
+        @shapes[..],
+        @native_params[..],
+        false,
+        0u64,
+        @two_words[..],
+        false,
+        word,
+        @binders[..],
+        @demands[..],
+        @mats[..]
+    );
+    require_ok(r_full.status == |ps|::PS_OK && r_full.passed_parameter_count == 2u64 && r_full.used_callback_validator);
+
+    // 2. Dispatch selecting private callback (14) or absent param (15) -> PS_ERR_INVALID_DISPATCH.
+    require_ok(|ps|::validate_calling_policy_result(
+        |btd|::PLAN_RESULT_ACCEPTED,
+        false,
+        true,
+        1u64,
+        false,
+        0u16,
+        @shapes[..],
+        @native_params[..],
+        true,
+        14u64,
+        @two_words[..],
+        false,
+        word,
+        @binders[..],
+        @demands[..],
+        @mats[..]
+    ).status == |ps|::PS_ERR_INVALID_DISPATCH);
+    require_ok(|ps|::validate_calling_policy_result(
+        |btd|::PLAN_RESULT_ACCEPTED,
+        false,
+        true,
+        1u64,
+        false,
+        0u16,
+        @shapes[..],
+        @native_params[..],
+        true,
+        15u64,
+        @two_words[..],
+        false,
+        word,
+        @binders[..],
+        @demands[..],
+        @mats[..]
+    ).status == |ps|::PS_ERR_INVALID_DISPATCH);
+
+    // 3. Dispatch selecting semantic formal (13) omits it from passed params, leaving only callback (1 word) -> OK with dispatch_only_ordinal == 0.
+    let r_disp: |ps|::PolicyValidationOutcome = |ps|::validate_calling_policy_result(
+        |btd|::PLAN_RESULT_ACCEPTED,
+        false,
+        true,
+        1u64,
+        false,
+        0u16,
+        @shapes[..],
+        @native_params[..],
+        true,
+        13u64,
+        @one_word[..],
+        false,
+        word,
+        @binders[..],
+        @demands[..],
+        @mats[..]
+    );
+    require_ok(r_disp.status == |ps|::PS_OK && r_disp.has_dispatch_only && r_disp.dispatch_only_ordinal == 0u32 && r_disp.passed_parameter_count == 1u64);
+
+    // 4. Omitted callback materialization rejected; wrong target function-pointer ABI shape (4,4) rejected.
+    require_ok(|ps|::validate_calling_policy_result(
+        |btd|::PLAN_RESULT_ACCEPTED,
+        false,
+        true,
+        1u64,
+        false,
+        0u16,
+        @shapes[..],
+        @native_params[..],
+        false,
+        0u64,
+        @two_words[..],
+        false,
+        word,
+        @binders[..],
+        @demands[..],
+        @no_mats[..]
+    ).status == |ps|::PS_ERR_OMITTED_CALLBACK_BINDER);
+    require_ok(|ps|::validate_calling_policy_result(
+        |btd|::PLAN_RESULT_ACCEPTED,
+        false,
+        true,
+        1u64,
+        false,
+        0u16,
+        @shapes[..],
+        @native_params[..],
+        false,
+        0u64,
+        @bad_fp_words[..],
+        false,
+        word,
+        @binders[..],
+        @demands[..],
+        @mats[..]
+    ).status == |ps|::PS_ERR_FN_PTR_SHAPE_MISMATCH);
 }
