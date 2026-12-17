@@ -1,0 +1,33 @@
+// Canonical package entrypoint facade for lowering/machine_lowering.
+// Wires machine_lowering and state_lowering through one package boundary.
+
+use machine_lowering.omg;
+use state_lowering.omg;
+
+public machine machine_lowering_should_enter_state_scope_for_body(
+    statement_count: u64
+) -> bool {
+    |machine_lowering|::should_enter_state_scope_for_body(statement_count)
+}
+
+public machine machine_lowering_intersect_asm_target_applicability(
+    left: u8,
+    right: u8
+) -> u8 {
+    |machine_lowering|::intersect_asm_target_applicability(left, right)
+}
+
+public machine machine_lowering_state_signature_exposure(
+    public_signature: bool
+) -> u8 {
+    |state_lowering|::state_signature_exposure(public_signature)
+}
+
+public machine machine_lowering_validate_outcome_ensures_contract(
+    has_result_sum: bool,
+    path_member_count: u32,
+    result_name_matches: bool,
+    case_name_matches: bool
+) -> u8 {
+    |state_lowering|::validate_outcome_ensures_contract(has_result_sum, path_member_count, result_name_matches, case_name_matches)
+}

@@ -1,5 +1,6 @@
 use argument_closure_and_scan.omg as acs;
 use argument_types_and_projections.omg as atp;
+use machine_equations_entrypoints.omg as entrypoints;
 
 public trait MachineEquationsTests {
     machine run()
@@ -681,4 +682,17 @@ public machine test_constructor_application_arity_fast_paths()
     assert_eq_bool(|acs|::classify_constructor_application_gate(false, false, true, 2u64, 2u64) == |acs|::CTOR_ARITY_ERR_LIFETIMES, true);
     assert_eq_bool(|acs|::classify_constructor_application_gate(false, false, false, 2u64, 3u64) == |acs|::CTOR_ARITY_ERR_MISMATCH, true);
     assert_eq_bool(|acs|::classify_constructor_application_gate(false, false, false, 2u64, 2u64) == |acs|::CTOR_ARITY_OK_DATA_PARAMS, true);
+}
+
+public machine test_wired_all_machine_equations_entrypoints()
+    satisfies MachineEquationsTests::run
+    crashes? Trap
+{
+    assert_eq_u32(|entrypoints|::machine_equations_join_closure(|acs|::CLOSURE_CLOSED, |acs|::CLOSURE_TYPE_BINDER), |acs|::CLOSURE_TYPE_BINDER);
+    assert_eq_bool(
+        |entrypoints|::machine_equations_classify_constructor_application_gate(false, false, false, 2u64, 2u64) == |acs|::CTOR_ARITY_OK_DATA_PARAMS,
+        true
+    );
+    assert_eq_bool(|entrypoints|::machine_equations_classify_member_projection_route(true, false, false, false) == |atp|::PROJ_ROUTE_DIRECT_MEMBER_SYMBOL, true);
+    assert_eq_bool(|entrypoints|::machine_equations_classify_member_projection_route(false, false, false, false) == |atp|::PROJ_ROUTE_NONE, true);
 }

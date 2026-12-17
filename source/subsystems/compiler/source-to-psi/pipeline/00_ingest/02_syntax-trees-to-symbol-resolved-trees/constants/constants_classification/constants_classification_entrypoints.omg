@@ -1,0 +1,26 @@
+// Canonical package entrypoint facade for constants/constants_classification.
+// Wires initializer_evaluation_and_dependencies and scalar_and_literal_classification through one package boundary.
+
+use initializer_evaluation_and_dependencies.omg as init_eval;
+use scalar_and_literal_classification.omg as scalar_lit;
+
+public machine constants_classification_is_payloadless_case_literal(
+    root_items: @[|init_eval|::RootItemSummaryRow],
+    variants: @[|init_eval|::DataVariantSummaryRow],
+    type_name_hash: u64,
+    case_name_hash: u64
+) -> bool {
+    |init_eval|::is_payloadless_case_literal_single_pass(root_items, variants, type_name_hash, case_name_hash)
+}
+
+public machine constants_classification_is_structural_scalar_carrier(
+    builtin_atom: u32
+) -> bool {
+    |scalar_lit|::is_structural_scalar_carrier(builtin_atom)
+}
+
+public machine constants_classification_is_builtin_scalar_carrier(
+    builtin_atom: u32
+) -> bool {
+    |scalar_lit|::is_builtin_scalar_carrier(builtin_atom)
+}
