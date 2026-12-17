@@ -951,6 +951,106 @@ public machine start() crashes? Trap {
         1
     }
 
+    // A non-entry callable exposes the selected source owner without a
+    // deployment policy. Keep emitted files outside the source directory.
+    fn inspected_module(dir: &Path, cli: &Path, path: &str) -> Option<(String, Vec<u8>)> {
+        let output = run(
+            dir,
+            cli,
+            &[
+                "psi",
+                "inspect",
+                "--machine",
+                "compute",
+                "--target",
+                "linux_x86_64",
+                "--output",
+                path,
+                "main.omg",
+            ],
+        );
+        let report = String::from_utf8_lossy(&output.stdout);
+        let fingerprint = report
+            .lines()
+            .find_map(|line| line.strip_prefix("psi program_fingerprint="))
+            .filter(|id| id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        let artifact = fs::read(dir.join(path)).ok();
+        match (fingerprint, artifact) {
+            (Some(id), Some(bytes)) if output.status.success() && !bytes.is_empty() => {
+                Some((id.to_owned(), bytes))
+            }
+            _ => {
+                eprintln!("{dir:?} {cli:?} failed to inspect compute: {output:?}");
+                None
+            }
+        }
+    }
+
+    fn source_identity(root: &Path, rust: &Path, hosted: &Path) -> usize {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mut failures = 0;
+        let mut baseline = None;
+        let direct = "use helper.omg; machine compute(x: u64) -> u64 { |helper|::one(x) }\n";
+        let nested =
+            "use helper.omg; machine compute(x: u64) -> u64 { |helper|::one(|helper|::one(x)) }\n";
+        // An entry without imports must also retain its logical filename.
+        let standalone = "machine compute(x: u64) -> u64 { x }\n";
+        let cases = [
+            ("import", direct, Some(0o644), false),
+            ("unused", direct, Some(0o644), true),
+            ("executable", direct, Some(0o755), false),
+            // Only the outer call is in a suspension position.
+            ("nested", nested, Some(0o644), false),
+            ("standalone", standalone, None, false),
+        ];
+        for (case, source, helper_mode, unrelated) in cases {
+            let dir = root.join(format!("identity-{case}/source"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("main.omg"), source).unwrap();
+            if let Some(mode) = helper_mode {
+                let helper = dir.join("helper.omg");
+                fs::write(&helper, "public machine one(x: u64) -> u64 { x +% 1u64 }\n").unwrap();
+                fs::set_permissions(&helper, fs::Permissions::from_mode(mode)).unwrap();
+            }
+            if unrelated {
+                fs::write(dir.join("other.omg"), "machine other() {}\n").unwrap();
+            }
+
+            let reference = inspected_module(&dir, rust, "../rust.psi");
+            let candidate = inspected_module(&dir, hosted, "../hosted.psi");
+            let (Some((expected, artifact)), Some((actual, bytes))) = (reference, candidate) else {
+                failures += 1;
+                continue;
+            };
+            if actual != expected || bytes != artifact {
+                eprintln!(
+                    "{case}: Rust fingerprint {expected} ({} bytes), hosted {actual} ({} bytes)",
+                    artifact.len(),
+                    bytes.len()
+                );
+                failures += 1;
+            }
+            // Only changing a selected input should change the fingerprint.
+            if let Some(base) = &baseline {
+                let changed = &expected != base;
+                if changed == unrelated {
+                    eprintln!("{case}: unexpected source identity {expected}, baseline {base}");
+                    failures += 1;
+                }
+            } else if case == "import" {
+                baseline = Some(expected);
+            }
+        }
+        if failures == 0 {
+            println!(
+                "All {} source inspection cases matched fingerprints and artifact bytes",
+                cases.len()
+            );
+        }
+        failures
+    }
+
     fn interchange(dir: &Path, producer: &Path, compilers: &[PathBuf], wrong: bool) -> usize {
         let emitted = run(
             dir,
@@ -1121,7 +1221,9 @@ public machine start() crashes? Trap {
         return;
     }
     let mut failures = 0;
-    if !saved {
+    if saved {
+        failures += source_identity(&root.0, &args[0], &args[1]);
+    } else {
         let dir = root.0.join("source");
         fs::create_dir(&dir).unwrap();
         failures += source_diagnostics(&dir, &args);
@@ -1300,7 +1402,7 @@ machine main() {{}}"
     if saved {
         let comparisons = publications * args.len();
         println!(
-            "{publications} saved Psi publications passed all {comparisons} interpreter and native comparisons"
+            "{publications} saved Psi publications passed all {comparisons} interpreter and native comparisons."
         );
     }
 }
