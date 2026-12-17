@@ -2114,9 +2114,38 @@ public machine test_structural_return_has_separate_contract_source_and_caller_pl
     require_ok(projected_type.tag == 3 && projected_type.width == 32 && !projected_type.signed);
     program.fields[0].type_id = |typed_table|::TYPE_U64;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
-    typed.sym_types[(value - 1) as u64] = |typed_table|::TYPE_U64;
-    program.insts[4].type_id = |typed_table|::TYPE_U64;
+
+    // The field declaration and its projection must preserve the
+    // signed width even when it is smaller than its storage unit.
+    let narrow: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_INT, 1, 13, 0);
+    program.machines[0].return_type = narrow;
+    program.insts[4].type_id = narrow;
+    typed.sym_types[(value - 1) as u64] = narrow;
+    program.fields[0].type_id = narrow;
+    let narrow_result: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_semantic_round_trip(bufs, narrow_result);
+    match bufs.workspace.input.structural_fields[0].field_type {
+        |field_wire|::FieldType::Scalar { value as field } -> require_ok(field.width_bits == 13),
+        _ -> require_ok(false)
+    };
+    require_ok(|scalar_body|::same_type(bufs.workspace.input.ops[4].result.scalar_type, |scalar_body|::signed_type(13)));
+
+    program.machines[0].return_type = |typed_table|::TYPE_USIZE;
+    program.insts[4].type_id = |typed_table|::TYPE_USIZE;
+    typed.sym_types[(value - 1) as u64] = |typed_table|::TYPE_USIZE;
+    program.fields[0].type_id = |typed_table|::TYPE_USIZE;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     program.machines[0].return_type = |typed_table|::TYPE_U64;
+    program.insts[4].type_id = |typed_table|::TYPE_U64;
+    typed.sym_types[(value - 1) as u64] = |typed_table|::TYPE_U64;
+    program.fields[0].type_id = |typed_table|::TYPE_U64;
 
     // An unsupported input prevents result allocation for either return shape.
     program.machines[1].return_type = ty;
