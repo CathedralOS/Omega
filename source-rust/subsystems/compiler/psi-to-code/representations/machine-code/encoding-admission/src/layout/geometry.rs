@@ -160,10 +160,11 @@ impl<T> InstructionTable<T> {
 
 /// Inline 256-bit bitset plus open-addressed overflow set of AArch64
 /// conditional branches widened to 8-byte skip+branch pairs.
+/// All overflow keys satisfy `raw >= 256`, so `0u32` is an unambiguous empty sentinel.
 #[derive(Debug, Clone, Default)]
 pub struct WidenedBranches {
     inline_words: [u64; 4],
-    overflow_slots: Option<Box<[Option<u32>]>>,
+    overflow_slots: Option<Box<[u32]>>,
     overflow_count: usize,
 }
 
@@ -177,8 +178,9 @@ impl PartialEq for WidenedBranches {
         };
         slots
             .iter()
-            .flatten()
-            .all(|&raw| other.contains_overflow(raw))
+            .copied()
+            .filter(|&raw| raw != 0)
+            .all(|raw| other.contains_overflow(raw))
     }
 }
 
@@ -211,21 +213,26 @@ impl WidenedBranches {
     }
 
     fn contains_overflow(&self, raw: u32) -> bool {
+        debug_assert!(raw >= 256);
         let Some(slots) = &self.overflow_slots else {
             return false;
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_instruction_raw(raw) as usize) & slot_mask;
-        while let Some(existing) = slots[slot_position] {
+        loop {
+            let existing = slots[slot_position];
+            if existing == 0 {
+                return false;
+            }
             if existing == raw {
                 return true;
             }
             slot_position = (slot_position + 1) & slot_mask;
         }
-        false
     }
 
     fn insert_overflow(&mut self, raw: u32) {
+        debug_assert!(raw >= 256);
         let capacity = self.overflow_slots.as_ref().map_or(0, |slots| slots.len());
         if capacity == 0 {
             self.grow_overflow(32);
@@ -239,28 +246,29 @@ impl WidenedBranches {
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_instruction_raw(raw) as usize) & slot_mask;
         loop {
-            match slots[slot_position] {
-                None => {
-                    slots[slot_position] = Some(raw);
-                    self.overflow_count += 1;
-                    return;
-                }
-                Some(existing) if existing == raw => return,
-                Some(_) => slot_position = (slot_position + 1) & slot_mask,
+            let existing = slots[slot_position];
+            if existing == 0 {
+                slots[slot_position] = raw;
+                self.overflow_count += 1;
+                return;
             }
+            if existing == raw {
+                return;
+            }
+            slot_position = (slot_position + 1) & slot_mask;
         }
     }
 
     fn grow_overflow(&mut self, next_capacity: usize) {
-        let mut next_slots = vec![None; next_capacity].into_boxed_slice();
+        let mut next_slots = vec![0u32; next_capacity].into_boxed_slice();
         let slot_mask = next_capacity - 1;
         if let Some(previous_slots) = self.overflow_slots.take() {
-            for existing in previous_slots.iter().flatten().copied() {
+            for existing in previous_slots.iter().copied().filter(|&raw| raw != 0) {
                 let mut slot_position = (mix_instruction_raw(existing) as usize) & slot_mask;
-                while next_slots[slot_position].is_some() {
+                while next_slots[slot_position] != 0 {
                     slot_position = (slot_position + 1) & slot_mask;
                 }
-                next_slots[slot_position] = Some(existing);
+                next_slots[slot_position] = existing;
             }
         }
         self.overflow_slots = Some(next_slots);
