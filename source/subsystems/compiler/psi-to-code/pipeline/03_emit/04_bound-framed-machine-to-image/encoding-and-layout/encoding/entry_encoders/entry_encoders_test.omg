@@ -101,3 +101,85 @@ public machine test_hosted_entry_and_stack_switch_encoders()
     assert_true(!|ee|::encode_stack_transfer(|ee|::StackTransfer { source: 0x80000000u32, destination: 0u32, width: 8u8 }, @mutable buf[..], 0u64).ok);
     assert_true(!|ee|::encode_stack_transfer(|ee|::StackTransfer { source: 0u32, destination: 0x80000000u32, width: 8u8 }, @mutable buf[..], 0u64).ok);
 }
+
+public machine test_hosted_x86_and_a64_templates()
+    satisfies EntryEncodersTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 320];
+
+    // x86-64 LinuxArgumentViews (128 bytes).
+    let lx: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|ee|::X86_TMPL_LINUX_ARGUMENT_VIEWS, @mutable buf[..], 0u64);
+    assert_true(lx.ok && lx.next_pos == 128u64);
+    assert_true(buf[0u64] == 0x48u8 && buf[1u64] == 0x8bu8 && buf[2u64] == 0x34u8 && buf[3u64] == 0x24u8);
+    assert_true(buf[121u64] == 0x0fu8 && buf[122u64] == 0x0bu8); // ud2
+    assert_true(buf[125u64] == 0x48u8 && buf[126u64] == 0x89u8 && buf[127u64] == 0xe7u8); // mov rdi, rsp
+
+    // x86-64 Windows EnvironmentArgument: 31 * 5 + 16 = 171 bytes.
+    let ex: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|ee|::X86_TMPL_ENVIRONMENT_ARGUMENT, @mutable buf[..], 0u64);
+    assert_true(ex.ok && ex.next_pos == 171u64);
+    assert_true(buf[0u64] == 0xc6u8 && buf[3u64] == 64u8 && buf[4u64] == 79u8); // 'O' at [rsp+64]
+    assert_true(buf[150u64] == 0xc6u8 && buf[153u64] == 94u8 && buf[154u64] == 0u8); // '\0' at [rsp+94]
+    assert_true(buf[165u64] == 0x41u8 && buf[166u64] == 0xb8u8 && buf[167u64] == 128u8); // mov r8d, 128
+
+    // x86-64 ObserverFailure & invalid template.
+    let fx: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|ee|::X86_TMPL_OBSERVER_FAILURE, @mutable buf[..], 0u64);
+    assert_true(fx.ok && fx.next_pos == 5u64 && buf[0u64] == 0xb8u8 && buf[1u64] == 200u8);
+    assert_true(!|ee|::encode_hosted_x86_template(99u8, @mutable buf[..], 0u64).ok);
+
+    // AArch64 LinuxArgumentViews (32 words = 128 bytes).
+    let la: |ee|::EncodeResult = |ee|::encode_hosted_a64_template(|ee|::A64_TMPL_LINUX_ARGUMENT_VIEWS, @mutable buf[..], 0u64);
+    assert_true(la.ok && la.next_pos == 128u64);
+    assert_true(buf[0u64] == 0xe1u8 && buf[1u64] == 0x03u8 && buf[2u64] == 0x40u8 && buf[3u64] == 0xf9u8);
+    assert_true(buf[124u64] == 0xe0u8 && buf[125u64] == 0x03u8 && buf[126u64] == 0x00u8 && buf[127u64] == 0x91u8);
+
+    // AArch64 WindowsEnvironmentArguments: 31 * 8 + 12 = 260 bytes.
+    let ea: |ee|::EncodeResult = |ee|::encode_hosted_a64_template(|ee|::A64_TMPL_WINDOWS_ENVIRONMENT_ARGUMENTS, @mutable buf[..], 0u64);
+    assert_true(ea.ok && ea.next_pos == 260u64);
+    // First word: 0x5280000a | (79 << 5) = 0x528009ea -> [0xea, 0x09, 0x80, 0x52].
+    assert_true(buf[0u64] == 0xeau8 && buf[1u64] == 0x09u8 && buf[2u64] == 0x80u8 && buf[3u64] == 0x52u8);
+    // Last word: 0x52800002 | (128 << 5) = 0x52801002 -> [0x02, 0x10, 0x80, 0x52].
+    assert_true(buf[256u64] == 0x02u8 && buf[257u64] == 0x10u8 && buf[258u64] == 0x80u8 && buf[259u64] == 0x52u8);
+
+    // AArch64 WindowsOpenFileArguments (7 words = 28 bytes) & invalid template.
+    let oa: |ee|::EncodeResult = |ee|::encode_hosted_a64_template(|ee|::A64_TMPL_WINDOWS_OPEN_FILE_ARGUMENTS, @mutable buf[..], 0u64);
+    assert_true(oa.ok && oa.next_pos == 28u64 && buf[0u64] == 0xe0u8 && buf[3u64] == 0x91u8);
+    assert_true(!|ee|::encode_hosted_a64_template(99u8, @mutable buf[..], 0u64).ok);
+}
+
+public machine test_encode_physical_stack_switch()
+    satisfies EntryEncodersTests::run
+    crashes? Trap
+{
+    let transfers: [|ee|::StackTransfer; 2] = [
+        |ee|::StackTransfer { source: 32u32, destination: 16u32, width: 8u8 },
+        |ee|::StackTransfer { source: 40u32, destination: 24u32, width: 4u8 }
+    ];
+    let bridge: [u8; 6] = [0xe8u8, 0u8, 0u8, 0u8, 0u8, 0xc3u8];
+    mutable out: [u8; 128];
+    mutable fixups: [|ee|::StackSwitchFixup; 8];
+
+    let res: |ee|::StackSwitchEncodeResult = |ee|::encode_physical_stack_switch(@transfers[..], 64u32, @bridge[..], 1u64, @mutable out[..], @mutable fixups[..]);
+    // Prologue 38 + transfers (15 + 14) + epilogue 27 + bridge 6 = 100 bytes.
+    assert_true(res.ok && res.bytes_written == 100u64 && res.fixup_count == 8u64 && res.body_call == 95u32);
+    assert_true(fixups[0u64].field == 3u64 && fixups[0u64].destination == |ee|::STACK_SWITCH_DEST_SAVED_STACK);
+    assert_true(fixups[1u64].field == 10u64 && fixups[1u64].destination == |ee|::STACK_SWITCH_DEST_SAVED_ACCUMULATOR);
+    assert_true(fixups[2u64].field == 17u64 && fixups[2u64].destination == |ee|::STACK_SWITCH_DEST_SAVED_SCRATCH);
+    assert_true(fixups[3u64].field == 27u64 && fixups[3u64].destination == |ee|::STACK_SWITCH_DEST_STACK_TOP);
+    assert_true(fixups[4u64].field == 70u64 && fixups[4u64].destination == |ee|::STACK_SWITCH_DEST_SAVED_ACCUMULATOR);
+    assert_true(fixups[5u64].field == 77u64 && fixups[5u64].destination == |ee|::STACK_SWITCH_DEST_SAVED_SCRATCH);
+    assert_true(fixups[6u64].field == 89u64 && fixups[6u64].destination == |ee|::STACK_SWITCH_DEST_SAVED_STACK);
+    assert_true(fixups[7u64].field == 95u64 && fixups[7u64].destination == |ee|::STACK_SWITCH_DEST_BODY);
+
+    // Check outgoing_frame_bytes=64 at offset 34, bridge `call +8` at offset 81..86, `ret` at 93, bridge bytes at 94..100.
+    assert_true(out[34u64] == 64u8 && out[35u64] == 0u8);
+    assert_true(out[81u64] == 0xe8u8 && out[82u64] == 8u8 && out[83u64] == 0u8 && out[84u64] == 0u8 && out[85u64] == 0u8);
+    assert_true(out[93u64] == 0xc3u8 && out[94u64] == 0xe8u8 && out[99u64] == 0xc3u8);
+
+    // Negative twins: too few fixup slots, undersized output buffer, invalid call offset.
+    mutable small_fixups: [|ee|::StackSwitchFixup; 7];
+    assert_true(!|ee|::encode_physical_stack_switch(@transfers[..], 64u32, @bridge[..], 1u64, @mutable out[..], @mutable small_fixups[..]).ok);
+    mutable small_out: [u8; 80];
+    assert_true(!|ee|::encode_physical_stack_switch(@transfers[..], 64u32, @bridge[..], 1u64, @mutable small_out[..], @mutable fixups[..]).ok);
+    assert_true(!|ee|::encode_physical_stack_switch(@transfers[..], 64u32, @bridge[..], 7u64, @mutable out[..], @mutable fixups[..]).ok);
+}
