@@ -1,0 +1,1332 @@
+// Bounded-denotation vocabulary, CoreLaw schema table, affine witness lookup,
+// sum-type DataSubject registration/exhaustion/payload-read/identity checks,
+// and theorem subject binder accounting.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/
+// bounded_denotation/{vocabulary.rs, data_subjects.rs, theorems.rs}` 1:1.
+
+public const SCALAR_CARRIER_BOOLEAN: u8 = 0u8;
+public const SCALAR_CARRIER_INTEGER: u8 = 1u8;
+public const SCALAR_CARRIER_IEEE_FLOAT: u8 = 2u8;
+public const SCALAR_CARRIER_OTHER: u8 = 3u8;
+
+public const DATA_FIELD_SCALAR: u8 = 0u8;
+public const DATA_FIELD_RECURSIVE: u8 = 1u8;
+
+public const DATA_SUBJECT_OK: u8 = 0u8;
+public const DATA_SUBJECT_ERR_DUPLICATE_PLACE: u8 = 1u8;
+public const DATA_SUBJECT_ERR_SHAPE_MISMATCH: u8 = 2u8;
+public const DATA_SUBJECT_ERR_EMPTY_CASES: u8 = 3u8;
+public const DATA_SUBJECT_ERR_TABLE_FULL: u8 = 4u8;
+public const DATA_SUBJECT_ERR_UNKNOWN_CASE: u8 = 5u8;
+public const DATA_SUBJECT_ERR_DUPLICATE_CASE: u8 = 6u8;
+public const DATA_SUBJECT_ERR_OMITTED_CASE: u8 = 7u8;
+public const DATA_SUBJECT_ERR_NOT_FOUND: u8 = 8u8;
+public const DATA_SUBJECT_ERR_CARRIER_MISMATCH: u8 = 9u8;
+public const DATA_SUBJECT_ERR_NON_EMPTY_PATH: u8 = 10u8;
+
+public const DATA_DECL_CAP: u64 = 16u64;
+public const DATA_SUBJ_CAP: u64 = 32u64;
+
+public const CORE_LAW_SCHEMA_COUNT: u32 = 33u32;
+
+public data BinaryOp [copy] {
+    case Add;
+    case Sub;
+    case Mul;
+}
+
+public data UnaryOpKind [copy] {
+    case BitwiseNot;
+    case Widen;
+    case ExactCast;
+}
+
+public data ArithPolicy [copy] {
+    case Exact;
+    case Wrapping;
+    case Saturating;
+}
+
+public data ArithKind [copy] {
+    case Add;
+    case Sub;
+    case Mul;
+    case Div;
+    case Rem;
+}
+
+public data BitwiseOp [copy] {
+    case And;
+    case Or;
+    case Xor;
+}
+
+public data ShiftOp [copy] {
+    case WrapShl;
+    case WrapShr;
+    case ExactShl;
+    case ExactShr;
+}
+
+public data RelOp [copy] {
+    case Eq;
+    case Lt;
+    case Le;
+}
+
+public data IntegerOpKind [copy] {
+    case TypedValue;
+    case TypedEqual;
+    case MathematicalValue;
+    case Unary;
+    case Bitwise;
+    case Shift;
+    case Arith;
+    case MathQuot;
+}
+
+public data CheckedI64Result [copy] {
+    ok: bool;
+    value: i64;
+}
+
+public data CoreLawSchemaSpec [copy] {
+    valid: bool;
+    binder_count: u8;
+    premise_count: u8;
+    conclusion_rel: RelOp;
+}
+
+public data IntegerTypeSpec [copy] {
+    is_signed: bool;
+    bit_width: u16;
+    is_address: bool;
+    is_parametric: bool;
+}
+
+public data RoundTripEndpointsResult [copy] {
+    ok: bool;
+    has_min: bool;
+    min_val: i64;
+    has_max: bool;
+    max_val: i64;
+    max_val_u64: u64;
+}
+
+public data AffineEqualityEntry [copy] {
+    left_term: u32;
+    right_term: u32;
+    evidence_handle: u32;
+}
+
+public data AffineEqualityMatch [copy] {
+    found: bool;
+    other_term: u32;
+    evidence_handle: u32;
+    entry_index: u64;
+}
+
+public data AffineWitnessRootResult [copy] {
+    ok: bool;
+    expr_term: u32;
+    used_definition: bool;
+    evidence_handle: u32;
+}
+
+public data LookupIndexResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data DeclaredDataRecord [copy] {
+    structural_type: u32;
+    shape_hash: u64;
+    case_count: u32;
+    decl_entry: u32;
+}
+
+public data BoundDataSubject [copy] {
+    place_id: u32;
+    structural_type: u32;
+    input_entry: u32;
+}
+
+public data DataSubjectTables {
+    declarations: [DeclaredDataRecord; 16];
+    decl_len: u64;
+    subjects: [BoundDataSubject; 32];
+    subject_len: u64;
+}
+
+public data RegisterDataSubjectResult [copy] {
+    status: u8;
+    sum_entry: u32;
+    input_entry: u32;
+    reused_declaration: bool;
+    next_decl_entry: u32;
+}
+
+public data DisjunctionInjectionPlan [copy] {
+    valid: bool;
+    emit_zero_tag: bool;
+    one_tag_count: u64;
+}
+
+public data DataIdentityResult [copy] {
+    status: u8;
+    applicable: bool;
+    type_entry: u32;
+    left_entry: u32;
+    right_entry: u32;
+}
+
+public data DuplicateCheckResult [copy] {
+    unique: bool;
+    duplicate_value: u32;
+    was_sorted_fast_path: bool;
+}
+
+// =========================================================================
+// Vocabulary Operations & CoreLaw Schema Table (`vocabulary.rs`)
+// =========================================================================
+
+public machine binary_op_slot(
+    op: BinaryOp
+) -> u64 {
+    match op {
+        BinaryOp::Add -> 0u64,
+        BinaryOp::Sub -> 1u64,
+        BinaryOp::Mul -> 2u64
+    }
+}
+
+public machine binary_op_eval_i64(
+    op: BinaryOp,
+    left: i64,
+    right: i64
+) -> CheckedI64Result {
+    let min_i64: i64 = -9223372036854775807i64 - 1i64;
+    let max_i64: i64 = 9223372036854775807i64;
+    match op {
+        BinaryOp::Add ->
+            match right >= 0i64 {
+                true ->
+                    match left <= max_i64 - right {
+                        true -> CheckedI64Result { ok: true, value: left + right },
+                        false -> CheckedI64Result { ok: false, value: 0i64 }
+                    },
+                false ->
+                    match left >= min_i64 - right {
+                        true -> CheckedI64Result { ok: true, value: left + right },
+                        false -> CheckedI64Result { ok: false, value: 0i64 }
+                    }
+            },
+        BinaryOp::Sub ->
+            match right >= 0i64 {
+                true ->
+                    match left >= min_i64 + right {
+                        true -> CheckedI64Result { ok: true, value: left - right },
+                        false -> CheckedI64Result { ok: false, value: 0i64 }
+                    },
+                false ->
+                    match left <= max_i64 + right {
+                        true -> CheckedI64Result { ok: true, value: left - right },
+                        false -> CheckedI64Result { ok: false, value: 0i64 }
+                    }
+            },
+        BinaryOp::Mul -> {
+            let neg_left: bool = left < 0i64;
+            let neg_right: bool = right < 0i64;
+            match left == 0i64 || right == 0i64 {
+                true -> CheckedI64Result { ok: true, value: 0i64 },
+                false ->
+                    match left == min_i64 || right == min_i64 {
+                        true ->
+                            match left == 1i64 {
+                                true -> CheckedI64Result { ok: true, value: right },
+                                false ->
+                                    match right == 1i64 {
+                                        true -> CheckedI64Result { ok: true, value: left },
+                                        false -> CheckedI64Result { ok: false, value: 0i64 }
+                                    }
+                            },
+                        false -> {
+                            let abs_l: u64 = match neg_left {
+                                true -> (0i64 - left) as u64,
+                                false -> left as u64
+                            };
+                            let abs_r: u64 = match neg_right {
+                                true -> (0i64 - right) as u64,
+                                false -> right as u64
+                            };
+                            let neg_res: bool = neg_left != neg_right;
+                            let limit: u64 = match neg_res {
+                                true -> 9223372036854775808u64,
+                                false -> 9223372036854775807u64
+                            };
+                            match abs_l <= limit / abs_r {
+                                true -> {
+                                    let prod: u64 = abs_l *% abs_r;
+                                    match neg_res {
+                                        true ->
+                                            match prod == 9223372036854775808u64 {
+                                                true -> CheckedI64Result { ok: true, value: min_i64 },
+                                                false ->
+                                                    match prod <= 9223372036854775807u64 {
+                                                        true -> CheckedI64Result { ok: true, value: 0i64 - (prod as i64) },
+                                                        false -> CheckedI64Result { ok: false, value: 0i64 }
+                                                    }
+                                            },
+                                        false ->
+                                            match prod <= 9223372036854775807u64 {
+                                                true -> CheckedI64Result { ok: true, value: prod as i64 },
+                                                false -> CheckedI64Result { ok: false, value: 0i64 }
+                                            }
+                                    }
+                                },
+                                false -> CheckedI64Result { ok: false, value: 0i64 }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `IntegerOperation::arity`.
+public machine integer_operation_arity(
+    kind: IntegerOpKind
+) -> u64 {
+    match kind {
+        IntegerOpKind::Unary -> 1u64,
+        IntegerOpKind::TypedValue -> 1u64,
+        IntegerOpKind::MathematicalValue -> 1u64,
+        _ -> 2u64
+    }
+}
+
+// Mirrors `CORE_LAW_FORMULAS` (all 33 schema-table CoreLaw entries 0..=32):
+// 0=EqToLe, 1=LtToLe, 2=LeTrans, 3=LtTrans, 4=LtLeTrans, 5=LeLtTrans,
+// 6=LtSubstLeft, 7=LtSubstRight, 8=LeSubstLeft, 9=LeSubstRight,
+// 10=DoubleZero, 11=NegateZero, 12=EvenBeforeOdd, 13=OddBeforeNextEven,
+// 14=NegateOrder, 15=AddMonotone, 16=AddMonotoneBoth, 17=AddCancelSub,
+// 18=AddZeroLeft, 19=AddZeroRight, 20=SubSelfZero, 21=SubZero,
+// 22=SubAntitone, 23=SubLeAntitone, 24=SubMonotoneAntitone,
+// 25=SubCancelAddLeft, 26=SubCancelAddRight, 27=MulDistributeAdd,
+// 28=MulMonotonePos, 29=MulAntitoneNeg, 30=AddRightInv, 31=SubRightInv,
+// 32=LeAntisym.
+public machine core_law_schema_spec(
+    law_index: u32
+) -> CoreLawSchemaSpec {
+    match law_index {
+        0u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 2u8,
+                premise_count: 1u8,
+                conclusion_rel: RelOp::Le
+            },
+        1u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 2u8,
+                premise_count: 1u8,
+                conclusion_rel: RelOp::Le
+            },
+        2u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 3u8,
+                premise_count: 2u8,
+                conclusion_rel: RelOp::Le
+            },
+        3u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 3u8,
+                premise_count: 2u8,
+                conclusion_rel: RelOp::Lt
+            },
+        4u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 3u8,
+                premise_count: 2u8,
+                conclusion_rel: RelOp::Lt
+            },
+        5u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 3u8,
+                premise_count: 2u8,
+                conclusion_rel: RelOp::Lt
+            },
+        6u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 3u8,
+                premise_count: 2u8,
+                conclusion_rel: RelOp::Lt
+            },
+        7u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 3u8,
+                premise_count: 2u8,
+                conclusion_rel: RelOp::Lt
+            },
+        8u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 3u8,
+                premise_count: 2u8,
+                conclusion_rel: RelOp::Le
+            },
+        9u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 3u8,
+                premise_count: 2u8,
+                conclusion_rel: RelOp::Le
+            },
+        10u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 0u8,
+                premise_count: 0u8,
+                conclusion_rel: RelOp::Eq
+            },
+        11u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 0u8,
+                premise_count: 0u8,
+                conclusion_rel: RelOp::Eq
+            },
+        12u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 1u8,
+                premise_count: 0u8,
+                conclusion_rel: RelOp::Lt
+            },
+        13u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 2u8,
+                premise_count: 1u8,
+                conclusion_rel: RelOp::Lt
+            },
+        14u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 2u8,
+                premise_count: 1u8,
+                conclusion_rel: RelOp::Lt
+            },
+        15u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 3u8,
+                premise_count: 1u8,
+                conclusion_rel: RelOp::Le
+            },
+        16u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 4u8,
+                premise_count: 2u8,
+                conclusion_rel: RelOp::Le
+            },
+        17u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 2u8,
+                premise_count: 0u8,
+                conclusion_rel: RelOp::Eq
+            },
+        18u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 1u8,
+                premise_count: 0u8,
+                conclusion_rel: RelOp::Eq
+            },
+        19u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 1u8,
+                premise_count: 0u8,
+                conclusion_rel: RelOp::Eq
+            },
+        20u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 1u8,
+                premise_count: 0u8,
+                conclusion_rel: RelOp::Eq
+            },
+        21u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 1u8,
+                premise_count: 0u8,
+                conclusion_rel: RelOp::Eq
+            },
+        22u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 3u8,
+                premise_count: 1u8,
+                conclusion_rel: RelOp::Lt
+            },
+        23u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 3u8,
+                premise_count: 1u8,
+                conclusion_rel: RelOp::Le
+            },
+        24u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 4u8,
+                premise_count: 2u8,
+                conclusion_rel: RelOp::Le
+            },
+        25u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 3u8,
+                premise_count: 1u8,
+                conclusion_rel: RelOp::Le
+            },
+        26u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 3u8,
+                premise_count: 1u8,
+                conclusion_rel: RelOp::Le
+            },
+        27u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 3u8,
+                premise_count: 0u8,
+                conclusion_rel: RelOp::Eq
+            },
+        28u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 3u8,
+                premise_count: 2u8,
+                conclusion_rel: RelOp::Le
+            },
+        29u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 3u8,
+                premise_count: 2u8,
+                conclusion_rel: RelOp::Le
+            },
+        30u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 3u8,
+                premise_count: 1u8,
+                conclusion_rel: RelOp::Eq
+            },
+        31u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 3u8,
+                premise_count: 1u8,
+                conclusion_rel: RelOp::Eq
+            },
+        32u32 -> CoreLawSchemaSpec {
+                valid: true,
+                binder_count: 2u8,
+                premise_count: 2u8,
+                conclusion_rel: RelOp::Eq
+            },
+        _ -> CoreLawSchemaSpec {
+                valid: false,
+                binder_count: 0u8,
+                premise_count: 0u8,
+                conclusion_rel: RelOp::Eq
+            }
+    }
+}
+
+// Mirrors `round_trip_endpoints` for closed fixed-width integer types up to 64 bits.
+public machine round_trip_endpoints_64(
+    ty: IntegerTypeSpec
+) -> RoundTripEndpointsResult {
+    match ty.is_address || ty.is_parametric {
+        true -> RoundTripEndpointsResult {
+                ok: false,
+                has_min: false,
+                min_val: 0i64,
+                has_max: false,
+                max_val: 0i64,
+                max_val_u64: 0u64
+            },
+        false ->
+            match ty.is_signed {
+                true ->
+                    match ty.bit_width {
+                        8u16 -> RoundTripEndpointsResult {
+                                ok: true,
+                                has_min: true,
+                                min_val: -128i64,
+                                has_max: true,
+                                max_val: 127i64,
+                                max_val_u64: 127u64
+                            },
+                        16u16 ->
+                            RoundTripEndpointsResult {
+                                ok: true,
+                                has_min: true,
+                                min_val: -32768i64,
+                                has_max: true,
+                                max_val: 32767i64,
+                                max_val_u64: 32767u64
+                            },
+                        32u16 ->
+                            RoundTripEndpointsResult {
+                                ok: true,
+                                has_min: true,
+                                min_val: -2147483648i64,
+                                has_max: true,
+                                max_val: 2147483647i64,
+                                max_val_u64: 2147483647u64
+                            },
+                        64u16 ->
+                            RoundTripEndpointsResult {
+                                ok: true,
+                                has_min: true,
+                                min_val: -9223372036854775807i64 - 1i64,
+                                has_max: true,
+                                max_val: 9223372036854775807i64,
+                                max_val_u64: 9223372036854775807u64
+                            },
+                        _ -> RoundTripEndpointsResult {
+                                ok: false,
+                                has_min: false,
+                                min_val: 0i64,
+                                has_max: false,
+                                max_val: 0i64,
+                                max_val_u64: 0u64
+                            }
+                    },
+                false ->
+                    match ty.bit_width {
+                        8u16 -> RoundTripEndpointsResult {
+                                ok: true,
+                                has_min: true,
+                                min_val: 0i64,
+                                has_max: true,
+                                max_val: 255i64,
+                                max_val_u64: 255u64
+                            },
+                        16u16 -> RoundTripEndpointsResult {
+                                ok: true,
+                                has_min: true,
+                                min_val: 0i64,
+                                has_max: true,
+                                max_val: 65535i64,
+                                max_val_u64: 65535u64
+                            },
+                        32u16 ->
+                            RoundTripEndpointsResult {
+                                ok: true,
+                                has_min: true,
+                                min_val: 0i64,
+                                has_max: true,
+                                max_val: 4294967295i64,
+                                max_val_u64: 4294967295u64
+                            },
+                        64u16 ->
+                            RoundTripEndpointsResult {
+                                ok: true,
+                                has_min: true,
+                                min_val: 0i64,
+                                has_max: true,
+                                max_val: 0i64,
+                                max_val_u64: 18446744073709551615u64
+                            },
+                        _ -> RoundTripEndpointsResult {
+                                ok: false,
+                                has_min: false,
+                                min_val: 0i64,
+                                has_max: false,
+                                max_val: 0i64,
+                                max_val_u64: 0u64
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `affine_equality_for`: finds the first equality `subject == other` or `other == subject`.
+public machine affine_equality_for(
+    defs: @[AffineEqualityEntry],
+    subject: u32
+) -> AffineEqualityMatch {
+    scan(defs, subject, 0u64)
+
+    machine scan(
+        defs: @[AffineEqualityEntry],
+        subject: u32,
+        idx: u64
+    ) -> AffineEqualityMatch
+        requires idx <= defs.length
+        terminates by defs.length - idx
+    {
+        transition idx < defs.length {
+            true -> {
+                let e: AffineEqualityEntry = defs[idx];
+                match e.left_term == subject {
+                    true -> AffineEqualityMatch {
+                            found: true,
+                            other_term: e.right_term,
+                            evidence_handle: e.evidence_handle,
+                            entry_index: idx
+                        },
+                    false ->
+                        match e.right_term == subject {
+                            true -> AffineEqualityMatch {
+                                    found: true,
+                                    other_term: e.left_term,
+                                    evidence_handle: e.evidence_handle,
+                                    entry_index: idx
+                                },
+                            false -> scan(defs, subject, idx + 1u64)
+                        }
+                }
+            },
+            _ -> AffineEqualityMatch {
+                    found: false,
+                    other_term: 0u32,
+                    evidence_handle: 0u32,
+                    entry_index: 0u64
+                }
+        }
+    }
+}
+
+// Mirrors `affine_witness_root_expression`:
+// - 0 definition axioms & 0 literal axioms -> returns `root` directly.
+// - 1 definition axiom -> resolves via `affine_equality_for(defs, root)`.
+// - Otherwise -> unsupported (`ok = false`).
+public machine affine_witness_root_expression(
+    root: u32,
+    definition_axiom_count: u64,
+    literal_axiom_count: u64,
+    defs: @[AffineEqualityEntry]
+) -> AffineWitnessRootResult {
+    match definition_axiom_count == 0u64 && literal_axiom_count == 0u64 {
+        true -> AffineWitnessRootResult {
+                ok: true,
+                expr_term: root,
+                used_definition: false,
+                evidence_handle: 0u32
+            },
+        false ->
+            match definition_axiom_count == 1u64 {
+                true -> {
+                    let m: AffineEqualityMatch = affine_equality_for(defs, root);
+                    match m.found {
+                        true -> AffineWitnessRootResult {
+                                ok: true,
+                                expr_term: m.other_term,
+                                used_definition: true,
+                                evidence_handle: m.evidence_handle
+                            },
+                        false -> AffineWitnessRootResult {
+                                ok: false,
+                                expr_term: 0u32,
+                                used_definition: false,
+                                evidence_handle: 0u32
+                            }
+                    }
+                },
+                false -> AffineWitnessRootResult {
+                        ok: false,
+                        expr_term: 0u32,
+                        used_definition: false,
+                        evidence_handle: 0u32
+                    }
+            }
+    }
+}
+
+// =========================================================================
+// Sum-Type Data Subjects (`data_subjects.rs`)
+// =========================================================================
+
+// Mirrors `Denotation::payload`: closed-width non-address integers, Boolean, and IEEE floats.
+public machine payload_carrier_supported(
+    carrier_kind: u8,
+    is_address: bool,
+    is_parametric: bool
+) -> bool {
+    match carrier_kind {
+        0u8 -> true,
+        2u8 -> true,
+        1u8 -> !is_address && !is_parametric,
+        _ -> false
+    }
+}
+
+public machine data_subject_tables_new(
+) -> DataSubjectTables {
+    zero_value::<DataSubjectTables>()
+}
+
+public machine data_tables_find_declaration(
+    tables: @DataSubjectTables,
+    structural_type: u32
+) -> LookupIndexResult {
+    let limit: u64 = match tables.decl_len <= DATA_DECL_CAP {
+        true -> tables.decl_len,
+        false -> DATA_DECL_CAP
+    };
+    scan(@tables.declarations[..], limit, structural_type, 0u64)
+
+    machine scan(
+        decls: @[DeclaredDataRecord],
+        limit: u64,
+        structural_type: u32,
+        idx: u64
+    ) -> LookupIndexResult
+        requires limit <= decls.length && idx <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            true ->
+                match decls[idx].structural_type == structural_type {
+                    true -> LookupIndexResult { found: true, index: idx },
+                    false -> scan(decls, limit, structural_type, idx + 1u64)
+                },
+            _ -> LookupIndexResult { found: false, index: 0u64 }
+        }
+    }
+}
+
+public machine data_tables_find_subject(
+    tables: @DataSubjectTables,
+    place_id: u32
+) -> LookupIndexResult {
+    let limit: u64 = match tables.subject_len <= DATA_SUBJ_CAP {
+        true -> tables.subject_len,
+        false -> DATA_SUBJ_CAP
+    };
+    scan(@tables.subjects[..], limit, place_id, 0u64)
+
+    machine scan(
+        subjects: @[BoundDataSubject],
+        limit: u64,
+        place_id: u32,
+        idx: u64
+    ) -> LookupIndexResult
+        requires limit <= subjects.length && idx <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            true ->
+                match subjects[idx].place_id == place_id {
+                    true -> LookupIndexResult { found: true, index: idx },
+                    false -> scan(subjects, limit, place_id, idx + 1u64)
+                },
+            _ -> LookupIndexResult { found: false, index: 0u64 }
+        }
+    }
+}
+
+// Mirrors `Denotation::declare_data_subject` + `declare_data` layout accounting:
+// - Rejects duplicate `place_id`.
+// - Reuses an already-declared sum entry if `structural_type` & `shape_hash` & `case_count` match.
+// - Rejects conflicting shapes for the same `structural_type`.
+// - Allocates `2 + case_count` declarations for a new sum (former, constructors, recursor)
+//   plus 1 assumption declaration for the subject input.
+public machine data_tables_register_subject(
+    tables: @mutable DataSubjectTables,
+    place_id: u32,
+    structural_type: u32,
+    shape_hash: u64,
+    case_count: u32,
+    next_decl_entry: u32
+) -> RegisterDataSubjectResult {
+    let existing_subj: LookupIndexResult = data_tables_find_subject(tables, place_id);
+    match existing_subj.found {
+        true ->
+            RegisterDataSubjectResult {
+                status: DATA_SUBJECT_ERR_DUPLICATE_PLACE,
+                sum_entry: 0u32,
+                input_entry: 0u32,
+                reused_declaration: false,
+                next_decl_entry: next_decl_entry
+            },
+        false ->
+            match case_count == 0u32 {
+                true ->
+                    RegisterDataSubjectResult {
+                        status: DATA_SUBJECT_ERR_EMPTY_CASES,
+                        sum_entry: 0u32,
+                        input_entry: 0u32,
+                        reused_declaration: false,
+                        next_decl_entry: next_decl_entry
+                    },
+                false ->
+                    match tables.subject_len >= DATA_SUBJ_CAP {
+                        true ->
+                            RegisterDataSubjectResult {
+                                status: DATA_SUBJECT_ERR_TABLE_FULL,
+                                sum_entry: 0u32,
+                                input_entry: 0u32,
+                                reused_declaration: false,
+                                next_decl_entry: next_decl_entry
+                            },
+                        false -> {
+                            let existing_decl: LookupIndexResult = data_tables_find_declaration(tables, structural_type);
+                            match existing_decl.found && existing_decl.index < DATA_DECL_CAP {
+                                true -> {
+                                    let rec: DeclaredDataRecord = tables.declarations[existing_decl.index];
+                                    match rec.shape_hash == shape_hash && rec.case_count == case_count {
+                                        true -> {
+                                            let after_u64: u64 = (next_decl_entry as u64) + 1u64;
+                                            match after_u64 <= 4294967295u64 {
+                                                true -> {
+                                                    let s_idx: u64 = tables.subject_len;
+                                                    tables.subjects[s_idx] = BoundDataSubject {
+                                                        place_id: place_id,
+                                                        structural_type: structural_type,
+                                                        input_entry: next_decl_entry
+                                                    };
+                                                    tables.subject_len = s_idx + 1u64;
+                                                    RegisterDataSubjectResult {
+                                                        status: DATA_SUBJECT_OK,
+                                                        sum_entry: rec.decl_entry,
+                                                        input_entry: next_decl_entry,
+                                                        reused_declaration: true,
+                                                        next_decl_entry: after_u64 as u32
+                                                    }
+                                                },
+                                                false ->
+                                                    RegisterDataSubjectResult {
+                                                        status: DATA_SUBJECT_ERR_TABLE_FULL,
+                                                        sum_entry: 0u32,
+                                                        input_entry: 0u32,
+                                                        reused_declaration: false,
+                                                        next_decl_entry: next_decl_entry
+                                                    }
+                                            }
+                                        },
+                                        false ->
+                                            RegisterDataSubjectResult {
+                                                status: DATA_SUBJECT_ERR_SHAPE_MISMATCH,
+                                                sum_entry: 0u32,
+                                                input_entry: 0u32,
+                                                reused_declaration: false,
+                                                next_decl_entry: next_decl_entry
+                                            }
+                                    }
+                                },
+                                false ->
+                                    match tables.decl_len >= DATA_DECL_CAP {
+                                        true ->
+                                            RegisterDataSubjectResult {
+                                                status: DATA_SUBJECT_ERR_TABLE_FULL,
+                                                sum_entry: 0u32,
+                                                input_entry: 0u32,
+                                                reused_declaration: false,
+                                                next_decl_entry: next_decl_entry
+                                            },
+                                        false -> {
+                                            let block_width: u64 = 2u64 + (case_count as u64);
+                                            let input_u64: u64 = (next_decl_entry as u64) + block_width;
+                                            let after_u64: u64 = input_u64 + 1u64;
+                                            match after_u64 <= 4294967295u64 {
+                                                true -> {
+                                                    let d_idx: u64 = tables.decl_len;
+                                                    tables.declarations[d_idx] = DeclaredDataRecord {
+                                                        structural_type: structural_type,
+                                                        shape_hash: shape_hash,
+                                                        case_count: case_count,
+                                                        decl_entry: next_decl_entry
+                                                    };
+                                                    tables.decl_len = d_idx + 1u64;
+                                                    let s_idx: u64 = tables.subject_len;
+                                                    tables.subjects[s_idx] = BoundDataSubject {
+                                                        place_id: place_id,
+                                                        structural_type: structural_type,
+                                                        input_entry: input_u64 as u32
+                                                    };
+                                                    tables.subject_len = s_idx + 1u64;
+                                                    RegisterDataSubjectResult {
+                                                        status: DATA_SUBJECT_OK,
+                                                        sum_entry: next_decl_entry,
+                                                        input_entry: input_u64 as u32,
+                                                        reused_declaration: false,
+                                                        next_decl_entry: after_u64 as u32
+                                                    }
+                                                },
+                                                false ->
+                                                    RegisterDataSubjectResult {
+                                                        status: DATA_SUBJECT_ERR_TABLE_FULL,
+                                                        sum_entry: 0u32,
+                                                        input_entry: 0u32,
+                                                        reused_declaration: false,
+                                                        next_decl_entry: next_decl_entry
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine data_case_position(
+    case_ids: @[u32],
+    target_case: u32
+) -> LookupIndexResult {
+    scan(case_ids, target_case, 0u64)
+
+    machine scan(
+        case_ids: @[u32],
+        target_case: u32,
+        idx: u64
+    ) -> LookupIndexResult
+        requires idx <= case_ids.length
+        terminates by case_ids.length - idx
+    {
+        transition idx < case_ids.length {
+            true ->
+                match case_ids[idx] == target_case {
+                    true -> LookupIndexResult { found: true, index: idx },
+                    false -> scan(case_ids, target_case, idx + 1u64)
+                },
+            _ -> LookupIndexResult { found: false, index: 0u64 }
+        }
+    }
+}
+
+// Mirrors binder depth in `data_case_exhaustion`:
+// `(disjunct_index + 1).min(disjunct_count - 1)`, or `0` when `disjunct_count <= 1`.
+public machine data_case_exhaustion_depth(
+    disjunct_count: u64,
+    disjunct_index: u64
+) -> u64 {
+    match disjunct_count <= 1u64 {
+        true -> 0u64,
+        false -> {
+            let max_depth: u64 = disjunct_count - 1u64;
+            match disjunct_index < max_depth {
+                true -> disjunct_index + 1u64,
+                false -> max_depth
+            }
+        }
+    }
+}
+
+// Mirrors `Denotation::inject(count, index, proof)`:
+// - `count == 1` -> identity (0 tags)
+// - `index + 1 < count` -> inner `Pair(TwoZero, proof)`, wrapped in `index` outer `Pair(TwoOne, _)`
+// - `index + 1 == count` -> wrapped in `index` outer `Pair(TwoOne, _)` with no inner `TwoZero`.
+public machine disjunction_injection_plan(
+    count: u64,
+    index: u64
+) -> DisjunctionInjectionPlan {
+    match count == 0u64 || index >= count {
+        true -> DisjunctionInjectionPlan { valid: false, emit_zero_tag: false, one_tag_count: 0u64 },
+        false ->
+            match count == 1u64 {
+                true -> DisjunctionInjectionPlan { valid: true, emit_zero_tag: false, one_tag_count: 0u64 },
+                false -> DisjunctionInjectionPlan {
+                        valid: true,
+                        emit_zero_tag: index + 1u64 < count,
+                        one_tag_count: index
+                    }
+            }
+    }
+}
+
+// Validates that `tested_cases` is an exact permutation of `declared_cases`,
+// populating `case_to_disjunct[case_pos] = disjunct_index`.
+public machine data_validate_case_exhaustion(
+    declared_cases: @[u32],
+    tested_cases: @[u32],
+    case_to_disjunct: @mutable [u64]
+) -> u8 {
+    let sentinel: u64 = 18446744073709551615u64;
+    match declared_cases.length == 0u64 {
+        true -> DATA_SUBJECT_ERR_EMPTY_CASES,
+        false ->
+            match case_to_disjunct.length < declared_cases.length {
+                true -> DATA_SUBJECT_ERR_TABLE_FULL,
+                false -> {
+                    init_map(case_to_disjunct, declared_cases.length, sentinel, 0u64);
+                    fill_map(declared_cases, tested_cases, case_to_disjunct, sentinel, 0u64)
+                }
+            }
+    }
+
+    machine init_map(
+        buf: @mutable [u64],
+        len: u64,
+        sentinel: u64,
+        idx: u64
+    )
+        requires len <= buf.length && idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            true -> {
+                buf[idx] = sentinel;
+                init_map(buf, len, sentinel, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine verify_complete(
+        buf: @[u64],
+        len: u64,
+        sentinel: u64,
+        idx: u64
+    ) -> u8
+        requires len <= buf.length && idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            true ->
+                match buf[idx] == sentinel {
+                    true -> DATA_SUBJECT_ERR_OMITTED_CASE,
+                    false -> verify_complete(buf, len, sentinel, idx + 1u64)
+                },
+            _ -> DATA_SUBJECT_OK
+        }
+    }
+
+    machine fill_map(
+        declared_cases: @[u32],
+        tested_cases: @[u32],
+        buf: @mutable [u64],
+        sentinel: u64,
+        disjunct_idx: u64
+    ) -> u8
+        requires declared_cases.length <= buf.length && disjunct_idx <= tested_cases.length
+        terminates by tested_cases.length - disjunct_idx
+    {
+        transition disjunct_idx < tested_cases.length {
+            true -> {
+                let pos: LookupIndexResult = data_case_position(declared_cases, tested_cases[disjunct_idx]);
+                match pos.found && pos.index < declared_cases.length && pos.index < buf.length {
+                    true ->
+                        match buf[pos.index] == sentinel {
+                            true -> {
+                                buf[pos.index] = disjunct_idx;
+                                fill_map(declared_cases, tested_cases, buf, sentinel, disjunct_idx + 1u64)
+                            },
+                            false -> DATA_SUBJECT_ERR_DUPLICATE_CASE
+                        },
+                    false -> DATA_SUBJECT_ERR_UNKNOWN_CASE
+                }
+            },
+            _ -> verify_complete(@buf[..], declared_cases.length, sentinel, 0u64)
+        }
+    }
+}
+
+// Mirrors `Denotation::data_payload_read` field lookup and carrier verification.
+public machine data_validate_payload_read(
+    field_ids: @[u32],
+    field_shapes: @[u8],
+    field_carriers: @[u32],
+    target_field: u32,
+    expected_carrier: u32
+) -> LookupIndexResult {
+    match field_ids.length == field_shapes.length && field_ids.length == field_carriers.length {
+        true -> scan(field_ids, field_shapes, field_carriers, target_field, expected_carrier, 0u64),
+        false -> LookupIndexResult { found: false, index: 0u64 }
+    }
+
+    machine scan(
+        field_ids: @[u32],
+        field_shapes: @[u8],
+        field_carriers: @[u32],
+        target_field: u32,
+        expected_carrier: u32,
+        idx: u64
+    ) -> LookupIndexResult
+        requires field_ids.length == field_shapes.length && field_ids.length == field_carriers.length
+        requires idx <= field_ids.length
+        terminates by field_ids.length - idx
+    {
+        transition idx < field_ids.length {
+            true ->
+                match field_ids[idx] == target_field {
+                    true ->
+                        match field_shapes[idx] == DATA_FIELD_SCALAR && field_carriers[idx] == expected_carrier {
+                            true -> LookupIndexResult { found: true, index: idx },
+                            false -> LookupIndexResult { found: false, index: 0u64 }
+                        },
+                    false -> scan(field_ids, field_shapes, field_carriers, target_field, expected_carrier, idx + 1u64)
+                },
+            _ -> LookupIndexResult { found: false, index: 0u64 }
+        }
+    }
+}
+
+// Mirrors `Denotation::data_identity` + `identity_inputs`.
+public machine data_identity_match(
+    tables: @DataSubjectTables,
+    left_place: u32,
+    left_type: u32,
+    left_path_empty: bool,
+    right_place: u32,
+    right_type: u32,
+    right_path_empty: bool
+) -> DataIdentityResult {
+    match !left_path_empty || !right_path_empty {
+        true -> DataIdentityResult {
+                status: DATA_SUBJECT_ERR_NON_EMPTY_PATH,
+                applicable: false,
+                type_entry: 0u32,
+                left_entry: 0u32,
+                right_entry: 0u32
+            },
+        false -> {
+            let ls: LookupIndexResult = data_tables_find_subject(tables, left_place);
+            let rs: LookupIndexResult = data_tables_find_subject(tables, right_place);
+            match ls.found && rs.found && ls.index < DATA_SUBJ_CAP && rs.index < DATA_SUBJ_CAP {
+                true -> {
+                    let l_rec: BoundDataSubject = tables.subjects[ls.index];
+                    let r_rec: BoundDataSubject = tables.subjects[rs.index];
+                    match l_rec.structural_type == r_rec.structural_type && left_type == l_rec.structural_type && right_type == l_rec.structural_type {
+                        true -> {
+                            let decl_idx: LookupIndexResult = data_tables_find_declaration(tables, l_rec.structural_type);
+                            match decl_idx.found && decl_idx.index < DATA_DECL_CAP {
+                                true ->
+                                    DataIdentityResult {
+                                        status: DATA_SUBJECT_OK,
+                                        applicable: true,
+                                        type_entry: tables.declarations[decl_idx.index].decl_entry,
+                                        left_entry: l_rec.input_entry,
+                                        right_entry: r_rec.input_entry
+                                    },
+                                false ->
+                                    DataIdentityResult {
+                                        status: DATA_SUBJECT_ERR_NOT_FOUND,
+                                        applicable: false,
+                                        type_entry: 0u32,
+                                        left_entry: 0u32,
+                                        right_entry: 0u32
+                                    }
+                            }
+                        },
+                        false ->
+                            DataIdentityResult {
+                                status: DATA_SUBJECT_ERR_CARRIER_MISMATCH,
+                                applicable: false,
+                                type_entry: 0u32,
+                                left_entry: 0u32,
+                                right_entry: 0u32
+                            }
+                    }
+                },
+                false -> DataIdentityResult {
+                        status: DATA_SUBJECT_OK,
+                        applicable: false,
+                        type_entry: 0u32,
+                        left_entry: 0u32,
+                        right_entry: 0u32
+                    }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Theorem Subject Uniqueness & Carrier Bound Accounting (`theorems.rs`)
+// =========================================================================
+
+// Mirrors `subject_context` duplicate-subject check with O(n) strictly-increasing fast path.
+public machine validate_theorem_subjects_unique(
+    value_ids: @[u32]
+) -> DuplicateCheckResult {
+    match value_ids.length <= 1u64 {
+        true -> DuplicateCheckResult {
+                unique: true,
+                duplicate_value: 0u32,
+                was_sorted_fast_path: true
+            },
+        false ->
+            match is_strictly_increasing(value_ids, 1u64) {
+                true -> DuplicateCheckResult {
+                        unique: true,
+                        duplicate_value: 0u32,
+                        was_sorted_fast_path: true
+                    },
+                false -> scan_outer(value_ids, 0u64)
+            }
+    }
+
+    machine is_strictly_increasing(
+        ids: @[u32],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= ids.length
+        terminates by ids.length - idx
+    {
+        transition idx < ids.length {
+            true ->
+                match ids[idx - 1u64] < ids[idx] {
+                    true -> is_strictly_increasing(ids, idx + 1u64),
+                    false -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine scan_inner(
+        ids: @[u32],
+        target: u32,
+        j: u64
+    ) -> bool
+        requires j <= ids.length
+        terminates by ids.length - j
+    {
+        transition j < ids.length {
+            true ->
+                match ids[j] == target {
+                    true -> true,
+                    false -> scan_inner(ids, target, j + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine scan_outer(
+        ids: @[u32],
+        i: u64
+    ) -> DuplicateCheckResult
+        requires i <= ids.length
+        terminates by ids.length - i
+    {
+        transition i < ids.length {
+            true ->
+                match scan_inner(ids, ids[i], i + 1u64) {
+                    true -> DuplicateCheckResult {
+                            unique: false,
+                            duplicate_value: ids[i],
+                            was_sorted_fast_path: false
+                        },
+                    false -> scan_outer(ids, i + 1u64)
+                },
+            _ -> DuplicateCheckResult {
+                    unique: true,
+                    duplicate_value: 0u32,
+                    was_sorted_fast_path: false
+                }
+        }
+    }
+}
+
+// Mirrors `bind_carrier_bounds`:
+// - Boolean & IEEE float subjects supply 0 carrier bounds.
+// - Address integers bind only the lower bound (0), never the upper bound.
+// - Fixed-width signed/unsigned integers bind each available endpoint (min and/or max).
+public machine subject_carrier_bound_count(
+    carrier_kind: u8,
+    is_address: bool,
+    has_min: bool,
+    has_max: bool
+) -> u32 {
+    match carrier_kind == SCALAR_CARRIER_INTEGER {
+        true -> {
+            let lo: u32 = match has_min {
+                true -> 1u32,
+                false -> 0u32
+            };
+            let hi: u32 = match has_max && !is_address {
+                true -> 1u32,
+                false -> 0u32
+            };
+            lo + hi
+        },
+        false -> 0u32
+    }
+}

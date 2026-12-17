@@ -1,6 +1,7 @@
 use flat_set_and_tier_scan.omg as fsts;
 use ieee_and_numerals.omg as ian;
 use transport_rewrite.omg as tr;
+use vocabulary_and_data_subjects.omg as vds;
 
 public trait BoundedDenotationCoreTests {
     machine run()
@@ -14,8 +15,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -186,8 +186,7 @@ machine insert_packed_range(
     terminates by limit - idx
 {
     match idx == limit {
-        true -> {
-        },
+        true -> {},
         false -> {
             let k: u64 = |fsts|::flat_u64_pack_pair(idx, idx *% 7u32);
             require_true(!|fsts|::flat_u64_set_contains(set, k));
@@ -301,4 +300,130 @@ public machine test_proof_dag_tier_and_identity_graph_failed_pairs()
     require_true(!p_miss1.found && !p_miss1.cached_failure);
     let p_miss2: |fsts|::PathSearchResult = |fsts|::identity_graph_find_path(@edges[..], 1u32, 10u32, 40u32, @mutable failed);
     require_true(!p_miss2.found && p_miss2.cached_failure);
+}
+
+public machine test_vocabulary_core_laws_and_affine_witness()
+    satisfies BoundedDenotationCoreTests::run
+    crashes? Trap
+{
+    // BinaryOp slots & checked i64 evaluation (including MIN/MAX overflow boundaries).
+    require_true(|vds|::binary_op_slot(|vds|::BinaryOp::Add) == 0u64);
+    require_true(|vds|::binary_op_slot(|vds|::BinaryOp::Sub) == 1u64);
+    require_true(|vds|::binary_op_slot(|vds|::BinaryOp::Mul) == 2u64);
+    let add_ok: |vds|::CheckedI64Result = |vds|::binary_op_eval_i64(|vds|::BinaryOp::Add, 10i64, -3i64);
+    require_true(add_ok.ok && add_ok.value == 7i64);
+    let add_ovf: |vds|::CheckedI64Result = |vds|::binary_op_eval_i64(|vds|::BinaryOp::Add, 9223372036854775807i64, 1i64);
+    require_true(!add_ovf.ok);
+    let mul_min: |vds|::CheckedI64Result = |vds|::binary_op_eval_i64(|vds|::BinaryOp::Mul, -9223372036854775807i64 - 1i64, -1i64);
+    require_true(!mul_min.ok);
+    let mul_ok: |vds|::CheckedI64Result = |vds|::binary_op_eval_i64(|vds|::BinaryOp::Mul, -7i64, 6i64);
+    require_true(mul_ok.ok && mul_ok.value == -42i64);
+
+    // IntegerOperation arity & CoreLaw schema specs (all 33 valid + out-of-range invalid).
+    require_true(|vds|::integer_operation_arity(|vds|::IntegerOpKind::Unary) == 1u64);
+    require_true(|vds|::integer_operation_arity(|vds|::IntegerOpKind::TypedValue) == 1u64);
+    require_true(|vds|::integer_operation_arity(|vds|::IntegerOpKind::Shift) == 2u64);
+    let law_le_trans: |vds|::CoreLawSchemaSpec = |vds|::core_law_schema_spec(2u32);
+    require_true(law_le_trans.valid && law_le_trans.binder_count == 3u8 && law_le_trans.premise_count == 2u8);
+    let law_add_both: |vds|::CoreLawSchemaSpec = |vds|::core_law_schema_spec(16u32);
+    require_true(law_add_both.valid && law_add_both.binder_count == 4u8 && law_add_both.premise_count == 2u8);
+    let law_le_anti: |vds|::CoreLawSchemaSpec = |vds|::core_law_schema_spec(32u32);
+    require_true(law_le_anti.valid && law_le_anti.binder_count == 2u8 && law_le_anti.premise_count == 2u8);
+    require_true(!|vds|::core_law_schema_spec(33u32).valid);
+
+    // round_trip_endpoints_64: fixed widths succeed; address & parametric fail closed.
+    let ep_i8: |vds|::RoundTripEndpointsResult = |vds|::round_trip_endpoints_64(|vds|::IntegerTypeSpec {
+        is_signed: true,
+        bit_width: 8u16,
+        is_address: false,
+        is_parametric: false
+    });
+    require_true(ep_i8.ok && ep_i8.min_val == -128i64 && ep_i8.max_val == 127i64);
+    let ep_u64: |vds|::RoundTripEndpointsResult = |vds|::round_trip_endpoints_64(|vds|::IntegerTypeSpec {
+        is_signed: false,
+        bit_width: 64u16,
+        is_address: false,
+        is_parametric: false
+    });
+    require_true(ep_u64.ok && ep_u64.min_val == 0i64 && ep_u64.max_val_u64 == 18446744073709551615u64);
+    require_true(!|vds|::round_trip_endpoints_64(|vds|::IntegerTypeSpec { is_signed: false, bit_width: 64u16, is_address: true, is_parametric: false }).ok);
+
+    // Affine equality lookup & witness root resolution (both orientations).
+    let defs: [|vds|::AffineEqualityEntry; 2] = [
+        |vds|::AffineEqualityEntry { left_term: 10u32, right_term: 20u32, evidence_handle: 100u32 },
+        |vds|::AffineEqualityEntry { left_term: 30u32, right_term: 40u32, evidence_handle: 200u32 }
+    ];
+    let eq_r: |vds|::AffineEqualityMatch = |vds|::affine_equality_for(@defs[..], 40u32);
+    require_true(eq_r.found && eq_r.other_term == 30u32 && eq_r.evidence_handle == 200u32 && eq_r.entry_index == 1u64);
+    let w_direct: |vds|::AffineWitnessRootResult = |vds|::affine_witness_root_expression(10u32, 0u64, 0u64, @defs[..]);
+    require_true(w_direct.ok && !w_direct.used_definition && w_direct.expr_term == 10u32);
+    let w_def: |vds|::AffineWitnessRootResult = |vds|::affine_witness_root_expression(10u32, 1u64, 0u64, @defs[..]);
+    require_true(w_def.ok && w_def.used_definition && w_def.expr_term == 20u32 && w_def.evidence_handle == 100u32);
+    require_true(!|vds|::affine_witness_root_expression(10u32, 2u64, 0u64, @defs[..]).ok);
+}
+
+public machine test_data_subjects_exhaustion_identity_and_theorem_bounds()
+    satisfies BoundedDenotationCoreTests::run
+    crashes? Trap
+{
+    // Payload carrier gating: Boolean, Float, fixed non-address Int ok; address & parametric Int rejected.
+    require_true(|vds|::payload_carrier_supported(|vds|::SCALAR_CARRIER_BOOLEAN, false, false));
+    require_true(|vds|::payload_carrier_supported(|vds|::SCALAR_CARRIER_IEEE_FLOAT, false, false));
+    require_true(|vds|::payload_carrier_supported(|vds|::SCALAR_CARRIER_INTEGER, false, false));
+    require_true(!|vds|::payload_carrier_supported(|vds|::SCALAR_CARRIER_INTEGER, true, false));
+    require_true(!|vds|::payload_carrier_supported(|vds|::SCALAR_CARRIER_INTEGER, false, true));
+
+    // DataSubjectTables: declare sum (3 cases -> width 5: decl 10..14, input=15), reuse for second place (input=16),
+    // reject duplicate place & mismatched shape hash!
+    mutable tables: |vds|::DataSubjectTables = |vds|::data_subject_tables_new();
+    let r1: |vds|::RegisterDataSubjectResult = |vds|::data_tables_register_subject(@mutable tables, 1u32, 500u32, 12345u64, 3u32, 10u32);
+    require_true(r1.status == |vds|::DATA_SUBJECT_OK && !r1.reused_declaration && r1.sum_entry == 10u32 && r1.input_entry == 15u32 && r1.next_decl_entry == 16u32);
+    let r2: |vds|::RegisterDataSubjectResult = |vds|::data_tables_register_subject(@mutable tables, 2u32, 500u32, 12345u64, 3u32, r1.next_decl_entry);
+    require_true(r2.status == |vds|::DATA_SUBJECT_OK && r2.reused_declaration && r2.sum_entry == 10u32 && r2.input_entry == 16u32 && r2.next_decl_entry == 17u32);
+    require_true(|vds|::data_tables_register_subject(@mutable tables, 1u32, 500u32, 12345u64, 3u32, r2.next_decl_entry).status == |vds|::DATA_SUBJECT_ERR_DUPLICATE_PLACE);
+    require_true(|vds|::data_tables_register_subject(@mutable tables, 3u32, 500u32, 99999u64, 3u32, r2.next_decl_entry).status == |vds|::DATA_SUBJECT_ERR_SHAPE_MISMATCH);
+
+    // Data identity match between place 1 and place 2 (same sum 500 -> entries 10, 15, 16).
+    let id_ok: |vds|::DataIdentityResult = |vds|::data_identity_match(@tables, 1u32, 500u32, true, 2u32, 500u32, true);
+    require_true(id_ok.status == |vds|::DATA_SUBJECT_OK && id_ok.applicable && id_ok.type_entry == 10u32 && id_ok.left_entry == 15u32 && id_ok.right_entry == 16u32);
+    require_true(|vds|::data_identity_match(@tables, 1u32, 500u32, false, 2u32, 500u32, true).status == |vds|::DATA_SUBJECT_ERR_NON_EMPTY_PATH);
+    require_true(|vds|::data_identity_match(@tables, 1u32, 501u32, true, 2u32, 500u32, true).status == |vds|::DATA_SUBJECT_ERR_CARRIER_MISMATCH);
+
+    // Case exhaustion bijection, depth formula, and right-nested disjunction injection plan.
+    let declared: [u32; 3] = [10u32, 20u32, 30u32];
+    let perm: [u32; 3] = [30u32, 10u32, 20u32];
+    let missing: [u32; 2] = [30u32, 10u32];
+    let dup: [u32; 3] = [10u32, 10u32, 20u32];
+    mutable map: [u64; 3] = [0u64, 0u64, 0u64];
+    require_true(|vds|::data_validate_case_exhaustion(@declared[..], @perm[..], @mutable map[..]) == |vds|::DATA_SUBJECT_OK);
+    require_true(map[0u64] == 1u64 && map[1u64] == 2u64 && map[2u64] == 0u64);
+    require_true(|vds|::data_validate_case_exhaustion(@declared[..], @missing[..], @mutable map[..]) == |vds|::DATA_SUBJECT_ERR_OMITTED_CASE);
+    require_true(|vds|::data_validate_case_exhaustion(@declared[..], @dup[..], @mutable map[..]) == |vds|::DATA_SUBJECT_ERR_DUPLICATE_CASE);
+
+    require_true(|vds|::data_case_exhaustion_depth(3u64, 0u64) == 1u64);
+    require_true(|vds|::data_case_exhaustion_depth(3u64, 1u64) == 2u64);
+    require_true(|vds|::data_case_exhaustion_depth(3u64, 2u64) == 2u64);
+    let inj0: |vds|::DisjunctionInjectionPlan = |vds|::disjunction_injection_plan(3u64, 0u64);
+    let inj2: |vds|::DisjunctionInjectionPlan = |vds|::disjunction_injection_plan(3u64, 2u64);
+    require_true(inj0.valid && inj0.emit_zero_tag && inj0.one_tag_count == 0u64);
+    require_true(inj2.valid && !inj2.emit_zero_tag && inj2.one_tag_count == 2u64);
+
+    // Payload read validation: scalar field matches carrier; recursive field rejected.
+    let f_ids: [u32; 2] = [7u32, 8u32];
+    let f_shapes: [u8; 2] = [|vds|::DATA_FIELD_SCALAR, |vds|::DATA_FIELD_RECURSIVE];
+    let f_carriers: [u32; 2] = [42u32, 0u32];
+    let pr_ok: |vds|::LookupIndexResult = |vds|::data_validate_payload_read(@f_ids[..], @f_shapes[..], @f_carriers[..], 7u32, 42u32);
+    require_true(pr_ok.found && pr_ok.index == 0u64);
+    require_true(!|vds|::data_validate_payload_read(@f_ids[..], @f_shapes[..], @f_carriers[..], 8u32, 0u32).found);
+
+    // Theorem subject uniqueness (sorted fast path + unsorted unique + unsorted duplicate) & carrier bound counts.
+    let sorted_ids: [u32; 3] = [1u32, 5u32, 9u32];
+    let u_fast: |vds|::DuplicateCheckResult = |vds|::validate_theorem_subjects_unique(@sorted_ids[..]);
+    require_true(u_fast.unique && u_fast.was_sorted_fast_path);
+    let unsorted_dup: [u32; 4] = [9u32, 2u32, 5u32, 2u32];
+    let u_dup: |vds|::DuplicateCheckResult = |vds|::validate_theorem_subjects_unique(@unsorted_dup[..]);
+    require_true(!u_dup.unique && u_dup.duplicate_value == 2u32 && !u_dup.was_sorted_fast_path);
+    require_true(|vds|::subject_carrier_bound_count(|vds|::SCALAR_CARRIER_INTEGER, false, true, true) == 2u32);
+    require_true(|vds|::subject_carrier_bound_count(|vds|::SCALAR_CARRIER_INTEGER, true, true, true) == 1u32);
+    require_true(|vds|::subject_carrier_bound_count(|vds|::SCALAR_CARRIER_BOOLEAN, false, true, true) == 0u32);
 }
