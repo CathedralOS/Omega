@@ -264,7 +264,13 @@ pub(crate) fn lower_declarations_and_signatures(
         let Item::Machine(machine_decl) = context.syntax.items.item(item_handle) else {
             continue;
         };
-        if !machine_decl.type_parameters.is_empty() {
+        // A sealed observation consumes its operand in Psi. Publishing a
+        // provider slot here would demand an unrelated host implementation.
+        if SymbolId::new(symbol_id)
+            .and_then(|symbol| context.resolved.core_observation(symbol))
+            .is_some()
+            || !machine_decl.type_parameters.is_empty()
+        {
             continue;
         }
         // Recursive inductives have no runtime ABI. Calls in proof terms

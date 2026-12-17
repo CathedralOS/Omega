@@ -1,0 +1,8 @@
+use main.omg as app;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "observations" };
+    _ = builder.tests.group::<|app|::Checks::run, |app|::with_fixture>();
+}

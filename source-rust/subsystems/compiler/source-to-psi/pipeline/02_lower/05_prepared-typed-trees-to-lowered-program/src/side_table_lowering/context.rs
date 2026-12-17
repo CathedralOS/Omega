@@ -2113,6 +2113,46 @@ impl<'a> SideTableContext<'a> {
             .flatten()
     }
 
+    /// Only a call resolved to the admitted declaration can use its primitive.
+    /// In particular a same-named boundary must still demand its provider.
+    pub(super) fn core_observation(
+        &self,
+        machine: MachineId,
+        handle: ExpressionHandle,
+        call: &syntax_trees::expression::TableCallExpression,
+    ) -> Checked<Option<symbol_resolved_trees::side_table::CoreObservation>> {
+        let Some(symbol) = self.resolved.expression_symbol(self.dense_index, handle) else {
+            return Ok(None);
+        };
+        let Some(operation) = self.resolved.core_observation(symbol) else {
+            return Ok(None);
+        };
+        let acknowledgement = call.operational_acknowledgement;
+        if call.receiver.is_valid()
+            || !call.callee.is_valid()
+            || self
+                .resolved
+                .expression_symbol(self.dense_index, call.callee)
+                != Some(symbol)
+            || self
+                .dense_index
+                .expression_slot(handle)
+                .and_then(|slot| self.typed.call_target_for_expression(slot))
+                .is_some_and(|target| target != symbol.raw())
+            || !call.machine_arguments.is_empty()
+            || !call.evidence_arguments.is_empty()
+            || acknowledgement.suspend_modality.is_guaranteed()
+            || acknowledgement.block_modality.is_guaranteed()
+        {
+            return Err(refuse(
+                machine,
+                Construct::Machine,
+                Unserved::Call("invalid sealed observation call"),
+            ));
+        }
+        Ok(Some(operation))
+    }
+
     /// The sealed query has no waiting effects. Check the authored claim
     /// before replacing the call with a pure expression or proposition.
     pub(super) fn cpu_feature_query(
