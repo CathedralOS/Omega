@@ -96,6 +96,8 @@ public data AnalyzeUsageReason [copy] {
 
 public data AnalyzeRequest [copy] {
     artifact_arg_index: u64;
+    root_arg_index: u64;
+    verbose: bool;
     has_max_bytes: bool;
     max_bytes: u64;
     has_wire: bool;
@@ -195,6 +197,7 @@ public data Invocation [copy] {
     case AnalyzeHelp;
     case AnalyzeUsage(reason: AnalyzeUsageReason);
     case AnalyzeArtifact(request: AnalyzeRequest);
+    case AnalyzeSource(request: AnalyzeRequest);
     case ComplexityHelp;
     case ComplexityUsage(reason: ComplexityUsageReason);
     case ComplexitySource(request: ComplexityRequest);

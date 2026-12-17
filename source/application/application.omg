@@ -282,6 +282,9 @@ machine execute(
         |args|::Invocation::AnalyzeArtifact { request } -> {
             blocks? |analyze_cmd|::run_artifact(request);
         },
+        |args|::Invocation::AnalyzeSource { request } -> {
+            blocks? |analyze_cmd|::run_source(@work.inputs, request);
+        },
         |args|::Invocation::ComplexityHelp -> {
             |usage|::complexity(false);
         },
