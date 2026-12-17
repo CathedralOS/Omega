@@ -1858,139 +1858,11 @@ machine OmegaScalarCompiler::expr_u64_upper(
     }
     machine local_field_init(index: i32, fld: i32, row: OmegaLocalDataStatementSyntax, best: OmegaWordUpper) {
         transition (row.is_mutable == 0) && (row.has_initial_value == 1) && (row.initial_value >= 0) {
-            true -> local_field_kind(index, fld, self.immutable_value_source(row.initial_value), best)
+            true -> return omega_word_upper_min(best, self.local_field_value_upper(
+                source, state_index, before, 65536 + index, self.local_befores[index],
+                self.local_guard_conditions[index] - 1, self.local_guard_truths[index],
+                row.initial_value, fld, guard, truth, depth - 1))
             _ -> return best
-        }
-    }
-    machine local_field_kind(index: i32, fld: i32, init: i32, best: OmegaWordUpper) {
-        transition self.value_kinds[init] {
-            OmegaCheckedValueKind::Call -> local_field_call(index, fld, self.value_payloads[init],
-                self.parser.call_expressions[self.parser.expressions[init].payload0], best)
-            OmegaCheckedValueKind::RecordLiteral -> local_field_record(index, fld,
-                self.parser.struct_literals[self.parser.expressions[init].payload0], 0, best)
-            _ -> return best
-        }
-    }
-    machine local_field_record(index: i32, fld: i32, srow: OmegaStructLiteralSyntax, offset: i32, best: OmegaWordUpper) {
-        transition offset < srow.field_count {
-            true -> local_field_record_check(index, fld, srow, offset, best)
-            _ -> local_field_record_omitted(srow, best)
-        }
-    }
-    machine local_field_record_check(index: i32, fld: i32, srow: OmegaStructLiteralSyntax, offset: i32, best: OmegaWordUpper) {
-        transition self.struct_field_slots[srow.first_field + offset] == fld {
-            true -> return omega_word_upper_min(best, self.expr_u64_upper(
-                source, state_index, self.local_befores[index],
-                self.parser.struct_literal_fields[srow.first_field + offset].value,
-                self.local_guard_conditions[index] - 1, self.local_guard_truths[index], depth - 1))
-            _ -> local_field_record(index, fld, srow, offset + 1, best)
-        }
-    }
-    machine local_field_record_omitted(srow: OmegaStructLiteralSyntax, best: OmegaWordUpper) {
-        transition srow.has_omission == 1 {
-            true -> return omega_word_upper_min(best, OmegaWordUpper::AtMost(0, 0))
-            _ -> return best
-        }
-    }
-    machine local_field_call(index: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, best: OmegaWordUpper) {
-        transition (callee >= 0) && (callee < self.program_state_count()) {
-            true -> local_field_scan(index, fld, callee, crow, 0, best)
-            _ -> return best
-        }
-    }
-    machine local_field_scan(index: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, best: OmegaWordUpper) {
-        transition offset < self.result_field_bound_count[callee] {
-            true -> local_field_bound(index, fld, callee, crow, offset,
-                self.result_field_bounds[self.result_field_bound_first[callee] + offset], best)
-            _ -> return best
-        }
-    }
-    machine local_field_bound(index: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
-        b: OmegaResultFieldBound, best: OmegaWordUpper) {
-        transition (b.outer_field < 0) && (b.field == fld) {
-            true -> local_field_apply(index, fld, callee, crow, offset, b, best)
-            _ -> local_field_scan(index, fld, callee, crow, offset + 1, best)
-        }
-    }
-    machine local_field_apply(index: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
-        b: OmegaResultFieldBound, best: OmegaWordUpper) {
-        transition b.is_slice_len {
-            2 -> local_field_const(index, fld, callee, crow, offset, b, best)
-            0 -> local_field_arg_scalar(index, fld, callee, crow, offset, b, best)
-            1 -> local_field_arg_slice(index, fld, callee, crow, offset, b, best)
-            _ -> local_field_scan(index, fld, callee, crow, offset + 1, best)
-        }
-    }
-    machine local_field_const(index: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
-        b: OmegaResultFieldBound, best: OmegaWordUpper) {
-        transition b.param_offset >= 0 {
-            true -> local_field_scan(index, fld, callee, crow, offset + 1,
-                omega_word_upper_min(best, OmegaWordUpper::AtMost(b.param_offset, 0)))
-            _ -> local_field_scan(index, fld, callee, crow, offset + 1, best)
-        }
-    }
-    machine local_field_arg_scalar(index: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
-        b: OmegaResultFieldBound, best: OmegaWordUpper) {
-        transition (b.param_offset >= 0) && (b.param_offset < crow.argument_count) {
-            true -> local_field_tighten(index, fld, callee, crow, offset, b.strict, best,
-                self.expr_u64_upper(source, state_index, self.local_befores[index],
-                    self.parser.call_arguments[crow.first_argument + b.param_offset],
-                    self.local_guard_conditions[index] - 1, self.local_guard_truths[index], depth - 1))
-            _ -> local_field_scan(index, fld, callee, crow, offset + 1, best)
-        }
-    }
-    machine local_field_arg_slice(index: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
-        b: OmegaResultFieldBound, best: OmegaWordUpper) {
-        transition (b.param_offset >= 0) && (b.param_offset < crow.argument_count) {
-            true -> local_field_slice_kind(index, fld, callee, crow, offset, b.strict,
-                self.parser.call_arguments[crow.first_argument + b.param_offset], best)
-            _ -> local_field_scan(index, fld, callee, crow, offset + 1, best)
-        }
-    }
-    machine local_field_slice_kind(index: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
-        strict: i32, arg: i32, best: OmegaWordUpper) {
-        transition self.value_kinds[arg] {
-            OmegaCheckedValueKind::ForwardedReference -> local_field_slice_slot(index, fld, callee, crow, offset, strict,
-                self.value_payloads[arg], best)
-            OmegaCheckedValueKind::SliceSubrange -> local_field_subrange(index, fld, callee, crow, offset, strict, arg,
-                self.slice_subranges[arg], best)
-            _ -> local_field_slice_known(index, fld, callee, crow, offset, strict, self.checked_known_slice_length(arg), best)
-        }
-    }
-    machine local_field_subrange(index: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
-        strict: i32, arg: i32, sub: OmegaSliceSubrange, best: OmegaWordUpper) {
-        transition sub.backing {
-            OmegaSliceBacking::Descriptor{slot} -> local_field_slice_slot(index, fld, callee, crow, offset, strict,
-                slot, best)
-            _ -> local_field_slice_known(index, fld, callee, crow, offset, strict, self.checked_known_slice_length(arg), best)
-        }
-    }
-    machine local_field_slice_slot(index: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
-        strict: i32, slot: i32, best: OmegaWordUpper) {
-        let base_up: OmegaWordUpper = omega_word_upper_min(
-            self.entry_word_upper(state_index, slot, 8, -1),
-            self.place_guard_upper(source, state_index, self.local_befores[index], slot, 8,
-                self.local_guard_conditions[index] - 1, self.local_guard_truths[index], depth - 1));
-        transition self.immutable_slice_length_cell(state_index, slot, 8, -1) {
-            1 -> local_field_tighten(index, fld, callee, crow, offset, strict, best,
-                omega_word_upper_min(base_up,
-                    self.place_guard_upper(source, state_index, before, slot, 8, guard, truth, depth - 1)))
-            _ -> local_field_tighten(index, fld, callee, crow, offset, strict, best, base_up)
-        }
-    }
-    machine local_field_slice_known(index: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
-        strict: i32, len: i32, best: OmegaWordUpper) {
-        transition len >= 0 {
-            true -> local_field_tighten(index, fld, callee, crow, offset, strict, best, OmegaWordUpper::AtMost(len, 0))
-            _ -> local_field_scan(index, fld, callee, crow, offset + 1, best)
-        }
-    }
-    machine local_field_tighten(index: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
-        strict: i32, best: OmegaWordUpper, bound_up: OmegaWordUpper) {
-        transition strict == 1 {
-            true -> local_field_scan(index, fld, callee, crow, offset + 1,
-                omega_word_upper_min(best, omega_u64_sub_small(bound_up, 1)))
-            _ -> local_field_scan(index, fld, callee, crow, offset + 1, omega_word_upper_min(best, bound_up))
         }
     }
     machine binary(carrier: OmegaWordUpper, row: OmegaBinaryExpressionSyntax) {
@@ -2386,4 +2258,222 @@ machine OmegaScalarCompiler::expr_has_positive_floor(
         }
     }
 }
+
+// Compute a structural 64-bit unsigned upper bound for field `fld` of an
+// immutable local record `lroot` from its initializer `value` (supporting
+// record literals, unconditional and flag-conditioned call result bounds,
+// match expressions joined with omega_word_upper_max, and immutable struct
+// local aliases).
+machine OmegaScalarCompiler::local_field_value_upper(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    lroot: i32, init_before: i32, init_guard: i32, init_truth: i32,
+    value: i32, fld: i32, guard: i32, truth: i32, depth: i32
+) -> OmegaWordUpper {
+    transition (value >= 0) && (depth > 0) {
+        true -> kind()
+        _ -> return OmegaWordUpper::Unbounded
+    }
+    machine kind() {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::Call -> call(self.value_payloads[value],
+                self.parser.call_expressions[self.parser.expressions[value].payload0])
+            OmegaCheckedValueKind::RecordLiteral -> record(
+                self.parser.struct_literals[self.parser.expressions[value].payload0], 0)
+            OmegaCheckedValueKind::MatchExpr -> match_expr(self.parser.expressions[value])
+            OmegaCheckedValueKind::Place -> place_alias()
+            _ -> return OmegaWordUpper::Unbounded
+        }
+    }
+    machine place_alias() {
+        let root: i32 = self.place_roots[value];
+        transition (root >= 65536) && (root < 81920) && (self.place_indirect[value] == 0) &&
+            (self.place_offsets[value] == 0) && (self.place_fields[value] < 0) {
+            true -> place_local(root - 65536, self.parser.local_data_statements[root - 65536])
+            _ -> return OmegaWordUpper::Unbounded
+        }
+    }
+    machine place_local(lidx: i32, row: OmegaLocalDataStatementSyntax) {
+        transition (row.is_mutable == 0) && (row.has_initial_value == 1) && (row.initial_value >= 0) {
+            true -> return self.local_field_value_upper(
+                source, state_index, before, lroot, self.local_befores[lidx],
+                self.local_guard_conditions[lidx] - 1, self.local_guard_truths[lidx],
+                row.initial_value, fld, guard, truth, depth - 1)
+            _ -> return OmegaWordUpper::Unbounded
+        }
+    }
+    machine match_expr(row: OmegaExpressionSyntax) {
+        transition row.payload1 >= 0 {
+            true -> match_arms(row.payload0, self.local_field_value_upper(
+                source, state_index, before, lroot, init_before, init_guard, init_truth,
+                row.payload1, fld, guard, truth, depth - 1))
+            _ -> return OmegaWordUpper::Unbounded
+        }
+    }
+    machine match_arms(idx: i32, acc: OmegaWordUpper) {
+        transition idx >= 0 {
+            true -> match_arm(self.parser.match_arms[idx], acc)
+            _ -> return acc
+        }
+    }
+    machine match_arm(choice: OmegaValueMatchArm, acc: OmegaWordUpper) {
+        let arm_up: OmegaWordUpper = self.local_field_value_upper(
+            source, state_index, before, lroot, init_before, init_guard, init_truth,
+            choice.value, fld, guard, truth, depth - 1);
+        transition true { true -> match_arms(choice.next_arm, omega_word_upper_max(acc, arm_up)) }
+    }
+    machine record(srow: OmegaStructLiteralSyntax, offset: i32) {
+        transition offset < srow.field_count {
+            true -> record_check(srow, offset)
+            _ -> record_omitted(srow)
+        }
+    }
+    machine record_check(srow: OmegaStructLiteralSyntax, offset: i32) {
+        transition self.struct_field_slots[srow.first_field + offset] == fld {
+            true -> return self.expr_u64_upper(
+                source, state_index, init_before,
+                self.parser.struct_literal_fields[srow.first_field + offset].value,
+                init_guard, init_truth, depth - 1)
+            _ -> record(srow, offset + 1)
+        }
+    }
+    machine record_omitted(srow: OmegaStructLiteralSyntax) {
+        transition srow.has_omission == 1 {
+            true -> return OmegaWordUpper::AtMost(0, 0)
+            _ -> return OmegaWordUpper::Unbounded
+        }
+    }
+    machine call(callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
+            true -> scan(callee, crow, 0, OmegaWordUpper::Unbounded)
+            _ -> return OmegaWordUpper::Unbounded
+        }
+    }
+    machine scan(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, best: OmegaWordUpper) {
+        transition offset < self.result_field_bound_count[callee] {
+            true -> bound(callee, crow, offset,
+                self.result_field_bounds[self.result_field_bound_first[callee] + offset], best)
+            _ -> return best
+        }
+    }
+    machine bound(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        b: OmegaResultFieldBound, best: OmegaWordUpper) {
+        transition b.field == fld {
+            true -> bound_scope(callee, crow, offset, b, best)
+            _ -> scan(callee, crow, offset + 1, best)
+        }
+    }
+    machine bound_scope(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        b: OmegaResultFieldBound, best: OmegaWordUpper) {
+        transition b.outer_field < 0 {
+            true -> apply(callee, crow, offset, b, best)
+            _ -> cond_mode(callee, crow, offset, b, best)
+        }
+    }
+    machine apply(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        b: OmegaResultFieldBound, best: OmegaWordUpper) {
+        transition b.is_slice_len {
+            2 -> bound_const(callee, crow, offset, b, best)
+            0 -> arg_scalar(callee, crow, offset, b, best)
+            1 -> arg_slice(callee, crow, offset, b, best)
+            _ -> scan(callee, crow, offset + 1, best)
+        }
+    }
+    machine cond_mode(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        b: OmegaResultFieldBound, best: OmegaWordUpper) {
+        transition (b.is_slice_len == 5) || (b.is_slice_len == 6) {
+            true -> cond_flag(callee, crow, offset, b, b.outer_field / 2, b.outer_field % 2, best)
+            _ -> scan(callee, crow, offset + 1, best)
+        }
+    }
+    machine cond_flag(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        b: OmegaResultFieldBound, flag_field: i32, flag_want: i32, best: OmegaWordUpper) {
+        let foff: i32 = self.field_offsets[flag_field];
+        transition ((guard >= 0) &&
+                (self.guard_implies(OmegaGuardGoal::PlaceBool(lroot, foff, 1 - flag_want), guard, truth) == 1)) ||
+            (self.statement_arm_goal(state_index, before, lroot, foff, flag_field, 1,
+                OmegaGuardGoal::PlaceBool(lroot, foff, 1 - flag_want)) == 1) {
+            true -> cond_dispatch(callee, crow, offset, b, best)
+            _ -> scan(callee, crow, offset + 1, best)
+        }
+    }
+    machine cond_dispatch(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        b: OmegaResultFieldBound, best: OmegaWordUpper) {
+        transition b.is_slice_len {
+            5 -> arg_scalar(callee, crow, offset, b, best)
+            _ -> arg_slice(callee, crow, offset, b, best)
+        }
+    }
+    machine bound_const(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        b: OmegaResultFieldBound, best: OmegaWordUpper) {
+        transition b.param_offset >= 0 {
+            true -> scan(callee, crow, offset + 1,
+                omega_word_upper_min(best, OmegaWordUpper::AtMost(b.param_offset, 0)))
+            _ -> scan(callee, crow, offset + 1, best)
+        }
+    }
+    machine arg_scalar(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        b: OmegaResultFieldBound, best: OmegaWordUpper) {
+        transition (b.param_offset >= 0) && (b.param_offset < crow.argument_count) {
+            true -> tighten(callee, crow, offset, b.strict, best,
+                self.expr_u64_upper(source, state_index, init_before,
+                    self.parser.call_arguments[crow.first_argument + b.param_offset],
+                    init_guard, init_truth, depth - 1))
+            _ -> scan(callee, crow, offset + 1, best)
+        }
+    }
+    machine arg_slice(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        b: OmegaResultFieldBound, best: OmegaWordUpper) {
+        transition (b.param_offset >= 0) && (b.param_offset < crow.argument_count) {
+            true -> slice_kind(callee, crow, offset, b.strict,
+                self.parser.call_arguments[crow.first_argument + b.param_offset], best)
+            _ -> scan(callee, crow, offset + 1, best)
+        }
+    }
+    machine slice_kind(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        strict: i32, arg: i32, best: OmegaWordUpper) {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::ForwardedReference -> slice_slot(callee, crow, offset, strict,
+                self.value_payloads[arg], best)
+            OmegaCheckedValueKind::SliceSubrange -> subrange(callee, crow, offset, strict, arg,
+                self.slice_subranges[arg], best)
+            _ -> slice_known(callee, crow, offset, strict, self.checked_known_slice_length(arg), best)
+        }
+    }
+    machine subrange(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        strict: i32, arg: i32, sub: OmegaSliceSubrange, best: OmegaWordUpper) {
+        transition sub.backing {
+            OmegaSliceBacking::Descriptor{slot} -> slice_slot(callee, crow, offset, strict, slot, best)
+            _ -> slice_known(callee, crow, offset, strict, self.checked_known_slice_length(arg), best)
+        }
+    }
+    machine slice_slot(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        strict: i32, slot: i32, best: OmegaWordUpper) {
+        let base_up: OmegaWordUpper = omega_word_upper_min(
+            self.entry_word_upper(state_index, slot, 8, -1),
+            self.place_guard_upper(source, state_index, init_before, slot, 8,
+                init_guard, init_truth, depth - 1));
+        transition self.immutable_slice_length_cell(state_index, slot, 8, -1) {
+            1 -> tighten(callee, crow, offset, strict, best,
+                omega_word_upper_min(base_up,
+                    self.place_guard_upper(source, state_index, before, slot, 8, guard, truth, depth - 1)))
+            _ -> tighten(callee, crow, offset, strict, best, base_up)
+        }
+    }
+    machine slice_known(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        strict: i32, len: i32, best: OmegaWordUpper) {
+        transition len >= 0 {
+            true -> tighten(callee, crow, offset, strict, best, OmegaWordUpper::AtMost(len, 0))
+            _ -> scan(callee, crow, offset + 1, best)
+        }
+    }
+    machine tighten(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        strict: i32, best: OmegaWordUpper, bound_up: OmegaWordUpper) {
+        transition strict == 1 {
+            true -> scan(callee, crow, offset + 1,
+                omega_word_upper_min(best, omega_u64_sub_small(bound_up, 1)))
+            _ -> scan(callee, crow, offset + 1, omega_word_upper_min(best, bound_up))
+        }
+    }
+}
+
 
