@@ -6,6 +6,9 @@ use {pm_candidate_errors_and_timings}/candidate_errors_and_timings.omg as cand_e
 use {pm_candidate_review_and_roster}/candidate_review_and_roster.omg as cand_ros;
 use {wire}/hashes/sha256.omg as sha;
 use bundled_review_store.omg as brs;
+use candidate.omg as cand;
+use review_set.omg as rs;
+use semantic_bindings.omg as sb;
 
 public machine cand_has_non_empty_accounting(
     receipt_count: u64
@@ -75,4 +78,77 @@ public machine cand_matches_bundled_review_occurrence(
     reaches none
 {
     |brs|::matches_bundled_review_occurrence(input, record_package_name, occurrence_package_name)
+}
+
+public machine cand_lookup_consumer_semantic_bindings(
+    table: @|sb|::ConsumerSemanticBindingsTable,
+    consumer: u32,
+    purpose: u8
+) -> |cand|::ConsumerBindingsLookup
+    reaches none
+{
+    |cand|::lookup_consumer_semantic_bindings(table, consumer, purpose)
+}
+
+public machine cand_contains_required_instance(
+    instances: @[|cand|::RequiredInstanceKey],
+    package_id: u32,
+    purpose: u8
+) -> bool
+    reaches none
+{
+    |cand|::contains_required_instance(instances, package_id, purpose)
+}
+
+public machine cand_admit_review_pass(
+    packages: @[|cand|::CandidatePackageDescriptor],
+    root_idx: u64,
+    edges: @[|cand_ros|::DependencyEdge],
+    dep_first_order: @[u64],
+    target_profile_id: u32,
+    has_execution_profile: bool,
+    execution_profile_id: u32,
+    masks: @mutable [u8],
+    worklist: @mutable [u64],
+    plan: @mutable |cand|::AdmittedPassPlan
+) -> |cand|::AdmitPassResult
+    requires packages.length <= |cand|::CAND_MAX_PACKAGES, packages.length <= masks.length
+    reaches none
+{
+    |cand|::admit_review_pass(packages, root_idx, edges, dep_first_order, target_profile_id, has_execution_profile, execution_profile_id, masks, worklist, plan)
+}
+
+public machine cand_review_resolved_packages_two_pass(
+    session_open: bool,
+    packages: @[|cand|::CandidatePackageDescriptor],
+    root_idx: u64,
+    edges: @[|cand_ros|::DependencyEdge],
+    dep_first_order: @[u64],
+    custody_closure: @|rs|::SourceCustodyClosure,
+    target_profile_id: u32,
+    has_execution_profile: bool,
+    execution_profile_id: u32,
+    discovery_observations: @[|cand|::OccurrenceCompileObservation],
+    bound_observations: @[|cand|::OccurrenceCompileObservation],
+    bundled_cache: @|brs|::RetainedReviewTable,
+    bufs: @mutable |cand|::CandidateWorkBufs
+) -> |cand|::TwoPassReviewOutcome
+    requires packages.length <= |cand|::CAND_MAX_PACKAGES
+    reaches none
+{
+    |cand|::review_resolved_packages_two_pass(
+        session_open,
+        packages,
+        root_idx,
+        edges,
+        dep_first_order,
+        custody_closure,
+        target_profile_id,
+        has_execution_profile,
+        execution_profile_id,
+        discovery_observations,
+        bound_observations,
+        bundled_cache,
+        bufs
+    )
 }
