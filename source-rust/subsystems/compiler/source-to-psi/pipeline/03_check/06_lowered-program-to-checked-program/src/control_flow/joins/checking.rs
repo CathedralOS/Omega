@@ -353,24 +353,43 @@ pub(crate) fn check<'a>(
             NESTED_PARALLEL_JOIN_THRESHOLD
         };
         if worker_budget::current_workers() > 1 && parallel_items.len() >= parallel_threshold {
+            enum JoinWorkUnit<T> {
+                Single(T),
+                Group(Vec<T>),
+            }
+            enum JoinUnitOutcomes<T> {
+                Single(T),
+                Group(Vec<T>),
+            }
             // Group weakenable arrivals by join target so each target's
             // early-exit on weakening is deterministic regardless of thread
-            // scheduling; non-weakenable items stay 1-per-unit for full fan-out.
-            let mut work_units: Vec<Vec<_>> = Vec::with_capacity(parallel_items.len());
+            // scheduling; non-weakenable items stay 1-per-unit without
+            // allocating an inner Vec.
+            let mut work_units: Vec<JoinWorkUnit<_>> = Vec::with_capacity(parallel_items.len());
             let mut weakenable_group: Vec<(BlockId, usize)> = Vec::new();
             for item in parallel_items {
                 if item.target_can_weaken {
                     if let Some(&(_, unit_idx)) =
                         weakenable_group.iter().find(|&&(t, _)| t == item.target)
                     {
-                        work_units[unit_idx].push(item);
+                        match &mut work_units[unit_idx] {
+                            JoinWorkUnit::Group(group) => group.push(item),
+                            slot @ JoinWorkUnit::Single(_) => {
+                                let JoinWorkUnit::Single(first) =
+                                    std::mem::replace(slot, JoinWorkUnit::Group(Vec::new()))
+                                else {
+                                    unreachable!();
+                                };
+                                *slot = JoinWorkUnit::Group(vec![first, item]);
+                            }
+                        }
                     } else {
                         let unit_idx = work_units.len();
                         weakenable_group.push((item.target, unit_idx));
-                        work_units.push(vec![item]);
+                        work_units.push(JoinWorkUnit::Single(item));
                     }
                 } else {
-                    work_units.push(vec![item]);
+                    work_units.push(JoinWorkUnit::Single(item));
                 }
             }
             let want_counterexamples = counterexamples.is_some();
@@ -390,13 +409,12 @@ pub(crate) fn check<'a>(
                 crate::ProofSearchActivity,
                 Vec<(ObligationId, crate::prove::OrderCounterexample)>,
             );
-            let unit_results: Vec<Vec<ItemOutcome>> = work_units
+            let unit_results: Vec<JoinUnitOutcomes<ItemOutcome>> = work_units
                 .into_par_iter()
                 .with_max_len(1)
-                .map(|group| {
+                .map(|unit| {
                     let mut knowledge = pool.checkout();
-                    let mut outcomes = Vec::with_capacity(group.len());
-                    for item in group {
+                    let run_one = |item: PendingArrival, knowledge: &mut _| -> ItemOutcome {
                         let mut local_activity = activity.continuation();
                         let mut local_counterexamples = Vec::new();
                         let verdict = item.formed.and_then(|goal| {
@@ -405,7 +423,7 @@ pub(crate) fn check<'a>(
                                     context,
                                     graph,
                                     tables,
-                                    knowledge: &mut knowledge,
+                                    knowledge,
                                     id: machine_id,
                                     activity: &mut local_activity,
                                 },
@@ -425,8 +443,7 @@ pub(crate) fn check<'a>(
                             )
                             .map(from_outcome)
                         });
-                        let weakened = verdict.is_err() && item.target_can_weaken;
-                        outcomes.push((
+                        (
                             item.slot,
                             item.index,
                             item.obligation,
@@ -435,15 +452,28 @@ pub(crate) fn check<'a>(
                             verdict,
                             local_activity,
                             local_counterexamples,
-                        ));
-                        if weakened {
-                            break;
+                        )
+                    };
+                    match unit {
+                        JoinWorkUnit::Single(item) => {
+                            JoinUnitOutcomes::Single(run_one(item, &mut knowledge))
+                        }
+                        JoinWorkUnit::Group(group) => {
+                            let mut outcomes = Vec::with_capacity(group.len());
+                            for item in group {
+                                let outcome = run_one(item, &mut knowledge);
+                                let weakened = outcome.5.is_err() && outcome.4;
+                                outcomes.push(outcome);
+                                if weakened {
+                                    break;
+                                }
+                            }
+                            JoinUnitOutcomes::Group(outcomes)
                         }
                     }
-                    outcomes
                 })
                 .collect();
-            for (
+            let mut apply_outcome = |(
                 slot,
                 index,
                 obligation,
@@ -452,8 +482,8 @@ pub(crate) fn check<'a>(
                 verdict,
                 mut local_activity,
                 local_counterexamples,
-            ) in unit_results.into_iter().flatten()
-            {
+            ): ItemOutcome|
+             -> Checked<()> {
                 if verdict.is_err() && target_can_weaken {
                     activity.record_continuation_work(&mut local_activity);
                 } else {
@@ -470,7 +500,17 @@ pub(crate) fn check<'a>(
                     target_can_weaken,
                     verdict,
                     &mut will_weaken,
-                )?;
+                )
+            };
+            for unit in unit_results {
+                match unit {
+                    JoinUnitOutcomes::Single(outcome) => apply_outcome(outcome)?,
+                    JoinUnitOutcomes::Group(outcomes) => {
+                        for outcome in outcomes {
+                            apply_outcome(outcome)?;
+                        }
+                    }
+                }
             }
         } else {
             sequential_items.extend(parallel_items);
