@@ -1,3 +1,5 @@
+use memory_storage_entrypoints.omg as mse;
+use psi_mem_arena.omg as pma;
 use resident_custody.omg as rc;
 use runtime_rows.omg as rr;
 use scalar_slots.omg as slots;
@@ -2019,4 +2021,119 @@ public machine test_scalar_array_packed_simd_and_clmul()
     assert_true(uq_ok.status == |sao|::SAO_OK && uq_ok.lanes[0u64] == 0u8 && uq_ok.lanes[1u64] == 1u8 && uq_ok.lanes[2u64] == 1u8 && uq_ok.lanes[3u64] == 2u8
         && uq_ok.lanes[4u64] == 255u8 && uq_ok.lanes[5u64] == 255u8);
     assert_true(|sao|::packed_uqrshrn_u16x8_to_u8x8(uq_in, 9u8).status == |sao|::SAO_ERR_MALFORMED);
+}
+
+public machine test_memory_storage_entrypoints_facade_wiring()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap
+{
+    // 1. scalar_slots + runtime_rows
+    let sl_ok: |mse|::SlotAndLeaseOutcome = |mse|::admit_dense_scalar_slot_and_lease(2u64, 777u64, 8u64, 1u64, 1u64);
+    assert_true(sl_ok.status == |mse|::MSE_OK && sl_ok.dense_slot_index == 1u64 && sl_ok.stored_value == 777u64 && sl_ok.leased_cells == 2u64);
+    let sl_bad_acct: |mse|::SlotAndLeaseOutcome = |mse|::admit_dense_scalar_slot_and_lease(2u64, 777u64, 8u64, 1u64, 2u64);
+    assert_true(sl_bad_acct.status == |mse|::MSE_ERR_SCALAR_SLOT_OR_LEASE);
+
+    // 2. scalar_storage + structural_identities + resident_custody
+    let shared_loan: |ss|::ScalarLoanAccess = |ss|::ScalarLoanAccess {
+        borrow: |ss|::ACCESS_SHARED,
+        has_atomic: false,
+        atomic_carrier: 0u64,
+        has_bounds: false,
+        min_val: 0u64,
+        max_val: 0u64
+    };
+    let transfer_ok: |rc|::ResidentTransferInput = |rc|::ResidentTransferInput {
+        accessor_kind: |rc|::ACCESSOR_KIND_READ,
+        argument_count: 1u64,
+        second_argument_access: |rc|::CUSTODY_ACCESS_OWNED,
+        projection_is_active: true,
+        selected_type_matches_value_type: true,
+        declaration_is_copyable: true,
+        expected_claim_count: 0u64,
+        field_is_vacant: false,
+        store_value_discardable: true,
+        operation_result_kind: |rc|::RESIDENT_RESULT_STRUCTURAL,
+        has_decoded_value: true,
+        result_place_in_use: false,
+        result_type_matches: true,
+        decoded_type_matches: true,
+        result_multiplicity_matches: true,
+        result_establishments_empty: true,
+        result_qualifications_covered: true
+    };
+    let lic_ok: |mse|::LoanIdentityAndCustodyOutcome = |mse|::admit_scalar_loan_identity_and_custody(shared_loan, shared_loan, 105u64, transfer_ok);
+    assert_true(lic_ok.status == |mse|::MSE_OK && lic_ok.loans_alias);
+    let lic_bad: |mse|::LoanIdentityAndCustodyOutcome = |mse|::admit_scalar_loan_identity_and_custody(shared_loan, shared_loan, 50u64, transfer_ok);
+    assert_true(lic_bad.status == |mse|::MSE_ERR_LOAN_IDENTITY_OR_CUSTODY);
+
+    // 3. byte_sequence_binding + byte_sequence_ops
+    let bs_ok: |mse|::ByteSequenceWriteOutcome = |mse|::admit_byte_sequence_reborrow_and_write(
+        |bsb|::BSB_BINDING_MUTABLE_ARRAY,
+        |bsb|::BSB_ACCESS_MUTABLE_BORROW,
+        64u64,
+        32u16,
+        4660u64,
+        0u64
+    );
+    assert_true(bs_ok.status == |mse|::MSE_OK && bs_ok.write_width_bytes == 4u64 && bs_ok.live_bytes_after == 8u64 && bs_ok.first_written_byte == 52u8);
+    let bs_bad: |mse|::ByteSequenceWriteOutcome = |mse|::admit_byte_sequence_reborrow_and_write(
+        |bsb|::BSB_BINDING_MUTABLE_ARRAY,
+        |bsb|::BSB_ACCESS_MUTABLE_BORROW,
+        4u64,
+        32u16,
+        4660u64,
+        0u64
+    );
+    assert_true(bs_bad.status == |mse|::MSE_ERR_BYTE_SEQUENCE);
+
+    // 4. element_views_core + element_views_representation
+    let ev_ok: |mse|::ElementViewAndRepOutcome = |mse|::admit_element_view_and_representation(1u64, 5u64, |evr|::BINDING_IMMUTABLE, 4u64, 2u64, 52u8, 18u8);
+    assert_true(ev_ok.status == |mse|::MSE_OK && ev_ok.subslice_window_start == 1u64 && ev_ok.subslice_window_end == 5u64 && ev_ok.rep_element_length == 8u64
+        && ev_ok.decoded_scalar_bits == 4660u64);
+    let ev_bad: |mse|::ElementViewAndRepOutcome = |mse|::admit_element_view_and_representation(6u64, 3u64, |evr|::BINDING_IMMUTABLE, 4u64, 2u64, 52u8, 18u8);
+    assert_true(ev_bad.status == |mse|::MSE_ERR_ELEMENT_VIEW_OR_REP);
+
+    // 5. scalar_array_bindings + scalar_array_ops + record_construction + structural_storage
+    let ars_ok: |mse|::ArrayRecordAndStorageOutcome = |mse|::admit_array_record_and_structural_storage(16u64, 4u64, 3u64, 2u64, 17u64, 2u64, 90u64, 91u64);
+    assert_true(ars_ok.status == |mse|::MSE_OK && ars_ok.live_binding_token == 555u64 && ars_ok.cow_copied_backing && ars_ok.leaf_dim0 == 1u64
+        && ars_ok.leaf_dim1 == 1u64 && ars_ok.leaf_dim2 == 1u64);
+    let ars_bad: |mse|::ArrayRecordAndStorageOutcome = |mse|::admit_array_record_and_structural_storage(16u64, 4u64, 3u64, 2u64, 17u64, 2u64, 90u64, 90u64);
+    assert_true(ars_bad.status == |mse|::MSE_ERR_ARRAY_RECORD_OR_STORAGE);
+
+    // 6. psi_mem_arena
+    mutable arena: |pma|::PsiMemArena;
+    mutable spill: [u8; 16] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let ar_ok: |mse|::ArenaExtentRoundtripOutcome = |mse|::execute_arena_extent_and_scalar_roundtrip(
+        @mutable arena,
+        @mutable spill[..],
+        128u64,
+        48u64,
+        987654321u64
+    );
+    assert_true(ar_ok.status == |mse|::MSE_OK && ar_ok.loaded_u64 == 987654321u64 && ar_ok.left_extent_len == 48u64 && ar_ok.right_extent_len == 80u64);
+    let ar_bad: |mse|::ArenaExtentRoundtripOutcome = |mse|::execute_arena_extent_and_scalar_roundtrip(
+        @mutable arena,
+        @mutable spill[..],
+        128u64,
+        200u64,
+        987654321u64
+    );
+    assert_true(ar_bad.status == |mse|::MSE_ERR_ARENA_OR_EXTENT);
 }
