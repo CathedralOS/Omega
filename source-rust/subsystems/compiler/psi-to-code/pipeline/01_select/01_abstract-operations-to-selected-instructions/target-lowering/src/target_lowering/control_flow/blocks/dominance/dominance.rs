@@ -1,6 +1,6 @@
 #[cfg(test)]
 use std::collections::VecDeque;
-use terminal_semantics::control_graph::immediate_dominators;
+use terminal_semantics::control_graph::dominance_forest_csr;
 
 pub(crate) const NO_DOMINATOR: u32 = u32::MAX;
 
@@ -20,19 +20,25 @@ pub(crate) struct DominatorTree {
 
 impl DominatorTree {
     pub(crate) fn compute(
-        incoming: &[Vec<usize>],
-        outgoing: &[Vec<usize>],
+        incoming_offsets: &[usize],
+        incoming_targets: &[usize],
+        outgoing_offsets: &[u32],
+        outgoing_targets: &[u32],
         entry: usize,
     ) -> Option<Self> {
-        let block_count = incoming.len();
-        if block_count >= NO_DOMINATOR as usize {
+        let block_count = incoming_offsets.len().checked_sub(1)?;
+        if block_count >= NO_DOMINATOR as usize
+            || outgoing_offsets.len() != block_count + 1
+            || outgoing_offsets.first().copied() != Some(0)
+            || outgoing_offsets.last().copied().map(|v| v as usize) != Some(outgoing_targets.len())
+        {
             return None;
         }
         let entry_u32 = u32::try_from(entry).ok()?;
-        let rpo = reverse_postorder(outgoing, entry)?;
+        let rpo = reverse_postorder(block_count, outgoing_offsets, outgoing_targets, entry)?;
         let mut roots = vec![false; block_count];
         *roots.get_mut(entry)? = true;
-        let parents = immediate_dominators(incoming, &rpo, &roots)?;
+        let forest = dominance_forest_csr(incoming_offsets, incoming_targets, &rpo, &roots)?;
 
         let mut rpo_rank = vec![NO_DOMINATOR; block_count];
         for (rank, &block) in rpo.iter().enumerate() {
@@ -40,15 +46,17 @@ impl DominatorTree {
         }
         let has_backedge = rpo.iter().any(|&from| {
             let from_rank = rpo_rank[from];
-            outgoing[from]
+            let start = outgoing_offsets[from] as usize;
+            let end = outgoing_offsets[from + 1] as usize;
+            outgoing_targets[start..end]
                 .iter()
-                .any(|&target| rpo_rank[target] <= from_rank)
+                .any(|&target| rpo_rank[target as usize] <= from_rank)
         });
 
         let mut child_counts = vec![0u32; block_count];
         let mut total_children = 0usize;
         for &block in &rpo {
-            if let Some(parent) = parents[block] {
+            if let Some(parent) = forest[block].immediate_dominator() {
                 child_counts[parent] += 1;
                 total_children += 1;
             }
@@ -66,7 +74,7 @@ impl DominatorTree {
         // Appending in ascending RPO order guarantees each parent's children
         // are sorted by ascending RPO rank without an extra sort pass.
         for &block in &rpo {
-            if let Some(parent) = parents[block] {
+            if let Some(parent) = forest[block].immediate_dominator() {
                 let slot = child_cursors[parent] as usize;
                 child_targets[slot] = block as u32;
                 child_cursors[parent] += 1;
@@ -78,7 +86,9 @@ impl DominatorTree {
         stack.push(entry_u32);
         while let Some(block) = stack.pop() {
             let block_idx = block as usize;
-            let dom = parents[block_idx].map_or(NO_DOMINATOR, |parent| parent as u32);
+            let dom = forest[block_idx]
+                .immediate_dominator()
+                .map_or(NO_DOMINATOR, |parent| parent as u32);
             preorder.push((block, dom));
             let children = &child_targets
                 [child_offsets[block_idx] as usize..child_offsets[block_idx + 1] as usize];
@@ -110,16 +120,32 @@ pub(crate) fn schedule(
     outgoing: &[Vec<usize>],
     entry: usize,
 ) -> Option<Vec<(usize, Option<usize>)>> {
-    let solver_order = reverse_postorder(outgoing, entry)?;
+    let mut in_offsets = Vec::with_capacity(incoming.len() + 1);
+    let mut in_targets = Vec::new();
+    in_offsets.push(0usize);
+    for preds in incoming {
+        in_targets.extend_from_slice(preds);
+        in_offsets.push(in_targets.len());
+    }
+    let mut out_offsets = Vec::with_capacity(outgoing.len() + 1);
+    let mut out_targets = Vec::new();
+    out_offsets.push(0u32);
+    for succs in outgoing {
+        for &target in succs {
+            out_targets.push(u32::try_from(target).ok()?);
+        }
+        out_offsets.push(u32::try_from(out_targets.len()).ok()?);
+    }
+    let solver_order = reverse_postorder(outgoing.len(), &out_offsets, &out_targets, entry)?;
     let mut roots = vec![false; incoming.len()];
     *roots.get_mut(entry)? = true;
-    let parents = immediate_dominators(incoming, &solver_order, &roots)?;
+    let forest = dominance_forest_csr(&in_offsets, &in_targets, &solver_order, &roots)?;
 
     let mut order = Vec::with_capacity(incoming.len());
     let mut visited = roots;
     let mut pending = VecDeque::from([entry]);
     while let Some(position) = pending.pop_front() {
-        order.push((position, parents[position]));
+        order.push((position, forest[position].immediate_dominator()));
         for &target in &outgoing[position] {
             if !std::mem::replace(&mut visited[target], true) {
                 pending.push_back(target);
@@ -131,23 +157,33 @@ pub(crate) fn schedule(
 
 // Block numbers can run opposite to control flow. Use graph order for
 // convergence while keeping the returned lowering schedule breadth-first.
-fn reverse_postorder(outgoing: &[Vec<usize>], entry: usize) -> Option<Vec<usize>> {
-    if outgoing.len() >= NO_DOMINATOR as usize {
+fn reverse_postorder(
+    block_count: usize,
+    outgoing_offsets: &[u32],
+    outgoing_targets: &[u32],
+    entry: usize,
+) -> Option<Vec<usize>> {
+    if block_count >= NO_DOMINATOR as usize {
         return None;
     }
     let entry_u32 = u32::try_from(entry).ok()?;
-    let mut reached = vec![false; outgoing.len()];
+    let mut reached = vec![false; block_count];
     let mut pending = vec![(entry_u32, false)];
-    let mut postorder = Vec::with_capacity(outgoing.len());
+    let mut postorder = Vec::with_capacity(block_count);
     while let Some((position, finished)) = pending.pop() {
         let pos = position as usize;
         if finished {
             postorder.push(pos);
         } else if !std::mem::replace(reached.get_mut(pos)?, true) {
-            let successors = outgoing.get(pos)?;
+            let start = *outgoing_offsets.get(pos)? as usize;
+            let end = *outgoing_offsets.get(pos + 1)? as usize;
+            let successors = outgoing_targets.get(start..end)?;
             pending.push((position, true));
             for &target in successors.iter().rev() {
-                pending.push((u32::try_from(target).ok()?, false));
+                if target as usize >= block_count {
+                    return None;
+                }
+                pending.push((target, false));
             }
         }
     }
@@ -165,9 +201,12 @@ fn dominator_tree_orders_children_by_rpo_for_asymmetric_dag_joins() {
     // Even though join(3) is at BFS depth 1 and deep(2) is at BFS depth 2,
     // RPO-ordered dominator children visit branch_a(1) (and its child deep(2))
     // before join(3).
-    let outgoing = vec![vec![1, 3], vec![2], vec![3], vec![]];
-    let incoming = vec![vec![], vec![0], vec![1], vec![0, 2]];
-    let tree = DominatorTree::compute(&incoming, &outgoing, 0).unwrap();
+    let out_offsets = [0u32, 2, 3, 4, 4];
+    let out_targets = [1u32, 3, 2, 3];
+    let in_offsets = [0usize, 0, 1, 2, 4];
+    let in_targets = [0usize, 1, 0, 2];
+    let tree =
+        DominatorTree::compute(&in_offsets, &in_targets, &out_offsets, &out_targets, 0).unwrap();
     assert!(!tree.has_backedge);
     assert_eq!(tree.children(0), &[1u32, 3u32]);
     assert_eq!(tree.preorder[0], (0u32, NO_DOMINATOR));

@@ -566,19 +566,30 @@ pub(crate) fn lower(
             return Err(LoweringError::unsupported_control_flow(function.machine));
         }
     }
-    let mut incoming = vec![Vec::new(); entries.len()];
-    let mut outgoing = vec![Vec::new(); entries.len()];
-    let mut seen_target_stamp = vec![0usize; entries.len()];
+    let block_count = entries.len();
+    if block_count >= dominance::NO_DOMINATOR as usize {
+        return Err(LoweringError::unsupported_control_flow(function.machine));
+    }
+    let mut out_offsets: Vec<u32> = Vec::with_capacity(block_count + 1);
+    out_offsets.push(0);
+    let mut out_targets: Vec<u32> = Vec::with_capacity(block_count.saturating_mul(2));
+    let mut in_offsets: Vec<usize> = vec![0usize; block_count + 1];
+    let mut seen_target_stamp = vec![0u32; block_count];
     let mut entry_position = None;
-    let mut add_edge = |position: usize, target_block| -> Result<(), LoweringError> {
+    let add_edge = |position: usize,
+                    target_block,
+                    seen_target_stamp: &mut [u32],
+                    out_targets: &mut Vec<u32>,
+                    in_offsets: &mut [usize]|
+     -> Result<(), LoweringError> {
         let target_position = entries
             .binary_search_by_key(&target_block, |candidate| candidate.block)
             .map_err(|_| LoweringError::unsupported_control_flow(function.machine))?;
-        let edge_stamp = position + 1;
+        let edge_stamp = (position + 1) as u32;
         if seen_target_stamp[target_position] != edge_stamp {
             seen_target_stamp[target_position] = edge_stamp;
-            outgoing[position].push(target_position);
-            incoming[target_position].push(position);
+            out_targets.push(target_position as u32);
+            in_offsets[target_position + 1] += 1;
         }
         Ok(())
     };
@@ -608,31 +619,79 @@ pub(crate) fn lower(
                     )
                 }) => {}
             AbstractOperation::Jump { target, .. } => {
-                add_edge(position, *target)?;
+                add_edge(
+                    position,
+                    *target,
+                    &mut seen_target_stamp,
+                    &mut out_targets,
+                    &mut in_offsets,
+                )?;
             }
             AbstractOperation::Conditional {
                 when_true,
                 when_false,
                 ..
             } => {
-                add_edge(position, when_true.target)?;
-                add_edge(position, when_false.target)?;
+                add_edge(
+                    position,
+                    when_true.target,
+                    &mut seen_target_stamp,
+                    &mut out_targets,
+                    &mut in_offsets,
+                )?;
+                add_edge(
+                    position,
+                    when_false.target,
+                    &mut seen_target_stamp,
+                    &mut out_targets,
+                    &mut in_offsets,
+                )?;
             }
             AbstractOperation::StructuralCase { cases, .. } => {
                 for case in cases {
-                    add_edge(position, case.target)?;
+                    add_edge(
+                        position,
+                        case.target,
+                        &mut seen_target_stamp,
+                        &mut out_targets,
+                        &mut in_offsets,
+                    )?;
                 }
             }
             _ => return Err(LoweringError::unsupported_control_flow(function.machine)),
         }
+        let end_offset = u32::try_from(out_targets.len())
+            .map_err(|_| LoweringError::unsupported_control_flow(function.machine))?;
+        out_offsets.push(end_offset);
     }
     let entry_position =
         entry_position.ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
-    if !incoming[entry_position].is_empty() {
+    if in_offsets[entry_position + 1] != 0 {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
-    let dom_tree = dominance::DominatorTree::compute(&incoming, &outgoing, entry_position)
-        .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
+    for block_pos in 0..block_count {
+        in_offsets[block_pos + 1] += in_offsets[block_pos];
+    }
+    let mut in_targets = vec![0usize; out_targets.len()];
+    let mut in_cursors = in_offsets[..block_count].to_vec();
+    for src in 0..block_count {
+        let start = out_offsets[src] as usize;
+        let end = out_offsets[src + 1] as usize;
+        for &dst in &out_targets[start..end] {
+            let dst_idx = dst as usize;
+            let slot = in_cursors[dst_idx];
+            in_targets[slot] = src;
+            in_cursors[dst_idx] = slot + 1;
+        }
+    }
+    let dom_tree = dominance::DominatorTree::compute(
+        &in_offsets,
+        &in_targets,
+        &out_offsets,
+        &out_targets,
+        entry_position,
+    )
+    .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
     let mut reference_storage = vec![IdSet::new(); entries.len()];
     let mut reference_storage_exit: Vec<Option<IdSet<PlaceId>>> = vec![None; entries.len()];
     for &(position, dominator) in &dom_tree.preorder {
@@ -738,14 +797,15 @@ pub(crate) fn lower(
                 }
                 None
             } else {
+                let incoming_preds = &in_targets[in_offsets[position]..in_offsets[position + 1]];
                 if all_predecessors_ready
-                    && incoming[position]
+                    && incoming_preds
                         .iter()
                         .any(|predecessor| reference_exits[*predecessor].is_none())
                 {
                     all_predecessors_ready = false;
                 }
-                let mut predecessors = incoming[position]
+                let mut predecessors = incoming_preds
                     .iter()
                     .filter_map(|predecessor| reference_exits[*predecessor].as_ref());
                 let Some(predecessor) = predecessors.next() else {
@@ -979,7 +1039,8 @@ pub(crate) fn lower(
         pass_index += 1;
     }
     if !single_pass_complete {
-        for (position, predecessors) in incoming.iter().enumerate() {
+        for position in 0..block_count {
+            let predecessors = &in_targets[in_offsets[position]..in_offsets[position + 1]];
             let mut arrivals = predecessors.iter().map(|predecessor| {
                 reference_exits[*predecessor]
                     .as_ref()
