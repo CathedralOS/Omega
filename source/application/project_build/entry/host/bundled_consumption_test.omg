@@ -446,3 +446,48 @@ public machine test_selected_build_core_rejects_wrong_order_selection_or_bytes()
         }
     }
 }
+
+public machine test_build_helpers_share_the_pinned_product_source_set()
+    satisfies BundledConsumptionTests::run
+    crashes? Trap
+{
+    mutable work: |consumed|::Workspace;
+    mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE + 2];
+    mutable selection: |sources|::SourceSelection;
+    mutable pool: [u8; 393216];
+    mutable prepared: |prelude|::PreparedSources = build_inputs(@mutable files[..], @mutable pool[..], @mutable selection, false);
+    let id: u64 = |prelude|::LOCAL_BASE;
+    let first: u64 = prepared.byte_count;
+    transition prepared.file_count == id + 1 && first <= pool.length && pool.length - first >= 8 {
+        false -> check(false),
+        true -> {
+            // Build selected one helper and one installed core import.
+            files[id + 1] = files[id];
+            files[id + 1].source_id.index = id + 1;
+            files[id] = product(id, first, 5);
+            files[id].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+            files[id].has_package_identity = false;
+            files[id].package_identity = |provenance|::PackageKeyIdentity { .. };
+            check(copy("z.omg//z", @mutable pool[first..]));
+            prepared.file_count = id + 2;
+            prepared.byte_count = first + 8;
+            selection.flag_len = id + 2;
+            selection.flags[id + 1] = true;
+            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Open);
+            let pages: [|custody|::SourceFile; 1] = [product(0, 0, 5)];
+            check(|consumed|::absorb(@pages[..], "z.omg//z", @mutable work));
+            check(work.build_files == 1 && work.product_files == 0);
+            let rows: [|member|::Entry; 4] = inventory();
+            match |consumed|::finish(extended(), @rows[..], @mutable work) {
+                |consumed|::Seed::Captured { count,.. } -> check(count == |prelude|::PRELUDE_UNIT_COUNT + 4),
+                _ -> check(false)
+            };
+            files[id].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
+            files[id].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+            check(copy("z.omg//x", @mutable pool[first..]));
+            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Open);
+            check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
+        }
+    }
+}

@@ -38,6 +38,8 @@ public data Workspace {
     active: bool;
     owner: |provenance|::PackageKeyIdentity;
     entry: |entries|::PackageBuildEntryRow;
+    // Count a helper shared by Build and Product once, in its first batch.
+    build_files: u64;
     product_files: u64;
     toolchain_files: u64;
     additional: [bool; |imports|::FILE_COUNT];
@@ -236,7 +238,7 @@ public machine finish(
     let used: u64 = work.used;
     transition {
         !active || count > work.rows.length || length > work.segments.length || used > work.names.length -> Seed::Invalid,
-        work.toolchain_files < |prelude|::PRELUDE_UNIT_COUNT || count != 2 +| work.toolchain_files +| work.product_files -> Seed::Invalid,
+        work.toolchain_files < |prelude|::PRELUDE_UNIT_COUNT || count != 2 +| work.toolchain_files +| work.build_files +| work.product_files -> Seed::Invalid,
         !pinned(snapshot, members, work, 0) -> Seed::Invalid,
         _ -> {
             // The pinned name was copied first. Only its offset changes.
@@ -325,6 +327,7 @@ public machine begin(
     work: @mutable Workspace
 ) -> Start {
     work.active = false;
+    work.build_files = 0;
     work.product_files = 0;
     work.toolchain_files = 0;
     mutable empty: [bool; |imports|::FILE_COUNT];
@@ -369,7 +372,16 @@ public machine begin(
                                 !installed_pages(files, pool, units, work, 0) -> Start::Invalid,
                                 _ -> {
                                     work.toolchain_files = |prelude|::PRELUDE_UNIT_COUNT;
-                                    transition build_suffix(files, pool, selection, work, |prelude|::LOCAL_BASE, |prelude|::PRELUDE_UNIT_COUNT) {
+                                    mutable seen: [bool; SEGMENTS];
+                                    transition build_suffix(
+                                            files,
+                                            pool,
+                                            selection,
+                                            work,
+                                            @mutable seen[..],
+                                            |prelude|::LOCAL_BASE,
+                                            |prelude|::PRELUDE_UNIT_COUNT
+                                        ) {
                                         false -> Start::Invalid,
                                         true -> {
                                             work.entry = entry;
@@ -431,25 +443,48 @@ machine product_pages(
                 false -> 0
             }
         },
+        !authored_page(owner, files[index], pool, work, seen, index, |provenance|::DEP_SCOPE_PRODUCT) -> 0,
+        _ -> product_pages(owner, files, pool, work, seen, index + 1)
+    }
+}
+
+// A local Build import is read before its bundled package key is attached.
+// Product pages already carry the checked owner. Both contribute the same
+// package-relative path and content, authenticated against the snapshot at finish.
+machine authored_page(
+    owner: |provenance|::PackageKeyIdentity,
+    page: |custody|::SourceFile,
+    pool: @[u8],
+    work: @mutable Workspace,
+    seen: @mutable [bool],
+    index: u64,
+    scope: u8
+) -> bool {
+    let name: |custody|::TextSpan = page.path;
+    let body: |custody|::TextSpan = page.source;
+    let count: u64 = work.count;
+    transition {
+        page.source_id.index != index || page.origin != |custody|::SOURCE_ORIGIN_USER -> false,
+        page.dependency_scope != scope || page.resolution_stratum != |custody|::STRATUM_BASE || page.package_root.len != 0 -> false,
+        !|provenance|::package_key_is_valid(owner) -> false,
+        page.has_package_identity && !|provenance|::package_key_eq(page.package_identity, owner) -> false,
+        !page.has_package_identity && (scope != |provenance|::DEP_SCOPE_BUILD || |provenance|::package_key_is_valid(page.package_identity)) -> false,
+        name.len <= 4 || name.start > pool.length || name.len > pool.length - name.start -> false,
+        body.len == 0 || body.start > pool.length || body.len > pool.length - body.start -> false,
         _ -> {
-            let page: |custody|::SourceFile = files[index];
-            let name: |custody|::TextSpan = page.path;
-            let body: |custody|::TextSpan = page.source;
+            let path: @[u8] = @pool[name.start..name.start + name.len];
+            let text: @[u8] = @pool[body.start..body.start + body.len];
             transition {
-                page.source_id.index != index || page.origin != |custody|::SOURCE_ORIGIN_USER -> 0,
-                page.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || page.resolution_stratum != |custody|::STRATUM_BASE || page.package_root.len != 0 ->
-                    0,
-                !page.has_package_identity || !|provenance|::package_key_is_valid(owner) || !|provenance|::package_key_eq(page.package_identity, owner) -> 0,
-                name.len <= 4 || name.start > pool.length || name.len > pool.length - name.start -> 0,
-                body.len == 0 || body.start > pool.length || body.len > pool.length - body.start -> 0,
+                !equal(@path[path.length - 4..], ".omg") || equal(path, "build.omg") || equal(path, "main.omg") -> false,
+                !merge_authored(work, seen, path, text, owner.digest, 0) -> false,
+                count == work.count -> true,
+                scope == |provenance|::DEP_SCOPE_BUILD -> {
+                    work.build_files = work.build_files +| 1;
+                    true
+                },
                 _ -> {
-                    let path: @[u8] = @pool[name.start..name.start + name.len];
-                    let text: @[u8] = @pool[body.start..body.start + body.len];
-                    transition {
-                        !equal(@path[path.length - 4..], ".omg") || equal(path, "build.omg") || equal(path, "main.omg") -> 0,
-                        !merge_authored(work, seen, path, text, owner.digest, 0) -> 0,
-                        _ -> product_pages(owner, files, pool, work, seen, index + 1)
-                    }
+                    work.product_files = work.product_files +| 1;
+                    true
                 }
             }
         }
@@ -511,7 +546,6 @@ machine merge_authored(
                 slot >= seen.length || !append(work, path, text, |sp|::UNIT_KIND_PACKAGE_AUTHORED, key) -> false,
                 _ -> {
                     seen[slot] = true;
-                    work.product_files = work.product_files +| 1;
                     true
                 }
             }
@@ -578,14 +612,14 @@ machine pinned(
     }
 }
 
-// Pages appended by prelude_sources::prepare_sources after the entry
-// and fixed prelude follow increasing installed catalog slots. A local
-// helper cannot supply an installed declaration, even with identical bytes.
+// install_locals places authored imports immediately after the fixed
+// prelude. Only the trailing installed pages follow catalog slot order.
 machine build_suffix(
     files: @[|custody|::SourceFile],
     pool: @[u8],
     selection: @|sources|::SourceSelection,
     work: @mutable Workspace,
+    seen: @mutable [bool],
     index: u64,
     minimum: u64
 ) -> bool
@@ -595,11 +629,18 @@ machine build_suffix(
     transition {
         index == files.length -> true,
         index >= files.length || index >= |sources|::SRC_MAX_FILES || !|sources|::source_selection_includes(selection, index as u32) -> false,
+        files[index].origin == |custody|::SOURCE_ORIGIN_USER -> {
+            let owner: |provenance|::PackageKeyIdentity = work.owner;
+            transition {
+                minimum != |prelude|::PRELUDE_UNIT_COUNT || !authored_page(owner, files[index], pool, work, seen, index, |provenance|::DEP_SCOPE_BUILD) -> false,
+                _ -> build_suffix(files, pool, selection, work, seen, index + 1, minimum)
+            }
+        },
         _ -> {
             let slot: u64 = checked_core(files[index], pool, index, |provenance|::DEP_SCOPE_BUILD);
             transition {
                 slot < minimum || slot >= |imports|::FILE_COUNT || !retain_core(slot, work) -> false,
-                _ -> build_suffix(files, pool, selection, work, index + 1, slot + 1)
+                _ -> build_suffix(files, pool, selection, work, seen, index + 1, slot + 1)
             }
         }
     }
