@@ -34,3 +34,39 @@ public machine test_stage07_publication_envelope()
     require_ok(bad_custody.status == |stage07|::STAGE07_ERR_CUSTODY);
     require_ok(!bad_custody.custody_matched);
 }
+
+public machine test_stage07_publication_closure_phases()
+    satisfies CheckedProgramToPsiTests::run
+    crashes? Trap
+{
+    let base: |stage07|::Stage07PublicationSpec = |stage07|::default_stage07_publication_spec(42u64, 99u64, 42u64, 99u64, 1u32);
+    let ok: |stage07|::Stage07PublicationEnvelopeResult = |stage07|::admit_stage07_publication_closure(base);
+    require_ok(ok.status == |stage07|::STAGE07_OK);
+    require_ok(ok.custody_matched);
+    require_ok(ok.target_matches);
+    require_ok(ok.retained_count == 0u64);
+
+    // Phase 1 negative twin: missing invocation source consent refuses production/consent admission.
+    mutable p1_spec: |stage07|::Stage07PublicationSpec = base;
+    p1_spec.has_invocation_consent = false;
+    let p1: |stage07|::Stage07PublicationEnvelopeResult = |stage07|::admit_stage07_publication_closure(p1_spec);
+    require_ok(p1.status == |stage07|::STAGE07_ERR_PRODUCTION_AND_CONSENT);
+
+    // Phase 2 negative twin: disagreeing native binding action refuses review/protocol admission.
+    mutable p2_spec: |stage07|::Stage07PublicationSpec = base;
+    p2_spec.binding_action = 3u32;
+    let p2: |stage07|::Stage07PublicationEnvelopeResult = |stage07|::admit_stage07_publication_closure(p2_spec);
+    require_ok(p2.status == |stage07|::STAGE07_ERR_REVIEW_AND_PROTOCOL);
+
+    // Phase 3 negative twin: non-build selection scope refuses supply/questions admission.
+    mutable p3_spec: |stage07|::Stage07PublicationSpec = base;
+    p3_spec.source_is_build_scope = false;
+    let p3: |stage07|::Stage07PublicationEnvelopeResult = |stage07|::admit_stage07_publication_closure(p3_spec);
+    require_ok(p3.status == |stage07|::STAGE07_ERR_SUPPLY_AND_QUESTIONS);
+
+    // Phase 4 negative twin: unconsented selection question id refuses source-selections admission.
+    mutable p4_spec: |stage07|::Stage07PublicationSpec = base;
+    p4_spec.consent_question_id = 99u32;
+    let p4: |stage07|::Stage07PublicationEnvelopeResult = |stage07|::admit_stage07_publication_closure(p4_spec);
+    require_ok(p4.status == |stage07|::STAGE07_ERR_SOURCE_SELECTIONS);
+}
