@@ -295,6 +295,8 @@ pub(crate) struct SideTableContext<'a> {
     /// Issued domains appearing in lowered types and casts. Contract-only
     /// occurrences are collected from the completed signatures.
     pub(super) issued_domains: Vec<crate::body::DomainInstance>,
+    pub(super) content_projectors: Vec<&'a Machine>,
+    pub(super) sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
     pub(super) views: Vec<crate::read::access_views::ReadAccessView>,
     /// Flat lookup from `Item::Const` name to `ItemHandle` (fallback when symbol_const_value is absent).
     const_items: Vec<(String, ItemHandle)>,
@@ -411,6 +413,8 @@ impl<'a> SideTableContext<'a> {
             boundary_method: None,
             scalar_applications: Vec::new(),
             issued_domains: Vec::new(),
+            content_projectors: Vec::new(),
+            sources: None,
             views: Vec::new(),
             const_items: Vec::new(),
             materializing_data_symbols: Vec::new(),
@@ -440,6 +444,20 @@ impl<'a> SideTableContext<'a> {
             active_type_parameters: None,
             active_alias_const_params: Vec::new(),
             pending_cleanups: Vec::new(),
+        }
+    }
+
+    pub(super) fn bind_contract_sources(
+        &mut self,
+        sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
+    ) {
+        self.sources = sources;
+        for item in self.syntax.root_items() {
+            if let Item::Machine(machine) = item
+                && super::contracts::content::is_projection(self, machine)
+            {
+                self.content_projectors.push(machine);
+            }
         }
     }
 
@@ -2438,7 +2456,7 @@ impl<'a> SideTableContext<'a> {
         };
         // Issuance and the other constituents of a mixed alias are
         // materialized together by access::application.
-        if (definition.access_policy.is_some() || definition.alias.is_some())
+        if (super::access::needs_membership(self, definition) || definition.alias.is_some())
             && !super::access::domains(self, machine, name)?.is_empty()
         {
             return Ok(None);

@@ -866,7 +866,7 @@ impl Qualifications {
                         }),
                         required_memberships: Some(Vec::new()),
                         access_policy: None,
-                        establishment_routes: Some(routes),
+                        establishment_routes: domain.restricted.then_some(routes),
                     });
                     self.push_scalar_domain(domain.instance, id);
                     for (body, ordinal) in issuers {
@@ -894,7 +894,7 @@ impl Qualifications {
                         complete_predicate_theory: true,
                         required_memberships: Some(Vec::new()),
                         access_policy: None,
-                        establishment_routes: Some(routes),
+                        establishment_routes: domain.restricted.then_some(routes),
                         byte_predicate: None,
                         content_projection: domain
                             .content
@@ -925,7 +925,7 @@ impl Qualifications {
             }
             self.domain_sources.push(DomainSource {
                 application: domain.instance,
-                label: label.clone(),
+                label: format!("`{label}`"),
             });
         }
         Ok(())

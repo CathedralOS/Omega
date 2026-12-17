@@ -14,6 +14,7 @@ pub(crate) struct IssuedDomain {
     pub name: String,
     pub carrier: ValueType,
     pub routes: Vec<Issuer>,
+    pub restricted: bool,
     pub predicate: Proposition,
     pub content: Option<super::contracts::content::Definition>,
 }
@@ -60,18 +61,36 @@ pub(super) fn library_member(
             let Item::Use(import) = item else {
                 return false;
             };
-            import.span.source_id == path[0].source_span().source_id
-                && import.alias.as_str(syntax) == alias.trim_matches('|')
-                && import
-                    .root
-                    .as_ref()
-                    .is_some_and(|root| root.as_str(syntax) == "omega")
-                && syntax
-                    .items
-                    .identifier_path_members(import.components)
-                    .iter()
-                    .map(|part| part.as_str(syntax))
-                    .eq(module.iter().copied())
+            if import.span.source_id != path[0].source_span().source_id
+                || import.alias.as_str(syntax) != alias.trim_matches('|')
+            {
+                return false;
+            }
+            // Core imports its sibling modules relative to the admitted
+            // package root. A user's lookalike relative import grants nothing.
+            let expected = match import.root.as_ref() {
+                Some(root) if root.as_str(syntax) == "omega" => module,
+                None if context
+                    .sources
+                    .and_then(|sources| sources.get(import.span.source_id))
+                    .is_some_and(|file| {
+                        file.origin == source_admission::SourceOrigin::Toolchain
+                            && file.package_root.ends_with("core")
+                    }) =>
+                {
+                    let Some(relative) = module.strip_prefix(&["language", "core"]) else {
+                        return false;
+                    };
+                    relative
+                }
+                _ => return false,
+            };
+            syntax
+                .items
+                .identifier_path_members(import.components)
+                .iter()
+                .map(|part| part.as_str(syntax))
+                .eq(expected.iter().copied())
         })
 }
 
@@ -92,12 +111,14 @@ fn argument_value(
     }
 }
 
-fn routes(
-    context: &SideTableContext<'_>,
-    policy: &StaticMachineArgument,
-) -> Option<Vec<ExpressionHandle>> {
+pub(super) enum Issuance {
+    Unrestricted,
+    Only(Vec<ExpressionHandle>),
+}
+
+fn routes(context: &SideTableContext<'_>, policy: &StaticMachineArgument) -> Option<Issuance> {
     let Some(application) = policy.application.as_ref() else {
-        return super::views::is_empty_issuer_plan(context, policy).then(Vec::new);
+        return super::views::issuer_plan(context, policy);
     };
     if application.member.is_valid() || !application.lifetime_arguments.is_empty() {
         return None;
@@ -105,7 +126,7 @@ fn routes(
     let layout = &["language", "core", "memory", "layout"];
     match application.arguments.as_ref() {
         [route] if library_member(context, &policy.path, layout, "IssuedBy") => {
-            Some(vec![argument_value(context, route)?])
+            Some(Issuance::Only(vec![argument_value(context, route)?]))
         }
         [count, list] if library_member(context, &policy.path, layout, "IssuedByAny") => {
             let count = count.const_literal.as_ref()?.value_u64()?;
@@ -116,10 +137,50 @@ fn routes(
                 return None;
             };
             let values = expressions.expression_handles(*elements);
-            (count == values.len() as u64 && !values.is_empty()).then(|| values.to_vec())
+            (count == values.len() as u64 && !values.is_empty())
+                .then(|| Issuance::Only(values.to_vec()))
         }
         _ => None,
     }
+}
+
+/// A qualified requirement must resolve to a unique admitted sibling module.
+/// Never look up an imported issuer by its final machine name alone.
+fn sibling_source(
+    context: &SideTableContext<'_>,
+    source: source_text::SourceId,
+    alias: &str,
+) -> Option<source_text::SourceId> {
+    let sources = context.sources?;
+    let importer = sources.get(source)?;
+    let syntax = context.syntax;
+    let mut imports = syntax.root_items().filter_map(|item| match item {
+        Item::Use(import)
+            if import.span.source_id == source
+                && import.root.is_none()
+                && import.alias.as_str(syntax) == alias.trim_matches('|') =>
+        {
+            Some(import)
+        }
+        _ => None,
+    });
+    let import = imports.next()?;
+    if imports.next().is_some() {
+        return None;
+    }
+    let mut path = importer.package_root.clone();
+    for component in syntax.items.identifier_path_members(import.components) {
+        path.push(component.as_str(syntax));
+    }
+    path.set_extension("omg");
+    let mut matches = sources.files().filter(|file| {
+        file.path == path
+            && file.package_root == importer.package_root
+            && file.package_identity == importer.package_identity
+            && file.origin == importer.origin
+    });
+    let file = matches.next()?;
+    matches.next().is_none().then_some(file.source_id)
 }
 
 fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Issuer> {
@@ -162,8 +223,24 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
         .iter()
         .flat_map(|part| part.as_str(syntax).split("::"))
         .collect::<Vec<_>>();
+    let (source, segments, imported) = match segments.as_slice() {
+        [alias, owner, method] => {
+            let imported = sibling_source(context, source, alias)?;
+            // The published requirement identity is owner::method. Refuse
+            // when another file could supply that same identity.
+            if syntax.root_items().any(|item| matches!(item, Item::Trait(other)
+                if other.name.source_span().source_id != imported
+                && other.name.as_str(syntax) == *owner
+                && syntax.items.state_signatures(other.machines).iter()
+                    .any(|&handle| syntax.items.state_signature(handle).name.as_str(syntax) == *method))) {
+                return None;
+            }
+            (imported, &segments[1..], true)
+        }
+        path => (source, path, false),
+    };
     let mut schema = None;
-    let (name, kind) = match segments.as_slice() {
+    let (name, kind) = match segments {
         [machine] => {
             let name = *machine;
             let mut candidates = syntax.roots.items.iter().copied().filter(|&handle| {
@@ -219,7 +296,8 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
                 .iter()
                 .map(|&handle| syntax.items.state_signature(handle))
                 .find(|signature| signature.name.as_str(syntax) == method)?;
-            if !declaration.type_parameters.is_empty()
+            if (imported && (!declaration.is_public || !declaration.is_boundary))
+                || !declaration.type_parameters.is_empty()
                 || !requirement.type_parameters.is_empty()
                 || !requirement.lifetime_parameters.is_empty()
             {
@@ -400,6 +478,23 @@ pub(super) fn publish_conformers(
     Ok(())
 }
 
+fn issuance(context: &SideTableContext<'_>, definition: &DomainDefinition) -> Option<Issuance> {
+    if let Some(policy) = definition.access_policy.as_deref() {
+        routes(context, policy)
+    } else {
+        super::contracts::content::has_projection(context, definition)
+            .then_some(Issuance::Unrestricted)
+    }
+}
+
+pub(super) fn needs_membership(
+    context: &SideTableContext<'_>,
+    definition: &DomainDefinition,
+) -> bool {
+    definition.access_policy.is_some()
+        || super::contracts::content::has_projection(context, definition)
+}
+
 pub(super) fn instance(
     context: &SideTableContext<'_>,
     definition: &DomainDefinition,
@@ -408,11 +503,7 @@ pub(super) fn instance(
     if !definition.type_parameters.is_empty()
         || !definition.index_arguments.is_empty()
         || definition.cleanup_selection.is_some()
-        || definition
-            .access_policy
-            .as_deref()
-            .and_then(|policy| routes(context, policy))
-            .is_none()
+        || issuance(context, definition).is_none()
     {
         return Err(unsupported(machine));
     }
@@ -444,7 +535,7 @@ pub(super) fn has_no_issuers(context: &SideTableContext<'_>, domain: DomainInsta
     };
     matches!(context.syntax.items.item(handle), Item::Domain(definition)
         if definition.access_policy.as_deref().is_some_and(|policy|
-            super::views::is_empty_issuer_plan(context, policy)))
+            matches!(super::views::issuer_plan(context, policy), Some(Issuance::Only(operands)) if operands.is_empty())))
 }
 
 /// The admission of a boundary call establishes its routed result. The provider
@@ -525,11 +616,11 @@ pub(super) fn declarations(
         let Item::Domain(definition) = syntax.items.item(handle) else {
             return Err(unsupported(machine));
         };
-        let policy = definition
-            .access_policy
-            .as_ref()
-            .ok_or_else(|| unsupported(machine))?;
-        let operands = routes(context, policy).ok_or_else(|| unsupported(machine))?;
+        let (restricted, operands) =
+            match issuance(context, definition).ok_or_else(|| unsupported(machine))? {
+                Issuance::Only(routes) => (true, routes),
+                Issuance::Unrestricted => (false, Vec::new()),
+            };
         let name = definition.name.as_str(syntax).to_owned();
         let target = context
             .type_reference_type(definition.target_type)
@@ -537,25 +628,7 @@ pub(super) fn declarations(
         let carrier = context
             .lower_type(machine, target, &[])?
             .ok_or_else(|| unsupported(machine))?;
-        let predicate = match carrier {
-            ValueType::Scalar(scalar, _) => {
-                let clauses = super::contracts::lower_domain_entry_clauses(
-                    context,
-                    machine,
-                    &[],
-                    definition,
-                    scalar,
-                    Vec::new(),
-                )?;
-                match clauses.as_slice() {
-                    [] if definition.facts.is_empty() => Proposition::Truth,
-                    [fact] => fact.clone(),
-                    _ => return Err(unsupported(machine)),
-                }
-            }
-            ValueType::Record(..) if definition.facts.is_empty() => Proposition::Truth,
-            _ => return Err(unsupported(machine)),
-        };
+        let predicate = super::contracts::domain_predicate(context, machine, definition, carrier)?;
         let routes = operands
             .into_iter()
             .map(|route| issuer(context, route).ok_or_else(|| unsupported(machine)))
@@ -567,6 +640,7 @@ pub(super) fn declarations(
             carrier,
             predicate,
             routes,
+            restricted,
             content,
         });
     }
@@ -599,13 +673,13 @@ pub(super) fn domains(
             if target.alias.is_some() {
                 return Err(unsupported(machine));
             }
-            if target.access_policy.is_some() {
+            if needs_membership(context, target) {
                 set = set
                     .with(instance(context, target, machine)?)
                     .ok_or_else(|| unsupported(machine))?;
             }
         }
-    } else if definition.access_policy.is_some() {
+    } else if needs_membership(context, definition) {
         set = set
             .with(instance(context, definition, machine)?)
             .ok_or_else(|| unsupported(machine))?;
@@ -625,6 +699,24 @@ pub(super) fn application(
     if set.is_empty() {
         return Ok(set);
     }
+    // Imported records are attempted before the callable roster is built.
+    // Refuse an unresolved policy before retaining its instance from a
+    // discarded layout. Publication binds the final selected bodies.
+    for domain in set.members() {
+        let handle = context
+            .item_for_symbol(domain.identity.0)
+            .ok_or_else(|| unsupported(machine))?;
+        let Item::Domain(definition) = context.syntax.items.item(handle) else {
+            return Err(unsupported(machine));
+        };
+        if let Some(Issuance::Only(routes)) = issuance(context, definition)
+            && routes
+                .into_iter()
+                .any(|route| issuer(context, route).is_none())
+        {
+            return Err(unsupported(machine));
+        }
+    }
     context.issued_domains.extend(set.members());
     if let Some(alias) = context
         .domain_definition_by_name(name)
@@ -643,7 +735,7 @@ pub(super) fn application(
             let declaration = context
                 .domain_definition_by_name(&name)
                 .ok_or_else(|| unsupported(machine))?;
-            if declaration.access_policy.is_none() {
+            if !needs_membership(context, declaration) {
                 let marker = context
                     .nominal_instance(machine, record, &name, arena::HandleSpan::empty(), &[])?
                     .ok_or_else(|| unsupported(machine))?;
@@ -694,7 +786,7 @@ pub(super) fn qualify(
         let Some(definition) = carrier_domain(context, ty, name) else {
             continue;
         };
-        if !constraint.arguments.is_empty() && definition.access_policy.is_some() {
+        if !constraint.arguments.is_empty() && needs_membership(context, definition) {
             return Err(unsupported(machine));
         }
         let set = application(

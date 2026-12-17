@@ -22,32 +22,56 @@ pub(super) fn width(field: &RecordField) -> Option<u8> {
 
 struct Plan<'a, 'ctx>(&'a SideTableContext<'ctx>);
 
-/// A fresh plan with an empty issuer list has no accessor rules. Its values
-/// carry ordinary domain membership, with no route for source establishment.
-pub(in crate::side_table_lowering) fn is_empty_issuer_plan(
+/// Only an unchanged fresh plan is issuance-only. A plan with accessor
+/// edits needs full placement and permission validation.
+pub(in crate::side_table_lowering) fn issuer_plan(
     context: &SideTableContext<'_>,
     policy: &syntax_trees::expression::StaticMachineArgument,
-) -> bool {
+) -> Option<super::super::access::Issuance> {
     let [alias] = policy.path.as_ref() else {
-        return false;
+        return None;
     };
-    policy.application.is_none() && Plan(context).empty_issuer_plan(alias).is_some()
+    policy.application.is_none().then_some(())?;
+    Plan(context).issuance(alias)
 }
 
 impl<'ctx> Plan<'_, 'ctx> {
-    fn empty_issuer_plan(&self, alias: &Identifier) -> Option<()> {
-        let (parameter, [result]) = self.body(alias, "AccessPolicy", "")? else {
-            return None;
+    fn issuance(&self, alias: &Identifier) -> Option<super::super::access::Issuance> {
+        use super::super::access::Issuance;
+        let (parameter, statements) = self.body(alias, "AccessPolicy", "")?;
+        let value = match statements {
+            [result] => self.result(*result)?,
+            [binding, result] => {
+                let StatementNode::LocalData(plan) = self.0.syntax.statements.statement(*binding)
+                else {
+                    return None;
+                };
+                self.local(self.result(*result)?, plan.name.as_str(self.0.syntax))?;
+                plan.initial_value
+            }
+            _ => return None,
         };
-        let [schema, issuance] = self.arguments(self.result(*result)?, ACCESS, "new_plan")? else {
+        let [schema, issuance] = self.arguments(value, ACCESS, "new_plan")? else {
             return None;
         };
         self.borrow(*schema, language_core::ReferenceAccess::Shared, parameter)?;
+        if self
+            .variant(*issuance, "Issuance", "Unrestricted")
+            .is_some()
+        {
+            return Some(Issuance::Unrestricted);
+        }
         let [routes] = self.fields(*issuance, "Issuance::Only", ["routes"])?;
         let ExpressionNode::ArrayLiteral(elements) = self.node(routes)? else {
             return None;
         };
-        elements.is_empty().then_some(())
+        Some(Issuance::Only(
+            self.0
+                .syntax
+                .expressions
+                .expression_handles(*elements)
+                .to_vec(),
+        ))
     }
 
     /// The unnamed-slot record case of normalized_schema_report_fingerprint.
