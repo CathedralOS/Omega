@@ -264,3 +264,115 @@ public machine admit_side_table_build_preparation(
             }
     }
 }
+
+// Source-free accepted Build body collection (`#19262`, `preparation.rs::collect_accepted_build_bodies`).
+public const COLLECT_BODIES_OK: u8 = 0u8;
+public const COLLECT_BODIES_ERR_CAPACITY: u8 = 1u8;
+
+public data BuildBodyScopeAnchor [copy] {
+    package_root_hash: u64;
+    has_package_identity: bool;
+    package_identity: [u8; 32];
+    dependency_scope: u8;
+}
+
+public data BuildBodyCandidate [copy] {
+    machine_id: u64;
+    declaration_id: u64;
+    is_public: bool;
+    supplies_checked_body: bool;
+    is_instantiated: bool;
+    scope: BuildBodyScopeAnchor;
+}
+
+public data AcceptedBuildBodyRow [copy] {
+    declaration_id: u64;
+    machine_id: u64;
+}
+
+public data CollectBuildBodiesResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+machine digest32_eq(
+    left: @[u8],
+    right: @[u8],
+    idx: u64
+) -> bool
+    requires left.length == 32u64
+    requires right.length == 32u64
+    requires idx <= 32u64
+    terminates by 32u64 - idx
+    reaches none
+{
+    match idx < 32u64 {
+        false -> true,
+        true ->
+            match left[idx] == right[idx] {
+                false -> false,
+                true -> digest32_eq(left, right, idx + 1u64)
+            }
+    }
+}
+
+machine build_body_scope_matches(
+    activation: BuildBodyScopeAnchor,
+    candidate: BuildBodyScopeAnchor
+) -> bool
+    reaches none
+{
+    candidate.package_root_hash == activation.package_root_hash && candidate.dependency_scope == activation.dependency_scope && candidate.has_package_identity == activation.has_package_identity
+        && (!activation.has_package_identity || digest32_eq(@candidate.package_identity[..], @activation.package_identity[..], 0u64))
+}
+
+machine collect_accepted_build_bodies_loop(
+    activation: BuildBodyScopeAnchor,
+    candidates: @[BuildBodyCandidate],
+    idx: u64,
+    out: @mutable [AcceptedBuildBodyRow],
+    written: u64
+) -> CollectBuildBodiesResult
+    requires idx <= candidates.length
+    requires written <= out.length
+    terminates by candidates.length - idx
+    reaches none
+{
+    transition idx < candidates.length {
+        false -> CollectBuildBodiesResult { status: COLLECT_BODIES_OK, count: written },
+        true -> {
+            let candidate: BuildBodyCandidate = candidates[idx];
+            let eligible: bool = candidate.is_public && candidate.supplies_checked_body && !candidate.is_instantiated && build_body_scope_matches(
+                activation,
+                candidate.scope
+            );
+            transition eligible {
+                false -> collect_accepted_build_bodies_loop(activation, candidates, idx + 1u64, out, written),
+                true -> {
+                    transition written < out.length {
+                        false -> CollectBuildBodiesResult { status: COLLECT_BODIES_ERR_CAPACITY, count: written },
+                        true -> {
+                            out[written] = AcceptedBuildBodyRow {
+                                declaration_id: candidate.declaration_id,
+                                machine_id: candidate.machine_id
+                            };
+                            collect_accepted_build_bodies_loop(activation, candidates, idx + 1u64, out, written + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Filters checked Build bodies without `TypedTrees`, requiring public visibility,
+// a checked body, non-instantiation, and exact package-root/identity/scope custody.
+public machine collect_accepted_build_bodies(
+    activation: BuildBodyScopeAnchor,
+    candidates: @[BuildBodyCandidate],
+    out: @mutable [AcceptedBuildBodyRow]
+) -> CollectBuildBodiesResult
+    reaches none
+{
+    collect_accepted_build_bodies_loop(activation, candidates, 0u64, out, 0u64)
+}

@@ -687,3 +687,106 @@ public machine test_proof_default_uses_the_selected_record_and_leaf()
     identities[5] = terms;
     require_true(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
 }
+
+public machine test_collect_accepted_build_bodies_filters_visibility_instantiation_and_scope()
+    satisfies BuildEvaluationActivationTests::run
+    crashes? Trap
+{
+    mutable owner_digest: [u8; 32];
+    owner_digest[0u64] = 3u8;
+    owner_digest[31u64] = 3u8;
+    mutable other_digest: [u8; 32];
+    other_digest[0u64] = 4u8;
+    other_digest[31u64] = 4u8;
+    let build_scope: |preparation|::BuildBodyScopeAnchor = |preparation|::BuildBodyScopeAnchor {
+        package_root_hash: 101u64,
+        has_package_identity: true,
+        package_identity: owner_digest,
+        dependency_scope: 0u8
+    };
+    let foreign_pkg_scope: |preparation|::BuildBodyScopeAnchor = |preparation|::BuildBodyScopeAnchor {
+        package_root_hash: 202u64,
+        has_package_identity: true,
+        package_identity: other_digest,
+        dependency_scope: 0u8
+    };
+    let product_scope: |preparation|::BuildBodyScopeAnchor = |preparation|::BuildBodyScopeAnchor {
+        package_root_hash: 101u64,
+        has_package_identity: true,
+        package_identity: owner_digest,
+        dependency_scope: 1u8
+    };
+
+    let candidates: [|preparation|::BuildBodyCandidate; 6] = [
+        // 0: eligible public checked non-instantiated body in same package & scope
+        |preparation|::BuildBodyCandidate {
+            machine_id: 1u64,
+            declaration_id: 11u64,
+            is_public: true,
+            supplies_checked_body: true,
+            is_instantiated: false,
+            scope: build_scope
+        },
+        // 1: private machine excluded
+        |preparation|::BuildBodyCandidate {
+            machine_id: 2u64,
+            declaration_id: 12u64,
+            is_public: false,
+            supplies_checked_body: true,
+            is_instantiated: false,
+            scope: build_scope
+        },
+        // 2: missing checked body excluded
+        |preparation|::BuildBodyCandidate {
+            machine_id: 3u64,
+            declaration_id: 13u64,
+            is_public: true,
+            supplies_checked_body: false,
+            is_instantiated: false,
+            scope: build_scope
+        },
+        // 3: generic instantiation excluded
+        |preparation|::BuildBodyCandidate {
+            machine_id: 4u64,
+            declaration_id: 14u64,
+            is_public: true,
+            supplies_checked_body: true,
+            is_instantiated: true,
+            scope: build_scope
+        },
+        // 4: foreign package excluded
+        |preparation|::BuildBodyCandidate {
+            machine_id: 5u64,
+            declaration_id: 15u64,
+            is_public: true,
+            supplies_checked_body: true,
+            is_instantiated: false,
+            scope: foreign_pkg_scope
+        },
+        // 5: wrong dependency scope (Product instead of Build) excluded
+        |preparation|::BuildBodyCandidate {
+            machine_id: 6u64,
+            declaration_id: 16u64,
+            is_public: true,
+            supplies_checked_body: true,
+            is_instantiated: false,
+            scope: product_scope
+        }
+    ];
+    mutable retained: [|preparation|::AcceptedBuildBodyRow; 4] = [
+        |preparation|::AcceptedBuildBodyRow { declaration_id: 0u64, machine_id: 0u64 },
+        |preparation|::AcceptedBuildBodyRow { declaration_id: 0u64, machine_id: 0u64 },
+        |preparation|::AcceptedBuildBodyRow { declaration_id: 0u64, machine_id: 0u64 },
+        |preparation|::AcceptedBuildBodyRow { declaration_id: 0u64, machine_id: 0u64 }
+    ];
+
+    // Positive: retains only machine_id=1 / declaration_id=11.
+    let res: |preparation|::CollectBuildBodiesResult = |preparation|::collect_accepted_build_bodies(build_scope, @candidates[..], @mutable retained[..]);
+    require_true(res.status == |preparation|::COLLECT_BODIES_OK && res.count == 1u64);
+    require_true(retained[0u64].declaration_id == 11u64 && retained[0u64].machine_id == 1u64);
+
+    // Negative twin: zero-capacity output fails closed with COLLECT_BODIES_ERR_CAPACITY.
+    mutable empty_out: [|preparation|::AcceptedBuildBodyRow; 0] = [];
+    let cap_res: |preparation|::CollectBuildBodiesResult = |preparation|::collect_accepted_build_bodies(build_scope, @candidates[..], @mutable empty_out[..]);
+    require_true(cap_res.status == |preparation|::COLLECT_BODIES_ERR_CAPACITY && cap_res.count == 0u64);
+}

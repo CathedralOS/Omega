@@ -614,3 +614,85 @@ public machine lookup_sorted_generated_source_id(
         }
     }
 }
+
+// `CheckedSourceOwner` mode tags and owner verification status codes
+// (`#19262`, `source_consumption/checked_sources.rs`).
+public const CUSTODY_OWNER_LEGACY: u8 = 0u8;
+public const CUSTODY_OWNER_SOURCE_FREE: u8 = 1u8;
+
+public const CUSTODY_CHECK_OK: u8 = 0u8;
+public const CUSTODY_CHECK_ERR_OWNER_MISMATCH: u8 = 1u8;
+public const CUSTODY_CHECK_ERR_MODE_MISMATCH: u8 = 2u8;
+
+public data CheckedSourceOwner [copy] {
+    mode: u8;
+    legacy_owner_id: u64;
+    source_free_token: [u8; 32];
+}
+
+// Seals checked source custody against a legacy typed-source owner identity.
+public machine seal_checked_source_owner_legacy(
+    legacy_owner_id: u64
+) -> CheckedSourceOwner {
+    CheckedSourceOwner {
+        mode: CUSTODY_OWNER_LEGACY,
+        legacy_owner_id: legacy_owner_id,
+        ..
+    }
+}
+
+// Seals checked source custody directly against a source-free owner token
+// (`#19262`, `BuildSourceCustody::seal_source_free`).
+public machine seal_checked_source_owner_source_free(
+    owner_token: [u8; 32]
+) -> CheckedSourceOwner {
+    CheckedSourceOwner {
+        mode: CUSTODY_OWNER_SOURCE_FREE,
+        legacy_owner_id: 0u64,
+        source_free_token: owner_token
+    }
+}
+
+public machine checked_source_owner_is_source_free(
+    owner: CheckedSourceOwner
+) -> bool {
+    owner.mode == CUSTODY_OWNER_SOURCE_FREE
+}
+
+public machine checked_source_owner_has_legacy_identity(
+    owner: CheckedSourceOwner
+) -> bool {
+    owner.mode == CUSTODY_OWNER_LEGACY
+}
+
+// Verifies that custody belongs to `expected_legacy_owner_id`, failing closed
+// on source-free seals or mismatched owner identities (`CheckedSourceCustody::require_owner`).
+public machine require_legacy_custody_owner(
+    owner: CheckedSourceOwner,
+    expected_legacy_owner_id: u64
+) -> u8 {
+    match owner.mode == CUSTODY_OWNER_LEGACY {
+        false -> CUSTODY_CHECK_ERR_MODE_MISMATCH,
+        true ->
+            match owner.legacy_owner_id == expected_legacy_owner_id {
+                true -> CUSTODY_CHECK_OK,
+                false -> CUSTODY_CHECK_ERR_OWNER_MISMATCH
+            }
+    }
+}
+
+// Verifies that source-free custody matches `expected_token`, failing closed
+// on legacy seals or mismatched tokens (`CheckedSourceCustody::require_source_free_owner`).
+public machine require_source_free_custody_owner(
+    owner: CheckedSourceOwner,
+    expected_token: [u8; 32]
+) -> u8 {
+    match owner.mode == CUSTODY_OWNER_SOURCE_FREE {
+        false -> CUSTODY_CHECK_ERR_MODE_MISMATCH,
+        true ->
+            match cmp_bytes(@owner.source_free_token[..], @expected_token[..]) == 0i8 {
+                true -> CUSTODY_CHECK_OK,
+                false -> CUSTODY_CHECK_ERR_OWNER_MISMATCH
+            }
+    }
+}
