@@ -1,10 +1,27 @@
-// Parent facade wiring `block-promotion`, `block-state`, `cleanup`, and
-// `slot-analysis` into `vector_promotion`.
+// Parent facade wiring all 20 `vector_promotion` child subpackages
+// (4 direct + 16 nested `addressing/*`, `control_flow/*`, `scalar/*`,
+// `vectors/*`) into `vector_promotion`.
 
 use {block_promotion}/block_promotion.omg as bp;
 use {block_state}/block_state.omg as bs;
 use {cleanup}/cleanup_entrypoints.omg as cl_ep;
 use {slot_analysis}/slot_analysis.omg as sa;
+use {selected_address_cse}/same_block_cse.omg as addr_cse;
+use {selected_address_fold_and_state}/address_fold.omg as addr_fold;
+use {address_mode_fold}/address_mode_fold.omg as addr_mode;
+use {selected_pair_memory}/pair_model.omg as pair_mod;
+use {pair_memory_and_cleanup}/pair_memory.omg as pair_cl;
+use {selected_ccmp}/ccmp_model.omg as ccmp_mod;
+use {flag_ccmp_addr_cse}/flag_reuse_and_ccmp.omg as flag_ccmp;
+use {selected_flag_reuse}/flag_state.omg as flag_st;
+use {if_convert}/if_convert.omg as if_conv;
+use {encoded_scalar_specialization}/encoded_scalar_specialization.omg as enc_spec;
+use {scalar_float_promotion}/scalar_float_promotion.omg as fp_prom;
+use {scalar_immediates}/bitwise_and_shift_folds.omg as sc_imm;
+use {selected_strength_reduce}/mul_div_model.omg as sr_mod;
+use {strength_reduce_and_cleanup}/strength_reduce.omg as sr_cl;
+use {packed_inst_promotion}/packed_inst_promotion.omg as packed_prom;
+use {vec256_promotion}/splat_and_block_params.omg as vec256;
 
 public machine classify_inline_scalar_codec(
     codec: u64
@@ -49,4 +66,135 @@ public machine slot_edge_register_escapes(
     is_edge_transfer_continuation: bool
 ) -> bool {
     |sa|::edge_register_escapes(edge_role, is_edge_transfer_continuation)
+}
+
+public machine vp_address_cse_pure_key_eq(
+    left_base: u64,
+    left_offset: u32,
+    right_base: u64,
+    right_offset: u32
+) -> bool {
+    let left_key: |addr_cse|::PureKey = |addr_cse|::PureKey {
+        base: left_base,
+        imm_val: 0u64,
+        byte_offset: left_offset,
+        kind: 1u8,
+        reg_class: 0u8,
+        scalar_type: 0u8
+    };
+    let right_key: |addr_cse|::PureKey = |addr_cse|::PureKey {
+        base: right_base,
+        imm_val: 0u64,
+        byte_offset: right_offset,
+        kind: 1u8,
+        reg_class: 0u8,
+        scalar_type: 0u8
+    };
+    |addr_cse|::key_eq(left_key, right_key)
+}
+
+public machine vp_address_fold_admitted_offset(
+    combined: u32,
+    scale: u32,
+    arch: u8
+) -> bool {
+    |addr_fold|::admitted_offset(combined, scale, arch)
+}
+
+public machine vp_address_mode_offset_admitted(
+    arch: u8,
+    combined: u32,
+    scale: u32,
+    allow_unscaled_255: bool
+) -> bool
+    requires scale > 0u32
+{
+    |addr_mode|::offset_admitted(arch, combined, scale, allow_unscaled_255)
+}
+
+public machine vp_pair_memory_select_u16(
+    cond: bool,
+    left: u16,
+    right: u16
+) -> u16 {
+    |pair_mod|::select_u16(cond, left, right)
+}
+
+public machine vp_pair_cleanup_is_candidate_kind(
+    kind: u8
+) -> bool {
+    |pair_cl|::is_pair_candidate_kind(kind)
+}
+
+public machine vp_ccmp_cond_invert(
+    cond: u8
+) -> u8 {
+    |ccmp_mod|::cond_invert(cond)
+}
+
+public machine vp_flag_ccmp_invert_condition(
+    cond: u8
+) -> u8 {
+    |flag_ccmp|::invert_condition(cond)
+}
+
+public machine vp_flag_reuse_cond_invert(
+    cond: u8
+) -> u8 {
+    |flag_st|::cond_invert(cond)
+}
+
+public machine vp_if_convert_invert_select_condition(
+    cond: u8
+) -> u8 {
+    |if_conv|::invert_select_condition(cond)
+}
+
+public machine vp_can_specialize_encoded_scalar_block(
+    has_settlements: bool,
+    settled_flags: @[bool],
+    block_id: u32,
+    block_has_encoded_scalar: bool
+) -> bool {
+    |enc_spec|::can_specialize_encoded_scalar_block(has_settlements, settled_flags, block_id, block_has_encoded_scalar)
+}
+
+public machine vp_scalar_float_supported_binary(
+    op: u8
+) -> bool {
+    |fp_prom|::is_supported_binary(op)
+}
+
+public machine vp_scalar_imm_is_power_of_two(
+    value: u64
+) -> bool {
+    |sc_imm|::is_power_of_two_u64(value)
+}
+
+public machine vp_strength_reduce_wrap_add_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    |sr_mod|::wrap_add_u64(left, right)
+}
+
+public machine vp_strength_reduce_cleanup_mul_valid(
+    constant: u64,
+    max_add_shift: u8,
+    max_final_shift: u8
+) -> bool {
+    |sr_cl|::decompose_mul_constant(constant, max_add_shift, max_final_shift).kind != 0u8
+}
+
+public machine vp_packed_classify_memory_access_update(
+    remapped_read_count: u64,
+    has_external_write: bool
+) -> u8 {
+    |packed_prom|::classify_memory_access_update(remapped_read_count, has_external_write)
+}
+
+public machine vp_vec256_splat_lane_mask(
+    lane_bytes: u8
+) -> u64 {
+    |vec256|::splat_lane_mask(lane_bytes)
 }

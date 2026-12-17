@@ -25,8 +25,14 @@ public machine test_psi_to_native_representations_envelope()
     let ok_res: |repr_mod|::PsiToNativeRepresentationsEnvelopeResult = |repr_mod|::validate_psi_to_native_representations_envelope(8u16);
     require_ok(ok_res.status == |repr_mod|::REPR_OK);
     require_ok(ok_res.alignment_valid);
-    require_ok(ok_res.checked_subpackages == 56u64);
+    require_ok(ok_res.checked_subpackages == 58u64);
     require_ok(|repr_mod|::psi_to_native_representations_ready());
+
+    // Newly wired machine-code/encoding-admission and machine-code/frame-admission checks.
+    require_ok(|repr_mod|::encoding_admission_reserved_size_bytes(12u32, 16u16, 16u16) == 12u64);
+    require_ok(|repr_mod|::encoding_admission_reserved_size_bytes(12u32, 32u16, 16u16) == 28u64);
+    require_ok(|repr_mod|::frame_admission_is_power_of_two(16u64));
+    require_ok(!|repr_mod|::frame_admission_is_power_of_two(12u64));
 
     // Negative twin: non-power-of-two alignment (3) must be refused.
     let bad_res: |repr_mod|::PsiToNativeRepresentationsEnvelopeResult = |repr_mod|::validate_psi_to_native_representations_envelope(3u16);

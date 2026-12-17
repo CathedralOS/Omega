@@ -53,6 +53,8 @@ use {backend_native_body_plan}/body_plan.omg as rep_52;
 use {target_operations}/target_operations.omg as rep_53;
 use {legalized_operations}/reference_geometry.omg as rep_54;
 use {target_vocabulary}/arithmetic.omg as rep_55;
+use {native_encoding_admission}/frame_address.omg as rep_56;
+use {frame_admission}/frame_layout.omg as rep_57;
 
 public const REPR_OK: u64 = 0u64;
 public const REPR_ERR_ALIGN: u64 = 1u64;
@@ -247,17 +249,40 @@ public machine validate_psi_to_native_representations_envelope(
             });
             _ = |rep_54|::borrow_crossing_admissible(0u8, 0u8, false);
             _ = |rep_55|::saturating_carrier_is_signed(0u8);
-            PsiToNativeRepresentationsEnvelopeResult {
-                status: REPR_OK,
-                alignment_valid: true,
-                checked_subpackages: 56u64
+            let reserved_ok: bool = |rep_56|::reserved_size_bytes(8u32, alignment, 16u16) >= 8u64;
+            let frame_align_ok: bool = |rep_57|::is_power_of_two(alignment as u64);
+            match reserved_ok && frame_align_ok {
+                true -> PsiToNativeRepresentationsEnvelopeResult {
+                        status: REPR_OK,
+                        alignment_valid: true,
+                        checked_subpackages: 58u64
+                    },
+                false -> PsiToNativeRepresentationsEnvelopeResult {
+                        status: REPR_ERR_ALIGN,
+                        alignment_valid: false,
+                        checked_subpackages: 56u64
+                    }
             }
         }
     }
 }
 
+public machine encoding_admission_reserved_size_bytes(
+    size_bytes: u32,
+    alignment_bytes: u16,
+    abi_stack_alignment_bytes: u16
+) -> u64 {
+    |rep_56|::reserved_size_bytes(size_bytes, alignment_bytes, abi_stack_alignment_bytes)
+}
+
+public machine frame_admission_is_power_of_two(
+    value: u64
+) -> bool {
+    |rep_57|::is_power_of_two(value)
+}
+
 public machine psi_to_native_representations_ready(
 ) -> bool {
     let res: PsiToNativeRepresentationsEnvelopeResult = validate_psi_to_native_representations_envelope(8u16);
-    res.status == REPR_OK && res.alignment_valid && res.checked_subpackages == 56u64
+    res.status == REPR_OK && res.alignment_valid && res.checked_subpackages == 58u64
 }
