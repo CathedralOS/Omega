@@ -2212,7 +2212,8 @@ CLI_DEPENDENCIES = {
     'pm_transaction_planning_and_proposal': (),
     'package_manager_transaction_primitives': (
         'pm_transaction_planning_and_proposal', 'pm_restricted_build_grants',
-        'package_manager_transaction_review_and_state',
+        'package_manager_transaction_review_and_state', 'wire', 'package_manager_review_inspect',
+        'source_acquisition_selection',
     ),
     'package_manager_tree_filesystem_and_capture_selection': (),
     'package_manager_tree_traversal_and_batch_request': (),
