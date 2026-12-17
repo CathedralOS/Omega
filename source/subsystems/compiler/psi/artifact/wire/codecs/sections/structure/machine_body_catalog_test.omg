@@ -885,9 +885,6 @@ public machine test_rich_structural_machine_and_all_truncations()
     mutable buffer: [u8; 2048];
     let body_length: u64 = build_rich_structural_machine(@mutable buffer[..], 104, 2, 10);
     match body_length > 400u64 && body_length < 2040u64 {
-        false -> {
-            crash Trap;
-        },
         true -> {
             // Append a sentinel byte after field 12 to confirm field 13 (`contract`) is untouched.
             buffer[body_length] = 171u8;
@@ -908,6 +905,9 @@ public machine test_rich_structural_machine_and_all_truncations()
 
             // Every strict prefix of the encoded machine must fail with CODEC_ERR_UNEXPECTED_END.
             check_every_truncated_prefix(@buffer[..], 0u64, body_length);
+        },
+        false -> {
+            crash Trap;
         }
     };
 }

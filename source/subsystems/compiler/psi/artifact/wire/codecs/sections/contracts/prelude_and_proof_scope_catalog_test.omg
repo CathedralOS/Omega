@@ -378,19 +378,19 @@ machine put_psicore_evidence(
 
     let payload_end: u64 = writer.offset;
     match payload_end >= payload_start {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let payload_length: u64 = payload_end - payload_start;
             match payload_length <= |wire|::U32_MAX_U64 {
-                false -> {
-                    crash Trap;
-                },
                 true -> {
                     require_true(|wire|::patch_u32(buffer, length_slot.slot_offset, payload_length as u32) == |codec|::CODEC_OK);
+                },
+                false -> {
+                    crash Trap;
                 }
             };
+        },
+        false -> {
+            crash Trap;
         }
     };
 }
