@@ -453,3 +453,26 @@ public machine test_wired_isa_x86_64_driver_facade(
     // Negative twin: RSP destination (4) for CPU feature probe fails closed.
     assert_true(!|driver|::driver_x86_encode_cpu_feature_probe(0u8, 4u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
 }
+
+public machine test_wired_isa_aarch64_driver_facade(
+    workspace: @mutable |driver|::TargetAbiDriverWorkspace
+)
+    satisfies TargetAbiDriverTests::run
+    crashes? Trap
+{
+    // Positive & negative twins for AArch64 pairable registers (X29+X30 vs X0+X1).
+    assert_true(|driver|::driver_aarch64_pairable_registers(0u8, 29u8, 0u8, 30u8));
+    assert_true(!|driver|::driver_aarch64_pairable_registers(0u8, 0u8, 0u8, 1u8));
+
+    // Positive & negative twins for EL1 CPU feature observation (NEON=1 to X0 vs X31).
+    assert_true(|driver|::driver_aarch64_encode_el1_cpu_feature(1u8, 0u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
+    assert_true(!|driver|::driver_aarch64_encode_el1_cpu_feature(1u8, 31u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
+
+    // Positive & negative twins for FPCR save displacement (8-byte aligned vs unaligned 3).
+    assert_true(|driver|::driver_aarch64_encode_save_fpcr_to_sp_displacement(8u32, @mutable workspace.isa_scratch.prologue_bytes[..]));
+    assert_true(!|driver|::driver_aarch64_encode_save_fpcr_to_sp_displacement(3u32, @mutable workspace.isa_scratch.prologue_bytes[..]));
+
+    // Positive & negative twins for NEON table lookup (valid v0..v2 vs invalid v32).
+    assert_true(|driver|::driver_aarch64_encode_table_lookup_raw_u8x16_reg(0u8, 1u8, 2u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
+    assert_true(!|driver|::driver_aarch64_encode_table_lookup_raw_u8x16_reg(32u8, 1u8, 2u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
+}

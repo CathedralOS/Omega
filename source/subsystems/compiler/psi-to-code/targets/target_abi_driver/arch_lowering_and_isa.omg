@@ -36,6 +36,7 @@ use {backend_isa_aarch64}/encoding/calls_jumps_and_memory_forms.omg as aarch64_c
 use {backend_isa_aarch64}/memory/frame_protocol.omg as aarch64_isa_frame;
 use {backend_isa_aarch64}/encoding/immediate_offset.omg as aarch64_immediate_offset;
 use {backend_isa_aarch64}/selected_form_encoding.omg as aarch64_selected_form;
+use {backend_isa_aarch64}/isa_aarch64_entrypoints.omg as aarch64_isa_entry;
 use refusals.omg;
 
 public data IsaEncodingScratch {
@@ -555,4 +556,43 @@ public machine arch_x86_encode_saturating_f32x4_to_i32x4(
     ensures result.next_len <= output.length
 {
     |x86_isa_entry|::x86_encode_saturating_f32x4_to_i32x4(destination_xmm, output)
+}
+
+public machine arch_aarch64_pairable_registers(
+    first_kind: u8,
+    first_num: u8,
+    second_kind: u8,
+    second_num: u8
+) -> bool {
+    |aarch64_isa_entry|::aarch64_pairable_registers(first_kind, first_num, second_kind, second_num)
+}
+
+public machine arch_aarch64_encode_el1_cpu_feature(
+    feature: u8,
+    destination: u8,
+    output: @mutable [u8]
+) -> |aarch64_immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    |aarch64_isa_entry|::aarch64_encode_el1_cpu_feature(feature, destination, output)
+}
+
+public machine arch_aarch64_encode_save_fpcr_to_sp_displacement(
+    byte_offset: u32,
+    out: @mutable [u8]
+) -> |aarch64_immediate_offset|::AppendBytesResult
+    ensures result.next_len <= out.length
+{
+    |aarch64_isa_entry|::aarch64_encode_save_fpcr_to_sp_displacement(byte_offset, out)
+}
+
+public machine arch_aarch64_encode_table_lookup_raw_u8x16_reg(
+    table_vec: u8,
+    indices_vec: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |aarch64_immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    |aarch64_isa_entry|::aarch64_encode_table_lookup_raw_u8x16_reg(table_vec, indices_vec, destination_vec, output)
 }

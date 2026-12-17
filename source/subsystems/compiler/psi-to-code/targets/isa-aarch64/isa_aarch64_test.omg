@@ -27,6 +27,7 @@ use memory/operations_memory.omg as opm;
 use el1_cpu_features.omg as el1_cpu;
 use encoding/cpu_features_encoding.omg as cpu_probe;
 use encoding/callback_field_encoding.omg as cb_field;
+use isa_aarch64_entrypoints.omg as aarch64_entry;
 
 public data IsaAarch64Bufs {
     buf_a: [u8; 1088];
@@ -2094,4 +2095,74 @@ public machine test_hosted_cpu_probe_and_callback_field_encoding(
     // Register aliasing and x31 rejection.
     assert_true(!|cb_field|::append_aarch64_callback_field_fragment(@mutable bufs.buf_b[..], 0u64, 16u8, 16u8, 17u8, 15u8, whole_placement).ok);
     assert_true(!|cb_field|::append_aarch64_callback_field_fragment(@mutable bufs.buf_b[..], 0u64, 31u8, 0u8, 17u8, 15u8, whole_placement).ok);
+}
+
+public machine test_wired_all_isa_aarch64_entrypoints(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+{
+    // 1. el1_cpu_features (positive + negative twin for destination=31)
+    let el1_ok: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_el1_cpu_feature(|af|::AARCH64_FEAT_NEON, 0u8, @mutable bufs.buf_a[..]);
+    let el1_bad: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_el1_cpu_feature(|af|::AARCH64_FEAT_NEON, 31u8, @mutable bufs.buf_a[..]);
+    assert_true(el1_ok.ok && el1_ok.next_len > 0u64 && !el1_bad.ok);
+
+    // 2. floating_control (positive 8-byte aligned + negative unaligned offset)
+    let fpcr_ok: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_save_fpcr_to_sp_displacement(8u32, @mutable bufs.buf_a[..]);
+    let fpcr_bad: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_save_fpcr_to_sp_displacement(3u32, @mutable bufs.buf_a[..]);
+    assert_true(fpcr_ok.ok && fpcr_ok.next_len > 0u64 && !fpcr_bad.ok);
+
+    // 3. hosted_sequences
+    let wl_ok: |hs|::WriteLineEncoded = |aarch64_entry|::aarch64_encode_linux_write_line_literal("hi", @mutable bufs.buf_a[..]);
+    assert_true(wl_ok.ok && wl_ok.total_len > 0u64);
+
+    // 4. selected_form_encoding
+    assert_true(|aarch64_entry|::aarch64_word_mov(0u8, 1u8) == |sfe|::word_mov(0u8, 1u8));
+
+    // 5. encoding/callback_field_encoding (negative twin: x31 rejected)
+    let empty_place: |sf|::LayoutPlacementReport = |sf|::LayoutPlacementReport { .. };
+    assert_true(!|aarch64_entry|::aarch64_append_callback_field_fragment(@mutable bufs.buf_a[..], 0u64, 31u8, 0u8, 17u8, 15u8, empty_place).ok);
+
+    // 6. encoding/calls_jumps_and_memory_forms
+    let call_ok: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_direct_call_template(false, @mutable bufs.buf_a[..]);
+    let tail_ok: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_direct_call_template(true, @mutable bufs.buf_a[..]);
+    assert_true(call_ok.ok && call_ok.next_len == 4u64 && tail_ok.ok && tail_ok.next_len == 4u64);
+
+    // 7. encoding/cpu_features_encoding
+    assert_true(|aarch64_entry|::aarch64_macho_sysctl_name_for_feature(1u8).length > 0u64);
+    assert_true(|aarch64_entry|::aarch64_macho_sysctl_name_for_feature(255u8).length == 0u64);
+
+    // 8. encoding/immediate_offset
+    assert_true(|aarch64_entry|::aarch64_address_word_count(0u64) == 1u64);
+    assert_true(|aarch64_entry|::aarch64_address_word_count(4096u64) >= 1u64);
+
+    // 9. encoding/scalar_float_and_system_forms
+    assert_true(|aarch64_entry|::aarch64_word_rr(0u32, 1u8, 2u8) == ((2u32 << 5u32) | 1u32));
+
+    // 10. memory/byte_loops_and_ieee_float
+    let fm_s: u32 = |aarch64_entry|::aarch64_word_fmadd(false, 0u8, 1u8, 2u8, 3u8);
+    let fm_d: u32 = |aarch64_entry|::aarch64_word_fmadd(true, 0u8, 1u8, 2u8, 3u8);
+    assert_true(fm_s != fm_d);
+
+    // 11. memory/frame_protocol
+    assert_true(|aarch64_entry|::aarch64_pairable_registers(|tfp|::REG_KIND_X, 29u8, |tfp|::REG_KIND_X, 30u8));
+    assert_true(!|aarch64_entry|::aarch64_pairable_registers(|tfp|::REG_KIND_X, 0u8, |tfp|::REG_KIND_X, 1u8));
+
+    // 12. memory/operations_memory
+    assert_true(|aarch64_entry|::aarch64_frame_slot_policy_valid(|cjm|::FRAME_ADDRESS, |opm|::FrameSlotClass::ActivationBaseSlot, 0u32, 1u16, 0u32));
+    assert_true(!|aarch64_entry|::aarch64_frame_slot_policy_valid(|cjm|::FRAME_ADDRESS, |opm|::FrameSlotClass::ActivationBaseSlot, 8u32, 1u16, 0u32));
+
+    // 13. packed/packed_neon
+    assert_true(|aarch64_entry|::aarch64_word_neon_rrr(0u32, 1u8, 2u8, 3u8) == ((3u32 << 16u32) | (2u32 << 5u32) | 1u32));
+
+    // 14. packed/packed_neon_memory_ops (positive + negative twin for byte_count=16)
+    let align_ok: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_packed_mem_align_right_bytes(4u8, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    let align_bad: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_packed_mem_align_right_bytes(16u8, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(align_ok.ok && align_ok.next_len > 0u64 && !align_bad.ok);
+
+    // 15. packed/packed_neon_register_ops (positive + negative twin for vec=32)
+    let tbl_ok: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_table_lookup_raw_u8x16_reg(0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    let tbl_bad: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_table_lookup_raw_u8x16_reg(32u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(tbl_ok.ok && tbl_ok.next_len > 0u64 && !tbl_bad.ok);
 }

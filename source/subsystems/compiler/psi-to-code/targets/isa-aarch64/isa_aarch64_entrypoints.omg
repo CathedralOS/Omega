@@ -1,0 +1,169 @@
+// Package facade wiring all 15 `backend_isa_aarch64` modules
+// (`el1_cpu_features`, `floating_control`, `hosted_sequences`,
+// `selected_form_encoding`, 5 `encoding/*`, 3 `memory/*`, and 3 `packed/*`)
+// behind a single package entrypoint.
+
+use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
+use el1_cpu_features.omg as el1;
+use floating_control.omg as fc;
+use hosted_sequences.omg as hs;
+use selected_form_encoding.omg as sfe;
+use encoding/callback_field_encoding.omg as cfe;
+use encoding/calls_jumps_and_memory_forms.omg as cjm;
+use encoding/cpu_features_encoding.omg as cpu;
+use encoding/immediate_offset.omg as io;
+use encoding/scalar_float_and_system_forms.omg as sfs;
+use memory/byte_loops_and_ieee_float.omg as blf;
+use memory/frame_protocol.omg as fp;
+use memory/operations_memory.omg as opm;
+use packed/packed_neon.omg as pn;
+use packed/packed_neon_memory_ops.omg as pnmo;
+use packed/packed_neon_register_ops.omg as pnro;
+
+public machine aarch64_encode_el1_cpu_feature(
+    feature: u8,
+    destination: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    |el1|::encode_el1_cpu_feature(feature, destination, output)
+}
+
+public machine aarch64_encode_save_fpcr_to_sp_displacement(
+    byte_offset: u32,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= out.length
+{
+    |fc|::encode_save_fpcr_to_sp_displacement(byte_offset, out)
+}
+
+public machine aarch64_encode_linux_write_line_literal(
+    literal: @[u8],
+    out: @mutable [u8]
+) -> |hs|::WriteLineEncoded {
+    |hs|::encode_linux_write_line_literal(literal, out)
+}
+
+public machine aarch64_word_mov(
+    rd: u8,
+    rm: u8
+) -> u32
+    requires rd < 32u8 && rm < 32u8
+{
+    |sfe|::word_mov(rd, rm)
+}
+
+public machine aarch64_append_callback_field_fragment(
+    output: @mutable [u8],
+    position: u64,
+    source_register: u8,
+    root_register: u8,
+    fragment_register: u8,
+    container_register: u8,
+    placement: |sf|::LayoutPlacementReport
+) -> |io|::AppendBytesResult
+    requires position <= output.length
+    ensures result.next_len <= output.length
+{
+    |cfe|::append_aarch64_callback_field_fragment(output, position, source_register, root_register, fragment_register, container_register, placement)
+}
+
+public machine aarch64_encode_direct_call_template(
+    is_tail: bool,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= out.length
+{
+    |cjm|::encode_direct_call_template(is_tail, out)
+}
+
+public machine aarch64_macho_sysctl_name_for_feature(
+    feature: u8
+) -> @[u8] {
+    |cpu|::macho_sysctl_name_for_feature(feature)
+}
+
+public machine aarch64_address_word_count(
+    amount: u64
+) -> u64
+    ensures result <= 4503599627370497u64
+{
+    |io|::address_word_count(amount)
+}
+
+public machine aarch64_word_rr(
+    op: u32,
+    rd: u8,
+    rn: u8
+) -> u32
+    requires rd < 32u8 && rn < 32u8
+{
+    |sfs|::word_rr(op, rd, rn)
+}
+
+public machine aarch64_word_fmadd(
+    double: bool,
+    vd: u8,
+    vn: u8,
+    vm: u8,
+    va: u8
+) -> u32
+    requires vd < 32u8 && vn < 32u8 && vm < 32u8 && va < 32u8
+{
+    |blf|::word_fmadd(double, vd, vn, vm, va)
+}
+
+public machine aarch64_pairable_registers(
+    first_kind: u8,
+    first_num: u8,
+    second_kind: u8,
+    second_num: u8
+) -> bool {
+    |fp|::pairable_registers(first_kind, first_num, second_kind, second_num)
+}
+
+public machine aarch64_frame_slot_policy_valid(
+    frame_kind: u8,
+    slot_class: |opm|::FrameSlotClass,
+    displacement: u32,
+    alignment_bytes: u16,
+    byte_offset: u32
+) -> bool {
+    |opm|::frame_slot_policy_valid(frame_kind, slot_class, displacement, alignment_bytes, byte_offset)
+}
+
+public machine aarch64_word_neon_rrr(
+    base: u32,
+    vd: u8,
+    vn: u8,
+    vm: u8
+) -> u32
+    requires vd < 32u8 && vn < 32u8 && vm < 32u8
+{
+    |pn|::word_neon_rrr(base, vd, vn, vm)
+}
+
+public machine aarch64_encode_packed_mem_align_right_bytes(
+    byte_count: u8,
+    left_pointer: u8,
+    right_pointer: u8,
+    destination_pointer: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    |pnmo|::encode_packed_mem_align_right_bytes(byte_count, left_pointer, right_pointer, destination_pointer, output)
+}
+
+public machine aarch64_encode_table_lookup_raw_u8x16_reg(
+    table_vec: u8,
+    indices_vec: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    |pnro|::encode_table_lookup_raw_u8x16_reg(table_vec, indices_vec, destination_vec, output)
+}

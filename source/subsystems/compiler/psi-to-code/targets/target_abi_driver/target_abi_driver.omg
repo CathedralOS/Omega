@@ -463,3 +463,36 @@ public machine driver_x86_encode_saturating_f32x4_to_i32x4(
 ) -> bool {
     |arch_lowering_and_isa|::arch_x86_encode_saturating_f32x4_to_i32x4(destination_xmm, output).ok
 }
+
+public machine driver_aarch64_pairable_registers(
+    first_kind: u8,
+    first_num: u8,
+    second_kind: u8,
+    second_num: u8
+) -> bool {
+    |arch_lowering_and_isa|::arch_aarch64_pairable_registers(first_kind, first_num, second_kind, second_num)
+}
+
+public machine driver_aarch64_encode_el1_cpu_feature(
+    feature: u8,
+    destination: u8,
+    output: @mutable [u8]
+) -> bool {
+    |arch_lowering_and_isa|::arch_aarch64_encode_el1_cpu_feature(feature, destination, output).ok
+}
+
+public machine driver_aarch64_encode_save_fpcr_to_sp_displacement(
+    byte_offset: u32,
+    out: @mutable [u8]
+) -> bool {
+    |arch_lowering_and_isa|::arch_aarch64_encode_save_fpcr_to_sp_displacement(byte_offset, out).ok
+}
+
+public machine driver_aarch64_encode_table_lookup_raw_u8x16_reg(
+    table_vec: u8,
+    indices_vec: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> bool {
+    |arch_lowering_and_isa|::arch_aarch64_encode_table_lookup_raw_u8x16_reg(table_vec, indices_vec, destination_vec, output).ok
+}
