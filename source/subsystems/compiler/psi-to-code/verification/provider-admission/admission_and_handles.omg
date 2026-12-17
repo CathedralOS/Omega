@@ -2,6 +2,10 @@
 // 1. authority/terminal_authority_policy/file_handle_release.rs (sorted two-pointer BlockState join)
 // 2. authority/terminal_authority_review/context.rs (boundary/mechanism/settlement table validation)
 // 3. entries/static_interrupts/static_interrupts.rs (installed interrupt cohort admission checks)
+use {wire}/hashes/digest_encoder.omg as de;
+use {backend_target}/target_profile.omg as tp;
+use {terminal_authority_receipts}/receipt.omg as ar;
+
 // File-handle abstract state lattice.
 public const HANDLE_UNACQUIRED: u8 = 0u8;
 public const HANDLE_OPEN: u8 = 1u8;
@@ -694,4 +698,29 @@ public machine settlement_allows_qualified_result(
     reaches none
 {
     realization_kind == REALIZATION_CHECKED_COMPONENT || (realization_kind == REALIZATION_STATIC_INTERRUPT_BUILTIN && interrupt_operation == STATIC_INTERRUPT_OP_CONTEXT)
+}
+
+// Wired facade over `terminal_authority_receipts::review_closure_leaves`.
+public machine review_terminal_authority_closure(
+    enc: @mutable |de|::DomainDigestEncoder,
+    terminal_artifact_identity: [u8; 32],
+    target: |tp|::NativeTarget,
+    selected_provider_closure: [u8; 32],
+    physical_policy: |ar|::TerminalAuthorityPolicyIdentity,
+    permission_policy: |ar|::OptPermissionPolicy,
+    leaves: @mutable [|ar|::TerminalAuthorityClosureLeaf],
+    id_spans: @[|ar|::IdentitySpan],
+    id_text_pool: @[u8]
+) -> |ar|::ReviewReceiptResult {
+    |ar|::review_closure_leaves(
+        enc,
+        terminal_artifact_identity,
+        target,
+        selected_provider_closure,
+        physical_policy,
+        permission_policy,
+        leaves,
+        id_spans,
+        id_text_pool
+    )
 }
