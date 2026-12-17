@@ -8,5 +8,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/syntax-trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/tokens" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../token_input" }));
     _ = builder.tests.group::<|test|::Stage01PatternBindingsTests::run>();
 }

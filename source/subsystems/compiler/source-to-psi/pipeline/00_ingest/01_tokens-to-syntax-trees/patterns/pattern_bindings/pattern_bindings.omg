@@ -2,6 +2,9 @@
 // Mirrors `01_tokens-to-syntax-trees/src/patterns/bindings.rs`.
 
 use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {source_parser_token_input}/token_input.omg as input;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/compact.omg as cm;
 
@@ -236,6 +239,88 @@ public machine filter_shadowed_bindings(
                 output[index - start] = fields[index];
                 copy_range(fields, output, start, end, index + 1u64)
             }
+        }
+    }
+}
+
+// patterns/rows.rs::parse_decomposition. The pattern keeps the written
+// name. Its guard and value read the captured subject at their own spans.
+public data SubjectBinding [copy] {
+    name: |relocation|::PageHandle;
+    saved: |relocation|::PageHandle;
+}
+
+// In a tuple, collect all captures before introducing any of their
+// bindings. Sibling value patterns still see the enclosing scope.
+public machine capture_subject(
+    stream: @|cm|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    table: @mutable |values|::ExpressionTable,
+    capture: |relocation|::PageHandle
+) -> SubjectBinding {
+    let missing: |relocation|::PageHandle = |relocation|::PageHandle { .. };
+    let binding: |relocation|::PageHandle = binding_name(stream, cursor, table, capture.generation);
+    transition binding.arena_index == 0 {
+        true -> SubjectBinding { .. },
+        false -> SubjectBinding { name: binding, saved: save_subject(table, capture, missing) }
+    }
+}
+
+// The caller classified a bare binding, so its path has exactly one member.
+// Keep that member on the same page as ordinary expression names.
+public machine binding_name(
+    stream: @|cm|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    table: @mutable |values|::ExpressionTable,
+    generation: u32
+) -> |relocation|::PageHandle {
+    let slot: u32 = table.path_count;
+    transition |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { .. } -> |relocation|::PageHandle { .. },
+        |input|::IdentifierResult::Taken { member,.. } -> {
+            transition member.kind != |ids|::IDENT_KIND_MISSING && slot < 4294967295u32 && (slot as u64) < table.path_members.length {
+                false -> |relocation|::PageHandle { .. },
+                true -> {
+                    table.path_members[slot as u64] = member;
+                    table.path_count = slot + 1u32;
+                    let members: |relocation|::PageHandleSpan = |values|::appended_span(slot, generation, 1u64);
+                    let head: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: member, members: members, .. };
+                    |values|::insert(table, generation, member.source_span, head)
+                }
+            }
+        }
+    }
+}
+
+public machine save_subject(
+    table: @mutable |values|::ExpressionTable,
+    capture: |relocation|::PageHandle,
+    head: |relocation|::PageHandle
+) -> |relocation|::PageHandle {
+    let id: u64 = capture.arena_index as u64;
+    transition id > 0 && id <= table.subjects.length {
+        false -> |relocation|::PageHandle { .. },
+        true -> {
+            let original: u64 = table.subjects[id - 1].subject.arena_index as u64;
+            insert_saved(table, capture, original, head)
+        }
+    }
+}
+
+machine insert_saved(
+    table: @mutable |values|::ExpressionTable,
+    capture: |relocation|::PageHandle,
+    original: u64,
+    head: |relocation|::PageHandle
+) -> |relocation|::PageHandle {
+    transition original > 0 && original <= table.spans.length {
+        false -> |relocation|::PageHandle { .. },
+        true -> {
+            let span: |relocation|::SyntaxSourceSpan = table.spans[original - 1];
+            let saved: |values|::ExpressionNode = |values|::ExpressionNode::SavedSubject {
+                value: |values|::TableSavedSubject { capture: capture, pattern_head: head, .. }
+            };
+            |values|::insert(table, capture.generation, span, saved)
         }
     }
 }

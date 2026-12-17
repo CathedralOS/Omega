@@ -1,7 +1,6 @@
 // expressions/parse.rs::MatchFrame. A nested match finishes before its
 // parent. Its pending arms occupy the free end of the syntax page.
 use patterns/row_publication.omg;
-use primary/paths.omg;
 use {stage01_pattern_bindings}/pattern_bindings.omg as bindings;
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
@@ -40,91 +39,17 @@ public data Pending {
     bound: u64;
 }
 
-// patterns/rows.rs::parse_decomposition. The pattern keeps the written
-// name. Its guard and value read the captured subject at their own spans.
-public data SubjectBinding [copy] {
-    name: |rel|::PageHandle;
-    saved: |rel|::PageHandle;
-}
-
 public machine bind_subject(
-    source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     table: @mutable |values|::ExpressionTable,
     pending: @mutable Pending,
     capture: |rel|::PageHandle
 ) -> |rel|::PageHandle {
-    let pair: SubjectBinding = capture_subject(source, stream, cursor, table, capture);
+    let pair: |bindings|::SubjectBinding = |bindings|::capture_subject(stream, cursor, table, capture);
     transition pair.name.arena_index != 0 && pair.saved.arena_index != 0 && introduce(pending, |tokens|::stream_span(stream, cursor.pos), pair.saved, 0) {
         true -> pair.name,
         false -> |rel|::PageHandle { .. }
-    }
-}
-
-// In a tuple, collect all captures before introducing any of their
-// bindings. Sibling value patterns still see the enclosing scope.
-public machine capture_subject(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
-    table: @mutable |values|::ExpressionTable,
-    capture: |rel|::PageHandle
-) -> SubjectBinding {
-    let missing: |rel|::PageHandle = |rel|::PageHandle { .. };
-    let binding: |rel|::PageHandle = binding_name(source, stream, cursor, table, capture.generation);
-    transition binding.arena_index == 0 {
-        true -> SubjectBinding { .. },
-        false -> SubjectBinding { name: binding, saved: save_subject(table, capture, missing) }
-    }
-}
-
-public machine binding_name(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
-    table: @mutable |values|::ExpressionTable,
-    generation: u32
-) -> |rel|::PageHandle {
-    transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table, |paths|::PathSpelling::LastMember) {
-        |paths|::PathResult::Parsed { name, members,.. } -> {
-            let head: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: name, members: members, .. };
-            |values|::insert(table, generation, name.source_span, head)
-        },
-        _ -> |rel|::PageHandle { .. }
-    }
-}
-
-public machine save_subject(
-    table: @mutable |values|::ExpressionTable,
-    capture: |rel|::PageHandle,
-    head: |rel|::PageHandle
-) -> |rel|::PageHandle {
-    let id: u64 = capture.arena_index as u64;
-    transition id > 0 && id <= table.subjects.length {
-        false -> |rel|::PageHandle { .. },
-        true -> {
-            let original: u64 = table.subjects[id - 1].subject.arena_index as u64;
-            insert_saved(table, capture, original, head)
-        }
-    }
-}
-
-machine insert_saved(
-    table: @mutable |values|::ExpressionTable,
-    capture: |rel|::PageHandle,
-    original: u64,
-    head: |rel|::PageHandle
-) -> |rel|::PageHandle {
-    transition original > 0 && original <= table.spans.length {
-        false -> |rel|::PageHandle { .. },
-        true -> {
-            let span: |rel|::SyntaxSourceSpan = table.spans[original - 1];
-            let saved: |values|::ExpressionNode = |values|::ExpressionNode::SavedSubject {
-                value: |values|::TableSavedSubject { capture: capture, pattern_head: head, .. }
-            };
-            |values|::insert(table, capture.generation, span, saved)
-        }
     }
 }
 

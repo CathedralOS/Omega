@@ -182,7 +182,7 @@ public machine publish(
             let tuple: bool = frame.phase in |arms|::Phase::TuplePattern;
             let saved: |rel|::PageHandle = match tuple {
                 true -> |rel|::PageHandle { .. },
-                false -> |arms|::save_subject(table, frame.subjects.start, head)
+                false -> |bindings|::save_subject(table, frame.subjects.start, head)
             };
             let span: |rel|::PageHandleSpan = |values|::appended_span(base, head.generation, end - first);
             transition (tuple || saved.arena_index != 0) && copy_fields(
@@ -339,7 +339,7 @@ public machine bind_component(
     capture: |rel|::PageHandle
 ) -> bool {
     let binding: u64 = pattern.subject_binding.arena_index as u64;
-    let saved: |rel|::PageHandle = |arms|::save_subject(table, capture, pattern.head);
+    let saved: |rel|::PageHandle = |bindings|::save_subject(table, capture, pattern.head);
     transition {
         saved.arena_index == 0 -> false,
         binding == 0 ->

@@ -1,7 +1,5 @@
-// Parent facade wiring the 3 cycle-free Stage 01 `patterns` child subpackages
-// (`destructuring_and_local_data`, `pattern_bindings`, `patterns_and_membership`)
-// into `source_parser_patterns`. (`pattern_rows` depends on `expressions`, which
-// already depends on `patterns`.)
+// Pattern operations exposed to the Stage 01 driver. Dispatch rows are
+// consumed directly by the statement parser.
 
 use {syntax_trees_text}/storage/relocation.omg;
 use {stage01_destructuring_and_local_data}/destructuring_and_local_data.omg as pat_dld;

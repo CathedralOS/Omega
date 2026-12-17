@@ -6,7 +6,7 @@ use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/statements/control_flow.omg;
 use {psi_tokens}/compact.omg as cm;
 use {source_parser_token_input}/token_input.omg as input;
-use {source_parser_expressions}/patterns/match_arms.omg as arms;
+use {stage01_pattern_bindings}/pattern_bindings.omg as bindings;
 use {psi_tokens}/delimiters.omg;
 use {stage01_patterns_and_membership}/pattern_row_and_bindings.omg as heads;
 
@@ -210,7 +210,7 @@ public machine parse_bare_decomposition(
         cursor.pos >= cursor.end || cursor.end > stream.kinds.length || first >= last || last > source.length -> BareDecomposition::None,
         !|heads|::is_bare_binding_pattern_head(@stream.kinds[cursor.pos..cursor.end], @source[first..last]) -> BareDecomposition::None,
         _ -> {
-            let pair: |arms|::SubjectBinding = |arms|::capture_subject(source, stream, cursor, table, capture);
+            let pair: |bindings|::SubjectBinding = |bindings|::capture_subject(stream, cursor, table, capture);
             transition pair.name.arena_index == 0 || pair.saved.arena_index == 0 {
                 true -> BareDecomposition::Full,
                 false -> {

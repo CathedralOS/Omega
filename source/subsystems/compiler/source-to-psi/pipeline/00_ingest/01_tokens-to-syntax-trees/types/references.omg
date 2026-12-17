@@ -881,7 +881,8 @@ machine unwind(
             let argument: |values|::StaticMachineArgument = |values|::StaticMachineArgument::TypeReference { type_reference: current };
             resume_operand(source, stream, tables, @mutable stack.expressions, target, argument, current.generation, cursor)
         },
-        TypeFrame::TypePrimary { probe, level, fallback } -> {
+        TypeFrame::TypePrimary { probe, level, fallback as selected_fallback } -> {
+            let fallback: |expressions|::TypeFallback = selected_fallback;
             stack.expressions.base = probe.base;
             let accepted: bool = match fallback {
                 |expressions|::TypeFallback::Required -> true,
@@ -1231,7 +1232,8 @@ public machine expression_result(
     transition result {
         TypeResult::Parsed { handle, rest } -> |expressions|::ExpressionResult::Parsed { handle: handle, rest: rest },
         TypeResult::Incomplete -> |expressions|::ExpressionResult::Incomplete,
-        TypeResult::Refused { error, site } -> {
+        TypeResult::Refused { error as selected_error, site } -> {
+            let error: TypeError = selected_error;
             transition error {
                 TypeError::Expected { code } -> |expressions|::ExpressionResult::Expected { code: code, site: site },
                 TypeError::Invalid { issue } ->
@@ -1520,7 +1522,9 @@ machine finish_expression(
         },
         depth <= stack.frames.length -> {
             transition stack.frames[depth - 1] {
-                TypeFrame::Constant { probe, request } -> {
+                TypeFrame::Constant { probe as selected_probe, request as selected_request } -> {
+                    let probe: Probe = selected_probe;
+                    let request: Embedded = selected_request;
                     stack.depth = depth - 1;
                     stack.expressions.goal = probe.goal;
                     stack.expressions.base = probe.base;
@@ -1587,7 +1591,8 @@ machine cast_step(
                 result: TypeResult::Refused { error: TypeError::Expression { issue: issue }, site: cursor }
             },
         |casts|::Action::Target { site, cursor } -> Step::Enter { frame: TypeFrame::CastTarget { site: site }, rest: cursor },
-        |casts|::Action::Domain { site, cursor } -> {
+        |casts|::Action::Domain { site as selected_site, cursor } -> {
+            let site: |casts|::Site = selected_site;
             transition |names|::parse_static_name(stream, cursor, generation, true, @mutable tables.type_references) {
                 |names|::NameResult::Full -> Step::Stop { result: TypeResult::Incomplete },
                 |names|::NameResult::Expected { site as failure, code } -> expected(failure, code),
@@ -1681,9 +1686,11 @@ machine advance_type(
 ) -> Step {
     let depth: u64 = stack.depth;
     transition step {
-        Step::Expression { next } -> {
+        Step::Expression { next as selected_next } -> {
+            let next: |expressions|::Step = selected_next;
             transition next {
-                |expressions|::Step::Membership { action } -> {
+                |expressions|::Step::Membership { action as selected_action } -> {
+                    let action: |membership|::Action = selected_action;
                     transition action {
                         |membership|::Action::Arguments { test, cursor } -> {
                             transition test.depth <= stack.expressions.frames.length {
@@ -1827,7 +1834,8 @@ machine advance_type(
                     }
             }
         },
-        Step::Static { target } -> {
+        Step::Static { target as selected_target } -> {
+            let target: StaticTarget = selected_target;
             let base: u64 = stack.expressions.base;
             let level: u64 = match target {
                 StaticTarget::Call { call } -> call.depth,
@@ -1853,7 +1861,9 @@ machine advance_type(
         Step::Cast { action } -> cast_step(stream, generation, tables, stack, action),
         Step::Domain { base, first, rest } ->
             next_domain_constraint(stream, rest, base, first, @mutable tables.type_references, stack.pending_arguments.argument_count),
-        Step::Enter { frame, rest } -> {
+        Step::Enter { frame as selected_frame, rest as selected_rest } -> {
+            let rest: |input|::ParserCursor = selected_rest;
+            let frame: TypeFrame = selected_frame;
             transition depth < stack.frames.length {
                 false -> Step::Stop { result: TypeResult::Incomplete },
                 true -> {
@@ -1993,7 +2003,8 @@ machine run(
                 true -> {
                     let pending: TypeFrame = stack.frames[depth - 1];
                     let next: Step = match pending {
-                        TypeFrame::TypePrimary { probe, level, fallback } -> {
+                        TypeFrame::TypePrimary { probe, level, fallback as selected_fallback } -> {
+                            let fallback: |expressions|::TypeFallback = selected_fallback;
                             stack.depth = depth - 1;
                             transition fallback {
                                 |expressions|::TypeFallback::Required -> step,
@@ -2002,7 +2013,9 @@ machine run(
                                 }
                             }
                         },
-                        TypeFrame::StaticType { base, target, fallback } -> {
+                        TypeFrame::StaticType { base, target as selected_target, fallback as selected_fallback } -> {
+                            let target: StaticTarget = selected_target;
+                            let fallback: CallFallback = selected_fallback;
                             match fallback {
                                 CallFallback::Bracket { probe } -> {
                                     // Retry once. Keep the enclosing call beneath the

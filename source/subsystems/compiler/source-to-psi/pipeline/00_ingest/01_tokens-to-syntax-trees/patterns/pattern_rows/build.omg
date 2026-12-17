@@ -7,7 +7,6 @@ machine build(
     builder.product = BuildProduct::Package { name: "stage01_pattern_rows" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/syntax-trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../token_input" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../expressions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/tokens" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../patterns_and_membership" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../pattern_bindings" }));
