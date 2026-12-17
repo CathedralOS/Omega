@@ -95,6 +95,13 @@ public const INT_CARRIER_CARRIER: u8 = 1u8;
 public const INT_CARRIER_BOUNDS_QUERY: u8 = 2u8;
 public const INT_CARRIER_BOUNDS: u8 = 3u8;
 
+// The installed classifiers expose carrier facts through their ensures
+// clauses. These identities select their contracts, never a runtime opcode.
+public const INT_CARRIER_IS_INTEGER: u8 = 4u8;
+public const INT_CARRIER_IS_SIGNED: u8 = 5u8;
+public const INT_CARRIER_IS_UNSIGNED: u8 = 6u8;
+public const INT_CARRIER_IS_FIXED: u8 = 7u8;
+
 public const INT_MATH_QUOTIENT: u8 = 0u8;
 public const INT_MATH_REMAINDER: u8 = 1u8;
 
@@ -600,6 +607,10 @@ public machine core_vocabulary_classify_bundled(
                 bytes_eq(declaration, "Carrier") -> found_cv(CV_INTEGER_CARRIER, INT_CARRIER_CARRIER),
                 bytes_eq(declaration, "bounds") -> found_cv(CV_INTEGER_CARRIER, INT_CARRIER_BOUNDS_QUERY),
                 bytes_eq(declaration, "Bounds") -> found_cv(CV_INTEGER_CARRIER, INT_CARRIER_BOUNDS),
+                bytes_eq(declaration, "is_integer") -> found_cv(CV_INTEGER_CARRIER, INT_CARRIER_IS_INTEGER),
+                bytes_eq(declaration, "is_signed_integer") -> found_cv(CV_INTEGER_CARRIER, INT_CARRIER_IS_SIGNED),
+                bytes_eq(declaration, "is_unsigned_integer") -> found_cv(CV_INTEGER_CARRIER, INT_CARRIER_IS_UNSIGNED),
+                bytes_eq(declaration, "is_fixed_width_integer") -> found_cv(CV_INTEGER_CARRIER, INT_CARRIER_IS_FIXED),
                 bytes_eq(declaration, "quotient") -> found_cv(CV_INTEGER_MATH, INT_MATH_QUOTIENT),
                 bytes_eq(declaration, "remainder") -> found_cv(CV_INTEGER_MATH, INT_MATH_REMAINDER),
                 _ -> none_cv()
