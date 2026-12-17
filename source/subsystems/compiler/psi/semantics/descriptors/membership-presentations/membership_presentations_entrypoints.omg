@@ -1,0 +1,82 @@
+// Unified package entrypoints for `psi/semantics/descriptors/membership-presentations`.
+// Wires `byte_carriers.omg` and `membership_presentations.omg` behind a single package facade.
+
+use byte_carriers.omg as bc;
+use membership_presentations.omg as mp;
+
+// --- byte_carriers.omg ---
+
+public machine byte_carrier_fits_at(
+    layout_size: u64,
+    offset: u64,
+    byte_extent: u64
+) -> bool {
+    |bc|::byte_carrier_fits_at(layout_size, offset, byte_extent)
+}
+
+public machine leaf_scalar_byte_width(
+    kind: u8,
+    bit_width: u64
+) -> u64 {
+    |bc|::leaf_scalar_byte_width(kind, bit_width)
+}
+
+public machine byte_sequence_access_width(
+    is_unsigned_int: bool,
+    is_address: bool,
+    has_qualifications: bool,
+    bit_width: u64
+) -> u64 {
+    |bc|::byte_sequence_access_width(is_unsigned_int, is_address, has_qualifications, bit_width)
+}
+
+public machine byte_operation_bounds_hold(
+    op_kind: u8,
+    access_width: u64,
+    index_or_start: u64,
+    end: u64,
+    length: u64,
+    fixed_extent: u64
+) -> bool {
+    |bc|::byte_operation_bounds_hold(op_kind, access_width, index_or_start, end, length, fixed_extent)
+}
+
+// --- membership_presentations.omg ---
+
+public machine same_presented_theory(
+    domains: @[|mp|::DomainDeclRow],
+    domains_len: u64,
+    reqs: @[u32],
+    src_idx: u64,
+    dst_idx: u64
+) -> bool
+    requires domains_len <= domains.length
+    requires src_idx < domains_len
+    requires dst_idx < domains_len
+{
+    |mp|::same_presented_theory(domains, domains_len, reqs, src_idx, dst_idx)
+}
+
+public machine present_domain_for_carrier(
+    domains: @[|mp|::DomainDeclRow],
+    domains_len: u64,
+    reqs: @[u32],
+    domain_id: u32,
+    dest_carrier: u32,
+    presentation_unchanged: bool
+) -> |mp|::PresentDomainResult
+    requires domains_len <= domains.length
+{
+    |mp|::present_domain_for_carrier(domains, domains_len, reqs, domain_id, dest_carrier, presentation_unchanged)
+}
+
+public machine resolve_unique_domain_sorted(
+    sorted_index: @[|mp|::SemanticCarrierEntry],
+    index_len: u64,
+    target_semantic: u32,
+    target_carrier: u32
+) -> |mp|::SortedDomainMatch
+    requires index_len <= sorted_index.length
+{
+    |mp|::resolve_unique_domain_sorted(sorted_index, index_len, target_semantic, target_carrier)
+}

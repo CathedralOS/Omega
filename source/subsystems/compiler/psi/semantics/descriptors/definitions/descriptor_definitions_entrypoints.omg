@@ -1,0 +1,90 @@
+// Unified package entrypoints for `psi/semantics/descriptors/definitions`.
+// Wires `definitions.omg` and `order.omg` behind a single package facade.
+
+use definitions.omg as defs;
+use order.omg as ord;
+
+// --- definitions.omg ---
+
+public machine detect_dense_start(
+    ids: @[u64]
+) -> |defs|::DenseInfo {
+    |defs|::detect_dense_start(ids)
+}
+
+public machine lookup_row_range(
+    ids: @[u64],
+    dense: |defs|::DenseInfo,
+    target: u64
+) -> |defs|::MatchRange {
+    |defs|::lookup_row_range(ids, dense, target)
+}
+
+public machine scan_place_needs(
+    kinds: @[u8]
+) -> |defs|::PlaceNeeds {
+    |defs|::scan_place_needs(kinds)
+}
+
+public machine resolve_place_definition(
+    place_kind: u8,
+    owner_count: u64,
+    owner_matches_unique: bool,
+    owner_ordinal_eq_pos: bool,
+    owner_is_block_param_only: bool,
+    block_is_entry: bool,
+    block_param_matches: bool,
+    literal_match_count: u64,
+    producer_match_count: u64,
+    producer_matches_place_and_type: bool,
+    multiplicity: u8,
+    has_owner_type: bool,
+    owner_type: u32,
+    has_produced_type: bool,
+    produced_type: u32
+) -> |defs|::ResolvedPlaceDef {
+    |defs|::resolve_place_definition(
+        place_kind,
+        owner_count,
+        owner_matches_unique,
+        owner_ordinal_eq_pos,
+        owner_is_block_param_only,
+        block_is_entry,
+        block_param_matches,
+        literal_match_count,
+        producer_match_count,
+        producer_matches_place_and_type,
+        multiplicity,
+        has_owner_type,
+        owner_type,
+        has_produced_type,
+        produced_type
+    )
+}
+
+// --- order.omg ---
+
+public machine can_apply_discreteness(
+    premise_kind: u8,
+    goal_kind: u8
+) -> bool {
+    |ord|::can_apply_discreteness(premise_kind, goal_kind)
+}
+
+public machine plan_endpoint_substitution(
+    original_key: u64,
+    replacement_key: u64
+) -> |ord|::EndpointSubstPlan {
+    |ord|::plan_endpoint_substitution(original_key, replacement_key)
+}
+
+public machine classify_order_derivation(
+    premise_kind: u8,
+    goal_kind: u8,
+    discreteness_cert_ok: bool,
+    size_ok: bool,
+    fixed_lift_ok: bool,
+    upper_primitive_ok: bool
+) -> u8 {
+    |ord|::classify_order_derivation(premise_kind, goal_kind, discreteness_cert_ok, size_ok, fixed_lift_ok, upper_primitive_ok)
+}

@@ -1,5 +1,6 @@
 use overlap_tracker.omg as ot;
 use transfer_policy.omg as tp;
+use descriptor_dataflow_transfer_entrypoints.omg as ep;
 
 public trait DescriptorDataflowTransferTests {
     machine run()
@@ -440,4 +441,29 @@ public machine test_invalid_assignment_runs()
             _ -> false
         }
     }
+}
+
+public machine test_wired_all_descriptor_dataflow_transfer_entrypoints()
+    satisfies DescriptorDataflowTransferTests::run
+    crashes? Trap
+{
+    // overlap_tracker.omg through facade
+    let w1: |ot|::Location4 = |ep|::loc_whole(1u64);
+    let f1: |ot|::Location4 = |ep|::loc_1(1u64, 3u64);
+    let w2: |ot|::Location4 = |ep|::loc_whole(2u64);
+    assert_true(|ep|::loc_contains(w1, f1));
+    assert_true(!|ep|::loc_contains(f1, w1));
+    assert_true(|ep|::loc_equal(w1, |ep|::loc_whole(1u64)));
+    assert_true(!|ep|::loc_equal(w1, w2));
+
+    mutable locs: [|ot|::Location4; 2] = [w1, f1];
+    assert_true(|ep|::compact_sorted_locations_in_place(@mutable locs[..], 2u64) == 1u64);
+    mutable bad_locs: [|ot|::Location4; 2] = [w2, w1];
+    assert_true(|ep|::compact_sorted_locations_in_place(@mutable bad_locs[..], 2u64) == 0u64);
+
+    // transfer_policy.omg through facade
+    assert_true(|ep|::is_initialized_parameter(true, false, true));
+    assert_true(!|ep|::is_initialized_parameter(true, true, true));
+    assert_true(|ep|::should_invalidate_unknown_contents(true, true, true));
+    assert_true(!|ep|::should_invalidate_unknown_contents(false, true, true));
 }

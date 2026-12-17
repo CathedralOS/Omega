@@ -1,0 +1,92 @@
+// Unified package entrypoints for `psi/semantics/descriptors/dataflow/summaries`.
+// Wires `input_debts_and_provider.omg` and `module_summaries.omg` behind a single package facade.
+
+use input_debts_and_provider.omg as idp;
+use module_summaries.omg as ms;
+
+// --- input_debts_and_provider.omg ---
+
+public machine retained_input_debt_flags(
+    access: u64,
+    is_view_descriptor: bool
+) -> |idp|::InputDebtFlags {
+    |idp|::retained_input_debt_flags(access, is_view_descriptor)
+}
+
+public machine symbolic_array_unknown_check(
+    unknown_kind: u64,
+    formal_access: u64,
+    ends_with_unknown_contents: bool,
+    is_fixed_array: bool
+) -> u64 {
+    |idp|::symbolic_array_unknown_check(unknown_kind, formal_access, ends_with_unknown_contents, is_fixed_array)
+}
+
+public machine input_contents_step(
+    unknown_kind: u64,
+    formal_access: u64,
+    ends_with_unknown_contents: bool,
+    is_fixed_array: bool,
+    formal_type: u64,
+    element_prefix: @[u64],
+    element_type: u64
+) -> u64 {
+    |idp|::input_contents_step(unknown_kind, formal_access, ends_with_unknown_contents, is_fixed_array, formal_type, element_prefix, element_type)
+}
+
+public machine substitute_provider_chain(
+    caller_site: u64,
+    callee_chain: |idp|::ProviderChain,
+    substituted_dep_mask: u64
+) -> |idp|::ProviderChain
+    requires callee_chain.len <= 7u64
+{
+    |idp|::substitute_provider_chain(caller_site, callee_chain, substituted_dep_mask)
+}
+
+// --- module_summaries.omg ---
+
+public machine lookup_machine_rank(
+    roster: |ms|::MachineRoster,
+    target: u64
+) -> u64
+    requires roster.len <= 8u64
+{
+    |ms|::lookup_machine_rank(roster, target)
+}
+
+public machine surviving_summaries_after_mutation(
+    graph: |ms|::SummaryGraph,
+    mutated_mask: u64
+) -> u64
+    requires graph.len <= 8u64
+{
+    |ms|::surviving_summaries_after_mutation(graph, mutated_mask)
+}
+
+public machine summaries_serves_check(
+    input: |ms|::ServesCheckInput
+) -> bool {
+    |ms|::summaries_serves_check(input)
+}
+
+public machine written_effect_index_find(
+    written: @[|ms|::WrittenEffectRow],
+    order: @[u64],
+    len: u64,
+    parameter: u64,
+    path_tag: u64
+) -> |ms|::WrittenEffectHit {
+    |ms|::written_effect_index_find(written, order, len, parameter, path_tag)
+}
+
+public machine written_effect_index_merge(
+    written: @mutable [|ms|::WrittenEffectRow],
+    order: @mutable [u64],
+    len: @mutable u64,
+    parameter: u64,
+    path_tag: u64,
+    origins_mask: u64
+) -> bool {
+    |ms|::written_effect_index_merge(written, order, len, parameter, path_tag, origins_mask)
+}

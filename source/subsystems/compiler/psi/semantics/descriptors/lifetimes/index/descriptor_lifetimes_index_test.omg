@@ -1,5 +1,6 @@
 use structural_type_index.omg as sti;
 use step_index_and_reborrow.omg as sir;
+use descriptor_lifetimes_index_entrypoints.omg as ep;
 
 public trait DescriptorLifetimesIndexTests {
     machine run()
@@ -383,4 +384,24 @@ public machine test_descriptor_index_fail_closed_soundness()
     // 4. Unknown access tag (>= 3) fails closed in borrowed_successor_valid and final_view_reborrow_eligible.
     assert_true(!|sir|::borrowed_successor_valid(1u64, true, 3u64));
     assert_true(!|sir|::final_view_reborrow_eligible(1u64, 3u64, true, false, true, true, false, false, true));
+}
+
+public machine test_wired_all_descriptor_lifetimes_index_entrypoints()
+    satisfies DescriptorLifetimesIndexTests::run
+    crashes? Trap
+{
+    // step_index_and_reborrow.omg through facade
+    assert_true(|ep|::is_fresh_definition(false, true));
+    assert_true(!|ep|::is_fresh_definition(true, true));
+    assert_true(!|ep|::borrowed_successor_valid(1u64, true, 3u64));
+    assert_true(!|ep|::final_view_reborrow_eligible(1u64, 3u64, true, false, true, true, false, false, true));
+
+    // structural_type_index.omg through facade
+    let empty: |sti|::TypeSlot = |ep|::type_slot_empty();
+    let one: |sti|::TypeSlot = |ep|::type_slot_record(empty, 5u64);
+    assert_true(!|ep|::type_slot_has_first(empty));
+    assert_true(|ep|::type_slot_has_first(one) && |ep|::type_slot_is_unique(one) && |ep|::type_slot_handle(one) == 6u64);
+    assert_true(|ep|::valid_fixed_element_interval(1u64, 3u64, 4u64));
+    assert_true(!|ep|::valid_fixed_element_interval(3u64, 1u64, 4u64));
+    assert_true(|ep|::slot_inventory_cell_index(2u64, 3u64) == 19u64);
 }
