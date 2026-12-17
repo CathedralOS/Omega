@@ -1,5 +1,6 @@
 use historical_decisions.omg as hd;
 use text_codec.omg as tc;
+use decisions_entrypoints.omg as ep;
 
 public trait HistoricalDecisionsTests {
     machine run()
@@ -597,4 +598,14 @@ public machine test_canonical_decisions_text_encode_recover_and_refusals()
     // Error message parity check.
     assert_true(slices_equal(|tc|::error_message(|hd|::ERR_NON_CANONICAL_DECISIONS), "historical policy repeats or misorders decisions"));
     assert_true(slices_equal(|tc|::error_message(|hd|::ERR_SOURCE_SUBJECT_MISMATCH), "historical policy belongs to a different source graph, root, or target"));
+}
+
+public machine test_wired_decisions_entrypoints()
+    satisfies HistoricalDecisionsTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::decisions_decimal_digit_count(0u64) == 1u64);
+    assert_true(|ep|::decisions_decimal_digit_count(12345u64) == 5u64);
+    assert_true(slices_equal(|ep|::decisions_error_message(|hd|::ERR_NON_CANONICAL_DECISIONS), "historical policy repeats or misorders decisions"));
+    assert_true(|ep|::decisions_error_message(999u64).length > 0u64);
 }

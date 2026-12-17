@@ -1,5 +1,6 @@
 use git_locator_and_lineage.omg as gl;
 use immutable_resolution.omg as ir;
+use identity_entrypoints.omg as ep;
 
 public trait SourceAcquisitionIdentityTests {
     machine run()
@@ -612,4 +613,15 @@ public machine test_git_object_id_and_zero_alloc_resolution()
     assert_true(!|ir|::resolution_matches_lineage(|ir|::FAMILY_GIT, |ir|::FAMILY_BUNDLED));
     assert_true(!|ir|::resolution_matches_lineage(0u64, 0u64));
     assert_true(!|ir|::resolution_matches_lineage(99u64, 99u64));
+}
+
+public machine test_wired_source_acquisition_identity_entrypoints()
+    satisfies SourceAcquisitionIdentityTests::run
+    crashes? Trap
+{
+    let empty_loc: |gl|::Str64 = |gl|::empty_str64();
+    let parsed_bad: |gl|::ParsedGitLocator = |ep|::identity_parse_git_locator(empty_loc);
+    assert_true(parsed_bad.err != |gl|::ID_OK);
+    assert_true(|ep|::identity_resolution_matches_lineage(|ir|::FAMILY_GIT, |ir|::FAMILY_GIT));
+    assert_true(!|ep|::identity_resolution_matches_lineage(|ir|::FAMILY_GIT, |ir|::FAMILY_BUNDLED));
 }

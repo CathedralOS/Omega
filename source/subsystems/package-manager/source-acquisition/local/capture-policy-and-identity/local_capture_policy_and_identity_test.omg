@@ -2,6 +2,8 @@ use {wire}/hashes/digest_encoder.omg as dde;
 use {wire}/record_views.omg as views;
 use local_capture_policy_and_identity.omg as lc;
 use tree_identity.omg as tree;
+use tree_inventory.omg as inv;
+use capture_policy_and_identity_entrypoints.omg as ep;
 
 public trait LocalCapturePolicyAndIdentityTests {
     machine run()
@@ -238,4 +240,33 @@ public machine test_frozen_package_identity_and_fast_paths()
     entries[3u64].node_kind = 0u64;
     let zero_kind: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries(@entries, 4u64, 250u64);
     assert_true(zero_kind.err == |lc|::ID_INVALID_NODE_KIND);
+}
+
+public machine test_wired_capture_policy_and_identity_entrypoints()
+    satisfies LocalCapturePolicyAndIdentityTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::capture_policy_is_root_control_file("omega.lock"));
+    assert_true(!|ep|::capture_policy_is_root_control_file("src/main.omg"));
+
+    mutable st_a: |tree|::TreeIdentity;
+    |ep|::capture_policy_begin_tree_identity(@mutable st_a, 0u64);
+    let dig_a: [u8; 32] = |ep|::capture_policy_finish_tree_identity(@st_a);
+    mutable st_b: |tree|::TreeIdentity;
+    |ep|::capture_policy_begin_tree_identity(@mutable st_b, 1u64);
+    let dig_b: [u8; 32] = |ep|::capture_policy_finish_tree_identity(@st_b);
+    assert_true(dig_a[0u64] != dig_b[0u64] || dig_a[1u64] != dig_b[1u64]);
+
+    let paths: @[u8] = "b.omga.omg";
+    mutable inv_entries: [|inv|::Entry; 2] = [
+        |inv|::Entry { start: 0u64, end: 5u64, directory: false },
+        |inv|::Entry { start: 5u64, end: 10u64, directory: false }
+    ];
+    assert_true(|ep|::capture_policy_sort_tree_inventory(@mutable inv_entries[..], paths));
+    assert_true(inv_entries[0u64].start == 5u64 && inv_entries[1u64].start == 0u64);
+    mutable dup_entries: [|inv|::Entry; 2] = [
+        |inv|::Entry { start: 0u64, end: 5u64, directory: false },
+        |inv|::Entry { start: 0u64, end: 5u64, directory: false }
+    ];
+    assert_true(!|ep|::capture_policy_sort_tree_inventory(@mutable dup_entries[..], paths));
 }

@@ -1,0 +1,18 @@
+use framing_and_source.omg as fs;
+use subject_selection_encoding.omg as sse;
+
+public machine subject_encoding_encoder_counting(
+    maximum: u64
+) -> |fs|::BoundedEncoder {
+    |fs|::encoder_counting(maximum)
+}
+
+public machine subject_encoding_encode_optional_alias(
+    enc: @mutable |fs|::BoundedEncoder,
+    has_alias: bool,
+    alias_len: u64,
+    alias_fill: u8,
+    max_id: u64
+) -> u64 {
+    |sse|::encode_optional_alias(enc, has_alias, alias_len, alias_fill, max_id)
+}

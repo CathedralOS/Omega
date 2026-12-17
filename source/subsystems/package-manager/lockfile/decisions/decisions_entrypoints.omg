@@ -1,0 +1,14 @@
+use historical_decisions.omg as hd;
+use text_codec.omg as tc;
+
+public machine decisions_decimal_digit_count(
+    value: u64
+) -> u64 {
+    |hd|::decimal_digit_count(value)
+}
+
+public machine decisions_error_message(
+    status: u64
+) -> @[u8] {
+    |tc|::error_message(status)
+}

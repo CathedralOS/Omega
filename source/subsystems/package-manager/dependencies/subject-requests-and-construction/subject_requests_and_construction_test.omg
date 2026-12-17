@@ -1,5 +1,6 @@
 use root_and_dependency_requests.omg as req;
 use subject_construction_and_budget.omg as scb;
+use subject_requests_and_construction_entrypoints.omg as ep;
 
 public trait SubjectRequestsAndConstructionTests {
     machine run()
@@ -630,4 +631,23 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
     );
     assert_true(tight_res.status == |scb|::ERR_RECORD_BYTES_LIMIT);
     assert_true(atomic_pkgs[0].package_key_id == 30u64 && navs[0] == 777u64 && projs[0] == 888u64);
+}
+
+public machine test_wired_subject_requests_and_construction_entrypoints()
+    satisfies SubjectRequestsAndConstructionTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::subject_requests_resolution_matches_lineage(|req|::LINEAGE_GIT, |req|::RES_GIT) == 1u64);
+    assert_true(|ep|::subject_requests_resolution_matches_lineage(|req|::LINEAGE_GIT, |req|::RES_BUNDLED) == 0u64);
+
+    let raw_limits: |scb|::SubjectLimits = |scb|::SubjectLimits {
+        maximum_record_bytes: |scb|::ABSOLUTE_RECORD_BYTE_LIMIT + 100u64,
+        maximum_packages: 16u64,
+        maximum_dependency_requests: 32u64,
+        maximum_identity_bytes: 128u64,
+        maximum_request_bytes: 256u64
+    };
+    let bounded: |scb|::SubjectLimits = |ep|::subject_requests_compiler_bounded_limits(raw_limits);
+    assert_true(bounded.maximum_record_bytes == |scb|::ABSOLUTE_RECORD_BYTE_LIMIT);
+    assert_true(bounded.maximum_packages == 16u64);
 }

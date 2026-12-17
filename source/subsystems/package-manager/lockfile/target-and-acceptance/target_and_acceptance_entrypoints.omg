@@ -1,0 +1,16 @@
+use lockfile_target_validation.omg as ltv;
+use occurrence_and_acceptance.omg as oa;
+
+public machine target_and_acceptance_lookup_lock_target(
+    targets: @[|ltv|::LockTargetSummary; 16],
+    target_count: u64,
+    needle_identity: u64
+) -> u64 {
+    |ltv|::lookup_lock_target(targets, target_count, needle_identity)
+}
+
+public machine target_and_acceptance_row_initial_requires_decision(
+    kind: u64
+) -> u64 {
+    |oa|::row_initial_requires_decision(kind)
+}
