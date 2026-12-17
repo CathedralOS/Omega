@@ -4354,3 +4354,174 @@ machine test_byte_runs_and_raw_borrows_execute_on_alpha_vm()
         }
     }
 }
+
+machine test_activation_claims_execute_and_fail_closed()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable code_buf: [u8; 4096];
+    check_fail_closed(@mutable code_buf[..]);
+    check_establish_activation_claim(@mutable code_buf[..], 16u64, 0u64);
+    check_establish_activation_claim(@mutable code_buf[..], 32u64, 0u64);
+    check_establish_activation_claim(@mutable code_buf[..], 40u64, 1u64);
+    check_establish_activation_claim(@mutable code_buf[..], 9223372036854775824u64, 1u64);
+    check_divide_and_release_activation_claim(@mutable code_buf[..]);
+
+    machine check_fail_closed(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        let single_off: [u64; 1] = [8u64];
+        let oob_off: [u64; 1] = [16u64];
+        let empty_off: [u64; 0] = [];
+        // EstablishActivationClaim fail-closed: reg >= 32, tag != 4, tag/descriptor out-of-bounds, > u32 total.
+        require_true(!|operations|::emit_establish_activation_claim(@mutable tape_state, code_buf, 32u8, 16u8, 32u64, 24u64, 0u64, 4u8, 8u64));
+        require_true(!|operations|::emit_establish_activation_claim(@mutable tape_state, code_buf, 16u8, 32u8, 32u64, 24u64, 0u64, 4u8, 8u64));
+        require_true(!|operations|::emit_establish_activation_claim(@mutable tape_state, code_buf, 16u8, 17u8, 32u64, 24u64, 0u64, 8u8, 8u64));
+        require_true(!|operations|::emit_establish_activation_claim(@mutable tape_state, code_buf, 16u8, 17u8, 32u64, 24u64, 22u64, 4u8, 8u64));
+        require_true(!|operations|::emit_establish_activation_claim(@mutable tape_state, code_buf, 16u8, 17u8, 32u64, 24u64, 0u64, 4u8, 12u64));
+        require_true(!|operations|::emit_establish_activation_claim(@mutable tape_state, code_buf, 16u8, 17u8, 4294967295u64, 24u64, 0u64, 4u8, 8u64));
+        // DivideActivationClaim fail-closed: reg >= 32, tag != 4, empty fields, field offset out of bounds.
+        require_true(!|operations|::emit_divide_activation_claim(@mutable tape_state, code_buf, 32u8, 16u8, 24u64, 0u64, 4u8, @single_off[..], false));
+        require_true(!|operations|::emit_divide_activation_claim(@mutable tape_state, code_buf, 16u8, 32u8, 24u64, 0u64, 4u8, @single_off[..], false));
+        require_true(!|operations|::emit_divide_activation_claim(@mutable tape_state, code_buf, 16u8, 17u8, 24u64, 0u64, 8u8, @single_off[..], false));
+        require_true(!|operations|::emit_divide_activation_claim(@mutable tape_state, code_buf, 16u8, 17u8, 24u64, 0u64, 4u8, @empty_off[..], true));
+        require_true(!|operations|::emit_divide_activation_claim(@mutable tape_state, code_buf, 16u8, 17u8, 24u64, 0u64, 4u8, @oob_off[..], false));
+    }
+
+    machine check_establish_activation_claim(
+        code_buf: @mutable [u8],
+        committed_val: u64,
+        expected_tag: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        emit_establish_prog(@mutable tape_state, code_buf, committed_val);
+        let code_len: u64 = tape_state.length;
+        transition code_len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                // Tag (R24), data_ptr (R25 == 64 + 32 == 96), desc_len (R26), backing_len (R27), payload words (R28, R29 == 0).
+                let tag_res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 24u8);
+                require_true(tag_res.ok && tag_res.value == expected_tag);
+                let ptr_res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 25u8);
+                require_true(ptr_res.ok && ptr_res.value == 96u64);
+                let desc_len: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 26u8);
+                require_true(desc_len.ok && desc_len.value == committed_val);
+                let back_len: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 27u8);
+                require_true(back_len.ok && back_len.value == committed_val);
+                let word0: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 28u8);
+                require_true(word0.ok && word0.value == 0u64);
+                let word1: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 29u8);
+                require_true(word1.ok && word1.value == 0u64);
+            }
+        }
+
+        machine emit_establish_prog(
+            tape_state: @mutable |tape|::Tape,
+            out: @mutable [u8],
+            committed_val: u64
+        )
+            crashes? Trap
+        {
+            // Destination @ 64 (64B total: 24B sum + 8B backing len + 32B payload).
+            |tape|::immediate(tape_state, out, 16u8, 64u64);
+            |tape|::immediate(tape_state, out, 17u8, committed_val);
+            // Pre-poison backing length and payload words before establish.
+            |tape|::immediate(tape_state, out, 23u8, 3735928559u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 16u8, 24u64, 23u8, 8u8));
+            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 16u8, 32u64, 23u8, 8u8));
+            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 16u8, 40u64, 23u8, 8u8));
+
+            require_true(|operations|::emit_establish_activation_claim(tape_state, out, 16u8, 17u8, 32u64, 24u64, 0u64, 4u8, 8u64));
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 16u8, 0u64, 4u8, false, 24u8));
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 16u8, 8u64, 8u8, false, 25u8));
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 16u8, 16u64, 8u8, false, 26u8));
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 16u8, 24u64, 8u8, false, 27u8));
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 16u8, 32u64, 8u8, false, 28u8));
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 16u8, 40u64, 8u8, false, 29u8));
+
+            |tape|::byte(tape_state, out, |tape|::HALT);
+            |tape|::byte(tape_state, out, 0u8);
+        }
+    }
+
+    machine check_divide_and_release_activation_claim(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        emit_divide_prog(@mutable tape_state, code_buf);
+        let code_len: u64 = tape_state.length;
+        transition code_len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                // Split: tag=0 (R24), left=(0x10002000, 64) (R25, R26), right=(0x10002000, 64) (R27, R28).
+                let s_tag: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 24u8);
+                require_true(s_tag.ok && s_tag.value == 0u64);
+                let s_lptr: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 25u8);
+                require_true(s_lptr.ok && s_lptr.value == 268443648u64);
+                let s_llen: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 26u8);
+                require_true(s_llen.ok && s_llen.value == 64u64);
+                let s_rptr: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 27u8);
+                require_true(s_rptr.ok && s_rptr.value == 268443648u64);
+                let s_rlen: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 28u8);
+                require_true(s_rlen.ok && s_rlen.value == 64u64);
+                // Merge (aliased in-place dst == src): tag=0 (R29), ptr=0x10002000 (R30), len=64 (R31).
+                let m_tag: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 29u8);
+                require_true(m_tag.ok && m_tag.value == 0u64);
+                let m_ptr: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 30u8);
+                require_true(m_ptr.ok && m_ptr.value == 268443648u64);
+                let m_len: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 31u8);
+                require_true(m_len.ok && m_len.value == 64u64);
+            }
+        }
+
+        machine emit_divide_prog(
+            tape_state: @mutable |tape|::Tape,
+            out: @mutable [u8]
+        )
+            crashes? Trap
+        {
+            let split_offs: [u64; 2] = [8u64, 24u64];
+            let merge_offs: [u64; 1] = [8u64];
+            // Source descriptor @ 64 = { ptr = 0x10002000 (268443648), len = 64 }.
+            |tape|::immediate(tape_state, out, 16u8, 64u64);
+            |tape|::immediate(tape_state, out, 23u8, 268443648u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 16u8, 0u64, 23u8, 8u8));
+            |tape|::immediate(tape_state, out, 23u8, 64u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 16u8, 8u64, 23u8, 8u8));
+
+            // Split -> @ 96 (40B sum).
+            |tape|::immediate(tape_state, out, 17u8, 96u64);
+            require_true(|operations|::emit_divide_activation_claim(tape_state, out, 17u8, 16u8, 40u64, 0u64, 4u8, @split_offs[..], true));
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 17u8, 0u64, 4u8, false, 24u8));
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 17u8, 8u64, 8u8, false, 25u8));
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 17u8, 16u64, 8u8, false, 26u8));
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 17u8, 24u64, 8u8, false, 27u8));
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 17u8, 32u64, 8u8, false, 28u8));
+
+            // Merge in-place (dst == src == R16 @ 64, 24B sum) verifies aliasing safety.
+            require_true(|operations|::emit_divide_activation_claim(tape_state, out, 16u8, 16u8, 24u64, 0u64, 4u8, @merge_offs[..], false));
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 16u8, 0u64, 4u8, false, 29u8));
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 16u8, 8u64, 8u8, false, 30u8));
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 16u8, 16u64, 8u8, false, 31u8));
+
+            // ReleaseActivationClaim succeeds with no result and fails closed if a result is requested.
+            let len_before: u64 = tape_state.length;
+            require_true(|operations|::emit_release_activation_claim(false));
+            require_true(!|operations|::emit_release_activation_claim(true));
+            require_true(tape_state.length == len_before);
+
+            |tape|::byte(tape_state, out, |tape|::HALT);
+            |tape|::byte(tape_state, out, 0u8);
+        }
+    }
+}
