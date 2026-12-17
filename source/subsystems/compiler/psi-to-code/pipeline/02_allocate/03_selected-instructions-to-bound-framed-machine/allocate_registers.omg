@@ -6,6 +6,9 @@
 // pressure/runtime rematerialization, runtime spill recovery/selection/slots/
 // spans/uses, runtime split, and allocation traffic/spill-cost).
 
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {allocate_native_pipeline}/allocate_pipeline.omg as s3_pipe;
 use {native03_call_plans}/descriptor_input.omg as s3_cp;
 use {cold_call_split}/cold_call_split.omg as s3_ccs;
 use {native_entry_planning}/activation_and_imports.omg as s3_ep;
@@ -228,4 +231,12 @@ public machine validate_stage03_allocation_envelope(
             }
         }
     }
+}
+
+public machine stage03_allocate_selected_instructions(
+    selected: @|selected_ir|::SelectedInstructionProgram,
+    abi: u8,
+    out_program: @mutable |bound_ir|::BoundFramedMachineProgram
+) -> u32 {
+    |s3_pipe|::allocate_selected_instructions(selected, abi, out_program)
 }
