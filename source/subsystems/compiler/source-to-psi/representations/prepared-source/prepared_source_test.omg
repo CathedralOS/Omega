@@ -1,3 +1,4 @@
+use finite_family.omg as ff;
 use values.omg as val;
 use prepared_source.omg as ps;
 use constant_reads.omg as cr;
@@ -473,4 +474,36 @@ public machine test_open_call_per_caller_index_epoch_and_fallback(
     require_ok(|pst|::open_call_index_ready(@bufs.side_table));
     require_ok(|pst|::first_open_call_for_caller(@bufs.side_table, 10u32) == 0u32);
     require_ok(|pst|::first_open_call_for_caller(@bufs.side_table, 20u32) == 0u32);
+}
+
+public machine test_wired_finite_family_roster_membership_and_refusals(
+    bufs: @mutable PreparedTestBufs
+)
+    satisfies PreparedSourceTests::run
+    crashes? Trap
+{
+    require_ok(bufs.prepared.entry_count <= |ps|::MAX_ENTRIES);
+
+    // 1. Positive: valid 3-entry roster admits present values and rejects absent or past-count values.
+    mutable roster: |ff|::FiniteFamilyRoster;
+    roster.count = 3u64;
+    roster.values[0u64] = 8u64;
+    roster.values[1u64] = 16u64;
+    roster.values[2u64] = 32u64;
+    roster.values[3u64] = 64u64;
+    require_ok(|ps|::prepared_finite_family_is_valid(@roster));
+    require_ok(|ps|::prepared_finite_family_contains(@roster, 8u64));
+    require_ok(|ps|::prepared_finite_family_contains(@roster, 32u64));
+    require_ok(!|ps|::prepared_finite_family_contains(@roster, 24u64));
+    require_ok(!|ps|::prepared_finite_family_contains(@roster, 64u64));
+
+    // 2. Negative twin: zero count marks unsupported/malformed roster and fails closed.
+    roster.count = 0u64;
+    require_ok(!|ps|::prepared_finite_family_is_valid(@roster));
+    require_ok(!|ps|::prepared_finite_family_contains(@roster, 8u64));
+
+    // 3. Negative twin: out-of-range count (> 31) fails closed.
+    roster.count = 32u64;
+    require_ok(!|ps|::prepared_finite_family_is_valid(@roster));
+    require_ok(!|ps|::prepared_finite_family_contains(@roster, 8u64));
 }

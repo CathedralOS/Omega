@@ -2,6 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/prepared-source/lib.rs`
 // in the self-host Omega subset with zero heap allocations.
 
+use finite_family.omg as ff;
 use values.omg as val;
 
 public const MAX_ENTRIES: u64 = 32u64;
@@ -191,4 +192,17 @@ public machine prepared_entry_for_application(
                 }
         }
     }
+}
+
+public machine prepared_finite_family_is_valid(
+    roster: @|ff|::FiniteFamilyRoster
+) -> bool {
+    roster.count > 0u64 && roster.count <= 31u64
+}
+
+public machine prepared_finite_family_contains(
+    roster: @|ff|::FiniteFamilyRoster,
+    wanted: u64
+) -> bool {
+    prepared_finite_family_is_valid(roster) && |ff|::contains (roster, wanted)
 }
