@@ -373,3 +373,698 @@ public machine require_invocation_scope(
         _ -> CLOSED_ERR_REQUIRES_INVOCATION
     }
 }
+
+// =========================================================================
+// #18944, #19068, #19349 Synchronization transfer, Build wait, and declared
+// calling-policy review (`synchronization/transfers.rs`, `synchronization.rs`,
+// `closed_module.rs`).
+// =========================================================================
+
+public const SUSP_TARGET_NONE: u8 = 0u8;
+public const SUSP_TARGET_MACHINE: u8 = 1u8;
+public const SUSP_TARGET_BOUNDARY: u8 = 2u8;
+
+public const SYNC_OP_LOCAL_OR_CLAIM_OR_ATOMIC: u8 = 0u8;
+public const SYNC_OP_BOUNDARY_CALL: u8 = 1u8;
+public const SYNC_OP_PROHIBITED: u8 = 2u8;
+
+public data BuildCallSite [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    boundary_id: u64;
+}
+
+public data SuspensionPlanRow [copy] {
+    operation_id: u64;
+    crossing_id: u64;
+    target_kind: u8;
+    target_id: u64;
+}
+
+public data DirectGraphGlobals [copy] {
+    suspension_call_plan_count: u64;
+    task_activation_demand_count: u64;
+    callable_descriptor_count: u64;
+    provider_candidate_count: u64;
+    callback_application_count: u64;
+    installed_interrupt_count: u64;
+}
+
+public data DirectGraphMachineRow [copy] {
+    machine_id: u64;
+    published_may_suspend: bool;
+    declared_must_suspend: bool;
+    declared_must_block: bool;
+    has_external_completion: bool;
+    op_start: u64;
+    op_len: u64;
+}
+
+public data DirectGraphOpRow [copy] {
+    operation_id: u64;
+    row_kind: u8;
+    direct_or_boundary_id: u64;
+    has_suspension_crossing: bool;
+    suspension_crossing_id: u64;
+    boundary_result_is_unit: bool;
+    boundary_is_provider: bool;
+}
+
+data DirectWalkState [copy] {
+    ok: bool;
+    next_wait_idx: u64;
+}
+
+machine direct_machines_sorted(
+    machines: @[DirectGraphMachineRow],
+    idx: u64
+) -> bool
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    transition idx >= machines.length {
+        true -> true,
+        false ->
+            match idx > 0u64 && machines[idx - 1u64].machine_id >= machines[idx].machine_id {
+                true -> false,
+                false -> direct_machines_sorted(machines, idx + 1u64)
+            }
+    }
+}
+
+machine plan_key_lt(
+    a: SuspensionPlanRow,
+    b: SuspensionPlanRow
+) -> bool {
+    a.operation_id < b.operation_id || (a.operation_id == b.operation_id && a.crossing_id < b.crossing_id)
+}
+
+machine plans_strictly_sorted(
+    plans: @[SuspensionPlanRow],
+    idx: u64
+) -> bool
+    requires idx <= plans.length
+    terminates by plans.length - idx
+{
+    transition idx >= plans.length {
+        true -> true,
+        false ->
+            match idx > 0u64 && !plan_key_lt(plans[idx - 1u64], plans[idx]) {
+                true -> false,
+                false -> plans_strictly_sorted(plans, idx + 1u64)
+            }
+    }
+}
+
+machine bsearch_direct_machine(
+    machines: @[DirectGraphMachineRow],
+    target_id: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= machines.length && span <= machines.length - lo
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> machines.length,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_m1 && half < machines.length - lo {
+                false -> machines.length,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let mid_id: u64 = machines[mid].machine_id;
+                    transition {
+                        mid_id == target_id -> mid,
+                        mid_id < target_id -> bsearch_direct_machine(machines, target_id, mid + 1u64, span_m1 - half),
+                        _ -> bsearch_direct_machine(machines, target_id, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bsearch_plan_key(
+    plans: @[SuspensionPlanRow],
+    op_id: u64,
+    crossing_id: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= plans.length && span <= plans.length - lo
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> plans.length,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_m1 && half < plans.length - lo {
+                false -> plans.length,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let p: SuspensionPlanRow = plans[mid];
+                    transition {
+                        p.operation_id == op_id && p.crossing_id == crossing_id -> mid,
+                        p.operation_id < op_id || (p.operation_id == op_id && p.crossing_id < crossing_id) ->
+                            bsearch_plan_key(plans, op_id, crossing_id, mid + 1u64, span_m1 - half),
+                        _ -> bsearch_plan_key(plans, op_id, crossing_id, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_bool_prefix(
+    buf: @mutable [bool],
+    idx: u64,
+    len: u64
+)
+    requires idx <= len && len <= buf.length
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> {},
+        true -> {
+            buf[idx] = false;
+            clear_bool_prefix(buf, idx + 1u64, len)
+        }
+    }
+}
+
+machine all_bool_prefix_true(
+    buf: @[bool],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len && len <= buf.length
+    terminates by len - idx
+{
+    transition idx >= len {
+        true -> true,
+        false ->
+            match buf[idx] {
+                false -> false,
+                true -> all_bool_prefix_true(buf, idx + 1u64, len)
+            }
+    }
+}
+
+// Mirrors `synchronization/transfers.rs::direct` (`#18944`, `#19068`):
+// checks every machine, operation, suspension crossing, site, and plan across
+// the direct call graph, even when `plans` is empty.
+public machine direct_suspension_graph_admits_waits(
+    globals: DirectGraphGlobals,
+    machines: @[DirectGraphMachineRow],
+    ops: @[DirectGraphOpRow],
+    plans: @[SuspensionPlanRow],
+    sites: @[SuspensionPlanRow],
+    waits: @[BuildCallSite],
+    covered: @mutable [bool]
+) -> bool {
+    let tables_ok: bool = plans.length == globals.suspension_call_plan_count && plans.length == sites.length && plans.length <= covered.length
+        && globals.task_activation_demand_count == 0u64 && globals.callable_descriptor_count == 0u64 && globals.provider_candidate_count == 0u64
+        && globals.callback_application_count == 0u64 && globals.installed_interrupt_count == 0u64 && direct_machines_sorted(machines, 0u64) && plans_strictly_sorted(
+        plans,
+        0u64
+    );
+    transition !tables_ok {
+        true -> false,
+        false -> {
+            clear_bool_prefix(covered, 0u64, plans.length);
+            let done: DirectWalkState = walk_machines(machines, ops, plans, sites, waits, covered, 0u64, 0u64);
+            done.ok && done.next_wait_idx == waits.length && all_bool_prefix_true(@covered[..], 0u64, plans.length)
+        }
+    }
+
+    machine walk_ops(
+        machines: @[DirectGraphMachineRow],
+        machine_row: DirectGraphMachineRow,
+        ops: @[DirectGraphOpRow],
+        plans: @[SuspensionPlanRow],
+        sites: @[SuspensionPlanRow],
+        waits: @[BuildCallSite],
+        covered: @mutable [bool],
+        op_pos: u64,
+        op_end: u64,
+        wait_idx: u64
+    ) -> DirectWalkState
+        requires op_pos <= op_end && op_end <= ops.length
+        requires plans.length == sites.length && plans.length <= covered.length
+        requires wait_idx <= waits.length
+        ensures result.next_wait_idx <= waits.length
+        terminates by op_end - op_pos
+    {
+        transition op_pos >= op_end {
+            true -> DirectWalkState { ok: true, next_wait_idx: wait_idx },
+            false -> {
+                let op: DirectGraphOpRow = ops[op_pos];
+                let fail: DirectWalkState = DirectWalkState { ok: false, next_wait_idx: wait_idx };
+                transition op.row_kind == SYNC_OP_BOUNDARY_CALL {
+                    true -> {
+                        let matched_wait: bool = waits.length > 0u64 && wait_idx < waits.length && waits[wait_idx].machine_id == machine_row.machine_id
+                            && waits[wait_idx].operation_id == op.operation_id && waits[wait_idx].boundary_id == op.direct_or_boundary_id;
+                        match matched_wait {
+                            true -> {
+                                let next_w: u64 = wait_idx + 1u64;
+                                match !op.boundary_result_is_unit || !op.boundary_is_provider || !op.has_suspension_crossing {
+                                    true -> DirectWalkState { ok: false, next_wait_idx: next_w },
+                                    false ->
+                                        match cover_crossing(
+                                                machine_row.published_may_suspend,
+                                                op.operation_id,
+                                                op.suspension_crossing_id,
+                                                SUSP_TARGET_BOUNDARY,
+                                                op.direct_or_boundary_id,
+                                                plans,
+                                                sites,
+                                                covered
+                                            ) {
+                                            false -> DirectWalkState { ok: false, next_wait_idx: next_w },
+                                            true -> walk_ops(machines, machine_row, ops, plans, sites, waits, covered, op_pos + 1u64, op_end, next_w)
+                                        }
+                                }
+                            },
+                            false ->
+                                match op.has_suspension_crossing {
+                                    true -> fail,
+                                    false -> walk_ops(machines, machine_row, ops, plans, sites, waits, covered, op_pos + 1u64, op_end, wait_idx)
+                                }
+                        }
+                    },
+                    false ->
+                        match op.row_kind == SYNC_OP_LOCAL_OR_CLAIM_OR_ATOMIC {
+                            false -> fail,
+                            true ->
+                                match op.direct_or_boundary_id == 0u64 {
+                                    true ->
+                                        match op.has_suspension_crossing {
+                                            true -> fail,
+                                            false -> walk_ops(machines, machine_row, ops, plans, sites, waits, covered, op_pos + 1u64, op_end, wait_idx)
+                                        },
+                                    false -> {
+                                        let callee_idx: u64 = bsearch_direct_machine(machines, op.direct_or_boundary_id, 0u64, machines.length);
+                                        match callee_idx >= machines.length {
+                                            true -> fail,
+                                            false -> {
+                                                let callee_suspends: bool = machines[callee_idx].published_may_suspend;
+                                                match callee_suspends != op.has_suspension_crossing {
+                                                    true -> fail,
+                                                    false ->
+                                                        match !callee_suspends {
+                                                            true ->
+                                                                walk_ops(
+                                                                    machines,
+                                                                    machine_row,
+                                                                    ops,
+                                                                    plans,
+                                                                    sites,
+                                                                    waits,
+                                                                    covered,
+                                                                    op_pos + 1u64,
+                                                                    op_end,
+                                                                    wait_idx
+                                                                ),
+                                                            false ->
+                                                                match cover_crossing(
+                                                                        machine_row.published_may_suspend,
+                                                                        op.operation_id,
+                                                                        op.suspension_crossing_id,
+                                                                        SUSP_TARGET_MACHINE,
+                                                                        op.direct_or_boundary_id,
+                                                                        plans,
+                                                                        sites,
+                                                                        covered
+                                                                    ) {
+                                                                    false -> fail,
+                                                                    true ->
+                                                                        walk_ops(
+                                                                            machines,
+                                                                            machine_row,
+                                                                            ops,
+                                                                            plans,
+                                                                            sites,
+                                                                            waits,
+                                                                            covered,
+                                                                            op_pos + 1u64,
+                                                                            op_end,
+                                                                            wait_idx
+                                                                        )
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine cover_crossing(
+        caller_may_suspend: bool,
+        op_id: u64,
+        crossing_id: u64,
+        target_kind: u8,
+        target_id: u64,
+        plans: @[SuspensionPlanRow],
+        sites: @[SuspensionPlanRow],
+        covered: @mutable [bool]
+    ) -> bool
+        requires plans.length == sites.length && plans.length <= covered.length
+    {
+        let idx: u64 = bsearch_plan_key(plans, op_id, crossing_id, 0u64, plans.length);
+        match idx >= plans.length {
+            true -> false,
+            false -> {
+                let p: SuspensionPlanRow = plans[idx];
+                let s: SuspensionPlanRow = sites[idx];
+                let ok: bool = caller_may_suspend && !covered[idx] && s.operation_id == op_id && s.crossing_id == crossing_id && s.target_kind == target_kind
+                    && s.target_id == target_id && p.target_kind == target_kind && p.target_id == target_id;
+                match ok {
+                    false -> false,
+                    true -> {
+                        covered[idx] = true;
+                        true
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_machines(
+        machines: @[DirectGraphMachineRow],
+        ops: @[DirectGraphOpRow],
+        plans: @[SuspensionPlanRow],
+        sites: @[SuspensionPlanRow],
+        waits: @[BuildCallSite],
+        covered: @mutable [bool],
+        m_idx: u64,
+        wait_idx: u64
+    ) -> DirectWalkState
+        requires m_idx <= machines.length
+        requires plans.length == sites.length && plans.length <= covered.length
+        requires wait_idx <= waits.length
+        ensures result.next_wait_idx <= waits.length
+        terminates by machines.length - m_idx
+    {
+        transition m_idx >= machines.length {
+            true -> DirectWalkState { ok: true, next_wait_idx: wait_idx },
+            false -> {
+                let m: DirectGraphMachineRow = machines[m_idx];
+                let bad_flags: bool = m.declared_must_suspend || m.declared_must_block || m.has_external_completion;
+                transition !bad_flags && m.op_start <= ops.length && m.op_len <= ops.length - m.op_start {
+                    false -> DirectWalkState { ok: false, next_wait_idx: wait_idx },
+                    true -> {
+                        let st: DirectWalkState = walk_ops(machines, m, ops, plans, sites, waits, covered, m.op_start, m.op_start + m.op_len, wait_idx);
+                        match !st.ok {
+                            true -> st,
+                            false -> walk_machines(machines, ops, plans, sites, waits, covered, m_idx + 1u64, st.next_wait_idx)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ClosedTerminalModule::review_build_waits` + `synchronization::review_build_waits` (`#19068`):
+// only a locally checked invocation-scoped module whose entry may suspend,
+// carries non-empty issued waits matching the checked direct suspension graph,
+// and has no other unreviewed obligations can admit Build dependency waits.
+public machine review_build_waits_for_module(
+    m: @ClosedTerminalModuleMeta,
+    has_entry: bool,
+    entry_may_suspend: bool,
+    wait_count: u64,
+    direct_graph_ok: bool,
+    non_121_obligations_clear: bool
+) -> u8 {
+    transition {
+        closed_requires_host_trust(m) -> CLOSED_ERR_PREP_FAILED,
+        !m.invocation.has_scope || !valid_scope(m.invocation) -> CLOSED_ERR_REQUIRES_INVOCATION,
+        !has_entry || wait_count == 0u64 || !entry_may_suspend || !direct_graph_ok || !non_121_obligations_clear -> CLOSED_ERR_PREP_FAILED,
+        _ -> CLOSED_OK
+    }
+}
+
+// Mirrors `synchronization.rs::review_policy_bodies` and
+// `ClosedTerminalModule::admits_published_policy` (`#19349`).
+public data PolicyMachineRow [copy] {
+    machine_id: u64;
+    block_count: u64;
+    published_may_block: bool;
+    published_may_suspend: bool;
+    declared_must_block: bool;
+    declared_must_suspend: bool;
+    is_callback_registrar_or_body: bool;
+    has_assembly_exit: bool;
+    has_unsupported_terminator: bool;
+    has_cleanup_call: bool;
+    op_start: u64;
+    op_len: u64;
+}
+
+public data PolicyOpRow [copy] {
+    has_suspension_crossing: bool;
+    is_policy_allowed_op: bool;
+    direct_callee_id: u64;
+}
+
+machine policy_machines_sorted(
+    machines: @[PolicyMachineRow],
+    idx: u64
+) -> bool
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    transition idx >= machines.length {
+        true -> true,
+        false ->
+            match idx > 0u64 && machines[idx - 1u64].machine_id >= machines[idx].machine_id {
+                true -> false,
+                false -> policy_machines_sorted(machines, idx + 1u64)
+            }
+    }
+}
+
+machine bsearch_policy_machine(
+    machines: @[PolicyMachineRow],
+    target_id: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= machines.length && span <= machines.length - lo
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> machines.length,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_m1 && half < machines.length - lo {
+                false -> machines.length,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let mid_id: u64 = machines[mid].machine_id;
+                    transition {
+                        mid_id == target_id -> mid,
+                        mid_id < target_id -> bsearch_policy_machine(machines, target_id, mid + 1u64, span_m1 - half),
+                        _ -> bsearch_policy_machine(machines, target_id, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+data PolicyScanStep [copy] {
+    ok: bool;
+    tail: u64;
+}
+
+public machine review_policy_bodies_into(
+    machines: @[PolicyMachineRow],
+    ops: @[PolicyOpRow],
+    roots: @[u64],
+    seen: @mutable [bool],
+    worklist: @mutable [u64]
+) -> bool {
+    transition !policy_machines_sorted(machines, 0u64) || seen.length < machines.length || worklist.length < machines.length {
+        true -> false,
+        false -> {
+            clear_bool_prefix(seen, 0u64, machines.length);
+            let seeded: PolicyScanStep = seed_roots(machines, roots, seen, worklist, 0u64, 0u64);
+            match !seeded.ok {
+                true -> false,
+                false -> drain(machines, ops, seen, worklist, 0u64, seeded.tail, machines.length)
+            }
+        }
+    }
+
+    machine enqueue_id(
+        machines: @[PolicyMachineRow],
+        target_id: u64,
+        seen: @mutable [bool],
+        worklist: @mutable [u64],
+        tail: u64
+    ) -> PolicyScanStep
+        requires seen.length >= machines.length && worklist.length >= machines.length && tail <= worklist.length
+        ensures result.tail >= tail && result.tail <= worklist.length
+    {
+        let idx: u64 = bsearch_policy_machine(machines, target_id, 0u64, machines.length);
+        match idx >= machines.length {
+            true -> PolicyScanStep { ok: false, tail: tail },
+            false ->
+                match seen[idx] {
+                    true -> PolicyScanStep { ok: true, tail: tail },
+                    false ->
+                        match tail < worklist.length {
+                            false -> PolicyScanStep { ok: false, tail: tail },
+                            true -> {
+                                seen[idx] = true;
+                                worklist[tail] = idx;
+                                PolicyScanStep { ok: true, tail: tail + 1u64 }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine seed_roots(
+        machines: @[PolicyMachineRow],
+        roots: @[u64],
+        seen: @mutable [bool],
+        worklist: @mutable [u64],
+        pos: u64,
+        tail: u64
+    ) -> PolicyScanStep
+        requires pos <= roots.length && seen.length >= machines.length && worklist.length >= machines.length && tail <= worklist.length
+        ensures result.tail <= worklist.length
+        terminates by roots.length - pos
+    {
+        transition pos >= roots.length {
+            true -> PolicyScanStep { ok: true, tail: tail },
+            false -> {
+                let st: PolicyScanStep = enqueue_id(machines, roots[pos], seen, worklist, tail);
+                match !st.ok {
+                    true -> st,
+                    false -> seed_roots(machines, roots, seen, worklist, pos + 1u64, st.tail)
+                }
+            }
+        }
+    }
+
+    machine check_ops(
+        machines: @[PolicyMachineRow],
+        ops: @[PolicyOpRow],
+        seen: @mutable [bool],
+        worklist: @mutable [u64],
+        op_pos: u64,
+        op_end: u64,
+        tail: u64
+    ) -> PolicyScanStep
+        requires op_pos <= op_end && op_end <= ops.length && seen.length >= machines.length && worklist.length >= machines.length && tail <= worklist.length
+        ensures result.tail <= worklist.length
+        terminates by op_end - op_pos
+    {
+        transition op_pos >= op_end {
+            true -> PolicyScanStep { ok: true, tail: tail },
+            false -> {
+                let op: PolicyOpRow = ops[op_pos];
+                match op.has_suspension_crossing || !op.is_policy_allowed_op {
+                    true -> PolicyScanStep { ok: false, tail: tail },
+                    false ->
+                        match op.direct_callee_id == 0u64 {
+                            true -> check_ops(machines, ops, seen, worklist, op_pos + 1u64, op_end, tail),
+                            false -> {
+                                let st: PolicyScanStep = enqueue_id(machines, op.direct_callee_id, seen, worklist, tail);
+                                match !st.ok {
+                                    true -> st,
+                                    false -> check_ops(machines, ops, seen, worklist, op_pos + 1u64, op_end, st.tail)
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine drain(
+        machines: @[PolicyMachineRow],
+        ops: @[PolicyOpRow],
+        seen: @mutable [bool],
+        worklist: @mutable [u64],
+        head: u64,
+        tail: u64,
+        budget: u64
+    ) -> bool
+        requires head <= tail && tail <= worklist.length && seen.length >= machines.length && worklist.length >= machines.length
+        terminates by budget
+    {
+        transition head >= tail {
+            true -> true,
+            false -> {
+                transition budget == 0u64 {
+                    true -> false,
+                    false -> {
+                        let m_idx: u64 = worklist[head];
+                        match m_idx >= machines.length {
+                            true -> false,
+                            false -> {
+                                let m: PolicyMachineRow = machines[m_idx];
+                                let unsafe_flags: bool = m.block_count == 0u64 || m.published_may_block || m.published_may_suspend || m.declared_must_block
+                                    || m.declared_must_suspend || m.is_callback_registrar_or_body || m.has_assembly_exit || m.has_unsupported_terminator
+                                    || m.has_cleanup_call;
+                                match !unsafe_flags && m.op_start <= ops.length && m.op_len <= ops.length - m.op_start {
+                                    false -> false,
+                                    true -> {
+                                        let st: PolicyScanStep = check_ops(machines, ops, seen, worklist, m.op_start, m.op_start + m.op_len, tail);
+                                        match !st.ok || head + 1u64 > st.tail {
+                                            true -> false,
+                                            false -> drain(machines, ops, seen, worklist, head + 1u64, st.tail, budget - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine admits_published_policy(
+    m: @ClosedTerminalModuleMeta,
+    has_entry: bool,
+    entry: u64,
+    declared_policy_roots: @[u64],
+    publication_admitted: bool,
+    policy_bodies_ok: bool
+) -> bool {
+    !closed_requires_host_trust(m) && has_entry && publication_admitted && policy_bodies_ok && contains_u64(declared_policy_roots, entry, 0u64)
+
+    machine contains_u64(
+        ids: @[u64],
+        target: u64,
+        pos: u64
+    ) -> bool
+        requires pos <= ids.length
+        terminates by ids.length - pos
+    {
+        transition pos >= ids.length {
+            true -> false,
+            false ->
+                match ids[pos] == target {
+                    true -> true,
+                    false -> contains_u64(ids, target, pos + 1u64)
+                }
+        }
+    }
+}

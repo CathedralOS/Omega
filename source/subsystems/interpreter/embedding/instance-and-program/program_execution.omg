@@ -378,3 +378,21 @@ public machine validate_issued_layout_target_arguments(
         false -> scan_issued_layout_arguments(arguments, 0u64, argument_count)
     }
 }
+
+// Mirrors `TerminalProgram::check_synchronization_rows` (`#19068`, `#19349`):
+// compile-time evaluation admits a reviewed package policy, local Build waits,
+// or a declared published policy when a closed module is attached; runtime
+// execution strictly requires zero unreviewed publication rows.
+public machine admits_synchronization_rows_check(
+    is_compile_time: bool,
+    has_closed_module: bool,
+    admits_package_policy: bool,
+    admits_build_waits: bool,
+    admits_published_policy: bool,
+    first_unreviewed_none: bool
+) -> bool {
+    match !is_compile_time {
+        true -> first_unreviewed_none,
+        false -> first_unreviewed_none || (has_closed_module && (admits_package_policy || admits_build_waits || admits_published_policy))
+    }
+}
