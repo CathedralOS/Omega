@@ -1666,6 +1666,16 @@ machine fail_child(
     false
 }
 
+// Match DeclaredBuildSource::require_dependency before joining the alias.
+machine refuse_non_package(
+    command: SourceCommand
+) -> bool
+    reaches |process|::StandardError
+{
+    source_error(command, "", "", "", "", "Build provider dependency must declare a package");
+    false
+}
+
 machine child_reason(
     result: |children|::Result
 ) -> @[u8] {
@@ -2539,7 +2549,7 @@ machine accept_child(
                             let name: @[u8] = @issuer.text[pos..pos + size];
                             let pending: u64 = |installed|::pending(@child.execution.dependencies);
                             transition {
-                                |children|::package_length(result) == 0 -> fail_child(command, name, "dependency Build did not return a package"),
+                                |children|::package_length(result) == 0 -> refuse_non_package(command),
                                 pending == 0 -> finish_child(command, path, host, result, pending, child.execution.product_text.length, child),
                                 !(child.cursors[depth].selected in |requests|::Source::Path) ->
                                     fail_child(command, name, "bundled dependency requires catalog-relative inputs"),
@@ -2610,7 +2620,7 @@ machine finish_child(
                         false -> fail_child(command, path, "local dependency declarations exceed hosted storage")
                     }
                 },
-                |children|::Result::NotPackage -> fail_child(command, path, "dependency Build did not return a package"),
+                |children|::Result::NotPackage -> refuse_non_package(command),
                 _ -> fail_child(command, path, child_reason(retained))
             }
         }

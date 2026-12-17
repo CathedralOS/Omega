@@ -631,6 +631,50 @@ machine build(builder: @mutable BuildPlan) {{
                 "in package `local_unit`",
             );
         }
+        // Returning after one child or using the wrong issuer can also
+        // produce exit 1. Require the diagnostic from the second grandchild.
+        let case = dir.join("dependency");
+        for (name, dependencies) in [
+            ("root", &["leaf", "left"][..]),
+            ("left", &["leaf", "wrong"][..]),
+            ("leaf", &[][..]),
+            ("wrong", &[][..]),
+        ] {
+            let package = case.join(name);
+            fs::create_dir_all(&package).unwrap();
+            let mut source = String::new();
+            if !dependencies.is_empty() {
+                source.push_str("use {omega}/build/dependency.omg;\n");
+            }
+            let kind = if name == "wrong" {
+                "Application"
+            } else {
+                "Package"
+            };
+            source.push_str(&format!(
+                "machine build(builder: @mutable BuildPlan) {{\n    builder.product = BuildProduct::{kind} {{ name: \"{name}\" }};\n"
+            ));
+            for dependency in dependencies {
+                source.push_str(&format!(
+                    "    _ = Build::dependency(builder, |dependency|::from_source(Source::Path {{ location: \"../{dependency}\" }}));\n"
+                ));
+            }
+            source.push_str("}\n");
+            fs::write(package.join("build.omg"), source).unwrap();
+            fs::write(
+                package.join("main.omg"),
+                "public machine value() -> u64 { 1 }",
+            )
+            .unwrap();
+        }
+        total += 1;
+        failures += compare_rejection(
+            &case,
+            compilers,
+            &["build", "--build-dir", "out", "root/build.omg"],
+            1,
+            "Build provider dependency must declare a package",
+        );
         println!("{}/{total} closed package checks passed", total - failures);
         failures
     }
