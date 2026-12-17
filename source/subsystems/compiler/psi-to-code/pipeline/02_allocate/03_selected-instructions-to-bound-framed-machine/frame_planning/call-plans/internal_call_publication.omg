@@ -1,0 +1,887 @@
+// Native Stage 03 internal-call publication, placement, and incoming location rules.
+//
+// 1:1 Omega port of:
+// - frame_planning/internal_call_plans/internal_call_plans.rs
+//   (`published_call`, `inline_owned_placement`, `source_location`,
+//    `parameter_location`, `incoming_location`, `indirect_pointer_supports_copy`,
+//    parameter-home collection, and owned-argument copy-span extraction).
+
+public const ICP_OK: u64 = 0u64;
+public const ICP_ERR_MISMATCH: u64 = 1u64;
+public const ICP_ERR_UNSUPPORTED: u64 = 2u64;
+public const ICP_ERR_OUTPUT_CAPACITY: u64 = 3u64;
+
+public const ICP_ACCESS_OWNED: u8 = 0u8;
+public const ICP_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ICP_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ICP_ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const VAL_CLASS_INTEGER: u8 = 0u8;
+public const VAL_CLASS_FLOAT: u8 = 1u8;
+public const VAL_CLASS_BORROWED_REF: u8 = 2u8;
+public const VAL_CLASS_BORROWED_SCALAR_REF: u8 = 3u8;
+
+public const LOC_REGISTER: u8 = 0u8;
+public const LOC_STACK: u8 = 1u8;
+public const LOC_INDIRECT: u8 = 2u8;
+
+public const PTR_REGISTER: u8 = 0u8;
+public const PTR_STACK: u8 = 1u8;
+
+public const DECL_OTHER: u8 = 0u8;
+public const DECL_OPAQUE: u8 = 1u8;
+public const DECL_BORROWING_OPAQUE: u8 = 2u8;
+public const DECL_BORROWED_VIEW: u8 = 3u8;
+public const DECL_ELEMENT_VIEW: u8 = 4u8;
+
+public const SRC_LOC_NONE: u8 = 0u8;
+public const SRC_LOC_INCOMING_INDIRECT_POINTER: u8 = 1u8;
+public const SRC_LOC_INCOMING_INDIRECT_STACK_POINTER: u8 = 2u8;
+public const SRC_LOC_INCOMING_OPAQUE_POINTER: u8 = 3u8;
+public const SRC_LOC_INCOMING_BORROWED_POINTER: u8 = 4u8;
+
+public const ARG_SRC_STRUCTURAL_HOME: u8 = 0u8;
+public const ARG_SRC_ESTABLISHED_PRIMITIVE_LOCAL: u8 = 1u8;
+public const ARG_SRC_ABI_BINDING: u8 = 2u8;
+public const ARG_SRC_ESTABLISHED_BYTE_VIEW: u8 = 3u8;
+public const ARG_SRC_ESTABLISHED_ELEMENT_VIEW: u8 = 4u8;
+public const ARG_SRC_BLOCK_PARAMETER: u8 = 5u8;
+
+public const MEM_ROLE_OTHER: u8 = 0u8;
+public const MEM_ROLE_ADDRESS_OUTGOING: u8 = 1u8;
+public const MEM_ROLE_READ_TARGET: u8 = 2u8;
+public const MEM_ROLE_WRITE_OUTGOING: u8 = 3u8;
+
+public data ValueShapeSpec [copy] {
+    class_kind: u8;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data AbiLocationEntry [copy] {
+    kind: u8;
+    register_id: u32;
+    value_byte_offset: u32;
+    byte_size: u32;
+    stack_byte_offset: u32;
+    alignment: u16;
+    ptr_kind: u8;
+    ptr_alignment: u16;
+    has_copy_stack_byte_offset: bool;
+    copy_stack_byte_offset: u32;
+}
+
+public data StructuralTypeDeclRow [copy] {
+    type_id: u64;
+    shape_kind: u8;
+}
+
+public data IncomingParamRow [copy] {
+    slot_id: u64;
+    structural_type: u64;
+    access: u8;
+    shape: ValueShapeSpec;
+    loc_start: u64;
+    loc_len: u64;
+}
+
+public data BlockParamRow [copy] {
+    block_id: u64;
+    slot_id: u64;
+    structural_type: u64;
+    is_address_join: bool;
+}
+
+public data StructuralArgRow [copy] {
+    is_structural: bool;
+    slot_id: u64;
+    root_structural_type: u64;
+    access: u8;
+    shape: ValueShapeSpec;
+    dest_shape: ValueShapeSpec;
+    dest_loc_start: u64;
+    dest_loc_len: u64;
+    source_kind: u8;
+    src_shape: ValueShapeSpec;
+    src_loc_start: u64;
+    src_loc_len: u64;
+    src_block_id: u64;
+    src_slot_id: u64;
+}
+
+public data CallContractInput [copy] {
+    inline_depth: u64;
+    has_direct_machine_target: bool;
+    owner_is_operation: bool;
+    has_structural_result: bool;
+    has_result_binding: bool;
+}
+
+public data IncomingLocationOutcome [copy] {
+    status: u64;
+    location_kind: u8;
+    ptr_kind: u8;
+    register_id: u32;
+    stack_byte_offset: u32;
+    alignment: u16;
+}
+
+public data OwnedMemoryAccessRow [copy] {
+    origin_is_operation: bool;
+    origin_operation: u64;
+    slot_id: u64;
+    role: u8;
+    instruction_id: u32;
+}
+
+public data OwnedSpanOutcome [copy] {
+    status: u64;
+    extent_len: u64;
+    transfers_len: u64;
+}
+
+public data ParameterHomeRecord [copy] {
+    slot_id: u64;
+    structural_type: u64;
+    location_kind: u8;
+    ptr_kind: u8;
+    register_id: u32;
+    stack_byte_offset: u32;
+    alignment: u16;
+    indirect: bool;
+}
+
+public data ParameterHomesOutcome [copy] {
+    status: u64;
+    home_count: u64;
+}
+
+machine err_incoming_loc(
+    status: u64
+) -> IncomingLocationOutcome {
+    IncomingLocationOutcome {
+        status: status,
+        location_kind: SRC_LOC_NONE,
+        ptr_kind: 0u8,
+        register_id: 0u32,
+        stack_byte_offset: 0u32,
+        alignment: 0u16
+    }
+}
+
+public machine empty_parameter_home(
+) -> ParameterHomeRecord {
+    ParameterHomeRecord {
+        slot_id: 0u64,
+        structural_type: 0u64,
+        location_kind: SRC_LOC_NONE,
+        ptr_kind: 0u8,
+        register_id: 0u32,
+        stack_byte_offset: 0u32,
+        alignment: 0u16,
+        indirect: false
+    }
+}
+
+public machine indirect_pointer_supports_copy(
+    ptr_kind: u8,
+    stack_byte_offset: u32,
+    alignment: u16
+) -> bool {
+    match ptr_kind == PTR_REGISTER {
+        true -> true,
+        false -> ptr_kind == PTR_STACK && alignment == 8u16 && stack_byte_offset % 8u32 == 0u32
+    }
+}
+
+public machine opaque_borrow_transport(
+    decl_kind: u8,
+    access: u8
+) -> bool {
+    access != ICP_ACCESS_OWNED && (decl_kind == DECL_OPAQUE || decl_kind == DECL_BORROWING_OPAQUE)
+}
+
+machine all_locations_reg_or_stack(
+    locs: @[AbiLocationEntry],
+    idx: u64,
+    end: u64
+) -> bool
+    requires end <= locs.length
+    requires idx <= end
+    terminates by end - idx
+{
+    match idx < end {
+        false -> true,
+        true -> {
+            let loc: AbiLocationEntry = locs[idx];
+            match loc.kind == LOC_REGISTER || loc.kind == LOC_STACK {
+                false -> false,
+                true -> all_locations_reg_or_stack(locs, idx + 1u64, end)
+            }
+        }
+    }
+}
+
+public machine inline_owned_binding(
+    access: u8,
+    shape: ValueShapeSpec,
+    locs: @[AbiLocationEntry],
+    loc_start: u64,
+    loc_len: u64
+) -> bool
+    requires loc_start <= locs.length
+    requires loc_len <= locs.length - loc_start
+{
+    match access == ICP_ACCESS_OWNED {
+        false -> false,
+        true -> {
+            let empty_zero_int: bool = shape.class_kind == VAL_CLASS_INTEGER && shape.byte_size == 0u32 && shape.alignment == 1u16 && loc_len == 0u64;
+            match empty_zero_int {
+                true -> true,
+                false -> loc_len > 0u64 && all_locations_reg_or_stack(locs, loc_start, loc_start + loc_len)
+            }
+        }
+    }
+}
+
+machine shapes_equal(
+    a: ValueShapeSpec,
+    b: ValueShapeSpec
+) -> bool {
+    a.class_kind == b.class_kind && a.byte_size == b.byte_size && a.alignment == b.alignment
+}
+
+machine locations_equal(
+    a: AbiLocationEntry,
+    b: AbiLocationEntry
+) -> bool {
+    a.kind == b.kind && a.register_id == b.register_id && a.value_byte_offset == b.value_byte_offset && a.byte_size == b.byte_size && a.stack_byte_offset == b.stack_byte_offset
+        && a.alignment == b.alignment && a.ptr_kind == b.ptr_kind && a.ptr_alignment == b.ptr_alignment && a.has_copy_stack_byte_offset == b.has_copy_stack_byte_offset
+        && a.copy_stack_byte_offset == b.copy_stack_byte_offset
+}
+
+machine location_slices_equal(
+    locs_a: @[AbiLocationEntry],
+    start_a: u64,
+    locs_b: @[AbiLocationEntry],
+    start_b: u64,
+    len: u64,
+    offset: u64
+) -> bool
+    requires start_a <= locs_a.length
+    requires len <= locs_a.length - start_a
+    requires start_b <= locs_b.length
+    requires len <= locs_b.length - start_b
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset < len {
+        false -> true,
+        true ->
+            match locations_equal(locs_a[start_a + offset], locs_b[start_b + offset]) {
+                false -> false,
+                true -> location_slices_equal(locs_a, start_a, locs_b, start_b, len, offset + 1u64)
+            }
+    }
+}
+
+public machine incoming_location(
+    access: u8,
+    shape: ValueShapeSpec,
+    locs: @[AbiLocationEntry],
+    loc_start: u64,
+    loc_len: u64,
+    decl_kind: u8
+) -> IncomingLocationOutcome
+    requires loc_start <= locs.length
+    requires loc_len <= locs.length - loc_start
+{
+    match access == ICP_ACCESS_OWNED {
+        true ->
+            match loc_len == 1u64 && loc_start < locs.length {
+                false -> err_incoming_loc(ICP_ERR_MISMATCH),
+                true -> {
+                    let loc: AbiLocationEntry = locs[loc_start];
+                    match loc.kind == LOC_INDIRECT && loc.has_copy_stack_byte_offset {
+                        false -> err_incoming_loc(ICP_ERR_MISMATCH),
+                        true ->
+                            match shape.class_kind == VAL_CLASS_INTEGER && loc.byte_size == shape.byte_size && loc.alignment == shape.alignment {
+                                false -> err_incoming_loc(ICP_ERR_MISMATCH),
+                                true ->
+                                    match loc.ptr_kind == PTR_REGISTER {
+                                        true ->
+                                            IncomingLocationOutcome {
+                                                status: ICP_OK,
+                                                location_kind: SRC_LOC_INCOMING_INDIRECT_POINTER,
+                                                ptr_kind: PTR_REGISTER,
+                                                register_id: loc.register_id,
+                                                stack_byte_offset: 0u32,
+                                                alignment: 0u16
+                                            },
+                                        false ->
+                                            match loc.ptr_kind == PTR_STACK {
+                                                true ->
+                                                    IncomingLocationOutcome {
+                                                        status: ICP_OK,
+                                                        location_kind: SRC_LOC_INCOMING_INDIRECT_STACK_POINTER,
+                                                        ptr_kind: PTR_STACK,
+                                                        register_id: 0u32,
+                                                        stack_byte_offset: loc.stack_byte_offset,
+                                                        alignment: loc.ptr_alignment
+                                                    },
+                                                false -> err_incoming_loc(ICP_ERR_MISMATCH)
+                                            }
+                                    }
+                            }
+                    }
+                }
+            },
+        false -> {
+            let scalar_descriptor: bool = shape.class_kind == VAL_CLASS_BORROWED_SCALAR_REF;
+            let opaque_pointer: bool = opaque_borrow_transport(decl_kind, access);
+            let opaque_shape_ok: bool = !opaque_pointer || (shape.class_kind == VAL_CLASS_INTEGER && shape.byte_size == 8u32 && shape.alignment == 8u16);
+            match opaque_shape_ok {
+                false -> err_incoming_loc(ICP_ERR_MISMATCH),
+                true -> {
+                    let ref_abi_ok: bool = opaque_pointer || shape.class_kind == VAL_CLASS_BORROWED_REF || (scalar_descriptor && shape.byte_size == 16u32
+                        && shape.alignment == 8u16);
+                    match ref_abi_ok {
+                        false -> err_incoming_loc(ICP_ERR_MISMATCH),
+                        true ->
+                            match loc_len == 1u64 && loc_start < locs.length {
+                                false -> err_incoming_loc(ICP_ERR_UNSUPPORTED),
+                                true -> {
+                                    let loc: AbiLocationEntry = locs[loc_start];
+                                    let out_loc_kind: u8 = match opaque_pointer {
+                                        true -> SRC_LOC_INCOMING_OPAQUE_POINTER,
+                                        false -> SRC_LOC_INCOMING_BORROWED_POINTER
+                                    };
+                                    match loc.kind == LOC_REGISTER && loc.value_byte_offset == 0u32 && loc.byte_size == 8u32 && !scalar_descriptor {
+                                        true ->
+                                            IncomingLocationOutcome {
+                                                status: ICP_OK,
+                                                location_kind: out_loc_kind,
+                                                ptr_kind: PTR_REGISTER,
+                                                register_id: loc.register_id,
+                                                stack_byte_offset: 0u32,
+                                                alignment: 0u16
+                                            },
+                                        false ->
+                                            match loc.kind == LOC_STACK && loc.value_byte_offset == 0u32 && loc.byte_size == 8u32 && loc.alignment == 8u16
+                                                    && !scalar_descriptor {
+                                                true ->
+                                                    IncomingLocationOutcome {
+                                                        status: ICP_OK,
+                                                        location_kind: out_loc_kind,
+                                                        ptr_kind: PTR_STACK,
+                                                        register_id: 0u32,
+                                                        stack_byte_offset: loc.stack_byte_offset,
+                                                        alignment: 8u16
+                                                    },
+                                                false -> {
+                                                    let indirect_ok: bool = loc.kind == LOC_INDIRECT && !loc.has_copy_stack_byte_offset && !opaque_pointer
+                                                        && loc.byte_size == shape.byte_size && loc.alignment == shape.alignment && indirect_pointer_supports_copy(
+                                                        loc.ptr_kind,
+                                                        loc.stack_byte_offset,
+                                                        loc.ptr_alignment
+                                                    );
+                                                    match indirect_ok {
+                                                        false -> err_incoming_loc(ICP_ERR_UNSUPPORTED),
+                                                        true ->
+                                                            IncomingLocationOutcome {
+                                                                status: ICP_OK,
+                                                                location_kind: out_loc_kind,
+                                                                ptr_kind: loc.ptr_kind,
+                                                                register_id: loc.register_id,
+                                                                stack_byte_offset: loc.stack_byte_offset,
+                                                                alignment: loc.ptr_alignment
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data IndexLookup [copy] {
+    found_count: u64;
+    index: u64;
+}
+
+machine find_first_decl(
+    decls: @[StructuralTypeDeclRow],
+    idx: u64,
+    type_id: u64
+) -> IndexLookup
+    requires idx <= decls.length
+    ensures result.found_count == 0u64 || result.index < decls.length
+    terminates by decls.length - idx
+{
+    match idx < decls.length {
+        false -> IndexLookup { found_count: 0u64, index: 0u64 },
+        true ->
+            match decls[idx].type_id == type_id {
+                true -> IndexLookup { found_count: 1u64, index: idx },
+                false -> find_first_decl(decls, idx + 1u64, type_id)
+            }
+    }
+}
+
+public machine parameter_location(
+    decls: @[StructuralTypeDeclRow],
+    param: IncomingParamRow,
+    locs: @[AbiLocationEntry]
+) -> IncomingLocationOutcome
+    requires param.loc_start <= locs.length
+    requires param.loc_len <= locs.length - param.loc_start
+{
+    let hit: IndexLookup = find_first_decl(decls, 0u64, param.structural_type);
+    match hit.found_count == 1u64 {
+        false -> err_incoming_loc(ICP_ERR_MISMATCH),
+        true -> incoming_location(param.access, param.shape, locs, param.loc_start, param.loc_len, decls[hit.index].shape_kind)
+    }
+}
+
+machine find_unique_param_for_slot(
+    params: @[IncomingParamRow],
+    idx: u64,
+    target_slot: u64,
+    found_count: u64,
+    found_idx: u64
+) -> IndexLookup
+    requires idx <= params.length
+    requires found_count == 0u64 || found_idx < params.length
+    ensures result.found_count != 1u64 || result.index < params.length
+    terminates by params.length - idx
+{
+    match idx < params.length {
+        false -> IndexLookup { found_count: found_count, index: found_idx },
+        true ->
+            match params[idx].slot_id == target_slot {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_unique_param_for_slot(params, idx + 1u64, target_slot, 1u64, idx),
+                        false -> IndexLookup { found_count: 2u64, index: 0u64 }
+                    },
+                false -> find_unique_param_for_slot(params, idx + 1u64, target_slot, found_count, found_idx)
+            }
+    }
+}
+
+public machine source_location(
+    has_structural_contract: bool,
+    params: @[IncomingParamRow],
+    decls: @[StructuralTypeDeclRow],
+    locs: @[AbiLocationEntry],
+    target_slot: u64
+) -> IncomingLocationOutcome {
+    match has_structural_contract {
+        false -> err_incoming_loc(ICP_ERR_MISMATCH),
+        true -> {
+            let hit: IndexLookup = find_unique_param_for_slot(params, 0u64, target_slot, 0u64, 0u64);
+            match hit.found_count == 1u64 {
+                false -> err_incoming_loc(ICP_ERR_MISMATCH),
+                true -> {
+                    let param: IncomingParamRow = params[hit.index];
+                    match param.loc_start <= locs.length && param.loc_len <= locs.length - param.loc_start {
+                        false -> err_incoming_loc(ICP_ERR_MISMATCH),
+                        true -> parameter_location(decls, param, locs)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine any_arg_borrowed_scalar_ref(
+    args: @[StructuralArgRow],
+    idx: u64
+) -> bool
+    requires idx <= args.length
+    terminates by args.length - idx
+{
+    match idx < args.length {
+        false -> false,
+        true -> {
+            let a: StructuralArgRow = args[idx];
+            match a.is_structural && a.shape.class_kind == VAL_CLASS_BORROWED_SCALAR_REF {
+                true -> true,
+                false -> any_arg_borrowed_scalar_ref(args, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine any_arg_is_structural(
+    args: @[StructuralArgRow],
+    idx: u64
+) -> bool
+    requires idx <= args.length
+    terminates by args.length - idx
+{
+    match idx < args.length {
+        false -> false,
+        true ->
+            match args[idx].is_structural {
+                true -> true,
+                false -> any_arg_is_structural(args, idx + 1u64)
+            }
+    }
+}
+
+machine matches_inline_owned_param(
+    params: @[IncomingParamRow],
+    param_locs: @[AbiLocationEntry],
+    arg: StructuralArgRow,
+    arg_src_locs: @[AbiLocationEntry],
+    idx: u64
+) -> bool
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    match idx < params.length {
+        false -> false,
+        true -> {
+            let p: IncomingParamRow = params[idx];
+            let bounds_ok: bool = p.loc_start <= param_locs.length && p.loc_len <= param_locs.length - p.loc_start && arg.src_loc_start <= arg_src_locs.length
+                && arg.src_loc_len <= arg_src_locs.length - arg.src_loc_start;
+            let hit: bool = match bounds_ok {
+                false -> false,
+                true ->
+                    p.slot_id == arg.slot_id && shapes_equal(p.shape, arg.src_shape) && p.loc_len == arg.src_loc_len && location_slices_equal(
+                        param_locs,
+                        p.loc_start,
+                        arg_src_locs,
+                        arg.src_loc_start,
+                        p.loc_len,
+                        0u64
+                    ) && inline_owned_binding(p.access, p.shape, param_locs, p.loc_start, p.loc_len)
+            };
+            match hit {
+                true -> true,
+                false -> matches_inline_owned_param(params, param_locs, arg, arg_src_locs, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_block_param(
+    block_params: @[BlockParamRow],
+    idx: u64,
+    block_id: u64,
+    slot_id: u64
+) -> IndexLookup
+    requires idx <= block_params.length
+    ensures result.found_count == 0u64 || result.index < block_params.length
+    terminates by block_params.length - idx
+{
+    match idx < block_params.length {
+        false -> IndexLookup { found_count: 0u64, index: 0u64 },
+        true -> {
+            let bp: BlockParamRow = block_params[idx];
+            match bp.block_id == block_id && bp.slot_id == slot_id {
+                true -> IndexLookup { found_count: 1u64, index: idx },
+                false -> find_block_param(block_params, idx + 1u64, block_id, slot_id)
+            }
+        }
+    }
+}
+
+machine has_borrowed_or_element_view_decl(
+    decls: @[StructuralTypeDeclRow],
+    idx: u64,
+    type_id: u64
+) -> bool
+    requires idx <= decls.length
+    terminates by decls.length - idx
+{
+    match idx < decls.length {
+        false -> false,
+        true -> {
+            let d: StructuralTypeDeclRow = decls[idx];
+            match d.type_id == type_id && (d.shape_kind == DECL_BORROWED_VIEW || d.shape_kind == DECL_ELEMENT_VIEW) {
+                true -> true,
+                false -> has_borrowed_or_element_view_decl(decls, idx + 1u64, type_id)
+            }
+        }
+    }
+}
+
+machine arg_blocks_publication(
+    arg: StructuralArgRow,
+    arg_dest_locs: @[AbiLocationEntry],
+    arg_src_locs: @[AbiLocationEntry],
+    has_structural_contract: bool,
+    params: @[IncomingParamRow],
+    param_locs: @[AbiLocationEntry],
+    block_params: @[BlockParamRow],
+    decls: @[StructuralTypeDeclRow]
+) -> bool {
+    match arg.is_structural {
+        false -> false,
+        true -> {
+            let dest_inline_owned: bool = match arg.dest_loc_start <= arg_dest_locs.length && arg.dest_loc_len <= arg_dest_locs.length - arg.dest_loc_start {
+                false -> true,
+                true -> inline_owned_binding(arg.access, arg.dest_shape, arg_dest_locs, arg.dest_loc_start, arg.dest_loc_len)
+            };
+            match dest_inline_owned {
+                true -> true,
+                false ->
+                    match arg.source_kind == ARG_SRC_STRUCTURAL_HOME {
+                        true -> true,
+                        false ->
+                            match arg.source_kind == ARG_SRC_ABI_BINDING {
+                                true -> has_structural_contract && matches_inline_owned_param(params, param_locs, arg, arg_src_locs, 0u64),
+                                false ->
+                                    match arg.source_kind == ARG_SRC_BLOCK_PARAMETER {
+                                        false -> false,
+                                        true ->
+                                            match has_structural_contract {
+                                                false -> true,
+                                                true -> {
+                                                    let hit: IndexLookup = find_block_param(block_params, 0u64, arg.src_block_id, arg.src_slot_id);
+                                                    match hit.found_count == 1u64 {
+                                                        false -> true,
+                                                        true -> {
+                                                            let bp: BlockParamRow = block_params[hit.index];
+                                                            bp.slot_id != arg.slot_id || bp.structural_type != arg.root_structural_type || bp.is_address_join
+                                                                || !has_borrowed_or_element_view_decl(decls, 0u64, arg.root_structural_type)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine any_arg_blocks_publication(
+    args: @[StructuralArgRow],
+    idx: u64,
+    arg_dest_locs: @[AbiLocationEntry],
+    arg_src_locs: @[AbiLocationEntry],
+    has_structural_contract: bool,
+    params: @[IncomingParamRow],
+    param_locs: @[AbiLocationEntry],
+    block_params: @[BlockParamRow],
+    decls: @[StructuralTypeDeclRow]
+) -> bool
+    requires idx <= args.length
+    terminates by args.length - idx
+{
+    match idx < args.length {
+        false -> false,
+        true ->
+            match arg_blocks_publication(args[idx], arg_dest_locs, arg_src_locs, has_structural_contract, params, param_locs, block_params, decls) {
+                true -> true,
+                false ->
+                    any_arg_blocks_publication(args, idx + 1u64, arg_dest_locs, arg_src_locs, has_structural_contract, params, param_locs, block_params, decls)
+            }
+    }
+}
+
+public machine is_published_call(
+    call: CallContractInput,
+    args: @[StructuralArgRow],
+    arg_dest_locs: @[AbiLocationEntry],
+    arg_src_locs: @[AbiLocationEntry],
+    has_structural_contract: bool,
+    params: @[IncomingParamRow],
+    param_locs: @[AbiLocationEntry],
+    block_params: @[BlockParamRow],
+    decls: @[StructuralTypeDeclRow]
+) -> bool {
+    match call.inline_depth != 0u64 || !call.has_direct_machine_target || !call.owner_is_operation || call.has_structural_result {
+        true -> false,
+        false ->
+            match any_arg_borrowed_scalar_ref(args, 0u64) {
+                true -> false,
+                false ->
+                    match any_arg_blocks_publication(args, 0u64, arg_dest_locs, arg_src_locs, has_structural_contract, params, param_locs, block_params, decls) {
+                        true -> false,
+                        false -> !call.has_result_binding || any_arg_is_structural(args, 0u64)
+                    }
+            }
+    }
+}
+
+data AppendU32Result [copy] {
+    ok: bool;
+    new_len: u64;
+}
+
+machine append_u32_if(
+    cond: bool,
+    buf: @mutable [u32],
+    len: u64,
+    value: u32
+) -> AppendU32Result
+    requires len <= buf.length
+    ensures result.new_len <= buf.length
+{
+    match cond {
+        false -> AppendU32Result { ok: true, new_len: len },
+        true ->
+            match len < buf.length {
+                false -> AppendU32Result { ok: false, new_len: len },
+                true -> {
+                    buf[len] = value;
+                    AppendU32Result { ok: true, new_len: len + 1u64 }
+                }
+            }
+    }
+}
+
+machine collect_owned_span_step(
+    accesses: @[OwnedMemoryAccessRow],
+    idx: u64,
+    operation: u64,
+    target_slot: u64,
+    out_extent: @mutable [u32],
+    extent_len: u64,
+    out_transfers: @mutable [u32],
+    transfers_len: u64
+) -> OwnedSpanOutcome
+    requires idx <= accesses.length
+    requires extent_len <= out_extent.length
+    requires transfers_len <= out_transfers.length
+    terminates by accesses.length - idx
+{
+    match idx < accesses.length {
+        false -> OwnedSpanOutcome {
+                status: ICP_OK,
+                extent_len: extent_len,
+                transfers_len: transfers_len
+            },
+        true -> {
+            let row: OwnedMemoryAccessRow = accesses[idx];
+            match row.origin_is_operation && row.origin_operation == operation && row.slot_id == target_slot {
+                false -> collect_owned_span_step(accesses, idx + 1u64, operation, target_slot, out_extent, extent_len, out_transfers, transfers_len),
+                true -> {
+                    let add_extent: bool = row.role != MEM_ROLE_ADDRESS_OUTGOING;
+                    let add_transfer: bool = row.role == MEM_ROLE_READ_TARGET || row.role == MEM_ROLE_WRITE_OUTGOING;
+                    let ext_res: AppendU32Result = append_u32_if(add_extent, out_extent, extent_len, row.instruction_id);
+                    match ext_res.ok {
+                        false -> OwnedSpanOutcome {
+                                status: ICP_ERR_OUTPUT_CAPACITY,
+                                extent_len: extent_len,
+                                transfers_len: transfers_len
+                            },
+                        true -> {
+                            let tr_res: AppendU32Result = append_u32_if(add_transfer, out_transfers, transfers_len, row.instruction_id);
+                            match tr_res.ok {
+                                false -> OwnedSpanOutcome {
+                                        status: ICP_ERR_OUTPUT_CAPACITY,
+                                        extent_len: ext_res.new_len,
+                                        transfers_len: transfers_len
+                                    },
+                                true ->
+                                    collect_owned_span_step(
+                                        accesses,
+                                        idx + 1u64,
+                                        operation,
+                                        target_slot,
+                                        out_extent,
+                                        ext_res.new_len,
+                                        out_transfers,
+                                        tr_res.new_len
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_owned_argument_span(
+    owner_is_operation: bool,
+    operation: u64,
+    target_slot: u64,
+    accesses: @[OwnedMemoryAccessRow],
+    out_extent: @mutable [u32],
+    out_transfers: @mutable [u32]
+) -> OwnedSpanOutcome {
+    match owner_is_operation {
+        false -> OwnedSpanOutcome {
+                status: ICP_ERR_MISMATCH,
+                extent_len: 0u64,
+                transfers_len: 0u64
+            },
+        true -> collect_owned_span_step(accesses, 0u64, operation, target_slot, out_extent, 0u64, out_transfers, 0u64)
+    }
+}
+
+machine collect_parameter_homes_step(
+    params: @[IncomingParamRow],
+    idx: u64,
+    param_locs: @[AbiLocationEntry],
+    decls: @[StructuralTypeDeclRow],
+    out_homes: @mutable [ParameterHomeRecord],
+    home_count: u64
+) -> ParameterHomesOutcome
+    requires idx <= params.length
+    requires home_count <= out_homes.length
+    terminates by params.length - idx
+{
+    match idx < params.length {
+        false -> ParameterHomesOutcome { status: ICP_OK, home_count: home_count },
+        true -> {
+            let p: IncomingParamRow = params[idx];
+            match p.loc_start <= param_locs.length && p.loc_len <= param_locs.length - p.loc_start {
+                false -> ParameterHomesOutcome { status: ICP_ERR_MISMATCH, home_count: home_count },
+                true ->
+                    match inline_owned_binding(p.access, p.shape, param_locs, p.loc_start, p.loc_len) {
+                        true -> collect_parameter_homes_step(params, idx + 1u64, param_locs, decls, out_homes, home_count),
+                        false -> {
+                            let loc: IncomingLocationOutcome = parameter_location(decls, p, param_locs);
+                            match loc.status == ICP_OK {
+                                false -> ParameterHomesOutcome { status: loc.status, home_count: home_count },
+                                true ->
+                                    match home_count < out_homes.length {
+                                        false -> ParameterHomesOutcome { status: ICP_ERR_OUTPUT_CAPACITY, home_count: home_count },
+                                        true -> {
+                                            out_homes[home_count] = ParameterHomeRecord {
+                                                slot_id: p.slot_id,
+                                                structural_type: p.structural_type,
+                                                location_kind: loc.location_kind,
+                                                ptr_kind: loc.ptr_kind,
+                                                register_id: loc.register_id,
+                                                stack_byte_offset: loc.stack_byte_offset,
+                                                alignment: loc.alignment,
+                                                indirect: true
+                                            };
+                                            collect_parameter_homes_step(params, idx + 1u64, param_locs, decls, out_homes, home_count + 1u64)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine collect_parameter_homes(
+    is_hardware_entry: bool,
+    has_structural_contract: bool,
+    params: @[IncomingParamRow],
+    param_locs: @[AbiLocationEntry],
+    decls: @[StructuralTypeDeclRow],
+    out_homes: @mutable [ParameterHomeRecord]
+) -> ParameterHomesOutcome {
+    match is_hardware_entry || !has_structural_contract {
+        true -> ParameterHomesOutcome { status: ICP_OK, home_count: 0u64 },
+        false -> collect_parameter_homes_step(params, 0u64, param_locs, decls, out_homes, 0u64)
+    }
+}
