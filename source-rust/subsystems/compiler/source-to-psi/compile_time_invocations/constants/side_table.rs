@@ -269,12 +269,9 @@ pub fn resolve_array_extent_from_side_tables(
             }
         }
         FixedArrayExtent::Expression {
-            type_reference_slot,
-            ..
+            expression_slot, ..
         } => {
-            let value = context
-                .prepared
-                .expression_const_value(type_reference_slot)?;
+            let value = context.prepared.expression_const_value(expression_slot)?;
             match value {
                 PreparedConstValue::Uint(length) => Some(length),
                 PreparedConstValue::Int(length) => u64::try_from(length).ok(),

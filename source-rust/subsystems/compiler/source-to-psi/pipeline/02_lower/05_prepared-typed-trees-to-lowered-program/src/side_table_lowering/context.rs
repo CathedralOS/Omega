@@ -168,6 +168,9 @@ pub(crate) struct SideTableContext<'a> {
     state_machines: Vec<(MachineSource, Option<SpecId>, String, MachineId)>,
     /// Flat lookup from declared domain `(symbol_id, name, item_handle)`.
     domain_items: Vec<(u32, String, ItemHandle)>,
+    pub(super) nominal: Vec<crate::qualifications::NominalApplication>,
+    nominal_indices: Vec<Vec<CanonicalGenericArg>>,
+    pub(super) boundary_method: Option<syntax_trees::item::StateSignatureHandle>,
     /// Flat lookup from `Item::Const` name to `ItemHandle` (fallback when symbol_const_value is absent).
     const_items: Vec<(String, ItemHandle)>,
     /// Active `Item::Data` symbols currently being materialized (cycle guard for proof-only recursive types).
@@ -271,6 +274,9 @@ impl<'a> SideTableContext<'a> {
             shared_byte_view_record: None,
             state_machines: Vec::new(),
             domain_items: Vec::new(),
+            nominal: Vec::new(),
+            nominal_indices: Vec::new(),
+            boundary_method: None,
             const_items: Vec::new(),
             materializing_data_symbols: Vec::new(),
             method_machines: Vec::new(),
@@ -2150,6 +2156,176 @@ impl<'a> SideTableContext<'a> {
             })
     }
 
+    fn nominal_index_label(&self, index: &CanonicalGenericArg) -> Option<String> {
+        let (symbol, nested) = match index {
+            CanonicalGenericArg::Raw(raw) => {
+                let ty = TypeId::new(*raw)?;
+                let row = self.typed.type_pool.row(ty)?;
+                match row.kind {
+                    TypeKind::Data => (row.data_first, None),
+                    TypeKind::Int => {
+                        return self.integer_type(ty).map(|integer| format!("{integer:?}"));
+                    }
+                    TypeKind::Bool => return Some("bool".to_owned()),
+                    _ => return None,
+                }
+            }
+            CanonicalGenericArg::GenericInstance { owner_symbol, args } => {
+                (*owner_symbol, Some(args))
+            }
+            CanonicalGenericArg::ConstU64(_) => return None,
+        };
+        let Item::Data(data) = self.syntax.items.item(self.item_for_symbol(symbol)?) else {
+            return None;
+        };
+        let mut label = data.name.as_str(self.syntax).to_owned();
+        if let Some(args) = nested {
+            let labels = args
+                .iter()
+                .map(|argument| self.nominal_index_label(argument))
+                .collect::<Option<Vec<_>>>()?;
+            label.push_str(&format!("<{}>", labels.join(",")));
+        }
+        Some(label)
+    }
+
+    /// A marker on a record is a declared qualification, even when there is
+    /// no arithmetic predicate to expand. Use the same application for a cast,
+    /// a field, and a specialized formal or result.
+    pub(super) fn nominal_instance(
+        &mut self,
+        machine: MachineId,
+        carrier: StructuralTypeId,
+        name: &str,
+        arguments: arena::HandleSpan<TypeReferenceHandle>,
+        specialization: &[u32],
+    ) -> Checked<Option<crate::body::DomainInstance>> {
+        let syntax = self.syntax;
+        let invalid = || {
+            refuse(
+                machine,
+                Construct::Machine,
+                Unserved::Type("unresolved nominal domain application"),
+            )
+        };
+        let mut matches = self.domain_items.iter().filter(|(_, declared, _)| {
+            declared == name || declared.rsplit("::").next() == Some(name)
+        });
+        let Some(&(symbol, _, handle)) = matches.next() else {
+            return Ok(None);
+        };
+        let Item::Domain(definition) = syntax.items.item(handle) else {
+            return Err(invalid());
+        };
+        if !definition.facts.is_empty()
+            || syntax
+                .items
+                .type_parameters(definition.type_parameters)
+                .iter()
+                .any(|param| !matches!(param.kind, syntax_trees::item::TypeParameterKind::Type))
+        {
+            return Ok(None);
+        }
+        if symbol == 0
+            || matches.next().is_some()
+            || definition.access_policy.is_some()
+            || definition.classification.is_some()
+            || definition.predicate_presence != language_core::DomainPredicatePresence::Absent
+            || definition.cleanup_selection.is_some()
+            || definition.alias.is_some()
+        {
+            return Err(invalid());
+        }
+        let subject = self
+            .type_reference_type(definition.target_type)
+            .ok_or_else(invalid)?;
+        let subject_row = self.typed.type_pool.row(subject).ok_or_else(invalid)?;
+        if subject_row.kind != TypeKind::Data
+            || self.record_for_symbol(subject_row.data_first) != Some(carrier)
+        {
+            return Err(invalid());
+        }
+        let indices = syntax.type_references.type_reference_handles(arguments);
+        if indices.len()
+            != syntax
+                .type_references
+                .type_reference_handles(definition.index_arguments)
+                .len()
+        {
+            return Err(invalid());
+        }
+        let mut arguments = Vec::with_capacity(indices.len());
+        for &reference in indices {
+            let argument = self.type_reference_type(reference).ok_or_else(invalid)?;
+            // The trait receiver and its method each have a zero-based binder.
+            let bindings = if let Some(handle) = self.boundary_method
+                && let syntax_trees::types::TypeReferenceNode::Named(name) =
+                    syntax.type_references.type_reference(reference)
+                && self.typed.type_pool.kind(argument) == Some(TypeKind::GenericParam)
+                && let parameters = syntax
+                    .items
+                    .type_parameters(syntax.items.state_signature(handle).type_parameters)
+                && parameters
+                    .iter()
+                    .any(|param| param.name.as_str(syntax) == name.as_str(syntax))
+            {
+                specialization
+                    .get(
+                        specialization
+                            .len()
+                            .checked_sub(parameters.len())
+                            .ok_or_else(invalid)?..,
+                    )
+                    .ok_or_else(invalid)?
+            } else {
+                specialization
+            };
+            let (canonical, _) = self.canonicalize_generic_arg(argument.raw(), bindings, 0);
+            arguments.push(canonical);
+        }
+        let declaration = symbols::SymbolHandle::from_parts(symbol, 1);
+        if let Some(position) = self.nominal.iter().enumerate().position(|(position, row)| {
+            row.instance.declaration == declaration
+                && row.carrier == carrier
+                && self.nominal_indices[position] == arguments
+        }) {
+            return Ok(Some(self.nominal[position].instance));
+        }
+        let identity = u32::try_from(self.nominal.len() + 1).map_err(|_| invalid())?;
+        let instance = crate::body::DomainInstance {
+            declaration,
+            identity: semantic_vocabulary::SemanticDomainId(identity),
+        };
+        let subject = self
+            .records
+            .get(carrier)
+            .ok_or_else(invalid)?
+            .identity
+            .clone();
+        let labels = arguments
+            .iter()
+            .map(|index| self.nominal_index_label(index))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(invalid)?;
+        let label = format!(
+            "{subject}::{}<{}>",
+            definition.name.as_str(syntax),
+            labels.join(",")
+        );
+        if self.nominal.iter().any(|row| row.identity == label) {
+            return Err(invalid());
+        }
+        self.nominal
+            .push(crate::qualifications::NominalApplication {
+                instance,
+                carrier,
+                identity: label,
+                subject,
+            });
+        self.nominal_indices.push(arguments);
+        Ok(Some(instance))
+    }
+
     pub(crate) fn bind_domain(&mut self, symbol_id: u32, name: String, item_handle: ItemHandle) {
         self.domain_items.push((symbol_id, name, item_handle));
     }
@@ -3035,6 +3211,31 @@ impl<'a> SideTableContext<'a> {
             }
         }
         let base = self.lower_type(machine_id, type_id, spec_type_args)?;
+        if let Some(ValueType::Record(carrier, mut qualification, regions)) = base
+            && type_reference.is_valid()
+            && let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } =
+                self.syntax.type_references.type_reference(type_reference)
+        {
+            for constraint in self.syntax.type_references.constraints(*constraints) {
+                if let Some(instance) = self.nominal_instance(
+                    machine_id,
+                    carrier,
+                    constraint.name.as_str(self.syntax),
+                    constraint.arguments,
+                    spec_type_args,
+                )? {
+                    qualification.domains =
+                        qualification.domains.with(instance).ok_or_else(|| {
+                            refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type("invalid nominal domain set"),
+                            )
+                        })?;
+                }
+            }
+            return Ok(Some(ValueType::Record(carrier, qualification, regions)));
+        }
         if let (Some(ty), Some(policy)) = (base, self.policy_for_type_reference(type_reference)) {
             Ok(ty.qualified(Qualification::of_policy(policy)).or(Some(ty)))
         } else {
@@ -3798,51 +3999,22 @@ impl<'a> SideTableContext<'a> {
                 })?
             }
             FixedArrayExtent::Expression {
-                type_reference_slot,
-                ..
+                expression_slot, ..
             } => {
-                let from_prepared = |val: PreparedConstValue| match val {
-                    PreparedConstValue::Uint(length) => Some(length),
-                    PreparedConstValue::Int(length) if length >= 0 => Some(length as u64),
-                    _ => None,
-                };
                 let resolved_expr = self
                     .prepared
-                    .expression_const_value(type_reference_slot)
-                    .and_then(from_prepared)
+                    .expression_const_value(expression_slot)
+                    .and_then(|value| match value {
+                        PreparedConstValue::Uint(length) => Some(length),
+                        PreparedConstValue::Int(length) => u64::try_from(length).ok(),
+                        _ => None,
+                    })
                     .or_else(|| {
-                        self.syntax.type_references.iter_type_references().find_map(
-                                |(tr_handle, tr_node)| {
-                                    if self.dense_index.type_reference_slot(tr_handle)
-                                        != Some(type_reference_slot)
-                                    {
-                                        return None;
-                                    }
-                                    let expr_handle = match tr_node {
-                                    syntax_trees::types::TypeReferenceNode::FixedArray {
-                                        length:
-                                            syntax_trees::types::FixedArrayLength::Expression(
-                                                length_tr,
-                                            ),
-                                        ..
-                                    } => match self
-                                        .syntax
-                                        .type_references
-                                        .type_reference(*length_tr)
-                                    {
-                                        syntax_trees::types::TypeReferenceNode::ConstExpression(
-                                            expr_handle,
-                                        ) => *expr_handle,
-                                        _ => return None,
-                                    },
-                                    syntax_trees::types::TypeReferenceNode::ConstExpression(
-                                        expr_handle,
-                                    ) => *expr_handle,
-                                    _ => return None,
-                                };
-                                    self.evaluate_const_u64_expression(expr_handle, true, 0)
-                                },
-                            )
+                        let handle = self
+                            .dense_index
+                            .expressions
+                            .handle_at(expression_slot as usize)?;
+                        self.evaluate_const_u64_expression(handle, true, 0)
                     });
                 resolved_expr.ok_or_else(|| {
                     refuse(

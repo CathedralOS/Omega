@@ -697,6 +697,49 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let ValueType::Record(ref_rec_id, _, _) = expected_ty else {
             return false;
         };
+        // A direct mutable slice parameter carries permission on the slot.
+        // A stored view must carry it in the descriptor. Reborrow the exact
+        // element type so lowering emits the loan and its handback.
+        if let ExpressionKind::Slot(slot) = value.kind
+            && self.scope.borrowed_access(slot) == Some(language_core::ReferenceAccess::Mutable)
+            && let Some(ValueType::Record(actual, qualification, regions)) = value.result
+            && qualification == expected_ty.qualification()
+            && let (
+                Some(StorageShape::ElementView {
+                    element,
+                    qualification: held,
+                    access: None,
+                }),
+                Some(StorageShape::ElementView {
+                    element: wanted,
+                    qualification: requested,
+                    access: Some(terminal_psi::StructuralAccess::MutableBorrow),
+                }),
+            ) = (
+                self.context.records.get(actual).map(|record| &record.shape),
+                self.context
+                    .records
+                    .get(ref_rec_id)
+                    .map(|record| &record.shape),
+            )
+            && element == wanted
+            && held == requested
+        {
+            let base = Expression {
+                kind: ExpressionKind::Slot(slot),
+                result: value.result,
+                source: value.source,
+                call_context: value.call_context.take(),
+            };
+            value.kind = ExpressionKind::CollectionView {
+                base: Box::new(base),
+                access: language_core::ReferenceAccess::Mutable,
+                element: *element,
+                contract: None,
+            };
+            value.result = Some(ValueType::Record(ref_rec_id, qualification, regions));
+            return true;
+        }
         let Some(StorageShape::Reference {
             access: ref_access, ..
         }) = self.context.records.get(ref_rec_id).map(|rec| &rec.shape)
@@ -1519,6 +1562,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             Some(value_type),
                         )?,
                     };
+                    if let ValueType::Record(_, expected, _) = value_type
+                        && let Some(ValueType::Record(_, actual, _)) = init_expr.result
+                        && expected.domains != actual.domains
+                    {
+                        return Err(crate::reject(
+                            self.machine_id,
+                            init_expr.source,
+                            "domain indices must match the local declaration",
+                        ));
+                    }
                     if let ValueType::Record(record, ..) = value_type
                         && self
                             .context
@@ -3671,7 +3724,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     && self
                         .context
                         .domain_definition_by_name(name.as_str(self.context.syntax))
-                        .is_some_and(|domain| domain.facts.is_empty())
+                        .is_some_and(|domain| {
+                            domain.facts.is_empty()
+                                && self
+                                    .context
+                                    .syntax
+                                    .items
+                                    .type_parameters(domain.type_parameters)
+                                    .iter()
+                                    .any(|param| {
+                                        matches!(
+                                            param.kind,
+                                            syntax_trees::item::TypeParameterKind::Const { .. }
+                                        )
+                                    })
+                        })
                 {
                     return self.remove_marker(&cast);
                 }
@@ -3729,6 +3796,86 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     });
                 }
                 let mut operand = self.lower_expression(cast.value)?;
+                if let language_core::cast_form::CastForm::Entry(entry) = cast.form
+                    && let Some(ValueType::Record(carrier, mut qualification, regions)) =
+                        operand.result
+                    && let Some(name) = self
+                        .context
+                        .syntax
+                        .expressions
+                        .identifier_path_members(cast.semantic_domain)
+                        .last()
+                    && let Some(instance) = self.context.nominal_instance(
+                        self.machine_id,
+                        carrier,
+                        name.as_str(self.context.syntax),
+                        cast.semantic_domain_arguments,
+                        self.spec_type_args,
+                    )?
+                {
+                    qualification.domains = match entry.kind {
+                        language_core::cast_form::CastEntryKind::Add => {
+                            qualification.domains.with(instance)
+                        }
+                        language_core::cast_form::CastEntryKind::Remove => {
+                            qualification.domains.without(instance)
+                        }
+                        language_core::cast_form::CastEntryKind::Keep => qualification
+                            .domains
+                            .contains(instance)
+                            .then_some(qualification.domains),
+                    }
+                    .ok_or_else(|| self.index_error())?;
+                    let result = Some(ValueType::Record(carrier, qualification, regions));
+                    // Requalify the descriptor, not the owned backing place.
+                    if let ExpressionKind::Borrow { access, .. } = &operand.kind {
+                        if *access != language_core::ReferenceAccess::Shared
+                            || entry.kind != language_core::cast_form::CastEntryKind::Remove
+                        {
+                            return Err(self.index_error());
+                        }
+                        let backing = operand.result.ok_or_else(|| self.index_error())?;
+                        let descriptor = self.context.intern_reference_record(
+                            self.machine_id,
+                            backing,
+                            terminal_psi::StructuralAccess::SharedBorrow,
+                        )?;
+                        operand.result = Some(ValueType::Record(
+                            descriptor,
+                            backing.qualification(),
+                            regions,
+                        ));
+                        let parent = Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Requalify(Box::new(operand)),
+                            result: Some(ValueType::Record(descriptor, qualification, regions)),
+                            source,
+                        };
+                        let place = Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Referent(Box::new(parent)),
+                            result,
+                            source,
+                        };
+                        return Ok(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Borrow {
+                                access: language_core::ReferenceAccess::Shared,
+                                place: Box::new(place),
+                                home: None,
+                                window: None,
+                            },
+                            result,
+                            source,
+                        });
+                    }
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Requalify(Box::new(operand)),
+                        result,
+                        source,
+                    });
+                }
                 let target_type = match result_type {
                     Some(ty) => Some(ty),
                     None => {
@@ -5140,7 +5287,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         home,
                         window: None,
                     },
-                    result: result_type.or(place_result),
+                    result: match place_result {
+                        Some(ValueType::Record(_, qualification, _))
+                            if !qualification.domains.is_empty() =>
+                        {
+                            place_result
+                        }
+                        _ => result_type.or(place_result),
+                    },
                     source,
                 })
             }

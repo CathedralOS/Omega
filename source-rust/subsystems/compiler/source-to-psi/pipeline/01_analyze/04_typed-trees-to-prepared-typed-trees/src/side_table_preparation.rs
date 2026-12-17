@@ -134,6 +134,16 @@ pub fn prepare_syntax_side_table_with_options(
     // Pass 2: Evaluate compile-time constants with cycle detection and checked arithmetic.
     evaluate_all_constants(syntax, dense_index, resolved, typed, &index, &mut prepared);
 
+    prepare_called_extents(
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        &index,
+        options.explicit_provider_bindings,
+        &mut prepared,
+    );
+
     // Pass 2.5: Prepare domain schemas and fold constant expressions inside domain predicates.
     prepare_domain_predicates(syntax, dense_index, resolved, typed, &index, &mut prepared);
 
@@ -1836,6 +1846,305 @@ fn evaluate_const_symbol(
         prepared.record_symbol_const(symbol_id, value_id);
     }
     value_id
+}
+
+/// Only a closed chain of nullary, unconditional returns can be folded here.
+/// Keep each callee in the normal worklist for body and provider checking.
+fn extent_result(
+    syntax: &SyntaxTrees,
+    dense: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    index: &DeclarationIndex,
+    providers: &[ExplicitProviderBinding],
+    mut expression: ExpressionHandle,
+) -> Option<ExpressionHandle> {
+    let mut stack = Vec::new();
+    loop {
+        let ExpressionNode::Call(call) = syntax.expressions.expression(expression) else {
+            return Some(expression);
+        };
+        if !call.arguments.is_empty()
+            || !call.machine_arguments.is_empty()
+            || !call.target_is_static
+            || !call.callee.is_valid()
+            || !call.evidence_arguments.is_empty()
+            || !call.lifetime_arguments.is_empty()
+            || stack.contains(&expression)
+        {
+            return None;
+        }
+        stack.push(expression);
+        let ExpressionNode::Name {
+            members,
+            application: None,
+        } = syntax.expressions.expression(call.callee)
+        else {
+            return None;
+        };
+        let machine = match syntax.expressions.identifier_path_members(*members) {
+            [_] => {
+                let symbol = resolved
+                    .expression_symbol(dense, call.callee)
+                    .or_else(|| resolved.expression_symbol(dense, expression))?;
+                index.machine_syntax(syntax, index.machine_by_symbol(symbol.raw())?)?
+            }
+            [owner, method] => {
+                let mut traits = syntax
+                    .root_item_handles()
+                    .iter()
+                    .copied()
+                    .filter_map(|handle| {
+                        let Item::Trait(definition) = syntax.items.item(handle) else {
+                            return None;
+                        };
+                        (definition.is_boundary
+                            && definition.name.as_str(syntax) == owner.as_str(syntax))
+                        .then_some((handle, definition))
+                    });
+                let (handle, definition) = traits.next()?;
+                if traits.next().is_some() || !definition.type_parameters.is_empty() {
+                    return None;
+                }
+                let requirement = resolved.item_symbol(dense, handle)?.raw();
+                let mut selected = providers
+                    .iter()
+                    .filter(|row| row.requirement_symbol_id == requirement);
+                let provider = selected.next()?.provider_symbol_id;
+                if selected.any(|row| row.provider_symbol_id != provider) {
+                    return None;
+                }
+                let implementation =
+                    syntax.root_item_handles().iter().copied().find(|&handle| {
+                        resolved
+                            .item_symbol(dense, handle)
+                            .is_some_and(|symbol| symbol.raw() == provider)
+                    })?;
+                let Item::Conformance(conformance) = syntax.items.item(implementation) else {
+                    return None;
+                };
+                if conformance.trait_name.as_str(syntax) != owner.as_str(syntax)
+                    || !conformance.type_parameters.is_empty()
+                {
+                    return None;
+                }
+                let mut methods = syntax
+                    .items
+                    .conformance_members(conformance.members)
+                    .iter()
+                    .filter_map(|member| {
+                        let ConformanceMember::Machine(machine) = member else {
+                            return None;
+                        };
+                        (machine.name.as_str(syntax) == method.as_str(syntax)).then_some(machine)
+                    });
+                let selected = methods.next()?;
+                if methods.next().is_some() {
+                    return None;
+                }
+                selected
+            }
+            _ => return None,
+        };
+        let [entry] = syntax.items.state_handles(machine.states) else {
+            return None;
+        };
+        let state = syntax.items.state(*entry);
+        if machine.bodyless
+            || machine.boundary
+            || machine.blocks
+            || machine.suspends
+            || !machine.invokes.is_empty()
+            || !machine.service_reaches.is_empty()
+            || !machine.contracts.is_empty()
+            || !state.contracts.is_empty()
+            || !machine.type_parameters.is_empty()
+            || !state.parameters.is_empty()
+            || !state.return_type.is_valid()
+            || !matches!(syntax.type_references.type_reference(state.return_type), TypeReferenceNode::Named(name) if name.as_str(syntax) == "u64")
+        {
+            return None;
+        }
+        let [statement] = syntax.items.statements(state.statements) else {
+            return None;
+        };
+        expression = match syntax.statements.statement(*statement) {
+            StatementNode::Expression(value) => *value,
+            StatementNode::Transition(transition)
+                if matches!(transition.guard, TransitionGuardNode::Always)
+                    && transition.patterns.is_empty()
+                    && !transition.continuation.is_valid() =>
+            {
+                match syntax.statements.transition_target(transition.target) {
+                    syntax_trees::statement::TransitionTargetNode::Value(value) => *value,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+    }
+}
+
+fn prepare_called_extents(
+    syntax: &SyntaxTrees,
+    dense: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    index: &DeclarationIndex,
+    providers: &[ExplicitProviderBinding],
+    prepared: &mut PreparedSideTable,
+) {
+    let mut settled = false;
+    for (_, reference) in syntax.type_references.iter_type_references() {
+        let TypeReferenceNode::FixedArray {
+            length: FixedArrayLength::Expression(length),
+            ..
+        } = reference
+        else {
+            continue;
+        };
+        let TypeReferenceNode::ConstExpression(expression) =
+            syntax.type_references.type_reference(*length)
+        else {
+            continue;
+        };
+        if matches!(
+            syntax.expressions.expression(*expression),
+            ExpressionNode::Call(_)
+        ) && let Some(slot) = dense.expression_slot(*expression)
+            && let Some(result) =
+                extent_result(syntax, dense, resolved, index, providers, *expression)
+            && let Some(value) = evaluate_const_expression(
+                syntax, dense, resolved, typed, index, prepared, result, false, 0,
+            )
+            && matches!(
+                prepared.const_value(value),
+                Some(PreparedConstValue::Uint(_))
+            )
+        {
+            prepared.record_expression_const(slot, value);
+            settled = true;
+        }
+    }
+
+    if !settled {
+        return;
+    }
+    // Byte-aligned fields require no target-dependent padding.
+    // Resolve observations in contracts and bodies from the same prepared length.
+    for (handle, node) in syntax.expressions.iter_expressions() {
+        let ExpressionNode::Call(call) = node else {
+            continue;
+        };
+        let Some(slot) = dense.expression_slot(handle) else {
+            continue;
+        };
+        if let Some(bytes) =
+            byte_aligned_record_size(syntax, dense, resolved, typed, prepared, call)
+        {
+            let value = prepared.push_const_value(PreparedConstValue::Uint(bytes));
+            prepared.record_expression_const(slot, value);
+        }
+    }
+}
+
+fn byte_aligned_record_size(
+    syntax: &SyntaxTrees,
+    dense: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    prepared: &PreparedSideTable,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> Option<u64> {
+    if call.receiver.is_valid() || !call.arguments.is_empty() || !call.callee.is_valid() {
+        return None;
+    }
+    let ExpressionNode::Name {
+        members,
+        application,
+    } = syntax.expressions.expression(call.callee)
+    else {
+        return None;
+    };
+    let [name] = syntax.expressions.identifier_path_members(*members) else {
+        return None;
+    };
+    if name.as_str(syntax) != "size_of" {
+        return None;
+    }
+    let args = if call.machine_arguments.is_empty() {
+        &application.as_ref()?.arguments
+    } else {
+        &call.machine_arguments
+    };
+    let [argument] = args.as_ref() else {
+        return None;
+    };
+    let symbol = if argument.type_reference.is_valid() {
+        resolved.type_symbol(dense, argument.type_reference)
+    } else {
+        None
+    };
+    let mut candidates = syntax
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter_map(|handle| {
+            let Item::Data(data) = syntax.items.item(handle) else {
+                return None;
+            };
+            if let Some(symbol) = symbol {
+                (resolved.item_symbol(dense, handle) == Some(symbol)).then_some(data)
+            } else {
+                let [ident] = argument.path.as_ref() else {
+                    return None;
+                };
+                (data.name.as_str(syntax) == ident.as_str(syntax)).then_some(data)
+            }
+        });
+    let data = candidates.next()?;
+    if candidates.next().is_some() || !data.type_parameters.is_empty() || data.quotient.is_some() {
+        return None;
+    }
+    let mut bytes = 0u64;
+    let mut observed_extent = false;
+    for member in syntax.items.data_members(data.members) {
+        let DataMember::Field(field) = member else {
+            return None;
+        };
+        if field.relevance == language_core::BindingRelevance::Erased {
+            continue;
+        }
+        let field_type =
+            typed.type_reference_type(dense.type_reference_slot(field.type_reference)?)?;
+        let row = typed.type_pool.row(field_type)?;
+        // Only byte-aligned fields have target-independent aggregate size
+        // without needing a target layout plan.
+        let (element, count) = if row.kind == TypeKind::Array {
+            let count = match typed.type_pool.array_extent(field_type) {
+                FixedArrayExtent::Expression {
+                    expression_slot, ..
+                } => {
+                    let PreparedConstValue::Uint(count) =
+                        prepared.expression_const_value(expression_slot)?
+                    else {
+                        return None;
+                    };
+                    observed_extent = true;
+                    count
+                }
+                FixedArrayExtent::Literal(count) => count,
+                _ => return None,
+            };
+            (TypeId::new(row.data_first)?, count)
+        } else {
+            (field_type, 1)
+        };
+        if primitive_layout_bytes(element, typed) != Some(1) {
+            return None;
+        }
+        bytes = bytes.checked_add(count)?;
+    }
+    observed_extent.then_some(bytes)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -3176,6 +3176,17 @@ fn register_specialized_generic_boundary_methods(
                     path[path.len() - 2].as_str(context.syntax),
                     path[path.len() - 1].as_str(context.syntax),
                 )
+            } else if call.target_is_static
+                && call.receiver.is_valid()
+                && let syntax_trees::expression::ExpressionNode::TypeExpression(reference) =
+                    context.syntax.expressions.expression(call.receiver)
+                && let syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } =
+                    context.syntax.type_references.type_reference(*reference)
+            {
+                (
+                    base_name.as_str(context.syntax),
+                    call.target.as_str(context.syntax),
+                )
             } else if call.target_is_static {
                 let full = call.target.as_str(context.syntax);
                 full.rsplit_once("::")?
@@ -3255,6 +3266,34 @@ fn register_specialized_generic_boundary_methods(
                 .unwrap_or_default();
 
             let mut type_args: Vec<u32> = vec![0; total_params];
+            let receiver_args = if call.target_is_static
+                && call.receiver.is_valid()
+                && let syntax_trees::expression::ExpressionNode::TypeExpression(reference) =
+                    context.syntax.expressions.expression(call.receiver)
+                && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
+                    context.syntax.type_references.type_reference(*reference)
+            {
+                context
+                    .syntax
+                    .type_references
+                    .type_reference_handles(*arguments)
+            } else {
+                &[]
+            };
+            if receiver_args.len() > total_params {
+                continue;
+            }
+            for (position, &reference) in receiver_args.iter().enumerate() {
+                if let Some(raw) = context.type_reference_type(reference) {
+                    let concrete =
+                        substitute_caller_generic_param(context.typed, raw, &caller_spec_args);
+                    if context.typed.type_pool.kind(concrete)
+                        != Some(typed_trees::side_table::TypeKind::GenericParam)
+                    {
+                        type_args[position] = concrete.raw();
+                    }
+                }
+            }
             let mut const_overrides: Vec<(usize, u64)> = Vec::new();
             let mut satisfied_erased_const: Vec<bool> = vec![false; total_params];
 
@@ -3332,11 +3371,15 @@ fn register_specialized_generic_boundary_methods(
 
             // 1. Collect explicit static arguments (`Mark::record::<T>`, `CText::length::<4>`,
             // `BoundedValue::bound::<Maximum>`, `CallbackApply::apply::<identity>`).
-            for (idx, static_arg) in explicit_static_args.iter().enumerate() {
+            for (method_index, static_arg) in explicit_static_args.iter().enumerate() {
+                let idx = receiver_args.len() + method_index;
                 if idx >= total_params {
                     break;
                 }
-                let is_const_param = method_type_params.get(idx).copied().unwrap_or(false);
+                let is_const_param = method_type_params
+                    .get(method_index)
+                    .copied()
+                    .unwrap_or(false);
                 if let Some(lit) = &static_arg.const_literal
                     && let Some(val) = lit.value_u64()
                 {
@@ -3413,6 +3456,27 @@ fn register_specialized_generic_boundary_methods(
                         )
                     {
                         type_args[idx] = cid.raw();
+                        continue;
+                    }
+                }
+                if !is_const_param && let [name] = static_arg.path.as_ref() {
+                    let mut declarations = root_items.iter().filter_map(|&handle| {
+                        let Item::Data(data) = context.syntax.items.item(handle) else {
+                            return None;
+                        };
+                        if data.name.as_str(context.syntax) != name.as_str(context.syntax)
+                            || data.name.source_span().source_id != name.source_span().source_id
+                            || !data.type_parameters.is_empty()
+                        {
+                            return None;
+                        }
+                        let symbol = context.resolved.item_symbol(context.dense_index, handle)?;
+                        context.typed.symbol_type(symbol.zero_based_index() as u32)
+                    });
+                    if let Some(concrete) = declarations.next()
+                        && declarations.next().is_none()
+                    {
+                        type_args[idx] = concrete.raw();
                         continue;
                     }
                 }
@@ -3530,6 +3594,7 @@ fn register_specialized_generic_boundary_methods(
                 existing
             } else {
                 context.active_const_overrides = const_overrides.clone();
+                context.boundary_method = Some(sig_handle);
                 let lowered = register_boundary_trait_method(
                     context,
                     bootstrap_machine,
@@ -3538,6 +3603,7 @@ fn register_specialized_generic_boundary_methods(
                     sig_handle,
                     &type_args,
                 );
+                context.boundary_method = None;
                 context.active_const_overrides.clear();
                 let Some(id) = lowered else {
                     continue;

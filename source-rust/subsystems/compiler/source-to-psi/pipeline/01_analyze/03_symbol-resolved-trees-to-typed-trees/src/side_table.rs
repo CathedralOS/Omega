@@ -3944,14 +3944,11 @@ impl<'input> SideTableTyper<'input> {
                         } else if let TypeReferenceNode::ConstExpression(expr) =
                             self.ast.type_references.type_reference(*expression_ref)
                             && self.expression_references_const_generic_param(*expr, 0)
+                            && let Some(expression_slot) = self.dense_index.expression_slot(*expr)
                         {
-                            let type_reference_slot = self
-                                .dense_index
-                                .type_reference_slot(*expression_ref)
-                                .unwrap_or(0);
                             FixedArrayExtent::Expression {
                                 module_slot: 0,
-                                type_reference_slot,
+                                expression_slot,
                             }
                         } else if let TypeReferenceNode::ConstExpression(expr) =
                             self.ast.type_references.type_reference(*expression_ref)
@@ -3969,7 +3966,19 @@ impl<'input> SideTableTyper<'input> {
                                 );
                                 return None;
                             }
-                            FixedArrayExtent::Missing
+                            if matches!(
+                                self.ast.expressions.expression(*expr),
+                                ExpressionNode::Call(_)
+                            ) && let Some(expression_slot) =
+                                self.dense_index.expression_slot(*expr)
+                            {
+                                FixedArrayExtent::Expression {
+                                    module_slot: 0,
+                                    expression_slot,
+                                }
+                            } else {
+                                FixedArrayExtent::Missing
+                            }
                         } else {
                             FixedArrayExtent::Missing
                         }

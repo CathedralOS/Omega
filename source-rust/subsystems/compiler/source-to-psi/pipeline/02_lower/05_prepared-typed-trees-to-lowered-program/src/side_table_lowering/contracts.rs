@@ -770,6 +770,7 @@ pub(crate) fn lower_machine_contracts(
                 context,
                 &ensures_scope,
                 state_node.return_type,
+                signature.result,
                 &mut ensures_clauses,
             )?;
         }
@@ -1538,6 +1539,7 @@ fn expand_domain_constraints_on_scope(
     type_ref: syntax_trees::types::TypeReferenceHandle,
     self_scalar: Option<(ScalarTerm, ScalarType)>,
     self_structural: Option<(PlaceId, StructuralTypeId)>,
+    qualified: Option<ValueType>,
     out: &mut Vec<Proposition>,
 ) -> Checked<()> {
     let Some(constraints) = unwrap_constrained_type_reference(context, type_ref) else {
@@ -1574,7 +1576,18 @@ fn expand_domain_constraints_on_scope(
                 };
                 machine.spelling.is_some() && machine.name.as_str(context.syntax).contains(short)
             });
-            if !has_domain_operator {
+            let declared_on_carrier = self_structural.is_some_and(|(_, carrier)| {
+                context.nominal.iter().any(|application| {
+                    application.carrier == carrier
+                        && qualified.is_some_and(|ty| {
+                            ty.qualification().domains.contains(application.instance)
+                        })
+                        && context
+                            .domain_name_for_symbol(application.instance.declaration.arena_index())
+                            .is_some_and(|name| name.rsplit("::").next() == Some(short))
+                })
+            });
+            if !declared_on_carrier && !has_domain_operator {
                 return Err(refuse(
                     base_scope.machine_id,
                     Construct::Machine,
@@ -1665,13 +1678,22 @@ fn expand_formal_domain_predicates(
         }
         ValueType::Rigid(_) => (None, None),
     };
-    expand_domain_constraints_on_scope(context, scope, type_ref, self_scalar, self_structural, out)
+    expand_domain_constraints_on_scope(
+        context,
+        scope,
+        type_ref,
+        self_scalar,
+        self_structural,
+        Some(formal_ty),
+        out,
+    )
 }
 
 fn expand_result_domain_predicates(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
     type_ref: syntax_trees::types::TypeReferenceHandle,
+    result: Option<ValueType>,
     out: &mut Vec<Proposition>,
 ) -> Checked<()> {
     if !type_reference_has_non_policy_domain(context, type_ref) {
@@ -1681,7 +1703,15 @@ fn expand_result_domain_predicates(
         .result_value
         .map(|(value_id, scalar_ty)| (ScalarTerm::value(value_id, scalar_ty), scalar_ty));
     let self_structural = scope.result_place;
-    expand_domain_constraints_on_scope(context, scope, type_ref, self_scalar, self_structural, out)
+    expand_domain_constraints_on_scope(
+        context,
+        scope,
+        type_ref,
+        self_scalar,
+        self_structural,
+        result,
+        out,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3116,6 +3146,12 @@ fn lower_scalar_term(
     expected_scalar: Option<ScalarType>,
 ) -> Checked<(ScalarTerm, ScalarType)> {
     let node = context.syntax.expressions.expression(expr_handle).clone();
+    if matches!(node, ExpressionNode::Call(_))
+        && let Some(value) = context.effective_expression_const(None, expr_handle)
+        && let Some(term) = scalar_term_from_prepared_const(value, expected_scalar)
+    {
+        return Ok(term);
+    }
     match node {
         ExpressionNode::Boolean(value) => Ok((ScalarTerm::Boolean(value), ScalarType::Boolean)),
         ExpressionNode::Float(spelling) => {
@@ -5458,31 +5494,12 @@ fn resolve_array_extent_u64(
                     })
             }),
         FixedArrayExtent::Expression {
-            type_reference_slot,
-            ..
-        } => {
-            if let Some(val) = context.prepared.expression_const_value(type_reference_slot) {
-                return match val {
-                    PreparedConstValue::Uint(length) => Some(length),
-                    PreparedConstValue::Int(length) if length >= 0 => Some(length as u64),
-                    _ => None,
-                };
-            }
-            scope
-                .const_bindings
-                .iter()
-                .find_map(|(_, term, _)| match term {
-                    ScalarTerm::Integer {
-                        value: IntegerValue::Unsigned(v),
-                        ..
-                    } => u64::try_from(*v).ok(),
-                    ScalarTerm::Integer {
-                        value: IntegerValue::Signed(v),
-                        ..
-                    } if *v >= 0 => u64::try_from(*v).ok(),
-                    _ => None,
-                })
-        }
+            expression_slot, ..
+        } => match context.prepared.expression_const_value(expression_slot)? {
+            PreparedConstValue::Uint(length) => Some(length),
+            PreparedConstValue::Int(length) => u64::try_from(length).ok(),
+            _ => None,
+        },
         FixedArrayExtent::Missing => None,
     }
 }

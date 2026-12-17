@@ -197,7 +197,7 @@ pub enum FixedArrayExtent {
     },
     Expression {
         module_slot: u32,
-        type_reference_slot: u32,
+        expression_slot: u32,
     },
 }
 
@@ -260,9 +260,9 @@ const fn hash_array_extent(extent: FixedArrayExtent) -> u64 {
         }
         FixedArrayExtent::Expression {
             module_slot,
-            type_reference_slot,
+            expression_slot,
         } => mix_type_hash(
-            3 ^ mix_type_hash(((module_slot as u64) << 32) | (type_reference_slot as u64)),
+            3 ^ mix_type_hash(((module_slot as u64) << 32) | (expression_slot as u64)),
         ),
     }
 }
@@ -1428,7 +1428,7 @@ mod intern_index_tests {
                 TypeId::U64,
                 FixedArrayExtent::Expression {
                     module_slot: 3,
-                    type_reference_slot: 9,
+                    expression_slot: 9,
                 },
             )
             .unwrap();
@@ -1445,7 +1445,7 @@ mod intern_index_tests {
                 TypeId::U64,
                 FixedArrayExtent::Expression {
                     module_slot: 3,
-                    type_reference_slot: 9,
+                    expression_slot: 9,
                 },
             ),
             Some(expr_id)
@@ -1468,7 +1468,7 @@ mod intern_index_tests {
                 TypeId::U64,
                 FixedArrayExtent::Expression {
                     module_slot: 3,
-                    type_reference_slot: 9,
+                    expression_slot: 9,
                 },
             ),
             Some(expr_id)
