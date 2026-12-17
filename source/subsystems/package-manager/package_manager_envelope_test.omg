@@ -1,4 +1,10 @@
 use package_manager_envelope.omg as env;
+use package_manager_entrypoints.omg as pm_ep;
+use driver/driver.omg as pm_drv;
+use driver/build_edit.omg as pm_bedit;
+use driver/publication_recovery.omg as pm_precov;
+use driver/review_admission.omg as pm_radm;
+use driver/staged_entry.omg as pm_sentry;
 use {shapes_and_policy_validation}/boundary_shape_graph.omg as bsg;
 use {signature_and_declaration_validation}/declaration_and_boundary_validation.omg as dbv;
 
@@ -135,4 +141,61 @@ public machine test_wired_all_package_manager_submodules()
     // Negative twins: zero ordinal fails foreign locator; out-of-range walk root fails CSR walk.
     require_ok(!|env|::verify_all_package_manager_submodules_wired(0u16, true));
     require_ok(!|env|::verify_all_package_manager_submodules_wired(1u16, false));
+}
+
+public machine test_package_manager_entrypoints_wiring()
+    satisfies PackageManagerEnvelopeTests::run
+    crashes? Trap
+{
+    let disabled: |env|::PackageManagerEnvelopeResult = |pm_ep|::pm_validate_envelope(false);
+    require_ok(disabled.status == |env|::PM_ENVELOPE_ERR_DISABLED && disabled.checked_subpackages == 0u64);
+
+    require_ok(|pm_ep|::pm_is_lockfile_valid(|pm_drv|::LockfileStatus::Valid));
+    require_ok(!|pm_ep|::pm_is_lockfile_valid(|pm_drv|::LockfileStatus::InvalidFraming));
+    require_ok(|pm_ep|::pm_is_locked_project_inspection_mode(true));
+    require_ok(!|pm_ep|::pm_is_locked_project_inspection_mode(false));
+
+    let reason_msg: @[u8] = |pm_ep|::pm_manual_reason_message(|pm_bedit|::ManualReason::AcceptedRequestMissing);
+    require_ok(reason_msg.length > 0u64);
+
+    require_ok(|pm_ep|::pm_is_valid_git_revision("main"));
+    require_ok(!|pm_ep|::pm_is_valid_git_revision(""));
+
+    let empty_bytes: [u8; 0] = [];
+    let pub_act: |pm_precov|::Action = |pm_ep|::pm_publication_next_action(
+        |pm_precov|::Request::Begin,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        false,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        false,
+        @empty_bytes[..],
+        4096u64,
+        4096u64
+    );
+    let is_invalid_journal: bool = match pub_act {
+        |pm_precov|::Action::InvalidJournal -> true,
+        _ -> false
+    };
+    require_ok(is_invalid_journal);
+
+    let rev_state: |pm_radm|::ReviewState = |pm_ep|::pm_inspect_review_admission(
+        false,
+        false,
+        false,
+        @empty_bytes[..],
+        false,
+        @empty_bytes[..],
+        false,
+        @empty_bytes[..]
+    );
+    let is_missing_build: bool = match rev_state {
+        |pm_radm|::ReviewState::MissingBuild -> true,
+        _ -> false
+    };
+    require_ok(is_missing_build);
+
+    let staged: |pm_sentry|::StagedEntry = |pm_ep|::pm_staged_entry("pkg/build.omg", false);
+    require_ok(staged.parent_end == 3u64 && staged.name_start == 4u64 && staged.name_end == 13u64);
 }

@@ -1955,4 +1955,16 @@ public machine test_target_lowering_entrypoints(
     good_ctx.native_callbacks_psi = 1u64;
     good_ctx.installed_interrupts_psi = 1u64;
     require_ok(|tlep|::require_lowering_context(@good_ctx) == |tlo|::LERR_OK);
+
+    // calls/boundaries_and_callbacks
+    let empty_rows: [|bc|::AdmittedCallbackRow; 0] = [];
+    let empty_calls: [|bc|::RegistrarCallSite; 0] = [];
+    require_ok(|tlep|::validate_native_callback_arguments(@empty_rows[..], @empty_calls[..]) == 0u32);
+
+    // calls/coordination_and_signatures
+    let shape_a: |cs|::AbiShape = |cs|::AbiShape { class_kind: 1u8, byte_size: 8u32, alignment: 8u16 };
+    let shape_b: |cs|::AbiShape = |cs|::AbiShape { class_kind: 1u8, byte_size: 8u32, alignment: 8u16 };
+    let shape_c: |cs|::AbiShape = |cs|::AbiShape { class_kind: 1u8, byte_size: 4u32, alignment: 4u16 };
+    require_ok(|tlep|::abi_shape_eq(shape_a, shape_b));
+    require_ok(!|tlep|::abi_shape_eq(shape_a, shape_c));
 }

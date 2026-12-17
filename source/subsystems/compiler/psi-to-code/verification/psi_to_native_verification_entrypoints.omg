@@ -1,0 +1,30 @@
+// Canonical package entrypoints wiring psi_to_native_verification and all
+// checks/* verifiers through one package boundary.
+
+use psi_to_native_verification.omg as ver;
+
+public machine verify_published_objects_keyed_homes_roster(
+    homes: @[u32],
+    expected_count: u64
+) -> u8 {
+    |ver|::verify_published_objects_keyed_homes_roster(homes, expected_count)
+}
+
+public machine verify_published_objects_exact_commutative(
+    op_kind: u8
+) -> bool {
+    |ver|::verify_published_objects_exact_commutative(op_kind)
+}
+
+public machine verify_provider_correspondence_direct_source(
+    execution_kind: u8
+) -> u8 {
+    |ver|::verify_provider_correspondence_direct_source(execution_kind)
+}
+
+public machine verify_provider_correspondence_nominees(
+    nominees: @[u64],
+    matches: @[bool]
+) -> u8 {
+    |ver|::verify_provider_correspondence_nominees(nominees, matches)
+}

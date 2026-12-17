@@ -1,0 +1,15 @@
+// Canonical package entrypoints wiring psi_semantics_proofs and
+// claims_and_membership_entrypoints through one package boundary.
+
+use psi_semantics_proofs.omg as proofs;
+
+public machine psi_proofs_validate_envelope(
+    finite_nonzero_f32_bits: u32
+) -> |proofs|::PsiSemanticsProofsEnvelopeResult {
+    |proofs|::validate_psi_semantics_proofs_envelope(finite_nonzero_f32_bits)
+}
+
+public machine psi_proofs_ready(
+) -> bool {
+    |proofs|::psi_semantics_proofs_ready()
+}
