@@ -5931,7 +5931,6 @@ machine proof_application(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     handle: |rel|::PageHandle,
-    machine_contract: bool,
     stack: @mutable ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> bool {
@@ -5943,11 +5942,42 @@ machine proof_application(
             let slot: u64 = index - 1;
             let symbol: u32 = resolved.expr_syms[slot];
             transition tables.expressions.nodes[slot] {
+                // A negated proposition stays in proof position. Its operand
+                // retains its own sort and target. Ordinary Boolean negation
+                // still goes through the expression reader.
+                |exprs|::ExpressionNode::Unary { expression } -> {
+                    let child: |rel|::PageHandle = expression.operand;
+                    transition {
+                        !(expression.operator in |exprs|::UnaryOperator::LogicalNot) || child.generation != handle.generation || child.arena_index == 0 || child.arena_index >= handle.arena_index ->
+                            false,
+                        !proof_application(tables, resolved, child, stack, typed) -> false,
+                        !|tside|::is_ok(typed) -> true,
+                        _ -> {
+                            let strict: u32 = resolved.first_fixed_core +| (|builtin|::CORE_STRICT as u32);
+                            let start: u64 = expr_span_start(tables, handle);
+                            let end: u64 = expr_span_end(tables, handle);
+                            match {
+                                slot >= typed.expr_types.length || |type_declarations|::lookup_symbol_kind(resolved, strict) != |rside|::KIND_MATHEMATICAL_DEFINITION ->
+                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
+                                _ -> {
+                                    let sort: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_SORT, strict, 0, 0);
+                                    match sort == |tside|::TYPE_NONE {
+                                        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
+                                        false -> {
+                                            typed.expr_types[slot] = sort;
+                                        }
+                                    };
+                                }
+                            };
+                            true
+                        }
+                    }
+                },
                 |exprs|::ExpressionNode::Call { value } -> {
                     let identity: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
                     transition {
                         |type_declarations|::lookup_symbol_kind(resolved, symbol) != |rside|::KIND_MATHEMATICAL_DEFINITION -> false,
-                        machine_contract && identity.found && (symbol as u64) == (resolved.first_fixed_core as u64) +| identity.ordinal -> {
+                        identity.found && (symbol as u64) == (resolved.first_fixed_core as u64) +| identity.ordinal -> {
                             check_identity(tables, resolved, handle, value, symbol, stack, typed);
                             true
                         },
@@ -6167,7 +6197,7 @@ machine type_predicate_facts(
                         true -> value,
                         false -> |rel|::PageHandle { .. }
                     };
-                    let proof: bool = fact in |machines|::ProofFact::Expression && proof_application(tables, resolved, value, machine_contract, stack, typed);
+                    let proof: bool = fact in |machines|::ProofFact::Expression && proof_application(tables, resolved, value, stack, typed);
                     match !proof {
                         true -> {
                             match fact in |machines|::ProofFact::Expression {
