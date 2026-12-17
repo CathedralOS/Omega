@@ -1,0 +1,911 @@
+// Canonical change-decisions report, error message, review document naming,
+// state path construction, and discard report formatting, ported 1:1 from
+// `source-rust/subsystems/package-manager/transaction/{change_decisions.rs,state.rs}`.
+//
+// Zero `terminates?`: every traversal uses a proved `terminates by` bound.
+
+public const CD_OK: u64 = 0u64;
+public const CD_ERR_BYTE_LIMIT: u64 = 1u64;
+public const CD_ERR_MISSING_DOC: u64 = 2u64;
+public const CD_ERR_CORRUPT_DOC: u64 = 3u64;
+public const CD_ERR_CAPACITY: u64 = 4u64;
+public const CD_ERR_INVALID_INPUT: u64 = 5u64;
+
+public const CD_RECOVER_ALL_ACCEPTED: u64 = 0u64;
+public const CD_RECOVER_SOME_REJECTED: u64 = 1u64;
+public const CD_RECOVER_UNRESOLVED: u64 = 2u64;
+public const CD_RECOVER_PARSE_ERROR: u64 = 3u64;
+
+public const CD_REVIEW_DOC_BYTE_LIMIT: u64 = 134217728u64;
+
+public data AuditPackageEntry [copy] {
+    name_offset: u64;
+    name_length: u64;
+    identity_prefix: [u8; 6];
+    audit_recommended: bool;
+}
+
+public data ChangeDecisionTargetRow [copy] {
+    target_name_offset: u64;
+    target_name_length: u64;
+    rendered_bytes: u64;
+    disk_present: bool;
+    disk_bytes: u64;
+    recovery_outcome: u64;
+    parse_error_offset: u64;
+    parse_error_length: u64;
+    source_package_count: u64;
+    audit_start: u64;
+    audit_count: u64;
+}
+
+public data ChangeDecisionsReportOutcome [copy] {
+    status: u64;
+    blocked: bool;
+    total_bytes: u64;
+    resolutions_count: u64;
+    reads_count: u64;
+    report_written: u64;
+    error_written: u64;
+}
+
+public data FormatPathOutcome [copy] {
+    ok: bool;
+    written: u64;
+}
+
+data WriteStep [copy] {
+    ok: bool;
+    written: u64;
+}
+
+data DecimalDigits [copy] {
+    bytes: [u8; 20];
+    start: u64;
+}
+
+machine span_in_bounds(
+    offset: u64,
+    length: u64,
+    pool_len: u64
+) -> bool {
+    transition offset <= pool_len {
+        false -> false,
+        true -> length <= pool_len - offset
+    }
+}
+
+machine slice_text_span(
+    pool: @[u8],
+    offset: u64,
+    length: u64
+) -> @[u8]
+    requires offset <= pool.length
+    requires length <= pool.length - offset
+{
+    let tail: @[u8] = @pool[offset..pool.length];
+    @tail[0u64..length]
+}
+
+machine copy_bytes_into_loop(
+    src: @[u8],
+    dst: @mutable [u8],
+    dst_offset: u64,
+    byte_index: u64
+)
+    requires dst_offset <= dst.length
+    requires src.length <= dst.length - dst_offset
+    requires byte_index <= src.length
+    terminates by src.length - byte_index
+{
+    transition byte_index < src.length {
+        false -> {},
+        true -> {
+            dst[dst_offset + byte_index] = src[byte_index];
+            copy_bytes_into_loop(src, dst, dst_offset, byte_index + 1u64)
+        }
+    }
+}
+
+machine append_bytes(
+    output: @mutable [u8],
+    cursor: u64,
+    bytes: @[u8]
+) -> WriteStep
+    requires cursor <= output.length
+    ensures result.written <= output.length
+{
+    transition bytes.length <= output.length - cursor {
+        false -> WriteStep { ok: false, written: cursor },
+        true -> {
+            copy_bytes_into_loop(bytes, output, cursor, 0u64);
+            WriteStep { ok: true, written: cursor + bytes.length }
+        }
+    }
+}
+
+machine hex_nibble_ascii(
+    nibble: u8
+) -> u8 {
+    let masked: u8 = nibble & 15u8;
+    transition masked < 10u8 {
+        true -> 48u8 + masked,
+        false -> 87u8 + masked
+    }
+}
+
+machine encode_identity_prefix_loop(
+    prefix: @[u8; 6],
+    out: @mutable [u8; 12],
+    byte_index: u64
+)
+    requires byte_index <= 6u64
+    terminates by 6u64 - byte_index
+{
+    transition byte_index < 6u64 {
+        false -> {},
+        true -> {
+            let value: u8 = prefix[byte_index];
+            let hi: u8 = (value >> 4u8) & 15u8;
+            let lo: u8 = value & 15u8;
+            out[byte_index * 2u64] = hex_nibble_ascii(hi);
+            out[byte_index * 2u64 + 1u64] = hex_nibble_ascii(lo);
+            encode_identity_prefix_loop(prefix, out, byte_index + 1u64)
+        }
+    }
+}
+
+machine encode_identity_prefix12(
+    prefix: @[u8; 6]
+) -> [u8; 12] {
+    mutable hex_buf: [u8; 12];
+    encode_identity_prefix_loop(prefix, @mutable hex_buf, 0u64);
+    hex_buf
+}
+
+machine format_u64_digits_loop(
+    remaining: u64,
+    buf: @mutable [u8; 20],
+    pos: u64
+) -> u64
+    requires pos <= 20u64
+    terminates by pos
+    ensures result <= 20u64
+{
+    transition remaining == 0u64 || pos == 0u64 {
+        true -> pos,
+        false -> {
+            let digit: u8 = (remaining % 10u64) as u8;
+            buf[pos - 1u64] = 48u8 + digit;
+            format_u64_digits_loop(remaining / 10u64, buf, pos - 1u64)
+        }
+    }
+}
+
+machine format_u64_decimal(
+    value: u64
+) -> DecimalDigits
+    ensures result.start <= 20u64
+{
+    mutable digits: [u8; 20];
+    transition value == 0u64 {
+        true -> {
+            digits[19u64] = 48u8;
+            DecimalDigits { bytes: digits, start: 19u64 }
+        },
+        false -> {
+            let start_pos: u64 = format_u64_digits_loop(value, @mutable digits, 20u64);
+            DecimalDigits { bytes: digits, start: start_pos }
+        }
+    }
+}
+
+// Mirrors `state.rs::review_name`: `"review-{target_name}.txt"`.
+public machine format_review_document_name(
+    target_name: @[u8],
+    output: @mutable [u8]
+) -> FormatPathOutcome
+    ensures result.written <= output.length
+{
+    transition target_name.length == 0u64 {
+        true -> FormatPathOutcome { ok: false, written: 0u64 },
+        false -> {
+            let s1: WriteStep = append_bytes(output, 0u64, "review-");
+            transition s1.ok {
+                false -> FormatPathOutcome { ok: false, written: 0u64 },
+                true -> {
+                    let s2: WriteStep = append_bytes(output, s1.written, target_name);
+                    transition s2.ok {
+                        false -> FormatPathOutcome { ok: false, written: 0u64 },
+                        true -> {
+                            let s3: WriteStep = append_bytes(output, s2.written, ".txt");
+                            transition s3.ok {
+                                false -> FormatPathOutcome { ok: false, written: 0u64 },
+                                true -> FormatPathOutcome { ok: true, written: s3.written }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `state.rs::state_document_path`: `"{project_root}/build/package-manager/{document_name}"`.
+public machine format_state_document_path(
+    project_root: @[u8],
+    document_name: @[u8],
+    output: @mutable [u8]
+) -> FormatPathOutcome
+    ensures result.written <= output.length
+{
+    transition document_name.length == 0u64 {
+        true -> FormatPathOutcome { ok: false, written: 0u64 },
+        false -> {
+            transition project_root.length == 0u64 {
+                true -> {
+                    let s1: WriteStep = append_bytes(output, 0u64, "build/package-manager/");
+                    transition s1.ok {
+                        false -> FormatPathOutcome { ok: false, written: 0u64 },
+                        true -> {
+                            let s2: WriteStep = append_bytes(output, s1.written, document_name);
+                            transition s2.ok {
+                                false -> FormatPathOutcome { ok: false, written: 0u64 },
+                                true -> FormatPathOutcome { ok: true, written: s2.written }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let last_byte: u8 = project_root[project_root.length - 1u64];
+                    let has_trailing_slash: bool = last_byte == 47u8;
+                    let s1: WriteStep = append_bytes(output, 0u64, project_root);
+                    transition s1.ok {
+                        false -> FormatPathOutcome { ok: false, written: 0u64 },
+                        true -> {
+                            let mid: @[u8] = match has_trailing_slash {
+                                true -> "build/package-manager/",
+                                false -> "/build/package-manager/"
+                            };
+                            let s2: WriteStep = append_bytes(output, s1.written, mid);
+                            transition s2.ok {
+                                false -> FormatPathOutcome { ok: false, written: 0u64 },
+                                true -> {
+                                    let s3: WriteStep = append_bytes(output, s2.written, document_name);
+                                    transition s3.ok {
+                                        false -> FormatPathOutcome { ok: false, written: 0u64 },
+                                        true -> FormatPathOutcome { ok: true, written: s3.written }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `state.rs::discard` canonical status report strings.
+public machine discard_review_report_bytes(
+    had_pending_proposal: bool
+) -> @[u8] {
+    match had_pending_proposal {
+        true -> "Discarded the pending package proposal. Existing review documents remain diagnostic files; accepted project files were not rolled back.",
+        false -> "No pending package review to discard."
+    }
+}
+
+machine audits_valid_loop(
+    audits: @[AuditPackageEntry],
+    pool_len: u64,
+    audit_index: u64
+) -> bool
+    requires audit_index <= audits.length
+    terminates by audits.length - audit_index
+{
+    transition audit_index < audits.length {
+        false -> true,
+        true -> {
+            let entry: AuditPackageEntry = audits[audit_index];
+            transition span_in_bounds(entry.name_offset, entry.name_length, pool_len) {
+                false -> false,
+                true -> audits_valid_loop(audits, pool_len, audit_index + 1u64)
+            }
+        }
+    }
+}
+
+machine targets_valid_loop(
+    targets: @[ChangeDecisionTargetRow],
+    pool_len: u64,
+    audits_len: u64,
+    target_index: u64
+) -> bool
+    requires target_index <= targets.length
+    terminates by targets.length - target_index
+{
+    transition target_index < targets.length {
+        false -> true,
+        true -> {
+            let row: ChangeDecisionTargetRow = targets[target_index];
+            let outcome_ok: bool = row.recovery_outcome <= CD_RECOVER_PARSE_ERROR;
+            let name_ok: bool = row.target_name_length > 0u64 && span_in_bounds(row.target_name_offset, row.target_name_length, pool_len);
+            let err_ok: bool = span_in_bounds(row.parse_error_offset, row.parse_error_length, pool_len);
+            let audit_ok: bool = span_in_bounds(row.audit_start, row.audit_count, audits_len);
+            transition outcome_ok && name_ok && err_ok && audit_ok {
+                false -> false,
+                true -> targets_valid_loop(targets, pool_len, audits_len, target_index + 1u64)
+            }
+        }
+    }
+}
+
+machine fail_with_error(
+    status: u64,
+    blocked: bool,
+    total_bytes: u64,
+    resolutions: u64,
+    reads: u64,
+    error_out: @mutable [u8],
+    message: @[u8]
+) -> ChangeDecisionsReportOutcome
+    ensures result.report_written == 0u64
+    ensures result.error_written <= error_out.length
+{
+    let step: WriteStep = append_bytes(error_out, 0u64, message);
+    transition step.ok {
+        false ->
+            ChangeDecisionsReportOutcome {
+                status: CD_ERR_CAPACITY,
+                blocked: false,
+                total_bytes: 0u64,
+                resolutions_count: 0u64,
+                reads_count: 0u64,
+                report_written: 0u64,
+                error_written: 0u64
+            },
+        true ->
+            ChangeDecisionsReportOutcome {
+                status: status,
+                blocked: blocked,
+                total_bytes: total_bytes,
+                resolutions_count: resolutions,
+                reads_count: reads,
+                report_written: 0u64,
+                error_written: step.written
+            }
+    }
+}
+
+machine fail_missing_doc(
+    blocked: bool,
+    total_bytes: u64,
+    resolutions: u64,
+    reads: u64,
+    target_name: @[u8],
+    error_out: @mutable [u8]
+) -> ChangeDecisionsReportOutcome
+    ensures result.report_written == 0u64
+    ensures result.error_written <= error_out.length
+{
+    let s1: WriteStep = append_bytes(error_out, 0u64, "missing review document review-");
+    transition s1.ok {
+        false ->
+            ChangeDecisionsReportOutcome {
+                status: CD_ERR_CAPACITY,
+                blocked: false,
+                total_bytes: 0u64,
+                resolutions_count: 0u64,
+                reads_count: 0u64,
+                report_written: 0u64,
+                error_written: 0u64
+            },
+        true -> {
+            let s2: WriteStep = append_bytes(error_out, s1.written, target_name);
+            transition s2.ok {
+                false ->
+                    ChangeDecisionsReportOutcome {
+                        status: CD_ERR_CAPACITY,
+                        blocked: false,
+                        total_bytes: 0u64,
+                        resolutions_count: 0u64,
+                        reads_count: 0u64,
+                        report_written: 0u64,
+                        error_written: 0u64
+                    },
+                true -> {
+                    let s3: WriteStep = append_bytes(error_out, s2.written, ".txt; discard the proposal and regenerate findings");
+                    transition s3.ok {
+                        false ->
+                            ChangeDecisionsReportOutcome {
+                                status: CD_ERR_CAPACITY,
+                                blocked: false,
+                                total_bytes: 0u64,
+                                resolutions_count: 0u64,
+                                reads_count: 0u64,
+                                report_written: 0u64,
+                                error_written: 0u64
+                            },
+                        true ->
+                            ChangeDecisionsReportOutcome {
+                                status: CD_ERR_MISSING_DOC,
+                                blocked: blocked,
+                                total_bytes: total_bytes,
+                                resolutions_count: resolutions,
+                                reads_count: reads,
+                                report_written: 0u64,
+                                error_written: s3.written
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fail_corrupt_doc(
+    blocked: bool,
+    total_bytes: u64,
+    resolutions: u64,
+    reads: u64,
+    target_name: @[u8],
+    parse_error: @[u8],
+    error_out: @mutable [u8]
+) -> ChangeDecisionsReportOutcome
+    ensures result.report_written == 0u64
+    ensures result.error_written <= error_out.length
+{
+    let s1: WriteStep = append_bytes(error_out, 0u64, "cannot resume review-");
+    transition s1.ok {
+        false ->
+            ChangeDecisionsReportOutcome {
+                status: CD_ERR_CAPACITY,
+                blocked: false,
+                total_bytes: 0u64,
+                resolutions_count: 0u64,
+                reads_count: 0u64,
+                report_written: 0u64,
+                error_written: 0u64
+            },
+        true -> {
+            let s2: WriteStep = append_bytes(error_out, s1.written, target_name);
+            transition s2.ok {
+                false ->
+                    ChangeDecisionsReportOutcome {
+                        status: CD_ERR_CAPACITY,
+                        blocked: false,
+                        total_bytes: 0u64,
+                        resolutions_count: 0u64,
+                        reads_count: 0u64,
+                        report_written: 0u64,
+                        error_written: 0u64
+                    },
+                true -> {
+                    let s3: WriteStep = append_bytes(error_out, s2.written, ".txt: ");
+                    transition s3.ok {
+                        false ->
+                            ChangeDecisionsReportOutcome {
+                                status: CD_ERR_CAPACITY,
+                                blocked: false,
+                                total_bytes: 0u64,
+                                resolutions_count: 0u64,
+                                reads_count: 0u64,
+                                report_written: 0u64,
+                                error_written: 0u64
+                            },
+                        true -> {
+                            let s4: WriteStep = append_bytes(error_out, s3.written, parse_error);
+                            transition s4.ok {
+                                false ->
+                                    ChangeDecisionsReportOutcome {
+                                        status: CD_ERR_CAPACITY,
+                                        blocked: false,
+                                        total_bytes: 0u64,
+                                        resolutions_count: 0u64,
+                                        reads_count: 0u64,
+                                        report_written: 0u64,
+                                        error_written: 0u64
+                                    },
+                                true -> {
+                                    let s5: WriteStep = append_bytes(error_out, s4.written, "; accepted project files are unchanged");
+                                    transition s5.ok {
+                                        false ->
+                                            ChangeDecisionsReportOutcome {
+                                                status: CD_ERR_CAPACITY,
+                                                blocked: false,
+                                                total_bytes: 0u64,
+                                                resolutions_count: 0u64,
+                                                reads_count: 0u64,
+                                                report_written: 0u64,
+                                                error_written: 0u64
+                                            },
+                                        true ->
+                                            ChangeDecisionsReportOutcome {
+                                                status: CD_ERR_CORRUPT_DOC,
+                                                blocked: blocked,
+                                                total_bytes: total_bytes,
+                                                resolutions_count: resolutions,
+                                                reads_count: reads,
+                                                report_written: 0u64,
+                                                error_written: s5.written
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_audit_recommendations_loop(
+    audits: @[AuditPackageEntry],
+    text_pool: @[u8],
+    audit_index: u64,
+    audit_limit: u64,
+    report_out: @mutable [u8],
+    rep_cursor: u64
+) -> WriteStep
+    requires audit_limit <= audits.length
+    requires audit_index <= audit_limit
+    requires rep_cursor <= report_out.length
+    terminates by audit_limit - audit_index
+    ensures result.written <= report_out.length
+{
+    transition audit_index < audit_limit {
+        false -> WriteStep { ok: true, written: rep_cursor },
+        true -> {
+            let entry: AuditPackageEntry = audits[audit_index];
+            transition entry.audit_recommended {
+                false -> append_audit_recommendations_loop(audits, text_pool, audit_index + 1u64, audit_limit, report_out, rep_cursor),
+                true -> {
+                    let name_off: u64 = entry.name_offset;
+                    let name_len: u64 = entry.name_length;
+                    transition name_off <= text_pool.length {
+                        false -> WriteStep { ok: false, written: rep_cursor },
+                        true -> {
+                            transition name_len <= text_pool.length - name_off {
+                                false -> WriteStep { ok: false, written: rep_cursor },
+                                true -> {
+                                    let name_slice: @[u8] = slice_text_span(text_pool, name_off, name_len);
+                                    let id_prefix: [u8; 6] = entry.identity_prefix;
+                                    let id_hex: [u8; 12] = encode_identity_prefix12(@id_prefix);
+                                    let s1: WriteStep = append_bytes(report_out, rep_cursor, "Audit recommended: ");
+                                    transition s1.ok {
+                                        false -> s1,
+                                        true -> {
+                                            let s2: WriteStep = append_bytes(report_out, s1.written, name_slice);
+                                            transition s2.ok {
+                                                false -> s2,
+                                                true -> {
+                                                    let s3: WriteStep = append_bytes(report_out, s2.written, " [");
+                                                    transition s3.ok {
+                                                        false -> s3,
+                                                        true -> {
+                                                            let s4: WriteStep = append_bytes(report_out, s3.written, @id_hex[..]);
+                                                            transition s4.ok {
+                                                                false -> s4,
+                                                                true -> {
+                                                                    let s5: WriteStep = append_bytes(report_out, s4.written, "].\n");
+                                                                    transition s5.ok {
+                                                                        false -> s5,
+                                                                        true ->
+                                                                            append_audit_recommendations_loop(
+                                                                                audits,
+                                                                                text_pool,
+                                                                                audit_index + 1u64,
+                                                                                audit_limit,
+                                                                                report_out,
+                                                                                s5.written
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_rejection_line(
+    report_out: @mutable [u8],
+    rep_cursor: u64,
+    is_rejected: bool,
+    target_name: @[u8]
+) -> WriteStep
+    requires rep_cursor <= report_out.length
+    ensures result.written <= report_out.length
+{
+    transition is_rejected {
+        false -> WriteStep { ok: true, written: rep_cursor },
+        true -> {
+            let r1: WriteStep = append_bytes(report_out, rep_cursor, target_name);
+            transition r1.ok {
+                false -> r1,
+                true -> append_bytes(report_out, r1.written, ": one or more changes were rejected; this proposal cannot publish.\n")
+            }
+        }
+    }
+}
+
+machine append_target_report_lines(
+    report_out: @mutable [u8],
+    rep_cursor: u64,
+    target_name: @[u8],
+    is_rejected: bool,
+    source_package_count: u64,
+    audits: @[AuditPackageEntry],
+    text_pool: @[u8],
+    audit_start: u64,
+    audit_count: u64
+) -> WriteStep
+    requires rep_cursor <= report_out.length
+    requires audit_start <= audits.length
+    requires audit_count <= audits.length - audit_start
+    ensures result.written <= report_out.length
+{
+    let after_rej: WriteStep = append_rejection_line(report_out, rep_cursor, is_rejected, target_name);
+    transition after_rej.ok {
+        false -> after_rej,
+        true -> {
+            let c1: WriteStep = append_bytes(report_out, after_rej.written, target_name);
+            transition c1.ok {
+                false -> c1,
+                true -> {
+                    let c2: WriteStep = append_bytes(report_out, c1.written, ": checked ");
+                    transition c2.ok {
+                        false -> c2,
+                        true -> {
+                            let dec: DecimalDigits = format_u64_decimal(source_package_count);
+                            let c3: WriteStep = append_bytes(report_out, c2.written, @dec.bytes[dec.start..20u64]);
+                            transition c3.ok {
+                                false -> c3,
+                                true -> {
+                                    let c4: WriteStep = append_bytes(report_out, c3.written, " source packages.\n");
+                                    transition c4.ok {
+                                        false -> c4,
+                                        true -> {
+                                            let audit_tail: @[AuditPackageEntry] = @audits[audit_start..audits.length];
+                                            let audit_slice: @[AuditPackageEntry] = @audit_tail[0u64..audit_count];
+                                            append_audit_recommendations_loop(audit_slice, text_pool, 0u64, audit_slice.length, report_out, c4.written)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine capacity_outcome(
+) -> ChangeDecisionsReportOutcome
+    ensures result.report_written == 0u64
+    ensures result.error_written == 0u64
+{
+    ChangeDecisionsReportOutcome {
+        status: CD_ERR_CAPACITY,
+        blocked: false,
+        total_bytes: 0u64,
+        resolutions_count: 0u64,
+        reads_count: 0u64,
+        report_written: 0u64,
+        error_written: 0u64
+    }
+}
+
+machine invalid_input_outcome(
+) -> ChangeDecisionsReportOutcome
+    ensures result.report_written == 0u64
+    ensures result.error_written == 0u64
+{
+    ChangeDecisionsReportOutcome {
+        status: CD_ERR_INVALID_INPUT,
+        blocked: false,
+        total_bytes: 0u64,
+        resolutions_count: 0u64,
+        reads_count: 0u64,
+        report_written: 0u64,
+        error_written: 0u64
+    }
+}
+
+machine assemble_targets_loop(
+    targets: @[ChangeDecisionTargetRow],
+    audits: @[AuditPackageEntry],
+    text_pool: @[u8],
+    target_index: u64,
+    resume: bool,
+    byte_limit: u64,
+    total_bytes: u64,
+    blocked: bool,
+    resolutions: u64,
+    reads: u64,
+    report_out: @mutable [u8],
+    rep_cursor: u64,
+    error_out: @mutable [u8]
+) -> ChangeDecisionsReportOutcome
+    requires target_index <= targets.length
+    requires total_bytes <= byte_limit
+    requires resolutions <= target_index
+    requires reads <= target_index
+    requires rep_cursor <= report_out.length
+    terminates by targets.length - target_index
+    ensures result.report_written <= report_out.length
+    ensures result.error_written <= error_out.length
+{
+    transition target_index < targets.length {
+        false ->
+            ChangeDecisionsReportOutcome {
+                status: CD_OK,
+                blocked: blocked,
+                total_bytes: total_bytes,
+                resolutions_count: resolutions,
+                reads_count: reads,
+                report_written: rep_cursor,
+                error_written: 0u64
+            },
+        true -> {
+            let row: ChangeDecisionTargetRow = targets[target_index];
+            let name_off: u64 = row.target_name_offset;
+            let name_len: u64 = row.target_name_length;
+            let err_off: u64 = row.parse_error_offset;
+            let err_len: u64 = row.parse_error_length;
+            let audit_start: u64 = row.audit_start;
+            let audit_count: u64 = row.audit_count;
+            transition name_off <= text_pool.length && err_off <= text_pool.length && audit_start <= audits.length {
+                false -> invalid_input_outcome(),
+                true -> {
+                    transition name_len <= text_pool.length - name_off && err_len <= text_pool.length - err_off && audit_count <= audits.length - audit_start {
+                        false -> invalid_input_outcome(),
+                        true -> {
+                            let target_name: @[u8] = slice_text_span(text_pool, name_off, name_len);
+                            let parse_err: @[u8] = slice_text_span(text_pool, err_off, err_len);
+                            let add_bytes: u64 = match resume {
+                                true -> row.disk_bytes,
+                                false -> row.rendered_bytes
+                            };
+                            let exceeds_budget: bool = add_bytes > byte_limit - total_bytes;
+                            transition !resume && exceeds_budget {
+                                true ->
+                                    fail_with_error(
+                                        CD_ERR_BYTE_LIMIT,
+                                        blocked,
+                                        total_bytes,
+                                        resolutions,
+                                        reads,
+                                        error_out,
+                                        "combined package review documents exceed the byte limit"
+                                    ),
+                                false -> {
+                                    transition !row.disk_present {
+                                        true -> fail_missing_doc(blocked, total_bytes, resolutions, reads, target_name, error_out),
+                                        false -> {
+                                            transition exceeds_budget {
+                                                true ->
+                                                    fail_with_error(
+                                                        CD_ERR_BYTE_LIMIT,
+                                                        blocked,
+                                                        total_bytes,
+                                                        resolutions,
+                                                        reads,
+                                                        error_out,
+                                                        "combined package review documents exceed the byte limit"
+                                                    ),
+                                                false -> {
+                                                    let next_bytes: u64 = total_bytes + add_bytes;
+                                                    transition row.recovery_outcome >= CD_RECOVER_PARSE_ERROR {
+                                                        true -> fail_corrupt_doc(blocked, next_bytes, resolutions, reads, target_name, parse_err, error_out),
+                                                        false -> {
+                                                            let is_unresolved: bool = row.recovery_outcome == CD_RECOVER_UNRESOLVED;
+                                                            let is_rejected: bool = row.recovery_outcome == CD_RECOVER_SOME_REJECTED;
+                                                            let next_resolutions: u64 = match is_unresolved {
+                                                                true -> resolutions,
+                                                                false -> resolutions + 1u64
+                                                            };
+                                                            let rep_step: WriteStep = append_target_report_lines(
+                                                                report_out,
+                                                                rep_cursor,
+                                                                target_name,
+                                                                is_rejected,
+                                                                row.source_package_count,
+                                                                audits,
+                                                                text_pool,
+                                                                audit_start,
+                                                                audit_count
+                                                            );
+                                                            transition rep_step.ok {
+                                                                false -> capacity_outcome(),
+                                                                true ->
+                                                                    assemble_targets_loop(
+                                                                        targets,
+                                                                        audits,
+                                                                        text_pool,
+                                                                        target_index + 1u64,
+                                                                        resume,
+                                                                        byte_limit,
+                                                                        next_bytes,
+                                                                        blocked || is_unresolved || is_rejected,
+                                                                        next_resolutions,
+                                                                        reads + 1u64,
+                                                                        report_out,
+                                                                        rep_step.written,
+                                                                        error_out
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Assemble canonical change-decisions review report and enforce cumulative byte/recovery rules
+// matching `source-rust/subsystems/package-manager/transaction/change_decisions.rs::prepare`.
+public machine assemble_change_decisions_report(
+    targets: @[ChangeDecisionTargetRow],
+    audits: @[AuditPackageEntry],
+    text_pool: @[u8],
+    resume: bool,
+    missing_baseline: bool,
+    byte_limit: u64,
+    report_out: @mutable [u8],
+    error_out: @mutable [u8]
+) -> ChangeDecisionsReportOutcome
+    ensures result.report_written <= report_out.length
+    ensures result.error_written <= error_out.length
+{
+    let valid_inputs: bool = audits_valid_loop(audits, text_pool.length, 0u64) && targets_valid_loop(targets, text_pool.length, audits.length, 0u64);
+    transition valid_inputs {
+        false -> invalid_input_outcome(),
+        true -> {
+            let start_step: WriteStep = match missing_baseline {
+                true -> append_bytes(report_out, 0u64, "No accepted lock baseline: reviewing the complete candidate graph.\n"),
+                false -> WriteStep { ok: true, written: 0u64 }
+            };
+            transition start_step.ok {
+                false -> capacity_outcome(),
+                true ->
+                    assemble_targets_loop(
+                        targets,
+                        audits,
+                        text_pool,
+                        0u64,
+                        resume,
+                        byte_limit,
+                        0u64,
+                        false,
+                        0u64,
+                        0u64,
+                        report_out,
+                        start_step.written,
+                        error_out
+                    )
+            }
+        }
+    }
+}

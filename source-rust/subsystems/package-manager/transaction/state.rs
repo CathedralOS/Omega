@@ -61,8 +61,7 @@ pub(super) fn review_name(target: TargetProfile) -> String {
     format!("review-{}.txt", target.target_name())
 }
 
-pub(super) fn state_document_path(transaction: &PackageFileTransaction, name: &str) -> PathBuf {
-    let root = transaction.project_root();
+fn state_document_path_for_root(root: &Path, name: &str) -> PathBuf {
     let mut path = PathBuf::with_capacity(
         root.as_os_str().len() + "/build/package-manager/".len() + name.len(),
     );
@@ -70,6 +69,10 @@ pub(super) fn state_document_path(transaction: &PackageFileTransaction, name: &s
     path.push("build/package-manager");
     path.push(name);
     path
+}
+
+pub(super) fn state_document_path(transaction: &PackageFileTransaction, name: &str) -> PathBuf {
+    state_document_path_for_root(transaction.project_root(), name)
 }
 
 pub(super) fn discard(
@@ -87,4 +90,25 @@ pub(super) fn discard(
         report: report.to_owned(),
         review_paths: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_name_and_state_document_path_match_canonical_layout() {
+        assert_eq!(
+            review_name(TargetProfile::LinuxX64),
+            "review-linux_x86_64.txt"
+        );
+        assert_eq!(
+            state_document_path_for_root(Path::new("/work/app"), "review-linux_x86_64.txt"),
+            PathBuf::from("/work/app/build/package-manager/review-linux_x86_64.txt")
+        );
+        assert_eq!(
+            state_document_path_for_root(Path::new("/"), "source-diff.txt"),
+            PathBuf::from("/build/package-manager/source-diff.txt")
+        );
+    }
 }

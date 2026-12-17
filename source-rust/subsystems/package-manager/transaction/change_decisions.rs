@@ -21,6 +21,36 @@ pub(super) struct Choices<'a> {
     pub paths: Vec<PathBuf>,
 }
 
+fn append_missing_baseline_note(report: &mut String) {
+    report.push_str("No accepted lock baseline: reviewing the complete candidate graph.\n");
+}
+
+fn append_target_rejection_note(report: &mut String, target_name: &str) {
+    let _ = writeln!(
+        report,
+        "{target_name}: one or more changes were rejected; this proposal cannot publish."
+    );
+}
+
+fn append_target_checked_summary(
+    report: &mut String,
+    target_name: &str,
+    source_package_count: usize,
+) {
+    let _ = writeln!(
+        report,
+        "{target_name}: checked {source_package_count} source packages."
+    );
+}
+
+fn append_audit_recommendation(report: &mut String, package_name: &str, identity_prefix: &[u8; 6]) {
+    let _ = writeln!(
+        report,
+        "Audit recommended: {package_name} [{}].",
+        crate::Hex(identity_prefix)
+    );
+}
+
 pub(super) fn prepare<'a>(
     files: &'a RecordFileRoot,
     transaction: &PackageFileTransaction,
@@ -36,9 +66,7 @@ pub(super) fn prepare<'a>(
         paths: Vec::with_capacity(reviews.len()),
     };
     if missing_baseline {
-        result
-            .report
-            .push_str("No accepted lock baseline: reviewing the complete candidate graph.\n");
+        append_missing_baseline_note(&mut result.report);
     }
     let mut total_bytes = 0usize;
     for review in reviews {
@@ -72,11 +100,7 @@ pub(super) fn prepare<'a>(
             Ok(resolution) => {
                 if !resolution.all_required_changes_accepted() {
                     result.blocked = true;
-                    let _ = writeln!(
-                        result.report,
-                        "{}: one or more changes were rejected; this proposal cannot publish.",
-                        review.target().target_name()
-                    );
+                    append_target_rejection_note(&mut result.report, review.target().target_name());
                 }
                 result.resolutions.push(resolution);
             }
@@ -91,22 +115,51 @@ pub(super) fn prepare<'a>(
         }
         result.reads.push(read);
         result.paths.push(state_document_path(transaction, &name));
-        let _ = writeln!(
-            result.report,
-            "{}: checked {} source packages.",
+        append_target_checked_summary(
+            &mut result.report,
             review.target().target_name(),
-            review.source_closure().custodies().len()
+            review.source_closure().custodies().len(),
         );
         for package in review.changes().packages() {
             if package.audit_recommended() {
-                let _ = writeln!(
-                    result.report,
-                    "Audit recommended: {} [{}].",
+                let identity_prefix: [u8; 6] = package.key().identity().digest()[..6]
+                    .try_into()
+                    .expect("6-byte digest prefix");
+                append_audit_recommendation(
+                    &mut result.report,
                     package.key().name().as_str(),
-                    crate::Hex(&package.key().identity().digest()[..6])
+                    &identity_prefix,
                 );
             }
         }
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn change_decision_report_helpers_emit_canonical_lines() {
+        let mut report = String::new();
+        append_missing_baseline_note(&mut report);
+        append_target_rejection_note(&mut report, "linux_x86_64");
+        append_target_checked_summary(&mut report, "linux_x86_64", 4);
+        append_audit_recommendation(
+            &mut report,
+            "core_io",
+            &[0xde, 0xad, 0xbe, 0xef, 0x01, 0x23],
+        );
+        append_target_checked_summary(&mut report, "macos_arm64", 0);
+
+        let expected = concat!(
+            "No accepted lock baseline: reviewing the complete candidate graph.\n",
+            "linux_x86_64: one or more changes were rejected; this proposal cannot publish.\n",
+            "linux_x86_64: checked 4 source packages.\n",
+            "Audit recommended: core_io [deadbeef0123].\n",
+            "macos_arm64: checked 0 source packages.\n",
+        );
+        assert_eq!(report, expected);
+    }
 }
