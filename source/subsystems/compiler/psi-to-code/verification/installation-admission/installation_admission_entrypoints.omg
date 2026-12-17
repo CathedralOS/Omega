@@ -1,0 +1,64 @@
+// Unified entrypoints for all 6 `installation_admission` modules:
+// `admit_installation_guards`, `arrival`, `authority`, `cpu`, `ram`, and `selected`.
+
+use admit_installation_guards.omg as grd;
+use arrival.omg as arr;
+use authority.omg as auth;
+use cpu.omg as cp;
+use ram.omg as rm;
+use selected.omg as sel;
+
+// 1. admit_installation_guards.omg
+public machine ia_is_power_of_two_u32(
+    v: u32
+) -> bool {
+    |grd|::is_power_of_two_u32(v)
+}
+
+// 2. arrival.omg
+public machine ia_compose_arrival_domains(
+    scope: |arr|::ArrivalScopeSpec,
+    entries: @[|arr|::ArrivalEntryInput],
+    requirements: @mutable [|grd|::InstalledStackRequirement],
+    physical_root: |arr|::PhysicalStackRoot,
+    scratch: @mutable |arr|::ArrivalComposeScratch
+) -> u32 {
+    |arr|::compose_arrival_domains(scope, entries, requirements, physical_root, scratch)
+}
+
+// 3. authority.omg
+public machine ia_authority_matches_frame(
+    authority: |auth|::BoundInstallationAuthority,
+    physical_program_identity: u64,
+    frame_digest: u64
+) -> bool {
+    |auth|::authority_matches_frame(authority, physical_program_identity, frame_digest)
+}
+
+// 4. cpu.omg
+public machine ia_empty_state_effects(
+) -> |cp|::StateEffectsSummary {
+    |cp|::empty_state_effects()
+}
+
+// 5. ram.omg
+public machine ia_validate_installed_ram(
+    scope: |rm|::RamExecutionScope,
+    source_bodies: @[|rm|::SourceFunctionRamRecord],
+    obligations: @[|rm|::RamObligationRecord],
+    helpers: @[|rm|::CheckedHelperRecord],
+    selected_fns: @[|rm|::SelectedFunctionCallsRecord],
+    calls: @[|rm|::PhysicalCallRecord],
+    machines: @[u32]
+) -> u32 {
+    |rm|::validate_installed_ram(scope, source_bodies, obligations, helpers, selected_fns, calls, machines)
+}
+
+// 6. selected.omg
+public machine ia_bit_for_block(
+    block_idx: u64
+) -> u64
+    requires block_idx < 64u64
+{
+    |sel|::bit_for_block(block_idx)
+}

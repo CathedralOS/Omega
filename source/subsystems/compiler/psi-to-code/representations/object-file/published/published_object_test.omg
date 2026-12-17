@@ -2,6 +2,7 @@ use sections.omg as sec;
 use foreign_calls.omg as fc;
 use entries.omg as ent;
 use publication.omg as pubmod;
+use published_object_entrypoints.omg as poe;
 
 public trait PublishedObjectTests {
     machine run()
@@ -321,4 +322,19 @@ public machine test_entries_and_publication_placement_checks()
     mutable placed_bad_branch: |pubmod|::PlacedFunctionTextView = placed_ok;
     placed_bad_branch.has_installed_branch_checks = false;
     require_true(|pubmod|::verify_placement(@container, @placed_bad_branch, true, 777u64, false, false, false) == |pubmod|::CONTAINER_ERR_PUBLICATION_MISMATCH);
+}
+
+public machine test_wired_published_object_entrypoints()
+    satisfies PublishedObjectTests::run
+    crashes? Trap
+{
+    let sym: [u8; 23] = |poe|::po_byte_literal_pool_symbol_name();
+    require_true(sym[0u64] != 0u8);
+    let empty_spans: [|fc|::PlacedInstructionSpan; 0] = [];
+    let sp_res: |fc|::SpanResult = |poe|::po_fragment_instruction_span(@empty_spans[..], 1u32);
+    require_true(!sp_res.ok);
+    let rel_a: |sec|::BridgeCallRelocation = zero_value::<|sec|::BridgeCallRelocation>();
+    require_true(|poe|::po_bridge_call_relocation_eq(rel_a, rel_a));
+    let pub_a: |pubmod|::ObjectPublicationView = zero_value::<|pubmod|::ObjectPublicationView>();
+    require_true(|poe|::po_object_publication_same_issuance(@pub_a, @pub_a));
 }

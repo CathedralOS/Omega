@@ -1,0 +1,37 @@
+// Unified entrypoints for all 3 `optimization_core` modules:
+// `budget`, `emission`, and `identities`.
+
+use budget.omg as bg;
+use emission.omg as em;
+use identities.omg as id;
+
+// 1. budget.omg
+public machine opt_budget_new(
+    rule_evaluations: u64,
+    candidates: u64,
+    validation_steps: u64,
+    commits: u64,
+    iterations: u64
+) -> |bg|::BudgetResult {
+    |bg|::budget_new(rule_evaluations, candidates, validation_steps, commits, iterations)
+}
+
+// 2. emission.omg
+public machine opt_emission_cost_zero(
+) -> |em|::EmissionCost {
+    |em|::emission_cost_zero()
+}
+
+public machine opt_emission_cost_eq(
+    a: |em|::EmissionCost,
+    b: |em|::EmissionCost
+) -> bool {
+    |em|::emission_cost_eq(a, b)
+}
+
+// 3. identities.omg
+public machine opt_domain_id_is_valid(
+    domain_id: u8
+) -> bool {
+    |id|::domain_id_is_valid(domain_id)
+}

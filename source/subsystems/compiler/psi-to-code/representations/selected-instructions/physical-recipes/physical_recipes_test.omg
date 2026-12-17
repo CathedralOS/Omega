@@ -6,6 +6,7 @@ use fixed_activation.omg as fa;
 use hosted_entry.omg as he;
 use frame_and_imports.omg as fi;
 use bridges_and_entry.omg as be;
+use physical_recipes_entrypoints.omg as pre;
 
 public data Trap [copy] {}
 
@@ -255,4 +256,16 @@ public machine test_stack_switch_validation_and_frame_recipes()
     ];
     let weff: |pam_ad|::AdapterEffects = |fi|::windows_steps_effects(@wsteps[0u64..2u64], |tp|::ARCH_X86_64);
     require_true((weff.clobbered_state_mask & |pam_ad|::STATE_BIT_INSTRUCTION_POINTER) != 0u8);
+}
+
+public machine test_wired_physical_recipes_entrypoints()
+    satisfies PhysicalRecipesTests::run
+    crashes? Trap
+{
+    require_true(|pre|::pr_call_stack_bias(|tp|::ARCH_X86_64) == 8u32 && |pre|::pr_call_stack_bias(|tp|::ARCH_AARCH64) == 0u32);
+    require_true(|pre|::pr_native_policy_for_target(|tp|::ARCH_X86_64, 0u8) <= 4u8);
+    let ctx_z: |fi|::HostedProgramContextSummary = zero_value::<|fi|::HostedProgramContextSummary>();
+    require_true(!|pre|::pr_hosted_context_has_receiver(ctx_z));
+    let empty_ops: [|he|::HostedEntryOperation; 0] = [];
+    require_true(|pre|::pr_count_calls(@empty_ops[..]) == 0u64);
 }

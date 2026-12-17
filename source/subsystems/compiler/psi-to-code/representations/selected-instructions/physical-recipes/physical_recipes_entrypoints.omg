@@ -1,0 +1,36 @@
+// Unified entrypoints for all 4 `physical_recipes` modules:
+// `bridges_and_entry`, `fixed_activation`, `frame_and_imports`, and `hosted_entry`.
+
+use bridges_and_entry.omg as be;
+use fixed_activation.omg as fa;
+use frame_and_imports.omg as fi;
+use hosted_entry.omg as he;
+
+// 1. bridges_and_entry.omg
+public machine pr_call_stack_bias(
+    arch: u8
+) -> u32 {
+    |be|::call_stack_bias(arch)
+}
+
+// 2. fixed_activation.omg
+public machine pr_native_policy_for_target(
+    arch: u8,
+    family: u8
+) -> u8 {
+    |fa|::native_policy_for_target(arch, family)
+}
+
+// 3. frame_and_imports.omg
+public machine pr_hosted_context_has_receiver(
+    ctx: |fi|::HostedProgramContextSummary
+) -> bool {
+    |fi|::hosted_context_has_receiver(ctx)
+}
+
+// 4. hosted_entry.omg
+public machine pr_count_calls(
+    ops: @[|he|::HostedEntryOperation]
+) -> u64 {
+    |he|::count_calls(ops)
+}

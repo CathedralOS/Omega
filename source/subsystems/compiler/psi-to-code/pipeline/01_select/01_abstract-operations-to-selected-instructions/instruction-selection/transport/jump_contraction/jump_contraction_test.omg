@@ -1,6 +1,7 @@
 use boolean_branch_fusion.omg as bbf;
 use forward_fixed_views.omg as ffv;
 use jump_contraction.omg as jc;
+use jump_contraction_entrypoints.omg as jce;
 
 public trait JumpContractionTests {
     machine run()
@@ -864,4 +865,16 @@ public machine test_fail_closed_fallthrough_madd_redef_and_rotate_linkage()
     // Negative 3: combiner uses unrelated register 99 instead of shift_b.def_reg (12).
     rot[2u64].use_reg_b = 99u32;
     require_true(!|jc|::check_rotate_right_fusion(@rot[..], 0u64, 1u64, 2u64, 4u64, true, false, true).matched);
+}
+
+public machine test_wired_jump_contraction_entrypoints()
+    satisfies JumpContractionTests::run
+    crashes? Trap
+{
+    require_true(|jce|::jc_invert_branch_for_fallthrough(|bbf|::BRANCH_ZERO, false) == |bbf|::BRANCH_ZERO);
+    require_true(|jce|::jc_invert_branch_for_fallthrough(|bbf|::BRANCH_ZERO, true) == |bbf|::BRANCH_NON_ZERO);
+    require_true(|jce|::jc_views_overlap_mask(3u64, 2u64) && !|jce|::jc_views_overlap_mask(1u64, 2u64));
+    let nexts: [u32; 2] = [4294967295u32, 4294967295u32];
+    let claimed: [bool; 2] = [false, false];
+    require_true(!|jce|::jc_fallthrough_redirect_blocks_chain(@nexts[..], @claimed[..], 0u32, 0u32, 1u32));
 }

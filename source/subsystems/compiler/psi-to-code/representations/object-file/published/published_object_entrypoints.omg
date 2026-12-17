@@ -1,0 +1,37 @@
+// Unified entrypoints for all 4 `published_object` modules:
+// `sections`, `foreign_calls`, `entries`, and `publication`.
+
+use sections.omg as sec;
+use foreign_calls.omg as fc;
+use entries.omg as ent;
+use publication.omg as pubmod;
+
+// 1. sections.omg
+public machine po_byte_literal_pool_symbol_name(
+) -> [u8; 23] {
+    |sec|::byte_literal_pool_symbol_name()
+}
+
+// 2. foreign_calls.omg
+public machine po_fragment_instruction_span(
+    spans: @[|fc|::PlacedInstructionSpan],
+    instruction_id: u32
+) -> |fc|::SpanResult {
+    |fc|::fragment_instruction_span(spans, instruction_id)
+}
+
+// 3. entries.omg
+public machine po_bridge_call_relocation_eq(
+    a: |sec|::BridgeCallRelocation,
+    b: |sec|::BridgeCallRelocation
+) -> bool {
+    |ent|::bridge_call_relocation_eq(a, b)
+}
+
+// 4. publication.omg
+public machine po_object_publication_same_issuance(
+    a: @|pubmod|::ObjectPublicationView,
+    b: @|pubmod|::ObjectPublicationView
+) -> bool {
+    |pubmod|::object_publication_same_issuance(a, b)
+}

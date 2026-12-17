@@ -1,0 +1,56 @@
+// Unified entrypoints for all 4 `selected_aegraph_egraph` modules:
+// `enode`, `egraph`, `known_bits`, and `entry_ranges`.
+
+use enode.omg as en;
+use egraph.omg as eg;
+use known_bits.omg as kb;
+use entry_ranges.omg as er;
+
+// 1. enode.omg
+public machine ae_enode_empty(
+) -> |en|::ENode {
+    |en|::enode_empty()
+}
+
+public machine ae_enode_external(
+    vreg: u64
+) -> |en|::ENode {
+    |en|::enode_external(vreg)
+}
+
+// 2. egraph.omg
+public machine ae_range_none(
+) -> |eg|::ValueRange {
+    |eg|::range_none()
+}
+
+public machine ae_range_new(
+    lo: i64,
+    hi: i64
+) -> |eg|::ValueRange {
+    |eg|::range_new(lo, hi)
+}
+
+// 3. known_bits.omg
+public machine ae_known_bits_unknown(
+) -> |kb|::KnownBits {
+    |kb|::unknown()
+}
+
+public machine ae_known_bits_constant(
+    value: u64
+) -> |kb|::KnownBits {
+    |kb|::constant(value)
+}
+
+// 4. entry_ranges.omg
+public machine ae_entry_range_incoming(
+    normalize: bool,
+    checked_params: @[|er|::CheckedParameterRange],
+    param_count: u64,
+    register: |er|::VirtualRegisterSummary
+) -> |eg|::ValueRange
+    requires param_count <= checked_params.length
+{
+    |er|::entry_range_incoming(normalize, checked_params, param_count, register)
+}

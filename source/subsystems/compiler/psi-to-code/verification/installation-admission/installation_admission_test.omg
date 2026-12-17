@@ -10,6 +10,7 @@ use authority.omg as auth;
 use ram.omg as rm;
 use cpu.omg as cp;
 use selected.omg as sel;
+use installation_admission_entrypoints.omg as iae;
 
 public data InstallationAdmissionBufs {
     entries: [|grd|::PlacementKey; 8];
@@ -677,4 +678,32 @@ public machine test_wired_bound_installations_conditions_control_and_expressions
         off_b.node_id
     );
     require_true(sel_missing_op.status == |sel|::SEL_ERR_UNMATCHED_PHYSICAL_INSTR && sel_missing_op.operand_status == |sel_exprs|::ERR_OPERAND_NOT_UNIQUE);
+}
+
+public machine test_wired_installation_admission_entrypoints(
+    bufs: @mutable InstallationAdmissionBufs
+)
+    satisfies InstallationAdmissionTests::run
+    crashes? Trap
+{
+    require_true(|iae|::ia_is_power_of_two_u32(16u32) && !|iae|::ia_is_power_of_two_u32(3u32));
+    let ascope: |arr|::ArrivalScopeSpec = zero_value::<|arr|::ArrivalScopeSpec>();
+    let aroot: |arr|::PhysicalStackRoot = zero_value::<|arr|::PhysicalStackRoot>();
+    let empty_ae: [|arr|::ArrivalEntryInput; 0] = [];
+    let arr_rc: u32 = |iae|::ia_compose_arrival_domains(ascope, @empty_ae[..], @mutable bufs.reqs[..], aroot, @mutable bufs.arr_scratch);
+    require_true(arr_rc <= 100u32);
+    let auth_z: |auth|::BoundInstallationAuthority = zero_value::<|auth|::BoundInstallationAuthority>();
+    require_true(|iae|::ia_authority_matches_frame(auth_z, 0u64, 0u64) && !|iae|::ia_authority_matches_frame(auth_z, 1u64, 0u64));
+    let eff: |cp|::StateEffectsSummary = |iae|::ia_empty_state_effects();
+    require_true(eff.read_regs_mask == 0u64 && eff.written_regs_mask == 0u64);
+    let rscope: |rm|::RamExecutionScope = zero_value::<|rm|::RamExecutionScope>();
+    let empty_rb: [|rm|::SourceFunctionRamRecord; 0] = [];
+    let empty_ro: [|rm|::RamObligationRecord; 0] = [];
+    let empty_rh: [|rm|::CheckedHelperRecord; 0] = [];
+    let empty_rs: [|rm|::SelectedFunctionCallsRecord; 0] = [];
+    let empty_rc: [|rm|::PhysicalCallRecord; 0] = [];
+    let empty_rm: [u32; 0] = [];
+    let ram_rc: u32 = |iae|::ia_validate_installed_ram(rscope, @empty_rb[..], @empty_ro[..], @empty_rh[..], @empty_rs[..], @empty_rc[..], @empty_rm[..]);
+    require_true(ram_rc <= 100u32);
+    require_true(|iae|::ia_bit_for_block(3u64) == 8u64);
 }

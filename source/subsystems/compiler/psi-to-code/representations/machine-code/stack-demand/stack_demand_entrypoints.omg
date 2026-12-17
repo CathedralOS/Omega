@@ -1,0 +1,48 @@
+// Unified entrypoints for all 4 `native_stack_demand` modules:
+// `demand`, `hosted_frames_and_intern`, `physical_stack`, and `stack_demand`.
+
+use demand.omg as dm;
+use hosted_frames_and_intern.omg as hfi;
+use physical_stack.omg as ps;
+use stack_demand.omg as sd;
+
+// 1. demand.omg
+public machine nsd_stack_demand_requires_host_stack(
+    d: |dm|::StackDemandResult
+) -> bool {
+    |dm|::stack_demand_requires_host_stack(d)
+}
+
+public machine nsd_stack_demand_has_finite_ceiling(
+    d: |dm|::StackDemandResult
+) -> bool {
+    |dm|::stack_demand_has_finite_ceiling(d)
+}
+
+// 2. hosted_frames_and_intern.omg
+public machine nsd_digest_words_eq(
+    a: |hfi|::DigestWords,
+    b: |hfi|::DigestWords
+) -> bool {
+    |hfi|::digest_words_eq(a, b)
+}
+
+// 3. physical_stack.omg
+public machine nsd_local_finite(
+    bytes: u64
+) -> |ps|::LocalStackExtent {
+    |ps|::local_finite(bytes)
+}
+
+public machine nsd_local_hosted_instruction(
+    known_bytes: u64
+) -> |ps|::LocalStackExtent {
+    |ps|::local_hosted_instruction(known_bytes)
+}
+
+// 4. stack_demand.omg
+public machine nsd_demand_requires_host_stack(
+    summary: |sd|::StackDemandSummary
+) -> bool {
+    |sd|::demand_requires_host_stack(summary)
+}

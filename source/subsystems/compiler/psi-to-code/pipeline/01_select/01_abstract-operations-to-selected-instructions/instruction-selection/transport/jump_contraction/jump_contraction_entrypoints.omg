@@ -1,0 +1,35 @@
+// Unified entrypoints for all 3 `jump_contraction` modules:
+// `boolean_branch_fusion`, `forward_fixed_views`, and `jump_contraction`.
+
+use boolean_branch_fusion.omg as bbf;
+use forward_fixed_views.omg as ffv;
+use jump_contraction.omg as jc;
+
+// 1. boolean_branch_fusion.omg
+public machine jc_invert_branch_for_fallthrough(
+    branch_kind: u8,
+    fallthrough_is_true: bool
+) -> u8 {
+    |bbf|::invert_branch_for_fallthrough(branch_kind, fallthrough_is_true)
+}
+
+// 2. forward_fixed_views.omg
+public machine jc_views_overlap_mask(
+    mask_left: u64,
+    mask_right: u64
+) -> bool {
+    |ffv|::views_overlap_mask(mask_left, mask_right)
+}
+
+// 3. jump_contraction.omg
+public machine jc_fallthrough_redirect_blocks_chain(
+    fallthrough_next: @[u32],
+    fallthrough_claimed: @[bool],
+    entry_block_index: u32,
+    source_block_index: u32,
+    target_block_index: u32
+) -> bool
+    requires fallthrough_next.length == fallthrough_claimed.length
+{
+    |jc|::fallthrough_redirect_blocks_chain(fallthrough_next, fallthrough_claimed, entry_block_index, source_block_index, target_block_index)
+}
