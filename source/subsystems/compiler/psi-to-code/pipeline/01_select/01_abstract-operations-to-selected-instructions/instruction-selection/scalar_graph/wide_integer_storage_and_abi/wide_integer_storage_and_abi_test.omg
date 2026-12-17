@@ -1,5 +1,6 @@
-use wide_integer_storage_and_abi.omg as w;
 use wide_integer_lowering.omg as wl;
+use wide_integer_storage_and_abi.omg as w;
+use wide_integer_storage_and_abi_entrypoints.omg as ep;
 
 public trait WideIntegerStorageAndAbiTests {
     machine run()
@@ -763,4 +764,14 @@ public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_conve
         r_w2w
     );
     assert_true(d_bad.handled && !d_bad.ok && d_bad.error_code == |wl|::WIDE_ERR_CUSTODY);
+}
+
+public machine test_wired_wide_integer_storage_and_abi_entrypoints()
+    satisfies WideIntegerStorageAndAbiTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::wide_int_is_wide_integer(true, 128u64));
+    assert_true(!|ep|::wide_int_is_wide_integer(true, 64u64));
+    let slot: |wl|::WideFrameSlot = |ep|::wide_int_empty_frame_slot();
+    assert_true(slot.slot_id == 0u64);
 }

@@ -1,6 +1,7 @@
 use local_vector_and_fragment_compatibility.omg as lvf;
 use place_aliasing.omg as pa;
 use place_aliasing_analysis.omg as paa;
+use place_aliasing_entrypoints.omg as ep;
 
 public trait PlaceAliasingTests {
     machine run()
@@ -710,4 +711,18 @@ public machine test_place_aliasing_full_analyze_same_block_leaf_copy_and_fragmen
         @empty_u32[..]
     );
     require_true(!|paa|::facts_is_same_block_unmutated_leaf_copy(@facts_bind, 20u32, 12u32));
+}
+
+public machine test_wired_place_aliasing_entrypoints()
+    satisfies PlaceAliasingTests::run
+    crashes? Trap
+{
+    require_true(|ep|::place_aliasing_direct_fragment_scalar_read_ok(0u32, 8u32));
+    require_true(!|ep|::place_aliasing_direct_fragment_scalar_read_ok(6u32, 4u32));
+    mutable events: [|pa|::ReturnHopEvent; 1];
+    mutable hops: [|pa|::DeferredHopEntry; 1];
+    require_true(|ep|::place_aliasing_trace_return_chain(@events[..], @hops[..], 0u32, 1u32, 1u32, 1u32, 1u32));
+    require_true(!|ep|::place_aliasing_trace_return_chain(@events[..], @hops[..], 0u32, 1u32, 1u32, 2u32, 2u32));
+    require_true(!|ep|::place_aliasing_inst_may_mutate_memory(|paa|::PaInstKind::PureScalar));
+    require_true(|ep|::place_aliasing_inst_may_mutate_memory(|paa|::PaInstKind::StoreStructuralField));
 }

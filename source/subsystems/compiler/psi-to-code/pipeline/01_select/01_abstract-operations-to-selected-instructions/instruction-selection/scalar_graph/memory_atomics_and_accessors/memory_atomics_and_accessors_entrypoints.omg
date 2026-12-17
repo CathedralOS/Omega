@@ -1,0 +1,19 @@
+// Unified package entrypoints for Stage 01 memory atomics, accessors, and lowering.
+
+use memory_atomics_and_accessors.omg as maa;
+use memory_lowering.omg as ml;
+
+public machine memory_atomic_form_supported_on_target(
+    arch: u64,
+    width_bytes: u64,
+    x86_wide_cas_enabled: bool,
+    has_constraint_key: bool
+) -> bool {
+    |maa|::atomic_form_supported_on_target(arch, width_bytes, x86_wide_cas_enabled, has_constraint_key)
+}
+
+public machine memory_integer_carrier_normalization(
+    scalar_type: u8
+) -> u8 {
+    |ml|::integer_carrier_normalization(scalar_type)
+}

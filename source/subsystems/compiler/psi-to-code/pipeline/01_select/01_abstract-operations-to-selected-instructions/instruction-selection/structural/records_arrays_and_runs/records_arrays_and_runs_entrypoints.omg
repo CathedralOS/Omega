@@ -1,0 +1,22 @@
+// Unified package entrypoints for Stage 01 structural records, arrays, runs,
+// and lowering.
+
+use records_and_arrays_lowering.omg as ral;
+use structural_records_arrays_and_runs.omg as rr;
+
+public machine records_arrays_natural_chunk_width(
+    remaining: u64,
+    offset: u64
+) -> u64
+    requires remaining >= 1u64
+    ensures result >= 1u64
+    ensures result <= remaining
+{
+    |rr|::natural_chunk_width(remaining, offset)
+}
+
+public machine records_arrays_status_is_ok(
+    status: |ral|::RaStatus
+) -> bool {
+    |ral|::ra_status_is_ok(status)
+}

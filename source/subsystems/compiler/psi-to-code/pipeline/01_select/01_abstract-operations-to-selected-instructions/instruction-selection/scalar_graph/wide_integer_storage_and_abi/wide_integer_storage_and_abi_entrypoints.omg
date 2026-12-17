@@ -1,0 +1,16 @@
+// Unified package entrypoints for Stage 01 wide integer storage, ABI, and lowering.
+
+use wide_integer_lowering.omg as wl;
+use wide_integer_storage_and_abi.omg as w;
+
+public machine wide_int_is_wide_integer(
+    is_fixed: bool,
+    bit_width: u64
+) -> bool {
+    |w|::is_wide_integer(is_fixed, bit_width)
+}
+
+public machine wide_int_empty_frame_slot(
+) -> |wl|::WideFrameSlot {
+    |wl|::empty_wide_frame_slot()
+}

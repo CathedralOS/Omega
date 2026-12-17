@@ -1,4 +1,5 @@
 use ieee_float_arithmetic.omg as ifa;
+use ieee_float_arithmetic_entrypoints.omg as ep;
 use ieee_float_lowering.omg as ifl;
 
 public trait IeeeFloatArithmeticTests {
@@ -791,4 +792,16 @@ public machine test_ieee_float_arithmetic_and_result_policy_lowering()
         @mutable gprs[..]
     );
     require_true(!|ifl|::float_status_is_ok(pol_bad.status));
+}
+
+public machine test_wired_ieee_float_arithmetic_entrypoints()
+    satisfies IeeeFloatArithmeticTests::run
+    crashes? Trap
+{
+    let x86_caps: |ifa|::FloatResidencyCaps = |ep|::ieee_float_target_residency_caps(|ifa|::ARCH_X86_64, |ifa|::FMT_ELF);
+    let other_caps: |ifa|::FloatResidencyCaps = |ep|::ieee_float_target_residency_caps(|ifa|::ARCH_OTHER, |ifa|::FMT_ELF);
+    require_true(x86_caps.max_pure_vec_live > 0u64);
+    require_true(other_caps.max_pure_vec_live == 0u64);
+    require_true(|ep|::ieee_float_status_is_ok(|ifl|::FloatStatus::Ok));
+    require_true(!|ep|::ieee_float_status_is_ok(|ifl|::FloatStatus::ErrCustody));
 }
