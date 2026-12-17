@@ -1,0 +1,1666 @@
+// Final-image relocation target validation & native code layout inspection
+// mirroring `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/image/final_image_validation/{code_descriptors.rs,native_code_layouts.rs,final_image_validation.rs}` 1:1.
+//
+// Validates:
+// - Code descriptor pool address relocations (x86_64 relative & AArch64 page)
+//   and 64-bit descriptor table cells in `.data` (`validate_code_descriptor_targets`).
+// - Native code layout descriptor words, region rows, address relocations, and
+//   linked layout inspection (`validate_native_code_layout_targets`,
+//   `inspect_native_code_layouts`).
+// - Byte-literal pool octets and address relocations (`validate_byte_literal_address_targets`).
+// - Callback registrar relocation sets and decoded final targets
+//   (`validate_callback_relocation_targets`).
+// - Mach-O unique referenced import slot counting and padded data sizing
+//   (`macho_referenced_import_data_len`).
+
+use final_image_validation.omg as fiv;
+
+// ---------------------------------------------------------------------------
+// Status codes
+// ---------------------------------------------------------------------------
+
+public const FIT_OK: u8 = 0u8;
+public const FIT_ERR_TRUNCATED: u8 = 1u8;
+public const FIT_ERR_OVERFLOW: u8 = 2u8;
+public const FIT_ERR_MISSING_DESCRIPTOR: u8 = 3u8;
+public const FIT_ERR_ADDRESS_MISMATCH: u8 = 4u8;
+public const FIT_ERR_MISSING_FUNCTION: u8 = 5u8;
+public const FIT_ERR_CELL_MISMATCH: u8 = 6u8;
+public const FIT_ERR_LAYOUT_WORDS: u8 = 7u8;
+public const FIT_ERR_WRONG_REF_KIND: u8 = 8u8;
+public const FIT_ERR_ARTIFACT_TARGET_MISMATCH: u8 = 9u8;
+public const FIT_ERR_SCRATCH_CAPACITY: u8 = 10u8;
+public const FIT_ERR_POOL_BYTES_MISMATCH: u8 = 11u8;
+public const FIT_ERR_CALLBACK_OWNER: u8 = 12u8;
+public const FIT_ERR_CALLBACK_ESCAPES_FN: u8 = 13u8;
+public const FIT_ERR_CALLBACK_MISSING_SYMBOL: u8 = 14u8;
+public const FIT_ERR_CALLBACK_RELOC_SET: u8 = 15u8;
+public const FIT_ERR_CALLBACK_TARGET_MISMATCH: u8 = 16u8;
+
+// ---------------------------------------------------------------------------
+// Tag constants mirroring Rust enums
+// ---------------------------------------------------------------------------
+
+// ImageAddressFields / CallbackAddressEncoding
+public const ADDR_ENC_X86_64_REL32: u8 = 0u8;
+public const ADDR_ENC_AARCH64_PAGE: u8 = 1u8;
+
+// SelectedImageAddressReference
+public const REF_KIND_NATIVE_CODE_LAYOUT: u8 = 1u8;
+
+// CallSiteOwner
+public const OWNER_OPERATION: u8 = 0u8;
+public const OWNER_OTHER: u8 = 1u8;
+
+// SectionKind
+public const SECTION_TEXT: u8 = 0u8;
+public const SECTION_DATA: u8 = 1u8;
+
+// RelocationKind
+public const RELOC_X86_64_REL32: u8 = 0u8;
+public const RELOC_AARCH64_PAGE21: u8 = 1u8;
+public const RELOC_AARCH64_PAGEOFF12: u8 = 2u8;
+
+// SymbolKind
+public const SYMBOL_DEFINED: u8 = 0u8;
+public const SYMBOL_IMPORT: u8 = 1u8;
+
+// ObjectFormat
+public const FORMAT_ELF: u8 = 0u8;
+public const FORMAT_MACHO: u8 = 1u8;
+public const FORMAT_PE: u8 = 2u8;
+
+const U64_MAX: u64 = 18446744073709551615u64;
+
+// ---------------------------------------------------------------------------
+// Shared records
+// ---------------------------------------------------------------------------
+
+public data ObjectFunctionRow [copy] {
+    machine_id: u64;
+    symbol_handle: u64;
+    text_offset: u64;
+    byte_count: u64;
+}
+
+public data ImageAddressSpec [copy] {
+    encoding_kind: u8;
+    patch_offset: u64;
+    page_offset_patch_offset: u64;
+}
+
+public data CodeDescriptorAddressRow [copy] {
+    has_source: bool;
+    machine_id: u64;
+    fields: ImageAddressSpec;
+}
+
+public data CodeDescriptorCellRow [copy] {
+    has_machine: bool;
+    machine_id: u64;
+}
+
+public data CodeDescriptorRow [copy] {
+    machine_id: u64;
+    data_offset: u64;
+    cell_start: u64;
+    cell_count: u64;
+    entries_valid: bool;
+}
+
+public data NativeCodeLayoutRow [copy] {
+    machine_id: u64;
+    data_offset: u64;
+    entry_section_offset: u64;
+    region_start: u64;
+    region_count: u64;
+}
+
+public data NativeCodeLayoutAddressRow [copy] {
+    reference_kind: u8;
+    machine_id: u64;
+    fields: ImageAddressSpec;
+}
+
+public data LinkedNativeCodeRegionRecord [copy] {
+    base: u64;
+    length: u64;
+}
+
+public data LinkedNativeCodeLayoutRecord [copy] {
+    has_private_function: bool;
+    private_function_id: u64;
+    data_section_offset: u64;
+    terminal_psi_id: u64;
+    machine_id: u64;
+    entry: u64;
+    region_start: u64;
+    region_count: u64;
+}
+
+public data InspectLayoutsResult [copy] {
+    status: u8;
+    layout_count: u64;
+    region_count: u64;
+}
+
+public data ByteLiteralAddressRow [copy] {
+    pool_offset: u64;
+    fields: ImageAddressSpec;
+}
+
+public data ObjectRelocationRow [copy] {
+    symbol_handle: u64;
+    origin_is_semantic_op: bool;
+    origin_function_symbol: u64;
+    origin_operation_id: u64;
+    section_kind: u8;
+    reloc_kind: u8;
+    offset: u64;
+    byte_width: u64;
+    addend: u64;
+}
+
+public data CallbackAddressRow [copy] {
+    has_callback_symbol: bool;
+    callback_symbol: u64;
+    callback_symbol_offset: u64;
+    encoding_kind: u8;
+    relocation_offset: u64;
+    page_offset_relocation_offset: u64;
+}
+
+public data CallbackForeignCallRow [copy] {
+    machine_id: u64;
+    owner_kind: u8;
+    operation_id: u64;
+    remapped_function_symbol: u64;
+    has_remapped_symbol: bool;
+    callback_start: u64;
+    callback_count: u64;
+}
+
+public data MachoImportPaddedResult [copy] {
+    status: u8;
+    referenced_imports: u64;
+    padded_data_len: u64;
+}
+
+// ---------------------------------------------------------------------------
+// Internal arithmetic, decoding, and lookup helpers
+// ---------------------------------------------------------------------------
+
+data CheckedU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+data IndexLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine checked_add(
+    a: u64,
+    b: u64
+) -> CheckedU64 {
+    match a <= U64_MAX - b {
+        true -> CheckedU64 { ok: true, value: a + b },
+        false -> CheckedU64 { ok: false, value: 0u64 }
+    }
+}
+
+machine read_u64_le_checked(
+    bytes: @[u8],
+    off: u64
+) -> CheckedU64 {
+    match bytes.length >= 8u64 && off <= bytes.length - 8u64 {
+        false -> CheckedU64 { ok: false, value: 0u64 },
+        true -> {
+            let b0: u64 = bytes[off] as u64;
+            let b1: u64 = bytes[off + 1u64] as u64;
+            let b2: u64 = bytes[off + 2u64] as u64;
+            let b3: u64 = bytes[off + 3u64] as u64;
+            let b4: u64 = bytes[off + 4u64] as u64;
+            let b5: u64 = bytes[off + 5u64] as u64;
+            let b6: u64 = bytes[off + 6u64] as u64;
+            let b7: u64 = bytes[off + 7u64] as u64;
+            let v: u64 = b0 | (b1 << 8u64) | (b2 << 16u64) | (b3 << 24u64) | (b4 << 32u64) | (b5 << 40u64) | (b6 << 48u64) | (b7 << 56u64);
+            CheckedU64 { ok: true, value: v }
+        }
+    }
+}
+
+machine decode_image_address_target(
+    text_address: u64,
+    final_text: @[u8],
+    ns_text_offset: u64,
+    fields: ImageAddressSpec
+) -> |fiv|::TargetAddrResult {
+    match fields.encoding_kind {
+        0u8 -> {
+            let off: CheckedU64 = checked_add(ns_text_offset, fields.patch_offset);
+            match !off.ok {
+                true -> |fiv|::TargetAddrResult { status: |fiv|::FIV_ERR_OVERFLOW, address: 0u64 },
+                false -> |fiv|::decode_x86_relative_target(text_address, final_text, off.value)
+            }
+        },
+        1u8 -> {
+            let p_off: CheckedU64 = checked_add(ns_text_offset, fields.patch_offset);
+            let po_off: CheckedU64 = checked_add(ns_text_offset, fields.page_offset_patch_offset);
+            match !p_off.ok || !po_off.ok {
+                true -> |fiv|::TargetAddrResult { status: |fiv|::FIV_ERR_OVERFLOW, address: 0u64 },
+                false -> |fiv|::decode_aarch64_page_target(text_address, final_text, p_off.value, po_off.value)
+            }
+        },
+        _ -> |fiv|::TargetAddrResult { status: |fiv|::FIV_ERR_OVERFLOW, address: 0u64 }
+    }
+}
+
+machine map_fiv_status(
+    st: u8
+) -> u8 {
+    match st {
+        0u8 -> FIT_OK,
+        1u8 -> FIT_ERR_TRUNCATED,
+        2u8 -> FIT_ERR_OVERFLOW,
+        _ -> FIT_ERR_LAYOUT_WORDS
+    }
+}
+
+machine find_function_by_machine_loop(
+    functions: @[ObjectFunctionRow],
+    machine_id: u64,
+    idx: u64
+) -> IndexLookup
+    requires idx <= functions.length
+    terminates by functions.length - idx
+{
+    transition idx < functions.length {
+        false -> IndexLookup { found: false, index: 0u64 },
+        true ->
+            match functions[idx].machine_id == machine_id {
+                true -> IndexLookup { found: true, index: idx },
+                false -> find_function_by_machine_loop(functions, machine_id, idx + 1u64)
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Code descriptors target validation (`code_descriptors.rs`)
+// ---------------------------------------------------------------------------
+
+machine descriptors_strictly_sorted_loop(
+    descriptors: @[CodeDescriptorRow],
+    idx: u64
+) -> bool
+    requires idx <= descriptors.length
+    terminates by descriptors.length - idx
+{
+    transition idx < descriptors.length {
+        false -> true,
+        true -> {
+            let next_idx: u64 = idx + 1u64;
+            match next_idx < descriptors.length {
+                false -> true,
+                true ->
+                    match descriptors[idx].machine_id < descriptors[next_idx].machine_id {
+                        false -> false,
+                        true -> descriptors_strictly_sorted_loop(descriptors, next_idx)
+                    }
+            }
+        }
+    }
+}
+
+machine bsearch_descriptor(
+    descriptors: @[CodeDescriptorRow],
+    machine_id: u64,
+    lo: u64,
+    hi: u64
+) -> IndexLookup
+    requires lo <= hi && hi <= descriptors.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        false -> IndexLookup { found: false, index: 0u64 },
+        true -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid >= lo && mid < hi && (hi - (mid + 1u64)) < span && (mid - lo) < span {
+                false -> IndexLookup { found: false, index: 0u64 },
+                true -> {
+                    let mid_id: u64 = descriptors[mid].machine_id;
+                    match mid_id == machine_id {
+                        true -> IndexLookup { found: true, index: mid },
+                        false ->
+                            match mid_id < machine_id {
+                                true -> bsearch_descriptor(descriptors, machine_id, mid + 1u64, hi),
+                                false -> bsearch_descriptor(descriptors, machine_id, lo, mid)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine linear_descriptor(
+    descriptors: @[CodeDescriptorRow],
+    machine_id: u64,
+    idx: u64
+) -> IndexLookup
+    requires idx <= descriptors.length
+    terminates by descriptors.length - idx
+{
+    transition idx < descriptors.length {
+        false -> IndexLookup { found: false, index: 0u64 },
+        true ->
+            match descriptors[idx].machine_id == machine_id {
+                true -> IndexLookup { found: true, index: idx },
+                false -> linear_descriptor(descriptors, machine_id, idx + 1u64)
+            }
+    }
+}
+
+machine lookup_code_descriptor(
+    descriptors: @[CodeDescriptorRow],
+    machine_id: u64,
+    sorted: bool
+) -> IndexLookup {
+    let slot_hit: bool = match machine_id > 0u64 {
+        false -> false,
+        true -> {
+            let slot: u64 = machine_id - 1u64;
+            match slot < descriptors.length {
+                false -> false,
+                true -> descriptors[slot].machine_id == machine_id
+            }
+        }
+    };
+    match slot_hit && machine_id > 0u64 {
+        true -> IndexLookup { found: true, index: machine_id - 1u64 },
+        false ->
+            match sorted {
+                true -> bsearch_descriptor(descriptors, machine_id, 0u64, descriptors.length),
+                false -> linear_descriptor(descriptors, machine_id, 0u64)
+            }
+    }
+}
+
+machine validate_code_desc_addresses_loop(
+    addresses: @[CodeDescriptorAddressRow],
+    descriptors: @[CodeDescriptorRow],
+    descriptors_sorted: bool,
+    ns_text_offset: u64,
+    ns_data_offset: u64,
+    text_address: u64,
+    data_address: u64,
+    final_text: @[u8],
+    idx: u64
+) -> u8
+    requires idx <= addresses.length
+    terminates by addresses.length - idx
+{
+    transition idx < addresses.length {
+        false -> FIT_OK,
+        true -> {
+            let addr: CodeDescriptorAddressRow = addresses[idx];
+            match !addr.has_source {
+                true -> FIT_ERR_MISSING_DESCRIPTOR,
+                false -> {
+                    let found: IndexLookup = lookup_code_descriptor(descriptors, addr.machine_id, descriptors_sorted);
+                    match found.found && found.index < descriptors.length {
+                        false -> FIT_ERR_MISSING_DESCRIPTOR,
+                        true -> {
+                            let desc: CodeDescriptorRow = descriptors[found.index];
+                            let ns_data: CheckedU64 = checked_add(ns_data_offset, desc.data_offset);
+                            match !ns_data.ok {
+                                true -> FIT_ERR_OVERFLOW,
+                                false -> {
+                                    let expected: CheckedU64 = checked_add(data_address, ns_data.value);
+                                    match !expected.ok {
+                                        true -> FIT_ERR_OVERFLOW,
+                                        false -> {
+                                            let actual: |fiv|::TargetAddrResult = decode_image_address_target(
+                                                text_address,
+                                                final_text,
+                                                ns_text_offset,
+                                                addr.fields
+                                            );
+                                            match actual.status != |fiv|::FIV_OK {
+                                                true -> map_fiv_status(actual.status),
+                                                false ->
+                                                    match actual.address != expected.value {
+                                                        true -> FIT_ERR_ADDRESS_MISMATCH,
+                                                        false ->
+                                                            validate_code_desc_addresses_loop(
+                                                                addresses,
+                                                                descriptors,
+                                                                descriptors_sorted,
+                                                                ns_text_offset,
+                                                                ns_data_offset,
+                                                                text_address,
+                                                                data_address,
+                                                                final_text,
+                                                                idx + 1u64
+                                                            )
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_code_desc_cells_loop(
+    cells: @[CodeDescriptorCellRow],
+    functions: @[ObjectFunctionRow],
+    desc_data_offset: u64,
+    ns_text_offset: u64,
+    ns_data_offset: u64,
+    text_address: u64,
+    final_data: @[u8],
+    start: u64,
+    slot: u64,
+    count: u64
+) -> u8
+    requires start <= cells.length && count <= cells.length - start && slot <= count
+    terminates by count - slot
+{
+    transition slot < count {
+        false -> FIT_OK,
+        true -> {
+            let cell: CodeDescriptorCellRow = cells[start + slot];
+            let expected_res: CheckedU64 = match !cell.has_machine {
+                true -> CheckedU64 { ok: true, value: 0u64 },
+                false -> {
+                    let fm: IndexLookup = find_function_by_machine_loop(functions, cell.machine_id, 0u64);
+                    match fm.found && fm.index < functions.length {
+                        false -> CheckedU64 { ok: false, value: 1u64 },
+                        true -> {
+                            let ns_fn: CheckedU64 = checked_add(ns_text_offset, functions[fm.index].text_offset);
+                            match !ns_fn.ok {
+                                true -> CheckedU64 { ok: false, value: 2u64 },
+                                false -> checked_add(text_address, ns_fn.value)
+                            }
+                        }
+                    }
+                }
+            };
+            match !expected_res.ok {
+                true ->
+                    match expected_res.value == 1u64 {
+                        true -> FIT_ERR_MISSING_FUNCTION,
+                        false -> FIT_ERR_OVERFLOW
+                    },
+                false ->
+                    match slot > 2305843009213693951u64 {
+                        true -> FIT_ERR_OVERFLOW,
+                        false -> {
+                            let d0: CheckedU64 = checked_add(desc_data_offset, slot * 8u64);
+                            match !d0.ok {
+                                true -> FIT_ERR_OVERFLOW,
+                                false -> {
+                                    let row_off: CheckedU64 = checked_add(d0.value, ns_data_offset);
+                                    match !row_off.ok {
+                                        true -> FIT_ERR_OVERFLOW,
+                                        false -> {
+                                            let word: CheckedU64 = read_u64_le_checked(final_data, row_off.value);
+                                            match !word.ok {
+                                                true -> FIT_ERR_TRUNCATED,
+                                                false ->
+                                                    match word.value != expected_res.value {
+                                                        true -> FIT_ERR_CELL_MISMATCH,
+                                                        false ->
+                                                            validate_code_desc_cells_loop(
+                                                                cells,
+                                                                functions,
+                                                                desc_data_offset,
+                                                                ns_text_offset,
+                                                                ns_data_offset,
+                                                                text_address,
+                                                                final_data,
+                                                                start,
+                                                                slot + 1u64,
+                                                                count
+                                                            )
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine validate_code_desc_row_cells(
+    desc: CodeDescriptorRow,
+    cells: @[CodeDescriptorCellRow],
+    functions: @[ObjectFunctionRow],
+    ns_text_offset: u64,
+    ns_data_offset: u64,
+    text_address: u64,
+    final_data: @[u8]
+) -> u8 {
+    match !desc.entries_valid {
+        true -> FIT_ERR_MISSING_DESCRIPTOR,
+        false ->
+            match desc.cell_start <= cells.length && desc.cell_count <= cells.length - desc.cell_start {
+                false -> FIT_ERR_TRUNCATED,
+                true ->
+                    validate_code_desc_cells_loop(
+                        cells,
+                        functions,
+                        desc.data_offset,
+                        ns_text_offset,
+                        ns_data_offset,
+                        text_address,
+                        final_data,
+                        desc.cell_start,
+                        0u64,
+                        desc.cell_count
+                    )
+            }
+    }
+}
+
+machine validate_code_descs_loop(
+    descriptors: @[CodeDescriptorRow],
+    cells: @[CodeDescriptorCellRow],
+    functions: @[ObjectFunctionRow],
+    ns_text_offset: u64,
+    ns_data_offset: u64,
+    text_address: u64,
+    final_data: @[u8],
+    idx: u64
+) -> u8
+    requires idx <= descriptors.length
+    terminates by descriptors.length - idx
+{
+    transition idx < descriptors.length {
+        false -> FIT_OK,
+        true -> {
+            let st: u8 = validate_code_desc_row_cells(descriptors[idx], cells, functions, ns_text_offset, ns_data_offset, text_address, final_data);
+            match st != FIT_OK {
+                true -> st,
+                false -> validate_code_descs_loop(descriptors, cells, functions, ns_text_offset, ns_data_offset, text_address, final_data, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_code_descriptor_targets(
+    addresses: @[CodeDescriptorAddressRow],
+    descriptors: @[CodeDescriptorRow],
+    cells: @[CodeDescriptorCellRow],
+    functions: @[ObjectFunctionRow],
+    ns_text_offset: u64,
+    ns_data_offset: u64,
+    text_address: u64,
+    data_address: u64,
+    final_text: @[u8],
+    final_data: @[u8]
+) -> u8 {
+    let sorted: bool = addresses.length > 1u64 && descriptors_strictly_sorted_loop(descriptors, 0u64);
+    let addr_st: u8 = validate_code_desc_addresses_loop(
+        addresses,
+        descriptors,
+        sorted,
+        ns_text_offset,
+        ns_data_offset,
+        text_address,
+        data_address,
+        final_text,
+        0u64
+    );
+    match addr_st != FIT_OK {
+        true -> addr_st,
+        false -> validate_code_descs_loop(descriptors, cells, functions, ns_text_offset, ns_data_offset, text_address, final_data, 0u64)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Native code layouts target validation & inspection (`native_code_layouts.rs`)
+// ---------------------------------------------------------------------------
+
+machine layouts_strictly_sorted_loop(
+    layouts: @[NativeCodeLayoutRow],
+    idx: u64
+) -> bool
+    requires idx <= layouts.length
+    terminates by layouts.length - idx
+{
+    transition idx < layouts.length {
+        false -> true,
+        true -> {
+            let next_idx: u64 = idx + 1u64;
+            match next_idx < layouts.length {
+                false -> true,
+                true ->
+                    match layouts[idx].machine_id < layouts[next_idx].machine_id {
+                        false -> false,
+                        true -> layouts_strictly_sorted_loop(layouts, next_idx)
+                    }
+            }
+        }
+    }
+}
+
+machine bsearch_layout(
+    layouts: @[NativeCodeLayoutRow],
+    machine_id: u64,
+    lo: u64,
+    hi: u64
+) -> IndexLookup
+    requires lo <= hi && hi <= layouts.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        false -> IndexLookup { found: false, index: 0u64 },
+        true -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid >= lo && mid < hi && (hi - (mid + 1u64)) < span && (mid - lo) < span {
+                false -> IndexLookup { found: false, index: 0u64 },
+                true -> {
+                    let mid_id: u64 = layouts[mid].machine_id;
+                    match mid_id == machine_id {
+                        true -> IndexLookup { found: true, index: mid },
+                        false ->
+                            match mid_id < machine_id {
+                                true -> bsearch_layout(layouts, machine_id, mid + 1u64, hi),
+                                false -> bsearch_layout(layouts, machine_id, lo, mid)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine linear_layout(
+    layouts: @[NativeCodeLayoutRow],
+    machine_id: u64,
+    idx: u64
+) -> IndexLookup
+    requires idx <= layouts.length
+    terminates by layouts.length - idx
+{
+    transition idx < layouts.length {
+        false -> IndexLookup { found: false, index: 0u64 },
+        true ->
+            match layouts[idx].machine_id == machine_id {
+                true -> IndexLookup { found: true, index: idx },
+                false -> linear_layout(layouts, machine_id, idx + 1u64)
+            }
+    }
+}
+
+machine lookup_native_layout(
+    layouts: @[NativeCodeLayoutRow],
+    machine_id: u64,
+    sorted: bool
+) -> IndexLookup {
+    let slot_hit: bool = match machine_id > 0u64 {
+        false -> false,
+        true -> {
+            let slot: u64 = machine_id - 1u64;
+            match slot < layouts.length {
+                false -> false,
+                true -> layouts[slot].machine_id == machine_id
+            }
+        }
+    };
+    match slot_hit && machine_id > 0u64 {
+        true -> IndexLookup { found: true, index: machine_id - 1u64 },
+        false ->
+            match sorted {
+                true -> bsearch_layout(layouts, machine_id, 0u64, layouts.length),
+                false -> linear_layout(layouts, machine_id, 0u64)
+            }
+    }
+}
+
+machine validate_single_layout_words(
+    row: NativeCodeLayoutRow,
+    region_offsets: @[u64],
+    region_lengths: @[u64],
+    ns_data_offset: u64,
+    base_text_address: u64,
+    data_address: u64,
+    final_data: @[u8]
+) -> u8 {
+    match row.region_start <= region_offsets.length && row.region_count <= region_offsets.length - row.region_start && row.region_start <= region_lengths.length
+            && row.region_count <= region_lengths.length - row.region_start {
+        false -> FIT_ERR_TRUNCATED,
+        true -> {
+            let desc_off: CheckedU64 = checked_add(ns_data_offset, row.data_offset);
+            match !desc_off.ok {
+                true -> FIT_ERR_OVERFLOW,
+                false -> {
+                    let end: u64 = row.region_start + row.region_count;
+                    let st: u8 = |fiv|::validate_native_code_layout_words(
+                        final_data,
+                        base_text_address,
+                        data_address,
+                        desc_off.value,
+                        row.entry_section_offset,
+                        region_offsets[row.region_start..end],
+                        region_lengths[row.region_start..end]
+                    );
+                    map_fiv_status(st)
+                }
+            }
+        }
+    }
+}
+
+machine validate_layout_descriptors_loop(
+    layouts: @[NativeCodeLayoutRow],
+    region_offsets: @[u64],
+    region_lengths: @[u64],
+    ns_data_offset: u64,
+    base_text_address: u64,
+    data_address: u64,
+    final_data: @[u8],
+    idx: u64
+) -> u8
+    requires idx <= layouts.length
+    terminates by layouts.length - idx
+{
+    transition idx < layouts.length {
+        false -> FIT_OK,
+        true -> {
+            let st: u8 = validate_single_layout_words(layouts[idx], region_offsets, region_lengths, ns_data_offset, base_text_address, data_address, final_data);
+            match st != FIT_OK {
+                true -> st,
+                false ->
+                    validate_layout_descriptors_loop(
+                        layouts,
+                        region_offsets,
+                        region_lengths,
+                        ns_data_offset,
+                        base_text_address,
+                        data_address,
+                        final_data,
+                        idx + 1u64
+                    )
+            }
+        }
+    }
+}
+
+machine validate_layout_addresses_loop(
+    addresses: @[NativeCodeLayoutAddressRow],
+    layouts: @[NativeCodeLayoutRow],
+    layouts_sorted: bool,
+    ns_text_offset: u64,
+    ns_data_offset: u64,
+    text_address: u64,
+    data_address: u64,
+    final_text: @[u8],
+    idx: u64
+) -> u8
+    requires idx <= addresses.length
+    terminates by addresses.length - idx
+{
+    transition idx < addresses.length {
+        false -> FIT_OK,
+        true -> {
+            let addr: NativeCodeLayoutAddressRow = addresses[idx];
+            match addr.reference_kind != REF_KIND_NATIVE_CODE_LAYOUT {
+                true -> FIT_ERR_WRONG_REF_KIND,
+                false -> {
+                    let found: IndexLookup = lookup_native_layout(layouts, addr.machine_id, layouts_sorted);
+                    match found.found && found.index < layouts.length {
+                        false -> FIT_ERR_MISSING_DESCRIPTOR,
+                        true -> {
+                            let desc_off: CheckedU64 = checked_add(ns_data_offset, layouts[found.index].data_offset);
+                            match !desc_off.ok {
+                                true -> FIT_ERR_OVERFLOW,
+                                false -> {
+                                    let expected: CheckedU64 = checked_add(data_address, desc_off.value);
+                                    match !expected.ok {
+                                        true -> FIT_ERR_OVERFLOW,
+                                        false -> {
+                                            let actual: |fiv|::TargetAddrResult = decode_image_address_target(
+                                                text_address,
+                                                final_text,
+                                                ns_text_offset,
+                                                addr.fields
+                                            );
+                                            match actual.status != |fiv|::FIV_OK {
+                                                true -> map_fiv_status(actual.status),
+                                                false ->
+                                                    match actual.address != expected.value {
+                                                        true -> FIT_ERR_ADDRESS_MISMATCH,
+                                                        false ->
+                                                            validate_layout_addresses_loop(
+                                                                addresses,
+                                                                layouts,
+                                                                layouts_sorted,
+                                                                ns_text_offset,
+                                                                ns_data_offset,
+                                                                text_address,
+                                                                data_address,
+                                                                final_text,
+                                                                idx + 1u64
+                                                            )
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_native_code_layout_targets(
+    layouts: @[NativeCodeLayoutRow],
+    region_offsets: @[u64],
+    region_lengths: @[u64],
+    addresses: @[NativeCodeLayoutAddressRow],
+    ns_text_offset: u64,
+    ns_data_offset: u64,
+    text_address: u64,
+    data_address: u64,
+    final_text: @[u8],
+    final_data: @[u8]
+) -> u8 {
+    let base_text: CheckedU64 = checked_add(text_address, ns_text_offset);
+    match !base_text.ok {
+        true -> FIT_ERR_OVERFLOW,
+        false -> {
+            let desc_st: u8 = validate_layout_descriptors_loop(
+                layouts,
+                region_offsets,
+                region_lengths,
+                ns_data_offset,
+                base_text.value,
+                data_address,
+                final_data,
+                0u64
+            );
+            match desc_st != FIT_OK {
+                true -> desc_st,
+                false -> {
+                    let sorted: bool = addresses.length > 1u64 && layouts_strictly_sorted_loop(layouts, 0u64);
+                    validate_layout_addresses_loop(addresses, layouts, sorted, ns_text_offset, ns_data_offset, text_address, data_address, final_text, 0u64)
+                }
+            }
+        }
+    }
+}
+
+machine emit_linked_regions_loop(
+    region_offsets: @[u64],
+    region_lengths: @[u64],
+    base_text_address: u64,
+    src_start: u64,
+    dst_start: u64,
+    slot: u64,
+    count: u64,
+    out_regions: @mutable [LinkedNativeCodeRegionRecord]
+) -> u8
+    requires src_start <= region_offsets.length && count <= region_offsets.length - src_start
+    requires src_start <= region_lengths.length && count <= region_lengths.length - src_start
+    requires dst_start <= out_regions.length && count <= out_regions.length - dst_start
+    requires slot <= count
+    terminates by count - slot
+{
+    transition slot < count {
+        false -> FIT_OK,
+        true -> {
+            let base_res: CheckedU64 = checked_add(base_text_address, region_offsets[src_start + slot]);
+            match !base_res.ok {
+                true -> FIT_ERR_OVERFLOW,
+                false -> {
+                    out_regions[dst_start + slot] = LinkedNativeCodeRegionRecord {
+                        base: base_res.value,
+                        length: region_lengths[src_start + slot]
+                    };
+                    emit_linked_regions_loop(region_offsets, region_lengths, base_text_address, src_start, dst_start, slot + 1u64, count, out_regions)
+                }
+            }
+        }
+    }
+}
+
+machine emit_linked_layouts_loop(
+    layouts: @[NativeCodeLayoutRow],
+    region_offsets: @[u64],
+    region_lengths: @[u64],
+    has_private_function: bool,
+    private_function_id: u64,
+    terminal_psi_id: u64,
+    ns_data_offset: u64,
+    base_text_address: u64,
+    out_layouts: @mutable [LinkedNativeCodeLayoutRecord],
+    out_regions: @mutable [LinkedNativeCodeRegionRecord],
+    idx: u64,
+    region_cursor: u64
+) -> InspectLayoutsResult
+    requires idx <= layouts.length && idx <= out_layouts.length && region_cursor <= out_regions.length
+    terminates by layouts.length - idx
+{
+    transition idx < layouts.length {
+        false -> InspectLayoutsResult {
+                status: FIT_OK,
+                layout_count: idx,
+                region_count: region_cursor
+            },
+        true -> {
+            let row: NativeCodeLayoutRow = layouts[idx];
+            match idx < out_layouts.length {
+                false -> InspectLayoutsResult {
+                        status: FIT_ERR_SCRATCH_CAPACITY,
+                        layout_count: idx,
+                        region_count: region_cursor
+                    },
+                true -> {
+                    let rs: u64 = row.region_start;
+                    let rc: u64 = row.region_count;
+                    match rs <= region_offsets.length && rc <= region_offsets.length - rs && rs <= region_lengths.length && rc <= region_lengths.length - rs
+                            && rc <= out_regions.length - region_cursor {
+                        false -> InspectLayoutsResult {
+                                status: FIT_ERR_SCRATCH_CAPACITY,
+                                layout_count: idx,
+                                region_count: region_cursor
+                            },
+                        true -> {
+                            let data_off: CheckedU64 = checked_add(ns_data_offset, row.data_offset);
+                            let entry_addr: CheckedU64 = checked_add(base_text_address, row.entry_section_offset);
+                            match !data_off.ok || !entry_addr.ok {
+                                true -> InspectLayoutsResult {
+                                        status: FIT_ERR_OVERFLOW,
+                                        layout_count: idx,
+                                        region_count: region_cursor
+                                    },
+                                false -> {
+                                    let reg_st: u8 = emit_linked_regions_loop(
+                                        region_offsets,
+                                        region_lengths,
+                                        base_text_address,
+                                        rs,
+                                        region_cursor,
+                                        0u64,
+                                        rc,
+                                        out_regions
+                                    );
+                                    match reg_st != FIT_OK {
+                                        true -> InspectLayoutsResult {
+                                                status: reg_st,
+                                                layout_count: idx,
+                                                region_count: region_cursor
+                                            },
+                                        false -> {
+                                            out_layouts[idx] = LinkedNativeCodeLayoutRecord {
+                                                has_private_function: has_private_function,
+                                                private_function_id: private_function_id,
+                                                data_section_offset: data_off.value,
+                                                terminal_psi_id: terminal_psi_id,
+                                                machine_id: row.machine_id,
+                                                entry: entry_addr.value,
+                                                region_start: region_cursor,
+                                                region_count: rc
+                                            };
+                                            emit_linked_layouts_loop(
+                                                layouts,
+                                                region_offsets,
+                                                region_lengths,
+                                                has_private_function,
+                                                private_function_id,
+                                                terminal_psi_id,
+                                                ns_data_offset,
+                                                base_text_address,
+                                                out_layouts,
+                                                out_regions,
+                                                idx + 1u64,
+                                                region_cursor + rc
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine inspect_native_code_layouts(
+    artifact_psi_id: u64,
+    image_psi_id: u64,
+    artifact_target_id: u64,
+    image_target_id: u64,
+    has_private_function: bool,
+    private_function_id: u64,
+    layouts: @[NativeCodeLayoutRow],
+    region_offsets: @[u64],
+    region_lengths: @[u64],
+    addresses: @[NativeCodeLayoutAddressRow],
+    ns_text_offset: u64,
+    ns_data_offset: u64,
+    text_address: u64,
+    data_address: u64,
+    final_text: @[u8],
+    final_data: @[u8],
+    out_layouts: @mutable [LinkedNativeCodeLayoutRecord],
+    out_regions: @mutable [LinkedNativeCodeRegionRecord]
+) -> InspectLayoutsResult {
+    match artifact_psi_id != image_psi_id || artifact_target_id != image_target_id {
+        true -> InspectLayoutsResult {
+                status: FIT_ERR_ARTIFACT_TARGET_MISMATCH,
+                layout_count: 0u64,
+                region_count: 0u64
+            },
+        false -> {
+            let val_st: u8 = validate_native_code_layout_targets(
+                layouts,
+                region_offsets,
+                region_lengths,
+                addresses,
+                ns_text_offset,
+                ns_data_offset,
+                text_address,
+                data_address,
+                final_text,
+                final_data
+            );
+            match val_st != FIT_OK {
+                true -> InspectLayoutsResult { status: val_st, layout_count: 0u64, region_count: 0u64 },
+                false ->
+                    match layouts.length == 0u64 {
+                        true -> InspectLayoutsResult { status: FIT_OK, layout_count: 0u64, region_count: 0u64 },
+                        false ->
+                            match layouts.length > out_layouts.length {
+                                true -> InspectLayoutsResult {
+                                        status: FIT_ERR_SCRATCH_CAPACITY,
+                                        layout_count: 0u64,
+                                        region_count: 0u64
+                                    },
+                                false -> {
+                                    let base_text: CheckedU64 = checked_add(text_address, ns_text_offset);
+                                    match !base_text.ok {
+                                        true -> InspectLayoutsResult {
+                                                status: FIT_ERR_OVERFLOW,
+                                                layout_count: 0u64,
+                                                region_count: 0u64
+                                            },
+                                        false ->
+                                            emit_linked_layouts_loop(
+                                                layouts,
+                                                region_offsets,
+                                                region_lengths,
+                                                has_private_function,
+                                                private_function_id,
+                                                artifact_psi_id,
+                                                ns_data_offset,
+                                                base_text.value,
+                                                out_layouts,
+                                                out_regions,
+                                                0u64,
+                                                0u64
+                                            )
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Byte-literal address target validation (`final_image_validation.rs`)
+// ---------------------------------------------------------------------------
+
+machine validate_byte_literal_addrs_loop(
+    addresses: @[ByteLiteralAddressRow],
+    pool_base_address: u64,
+    ns_text_offset: u64,
+    text_address: u64,
+    final_text: @[u8],
+    idx: u64
+) -> u8
+    requires idx <= addresses.length
+    terminates by addresses.length - idx
+{
+    transition idx < addresses.length {
+        false -> FIT_OK,
+        true -> {
+            let addr: ByteLiteralAddressRow = addresses[idx];
+            let expected: CheckedU64 = checked_add(pool_base_address, addr.pool_offset);
+            match !expected.ok {
+                true -> FIT_ERR_OVERFLOW,
+                false -> {
+                    let actual: |fiv|::TargetAddrResult = decode_image_address_target(text_address, final_text, ns_text_offset, addr.fields);
+                    match actual.status != |fiv|::FIV_OK {
+                        true -> map_fiv_status(actual.status),
+                        false ->
+                            match actual.address != expected.value {
+                                true -> FIT_ERR_ADDRESS_MISMATCH,
+                                false -> validate_byte_literal_addrs_loop(addresses, pool_base_address, ns_text_offset, text_address, final_text, idx + 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_byte_literal_address_targets(
+    object_text: @[u8],
+    final_text: @[u8],
+    pool_text_offset: u64,
+    pool_byte_count: u64,
+    addresses: @[ByteLiteralAddressRow],
+    ns_text_offset: u64,
+    text_address: u64
+) -> u8 {
+    let ns_pool_start: CheckedU64 = checked_add(ns_text_offset, pool_text_offset);
+    match !ns_pool_start.ok {
+        true -> FIT_ERR_OVERFLOW,
+        false -> {
+            let bytes_ok: bool = |fiv|::validate_byte_literal_pool_bytes(object_text, final_text, pool_text_offset, pool_byte_count, ns_text_offset);
+            match !bytes_ok {
+                true -> FIT_ERR_POOL_BYTES_MISMATCH,
+                false ->
+                    match addresses.length == 0u64 {
+                        true -> FIT_OK,
+                        false -> {
+                            let pool_base: CheckedU64 = checked_add(text_address, ns_pool_start.value);
+                            match !pool_base.ok {
+                                true -> FIT_ERR_OVERFLOW,
+                                false -> validate_byte_literal_addrs_loop(addresses, pool_base.value, ns_text_offset, text_address, final_text, 0u64)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Callback relocation target validation (`final_image_validation.rs`)
+// ---------------------------------------------------------------------------
+
+data CallbackRelocMatchCounts [copy] {
+    total_private: u64;
+    match0: u64;
+    match1: u64;
+}
+
+machine count_callback_relocs_loop(
+    relocations: @[ObjectRelocationRow],
+    callback_symbol: u64,
+    origin_fn_symbol: u64,
+    origin_op_id: u64,
+    expected_len: u64,
+    exp0_off: u64,
+    exp0_kind: u8,
+    exp1_off: u64,
+    exp1_kind: u8,
+    idx: u64,
+    total_private: u64,
+    match0: u64,
+    match1: u64
+) -> CallbackRelocMatchCounts
+    requires idx <= relocations.length
+    terminates by relocations.length - idx
+{
+    transition idx < relocations.length {
+        false -> CallbackRelocMatchCounts { total_private: total_private, match0: match0, match1: match1 },
+        true -> {
+            let r: ObjectRelocationRow = relocations[idx];
+            let belongs: bool = r.symbol_handle == callback_symbol && r.origin_is_semantic_op && r.origin_function_symbol == origin_fn_symbol
+                && r.origin_operation_id == origin_op_id;
+            match !belongs {
+                true ->
+                    count_callback_relocs_loop(
+                        relocations,
+                        callback_symbol,
+                        origin_fn_symbol,
+                        origin_op_id,
+                        expected_len,
+                        exp0_off,
+                        exp0_kind,
+                        exp1_off,
+                        exp1_kind,
+                        idx + 1u64,
+                        total_private,
+                        match0,
+                        match1
+                    ),
+                false -> {
+                    let next_total: u64 = match total_private < U64_MAX {
+                        true -> total_private + 1u64,
+                        false -> total_private
+                    };
+                    let form_ok: bool = r.section_kind == SECTION_TEXT && r.byte_width == 4u64 && r.addend == 0u64;
+                    let hit0: bool = form_ok && r.offset == exp0_off && r.reloc_kind == exp0_kind;
+                    let hit1: bool = form_ok && expected_len == 2u64 && r.offset == exp1_off && r.reloc_kind == exp1_kind;
+                    let next_m0: u64 = match hit0 && match0 < U64_MAX {
+                        true -> match0 + 1u64,
+                        false -> match0
+                    };
+                    let next_m1: u64 = match hit1 && match1 < U64_MAX {
+                        true -> match1 + 1u64,
+                        false -> match1
+                    };
+                    count_callback_relocs_loop(
+                        relocations,
+                        callback_symbol,
+                        origin_fn_symbol,
+                        origin_op_id,
+                        expected_len,
+                        exp0_off,
+                        exp0_kind,
+                        exp1_off,
+                        exp1_kind,
+                        idx + 1u64,
+                        next_total,
+                        next_m0,
+                        next_m1
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine checked_cb_reloc_text_offset(
+    ns_text_offset: u64,
+    fn_text_offset: u64,
+    fn_byte_count: u64,
+    relative: u64
+) -> CheckedU64 {
+    match relative <= U64_MAX - 4u64 && relative + 4u64 <= fn_byte_count {
+        false -> CheckedU64 { ok: false, value: 1u64 },
+        true -> {
+            let fn_rel: CheckedU64 = checked_add(fn_text_offset, relative);
+            match !fn_rel.ok {
+                true -> CheckedU64 { ok: false, value: 2u64 },
+                false -> {
+                    let full: CheckedU64 = checked_add(ns_text_offset, fn_rel.value);
+                    match !full.ok {
+                        true -> CheckedU64 { ok: false, value: 2u64 },
+                        false -> full
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_single_callback(
+    cb: CallbackAddressRow,
+    fn_text_offset: u64,
+    fn_byte_count: u64,
+    ns_text_offset: u64,
+    origin_fn_symbol: u64,
+    origin_op_id: u64,
+    relocations: @[ObjectRelocationRow],
+    text_address: u64,
+    final_text: @[u8]
+) -> u8 {
+    match !cb.has_callback_symbol {
+        true -> FIT_ERR_CALLBACK_MISSING_SYMBOL,
+        false -> {
+            let expected_target: CheckedU64 = checked_add(text_address, cb.callback_symbol_offset);
+            match !expected_target.ok {
+                true -> FIT_ERR_OVERFLOW,
+                false ->
+                    match cb.encoding_kind {
+                        0u8 -> {
+                            let off0: CheckedU64 = checked_cb_reloc_text_offset(ns_text_offset, fn_text_offset, fn_byte_count, cb.relocation_offset);
+                            match !off0.ok {
+                                true ->
+                                    match off0.value == 1u64 {
+                                        true -> FIT_ERR_CALLBACK_ESCAPES_FN,
+                                        false -> FIT_ERR_OVERFLOW
+                                    },
+                                false -> {
+                                    let counts: CallbackRelocMatchCounts = count_callback_relocs_loop(
+                                        relocations,
+                                        cb.callback_symbol,
+                                        origin_fn_symbol,
+                                        origin_op_id,
+                                        1u64,
+                                        off0.value,
+                                        RELOC_X86_64_REL32,
+                                        0u64,
+                                        RELOC_X86_64_REL32,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64
+                                    );
+                                    match counts.total_private != 1u64 || counts.match0 != 1u64 {
+                                        true -> FIT_ERR_CALLBACK_RELOC_SET,
+                                        false -> {
+                                            let actual: |fiv|::TargetAddrResult = |fiv|::decode_x86_relative_target(text_address, final_text, off0.value);
+                                            match actual.status != |fiv|::FIV_OK {
+                                                true -> map_fiv_status(actual.status),
+                                                false ->
+                                                    match actual.address != expected_target.value {
+                                                        true -> FIT_ERR_CALLBACK_TARGET_MISMATCH,
+                                                        false -> FIT_OK
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        1u8 -> {
+                            let off0: CheckedU64 = checked_cb_reloc_text_offset(ns_text_offset, fn_text_offset, fn_byte_count, cb.relocation_offset);
+                            let off1: CheckedU64 = checked_cb_reloc_text_offset(ns_text_offset, fn_text_offset, fn_byte_count, cb.page_offset_relocation_offset);
+                            match !off0.ok {
+                                true ->
+                                    match off0.value == 1u64 {
+                                        true -> FIT_ERR_CALLBACK_ESCAPES_FN,
+                                        false -> FIT_ERR_OVERFLOW
+                                    },
+                                false ->
+                                    match !off1.ok {
+                                        true ->
+                                            match off1.value == 1u64 {
+                                                true -> FIT_ERR_CALLBACK_ESCAPES_FN,
+                                                false -> FIT_ERR_OVERFLOW
+                                            },
+                                        false -> {
+                                            let counts: CallbackRelocMatchCounts = count_callback_relocs_loop(
+                                                relocations,
+                                                cb.callback_symbol,
+                                                origin_fn_symbol,
+                                                origin_op_id,
+                                                2u64,
+                                                off0.value,
+                                                RELOC_AARCH64_PAGE21,
+                                                off1.value,
+                                                RELOC_AARCH64_PAGEOFF12,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64
+                                            );
+                                            match counts.total_private != 2u64 || counts.match0 != 1u64 || counts.match1 != 1u64 {
+                                                true -> FIT_ERR_CALLBACK_RELOC_SET,
+                                                false -> {
+                                                    let actual: |fiv|::TargetAddrResult = |fiv|::decode_aarch64_page_target(
+                                                        text_address,
+                                                        final_text,
+                                                        off0.value,
+                                                        off1.value
+                                                    );
+                                                    match actual.status != |fiv|::FIV_OK {
+                                                        true -> map_fiv_status(actual.status),
+                                                        false ->
+                                                            match actual.address != expected_target.value {
+                                                                true -> FIT_ERR_CALLBACK_TARGET_MISMATCH,
+                                                                false -> FIT_OK
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        },
+                        _ -> FIT_ERR_CALLBACK_RELOC_SET
+                    }
+            }
+        }
+    }
+}
+
+machine validate_call_callbacks_loop(
+    callbacks: @[CallbackAddressRow],
+    start: u64,
+    slot: u64,
+    count: u64,
+    fn_text_offset: u64,
+    fn_byte_count: u64,
+    ns_text_offset: u64,
+    origin_fn_symbol: u64,
+    origin_op_id: u64,
+    relocations: @[ObjectRelocationRow],
+    text_address: u64,
+    final_text: @[u8]
+) -> u8
+    requires start <= callbacks.length && count <= callbacks.length - start && slot <= count
+    terminates by count - slot
+{
+    transition slot < count {
+        false -> FIT_OK,
+        true -> {
+            let st: u8 = validate_single_callback(
+                callbacks[start + slot],
+                fn_text_offset,
+                fn_byte_count,
+                ns_text_offset,
+                origin_fn_symbol,
+                origin_op_id,
+                relocations,
+                text_address,
+                final_text
+            );
+            match st != FIT_OK {
+                true -> st,
+                false ->
+                    validate_call_callbacks_loop(
+                        callbacks,
+                        start,
+                        slot + 1u64,
+                        count,
+                        fn_text_offset,
+                        fn_byte_count,
+                        ns_text_offset,
+                        origin_fn_symbol,
+                        origin_op_id,
+                        relocations,
+                        text_address,
+                        final_text
+                    )
+            }
+        }
+    }
+}
+
+machine validate_callback_calls_loop(
+    calls: @[CallbackForeignCallRow],
+    callbacks: @[CallbackAddressRow],
+    functions: @[ObjectFunctionRow],
+    relocations: @[ObjectRelocationRow],
+    ns_text_offset: u64,
+    text_address: u64,
+    final_text: @[u8],
+    idx: u64
+) -> u8
+    requires idx <= calls.length
+    terminates by calls.length - idx
+{
+    transition idx < calls.length {
+        false -> FIT_OK,
+        true -> {
+            let call: CallbackForeignCallRow = calls[idx];
+            match call.callback_count == 0u64 {
+                true -> validate_callback_calls_loop(calls, callbacks, functions, relocations, ns_text_offset, text_address, final_text, idx + 1u64),
+                false -> {
+                    let fm: IndexLookup = find_function_by_machine_loop(functions, call.machine_id, 0u64);
+                    match fm.found && fm.index < functions.length {
+                        false -> FIT_ERR_MISSING_FUNCTION,
+                        true ->
+                            match call.owner_kind != OWNER_OPERATION {
+                                true -> FIT_ERR_CALLBACK_OWNER,
+                                false ->
+                                    match !call.has_remapped_symbol {
+                                        true -> FIT_ERR_CALLBACK_MISSING_SYMBOL,
+                                        false ->
+                                            match call.callback_start <= callbacks.length && call.callback_count <= callbacks.length - call.callback_start {
+                                                false -> FIT_ERR_TRUNCATED,
+                                                true -> {
+                                                    let fn_row: ObjectFunctionRow = functions[fm.index];
+                                                    let st: u8 = validate_call_callbacks_loop(
+                                                        callbacks,
+                                                        call.callback_start,
+                                                        0u64,
+                                                        call.callback_count,
+                                                        fn_row.text_offset,
+                                                        fn_row.byte_count,
+                                                        ns_text_offset,
+                                                        call.remapped_function_symbol,
+                                                        call.operation_id,
+                                                        relocations,
+                                                        text_address,
+                                                        final_text
+                                                    );
+                                                    match st != FIT_OK {
+                                                        true -> st,
+                                                        false ->
+                                                            validate_callback_calls_loop(
+                                                                calls,
+                                                                callbacks,
+                                                                functions,
+                                                                relocations,
+                                                                ns_text_offset,
+                                                                text_address,
+                                                                final_text,
+                                                                idx + 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_callback_relocation_targets(
+    calls: @[CallbackForeignCallRow],
+    callbacks: @[CallbackAddressRow],
+    functions: @[ObjectFunctionRow],
+    relocations: @[ObjectRelocationRow],
+    ns_text_offset: u64,
+    text_address: u64,
+    final_text: @[u8]
+) -> u8 {
+    validate_callback_calls_loop(calls, callbacks, functions, relocations, ns_text_offset, text_address, final_text, 0u64)
+}
+
+// ---------------------------------------------------------------------------
+// 5. Mach-O unique referenced import slot counting (`encoded_final_data_with_image_import_slots`)
+// ---------------------------------------------------------------------------
+
+machine zero_seen_loop(
+    seen: @mutable [u8],
+    idx: u64
+)
+    requires idx <= seen.length
+    terminates by seen.length - idx
+{
+    transition idx < seen.length {
+        false -> {},
+        true -> {
+            seen[idx] = 0u8;
+            zero_seen_loop(seen, idx + 1u64)
+        }
+    }
+}
+
+machine count_referenced_imports_loop(
+    symbol_kinds: @[u8],
+    relocations: @[ObjectRelocationRow],
+    seen: @mutable [u8],
+    idx: u64,
+    count: u64
+) -> u64
+    requires idx <= relocations.length && seen.length >= symbol_kinds.length
+    terminates by relocations.length - idx
+{
+    transition idx < relocations.length {
+        false -> count,
+        true -> {
+            let sym: u64 = relocations[idx].symbol_handle;
+            match sym < symbol_kinds.length {
+                false -> count_referenced_imports_loop(symbol_kinds, relocations, seen, idx + 1u64, count),
+                true ->
+                    match symbol_kinds[sym] == SYMBOL_IMPORT && seen[sym] == 0u8 {
+                        false -> count_referenced_imports_loop(symbol_kinds, relocations, seen, idx + 1u64, count),
+                        true -> {
+                            seen[sym] = 1u8;
+                            let next_count: u64 = match count < U64_MAX {
+                                true -> count + 1u64,
+                                false -> count
+                            };
+                            count_referenced_imports_loop(symbol_kinds, relocations, seen, idx + 1u64, next_count)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine macho_referenced_import_data_len(
+    object_format: u8,
+    base_data_len: u64,
+    symbol_kinds: @[u8],
+    relocations: @[ObjectRelocationRow],
+    seen_scratch: @mutable [u8]
+) -> MachoImportPaddedResult {
+    match object_format != FORMAT_MACHO {
+        true -> MachoImportPaddedResult {
+                status: FIT_OK,
+                referenced_imports: 0u64,
+                padded_data_len: base_data_len
+            },
+        false ->
+            match seen_scratch.length < symbol_kinds.length {
+                true -> MachoImportPaddedResult {
+                        status: FIT_ERR_SCRATCH_CAPACITY,
+                        referenced_imports: 0u64,
+                        padded_data_len: 0u64
+                    },
+                false -> {
+                    zero_seen_loop(seen_scratch, 0u64);
+                    let ref_count: u64 = count_referenced_imports_loop(symbol_kinds, relocations, seen_scratch, 0u64, 0u64);
+                    let padded: |fiv|::TargetAddrResult = |fiv|::macho_import_padded_data_len(base_data_len, ref_count);
+                    match padded.status != |fiv|::FIV_OK {
+                        true -> MachoImportPaddedResult {
+                                status: map_fiv_status(padded.status),
+                                referenced_imports: ref_count,
+                                padded_data_len: 0u64
+                            },
+                        false -> MachoImportPaddedResult {
+                                status: FIT_OK,
+                                referenced_imports: ref_count,
+                                padded_data_len: padded.address
+                            }
+                    }
+                }
+            }
+    }
+}
