@@ -2569,3 +2569,161 @@ public machine test_wired_stage04_passes_subpackages()
     require_true(|entrypoints|::template_copy_ranking_custody_valid(true, true, 2u64, 2u64));
     require_true(!|entrypoints|::template_copy_ranking_custody_valid(true, false, 2u64, 2u64));
 }
+
+public machine test_wired_stage04_sibling_pass_modules()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    // 1. active_cases: valid 7-slot CaseInfo schema resolves; short roster fails closed.
+    let case_fields: [|ac|::CaseInfoFieldSlot; 7] = [
+        |ac|::CaseInfoFieldSlot { key_id: 0u8, field_symbol: 10u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 1u8, field_symbol: 11u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 2u8, field_symbol: 12u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 3u8, field_symbol: 13u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 4u8, field_symbol: 14u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 5u8, field_symbol: 15u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 6u8, field_symbol: 16u32 }
+    ];
+    let schema_ok: |ac|::CaseInfoSchemaResult = |entrypoints|::pass_resolve_case_info_schema(@case_fields[..]);
+    require_true(schema_ok.valid && schema_ok.slot_0 == 10u32 && schema_ok.slot_6 == 16u32);
+    require_true(!|entrypoints|::pass_resolve_case_info_schema(@case_fields[0u64..3u64]).valid);
+
+    // 2. conformances_and_binders: matching binder accepts; mismatched runtime arity rejects.
+    let binder: |cb|::CallbackBinderSpec = |cb|::CallbackBinderSpec {
+        static_param_count: 0u32,
+        runtime_param_count: 2u32,
+        has_invokes: false,
+        reaches_closed: false,
+        has_non_crash_contracts: false,
+        declares_no_crash_route: false,
+        has_explicit_crash_routes: false,
+        has_conformance_bounds: false,
+        has_native_callback_params: false,
+        all_static_params_standard: true,
+        suspends: false,
+        blocks: false,
+        termination_guarantee: |cb|::TERM_NO_GUARANTEE
+    };
+    let cb_ok: |cb|::CallbackMachineSpec = |cb|::CallbackMachineSpec {
+        static_param_count: 0u32,
+        runtime_param_count: 2u32,
+        has_entry: true,
+        has_conformance_bounds: false,
+        has_unproved_requires: false,
+        has_authored_crashes: false,
+        suspends: false,
+        blocks: false,
+        published_termination: |cb|::TERM_NO_GUARANTEE
+    };
+    mutable cb_bad: |cb|::CallbackMachineSpec = cb_ok;
+    cb_bad.runtime_param_count = 3u32;
+    require_true(|entrypoints|::pass_check_callback_binder(binder, cb_ok) == |cb|::BINDER_OK);
+    require_true(|entrypoints|::pass_check_callback_binder(binder, cb_bad) == |cb|::BINDER_REJECT_RUNTIME_ARITY);
+
+    // 3. conformance_specialization: matching arity closes; mismatched arity skips.
+    let conf_ok: |cspec|::ConformanceAppPreflight = |cspec|::ConformanceAppPreflight {
+        is_conformance: true,
+        conformance_type_param_count: 2u32,
+        conformance_has_lifetimes: false,
+        app_has_lifetimes: false,
+        app_has_member: false,
+        app_arg_count: 2u32
+    };
+    mutable conf_bad: |cspec|::ConformanceAppPreflight = conf_ok;
+    conf_bad.app_arg_count = 1u32;
+    require_true(|entrypoints|::pass_preflight_conformance_application(conf_ok) == |cspec|::CONF_PREFLIGHT_CLOSE);
+    require_true(|entrypoints|::pass_preflight_conformance_application(conf_bad) == |cspec|::CONF_PREFLIGHT_SKIP_ARITY);
+
+    // 4. default_arguments: sorted symbol lookup finds present member and rejects absent one.
+    let syms: [u32; 3] = [3u32, 8u32, 21u32];
+    require_true(|entrypoints|::pass_contains_sorted_sym(@syms[..], 8u32));
+    require_true(!|entrypoints|::pass_contains_sorted_sym(@syms[..], 9u32));
+
+    // 5. domain_applications: empty decl and work-plan gating match expected fast/full paths.
+    let empty_decl: |dom|::DomainDecl = |entrypoints|::pass_domain_decl_empty();
+    require_true(empty_decl.symbol == 0u32 && !|entrypoints|::pass_domain_needs_self_schema(empty_decl, 0u64, true));
+    let work_own: |dom|::DomainApplyWorkPlan = |entrypoints|::pass_classify_domain_apply_work(true, true, 2u32, true, 1u32, 1u32);
+    require_true(!work_own.needs_subject_generation && !work_own.needs_facts_substitution);
+    let work_sub: |dom|::DomainApplyWorkPlan = |entrypoints|::pass_classify_domain_apply_work(false, true, 2u32, true, 1u32, 1u32);
+    require_true(work_sub.needs_subject_generation && work_sub.needs_facts_substitution);
+
+    // 6. domains_and_math_defs: identity binding takes fast path; non-direct telescope fails closed.
+    let params: [u32; 1] = [12u32];
+    let args: [|dmd|::DomainArgBinding; 1] = [|dmd|::DomainArgBinding { is_named_type: true, named_symbol: 12u32 }];
+    require_true(|entrypoints|::pass_classify_domain_application_apply(true, @params[..], @args[..]) == |dmd|::DOM_APPLY_IDENTITY_FAST_PATH);
+    require_true(|entrypoints|::pass_classify_domain_application_apply(false, @params[..], @args[..]) == |dmd|::DOM_APPLY_ERR_NOT_DIRECT_TELESCOPE);
+
+    // 7. headers_sites_and_reflected_fields: finite-family callable bit matches only active contract bit.
+    let type_refs: [|ifam|::TypeRefNode; 1] = [|ifam|::TypeRefNode { tag: |ifam|::TY_CALLABLE, symbol: 5u32, arg_start: 0u32, arg_len: 0u32, lifetime_len: 0u32, width_value: 0u64, scalar_kind: 0u8, inner_ref: 0u32 }];
+    let contract_words: [u64; 1] = [1u64 << 5u64];
+    let empty_words: [u64; 1] = [0u64];
+    require_true(|entrypoints|::pass_is_finite_family_machine_value(@type_refs[..], @contract_words[..], 0u32));
+    require_true(!|entrypoints|::pass_is_finite_family_machine_value(@type_refs[..], @empty_words[..], 0u32));
+
+    // 8. installed_interrupts: closed target selected; changed prepared target fails closed.
+    let irq_ok: |irq|::TargetSelectionResult = |entrypoints|::pass_select_prepared_target(|irq|::TargetSelectionInput {
+        has_prepared: false,
+        prev_target: 0u32,
+        target_sym: 4u32,
+        header_has_binders: true,
+        keeps_declared_signatures: false,
+        method_arg_count: 1u64,
+        has_closed: true,
+        closed_target: 44u32,
+        caller_is_open: false
+    });
+    require_true(irq_ok.status == |irq|::IRQ_STATUS_OK && irq_ok.selected_target == 44u32);
+    let irq_changed: |irq|::TargetSelectionResult = |entrypoints|::pass_select_prepared_target(|irq|::TargetSelectionInput {
+        has_prepared: true,
+        prev_target: 43u32,
+        target_sym: 4u32,
+        header_has_binders: true,
+        keeps_declared_signatures: false,
+        method_arg_count: 1u64,
+        has_closed: true,
+        closed_target: 44u32,
+        caller_is_open: false
+    });
+    require_true(irq_changed.status == |irq|::IRQ_ERR_CHANGED_TARGET);
+
+    // 9. integer_families: signed 64-bit settles to i64; unsupported width 24 returns none.
+    require_true(|entrypoints|::pass_closed_integer_family_scalar(|ifam|::INT_FAMILY_SIGNED, 64u64) == |ifam|::SCALAR_I64);
+    require_true(|entrypoints|::pass_closed_integer_family_scalar(|ifam|::INT_FAMILY_SIGNED, 24u64) == |ifam|::SCALAR_NONE);
+
+    // 10. quotients_and_propositions: zero-arg returns template_sym directly; unknown template with args fails closed.
+    let no_templates: [|qp|::GenericTemplate; 0] = [];
+    let one_arg: [u32; 1] = [0u32];
+    mutable spec_table: [|qp|::GeneratedSpecEntry; 2] = [|qp|::generated_spec_empty(), |qp|::generated_spec_empty()];
+    let spec_zero: |qp|::SelectSpecResult = |entrypoints|::pass_select_specialization_instance(
+        @no_templates[..],
+        @type_refs[..],
+        @one_arg[..],
+        7u32,
+        0u32,
+        0u32,
+        false,
+        @mutable spec_table[..],
+        0u64,
+        100u32
+    );
+    require_true(spec_zero.status == |qp|::SPEC_OK && spec_zero.instance == 7u32);
+    let spec_unknown: |qp|::SelectSpecResult = |entrypoints|::pass_select_specialization_instance(
+        @no_templates[..],
+        @type_refs[..],
+        @one_arg[..],
+        7u32,
+        0u32,
+        1u32,
+        false,
+        @mutable spec_table[..],
+        0u64,
+        100u32
+    );
+    require_true(spec_unknown.status == |qp|::SPEC_ERR_UNKNOWN_TEMPLATE);
+
+    // 11. reflected_fields_rewrite: valid inspect emission plans statements; wrong static arity fails closed.
+    let rfr_ok: |rfr|::RecordClosePlan = |entrypoints|::pass_plan_record_close_emission(|rfr|::RECORD_OP_INSPECT, 2u64, 1u64, false, true, 3u64);
+    require_true(rfr_ok.err_kind == |rfr|::CLOSE_ERR_NONE && rfr_ok.total_statement_count == 7u64);
+    let rfr_bad: |rfr|::RecordClosePlan = |entrypoints|::pass_plan_record_close_emission(|rfr|::RECORD_OP_INSPECT, 1u64, 1u64, false, true, 3u64);
+    require_true(rfr_bad.err_kind == |rfr|::CLOSE_ERR_WRONG_STATIC_ARITY);
+}
