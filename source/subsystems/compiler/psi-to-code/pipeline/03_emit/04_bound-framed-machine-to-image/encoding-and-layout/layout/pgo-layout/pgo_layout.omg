@@ -2117,3 +2117,400 @@ public machine compute_block_frequencies(
         }
     }
 }
+
+// ============================================================================
+// Instruction-level control classification, mid-block branch rejection, and
+// implicit fallthrough summarization (`#19261` `profile.rs` + `pgo_layout.rs`).
+// ============================================================================
+
+public const CONTROL_NONE: u8 = 0u8;
+public const CONTROL_RETURN: u8 = 1u8;
+public const CONTROL_TAIL_CALL: u8 = 2u8;
+public const CONTROL_ELIMINATE_EMPTY: u8 = 3u8;
+public const CONTROL_OPERATION_TRAP: u8 = 4u8;
+public const CONTROL_CRASH: u8 = 5u8;
+public const CONTROL_PRIVILEGE_EXIT: u8 = 6u8;
+public const CONTROL_HOSTED_EXIT_PROCESS: u8 = 7u8;
+public const CONTROL_INTERNAL_CALL_ORDINARY: u8 = 8u8;
+public const CONTROL_INTERNAL_CALL_INVOKE_NO_NORMAL: u8 = 9u8;
+public const CONTROL_INTERNAL_CALL_CLEANUP_ACTION: u8 = 10u8;
+
+public const FRAGMENT_SUMMARY_OK: u8 = 0u8;
+public const FRAGMENT_SUMMARY_ERR_MALFORMED_RANGE: u8 = 1u8;
+public const FRAGMENT_SUMMARY_ERR_MID_BLOCK_BRANCH: u8 = 2u8;
+public const FRAGMENT_SUMMARY_ERR_CAPACITY: u8 = 3u8;
+
+public data FragmentInstructionRow [copy] {
+    control_kind: u8;
+    branch_kind: u8;
+    taken_or_jump: u64;
+    fallthrough: u64;
+    can_flip: bool;
+}
+
+public data FragmentBlockSpan [copy] {
+    block_id: u32;
+    instruction_start: u64;
+    instruction_count: u64;
+}
+
+public data FragmentSummaryStatus [copy] {
+    ok: bool;
+    status_code: u8;
+    failing_block_index: u64;
+    block_count: u64;
+}
+
+// Mirrors `profile.rs::is_cold_control`.
+public machine is_cold_control(
+    control_kind: u8
+) -> bool
+    reaches none
+{
+    control_kind == CONTROL_OPERATION_TRAP || control_kind == CONTROL_CRASH || control_kind == CONTROL_ELIMINATE_EMPTY || control_kind == CONTROL_HOSTED_EXIT_PROCESS
+        || control_kind == CONTROL_PRIVILEGE_EXIT || control_kind == CONTROL_INTERNAL_CALL_INVOKE_NO_NORMAL || control_kind == CONTROL_INTERNAL_CALL_CLEANUP_ACTION
+}
+
+// Mirrors `#19261` `profile.rs::is_exiting_control`:
+// matches `post_alloc_opt` and `spill_reload` termination semantics so
+// non-branching blocks without exiting control lock implicit `src -> src + 1`
+// fallthrough adjacency. Note `CONTROL_INTERNAL_CALL_CLEANUP_ACTION` is cold
+// but does not exit control flow.
+public machine is_exiting_control(
+    control_kind: u8
+) -> bool
+    reaches none
+{
+    control_kind == CONTROL_RETURN || control_kind == CONTROL_TAIL_CALL || control_kind == CONTROL_ELIMINATE_EMPTY || control_kind == CONTROL_OPERATION_TRAP
+        || control_kind == CONTROL_CRASH || control_kind == CONTROL_PRIVILEGE_EXIT || control_kind == CONTROL_HOSTED_EXIT_PROCESS || control_kind == CONTROL_INTERNAL_CALL_INVOKE_NO_NORMAL
+}
+
+machine is_call_control(
+    control_kind: u8
+) -> bool
+    reaches none
+{
+    control_kind == CONTROL_INTERNAL_CALL_ORDINARY || control_kind == CONTROL_INTERNAL_CALL_INVOKE_NO_NORMAL || control_kind == CONTROL_INTERNAL_CALL_CLEANUP_ACTION
+}
+
+data ScannedBlockFlags [copy] {
+    has_mid_block_branch: bool;
+    directly_cold: bool;
+    has_call: bool;
+    has_return: bool;
+    has_exiting_control: bool;
+    last_branch_kind: u8;
+    last_taken_or_jump: u64;
+    last_fallthrough: u64;
+    last_can_flip: bool;
+}
+
+machine scan_block_instructions_for_pgo(
+    instructions: @[FragmentInstructionRow],
+    block_index: u64,
+    instruction_start: u64,
+    instruction_count: u64,
+    offset: u64,
+    directly_cold: bool,
+    has_call: bool,
+    has_return: bool,
+    has_exiting_control: bool,
+    last_branch_kind: u8,
+    last_taken_or_jump: u64,
+    last_fallthrough: u64,
+    last_can_flip: bool
+) -> ScannedBlockFlags
+    reaches none
+    requires instruction_start <= instructions.length && instruction_count <= instructions.length - instruction_start && offset <= instruction_count
+    terminates by instruction_count - offset
+{
+    transition offset < instruction_count {
+        false ->
+            ScannedBlockFlags {
+                has_mid_block_branch: false,
+                directly_cold: directly_cold,
+                has_call: has_call,
+                has_return: has_return,
+                has_exiting_control: has_exiting_control,
+                last_branch_kind: last_branch_kind,
+                last_taken_or_jump: last_taken_or_jump,
+                last_fallthrough: last_fallthrough,
+                last_can_flip: last_can_flip
+            },
+        true -> {
+            let row: FragmentInstructionRow = instructions[instruction_start + offset];
+            let is_non_last: bool = offset + 1u64 < instruction_count;
+            let mid_branch: bool = is_non_last && row.branch_kind != TERM_NONE;
+            match mid_branch {
+                true ->
+                    ScannedBlockFlags {
+                        has_mid_block_branch: true,
+                        directly_cold: directly_cold,
+                        has_call: has_call,
+                        has_return: has_return,
+                        has_exiting_control: has_exiting_control,
+                        last_branch_kind: TERM_NONE,
+                        last_taken_or_jump: 0u64,
+                        last_fallthrough: 0u64,
+                        last_can_flip: false
+                    },
+                false -> {
+                    let next_cold: bool = directly_cold || (block_index > 0u64 && is_cold_control(row.control_kind));
+                    let next_call: bool = has_call || is_call_control(row.control_kind);
+                    let next_return: bool = has_return || row.control_kind == CONTROL_RETURN;
+                    let next_exiting: bool = has_exiting_control || is_exiting_control(row.control_kind);
+                    scan_block_instructions_for_pgo(
+                        instructions,
+                        block_index,
+                        instruction_start,
+                        instruction_count,
+                        offset + 1u64,
+                        next_cold,
+                        next_call,
+                        next_return,
+                        next_exiting,
+                        row.branch_kind,
+                        row.taken_or_jump,
+                        row.fallthrough,
+                        row.can_flip
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#19261` `profile.rs` + `pgo_layout.rs::compute_block_order`:
+// summarizes each block's instruction span into `BlockSummary`, failing closed
+// on any branch before the block's final instruction and emitting explicit
+// `TERM_FALLTHROUGH -> block_index + 1` for non-branching blocks without
+// exiting control.
+public machine summarize_fragment_blocks_for_pgo(
+    block_spans: @[FragmentBlockSpan],
+    instructions: @[FragmentInstructionRow],
+    summaries_out: @mutable [BlockSummary]
+) -> FragmentSummaryStatus
+    reaches none
+{
+    let total_blocks: u64 = block_spans.length;
+    match total_blocks > summaries_out.length {
+        true -> FragmentSummaryStatus {
+                ok: false,
+                status_code: FRAGMENT_SUMMARY_ERR_CAPACITY,
+                failing_block_index: 0u64,
+                block_count: 0u64
+            },
+        false -> summarize_loop(block_spans, instructions, total_blocks, 0u64, summaries_out)
+    }
+
+    machine summarize_loop(
+        spans: @[FragmentBlockSpan],
+        rows: @[FragmentInstructionRow],
+        block_count: u64,
+        block_index: u64,
+        destination: @mutable [BlockSummary]
+    ) -> FragmentSummaryStatus
+        reaches none
+        requires block_count <= spans.length && block_count <= destination.length && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> FragmentSummaryStatus {
+                    ok: true,
+                    status_code: FRAGMENT_SUMMARY_OK,
+                    failing_block_index: 0u64,
+                    block_count: block_count
+                },
+            true -> {
+                let span: FragmentBlockSpan = spans[block_index];
+                match span.instruction_start <= rows.length && span.instruction_count <= rows.length - span.instruction_start {
+                    false ->
+                        FragmentSummaryStatus {
+                            ok: false,
+                            status_code: FRAGMENT_SUMMARY_ERR_MALFORMED_RANGE,
+                            failing_block_index: block_index,
+                            block_count: 0u64
+                        },
+                    true -> {
+                        let scanned: ScannedBlockFlags = scan_block_instructions_for_pgo(
+                            rows,
+                            block_index,
+                            span.instruction_start,
+                            span.instruction_count,
+                            0u64,
+                            false,
+                            false,
+                            false,
+                            false,
+                            TERM_NONE,
+                            0u64,
+                            0u64,
+                            false
+                        );
+                        match scanned.has_mid_block_branch {
+                            true ->
+                                FragmentSummaryStatus {
+                                    ok: false,
+                                    status_code: FRAGMENT_SUMMARY_ERR_MID_BLOCK_BRANCH,
+                                    failing_block_index: block_index,
+                                    block_count: 0u64
+                                },
+                            false -> {
+                                match scanned.last_branch_kind != TERM_NONE {
+                                    true -> {
+                                        destination[block_index] = BlockSummary {
+                                            block_id: span.block_id,
+                                            directly_cold: scanned.directly_cold,
+                                            has_call: scanned.has_call,
+                                            has_return: scanned.has_return,
+                                            term_kind: scanned.last_branch_kind,
+                                            taken_or_jump: scanned.last_taken_or_jump,
+                                            fallthrough: scanned.last_fallthrough,
+                                            can_flip: scanned.last_can_flip
+                                        };
+                                        summarize_loop(spans, rows, block_count, block_index + 1u64, destination)
+                                    },
+                                    false -> {
+                                        let has_implicit_fallthrough: bool = !scanned.has_exiting_control && block_index + 1u64 < block_count;
+                                        let effective_term: u8 = match has_implicit_fallthrough {
+                                            true -> TERM_FALLTHROUGH,
+                                            false -> TERM_NONE
+                                        };
+                                        let effective_fallthrough: u64 = match has_implicit_fallthrough {
+                                            true -> block_index + 1u64,
+                                            false -> 0u64
+                                        };
+                                        destination[block_index] = BlockSummary {
+                                            block_id: span.block_id,
+                                            directly_cold: scanned.directly_cold,
+                                            has_call: scanned.has_call,
+                                            has_return: scanned.has_return,
+                                            term_kind: effective_term,
+                                            taken_or_jump: 0u64,
+                                            fallthrough: effective_fallthrough,
+                                            can_flip: false
+                                        };
+                                        summarize_loop(spans, rows, block_count, block_index + 1u64, destination)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_identity_layout(
+    block_count: u64,
+    block_index: u64,
+    flipped_out: @mutable [bool],
+    order_out: @mutable [u64]
+)
+    reaches none
+    requires block_count <= flipped_out.length && block_count <= order_out.length && block_index <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        false -> {},
+        true -> {
+            flipped_out[block_index] = false;
+            order_out[block_index] = block_index;
+            write_identity_layout(block_count, block_index + 1u64, flipped_out, order_out)
+        }
+    }
+}
+
+// End-to-end instruction-level PGO block layout mirroring `#19261`:
+// summarizes fragment blocks (locking implicit non-exiting fallthrough and
+// rejecting mid-block branches), failing closed to the identity block order on
+// any mid-block branch, malformed span, or conflicting fallthrough chain.
+public machine compute_pgo_fragment_layout(
+    block_spans: @[FragmentBlockSpan],
+    instructions: @[FragmentInstructionRow],
+    profile: @[EmpiricalEdge],
+    profile_count: u64,
+    summaries_scratch: @mutable [BlockSummary],
+    is_cold: @mutable [bool],
+    in_loop: @mutable [bool],
+    dfs_state: @mutable [u8],
+    dfs_node: @mutable [u64],
+    dfs_edge: @mutable [u8],
+    back_tails: @mutable [u64],
+    back_headers: @mutable [u64],
+    loop_queue: @mutable [u64],
+    following: @mutable [u64],
+    preceding: @mutable [u64],
+    flip_cands: @mutable [FlipCandidate],
+    jump_cands: @mutable [JumpCandidate],
+    flipped_out: @mutable [bool],
+    placed_scratch: @mutable [bool],
+    order_out: @mutable [u64]
+) -> LayoutResult
+    requires block_spans.length > 0u64 && block_spans.length <= summaries_scratch.length
+    requires profile_count <= profile.length
+    requires block_spans.length <= is_cold.length
+    requires block_spans.length <= in_loop.length
+    requires block_spans.length <= dfs_state.length
+    requires block_spans.length <= dfs_node.length
+    requires block_spans.length <= dfs_edge.length
+    requires back_tails.length == back_headers.length
+    requires block_spans.length <= loop_queue.length
+    requires block_spans.length <= following.length
+    requires block_spans.length <= preceding.length
+    requires block_spans.length <= flip_cands.length
+    requires block_spans.length <= jump_cands.length
+    requires block_spans.length <= flipped_out.length
+    requires block_spans.length <= placed_scratch.length
+    requires block_spans.length <= order_out.length
+{
+    let block_count: u64 = block_spans.length;
+    let summary_status: FragmentSummaryStatus = summarize_fragment_blocks_for_pgo(block_spans, instructions, summaries_scratch);
+    match !summary_status.ok {
+        true -> {
+            write_identity_layout(block_count, 0u64, flipped_out, order_out);
+            LayoutResult {
+                order_len: block_count,
+                flipped_count: 0u64,
+                cold_count: 0u64,
+                loop_block_count: 0u64
+            }
+        },
+        false -> {
+            let layout: LayoutResult = compute_pgo_block_layout(
+                @summaries_scratch[..],
+                block_count,
+                profile,
+                profile_count,
+                is_cold,
+                in_loop,
+                dfs_state,
+                dfs_node,
+                dfs_edge,
+                back_tails,
+                back_headers,
+                loop_queue,
+                following,
+                preceding,
+                flip_cands,
+                jump_cands,
+                flipped_out,
+                placed_scratch,
+                order_out
+            );
+            match layout.order_len != block_count {
+                true -> {
+                    write_identity_layout(block_count, 0u64, flipped_out, order_out);
+                    LayoutResult {
+                        order_len: block_count,
+                        flipped_count: 0u64,
+                        cold_count: layout.cold_count,
+                        loop_block_count: layout.loop_block_count
+                    }
+                },
+                false -> layout
+            }
+        }
+    }
+}
