@@ -1,6 +1,7 @@
 use fixed_precolored_intervals.omg as fpi;
 use fixed_precolored_split_requirements.omg as fpsr;
 use fixed_precolored_segment_homes.omg as fpsh;
+use precolored_entrypoints.omg as entry;
 
 public data PrecoloredTestBufs {
     constraints: [|fpi|::FixedConstraintRow; 8];
@@ -620,4 +621,22 @@ public machine test_wired_segment_placement_and_split_requirements(
     require_true(|fpsr|::validate_precolored_single_block_topology(1u32, 0u32, 4u32, 0u32, 4u32, mask, 1u64) == 0u8);
     // Missing fragment count fails closed.
     require_true(|fpsr|::validate_precolored_single_block_topology(1u32, 0u32, 4u32, 0u32, 4u32, mask, 0u64) != 0u8);
+}
+
+public machine test_wired_all_precolored_entrypoints(
+    bufs: @mutable PrecoloredTestBufs
+)
+    satisfies PrecoloredTests::run
+    crashes? Trap
+{
+    mutable c: |fpi|::FixedConstraintRow;
+    c.site_tag = 99u8;
+    let rp: |fpi|::ResolvedPoint = |entry|::precolored_resolve_point(c, @bufs.frags[..0], 0u64);
+    require_true(rp.status == |fpi|::INTERVAL_ERR_CONSTRAINT_POINT_MISSING);
+
+    require_true(|entry|::precolored_segment_placement_lowest_view(12u64) == 2u16);
+
+    let vals: [u16; 3] = [2u16, 5u16, 9u16];
+    require_true(|entry|::precolored_binary_search_u16_slice(@vals[..], 0u64, 3u64, 5u16));
+    require_true(!|entry|::precolored_binary_search_u16_slice(@vals[..], 0u64, 3u64, 6u16));
 }

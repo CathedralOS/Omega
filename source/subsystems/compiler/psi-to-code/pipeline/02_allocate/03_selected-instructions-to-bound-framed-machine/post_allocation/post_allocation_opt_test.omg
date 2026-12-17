@@ -1,6 +1,7 @@
 use unit_liveness.omg as ul;
 use plan.omg as pl;
 use optimization.omg as opt;
+use post_allocation_entrypoints.omg as entry;
 
 public trait PostAllocationOptTests {
     machine run()
@@ -1606,4 +1607,14 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
         @mutable two_wl[..]
     ));
     require_ok(!two_live[0u64] && two_live[1u64]);
+}
+
+public machine test_wired_all_post_allocation_entrypoints()
+    satisfies PostAllocationOptTests::run
+    crashes? Trap
+{
+    require_ok(|entry|::post_allocation_may_preserve_clobbers_family(|opt|::FAMILY_FRAME_ADDRESS));
+    let st: |pl|::PlanStatus = |entry|::post_allocation_plan_ok();
+    require_ok(st.error_code == |pl|::PLAN_OK);
+    require_ok(|entry|::post_allocation_extra_units_mask(1u64, 3u64) == 2u64);
 }

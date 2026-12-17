@@ -1,0 +1,25 @@
+// Canonical facade entrypoints for the native_entry_planning package.
+// Wires all 3 direct sibling modules (activation_and_imports, bridge_values, entry_planning_envelope).
+
+use activation_and_imports.omg as ai;
+use bridge_values.omg as bv;
+use entry_planning_envelope.omg as env;
+
+public machine entry_planning_fixed_activation_fits(
+    layout: |ai|::FixedActivationLayout,
+    base: u64,
+    available: u64
+) -> bool {
+    |ai|::fixed_activation_fits(layout, base, available)
+}
+
+public machine entry_planning_is_pow2_u16(
+    v: u16
+) -> bool {
+    |bv|::is_pow2_u16(v)
+}
+
+public machine entry_planning_default_valid_input(
+) -> |env|::EntryPlanningClosureInput {
+    |env|::default_valid_entry_planning_input()
+}
