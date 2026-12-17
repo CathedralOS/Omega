@@ -1,0 +1,64 @@
+// Unified package entrypoint for `package-manager/lockfile/compilation-text`:
+// wires compiler identity and budgets, compilation wire role/digest helpers,
+// and canonical lockfile reader recovery behind one surface.
+
+use compilation_text.omg as ct;
+use compilation_wire.omg as cw;
+use lockfile_reader.omg as lr;
+
+public machine validate_compiler_identity(
+    id_hi: u64,
+    id_lo: u64
+) -> u64 {
+    |ct|::validate_compiler_identity(id_hi, id_lo)
+}
+
+public machine comp_budget_owned(
+    b: @mutable |ct|::CompBudget,
+    bytes: u64
+) -> u64 {
+    |ct|::comp_budget_owned(b, bytes)
+}
+
+public machine comp_budget_elements(
+    b: @mutable |ct|::CompBudget,
+    count: u64
+) -> u64 {
+    |ct|::comp_budget_elements(b, count)
+}
+
+public machine is_valid_role_tag(
+    role_tag: u64
+) -> bool {
+    |cw|::is_valid_role_tag(role_tag)
+}
+
+public machine digest_is_nonzero(
+    digest: @[u8; 32]
+) -> bool {
+    |cw|::digest_is_nonzero(digest)
+}
+
+public machine digests_equal(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> bool {
+    |cw|::digests_equal(left, right)
+}
+
+public machine parse_canonical_u64_index(
+    bytes: @[u8]
+) -> |lr|::ParsedCanonicalIndex {
+    |lr|::parse_canonical_u64_index(bytes)
+}
+
+public machine recover_lock_targets_and_aggregate_limits(
+    targets: @[|lr|::LockTargetSectionInput],
+    target_count: u64,
+    occurrences: @[|lr|::LockOccurrenceInput],
+    limits: |lr|::LockRecoveryLimits
+) -> |lr|::LockRecoveryOutcome
+    requires target_count <= targets.length
+{
+    |lr|::recover_lock_targets_and_aggregate_limits(targets, target_count, occurrences, limits)
+}

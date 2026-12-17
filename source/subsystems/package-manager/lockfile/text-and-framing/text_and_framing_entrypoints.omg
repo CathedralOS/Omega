@@ -1,0 +1,55 @@
+// Unified package entrypoint for `package-manager/lockfile/text-and-framing`:
+// wires acceptance row wire helpers, lockfile acceptance budgets, and
+// framed writer primitives behind one surface.
+
+use acceptance_wire.omg as aw;
+use lock_acceptance_and_budget.omg as lab;
+use text_framing.omg as tf;
+
+public machine row_kind_name(
+    kind: u64
+) -> @[u8] {
+    |aw|::row_kind_name(kind)
+}
+
+public machine parse_row_kind_name(
+    name: @[u8]
+) -> u64 {
+    |aw|::parse_row_kind_name(name)
+}
+
+public machine digests_equal(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> bool {
+    |aw|::digests_equal(left, right)
+}
+
+public machine budget_owned(
+    b: @mutable |lab|::LockTextBudget,
+    bytes: u64
+) -> u64 {
+    |lab|::budget_owned(b, bytes)
+}
+
+public machine budget_entries(
+    b: @mutable |lab|::LockTextBudget,
+    count: u64,
+    elem_size: u64
+) -> u64 {
+    |lab|::budget_entries(b, count, elem_size)
+}
+
+public machine writer_new(
+    maximum: u64,
+    section_terminator: bool
+) -> |tf|::FramedWriter {
+    |tf|::writer_new(maximum, section_terminator)
+}
+
+public machine writer_append_byte(
+    w: @mutable |tf|::FramedWriter,
+    b: u8
+) -> u64 {
+    |tf|::writer_append_byte(w, b)
+}
