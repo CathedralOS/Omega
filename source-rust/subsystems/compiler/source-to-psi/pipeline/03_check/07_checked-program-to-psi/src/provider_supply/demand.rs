@@ -1,13 +1,22 @@
 //! Finish one product target's source choices while the accepted source owns its declarations.
+#[cfg(feature = "legacy-typed-trees")]
 use super::explicit_build_requirements;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::{AcceptedTerminalSource, SourcePublication};
+#[cfg(feature = "legacy-typed-trees")]
 use diagnostics::Diagnostic;
+#[cfg(feature = "legacy-typed-trees")]
 use provider_choice_inputs::NativeBuildSupply;
+#[cfg(feature = "legacy-typed-trees")]
 use provider_choice_inputs::ProviderSelection;
+#[cfg(feature = "legacy-typed-trees")]
 use semantic_vocabulary::BoundaryMachineId;
+#[cfg(feature = "legacy-typed-trees")]
 use std::sync::{Arc, Weak};
 
-use super::{SourceNativeBinding, SourceProviderDemand};
+#[cfg(feature = "legacy-typed-trees")]
+use super::SourceNativeBinding;
+use super::SourceProviderDemand;
 
 /// The source producer alone can attach an issued judgment and deployment to these facts.
 /// The weak handle checks provenance without retaining trees for use by the receiver.
@@ -21,12 +30,14 @@ use super::{SourceNativeBinding, SourceProviderDemand};
 /// }
 /// ```
 pub struct SourceProviderFacts<T> {
+    #[cfg(feature = "legacy-typed-trees")]
     issuer: Weak<AcceptedTerminalSource>,
     target: Option<String>,
     facts: T,
 }
 
 impl<T> SourceProviderFacts<T> {
+    #[cfg(feature = "legacy-typed-trees")]
     fn new(issuer: &Arc<AcceptedTerminalSource>, target: Option<&str>, facts: T) -> Self {
         Self {
             issuer: Arc::downgrade(issuer),
@@ -35,6 +46,7 @@ impl<T> SourceProviderFacts<T> {
         }
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     fn require_issuer(
         &self,
         publication: &SourcePublication,
@@ -55,6 +67,7 @@ impl<T> SourceProviderFacts<T> {
         Ok(())
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn receive(
         self,
         publication: &SourcePublication,
@@ -65,6 +78,7 @@ impl<T> SourceProviderFacts<T> {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl SourceProviderFacts<SourceProviderDemand> {
     /// Seal these facts to the artifact the same source judgment published for this target.
     pub fn for_published_target(
@@ -80,6 +94,7 @@ impl SourceProviderFacts<SourceProviderDemand> {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl SourcePublication {
     pub fn prepare_provider_demand(
         &self,
@@ -269,6 +284,7 @@ impl SourcePublication {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl AcceptedTerminalSource {
     fn reached_native_bindings(
         &self,

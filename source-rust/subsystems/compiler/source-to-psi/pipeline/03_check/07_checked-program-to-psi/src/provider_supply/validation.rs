@@ -301,7 +301,9 @@ pub(super) fn require_numeric_support(
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl super::TargetSupplySourceContext for crate::source_state::FrozenTypedTrees {
+    #[cfg(feature = "legacy-typed-trees")]
     fn locate_checked_float_machine(
         &self,
         expected: language_core::float_operations::CheckedFloatMachine,
@@ -318,6 +320,7 @@ impl super::TargetSupplySourceContext for crate::source_state::FrozenTypedTrees 
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl super::TargetSupplySourceContext for crate::source_state::TypedTrees {
     fn locate_checked_float_machine(
         &self,
@@ -395,6 +398,7 @@ impl super::TargetSupplySourceContext for SideTableTargetSupplyContext<'_> {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) fn locate_checked_float_machine(
     source: &crate::source_state::TypedTrees,
     expected: language_core::float_operations::CheckedFloatMachine,

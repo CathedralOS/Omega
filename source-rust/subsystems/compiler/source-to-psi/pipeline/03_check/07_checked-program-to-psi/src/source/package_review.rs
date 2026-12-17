@@ -109,6 +109,7 @@ fn canonicalize_review_roots(
     roots
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl crate::AcceptedTerminalSource {
     fn package_review_roots(
         &self,

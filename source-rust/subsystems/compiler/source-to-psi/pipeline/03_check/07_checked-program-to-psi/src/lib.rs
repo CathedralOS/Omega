@@ -48,6 +48,7 @@ mod provider_supply;
 mod source;
 #[cfg(test)]
 use lowered_program_to_checked_program as checking;
+#[cfg(feature = "legacy-typed-trees")]
 use lowered_source_publication::source_roster::SourceCompilationRoster;
 #[cfg(test)]
 use prepared_typed_trees_to_lowered_program as lowering;
@@ -56,20 +57,23 @@ use source_declarations::declaration_selection;
 use source_lexer as lexing;
 #[cfg(test)]
 use source_parser as parsing;
-use source_symbol_table::{source_inputs, source_symbols};
-#[cfg(test)]
+use source_symbol_table::source_inputs;
+#[cfg(feature = "legacy-typed-trees")]
+use source_symbol_table::source_symbols;
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 use symbol_resolved_trees_to_typed_trees as typing;
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 use syntax_trees_to_symbol_resolved_trees as resolution;
+#[cfg(feature = "legacy-typed-trees")]
 use typed_trees::source_state;
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 use typed_trees_to_prepared_typed_trees as preparation;
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 #[path = "../../../../../../../../tests/support/frontend_operations.rs"]
 mod frontend_fixture;
 
 /// One source file of a unit-test program, admitted at the base stratum.
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 struct FixtureFile<'a> {
     path: &'a str,
     text: &'a str,
@@ -81,7 +85,7 @@ struct FixtureFile<'a> {
 
 /// Admit, lex, parse, resolve and type the files in order. `bindings` receives
 /// each file's source id and returns the scoped top-level bindings to resolve.
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 fn fixture_trees(
     files: &[FixtureFile<'_>],
     bindings: impl FnOnce(&[source_text::SourceId]) -> Vec<source_symbols::SourceScopedTopLevelBinding>,
@@ -269,7 +273,7 @@ fn judge_fixture(
 }
 
 /// Judge a prepared program whose only entry is the realized machine `entry`.
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 fn judge_entry(
     program: prepared_source::PreparedTypedTrees,
     entry: &str,
@@ -407,23 +411,27 @@ pub(crate) fn empty_test_elaboration(
 }
 
 pub(crate) use build::bindings::{build_filesystem, build_provider, build_queries, build_requests};
+#[cfg(feature = "legacy-typed-trees")]
 pub use build::companions::{
     BuildBoundaryClassification, BuildCompanionsSourceContext, BuildPreludeOperandKind,
     BuildSelectionCallSummary, DeclaredBuildSelectionOccurrence, SideTableBuildCompanionsContext,
     SourceFreeBuildCompanionsContext,
 };
+#[cfg(feature = "legacy-typed-trees")]
+pub use build::receiver::check_build_receiver;
 pub use build::receiver::{
     BuildReceiverParameterFact, BuildReceiverRecordSummary, BuildReceiverSourceContext,
     CheckedBuildReceiver, SideTableBuildReceiverContext, SourceFreeBuildReceiverContext,
-    StaticBuildReceiverContext, check_build_receiver,
+    StaticBuildReceiverContext,
 };
+#[cfg(feature = "legacy-typed-trees")]
+pub use production::accepted::{AcceptedTerminalSource, boundary_requirements_declared_for};
 pub use production::accepted::{
-    AcceptedTerminalSource, AcceptedTerminalSummary, BoundaryRequirementSourceContext,
-    BoundaryRequirementSourceSummary, BuildBackingSummary, DeclaredBoundaryRequirement,
-    DeclaredRequirementApplication, PreparedTerminalPublication,
-    SideTableBoundaryRequirementContext, SideTableBoundaryRequirementEntry,
-    SourceFreeBoundaryRequirementContext, SourceFreeBuildBackingSupply,
-    StaticBoundaryRequirementContext, boundary_requirements_declared_for,
+    AcceptedTerminalSummary, BoundaryRequirementSourceContext, BoundaryRequirementSourceSummary,
+    BuildBackingSummary, DeclaredBoundaryRequirement, DeclaredRequirementApplication,
+    PreparedTerminalPublication, SideTableBoundaryRequirementContext,
+    SideTableBoundaryRequirementEntry, SourceFreeBoundaryRequirementContext,
+    SourceFreeBuildBackingSupply, StaticBoundaryRequirementContext,
     boundary_requirements_declared_with_context, build_backing_supply_from_summaries,
     dependency_calls_from_summaries, publish_checked_program, unsafe_services_from_identities,
 };
@@ -433,9 +441,11 @@ pub use production::invocation_site::{
     StaticInvocationSiteContext, check_invocation_with_context, check_invocation_with_summary,
     issue_source_free_invocation,
 };
+#[cfg(feature = "legacy-typed-trees")]
 pub use source::publication::{
     SourcePublication, check_lowered_selections, check_lowered_selections_with_context,
 };
+#[cfg(feature = "legacy-typed-trees")]
 pub use source::selection_publication::{
     InvocationNodeSummary, RequirementCallValidationRequest, SelectionSourceContext,
     SelectionSourceFileMetadata, SideTableSelectionContext, SourceFreeSelectionContext,
@@ -462,9 +472,11 @@ pub use production::custody::{
     ProducedTerminalProgram, TerminalProductionCustody,
     derive_interface_summary_from_checked_program, emit_modular_psi_from_checked_program,
 };
+#[cfg(feature = "legacy-typed-trees")]
+pub use provider_supply::SourceProviderFacts;
 pub use provider_supply::{
     PreparedTargetSupply, ProviderSupply, PublishedTargetProviders, SideTableMachineProvenance,
     SideTableTargetSupplyContext, SourceFreeTargetSupplyContext, SourceProviderDemand,
-    SourceProviderFacts, SupplyAuthority, SupplyPurpose, SupplySelection, TargetSupplyRequest,
+    SupplyAuthority, SupplyPurpose, SupplySelection, TargetSupplyRequest,
     TargetSupplySourceContext, UnchosenSupply, choose_supply,
 };
