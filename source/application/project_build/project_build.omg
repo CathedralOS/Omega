@@ -425,16 +425,6 @@ public machine retain_build(
     }
 }
 
-machine check_source(
-    source: @[u8],
-    workspace: @mutable |frontend|::Stage06Workspace
-) -> SourceCheck
-    crashes? Trap
-{
-    let checked: |frontend|::ParseThroughCheckResult = |frontend|::check_parsed_text(source, workspace);
-    finished(source, checked, @workspace.lowered)
-}
-
 public machine accepted(
     result: SourceCheck
 ) -> bool {
@@ -455,6 +445,8 @@ machine finished(
     }
 }
 
+// Even an entry with no imports needs its logical filename in Stage 02.
+// A one-page Product has an empty suffix of additional pages.
 public machine check_product<'stage>(
     origin: |build_sources|::Origin<'stage>,
     source: @[u8],
@@ -472,7 +464,6 @@ public machine check_product<'stage>(
 {
     workspace.verdict.admitted = false;
     transition {
-        workspace.parsed.roots.import_count == 0 -> check_source(source, workspace),
         logical_path.length == 0 -> SourceCheck::InvalidImports,
         !(blocks? |build_sources|::retain(source, @workspace.parsed, logical_path, prefix, inventory, inputs, origin) in |batch|::BatchResult::Complete) ->
             SourceCheck::InvalidImports,
