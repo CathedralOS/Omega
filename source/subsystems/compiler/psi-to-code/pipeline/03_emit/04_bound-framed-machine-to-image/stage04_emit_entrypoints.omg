@@ -1,9 +1,15 @@
-// Parent facade wiring `emit_pipeline`, `encoding-and-layout`, `image`,
-// `image-emission`, and `native-artifact` into `bound_framed_machine_to_image`.
+// Parent facade wiring direct modules (`emit_image`, `frame_code_emitter`) and
+// child packages (`emit_pipeline`, `encoding-and-layout`, `image`, `image-elf`,
+// `image-macho`, `image-pe`, `image-emission`, and `native-artifact`) into
+// `bound_framed_machine_to_image`.
 
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as de;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {bound_framed_machine}/entries.omg as bound_entries;
+use {image_emission_structural_validation}/structural_validation.omg as struct_val;
+use emit_image.omg as emit_img;
+use frame_code_emitter.omg as frame_code;
 use {emit_native_pipeline}/emit_pipeline.omg as emit_pipe;
 use {encoding_and_layout}/resolve_layout.omg as enc_layout;
 use {native_image}/final_image_exports_and_layout.omg as img_exports;
@@ -1156,4 +1162,59 @@ public machine stage04_macho_validate_export_trie_interval(
     val_scratch: @mutable |macho_exp|::ExportValidateScratch
 ) -> |macho_sc|::ExportIntervalResult {
     |macho_sc|::validate_macho_export_trie_interval(bytes, val_scratch)
+}
+
+// ---------------------------------------------------------------------------
+// Direct Stage 04 frame code emission & bound-framed image emission entrypoints
+// ---------------------------------------------------------------------------
+
+public machine stage04_decode_x86_gpr_view(
+    view_id: u16
+) -> |frame_code|::RegisterDecode {
+    |frame_code|::decode_x86_gpr_view(view_id)
+}
+
+public machine stage04_decode_arm_gpr_view(
+    view_id: u16
+) -> |frame_code|::RegisterDecode {
+    |frame_code|::decode_arm_gpr_view(view_id)
+}
+
+public machine stage04_encode_x86_integer_constant(
+    model_identity: @[u8; 32],
+    canonical_model_identity: @[u8; 32],
+    view_id: u16,
+    immediate_value: u64,
+    output: @mutable [u8],
+    offset: u64
+) -> |frame_code|::EncodedScalarResult
+    requires offset <= output.length
+{
+    |frame_code|::encode_x86_integer_constant(model_identity, canonical_model_identity, view_id, immediate_value, output, offset)
+}
+
+public machine stage04_encode_arm_integer_constant(
+    model_identity: @[u8; 32],
+    canonical_model_identity: @[u8; 32],
+    view_id: u16,
+    immediate_value: u64,
+    output: @mutable [u8],
+    offset: u64
+) -> |frame_code|::EncodedScalarResult
+    requires offset <= output.length
+{
+    |frame_code|::encode_arm_integer_constant(model_identity, canonical_model_identity, view_id, immediate_value, output, offset)
+}
+
+public machine stage04_emit_bound_framed_image(
+    request: |emit_img|::Stage04EmitRequest,
+    fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
+    saved_slots: @[|emit_img|::BoundFrameSlotSpec],
+    body_instructions: @[|emit_img|::BoundBodyInstruction],
+    incoming_homes: @[|struct_val|::IncomingHomeRow],
+    data_section_bytes: @[u8],
+    workspace: @mutable |emit_img|::Stage04EmitWorkspace,
+    output_image: @mutable [u8]
+) -> |emit_img|::Stage04EmittedImageResult {
+    |emit_img|::emit_bound_framed_image(request, fixed_activations, saved_slots, body_instructions, incoming_homes, data_section_bytes, workspace, output_image)
 }
