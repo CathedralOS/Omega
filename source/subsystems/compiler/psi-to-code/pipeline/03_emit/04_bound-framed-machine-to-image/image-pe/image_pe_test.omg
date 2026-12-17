@@ -989,3 +989,142 @@ public machine test_x64_chained_and_split_alloc_saved_register_offsets()
     mutable tiny_saved: [|ur|::X64SavedRegister; 1];
     require_true(!|ur|::decode_x64_unwind_info_into(@xdata[..], 0u64, @mutable tiny_saved[..]).ok);
 }
+
+machine test_foreign_export_directory_emission()
+    satisfies ImagePeTests::run
+    crashes? Trap
+{
+    let dll_name: [u8; 7] = [102u8, 111u8, 111u8, 46u8, 100u8, 108u8, 108u8]; // "foo.dll"
+    let name_pool: [u8; 9] = [122u8, 101u8, 116u8, 97u8, 97u8, 108u8, 112u8, 104u8, 97u8]; // "zeta" + "alpha"
+    let exports: [|sc|::SharedExportSpec; 3] = [
+        |sc|::SharedExportSpec {
+            name_offset: 0u64,
+            name_len: 4u64,
+            explicit_ordinal: 0u16,
+            section_kind: |sc|::EXPORT_SECTION_DATA,
+            symbol_offset: 32u64
+        },
+        |sc|::SharedExportSpec {
+            name_offset: 4u64,
+            name_len: 5u64,
+            explicit_ordinal: 0u16,
+            section_kind: |sc|::EXPORT_SECTION_TEXT,
+            symbol_offset: 16u64
+        },
+        |sc|::SharedExportSpec {
+            name_offset: 0u64,
+            name_len: 0u64,
+            explicit_ordinal: 4u16,
+            section_kind: |sc|::EXPORT_SECTION_TEXT,
+            symbol_offset: 64u64
+        }
+    ];
+    let named_order: [u64; 2] = [1u64, 0u64]; // "alpha" < "zeta"
+    mutable scratch_explicit: [u16; 3] = [0u16, 0u16, 0u16];
+    mutable scratch_ordinals: [u16; 3] = [0u16, 0u16, 0u16];
+    mutable scratch_name_offsets: [u64; 2] = [0u64, 0u64];
+    mutable out_buf: [u8; 128];
+    mutable out_patches: [|sc|::DataExportPatch; 4];
+
+    let res: |sc|::EmitForeignExportResult = |sc|::emit_foreign_export_directory(
+        @dll_name[..],
+        @name_pool[..],
+        @exports[..],
+        @named_order[..],
+        8192u32,
+        @mutable scratch_explicit[..],
+        @mutable scratch_ordinals[..],
+        @mutable scratch_name_offsets[..],
+        @mutable out_buf[..],
+        @mutable out_patches[..]
+    );
+    require_true(res.status == |sc|::EXPORT_DIR_OK);
+    require_true(res.bytes_written == 87u64);
+    require_true(res.data_patch_count == 1u64);
+    require_true(res.ordinal_base == 1u16 && res.function_count == 4u32 && res.name_count == 2u32);
+
+    // Check 40-byte IMAGE_EXPORT_DIRECTORY header fields.
+    require_true(|cb|::u32_from_le_bytes(out_buf[12u64], out_buf[13u64], out_buf[14u64], out_buf[15u64]) == 8271u32); // dll_name_rva
+    require_true(|cb|::u32_from_le_bytes(out_buf[16u64], out_buf[17u64], out_buf[18u64], out_buf[19u64]) == 1u32); // ordinal_base
+    require_true(|cb|::u32_from_le_bytes(out_buf[20u64], out_buf[21u64], out_buf[22u64], out_buf[23u64]) == 4u32); // function_count
+    require_true(|cb|::u32_from_le_bytes(out_buf[24u64], out_buf[25u64], out_buf[26u64], out_buf[27u64]) == 2u32); // name_count
+    require_true(|cb|::u32_from_le_bytes(out_buf[28u64], out_buf[29u64], out_buf[30u64], out_buf[31u64]) == 8232u32); // functions_rva
+    require_true(|cb|::u32_from_le_bytes(out_buf[32u64], out_buf[33u64], out_buf[34u64], out_buf[35u64]) == 8248u32); // names_rva
+    require_true(|cb|::u32_from_le_bytes(out_buf[36u64], out_buf[37u64], out_buf[38u64], out_buf[39u64]) == 8256u32); // ordinals_rva
+
+    // Check EAT: slot 0 = TEXT_RVA+16 (4112), slot 1 = 0 (data patch), slot 2 = 0 (gap), slot 3 = TEXT_RVA+64 (4160).
+    require_true(|cb|::u32_from_le_bytes(out_buf[40u64], out_buf[41u64], out_buf[42u64], out_buf[43u64]) == 4112u32);
+    require_true(|cb|::u32_from_le_bytes(out_buf[44u64], out_buf[45u64], out_buf[46u64], out_buf[47u64]) == 0u32);
+    require_true(|cb|::u32_from_le_bytes(out_buf[48u64], out_buf[49u64], out_buf[50u64], out_buf[51u64]) == 0u32);
+    require_true(|cb|::u32_from_le_bytes(out_buf[52u64], out_buf[53u64], out_buf[54u64], out_buf[55u64]) == 4160u32);
+    require_true(out_patches[0u64].eat_offset == 44u64 && out_patches[0u64].symbol_offset == 32u32);
+
+    // Check Name Pointer Table (56..64) and Ordinal Table (64..68).
+    require_true(|cb|::u32_from_le_bytes(out_buf[56u64], out_buf[57u64], out_buf[58u64], out_buf[59u64]) == 8260u32); // "alpha"
+    require_true(|cb|::u32_from_le_bytes(out_buf[60u64], out_buf[61u64], out_buf[62u64], out_buf[63u64]) == 8266u32); // "zeta"
+    require_true(out_buf[64u64] == 0u8 && out_buf[65u64] == 0u8); // biased ordinal 0
+    require_true(out_buf[66u64] == 1u8 && out_buf[67u64] == 0u8); // biased ordinal 1
+    require_true(out_buf[68u64] == 97u8 && out_buf[73u64] == 0u8 && out_buf[74u64] == 122u8 && out_buf[78u64] == 0u8);
+    require_true(out_buf[79u64] == 102u8 && out_buf[86u64] == 0u8);
+
+    // Negative twins: empty DLL name, unsorted named_order, BSS section, unnamed without ordinal, tiny buffer.
+    let empty_dll: [u8; 0] = [];
+    require_true(|sc|::emit_foreign_export_directory(
+        @empty_dll[..],
+        @name_pool[..],
+        @exports[..],
+        @named_order[..],
+        8192u32,
+        @mutable scratch_explicit[..],
+        @mutable scratch_ordinals[..],
+        @mutable scratch_name_offsets[..],
+        @mutable out_buf[..],
+        @mutable out_patches[..]
+    ).status == |sc|::EXPORT_DIR_ERR_DLL_NAME);
+
+    let unsorted_order: [u64; 2] = [0u64, 1u64];
+    require_true(|sc|::emit_foreign_export_directory(
+        @dll_name[..],
+        @name_pool[..],
+        @exports[..],
+        @unsorted_order[..],
+        8192u32,
+        @mutable scratch_explicit[..],
+        @mutable scratch_ordinals[..],
+        @mutable scratch_name_offsets[..],
+        @mutable out_buf[..],
+        @mutable out_patches[..]
+    ).status == |sc|::EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES);
+
+    let bss_export: [|sc|::SharedExportSpec; 1] = [|sc|::SharedExportSpec { name_offset: 4u64, name_len: 5u64, explicit_ordinal: 1u16, section_kind: |sc|::EXPORT_SECTION_BSS, symbol_offset: 0u64 }];
+    let one_order: [u64; 1] = [0u64];
+    mutable one_exp: [u16; 1] = [0u16];
+    mutable one_ord: [u16; 1] = [0u16];
+    mutable one_off: [u64; 1] = [0u64];
+    require_true(|sc|::emit_foreign_export_directory(
+        @dll_name[..],
+        @name_pool[..],
+        @bss_export[..],
+        @one_order[..],
+        8192u32,
+        @mutable one_exp[..],
+        @mutable one_ord[..],
+        @mutable one_off[..],
+        @mutable out_buf[..],
+        @mutable out_patches[..]
+    ).status == |sc|::EXPORT_DIR_ERR_INVALID_SECTION);
+
+    mutable tiny_buf: [u8; 60];
+    require_true(|sc|::emit_foreign_export_directory(
+        @dll_name[..],
+        @name_pool[..],
+        @exports[..],
+        @named_order[..],
+        8192u32,
+        @mutable scratch_explicit[..],
+        @mutable scratch_ordinals[..],
+        @mutable scratch_name_offsets[..],
+        @mutable tiny_buf[..],
+        @mutable out_patches[..]
+    ).status == |sc|::EXPORT_DIR_ERR_BUFFER_TOO_SMALL);
+}
