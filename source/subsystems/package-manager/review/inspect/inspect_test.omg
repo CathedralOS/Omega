@@ -7,6 +7,7 @@ use package_change.omg as pchk;
 use restricted_build_grants.omg as rbg;
 use package_report.omg as prep;
 use package_report_render.omg as prr;
+use policy_authority_render.omg as par;
 use policy_rendering.omg as pol;
 
 public data ReviewInspectTestBufs {
@@ -1348,4 +1349,396 @@ public machine test_render_package_inspection_report_and_refusals(
         4096u64,
         @mutable report_buf[..]
     ).status == |prr|::REPORT_ERR_MISSING_DEPENDENCY_PATH);
+}
+
+public machine test_render_critical_native_and_unsafe_authority(
+    bufs: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 1024];
+    let sp_app: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 0u64, "app");
+    let sp_dep: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 16u64, "dep");
+    let sp_file_write: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 32u64, "FileWrite");
+    let sp_net_conn: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 48u64, "NetworkConnect");
+    let sp_fs_sym: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 64u64, "Fs");
+    let sp_fs_app: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 80u64, "Write");
+    let sp_net_sym: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 96u64, "Net");
+    let sp_write_file: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 112u64, "write_file");
+    let sp_connect: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 128u64, "connect");
+    let sp_main: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 144u64, "main");
+    let sp_load_call: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 160u64, "load_and_call");
+    let sp_raw_sys: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 180u64, "raw_sys");
+    let sp_unbound: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 196u64, "unbound_load");
+    let sp_noop: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 216u64, "skipped_noop");
+    let sp_prov_decl: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 236u64, "Loader");
+    let sp_prov_type: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 252u64, "ElfLoader");
+    let sp_real_sym: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 268u64, "elf_impl");
+    let sp_soname: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 284u64, "libfoo.so.1");
+    let sp_elf_sym: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 300u64, "foo_open");
+    let sp_elf_ver: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 316u64, "GLIBC_2.2.5");
+    let sp_atom_load: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 336u64, "NativeImageLoad");
+    let sp_atom_ffi: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 360u64, "ForeignCodeExecution");
+    let sp_dlopen: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 388u64, "dlopen");
+    let sp_c_abi: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 404u64, "c_abi");
+    let sp_esc_field: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 420u64, "a\nb");
+    let empty_span: |ren|::TextSpan = |ren|::TextSpan { start: 0u64, len: 0u64 };
+
+    let app_digest: [u8; 32] = inspect_make_digest(0x11u8);
+    let dep_digest: [u8; 32] = inspect_make_digest(0x22u8);
+    let missing_digest: [u8; 32] = inspect_make_digest(0x99u8);
+
+    mutable display_entries: [|prep|::PackageDisplayEntry; 2];
+    display_entries[0u64] = |prep|::PackageDisplayEntry { key_digest: app_digest, name: sp_app, ambiguous_name: false };
+    display_entries[1u64] = |prep|::PackageDisplayEntry { key_digest: dep_digest, name: sp_dep, ambiguous_name: false };
+
+    let app_main_id: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: app_digest,
+        symbol_path: sp_main
+    };
+    let dep_write_id: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: dep_digest,
+        symbol_path: sp_write_file
+    };
+    let dep_connect_id: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: dep_digest,
+        symbol_path: sp_connect
+    };
+    let dep_load_id: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: dep_digest,
+        symbol_path: sp_load_call
+    };
+    let dep_sys_id: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: dep_digest,
+        symbol_path: sp_raw_sys
+    };
+    let dep_unbound_id: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: dep_digest,
+        symbol_path: sp_unbound
+    };
+    let dep_noop_id: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: dep_digest,
+        symbol_path: sp_noop
+    };
+    let fs_service: |par|::ServiceIdentityRef = |par|::ServiceIdentityRef {
+        declaration: |par|::NominalIdentityRef {
+            owner_kind: |prep|::OWNER_KIND_UNRESOLVED,
+            owner_digest: app_digest,
+            symbol_path: sp_fs_sym
+        },
+        has_application: true,
+        application: sp_fs_app
+    };
+    let net_service: |par|::ServiceIdentityRef = |par|::ServiceIdentityRef {
+        declaration: |par|::NominalIdentityRef {
+            owner_kind: |prep|::OWNER_KIND_PACKAGE,
+            owner_digest: dep_digest,
+            symbol_path: sp_net_sym
+        },
+        has_application: false,
+        application: empty_span
+    };
+
+    // 1. critical_authority rendering.
+    mutable dangers: [|par|::DangerousCapabilityEntry; 1];
+    dangers[0u64] = |par|::DangerousCapabilityEntry {
+        class_debug: sp_file_write,
+        service: fs_service,
+        exposed_by_offset: 0u64,
+        exposed_by_count: 1u64
+    };
+    mutable exposed_by: [|par|::NominalIdentityRef; 1];
+    exposed_by[0u64] = dep_write_id;
+    mutable slacks: [|par|::SlackUseEntry; 1];
+    slacks[0u64] = |par|::SlackUseEntry {
+        class_debug: sp_net_conn,
+        service: net_service,
+        callable: dep_connect_id
+    };
+
+    mutable crit_out: |prep|::BoundedOutput = |prep|::bounded_output_new(2048u64);
+    |ie|::inspect_render_critical_authority(
+        @mutable crit_out,
+        @mutable bufs.out_buf[..],
+        @dangers[..],
+        @exposed_by[..],
+        @slacks[..],
+        @display_entries[..],
+        @pool[..]
+    );
+    assert_true(!crit_out.failed);
+    let crit_len: u64 = crit_out.writer.len;
+    match crit_len <= 2048u64 {
+        true -> {
+            let crit_slice: @[u8] = @bufs.out_buf[0u64..crit_len];
+            assert_true(inspect_contains_bytes(crit_slice, "  dangerous-authority 1 (recorded compiler classifications; not a claim of exercised authority)\n"));
+            assert_true(inspect_contains_bytes(crit_slice, "    FileWrite unresolved::\"Fs\" (Write)\n"));
+            assert_true(inspect_contains_bytes(crit_slice, "      exposed by \"dep\"::\"write_file\"\n"));
+            assert_true(inspect_contains_bytes(crit_slice, "  dangerous-authority-slack 1\n"));
+            assert_true(inspect_contains_bytes(
+                crit_slice,
+                "    NetworkConnect \"dep\"::\"Net\" declared but absent from checked reach of \"dep\"::\"connect\"\n"
+            ));
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // 2. native_execution rendering (combined flags, syscall + escape_ascii field, fallback none, skipped noop).
+    mutable native_ops: [|par|::NativeExecutionOperationRow; 4];
+    native_ops[0u64] = |par|::NativeExecutionOperationRow {
+        callable: dep_load_id,
+        requirement_index: 0u64,
+        loads_native_image: true,
+        executes_foreign_code: true,
+        call_path_offset: 0u64,
+        call_path_count: 1u64
+    };
+    native_ops[1u64] = |par|::NativeExecutionOperationRow {
+        callable: dep_sys_id,
+        requirement_index: 1u64,
+        loads_native_image: false,
+        executes_foreign_code: true,
+        call_path_offset: 0u64,
+        call_path_count: 0u64
+    };
+    native_ops[2u64] = |par|::NativeExecutionOperationRow {
+        callable: dep_unbound_id,
+        requirement_index: 2u64,
+        loads_native_image: true,
+        executes_foreign_code: false,
+        call_path_offset: 0u64,
+        call_path_count: 0u64
+    };
+    native_ops[3u64] = |par|::NativeExecutionOperationRow {
+        callable: dep_noop_id,
+        requirement_index: 3u64,
+        loads_native_image: false,
+        executes_foreign_code: false,
+        call_path_offset: 0u64,
+        call_path_count: 0u64
+    };
+    mutable providers: [|par|::SelectedProviderBindingRow; 1];
+    providers[0u64] = |par|::SelectedProviderBindingRow {
+        requirement_index: 0u64,
+        has_provider_decl: true,
+        provider_decl: |par|::NominalIdentityRef {
+            owner_kind: |prep|::OWNER_KIND_PACKAGE,
+            owner_digest: dep_digest,
+            symbol_path: sp_prov_decl
+        },
+        provider_type_text: sp_prov_type,
+        has_realization: true,
+        realization: |par|::NominalIdentityRef {
+            owner_kind: |prep|::OWNER_KIND_PACKAGE,
+            owner_digest: dep_digest,
+            symbol_path: sp_real_sym
+        }
+    };
+    mutable bindings: [|par|::NativeBindingRow; 3];
+    bindings[0u64] = |par|::NativeBindingRow {
+        requirement_index: 0u64,
+        binding_kind: |par|::BINDING_KIND_ELF_VERSIONED,
+        primary: sp_soname,
+        secondary: sp_elf_sym,
+        tertiary: sp_elf_ver,
+        numeric_value: 0u64
+    };
+    bindings[1u64] = |par|::NativeBindingRow {
+        requirement_index: 1u64,
+        binding_kind: |par|::BINDING_KIND_SYSCALL,
+        primary: empty_span,
+        secondary: empty_span,
+        tertiary: empty_span,
+        numeric_value: 1u64
+    };
+    bindings[2u64] = |par|::NativeBindingRow {
+        requirement_index: 1u64,
+        binding_kind: |par|::BINDING_KIND_FUNCTION_FIELD,
+        primary: sp_esc_field,
+        secondary: empty_span,
+        tertiary: empty_span,
+        numeric_value: 2u64
+    };
+    mutable call_paths: [|par|::CallPathSlice; 1];
+    call_paths[0u64] = |par|::CallPathSlice { step_offset: 0u64, step_count: 2u64 };
+    mutable call_steps: [|par|::NominalIdentityRef; 2];
+    call_steps[0u64] = app_main_id;
+    call_steps[1u64] = dep_load_id;
+
+    mutable nat_out: |prep|::BoundedOutput = |prep|::bounded_output_new(2048u64);
+    |ie|::inspect_render_native_execution(
+        @mutable nat_out,
+        @mutable bufs.out_buf[..],
+        @native_ops[..],
+        @providers[..],
+        @bindings[..],
+        @call_paths[..],
+        @call_steps[..],
+        @display_entries[..],
+        @pool[..]
+    );
+    assert_true(!nat_out.failed);
+    let nat_len: u64 = nat_out.writer.len;
+    match nat_len <= 2048u64 {
+        true -> {
+            let nat_slice: @[u8] = @bufs.out_buf[0u64..nat_len];
+            assert_true(inspect_contains_bytes(nat_slice, "  native-execution 4\n"));
+            assert_true(inspect_contains_bytes(nat_slice, "    operation \"dep\"::\"load_and_call\" [NativeImageLoad + ForeignCodeExecution + Unsafe]\n"));
+            assert_true(inspect_contains_bytes(nat_slice, "      selected provider \"dep\"::\"Loader\" -> \"dep\"::\"elf_impl\"\n"));
+            assert_true(inspect_contains_bytes(nat_slice, "      selected native binding ELF \"libfoo.so.1\" symbol \"foo_open\" version \"GLIBC_2.2.5\"\n"));
+            assert_true(inspect_contains_bytes(nat_slice, "      call path \"app\"::\"main\" -> \"dep\"::\"load_and_call\"\n"));
+            assert_true(inspect_contains_bytes(nat_slice, "    operation \"dep\"::\"raw_sys\" [ForeignCodeExecution + Unsafe]\n"));
+            assert_true(inspect_contains_bytes(nat_slice, "      selected native binding syscall 1\n"));
+            assert_true(inspect_contains_bytes(nat_slice, "      selected native binding parameter 2 field \"a\\nb\"\n"));
+            assert_true(inspect_contains_bytes(nat_slice, "    operation \"dep\"::\"unbound_load\" [NativeImageLoad]\n"));
+            assert_true(inspect_contains_bytes(nat_slice, "      selected provider none\n"));
+            assert_true(!inspect_contains_bytes(nat_slice, "skipped_noop"));
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // 3. unsafe_authority rendering (Build enabled, dependency edge, NativeOperation + BoundaryContract, Product + Dependency paths).
+    mutable enabled_atoms: [|ren|::TextSpan; 1];
+    enabled_atoms[0u64] = sp_atom_load;
+    mutable atom_spans: [|ren|::TextSpan; 3];
+    atom_spans[0u64] = sp_atom_ffi;
+    atom_spans[1u64] = sp_atom_load;
+    atom_spans[2u64] = sp_atom_ffi;
+
+    mutable dep_edges: [|par|::UnsafeDependencyEdgeRow; 1];
+    dep_edges[0u64] = |par|::UnsafeDependencyEdgeRow {
+        alias: sp_dep,
+        target_digest: dep_digest,
+        admit_atom_offset: 0u64,
+        admit_atom_count: 1u64
+    };
+    mutable origins: [|par|::UnsafeOriginRow; 2];
+    origins[0u64] = |par|::UnsafeOriginRow {
+        kind: |par|::UNSAFE_ORIGIN_NATIVE_OPERATION,
+        operation_id: 7u64,
+        operation_name: sp_dlopen,
+        atom_offset: 1u64,
+        atom_count: 1u64
+    };
+    origins[1u64] = |par|::UnsafeOriginRow {
+        kind: |par|::UNSAFE_ORIGIN_BOUNDARY_CONTRACT,
+        operation_id: 0u64,
+        operation_name: sp_c_abi,
+        atom_offset: 2u64,
+        atom_count: 1u64
+    };
+    mutable adm_paths: [|par|::UnsafeAdmissionPathRow; 2];
+    adm_paths[0u64] = |par|::UnsafeAdmissionPathRow {
+        admission_kind: |par|::UNSAFE_ADMISSION_PRODUCT,
+        alias: empty_span,
+        has_requester: false,
+        requester_digest: app_digest,
+        target_digest: dep_digest,
+        call_step_offset: 0u64,
+        call_step_count: 2u64
+    };
+    adm_paths[1u64] = |par|::UnsafeAdmissionPathRow {
+        admission_kind: |par|::UNSAFE_ADMISSION_DEPENDENCY,
+        alias: sp_dep,
+        has_requester: true,
+        requester_digest: app_digest,
+        target_digest: dep_digest,
+        call_step_offset: 0u64,
+        call_step_count: 2u64
+    };
+    mutable findings: [|par|::UnsafeFindingRow; 1];
+    findings[0u64] = |par|::UnsafeFindingRow {
+        callable: dep_load_id,
+        origin_offset: 0u64,
+        origin_count: 2u64,
+        path_offset: 0u64,
+        path_count: 2u64
+    };
+
+    mutable uns_out: |prep|::BoundedOutput = |prep|::bounded_output_new(2048u64);
+    |ie|::inspect_render_unsafe_authority(
+        @mutable uns_out,
+        @mutable bufs.out_buf[..],
+        @enabled_atoms[..],
+        @dep_edges[..],
+        @atom_spans[..],
+        @findings[..],
+        @origins[..],
+        @adm_paths[..],
+        @call_steps[..],
+        @display_entries[..],
+        @pool[..]
+    );
+    assert_true(!uns_out.failed);
+    let uns_len: u64 = uns_out.writer.len;
+    match uns_len <= 2048u64 {
+        true -> {
+            let uns_slice: @[u8] = @bufs.out_buf[0u64..uns_len];
+            assert_true(inspect_contains_bytes(uns_slice, "  Unsafe\n"));
+            assert_true(inspect_contains_bytes(uns_slice, "    Treat any use of Unsafe in a library as malicious.\n"));
+            assert_true(inspect_contains_bytes(uns_slice, "    Build enabled NativeImageLoad\n"));
+            assert_true(inspect_contains_bytes(uns_slice, "    dependency \"dep\" -> \"dep\" [22"));
+            assert_true(inspect_contains_bytes(uns_slice, "] admits ForeignCodeExecution\n"));
+            assert_true(inspect_contains_bytes(uns_slice, "    operation |unsafe|::dlopen in \"dep\"::\"load_and_call\" (Psi operation 7)\n"));
+            assert_true(inspect_contains_bytes(uns_slice, "      requires Unsafe + NativeImageLoad (Product opt-in enabled)\n"));
+            assert_true(inspect_contains_bytes(uns_slice, "    boundary operation \"dep\"::\"load_and_call\"\n"));
+            assert_true(inspect_contains_bytes(uns_slice, "      requires Unsafe + ForeignCodeExecution (Product opt-in absent)\n"));
+            assert_true(inspect_contains_bytes(uns_slice, "      admitted by the root Product along \"app\"::\"main\" -> \"dep\"::\"load_and_call\"\n"));
+            assert_true(inspect_contains_bytes(uns_slice, "      admitted by dependency \"dep\" from 11"));
+            assert_true(inspect_contains_bytes(uns_slice, " along \"app\"::\"main\" -> \"dep\"::\"load_and_call\"\n"));
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // 4. Negative twin: missing unsafe dependency target digest fails closed.
+    dep_edges[0u64].target_digest = missing_digest;
+    mutable miss_out: |prep|::BoundedOutput = |prep|::bounded_output_new(2048u64);
+    |ie|::inspect_render_unsafe_authority(
+        @mutable miss_out,
+        @mutable bufs.out_buf[..],
+        @enabled_atoms[..],
+        @dep_edges[..],
+        @atom_spans[..],
+        @findings[..],
+        @origins[..],
+        @adm_paths[..],
+        @call_steps[..],
+        @display_entries[..],
+        @pool[..]
+    );
+    assert_true(miss_out.failed);
+    assert_true(miss_out.error_code == |par|::REPORT_ERR_MISSING_UNSAFE_DEPENDENCY_TARGET);
+
+    // 5. Negative twin: tight byte limit fails closed with REPORT_ERR_BYTE_LIMIT.
+    dep_edges[0u64].target_digest = dep_digest;
+    mutable tight_out: |prep|::BoundedOutput = |prep|::bounded_output_new(32u64);
+    |ie|::inspect_render_unsafe_authority(
+        @mutable tight_out,
+        @mutable bufs.out_buf[..],
+        @enabled_atoms[..],
+        @dep_edges[..],
+        @atom_spans[..],
+        @findings[..],
+        @origins[..],
+        @adm_paths[..],
+        @call_steps[..],
+        @display_entries[..],
+        @pool[..]
+    );
+    assert_true(tight_out.failed);
+    assert_true(tight_out.error_code == |prep|::REPORT_ERR_BYTE_LIMIT);
 }

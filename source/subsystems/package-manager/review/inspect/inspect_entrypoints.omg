@@ -5,6 +5,7 @@ use {pm_review_document_and_report}/review_document_and_report.omg as rdr;
 use rendering.omg as ren;
 use package_report.omg as prep;
 use package_report_render.omg as prr;
+use policy_authority_render.omg as par;
 
 public machine validate_inspection_report_inputs(
     input: |rdr|::ReportCheckInput
@@ -66,4 +67,52 @@ public machine inspect_render_package_report(
         maximum_bytes,
         out_buf
     )
+}
+
+public machine inspect_render_critical_authority(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    dangers: @[|par|::DangerousCapabilityEntry],
+    exposed_by_owners: @[|par|::NominalIdentityRef],
+    slacks: @[|par|::SlackUseEntry],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none
+{
+    |par|::render_critical_authority(out, buf, dangers, exposed_by_owners, slacks, display_entries, pool)
+}
+
+public machine inspect_render_native_execution(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    operations: @[|par|::NativeExecutionOperationRow],
+    providers: @[|par|::SelectedProviderBindingRow],
+    native_bindings: @[|par|::NativeBindingRow],
+    call_paths: @[|par|::CallPathSlice],
+    call_steps: @[|par|::NominalIdentityRef],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none
+{
+    |par|::render_native_execution(out, buf, operations, providers, native_bindings, call_paths, call_steps, display_entries, pool)
+}
+
+public machine inspect_render_unsafe_authority(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    enabled_atoms: @[|ren|::TextSpan],
+    dependency_edges: @[|par|::UnsafeDependencyEdgeRow],
+    atom_spans: @[|ren|::TextSpan],
+    findings: @[|par|::UnsafeFindingRow],
+    origins: @[|par|::UnsafeOriginRow],
+    admission_paths: @[|par|::UnsafeAdmissionPathRow],
+    call_steps: @[|par|::NominalIdentityRef],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none
+{
+    |par|::render_unsafe_authority(out, buf, enabled_atoms, dependency_edges, atom_spans, findings, origins, admission_paths, call_steps, display_entries, pool)
 }
