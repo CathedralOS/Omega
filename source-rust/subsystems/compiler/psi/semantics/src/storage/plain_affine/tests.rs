@@ -2087,6 +2087,48 @@ fn a_component_partition_keeps_fields_live_without_recreating_the_wrapper() {
 }
 
 #[test]
+fn inline_borrowed_component_cleanup_requires_the_declared_carrier() {
+    let descriptor = terminal_psi::ByteSequenceCarrier::BoundedView {
+        capacity: 2,
+        access: Some(StructuralAccess::SharedBorrow),
+    };
+    let mut types = reconvergence_types();
+    types[1].shape = StructuralTypeShape::ByteSequence(descriptor);
+    let mut region = Region::new(true);
+    region.partition(&[]);
+    for carrier in [Some(id(2)), None, Some(id(3))] {
+        let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
+            unreachable!()
+        };
+        fields.truncate(1);
+        fields[0].field_type = terminal_psi::StructuralFieldType::ByteSequence(descriptor);
+        fields[0].inline_carrier = carrier;
+        let path = vec![StructuralPathSegment::Field(fields[0].identity)];
+        let index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+        let mut analysis = owned_analysis(&index);
+        let mut actions = Vec::new();
+        let result =
+            analysis.dispose_components(id(1), id(1), &region, Vec::new(), 1, &mut actions);
+        if carrier == Some(id(2)) {
+            result.unwrap();
+            assert_eq!(
+                actions,
+                [TerminalAffineCleanupAction::DiscardResidual(
+                    terminal_psi::StructuralAffineDiscard {
+                        place: id(1),
+                        path,
+                        structural_type: id(2)
+                    }
+                )]
+            );
+        } else {
+            assert!(result.is_err());
+            assert!(actions.is_empty());
+        }
+    }
+}
+
+#[test]
 fn ended_nominal_wrapper_disposes_only_remaining_components_in_reverse_order() {
     let mut types = reconvergence_types();
     types[0].nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {

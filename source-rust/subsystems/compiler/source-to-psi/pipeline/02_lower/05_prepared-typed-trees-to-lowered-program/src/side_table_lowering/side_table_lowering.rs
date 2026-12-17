@@ -1368,7 +1368,9 @@ fn lower_from_side_tables_internal(
                     if matches!(machine.name.as_str(input.syntax), "main" | "entry_start")
             )
         });
-    if !has_entry_main {
+    // A whole Build invocation checks imported conformances without
+    // publishing them as provider candidates.
+    if publication != terminal_codec::TerminalPublication::Invocation && !has_entry_main {
         for item in input.syntax.root_items() {
             if let syntax_trees::item::Item::Conformance(conformance) = item
                 && conformance.is_public

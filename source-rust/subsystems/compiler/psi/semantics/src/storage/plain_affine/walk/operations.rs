@@ -867,7 +867,23 @@ impl<'a> Analysis<'a> {
                     "erased component disposition is not served",
                 ));
             }
-            if let Some(child) = field.field_type.as_structural() {
+            // Inline byte views still have a declared descriptor type. Resolve
+            // it exactly as path traversal does before disposing a live field.
+            let child = if field
+                .field_type
+                .byte_sequence_carrier()
+                .is_some_and(|carrier| carrier.is_borrowed())
+            {
+                let carrier = field.inline_carrier.and_then(|id| self.type_index.find(id));
+                let declaration = crate::inline_carrier_declaration(carrier.into_iter(), field)
+                    .ok_or(Error::unsupported(
+                        "inline descriptor component disposition requires its exact carrier type",
+                    ))?;
+                Some(declaration.id)
+            } else {
+                field.field_type.as_structural()
+            };
+            if let Some(child) = child {
                 let mut child_path = path.clone();
                 if let Some(case) = case {
                     child_path.push(StructuralPathSegment::Case(case));
@@ -885,14 +901,6 @@ impl<'a> Analysis<'a> {
                     max_residuals,
                     actions,
                 )?;
-            } else if field
-                .field_type
-                .byte_sequence_carrier()
-                .is_some_and(|carrier| carrier.is_borrowed())
-            {
-                return Err(Error::unsupported(
-                    "inline descriptor component disposition requires its exact carrier type",
-                ));
             }
         }
         Ok(())

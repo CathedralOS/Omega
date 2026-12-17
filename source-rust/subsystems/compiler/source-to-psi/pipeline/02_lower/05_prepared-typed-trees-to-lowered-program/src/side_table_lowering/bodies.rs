@@ -4602,6 +4602,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     }
                                     CastEntryKind::Keep => None,
                                     CastEntryKind::Remove => qualification.domains.without(domain),
+                                    CastEntryKind::Add
+                                        if !qualification.domains.contains(domain)
+                                            && super::access::has_no_issuers(
+                                                self.context,
+                                                domain,
+                                            ) =>
+                                    {
+                                        return Err(refuse(
+                                            self.machine_id,
+                                            Construct::Machine,
+                                            Unserved::Contract(
+                                                "access policy permits no source issuer",
+                                            ),
+                                        ));
+                                    }
                                     CastEntryKind::Add => qualification.domains.with(domain),
                                 }
                                 .ok_or_else(|| super::access::unsupported(self.machine_id))?;
