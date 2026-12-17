@@ -1652,6 +1652,23 @@ machine arm64_adjust_sp(
 
 // The local result area starts above the caller's shadow space. Argument
 // marshaling has already moved SP past any outgoing stack parameters.
+machine frame_address(
+    text: @mutable [u8],
+    arch: u8,
+    dst: u8,
+    offset: u64,
+    pos: u64,
+    ws: @mutable EmitScratch
+) -> u64 {
+    transition {
+        pos > REL32_SPAN || offset > 4095 -> INVALID_OFFSET,
+        arch == |bound_ir|::BOUND_ARCH_X86_64 && dst < 16 -> append_x86_lea_disp(text, dst, 4, offset, false, pos, ws),
+        arch == |bound_ir|::BOUND_ARCH_AARCH64 && dst < 31 ->
+            append_u32_le_text(ARM64_OPC_ADD_X_IMM | ((offset as u32) << 10) | (31u32 << 5) | (dst as u32), pos, text),
+        _ -> INVALID_OFFSET
+    }
+}
+
 machine prepare_result_address(
     text: @mutable [u8],
     arch: u8,
@@ -1673,10 +1690,10 @@ machine prepare_result_address(
                 true -> stack * 8 + shadow,
                 false -> 0
             };
-            append_x86_lea_disp(text, hidden, 4, delta + shadow, false, pos, ws)
+            frame_address(text, arch, hidden, delta + shadow, pos, ws)
         },
         arch == |bound_ir|::BOUND_ARCH_AARCH64 && hidden < 31 && shadow == 0 && inst.outgoing_bytes <= 512 ->
-            append_u32_le_text(ARM64_OPC_ADD_X_IMM | ((inst.outgoing_bytes as u32) << 10) | (31u32 << 5) | (hidden as u32), pos, text),
+            frame_address(text, arch, hidden, inst.outgoing_bytes as u64, pos, ws),
         _ -> INVALID_OFFSET
     }
 }
@@ -2553,7 +2570,7 @@ machine encode_integer_form(
                         true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, second, text_store),
                         false -> INVALID_OFFSET
                     };
-                    finish(end, cursor, site)
+                    finish_instruction(end, cursor, site)
                 },
                 x86 && lhs < 16 && dst < 16 && layout.left < 16 && layout.right < 16 && layout.scratch < 16 -> {
                     let prepared: u64 = match {
@@ -2632,7 +2649,7 @@ machine encode_integer_form(
                         true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, ready, text_store),
                         false -> INVALID_OFFSET
                     };
-                    finish(append_x86_copy_i64(text_store, dst, result_reg, encoded, workspace), cursor, site)
+                    finish_instruction(append_x86_copy_i64(text_store, dst, result_reg, encoded, workspace), cursor, site)
                 },
                 _ -> bad_form
             }
@@ -2648,26 +2665,26 @@ machine encode_integer_form(
             false -> reg <= 30
         }
     }
+}
 
-    machine finish(
-        end: u64,
-        cursor: EncodeCursor,
-        site: u64
-    ) -> EncodeCursor {
-        transition end <= REL32_SPAN {
-            true -> EncodeCursor {
-                    status: EMIT_OK,
-                    site: 0,
-                    text_len: end,
-                    encoded_count: cursor.encoded_count +% 1
-                },
-            false -> EncodeCursor {
-                    status: EMIT_REFUSAL_CODE_ENCODING,
-                    site: site,
-                    text_len: 0,
-                    encoded_count: cursor.encoded_count
-                }
-        }
+machine finish_instruction(
+    end: u64,
+    cursor: EncodeCursor,
+    site: u64
+) -> EncodeCursor {
+    transition end <= REL32_SPAN {
+        true -> EncodeCursor {
+                status: EMIT_OK,
+                site: 0,
+                text_len: end,
+                encoded_count: cursor.encoded_count +% 1
+            },
+        false -> EncodeCursor {
+                status: EMIT_REFUSAL_CODE_ENCODING,
+                site: site,
+                text_len: 0,
+                encoded_count: cursor.encoded_count
+            }
     }
 }
 
@@ -7550,13 +7567,21 @@ machine emit_hosted_image(
                             encoded_count: cursor.encoded_count
                         };
                         mutable next_flags: |flags|::FlagsLivenessCursor = flags_cursor;
-                        let encoded_cursor: EncodeCursor = match is_x64 {
-                            true -> {
+                        let encoded_cursor: EncodeCursor = match {
+                            inst.opcode == |selected_ir|::SEL_OP_FRAME_ADDRESS -> {
+                                let offset: u64 = inst.memory_offset as u64;
+                                let end: u64 = match (offset & 7) == 0 && (offset >> 3) < spill_slot_count {
+                                    true -> frame_address(text_store, prog.target_arch, low, offset, pre_cursor.text_len, ws),
+                                    false -> INVALID_OFFSET
+                                };
+                                finish_instruction(end, pre_cursor, islot)
+                            },
+                            is_x64 -> {
                                 let live: |flags|::FlagsLivenessStep = |flags|::flags_dead_step(flags_cursor, events, ioffset + 1, flags_dead_at_end);
                                 next_flags = live.cursor;
                                 encode_x86_64_instruction(bank, text_store, live.dead, inst, islot, pre_cursor, ws)
                             },
-                            false -> encode_aarch64_instruction(text_store, inst, islot, pre_cursor, ws)
+                            _ -> encode_aarch64_instruction(text_store, inst, islot, pre_cursor, ws)
                         };
                         transition encoded_cursor.status != EMIT_OK {
                             true -> encoded_cursor,

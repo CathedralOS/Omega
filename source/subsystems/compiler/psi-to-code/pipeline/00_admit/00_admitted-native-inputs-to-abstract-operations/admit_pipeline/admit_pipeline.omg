@@ -232,6 +232,13 @@ machine lower_operation_entry(
     let is_compare: bool = op_kind == |abstract_ir|::ADMIT_OP_COMPARE;
     let compare_ok: bool = !is_compare || |abstract_ir|::valid_comparison(source_op.comparison, source_op.result_scalar_type, source_op.has_immediate);
     let is_call: bool = op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL;
+    let address: bool = op_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS;
+    let local_ok: bool = match address {
+        true ->
+            source_op.local_storage_bytes != 0 && source_op.result_value_id != 0 && source_op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64
+                && source_op.register_class == |abstract_ir|::REG_CLASS_GPR64 && !source_op.has_immediate && source_op.left_value_id == 0 && source_op.right_value_id == 0,
+        false -> source_op.local_storage_bytes == 0
+    };
     let is_storage: bool = op_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD || op_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD;
     let conversion: bool = |abstract_ir|::integer_conversion(op_kind);
     let is_extend: bool = op_kind == |abstract_ir|::ADMIT_OP_ZEXT || op_kind == |abstract_ir|::ADMIT_OP_SEXT;
@@ -255,7 +262,7 @@ machine lower_operation_entry(
     };
     let is_known_op: bool = compare_ok && conversion_ok && (conversion || |abstract_ir|::scalar_constant(op_kind) || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE
         || is_extend || is_minmax || is_bit_op || is_arithmetic || op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER || is_bitwise || is_not
-        || is_shift || is_compare || is_call || is_storage) && extend_ok && minmax_ok && bit_op_ok;
+        || is_shift || is_compare || is_call || is_storage || address) && local_ok && extend_ok && minmax_ok && bit_op_ok;
     match is_known_op {
         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP, operation_index),
         true -> {
@@ -379,6 +386,7 @@ machine lower_operation_entry(
                                                         call_target_id: source_op.call_target_id,
                                                         result_field_count: source_op.result_field_count,
                                                         arguments: source_op.arguments,
+                                                        local_storage_bytes: source_op.local_storage_bytes,
                                                         storage_byte_offset: source_op.storage_byte_offset,
                                                         storage_access_bytes: source_op.storage_access_bytes,
                                                         storage_direct_offset_required: source_op.storage_direct_offset_required,

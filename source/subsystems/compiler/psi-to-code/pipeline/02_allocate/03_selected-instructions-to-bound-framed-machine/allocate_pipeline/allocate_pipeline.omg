@@ -1778,6 +1778,26 @@ public machine allocate_selected_instructions(
         }
     }
 
+    // Domains have already been bound. Distinct address definitions
+    // get disjoint, word-aligned slots above spills and outgoing storage.
+    machine bind_local(
+        inst: |selected_ir|::SelectedInstructionEntry,
+        state: @mutable VregAllocationState,
+        displacement: @mutable u32
+    ) -> bool {
+        let first: u64 = state.spill_slot_count;
+        let count: u64 = ((inst.local_storage_bytes as u64) + 7) >> 3;
+        transition {
+            inst.opcode != |selected_ir|::SEL_OP_FRAME_ADDRESS -> count == 0,
+            count == 0 || first > 510 || count > 510 - first || inst.destination_vreg == 0 || inst.source_left_vreg != 0 || inst.source_right_vreg != 0 -> false,
+            _ -> {
+                state.spill_slot_count = first + count;
+                $displacement = (first * 8) as u32;
+                true
+            }
+        }
+    }
+
     machine allocate_block_instructions(
         src: @|selected_ir|::SelectedInstructionProgram,
         istart: u64,
@@ -1841,7 +1861,12 @@ public machine allocate_selected_instructions(
                                             || inst.destination_vreg == 0 || inst.high_result_vreg == inst.destination_vreg);
                                         let invalid_storage: bool = inst.result_storage_bytes != 0 && (inst.result_storage_bytes > 512 || hidden == |bound_ir|::PHYS_REG_NONE
                                             || inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT || inst.high_result_vreg != 0 || inst.destination_vreg == 0);
-                                        transition !dst_bind.ok || !high.ok || invalid_pair || invalid_storage {
+                                        mutable displacement: u32 = inst.memory_offset;
+                                        transition !dst_bind.ok || !high.ok || invalid_pair || invalid_storage || !bind_local(
+                                                inst,
+                                                state,
+                                                @mutable displacement
+                                            ) {
                                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                                             false -> {
                                                 out_prog.arguments.count = first + count;
@@ -1873,7 +1898,7 @@ public machine allocate_selected_instructions(
                                                     immediate_value: inst.immediate_value,
                                                     auxiliary_kind: inst.auxiliary_kind,
                                                     shift_amount: inst.shift_amount,
-                                                    memory_offset: inst.memory_offset,
+                                                    memory_offset: displacement,
                                                     memory_width_bytes: inst.memory_width_bytes,
                                                     logical_imm_encoded: inst.logical_imm_encoded,
                                                     logical_imm_bits: inst.logical_imm_bits,
@@ -2019,7 +2044,7 @@ public machine allocate_selected_instructions(
                                         unpin_crossing_parameters(state, 0u64);
                                         // The shadow area starts at SP. Keep both the result buffer and
                                         // any live spills above it, even on calls without stack arguments.
-                                        match state.result_storage_bytes != 0 {
+                                        match state.has_calls {
                                             true -> {
                                                 state.spill_slot_count = ((state.result_storage_bytes as u64) + (out_prog.scalar_calls.shadow_bytes as u64) + 7) >> 3;
                                             },
@@ -2064,12 +2089,7 @@ public machine allocate_selected_instructions(
                                                     true -> 16u64, false -> 0u64
                                                 }
                                                 ;
-                                                let shadow_bytes: u64 = match
-                                                state.has_calls && state.result_storage_bytes == 0 {
-                                                    true -> out_prog.scalar_calls.shadow_bytes as u64, false -> 0
-                                                }
-                                                ;
-                                                let raw_frame: u64 = spill_bytes + callee_save_bytes + link_save_bytes + shadow_bytes;
+                                                let raw_frame: u64 = spill_bytes + callee_save_bytes + link_save_bytes;
                                                 let aligned_res: |frame_layout|::AlignResult = |frame_layout|::align_up_storage(raw_frame, FRAME_ALIGN_BYTES);
                                                 transition !aligned_res.ok {
                                                     true -> AllocStepResult {

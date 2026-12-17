@@ -162,6 +162,123 @@ machine seed_constant_add_input(
     };
 }
 
+// Keep two distinct locals live through a call. The callee writes
+// different values through its two mutable references and reads back
+// the first. Coalescing either address would change 42 to 19.
+machine seed_local_call(
+    input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    arch: u8
+) {
+    seed_constant_add_input(input, arch);
+    let word: u8 = |abstract_ir|::SCALAR_TYPE_U64;
+    input.function_count = 2;
+    input.block_count = 2;
+    input.operation_count = 8;
+    input.functions[1] = input.functions[0];
+    input.functions[1].machine_id = 2;
+    input.functions[1].entry_block_id = 2;
+    input.functions[1].blocks_start = 1;
+    input.functions[1].parameter_count = 2;
+    input.functions[1].parameter_types[0] = word;
+    input.functions[1].parameter_types[1] = word;
+    input.blocks[1] = input.blocks[0];
+    input.blocks[1].block_id = 2;
+    input.blocks[1].operations_start = 3;
+    input.blocks[1].operations_len = 5;
+    input.blocks[1].terminator_value_id = 5;
+    input.operations[3] = input.operations[0];
+    input.operations[3].result_value_id = 3;
+    input.operations[3].immediate_magnitude = 42;
+    input.operations[4] = input.operations[0];
+    input.operations[4].result_value_id = 4;
+    input.operations[0] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
+        result_value_id: 1,
+        result_scalar_type: word,
+        local_storage_bytes: 9,
+        ..
+    };
+    input.operations[1] = input.operations[0];
+    input.operations[1].result_value_id = 2;
+    input.operations[1].local_storage_bytes = 8;
+    input.arguments.count = 2;
+    input.arguments.values[0] = 1;
+    input.arguments.values[1] = 2;
+    input.operations[2] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        result_value_id: 3,
+        result_scalar_type: word,
+        call_target_id: 2,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0, count: 2 },
+        ..
+    };
+    input.operations[5] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
+        left_value_id: 1,
+        right_value_id: 3,
+        storage_required_access: 2,
+        storage_actual_access: 2,
+        storage_access_bytes: 8,
+        storage_has_unique_decl: true,
+        ..
+    };
+    input.operations[6] = input.operations[5];
+    input.operations[6].left_value_id = 2;
+    input.operations[6].right_value_id = 4;
+    input.operations[7] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
+        left_value_id: 1,
+        result_value_id: 5,
+        result_scalar_type: word,
+        storage_required_access: 1,
+        storage_actual_access: 2,
+        storage_access_bytes: 8,
+        storage_has_unique_decl: true,
+        ..
+    };
+}
+
+public machine test_local_addresses_have_distinct_slots_above_call_storage(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies CanonicalNativePipelineTests::run
+    crashes? Trap
+{
+    check(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64, 0);
+    check(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_WINDOWS_X64, 32);
+    check(bufs, |abstract_ir|::TARGET_ARCH_AARCH64, |target_profile_mod|::PROFILE_LINUX_ARM64, 0);
+    bufs.bridge_workspace.input_program.operations[0].local_storage_bytes = 0;
+    let empty: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.bridge_workspace.input_program,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.bridge_workspace.pipeline_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!empty.admitted && empty.failed_stage == |driver|::STAGE_ADMIT);
+
+    machine check(
+        bufs: @mutable CanonicalNativeTestBufs,
+        arch: u8,
+        profile: u8,
+        shadow: u32
+    )
+        crashes? Trap
+    {
+        seed_local_call(@mutable bufs.bridge_workspace.input_program, arch);
+        let result: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+            @bufs.bridge_workspace.input_program,
+            profile,
+            @mutable bufs.bridge_workspace.pipeline_workspace,
+            @mutable bufs.image_output[..]
+        );
+        require_ok(result.admitted);
+        require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[0].opcode == |selected|::SEL_OP_FRAME_ADDRESS);
+        require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[1].opcode == |selected|::SEL_OP_FRAME_ADDRESS);
+        require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[0].memory_offset == shadow);
+        require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[1].memory_offset == shadow +| 16);
+    }
+}
+
 // Keep separately named sizes so OMEGA_TEST_TIMINGS exposes scaling.
 public machine test_block_span_64(
     bufs: @mutable CanonicalNativeTestBufs
