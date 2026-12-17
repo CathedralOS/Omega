@@ -370,6 +370,34 @@ impl SourceScopedTopLevelBinding {
             BindingTarget::Declaration(_) | BindingTarget::PreludeModule(_) => None,
         }
     }
+
+    /// Returns `(alias, target_source)` for ordinary file-import aliases (`FileAlias`).
+    pub fn file_import_alias(&self) -> Option<(&str, SourceId)> {
+        match &self.target {
+            BindingTarget::FileAlias(alias) => Some((alias.as_ref(), self.declaration_source)),
+            _ => None,
+        }
+    }
+
+    /// Returns `(alias, target_source)` for designated product-file aliases (`ProductFileAlias`).
+    pub fn product_file_import_alias(&self) -> Option<(&str, SourceId)> {
+        match &self.target {
+            BindingTarget::ProductFileAlias(alias) => {
+                Some((alias.as_ref(), self.declaration_source))
+            }
+            _ => None,
+        }
+    }
+
+    /// Returns `(namespace, target_source)` for compiler-supplied Build prelude module bindings.
+    pub fn prelude_module_alias(&self) -> Option<(&str, SourceId)> {
+        match &self.target {
+            BindingTarget::PreludeModule(namespace) => {
+                Some((namespace.as_ref(), self.declaration_source))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// A file-qualified declaration reference at a designated product operand.

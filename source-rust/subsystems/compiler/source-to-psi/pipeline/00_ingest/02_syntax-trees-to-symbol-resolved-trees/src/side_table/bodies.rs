@@ -6,8 +6,8 @@ use super::ResolveSink;
 use super::declarations::item_source_id;
 use super::symbols::{
     NS_CONFORMANCE, NS_DOMAIN, NS_FIELD, NS_MATHEMATICAL, NS_TYPE, NS_VALUE, QualifiedNameLookup,
-    SideTableSymbolIndex, SideTableSymbolKind, with_identifier_path_segments,
-    with_prefix_and_str_path_segments, with_str_path_segments,
+    SideTableSymbolIndex, SideTableSymbolKind, contains_double_colon,
+    with_identifier_path_segments, with_prefix_and_str_path_segments, with_str_path_segments,
 };
 use crate::source_symbols::is_builtin_type_spelling;
 use language_core::build_operations::BuildOperation;
@@ -305,7 +305,7 @@ pub(super) fn resolve_item_body(
                             false,
                             None,
                         );
-                        let self_name = symbols.names.intern("self");
+                        let self_name = symbols.self_name_id();
                         symbols.insert_symbol(
                             SideTableSymbolKind::Parameter,
                             Some(variant_fact_scope),
@@ -355,7 +355,7 @@ pub(super) fn resolve_item_body(
                 false,
                 None,
             );
-            let self_name = symbols.names.intern("self");
+            let self_name = symbols.self_name_id();
             symbols.insert_symbol(
                 SideTableSymbolKind::Parameter,
                 Some(fact_scope),
@@ -523,7 +523,7 @@ pub(super) fn resolve_item_body(
                 false,
                 None,
             );
-            let self_name = symbols.names.intern("self");
+            let self_name = symbols.self_name_id();
             symbols.insert_symbol(
                 SideTableSymbolKind::Parameter,
                 Some(fact_scope),
@@ -1554,8 +1554,8 @@ fn resolve_service_reach_reference(
                 None
             }
             QualifiedNameLookup::NotFound => {
-                if !text.contains("::")
-                    && !text.contains('|')
+                if !contains_double_colon(text)
+                    && !text.as_bytes().contains(&b'|')
                     && let Some(symbol) = symbols
                         .lookup_core_service_in_reaches(text)
                         .or_else(|| symbols.find_unique_public_top_level_trait(text))
@@ -2463,7 +2463,7 @@ fn resolve_match_value_pattern(
         if member_idents.len() == 1 {
             let ident = &member_idents[0];
             let text = ident.as_str(ast);
-            if !text.contains("::") && !matches!(text, "_" | "true" | "false") {
+            if !contains_double_colon(text) && !matches!(text, "_" | "true" | "false") {
                 let name_id = symbols.names.intern(text);
                 if let Some(existing) = symbols.find_visible_runtime_binding(arm_scope, name_id) {
                     SideTableSymbolIndex::record_refusal(
@@ -2793,17 +2793,19 @@ fn resolve_expression(
                 resolve_expression(ast, sink, symbols, scope, source_id, member.receiver, false);
             if let Some(receiver_symbol) = receiver_sym {
                 let owner = symbols.follow_alias_target(receiver_symbol);
-                let member_name = member.member.as_str(ast);
-                if !member_name.is_empty()
-                    && let Some(member_name_id) = symbols.names.lookup(member_name)
-                    && let Some(resolved_member) = symbols.find_direct_child_in_namespace(
-                        owner,
-                        member_name_id,
-                        NS_VALUE | NS_TYPE,
-                    )
-                {
-                    sink.bind_expression_symbol(handle, resolved_member);
-                    return Some(resolved_member);
+                if symbols.has_children(owner) {
+                    let member_name = member.member.as_str(ast);
+                    if !member_name.is_empty()
+                        && let Some(member_name_id) = symbols.names.lookup(member_name)
+                        && let Some(resolved_member) = symbols.find_direct_child_in_namespace(
+                            owner,
+                            member_name_id,
+                            NS_VALUE | NS_TYPE,
+                        )
+                    {
+                        sink.bind_expression_symbol(handle, resolved_member);
+                        return Some(resolved_member);
+                    }
                 }
             }
             None
