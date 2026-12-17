@@ -348,4 +348,35 @@ public machine test_psi_to_code_envelope_all_48_wired()
     let empty_bytes: [u8; 0] = [];
     require_true(!|env|::backend_x86_64_floating_control_slots_valid(@empty_bytes[..], @empty_bytes[..]));
     require_true(!|env|::backend_aarch64_floating_control_slots_valid(@empty_bytes[..], @empty_bytes[..]));
+
+    // Negative twin 1: non-power-of-two representation alignment fails closed in phase 1.
+    mutable bad_repr: |env|::PsiToCodeClosureSpec = |env|::default_psi_to_code_closure_spec();
+    bad_repr.representation_alignment = 3u16;
+    let bad_repr_res: |env|::PsiToNativeEnvelopeResult = |env|::admit_psi_to_code_closure(bad_repr);
+    require_true(bad_repr_res.status == |env|::PTN_ENVELOPE_ERR_REPRESENTATIONS_AND_LAYOUT && bad_repr_res.checked_subpackages == 0u64);
+
+    // Negative twin 2: out-of-range x86_64 short branch displacement fails closed in phase 2.
+    mutable bad_branch: |env|::PsiToCodeClosureSpec = |env|::default_psi_to_code_closure_spec();
+    bad_branch.x86_short_displacement = 200i64;
+    let bad_branch_res: |env|::PsiToNativeEnvelopeResult = |env|::admit_psi_to_code_closure(bad_branch);
+    require_true(bad_branch_res.status == |env|::PTN_ENVELOPE_ERR_ENCODING_AND_VERIFICATION && bad_branch_res.checked_subpackages == 4u64);
+
+    // Negative twin 3: unknown PE ISA fails closed in phase 3.
+    mutable bad_pe: |env|::PsiToCodeClosureSpec = |env|::default_psi_to_code_closure_spec();
+    bad_pe.pe_isa = 99u8;
+    let bad_pe_res: |env|::PsiToNativeEnvelopeResult = |env|::admit_psi_to_code_closure(bad_pe);
+    require_true(bad_pe_res.status == |env|::PTN_ENVELOPE_ERR_ADMISSION_AND_CONTAINERS && bad_pe_res.checked_subpackages == 9u64);
+
+    // Negative twin 4: unsealed Stage 04 bound form fails closed in phase 4.
+    mutable bad_s04: |env|::PsiToCodeClosureSpec = |env|::default_psi_to_code_closure_spec();
+    bad_s04.stage04_sealed_by_binder = false;
+    let bad_s04_res: |env|::PsiToNativeEnvelopeResult = |env|::admit_psi_to_code_closure(bad_s04);
+    require_true(bad_s04_res.status == |env|::PTN_ENVELOPE_ERR_SELECTION_AND_ALLOCATION && bad_s04_res.checked_subpackages == 14u64);
+
+    // Negative twin 5: unsorted Alpha indirect dispatch targets fail closed in phase 5.
+    mutable bad_alpha: |env|::PsiToCodeClosureSpec = |env|::default_psi_to_code_closure_spec();
+    bad_alpha.alpha_first_machine_id = 10u64;
+    bad_alpha.alpha_second_machine_id = 5u64;
+    let bad_alpha_res: |env|::PsiToNativeEnvelopeResult = |env|::admit_psi_to_code_closure(bad_alpha);
+    require_true(bad_alpha_res.status == |env|::PTN_ENVELOPE_ERR_DRIVERS_AND_TARGETS && bad_alpha_res.checked_subpackages == 19u64);
 }
