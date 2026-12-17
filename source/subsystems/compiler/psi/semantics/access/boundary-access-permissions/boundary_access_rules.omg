@@ -359,3 +359,78 @@ public machine witness_supplies_root_check(
         }
     }
 }
+
+public const FORMAL_ACCESS_OWNED: u64 = 0u64;
+public const FORMAL_ACCESS_MUTABLE_BORROW: u64 = 1u64;
+public const FORMAL_ACCESS_SHARED_BORROW: u64 = 2u64;
+public const FORMAL_ACCESS_WRITE_ONLY_BORROW: u64 = 3u64;
+
+public const MULTIPLICITY_UNRESTRICTED: u64 = 0u64;
+public const MULTIPLICITY_LINEAR: u64 = 1u64;
+
+// Mirrors `boundary_accesses::inline_view_elements` (`#18674`):
+// an element view lends any index to the provider. Only inline elements without
+// shared mutation can be accounted for by a single query over the entire backing.
+// A direct mutable slice parameter carries its access on the parameter itself
+// when `view_has_declared_access == false` and multiplicity is Unrestricted;
+// otherwise the view's descriptor value access declaration governs.
+public machine inline_view_elements_admitted_with_scratch(
+    declarations: @[InlineTypeDecl],
+    is_element_view: bool,
+    view_has_declared_access: bool,
+    descriptor_value_access_known: bool,
+    descriptor_value_access: u64,
+    formal_access: u64,
+    formal_multiplicity: u64,
+    element_type_id: u64,
+    element_shared_mutation_is_none: bool,
+    has_query: bool,
+    target_access: u64,
+    scheduled: @mutable [u64]
+) -> bool {
+    match !is_element_view || !has_query || formal_access >= 4u64 || target_access >= 4u64 || formal_multiplicity > MULTIPLICITY_LINEAR || !element_shared_mutation_is_none {
+        true -> false,
+        false -> {
+            let direct_mut_slice: bool = !view_has_declared_access && formal_access == FORMAL_ACCESS_MUTABLE_BORROW && formal_multiplicity == MULTIPLICITY_UNRESTRICTED;
+            let declared_matches: bool = match direct_mut_slice {
+                true -> target_access == FORMAL_ACCESS_MUTABLE_BORROW,
+                false -> descriptor_value_access_known && descriptor_value_access == target_access
+            };
+            let formal_matches: bool = formal_access == FORMAL_ACCESS_OWNED || formal_access == target_access;
+            match formal_matches && declared_matches {
+                false -> false,
+                true -> inline_data_with_scratch(declarations, element_type_id, scheduled)
+            }
+        }
+    }
+}
+
+public machine inline_view_elements_admitted(
+    declarations: @[InlineTypeDecl],
+    is_element_view: bool,
+    view_has_declared_access: bool,
+    descriptor_value_access_known: bool,
+    descriptor_value_access: u64,
+    formal_access: u64,
+    formal_multiplicity: u64,
+    element_type_id: u64,
+    element_shared_mutation_is_none: bool,
+    has_query: bool,
+    target_access: u64
+) -> bool {
+    mutable scheduled: [u64; 32];
+    inline_view_elements_admitted_with_scratch(
+        declarations,
+        is_element_view,
+        view_has_declared_access,
+        descriptor_value_access_known,
+        descriptor_value_access,
+        formal_access,
+        formal_multiplicity,
+        element_type_id,
+        element_shared_mutation_is_none,
+        has_query,
+        target_access,
+        @mutable scheduled[..]
+    )
+}

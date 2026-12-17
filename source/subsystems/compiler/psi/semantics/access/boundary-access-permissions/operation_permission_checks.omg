@@ -237,3 +237,113 @@ public machine is_entry_machine(
         }
     }
 }
+
+public const PROVIDER_ARG_REJECTED: u64 = 0u64;
+public const PROVIDER_ARG_MUTABLE_INLINE_VIEW: u64 = 1u64;
+public const PROVIDER_ARG_DIRECT_SHARED_BYTE_VIEW: u64 = 2u64;
+public const PROVIDER_ARG_STANDARD_QUERY: u64 = 3u64;
+public const PROVIDER_ARG_SHARED_BYTE_ELEMENT_VIEW: u64 = 4u64;
+
+public data ProviderArgCheck [copy] {
+    formal_access: u64;
+    actual_access: u64;
+    formal_has_operation_rules: bool;
+    type_has_governed_scalar: bool;
+    formal_multiplicity: u64;
+    has_query: bool;
+    is_element_view: bool;
+    view_has_declared_access: bool;
+    descriptor_value_access_known: bool;
+    descriptor_value_access: u64;
+    element_type_id: u64;
+    element_shared_mutation_is_none: bool;
+    is_shared_readable_byte_view: bool;
+    borrowed_result_leaves_empty: bool;
+    formal_shared_mutation_is_none: bool;
+    has_shared_byte_element_view: bool;
+}
+
+public data ProviderArgCheckOutcome [copy] {
+    admitted: bool;
+    route: u64;
+    may_write: bool;
+}
+
+// Mirrors `Permissions::provider_call_arguments_ungoverned` (`#18674`, `#18959`):
+// classifies how a single provider argument's backing storage must be verified:
+// 1. Direct/declared mutable element views of inline data route to an element-wide
+//    write check (`PROVIDER_ARG_MUTABLE_INLINE_VIEW`).
+// 2. Direct unrestricted shared byte slices with a descriptor query bypass
+//    `borrowed_result_leaves` emptiness and follow their backing bytes through
+//    caller origin/policy checks (`PROVIDER_ARG_DIRECT_SHARED_BYTE_VIEW`).
+// 3. Other arguments require empty borrowed result leaves and either an explicit
+//    query (`PROVIDER_ARG_STANDARD_QUERY`) or a read-only containing byte view
+//    (`PROVIDER_ARG_SHARED_BYTE_ELEMENT_VIEW`).
+public machine classify_provider_argument_origin_check(
+    arg: ProviderArgCheck,
+    declarations: @[|bar|::InlineTypeDecl],
+    scheduled: @mutable [u64]
+) -> ProviderArgCheckOutcome {
+    let rejected: ProviderArgCheckOutcome = ProviderArgCheckOutcome {
+        admitted: false,
+        route: PROVIDER_ARG_REJECTED,
+        may_write: false
+    };
+    match arg.formal_access >= 4u64 || arg.actual_access >= 4u64 || arg.formal_multiplicity > |bar|::MULTIPLICITY_LINEAR || arg.formal_access != arg.actual_access
+            || arg.formal_has_operation_rules || arg.type_has_governed_scalar {
+        true -> rejected,
+        false -> {
+            let mut_inline_view: bool = |bar|::inline_view_elements_admitted_with_scratch(
+                declarations,
+                arg.is_element_view,
+                arg.view_has_declared_access,
+                arg.descriptor_value_access_known,
+                arg.descriptor_value_access,
+                arg.formal_access,
+                arg.formal_multiplicity,
+                arg.element_type_id,
+                arg.element_shared_mutation_is_none,
+                arg.has_query,
+                |bar|::FORMAL_ACCESS_MUTABLE_BORROW,
+                scheduled
+            );
+            match mut_inline_view {
+                true -> ProviderArgCheckOutcome {
+                        admitted: true,
+                        route: PROVIDER_ARG_MUTABLE_INLINE_VIEW,
+                        may_write: true
+                    },
+                false -> {
+                    let shared_bytes: bool = arg.formal_access == |bar|::FORMAL_ACCESS_SHARED_BORROW && arg.formal_multiplicity == |bar|::MULTIPLICITY_UNRESTRICTED
+                        && arg.has_query && arg.is_shared_readable_byte_view;
+                    match !shared_bytes && !arg.borrowed_result_leaves_empty {
+                        true -> rejected,
+                        false -> {
+                            let may_write: bool = arg.formal_access != |bar|::FORMAL_ACCESS_SHARED_BORROW || !arg.formal_shared_mutation_is_none;
+                            match arg.has_query {
+                                true ->
+                                    ProviderArgCheckOutcome {
+                                        admitted: true,
+                                        route: match shared_bytes {
+                                            true -> PROVIDER_ARG_DIRECT_SHARED_BYTE_VIEW,
+                                            false -> PROVIDER_ARG_STANDARD_QUERY
+                                        },
+                                        may_write: may_write
+                                    },
+                                false ->
+                                    match !may_write && arg.has_shared_byte_element_view {
+                                        true -> ProviderArgCheckOutcome {
+                                                admitted: true,
+                                                route: PROVIDER_ARG_SHARED_BYTE_ELEMENT_VIEW,
+                                                may_write: false
+                                            },
+                                        false -> rejected
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
