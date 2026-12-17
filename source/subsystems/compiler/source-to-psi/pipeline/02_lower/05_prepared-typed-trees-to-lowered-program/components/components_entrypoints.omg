@@ -1,0 +1,62 @@
+// Parent facade wiring all five `components` child subpackages
+// (`components_rankings_and_finish`, `machine_conformers`, `machine_contracts`,
+// `machine_rows_and_witnesses`, `machine_shape_and_components`) into
+// `stage05_lowering_components`.
+
+use {stage05_components_rankings_and_finish}/finish.omg as comp_fin;
+use {stage05_machine_conformers}/conformers.omg as mach_conf;
+use {stage05_machine_contracts}/contracts.omg as mach_ctr;
+use {stage05_machine_rows_and_witnesses}/witnesses.omg as mach_wit;
+use {stage05_machine_rows_and_witnesses}/rows.omg as mach_rows;
+use {stage05_machine_shape_and_components}/components.omg as mach_shape;
+
+public machine components_dedup_requirements(
+    requirements: @mutable [u64]
+) -> u64 {
+    mutable length: u64 = requirements.length;
+    |comp_fin|::dedup_requirements(requirements, @mutable length)
+}
+
+public machine components_inherit_requires_for_clause(
+    clause_kind: u64,
+    has_keyword_span: bool
+) -> bool {
+    let clauses: [|mach_conf|::ContractClauseRow; 1] = [|mach_conf|::ContractClauseRow { kind: clause_kind, has_keyword_span: has_keyword_span }];
+    let flags: |mach_conf|::AuthoredContractFlags = |mach_conf|::scan_authored_contracts(@clauses[..]);
+    flags.inherit_requires
+}
+
+public machine components_has_builtin_scalar_storage(
+    scalar_kind: u64,
+    width_is_parameter: bool
+) -> bool {
+    |mach_ctr|::has_builtin_scalar_storage(scalar_kind, width_is_parameter)
+}
+
+public machine components_witness_signatures_ok(
+    signatures_equal: bool,
+    same_forward_with_free: bool,
+    same_backward_with_free: bool,
+    equal_after_renaming: bool
+) -> bool {
+    let compared: |mach_wit|::SignatureCompareResult = |mach_wit|::compare_witness_signatures(
+        signatures_equal,
+        same_forward_with_free,
+        same_backward_with_free,
+        equal_after_renaming
+    );
+    compared.status == |mach_rows|::STATUS_OK
+}
+
+public machine components_is_unapplied_map_body(
+    has_owner: bool,
+    type_param_count: u64,
+    lifetime_param_count: u64
+) -> bool {
+    let owner: |mach_shape|::ConformanceMapRow = |mach_shape|::ConformanceMapRow {
+        owner_symbol: 1u64,
+        type_param_count: type_param_count,
+        lifetime_param_count: lifetime_param_count
+    };
+    |mach_shape|::is_unapplied_map_body(has_owner, owner)
+}

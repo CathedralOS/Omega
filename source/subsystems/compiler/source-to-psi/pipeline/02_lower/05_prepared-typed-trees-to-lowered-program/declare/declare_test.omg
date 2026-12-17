@@ -1,6 +1,7 @@
 use references.omg as dref;
 use installed_interrupts.omg as intr;
 use specializations.omg as spec;
+use declare_entrypoints.omg as decl_ep;
 
 public data Trap {}
 
@@ -850,4 +851,43 @@ public machine test_specializations_worklist_fails_closed_on_bad_csr_and_oob_cal
         @mutable in_wl[..],
         @mutable wl[..]
     ) != 0u64);
+}
+
+public machine test_wired_declare_subpackages()
+    satisfies Stage05DeclareTests::run
+    crashes? Trap
+{
+    // 1. inhabitation_places_and_observations (`stage05_inhabitation_places_and_observations`)
+    require_true(|decl_ep|::declare_argument_source(true, 0u64, 42u64) == 42u64);
+    require_true(|decl_ep|::declare_argument_source(true, 7u64, 42u64) == 7u64);
+    require_true(|decl_ep|::declare_argument_source(false, 0u64, 42u64) == 0u64);
+
+    // 2. logical_clauses_and_declarations (`stage05_logical_clauses_and_declarations`)
+    let remap_table: [u64; 3] = [10u64, 20u64, 30u64];
+    require_true(|decl_ep|::declare_remap_index(@remap_table[..], 3u64, 1u64) == 20u64);
+    require_true(|decl_ep|::declare_remap_index(@remap_table[..], 3u64, 5u64) == 5u64);
+
+    // 3. machine_signatures (`stage05_machine_signatures`): OK=0, UNSERVED!=0
+    require_true(|decl_ep|::declare_admit_static_requirement_status(false, false, false, false) == 0u64);
+    require_true(|decl_ep|::declare_admit_static_requirement_status(true, false, false, false) != 0u64);
+    require_true(|decl_ep|::declare_admit_static_requirement_status(false, true, true, false) != 0u64);
+
+    // 4. requirement_applications_and_policy (`stage05_requirement_applications_and_policy`)
+    require_true(|decl_ep|::declare_policy_is_shift_op(6u64));
+    require_true(|decl_ep|::declare_policy_is_shift_op(7u64));
+    require_true(!|decl_ep|::declare_policy_is_shift_op(1u64));
+
+    // 5. source_layouts (`stage05_source_layouts`)
+    require_true(|decl_ep|::declare_lookup_layout_plan_index(100u64, 7u64, 100u64) == 7u64);
+    require_true(|decl_ep|::declare_lookup_layout_plan_index(100u64, 7u64, 200u64) == 18446744073709551615u64);
+
+    // 6. source_record_realization (`stage05_source_record_realization`)
+    require_true(|decl_ep|::declare_same_formal_type(true, 5u64, 10u64, true, 5u64, 99u64));
+    require_true(|decl_ep|::declare_same_formal_type(true, 5u64, 10u64, true, 6u64, 10u64));
+    require_true(!|decl_ep|::declare_same_formal_type(false, 5u64, 10u64, true, 5u64, 10u64));
+    require_true(!|decl_ep|::declare_same_formal_type(true, 5u64, 10u64, true, 6u64, 11u64));
+
+    // 7. source_records (`stage05_source_records`): OPAQUE_OK=0, OPAQUE_ERR_DIFFERENT_OWNER=1
+    require_true(|decl_ep|::declare_prepare_single_opaque_carrier_status(100u64, 200u64, 20u64, 200u64, 10u64) == 0u64);
+    require_true(|decl_ep|::declare_prepare_single_opaque_carrier_status(100u64, 200u64, 20u64, 999u64, 10u64) == 1u64);
 }

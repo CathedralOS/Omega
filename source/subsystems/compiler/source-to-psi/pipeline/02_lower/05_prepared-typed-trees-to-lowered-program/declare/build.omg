@@ -1,8 +1,16 @@
+use {omega}/build/dependency.omg;
 use declare_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage05_declare" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "inhabitation_places_and_observations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "logical_clauses_and_declarations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "machine_signatures" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "requirement_applications_and_policy" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source_layouts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source_record_realization" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source_records" }));
     _ = builder.tests.group::<|test|::Stage05DeclareTests::run>();
 }

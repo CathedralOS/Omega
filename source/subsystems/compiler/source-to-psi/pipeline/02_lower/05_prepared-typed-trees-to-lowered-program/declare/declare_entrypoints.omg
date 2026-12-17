@@ -1,0 +1,108 @@
+// Parent facade wiring all seven `declare` child subpackages
+// (`inhabitation_places_and_observations`, `logical_clauses_and_declarations`,
+// `machine_signatures`, `requirement_applications_and_policy`,
+// `source_layouts`, `source_record_realization`, `source_records`) into
+// `stage05_declare`.
+
+use {stage05_inhabitation_places_and_observations}/calls.omg as inhab_calls;
+use {stage05_logical_clauses_and_declarations}/declare.omg as logic_decl;
+use {stage05_machine_signatures}/callable_signatures.omg as mach_sig;
+use {stage05_requirement_applications_and_policy}/policy.omg as req_pol;
+use {stage05_source_layouts}/correspondence.omg as src_lay;
+use {stage05_source_record_realization}/source_records.omg as src_real;
+use {stage05_source_records}/opaque.omg as src_op;
+
+public machine declare_argument_source(
+    arg_is_borrow: bool,
+    arg_span: u64,
+    place_span: u64
+) -> u64 {
+    |inhab_calls|::argument_source(arg_is_borrow, arg_span, place_span)
+}
+
+public machine declare_remap_index(
+    remap: @[u64],
+    remap_len: u64,
+    index: u64
+) -> u64 {
+    |logic_decl|::remap_index(remap, remap_len, index)
+}
+
+public machine declare_admit_static_requirement_status(
+    has_type_params: bool,
+    is_boundary: bool,
+    is_default: bool,
+    abstract_schema: bool
+) -> u64 {
+    let empty_binders: [u64; 0] = [];
+    let checked: |mach_sig|::StaticReqCheck = |mach_sig|::admit_static_requirement(
+        has_type_params,
+        false,
+        false,
+        true,
+        is_boundary,
+        is_default,
+        abstract_schema,
+        @empty_binders[..]
+    );
+    checked.status
+}
+
+public machine declare_policy_is_shift_op(
+    strict_op: u64
+) -> bool {
+    |req_pol|::is_shift_op(strict_op)
+}
+
+public machine declare_lookup_layout_plan_index(
+    entry_identity: u64,
+    entry_plan_index: u64,
+    query_identity: u64
+) -> u64 {
+    let plans: [|src_lay|::LayoutPlanEntry; 1] = [|src_lay|::LayoutPlanEntry { identity: entry_identity, plan_index: entry_plan_index }];
+    |src_lay|::lookup_layout_plan(@plans[..], query_identity)
+}
+
+public machine declare_same_formal_type(
+    selected_valid: bool,
+    selected_handle: u64,
+    selected_identity: u64,
+    declared_valid: bool,
+    declared_handle: u64,
+    declared_identity: u64
+) -> bool {
+    let selected: |src_real|::FormalTypeRef = |src_real|::FormalTypeRef {
+        valid: selected_valid,
+        handle: selected_handle,
+        identity: selected_identity
+    };
+    let declared: |src_real|::FormalTypeRef = |src_real|::FormalTypeRef {
+        valid: declared_valid,
+        handle: declared_handle,
+        identity: declared_identity
+    };
+    |src_real|::same_formal_type(selected, declared)
+}
+
+public machine declare_prepare_single_opaque_carrier_status(
+    opaque_decl_symbol: u64,
+    carrier_decl_symbol: u64,
+    carrier_type_id: u64,
+    declared_carrier_decl_symbol: u64,
+    opaque_type_id: u64
+) -> u64 {
+    let selections: [|src_op|::OpaqueSelectionRow; 1] = [|src_op|::OpaqueSelectionRow { opaque_decl_symbol: opaque_decl_symbol, carrier_decl_symbol: carrier_decl_symbol, carrier_type_id: carrier_type_id }];
+    let record_sources: [|src_op|::RecordSourceRow; 2] = [
+        |src_op|::RecordSourceRow {
+            structural_type_id: opaque_type_id,
+            decl_symbol: opaque_decl_symbol
+        },
+        |src_op|::RecordSourceRow {
+            structural_type_id: carrier_type_id,
+            decl_symbol: declared_carrier_decl_symbol
+        }
+    ];
+    mutable carriers: [|src_op|::OpaqueCarrierEntry; 1] = [|src_op|::OpaqueCarrierEntry { opaque_type_id: 0u64, carrier_type_id: 0u64 }];
+    let outcome: |src_op|::PrepareOpaqueOutcome = |src_op|::prepare_opaque_carriers(@selections[..], @record_sources[..], @mutable carriers[..]);
+    outcome.status
+}
