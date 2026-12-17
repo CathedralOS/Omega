@@ -5,15 +5,13 @@ use crate::engine::execution::{CleanupContinuation, SuspendedCallResult, Termina
 use crate::engine::terminators::block_bindings::BlockBindings;
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
-use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::ops::Range;
 use terminal_psi::{ReferenceOriginProjection, StructuralPathSegment};
 
-type IdentityHashMap<K, V> = HashMap<K, V, arena::BuildIndexHasher>;
-type IdentityHashSet<K> = HashSet<K, arena::BuildIndexHasher>;
-
 const BUCKET_SET_THRESHOLD: usize = 8;
+const EMPTY_SLOT: u32 = 0;
+const TOMBSTONE_SLOT: u32 = u32::MAX;
 
 #[derive(Clone, PartialEq, Eq)]
 enum Region {
@@ -239,18 +237,332 @@ impl WholeIdentityTable {
     }
 }
 
+#[inline]
+fn hash_region(region: &Region) -> usize {
+    arena::BuildIndexHasher.hash_one(region) as usize
+}
+
+#[inline]
+fn hash_frame_array(entry: (usize, semantic_vocabulary::PlaceId)) -> usize {
+    arena::BuildIndexHasher.hash_one(entry) as usize
+}
+
 #[derive(Default)]
 struct IdentityRegions {
-    indices: Vec<usize>,
-    seen: Option<IdentityHashSet<Region>>,
+    indices: Vec<u32>,
+    seen_slots: Option<Box<[u32]>>,
+}
+
+impl IdentityRegions {
+    fn rebuild_seen_slots(&mut self, regions: &[Region], min_capacity: usize) {
+        let capacity = min_capacity.next_power_of_two().max(16);
+        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for &region_idx in &self.indices {
+            let mut bucket = hash_region(&regions[region_idx as usize]) & mask;
+            while slots[bucket] != EMPTY_SLOT {
+                bucket = (bucket + 1) & mask;
+            }
+            slots[bucket] = region_idx + 1;
+        }
+        self.seen_slots = Some(slots);
+    }
+
+    fn insert_unique(&mut self, regions: &mut Vec<Region>, region: Region) {
+        if let Some(slots) = &mut self.seen_slots {
+            let mask = slots.len() - 1;
+            let mut bucket = hash_region(&region) & mask;
+            loop {
+                let slot = slots[bucket];
+                if slot == EMPTY_SLOT {
+                    let index =
+                        u32::try_from(regions.len()).expect("retained region index fits u32");
+                    regions.push(region);
+                    self.indices.push(index);
+                    if self.indices.len() * 2 > slots.len() {
+                        let next_capacity = slots.len() * 2;
+                        self.rebuild_seen_slots(regions, next_capacity);
+                    } else {
+                        slots[bucket] = index + 1;
+                    }
+                    return;
+                }
+                if regions[(slot - 1) as usize] == region {
+                    return;
+                }
+                bucket = (bucket + 1) & mask;
+            }
+        }
+        if self
+            .indices
+            .iter()
+            .any(|&existing| regions[existing as usize] == region)
+        {
+            return;
+        }
+        let index = u32::try_from(regions.len()).expect("retained region index fits u32");
+        regions.push(region);
+        self.indices.push(index);
+        if self.indices.len() > BUCKET_SET_THRESHOLD {
+            let min_capacity = self.indices.len() * 2;
+            self.rebuild_seen_slots(regions, min_capacity);
+        }
+    }
+}
+
+/// Compact flat map from `u64` opaque identity to partial-path `IdentityRegions`.
+/// Uses linear scan for `<= 8` entries (zero hash table allocation) and promotes
+/// to a 4-byte `u32` open-addressed slot table above that threshold.
+#[derive(Default)]
+struct IdentityRegionMap {
+    entries: Vec<Option<(u64, IdentityRegions)>>,
+    live_len: usize,
+    slots: Option<Box<[u32]>>,
+    used_slots: usize,
+}
+
+impl IdentityRegionMap {
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.live_len == 0
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.live_len
+    }
+
+    #[inline]
+    fn find_entry_index(&self, identity: u64) -> Option<usize> {
+        if self.live_len == 0 {
+            return None;
+        }
+        if let Some(slots) = &self.slots {
+            let mask = slots.len() - 1;
+            let mut bucket = WholeIdentityTable::hash_identity(identity) & mask;
+            loop {
+                let slot = slots[bucket];
+                if slot == EMPTY_SLOT {
+                    return None;
+                }
+                if slot != TOMBSTONE_SLOT {
+                    let idx = (slot - 1) as usize;
+                    if self.entries[idx]
+                        .as_ref()
+                        .is_some_and(|(stored, _)| *stored == identity)
+                    {
+                        return Some(idx);
+                    }
+                }
+                bucket = (bucket + 1) & mask;
+            }
+        }
+        self.entries.iter().position(|entry| {
+            entry
+                .as_ref()
+                .is_some_and(|(stored, _)| *stored == identity)
+        })
+    }
+
+    #[inline]
+    fn get(&self, identity: u64) -> Option<&IdentityRegions> {
+        let idx = self.find_entry_index(identity)?;
+        self.entries[idx].as_ref().map(|(_, bucket)| bucket)
+    }
+
+    #[inline]
+    fn contains_key(&self, identity: u64) -> bool {
+        self.find_entry_index(identity).is_some()
+    }
+
+    fn rebuild_slots(&mut self) {
+        self.entries.retain(Option::is_some);
+        let capacity = (self.entries.len() * 2).next_power_of_two().max(16);
+        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (idx, entry) in self.entries.iter().enumerate() {
+            let (identity, _) = entry.as_ref().expect("compacted live entry");
+            let mut bucket = WholeIdentityTable::hash_identity(*identity) & mask;
+            while slots[bucket] != EMPTY_SLOT {
+                bucket = (bucket + 1) & mask;
+            }
+            slots[bucket] = u32::try_from(idx + 1).expect("identity region entry fits u32");
+        }
+        self.used_slots = self.entries.len();
+        self.slots = Some(slots);
+    }
+
+    fn get_or_insert_mut(&mut self, identity: u64) -> &mut IdentityRegions {
+        if let Some(idx) = self.find_entry_index(identity) {
+            return &mut self.entries[idx]
+                .as_mut()
+                .expect("located live identity region entry")
+                .1;
+        }
+        let new_idx = self.entries.len();
+        self.entries
+            .push(Some((identity, IdentityRegions::default())));
+        self.live_len += 1;
+        if let Some(slots) = &mut self.slots {
+            if (self.used_slots + 1) * 2 > slots.len() {
+                self.rebuild_slots();
+                let compacted_idx = self.entries.len() - 1;
+                return &mut self.entries[compacted_idx]
+                    .as_mut()
+                    .expect("freshly pushed identity region entry")
+                    .1;
+            }
+            let mask = slots.len() - 1;
+            let mut bucket = WholeIdentityTable::hash_identity(identity) & mask;
+            while slots[bucket] != EMPTY_SLOT && slots[bucket] != TOMBSTONE_SLOT {
+                bucket = (bucket + 1) & mask;
+            }
+            if slots[bucket] == EMPTY_SLOT {
+                self.used_slots += 1;
+            }
+            slots[bucket] = u32::try_from(new_idx + 1).expect("identity region entry fits u32");
+        } else if self.entries.len() > BUCKET_SET_THRESHOLD {
+            self.rebuild_slots();
+            let compacted_idx = self.entries.len() - 1;
+            return &mut self.entries[compacted_idx]
+                .as_mut()
+                .expect("freshly pushed identity region entry")
+                .1;
+        }
+        &mut self.entries[new_idx]
+            .as_mut()
+            .expect("freshly pushed identity region entry")
+            .1
+    }
+
+    fn remove(&mut self, identity: u64) {
+        if self.live_len == 0 {
+            return;
+        }
+        if let Some(slots) = &mut self.slots {
+            let mask = slots.len() - 1;
+            let mut bucket = WholeIdentityTable::hash_identity(identity) & mask;
+            loop {
+                let slot = slots[bucket];
+                if slot == EMPTY_SLOT {
+                    return;
+                }
+                if slot != TOMBSTONE_SLOT {
+                    let idx = (slot - 1) as usize;
+                    if self.entries[idx]
+                        .as_ref()
+                        .is_some_and(|(stored, _)| *stored == identity)
+                    {
+                        self.entries[idx] = None;
+                        slots[bucket] = TOMBSTONE_SLOT;
+                        self.live_len -= 1;
+                        return;
+                    }
+                }
+                bucket = (bucket + 1) & mask;
+            }
+        }
+        if let Some(idx) = self.entries.iter().position(|entry| {
+            entry
+                .as_ref()
+                .is_some_and(|(stored, _)| *stored == identity)
+        }) {
+            self.entries.swap_remove(idx);
+            self.live_len -= 1;
+        }
+    }
+
+    fn extend_keys_into(&self, target: &mut Vec<u64>) {
+        for (identity, _) in self.entries.iter().flatten() {
+            target.push(*identity);
+        }
+    }
+}
+
+/// Flat set for retained `(frame_depth, PlaceId)` scalar-array slots.
+/// Zero allocation when empty, linear scan up to 8 entries, promoting to a
+/// 4-byte `u32` open-addressed slot table when larger.
+#[derive(Default)]
+struct FrameArraySet {
+    entries: Vec<(usize, semantic_vocabulary::PlaceId)>,
+    slots: Option<Box<[u32]>>,
+}
+
+impl FrameArraySet {
+    fn rebuild_slots(&mut self, min_capacity: usize) {
+        let capacity = min_capacity.next_power_of_two().max(16);
+        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (idx, &entry) in self.entries.iter().enumerate() {
+            let mut bucket = hash_frame_array(entry) & mask;
+            while slots[bucket] != EMPTY_SLOT {
+                bucket = (bucket + 1) & mask;
+            }
+            slots[bucket] = u32::try_from(idx + 1).expect("frame array entry fits u32");
+        }
+        self.slots = Some(slots);
+    }
+
+    fn insert(&mut self, entry: (usize, semantic_vocabulary::PlaceId)) {
+        if let Some(slots) = &mut self.slots {
+            let mask = slots.len() - 1;
+            let mut bucket = hash_frame_array(entry) & mask;
+            loop {
+                let slot = slots[bucket];
+                if slot == EMPTY_SLOT {
+                    let index = self.entries.len();
+                    self.entries.push(entry);
+                    if self.entries.len() * 2 > slots.len() {
+                        let next_capacity = slots.len() * 2;
+                        self.rebuild_slots(next_capacity);
+                    } else {
+                        slots[bucket] =
+                            u32::try_from(index + 1).expect("frame array entry fits u32");
+                    }
+                    return;
+                }
+                if self.entries[(slot - 1) as usize] == entry {
+                    return;
+                }
+                bucket = (bucket + 1) & mask;
+            }
+        }
+        if self.entries.contains(&entry) {
+            return;
+        }
+        self.entries.push(entry);
+        if self.entries.len() > BUCKET_SET_THRESHOLD {
+            let min_capacity = self.entries.len() * 2;
+            self.rebuild_slots(min_capacity);
+        }
+    }
+
+    #[inline]
+    fn contains(&self, entry: (usize, semantic_vocabulary::PlaceId)) -> bool {
+        if let Some(slots) = &self.slots {
+            let mask = slots.len() - 1;
+            let mut bucket = hash_frame_array(entry) & mask;
+            loop {
+                let slot = slots[bucket];
+                if slot == EMPTY_SLOT {
+                    return false;
+                }
+                if self.entries[(slot - 1) as usize] == entry {
+                    return true;
+                }
+                bucket = (bucket + 1) & mask;
+            }
+        }
+        self.entries.contains(&entry)
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct RetainedStorage {
     regions: Vec<Region>,
     whole_identities: WholeIdentityTable,
-    by_identity: IdentityHashMap<u64, IdentityRegions>,
-    frame_arrays: IdentityHashSet<(usize, semantic_vocabulary::PlaceId)>,
+    by_identity: IdentityRegionMap,
+    frame_arrays: FrameArraySet,
 }
 
 impl RetainedStorage {
@@ -263,7 +575,7 @@ impl RetainedStorage {
     fn insert_whole(&mut self, identity: u64) {
         if self.whole_identities.insert(identity) {
             if !self.by_identity.is_empty() {
-                self.by_identity.remove(&identity);
+                self.by_identity.remove(identity);
             }
             self.regions.push(Region::Whole(identity));
         }
@@ -329,34 +641,8 @@ impl RetainedStorage {
             self.insert_whole(identity);
             return;
         }
-        let bucket = self.by_identity.entry(identity).or_default();
-        if let Some(seen) = &mut bucket.seen {
-            if !seen.insert(region.clone()) {
-                return;
-            }
-        } else {
-            if bucket
-                .indices
-                .iter()
-                .any(|&existing| self.regions[existing] == region)
-            {
-                return;
-            }
-            if bucket.indices.len() >= BUCKET_SET_THRESHOLD {
-                let mut seen = IdentityHashSet::with_capacity_and_hasher(
-                    bucket.indices.len() + 1,
-                    arena::BuildIndexHasher,
-                );
-                for &existing in &bucket.indices {
-                    seen.insert(self.regions[existing].clone());
-                }
-                seen.insert(region.clone());
-                bucket.seen = Some(seen);
-            }
-        }
-        let index = self.regions.len();
-        self.regions.push(region);
-        bucket.indices.push(index);
+        let bucket = self.by_identity.get_or_insert_mut(identity);
+        bucket.insert_unique(&mut self.regions, region);
     }
 
     #[inline]
@@ -485,14 +771,14 @@ impl RetainedStorage {
                 + self.by_identity.len(),
         );
         self.whole_identities.extend_into(&mut ids);
-        ids.extend(self.by_identity.keys().copied());
+        self.by_identity.extend_keys_into(&mut ids);
         ids.into_iter().collect()
     }
 
     #[inline]
     fn retains_identity(&self, opaque_identity: u64) -> bool {
         self.whole_identities.contains(opaque_identity)
-            || (!self.by_identity.is_empty() && self.by_identity.contains_key(&opaque_identity))
+            || (!self.by_identity.is_empty() && self.by_identity.contains_key(opaque_identity))
     }
 
     fn reference_is_retained(&self, place: &StructuralRuntimePlace) -> bool {
@@ -502,11 +788,11 @@ impl RetainedStorage {
         if self.by_identity.is_empty() {
             return false;
         }
-        let Some(bucket) = self.by_identity.get(&place.opaque_identity) else {
+        let Some(bucket) = self.by_identity.get(place.opaque_identity) else {
             return false;
         };
         bucket.indices.iter().any(|&index| {
-            self.regions[index]
+            self.regions[index as usize]
                 .selected_suffix(place)
                 .is_some_and(<[_]>::is_empty)
         })
@@ -519,11 +805,11 @@ impl RetainedStorage {
         if self.by_identity.is_empty() {
             return false;
         }
-        let Some(bucket) = self.by_identity.get(&place.opaque_identity) else {
+        let Some(bucket) = self.by_identity.get(place.opaque_identity) else {
             return false;
         };
         bucket.indices.iter().any(|&index| {
-            self.regions[index]
+            self.regions[index as usize]
                 .selected_suffix(place)
                 .is_some_and(|suffix| {
                     suffix.is_empty()
@@ -851,14 +1137,14 @@ impl TerminalExecution<'_> {
             let current_depth = self.call_stack.current();
             if self.scalar_array_values.has_retired() {
                 self.scalar_array_values.collect_retired(|place| {
-                    retained.frame_arrays.contains(&(current_depth, place))
+                    retained.frame_arrays.contains((current_depth, place))
                 });
             }
             for (depth, frame) in self.call_stack.stored_mut() {
                 if frame.scalar_array_values.has_retired() {
                     frame
                         .scalar_array_values
-                        .collect_retired(|place| retained.frame_arrays.contains(&(depth, place)));
+                        .collect_retired(|place| retained.frame_arrays.contains((depth, place)));
                 }
             }
         }
@@ -983,7 +1269,7 @@ mod tests {
             retained.place(place(42, &[index]));
         }
         assert_eq!(retained.regions.len(), 16);
-        assert!(retained.by_identity[&42].seen.is_some());
+        assert!(retained.by_identity.get(42).unwrap().seen_slots.is_some());
         for index in 0..16u64 {
             assert!(retained.reference_is_retained(&place(42, &[index])));
         }
@@ -1000,7 +1286,7 @@ mod tests {
         retained.place(place(0, &[]));
         assert!(retained.reference_is_retained(&place(0, &[2])));
         assert!(retained.retains_identity(0));
-        assert!(!retained.by_identity.contains_key(&0));
+        assert!(!retained.by_identity.contains_key(0));
 
         for id in 1..64u64 {
             retained.place(place(id, &[]));
@@ -1016,5 +1302,48 @@ mod tests {
         assert!(!retained.retains_identity(64));
         assert!(!retained.reference_is_retained(&place(64, &[0])));
         assert_eq!(retained.retained_identities().len(), 64);
+    }
+
+    #[test]
+    fn identity_region_map_and_frame_array_set_promote_and_compact() {
+        let mut retained = RetainedStorage::default();
+        for id in 0..24u64 {
+            retained.place(place(id, &[1]));
+        }
+        assert!(retained.by_identity.slots.is_some());
+        assert_eq!(retained.by_identity.len(), 24);
+        for id in (0..24u64).step_by(2) {
+            retained.place(place(id, &[]));
+            assert!(!retained.by_identity.contains_key(id));
+        }
+        assert_eq!(retained.by_identity.len(), 12);
+        for id in 24..40u64 {
+            retained.place(place(id, &[2]));
+        }
+        assert_eq!(retained.by_identity.len(), 28);
+        for id in 0..24u64 {
+            if id % 2 == 0 {
+                assert!(retained.reference_is_retained(&place(id, &[99])));
+            } else {
+                assert!(retained.reference_is_retained(&place(id, &[1])));
+                assert!(!retained.reference_is_retained(&place(id, &[2])));
+            }
+        }
+        for id in 24..40u64 {
+            assert!(retained.reference_is_retained(&place(id, &[2])));
+        }
+
+        for i in 1..=20u64 {
+            let p = semantic_vocabulary::PlaceId::new(i).unwrap();
+            retained.frame_array(i as usize % 3, p);
+            retained.frame_array(i as usize % 3, p);
+        }
+        assert!(retained.frame_arrays.slots.is_some());
+        assert_eq!(retained.frame_arrays.entries.len(), 20);
+        for i in 1..=20u64 {
+            let p = semantic_vocabulary::PlaceId::new(i).unwrap();
+            assert!(retained.frame_arrays.contains((i as usize % 3, p)));
+            assert!(!retained.frame_arrays.contains((99, p)));
+        }
     }
 }
