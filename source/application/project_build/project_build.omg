@@ -2135,13 +2135,14 @@ machine retain_leaf(
 ) -> |leaf|::Result
     crashes? Trap
 {
+    let depth: u64 = child.scopes.depth;
     let extent: u64 = child.inputs.prepared.byte_count;
     let live: u64 = child.inputs.prepared.file_count;
     let size: u64 = child.inputs.source_length;
     let queries: u64 = child.query.trace.count;
     transition {
-        child.scopes.depth >= child.cursors.length || slot >= child.seeds.length || child.cursors[child.scopes.depth].slot != slot || row.slot != slot ->
-            |leaf|::Result::Invalid,
+        depth >= child.cursors.length || slot >= child.seeds.length -> |leaf|::Result::Invalid,
+        child.cursors[depth].slot != slot || row.slot != slot -> |leaf|::Result::Invalid,
         live == 0 || live > child.inputs.files.length || size == 0 || size > extent || extent > child.inputs.pool.length -> |leaf|::Result::Invalid,
         !(row.entry in |member|::EntryPath::Build) -> |leaf|::Result::Pending,
         child.execution.dependencies.native.formation_count != 0 -> {
@@ -2166,7 +2167,7 @@ machine retain_leaf(
                         |consumed|::Start::Invalid -> |consumed|::Seed::Invalid,
                         |consumed|::Start::Open -> |consumed|::finish(snapshot, members, @mutable child.query.consumption)
                     };
-                    match child.scopes.depth == 0 {
+                    match depth == 0 && slot < child.seeds.length {
                         true -> {
                             child.seeds[slot] = seed;
                         },
@@ -2236,28 +2237,32 @@ machine retain_leaf(
                                                 |consumed|::Start::Open -> |consumed|::finish(snapshot, members, @mutable child.query.consumption)
                                             }
                                     };
-                                    match child.scopes.depth == 0 {
+                                    match depth == 0 && slot < child.seeds.length {
                                         true -> {
                                             child.seeds[slot] = seed;
                                         },
                                         false -> {}
                                     };
-                                    |leaf|::retain(
-                                        slot,
-                                        child.cursors[child.scopes.depth].marker,
-                                        child.cursors[child.scopes.depth].member,
-                                        evidence,
-                                        seed,
-                                        roots,
-                                        result,
-                                        @child.execution.dependencies,
-                                        queries,
-                                        product_files,
-                                        @child.execution.product_text[..],
-                                        |hosted|::HostTarget::profile(),
-                                        @mutable child.manifest,
-                                        @mutable child.plan
-                                    )
+                                    transition depth < child.cursors.length {
+                                        false -> |leaf|::Result::Invalid,
+                                        true ->
+                                            |leaf|::retain(
+                                                slot,
+                                                child.cursors[depth].marker,
+                                                child.cursors[depth].member,
+                                                evidence,
+                                                seed,
+                                                roots,
+                                                result,
+                                                @child.execution.dependencies,
+                                                queries,
+                                                product_files,
+                                                @child.execution.product_text[..],
+                                                |hosted|::HostTarget::profile(),
+                                                @mutable child.manifest,
+                                                @mutable child.plan
+                                            )
+                                    }
                                 }
                             }
                         }
