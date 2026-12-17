@@ -1537,7 +1537,9 @@ fn baseline_simd_inlines_packed_leaf_and_promotes_to_vector_registers_with_empty
         "empty selection must still produce no StructuralRewriteRun"
     );
 
-    // Selecting optimization flags on the unnormalized program still passes replay validation cleanly.
+    // Selecting optimization flags on the unnormalized program still passes replay validation cleanly,
+    // and standalone `SelectedAcyclicCallInlining` (without `SelectedPackedVectorPromotion`) still
+    // promotes inlined leaf SIMD ops into 128-bit vector registers instead of leaving them in memory.
     for opt in [
         Optimization::SelectedAcyclicCallInlining,
         Optimization::SelectedPackedVectorPromotion,
@@ -1551,6 +1553,49 @@ fn baseline_simd_inlines_packed_leaf_and_promotes_to_vector_registers_with_empty
         )
         .unwrap();
         let run = run_structural_rewrites(&p, custody(&environment, &p), &environment, &sel)
+            .unwrap()
+            .unwrap();
+        assert_eq!(validate_structural_rewrites(&run), Ok(()));
+        assert_eq!(
+            calls(run.output(), 0),
+            0,
+            "{opt:?}: expected leaf SIMD callee inlined"
+        );
+        let out_kinds: Vec<_> = run.output().functions[0]
+            .blocks
+            .iter()
+            .flat_map(|b| b.instructions.iter().map(|i| i.kind))
+            .collect();
+        assert!(
+            out_kinds.contains(&SelectedInstructionKind::PackedAddI16x8Reg),
+            "{opt:?}: expected promoted PackedAddI16x8Reg in caller, got {out_kinds:?}"
+        );
+        assert!(
+            !out_kinds.contains(&SelectedInstructionKind::PackedAddI16x8),
+            "{opt:?}: unexpected unpromoted PackedAddI16x8 in caller, got {out_kinds:?}"
+        );
+    }
+
+    // Selecting both `SelectedAcyclicCallInlining` and `SelectedPackedVectorPromotion` defers both
+    // leaf inlining and vector promotion to `run_structural_rewrites`.
+    {
+        let mut both = program(NativeTarget::linux_x64(), raw_functions.clone());
+        let before_both = Arc::clone(&both.plan);
+        let sel = selections(&[
+            Optimization::SelectedAcyclicCallInlining,
+            Optimization::SelectedPackedVectorPromotion,
+        ]);
+        crate::selected_rewrites::call_inlining::normalize_baseline_simd(
+            &mut both,
+            &environment,
+            &sel,
+        )
+        .unwrap();
+        assert!(
+            Arc::ptr_eq(&before_both, &both.plan),
+            "baseline SIMD must defer when both inlining and vector promotion are selected"
+        );
+        let run = run_structural_rewrites(&both, custody(&environment, &both), &environment, &sel)
             .unwrap()
             .unwrap();
         assert_eq!(validate_structural_rewrites(&run), Ok(()));
