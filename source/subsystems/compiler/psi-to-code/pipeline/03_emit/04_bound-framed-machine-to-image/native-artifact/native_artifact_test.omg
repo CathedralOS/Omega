@@ -9,6 +9,7 @@ use hosted_builtins_and_settlement_identity.omg as hbsi;
 use provider_execution.omg as pe;
 use provider_settlements.omg as ps;
 use publication_and_identities.omg as pi;
+use package_publication.omg as pkgpub;
 use runtime_layout.omg as rl;
 use package_wasm_and_dynamic_elf.omg as pwd;
 use native_artifact.omg as na;
@@ -2678,4 +2679,237 @@ public machine test_executable_dynamic_elf_and_wasm_publication_receipts(
         @wasm_ok_bytes[..]
     );
     require_ok(wr_bad_name.status == |frp|::PUB_ERR_NON_LOCAL_FILENAME);
+}
+
+public machine test_macos_package_publication_plist_tree_and_receipt_binding(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    let app_name: [u8; 7] = "DemoApp";
+    let app_id: [u8; 17] = "org.omega.demoapp";
+    let wrong_id: [u8; 17] = "org.omega.otherap";
+    let pkg_root: [u8; 16] = "/tmp/DemoApp.app";
+    let wrong_root: [u8; 16] = "/tmp/OtherAp.app";
+    let inner_exec_path: [u8; 39] = "/tmp/DemoApp.app/Contents/MacOS/DemoApp";
+    let wrong_exec_path: [u8; 39] = "/tmp/DemoApp.app/Contents/MacOS/OtherAp";
+    let exec_bytes: [u8; 8] = [0xcfu8, 0xfau8, 0xedu8, 0xfeu8, 0x01u8, 0x02u8, 0x03u8, 0x04u8];
+
+    // 1. Render Info.plist and verify round-trip CFBundleIdentifier extraction.
+    mutable expected_plist: [u8; 512];
+    let pr: |pi|::EncodeResult = |pkgpub|::render_info_plist_bytes(@app_name[..], @app_id[..], @mutable expected_plist[..]);
+    match pr.ok && pr.len <= 512u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let plist_len: u64 = pr.len;
+            let span: |pwd|::PlistIdentifierSpan = |pwd|::extract_plist_bundle_identifier(@expected_plist[0u64..plist_len]);
+            require_ok(span.found && span.byte_length == 17u64);
+
+            // 2. Contract 4-entry bundle tree pool:
+            // "Contents"(0..8) "Contents/Info.plist"(8..27) "Contents/MacOS"(27..41) "Contents/MacOS/DemoApp"(41..63)
+            let tree_pool: [u8; 63] = "ContentsContents/Info.plistContents/MacOSContents/MacOS/DemoApp";
+            let tree_ok: [|pkgpub|::PackageTreeEntry; 4] = [
+                |pkgpub|::PackageTreeEntry {
+                    path_start: 0u64,
+                    path_length: 8u64,
+                    kind: |pkgpub|::PKG_ENTRY_DIRECTORY
+                },
+                |pkgpub|::PackageTreeEntry {
+                    path_start: 8u64,
+                    path_length: 19u64,
+                    kind: |pkgpub|::PKG_ENTRY_REGULAR_FILE
+                },
+                |pkgpub|::PackageTreeEntry {
+                    path_start: 27u64,
+                    path_length: 14u64,
+                    kind: |pkgpub|::PKG_ENTRY_DIRECTORY
+                },
+                |pkgpub|::PackageTreeEntry {
+                    path_start: 41u64,
+                    path_length: 22u64,
+                    kind: |pkgpub|::PKG_ENTRY_REGULAR_FILE
+                }
+            ];
+            mutable tree_bad: [|pkgpub|::PackageTreeEntry; 4] = tree_ok;
+            tree_bad[3u64].kind = |pkgpub|::PKG_ENTRY_OTHER;
+
+            mutable work_plist: [u8; 512];
+            mutable path_scratch: [u8; 128];
+            let c_digest: [u8; 32] = |pi|::executable_container_digest(@mutable bufs.enc, @exec_bytes[..]);
+
+            // 3. Positive end-to-end publication, receipt consistency, and executable binding.
+            mutable receipt: |pkgpub|::NativePackagePublicationReceipt = |pkgpub|::validate_and_issue_macos_package_publication(
+                @mutable bufs.enc,
+                @pkg_root[..],
+                @app_name[..],
+                @app_id[..],
+                @exec_bytes[..],
+                c_digest,
+                true,
+                @app_id[..],
+                @expected_plist[0u64..plist_len],
+                @exec_bytes[..],
+                @tree_ok[..],
+                @tree_pool[..],
+                @tree_ok[..],
+                @tree_pool[..],
+                @expected_plist[0u64..plist_len],
+                @exec_bytes[..],
+                true,
+                @app_id[..],
+                @mutable work_plist[..],
+                @mutable path_scratch[..]
+            );
+            require_ok(receipt.status == |pkgpub|::PKG_PUB_OK && receipt.executable_byte_count == 8u64 && receipt.plist_component_byte_count == plist_len);
+            require_ok(|pkgpub|::has_consistent_package_evidence(
+                @mutable bufs.enc,
+                @receipt,
+                @pkg_root[..],
+                @app_name[..],
+                @app_id[..],
+                @mutable path_scratch[..]
+            ));
+            require_ok(!|pkgpub|::has_consistent_package_evidence(
+                @mutable bufs.enc,
+                @receipt,
+                @wrong_root[..],
+                @app_name[..],
+                @app_id[..],
+                @mutable path_scratch[..]
+            ));
+            require_ok(|pkgpub|::package_receipt_binds_executable(
+                @mutable bufs.enc,
+                @receipt,
+                @pkg_root[..],
+                @app_name[..],
+                @app_id[..],
+                @inner_exec_path[..],
+                c_digest,
+                8u64,
+                @mutable path_scratch[..]
+            ));
+            require_ok(!|pkgpub|::package_receipt_binds_executable(
+                @mutable bufs.enc,
+                @receipt,
+                @pkg_root[..],
+                @app_name[..],
+                @app_id[..],
+                @wrong_exec_path[..],
+                c_digest,
+                8u64,
+                @mutable path_scratch[..]
+            ));
+
+            // Tampered package evidence digest fails consistency.
+            receipt.package_evidence_digest[0u64] = receipt.package_evidence_digest[0u64] ^ 1u8;
+            require_ok(!|pkgpub|::has_consistent_package_evidence(
+                @mutable bufs.enc,
+                @receipt,
+                @pkg_root[..],
+                @app_name[..],
+                @app_id[..],
+                @mutable path_scratch[..]
+            ));
+
+            // 4. Negative twins on publication orchestrator.
+            let bad_commit: |pkgpub|::NativePackagePublicationReceipt = |pkgpub|::validate_and_issue_macos_package_publication(
+                @mutable bufs.enc,
+                @pkg_root[..],
+                @app_name[..],
+                @app_id[..],
+                @exec_bytes[..],
+                pe_digest(0xffu8),
+                true,
+                @app_id[..],
+                @expected_plist[0u64..plist_len],
+                @exec_bytes[..],
+                @tree_ok[..],
+                @tree_pool[..],
+                @tree_ok[..],
+                @tree_pool[..],
+                @expected_plist[0u64..plist_len],
+                @exec_bytes[..],
+                true,
+                @app_id[..],
+                @mutable work_plist[..],
+                @mutable path_scratch[..]
+            );
+            require_ok(bad_commit.status == |pkgpub|::PKG_PUB_ERR_CONTAINER_COMMITMENT);
+
+            let bad_cd: |pkgpub|::NativePackagePublicationReceipt = |pkgpub|::validate_and_issue_macos_package_publication(
+                @mutable bufs.enc,
+                @pkg_root[..],
+                @app_name[..],
+                @app_id[..],
+                @exec_bytes[..],
+                c_digest,
+                true,
+                @wrong_id[..],
+                @expected_plist[0u64..plist_len],
+                @exec_bytes[..],
+                @tree_ok[..],
+                @tree_pool[..],
+                @tree_ok[..],
+                @tree_pool[..],
+                @expected_plist[0u64..plist_len],
+                @exec_bytes[..],
+                true,
+                @app_id[..],
+                @mutable work_plist[..],
+                @mutable path_scratch[..]
+            );
+            require_ok(bad_cd.status == |pkgpub|::PKG_PUB_ERR_CODE_DIRECTORY_MISMATCH);
+
+            let bad_inst_tree: |pkgpub|::NativePackagePublicationReceipt = |pkgpub|::validate_and_issue_macos_package_publication(
+                @mutable bufs.enc,
+                @pkg_root[..],
+                @app_name[..],
+                @app_id[..],
+                @exec_bytes[..],
+                c_digest,
+                true,
+                @app_id[..],
+                @expected_plist[0u64..plist_len],
+                @exec_bytes[..],
+                @tree_ok[..],
+                @tree_pool[..],
+                @tree_bad[..],
+                @tree_pool[..],
+                @expected_plist[0u64..plist_len],
+                @exec_bytes[..],
+                true,
+                @app_id[..],
+                @mutable work_plist[..],
+                @mutable path_scratch[..]
+            );
+            require_ok(bad_inst_tree.status == |pkgpub|::PKG_PUB_ERR_INSTALLED_TREE_SHAPE);
+
+            let bad_inst_id: |pkgpub|::NativePackagePublicationReceipt = |pkgpub|::validate_and_issue_macos_package_publication(
+                @mutable bufs.enc,
+                @pkg_root[..],
+                @app_name[..],
+                @app_id[..],
+                @exec_bytes[..],
+                c_digest,
+                true,
+                @app_id[..],
+                @expected_plist[0u64..plist_len],
+                @exec_bytes[..],
+                @tree_ok[..],
+                @tree_pool[..],
+                @tree_ok[..],
+                @tree_pool[..],
+                @expected_plist[0u64..plist_len],
+                @exec_bytes[..],
+                true,
+                @wrong_id[..],
+                @mutable work_plist[..],
+                @mutable path_scratch[..]
+            );
+            require_ok(bad_inst_id.status == |pkgpub|::PKG_PUB_ERR_INSTALLED_ID_DISAGREEMENT);
+        }
+    }
 }
