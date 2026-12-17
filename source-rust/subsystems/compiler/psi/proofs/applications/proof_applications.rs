@@ -112,6 +112,54 @@ pub struct Application<Declaration> {
     bindings: Vec<Binding<Declaration>>,
 }
 
+/// Flat visited-application table replacing `vec![Vec::new(); slot_count]`.
+/// Empty-binding applications use an O(1) `seen_empty` bitmap with zero clones;
+/// bound applications are chained per machine slot in a flat intrusive `u32` list.
+struct VisitedApplications<Declaration> {
+    seen_empty: Vec<bool>,
+    bound_head: Vec<u32>,
+    bound_nodes: Vec<(Application<Declaration>, u32)>,
+}
+
+impl<Declaration: Copy + Eq> VisitedApplications<Declaration> {
+    const NO_NODE: u32 = u32::MAX;
+
+    fn new(slot_count: usize) -> Self {
+        Self {
+            seen_empty: vec![false; slot_count],
+            bound_head: vec![Self::NO_NODE; slot_count],
+            bound_nodes: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn slot_count(&self) -> usize {
+        self.seen_empty.len()
+    }
+
+    fn insert(&mut self, machine_slot: usize, application: &Application<Declaration>) -> bool {
+        if application.bindings.is_empty() {
+            if self.seen_empty[machine_slot] {
+                return false;
+            }
+            self.seen_empty[machine_slot] = true;
+            return true;
+        }
+        let mut node = self.bound_head[machine_slot];
+        while node != Self::NO_NODE {
+            let (existing, next) = &self.bound_nodes[node as usize];
+            if existing == application {
+                return false;
+            }
+            node = *next;
+        }
+        let next = self.bound_head[machine_slot];
+        self.bound_head[machine_slot] = self.bound_nodes.len() as u32;
+        self.bound_nodes.push((application.clone(), next));
+        true
+    }
+}
+
 impl<Declaration: Copy> Application<Declaration> {
     pub fn machine(&self) -> Declaration {
         self.machine
@@ -392,7 +440,7 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
         roots: Option<&[Declaration]>,
     ) -> (Vec<Declaration>, Vec<Declaration>) {
         let provider_index = index_provider_edges::<Declaration, Calls>(providers);
-        let mut visited = vec![Vec::new(); self.rows().rows.len()];
+        let mut visited = VisitedApplications::new(self.rows().rows.len());
         let machines = self
             .walk_applications::<false>(
                 &provider_index,
@@ -433,7 +481,7 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
         roots: Option<&[Declaration]>,
     ) -> ProofApplicationReachability<Declaration> {
         let provider_index = index_provider_edges::<Declaration, Calls>(provider_edges);
-        let mut visited = vec![Vec::new(); self.rows().rows.len()];
+        let mut visited = VisitedApplications::new(self.rows().rows.len());
         self.walk_applications::<true>(
             &provider_index,
             self.initial_pending(selected_product, roots),
@@ -447,7 +495,7 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
         roots: &[Declaration],
     ) -> ProofApplicationReachability<Declaration> {
         let provider_index = index_provider_edges::<Declaration, Calls>(provider_edges);
-        let mut visited = vec![Vec::new(); self.rows().rows.len()];
+        let mut visited = VisitedApplications::new(self.rows().rows.len());
         self.walk_applications::<true>(&provider_index, invocation_roots(roots), &mut visited)
     }
 
@@ -458,7 +506,7 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
         provider_edges: &'walk [(Declaration, Declaration)],
     ) -> impl FnMut(&[Declaration]) -> Vec<Declaration> + 'walk {
         let provider_index = index_provider_edges::<Declaration, Calls>(provider_edges);
-        let mut visited = vec![Vec::new(); self.rows().rows.len()];
+        let mut visited = VisitedApplications::new(self.rows().rows.len());
         move |roots| {
             self.walk_applications::<false>(&provider_index, invocation_roots(roots), &mut visited)
                 .machines
@@ -469,10 +517,10 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
         &self,
         provider_index: &[(Calls::Order, Declaration, Declaration)],
         mut pending: Vec<Application<Declaration>>,
-        visited: &mut [Vec<Application<Declaration>>],
+        visited: &mut VisitedApplications<Declaration>,
     ) -> ProofApplicationReachability<Declaration> {
         let mut machines = Vec::new();
-        let mut seen_machines = vec![false; visited.len()];
+        let mut seen_machines = vec![false; visited.slot_count()];
         let mut raw_calls: Vec<(Calls::Order, usize, Declaration)> = Vec::new();
         let mut invocations = Vec::new();
         while let Some(mut application) = pending.pop() {
@@ -488,11 +536,9 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                 continue;
             };
             application.machine = machine.machine;
-            let same_machine = &mut visited[machine_slot];
-            if same_machine.contains(&application) {
+            if !visited.insert(machine_slot, &application) {
                 continue;
             }
-            same_machine.push(application.clone());
             if !seen_machines[machine_slot] {
                 seen_machines[machine_slot] = true;
                 machines.push(machine.machine);
@@ -1359,5 +1405,40 @@ mod tests {
             .machines;
         detailed.sort_unstable();
         assert_eq!(detailed, batch1);
+    }
+
+    #[test]
+    fn visited_applications_dedups_empty_and_distinct_bound_applications_per_slot() {
+        let mut visited = VisitedApplications::<u32>::new(4);
+        let empty = Application {
+            machine: 10,
+            bindings: Vec::new(),
+        };
+        assert!(visited.insert(1, &empty));
+        assert!(!visited.insert(1, &empty));
+        assert!(visited.bound_nodes.is_empty());
+
+        let bound_a = Application {
+            machine: 10,
+            bindings: vec![Binding {
+                parameter: 1,
+                selected: 20,
+                arguments: Vec::new(),
+            }],
+        };
+        let bound_b = Application {
+            machine: 10,
+            bindings: vec![Binding {
+                parameter: 1,
+                selected: 30,
+                arguments: Vec::new(),
+            }],
+        };
+        assert!(visited.insert(1, &bound_a));
+        assert!(!visited.insert(1, &bound_a));
+        assert!(visited.insert(1, &bound_b));
+        assert!(!visited.insert(1, &bound_b));
+        assert!(!visited.insert(1, &empty));
+        assert_eq!(visited.bound_nodes.len(), 2);
     }
 }
