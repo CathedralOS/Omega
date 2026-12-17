@@ -4,6 +4,7 @@ use transport_rewrite.omg as tr;
 use vocabulary_and_data_subjects.omg as vds;
 use logical_and_boolean_denotation.omg as lbd;
 use bounds_and_multiple_remainder.omg as bmr;
+use bounded_denotation_core_entrypoints.omg as bdc_ep;
 
 public trait BoundedDenotationCoreTests {
     machine run()
@@ -852,4 +853,35 @@ public machine test_chain_propagation_and_multiple_remainder_poly()
     // Change constant term from -12 to -10 (not divisible by 4) -> fails closed!
     let bad_coeffs: [i64; 3] = [8i64, 3i64, -10i64];
     require_true(!|bmr|::poly_all_terms_divisible(@bad_coeffs[..], @v_starts[..], @v_counts[..], @v_types[..], @v_ids[..], 4i64, @kd));
+}
+
+public machine test_wired_all_bounded_denotation_core_entrypoints()
+    satisfies BoundedDenotationCoreTests::run
+    crashes? Trap
+{
+    // 1. bounds_and_multiple_remainder
+    let s5: |bmr|::SignedOrUnsigned = |bmr|::SignedOrUnsigned { is_signed: true, signed_val: 5i64, unsigned_val: 0u64 };
+    let u5: |bmr|::SignedOrUnsigned = |bmr|::SignedOrUnsigned { is_signed: false, signed_val: 0i64, unsigned_val: 5u64 };
+    let u6: |bmr|::SignedOrUnsigned = |bmr|::SignedOrUnsigned { is_signed: false, signed_val: 0i64, unsigned_val: 6u64 };
+    require_true(|bdc_ep|::bdc_integer_values_equal(s5, u5));
+    require_true(!|bdc_ep|::bdc_integer_values_equal(s5, u6));
+
+    // 2. flat_set_and_tier_scan
+    let packed: u64 = |bdc_ep|::bdc_flat_u64_pack_pair(3u32, 9u32);
+    require_true(packed != |bdc_ep|::bdc_flat_u64_pack_pair(3u32, 10u32));
+
+    // 3. ieee_and_numerals
+    let fp_zero: |ian|::IeeeFloatParts = |bdc_ep|::bdc_classify_f32_parts(0u32);
+    require_true(!fp_zero.finite_negative && fp_zero.raw_bits == 0u64);
+
+    // 4. logical_and_boolean_denotation
+    let ch: [u32; 2] = [1u32, 2u32];
+    let h1: u64 = |bdc_ep|::bdc_hash_logical(|lbd|::LogicalKind::Conjunction, @ch[..]);
+    let h2: u64 = |bdc_ep|::bdc_hash_logical(|lbd|::LogicalKind::Disjunction, @ch[..]);
+    require_true(h1 != h2);
+
+    // 5. transport_rewrite + vocabulary_and_data_subjects
+    let empty_ctx: [|tr|::CtxBoolEq; 0] = [];
+    require_true(!|bdc_ep|::bdc_pick_two_split_atom(@empty_ctx[..], 1u64, false).found);
+    require_true(|bdc_ep|::bdc_binary_op_slot(|vds|::BinaryOp::Add) != |bdc_ep|::bdc_binary_op_slot(|vds|::BinaryOp::Mul));
 }

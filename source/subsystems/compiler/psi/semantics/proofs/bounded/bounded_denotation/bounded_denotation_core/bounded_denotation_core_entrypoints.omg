@@ -1,0 +1,53 @@
+// Canonical entrypoint facade for `psi_proofs_bounded_denotation_core`,
+// wiring all 6 direct modules (`bounds_and_multiple_remainder`,
+// `flat_set_and_tier_scan`, `ieee_and_numerals`,
+// `logical_and_boolean_denotation`, `transport_rewrite`, and
+// `vocabulary_and_data_subjects`).
+
+use bounds_and_multiple_remainder.omg as bdc_bmr;
+use flat_set_and_tier_scan.omg as bdc_fsts;
+use ieee_and_numerals.omg as bdc_ian;
+use logical_and_boolean_denotation.omg as bdc_lbd;
+use transport_rewrite.omg as bdc_tr;
+use vocabulary_and_data_subjects.omg as bdc_vds;
+
+public machine bdc_integer_values_equal(
+    lhs: |bdc_bmr|::SignedOrUnsigned,
+    rhs: |bdc_bmr|::SignedOrUnsigned
+) -> bool {
+    |bdc_bmr|::integer_values_equal(lhs, rhs)
+}
+
+public machine bdc_flat_u64_pack_pair(
+    left: u32,
+    right: u32
+) -> u64 {
+    |bdc_fsts|::flat_u64_pack_pair(left, right)
+}
+
+public machine bdc_classify_f32_parts(
+    bits: u32
+) -> |bdc_ian|::IeeeFloatParts {
+    |bdc_ian|::classify_f32_parts(bits)
+}
+
+public machine bdc_hash_logical(
+    kind: |bdc_lbd|::LogicalKind,
+    children: @[u32]
+) -> u64 {
+    |bdc_lbd|::hash_logical(kind, children)
+}
+
+public machine bdc_pick_two_split_atom(
+    ctx: @[|bdc_tr|::CtxBoolEq],
+    goal_atom: u64,
+    has_goal_atom: bool
+) -> |bdc_tr|::SplitAtomResult {
+    |bdc_tr|::pick_two_split_atom(ctx, goal_atom, has_goal_atom)
+}
+
+public machine bdc_binary_op_slot(
+    op: |bdc_vds|::BinaryOp
+) -> u64 {
+    |bdc_vds|::binary_op_slot(op)
+}
