@@ -774,6 +774,26 @@ public machine test_layout_queries_require_checked_fixed_layouts(
     program.insts[0].arg_a = |typed_table|::TYPE_F64;
     verdict.ranges[0] = |checked_verdict|::unsigned_interval(0, 18446744073709551615u64);
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    let i33_type: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_INT, 1, 33, 0);
+    program.insts[0].arg_a = i33_type;
+    program.insts[1].arg_a = i33_type;
+    verdict.ranges[0] = |checked_verdict|::unsigned_interval(5, 5);
+    verdict.ranges[1] = |checked_verdict|::unsigned_interval(8, 8);
+    let fixed: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_semantic_round_trip(bufs, fixed);
+    require_ok(bufs.workspace.input.ops[0].constant == 5 && bufs.workspace.input.ops[1].constant == 8);
+    verdict.ranges[1] = |checked_verdict|::unsigned_interval(5, 5);
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.insts[1].arg_a = |typed_table|::TYPE_USIZE;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
 // The numeric conversion helpers store a shared recast in a local, then

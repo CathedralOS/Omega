@@ -6,6 +6,7 @@
 
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/language-core/build_ops.omg;
+use {psi_default_integer_layouts}/default_integer_layouts.omg as integers;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as rel;
@@ -775,6 +776,44 @@ public machine reference_carrier(
             true -> peel(pool, type_data_a(pool, subject), fuel - 1),
             false -> subject
         }
+    }
+}
+
+// The default layout of a standalone scalar is distinct from the placement of
+// a record field. An unknown target or layout policy must stay unresolved.
+public data LayoutQueryResult [copy] {
+    known: bool;
+    bytes: u64;
+}
+
+public machine primitive_layout_query(
+    pool: @TypePool,
+    subject: u32,
+    alignment: bool
+) -> LayoutQueryResult {
+    let wrapper: u8 = type_kind(pool, subject);
+    let wrapped: bool = wrapper == TY_KIND_POLICY_INTEGER || wrapper == TY_KIND_CONST_INTEGER;
+    let carrier: u32 = match wrapped {
+        true -> type_data_a(pool, subject),
+        false -> subject
+    };
+    let kind: u8 = type_kind(pool, carrier);
+    let bits: u32 = type_data_b(pool, carrier);
+    transition {
+        kind == TY_KIND_INT && bits <= (|integers|::MAX_INTEGER_BITS as u32) -> {
+            let layout: |integers|::OptionalGeometry = |integers|::standalone_integer_geometry(bits as u16);
+            let bytes: u64 = match alignment {
+                true -> layout.geometry.byte_alignment,
+                false -> layout.geometry.byte_size
+            };
+            LayoutQueryResult { known: layout.present, bytes: bytes }
+        },
+        wrapped -> LayoutQueryResult { .. },
+        kind == TY_KIND_UNIT && !alignment -> LayoutQueryResult { known: true, bytes: 0 },
+        kind == TY_KIND_UNIT || kind == TY_KIND_BOOL -> LayoutQueryResult { known: true, bytes: 1 },
+        kind == TY_KIND_FLOAT && type_data_a(pool, carrier) == 32 -> LayoutQueryResult { known: true, bytes: 4 },
+        kind == TY_KIND_FLOAT && type_data_a(pool, carrier) == 64 -> LayoutQueryResult { known: true, bytes: 8 },
+        _ -> LayoutQueryResult { .. }
     }
 }
 

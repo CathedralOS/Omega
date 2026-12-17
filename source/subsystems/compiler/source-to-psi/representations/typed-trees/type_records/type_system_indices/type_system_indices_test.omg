@@ -515,3 +515,22 @@ public machine test_type_pool_find_type_and_generic_instance_o1_and_fallback()
         }
     }
 }
+
+public machine test_primitive_layout_uses_standalone_integer_geometry()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap
+{
+    mutable typed: |side|::TypedSyntaxSideTable;
+    |side|::init_typed_side_table(@mutable typed);
+    let wide: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_INT, 1, 4096, 0);
+    let policy: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_POLICY_INTEGER, wide, 1, 0);
+    let size: |side|::LayoutQueryResult = |side|::primitive_layout_query(@typed.pool, policy, false);
+    let alignment: |side|::LayoutQueryResult = |side|::primitive_layout_query(@typed.pool, policy, true);
+    require_true(size.known && size.bytes == 512 && alignment.known && alignment.bytes == 8);
+    let unit: |side|::LayoutQueryResult = |side|::primitive_layout_query(@typed.pool, |side|::TYPE_UNIT, false);
+    require_true(unit.known && unit.bytes == 0);
+    let oversized: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_INT, 0, 65560, 0);
+    require_true(!|side|::primitive_layout_query(@typed.pool, oversized, false).known);
+    require_true(!|side|::primitive_layout_query(@typed.pool, |side|::TYPE_USIZE, true).known);
+    require_true(!|side|::primitive_layout_query(@typed.pool, |side|::TYPE_NONE, false).known);
+}

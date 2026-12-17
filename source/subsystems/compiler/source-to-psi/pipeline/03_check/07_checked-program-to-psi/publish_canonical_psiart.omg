@@ -846,23 +846,14 @@ machine layout_constant(
     query: |lowered_ir|::LoweredInst,
     range: |checked_verdict|::Interval
 ) -> |lowered_ir|::LoweredInst {
-    let ty: u32 = query.arg_a;
-    let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
-    let bytes: u64 = match {
-        ty == |typed_table|::TYPE_UNIT && query.op == |lowered_ir|::OP_SIZE_OF -> 0,
-        ty == |typed_table|::TYPE_UNIT || ty == |typed_table|::TYPE_BOOL -> 1,
-        (ty != |typed_table|::TYPE_BOOL && |storage|::fixed_storage_scalar(ty) != |typed_table|::TYPE_NONE) || ty == |typed_table|::TYPE_F32 || ty == |typed_table|::TYPE_F64 ->
-            (scalar.width as u64) / 8,
-        _ -> 0
-    };
+    let result: |typed_table|::LayoutQueryResult = |typed_table|::primitive_layout_query(@typed.pool, query.arg_a, query.op == |lowered_ir|::OP_ALIGN_OF);
     transition {
         query.type_id != |typed_table|::TYPE_U64 || query.arg_b != 0 || query.imm_u64 != 0 || query.selection != 0 -> |lowered_ir|::LoweredInst { .. },
-        (bytes == 0 && ty != |typed_table|::TYPE_UNIT) || !range.known || range.minimum != bytes as i128 || range.maximum != range.minimum ->
-            |lowered_ir|::LoweredInst { .. },
+        !result.known || !range.known || range.minimum != result.bytes as i128 || range.maximum != range.minimum -> |lowered_ir|::LoweredInst { .. },
         _ -> |lowered_ir|::LoweredInst {
                 op: |lowered_ir|::OP_CONST_UINT,
                 type_id: query.type_id,
-                imm_u64: bytes,
+                imm_u64: result.bytes,
                 ..
             }
     }

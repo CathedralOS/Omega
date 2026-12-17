@@ -1647,7 +1647,7 @@ CLI_DEPENDENCIES = {
     'typed_trees_region_scopes_and_projection': (),
     'typed_trees_selection_and_scoped_occurrences': (),
     'typed_trees_static_operand_binding': (),
-    'typed_trees_type_system_indices': ('compiler_foundation', 'symbol_table', 'syntax_trees_text',),
+    'typed_trees_type_system_indices': ('compiler_foundation', 'symbol_table', 'syntax_trees_text', 'psi_default_integer_layouts',),
     'typed_trees': (
         'omega_source_text', 'symbol_table', 'typed_trees_boundary_and_numeric_declarations',
         'typed_trees_native_locators_and_expression_spans', 'typed_trees_primitive_operators_and_visibility',

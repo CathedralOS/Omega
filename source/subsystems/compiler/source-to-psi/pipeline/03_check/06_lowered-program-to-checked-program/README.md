@@ -5,6 +5,13 @@ or [storage places](storage/places) for a particular operation.
 [Verdict publication](publication/verdict_publication) collects the result.
 Links marked Mark 3 describe the original checks.
 
+## Layout queries
+
+For `size_of::<T>()` and `align_of::<T>()`, the type pool supplies the
+default standalone scalar layout. Stage 06 records the requested byte count
+as a singleton range. A layout that still needs a target or placement policy
+keeps only its general bound. Alignment is at least one, even for an empty type.
+
 ## Test registrations
 
 [Selection checking](check_lowered.omg) checks that a test registration uses the activation from its own preparation. The shared [Product operand reader](../../01_analyze/03_symbol-resolved-trees-to-typed-trees/build_root_operands.omg) retains the requirement and optional fixture adapter in the typed selection. The checker verifies the retained names, their source order and the selection page generation. The product join still owns declaration resolution.
