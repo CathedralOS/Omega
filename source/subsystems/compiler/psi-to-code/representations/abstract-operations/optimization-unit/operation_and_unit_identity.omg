@@ -1,0 +1,954 @@
+// 1:1 port of `optimization-unit/src/identity/{operation_encoding/{operation_encoding.rs, atomic.rs}, unit_encoding.rs}`.
+// Streams exact canonical little-endian bytes for atomic events/residency edges, packed SIMD &
+// scalar operation fields, access-reference backings, accepted obligation facts, access-view
+// catalogs, and optimization-unit/function framing into `DomainDigestEncoder` with zero heap
+// allocation and proved `terminates by` bounds.
+
+use {wire}/hashes/digest_encoder.omg as de;
+use identity_and_unoptimized.omg as iu;
+use proposition_identity.omg as pi;
+
+// --- MemoryOrdering & Atomic wire tags (atomic.rs:16-172) ---
+public const MEM_ORD_NONE: u8 = 1u8;
+public const MEM_ORD_RECEIVE: u8 = 2u8;
+public const MEM_ORD_PUBLISH: u8 = 3u8;
+public const MEM_ORD_RECEIVE_PUBLISH: u8 = 4u8;
+public const MEM_ORD_GLOBAL: u8 = 5u8;
+
+public const ATOMIC_EVT_LOAD: u8 = 1u8;
+public const ATOMIC_EVT_STORE: u8 = 2u8;
+public const ATOMIC_EVT_RMW: u8 = 3u8;
+public const ATOMIC_EVT_SWAP: u8 = 4u8;
+public const ATOMIC_EVT_CAS: u8 = 5u8;
+public const ATOMIC_EVT_CAS_ONCE: u8 = 6u8;
+public const ATOMIC_EVT_FENCE: u8 = 7u8;
+
+public const ATOMIC_RMW_ADD: u8 = 1u8;
+public const ATOMIC_RMW_SUB: u8 = 2u8;
+public const ATOMIC_RMW_XOR: u8 = 3u8;
+public const ATOMIC_RMW_OR: u8 = 4u8;
+public const ATOMIC_RMW_AND: u8 = 5u8;
+
+public const ATOMIC_FENCE_RECEIVE: u8 = 1u8;
+public const ATOMIC_FENCE_PUBLISH: u8 = 2u8;
+public const ATOMIC_FENCE_RECEIVE_PUBLISH: u8 = 3u8;
+
+public const CAS_ATTEMPT_DECISIVE: u8 = 1u8;
+public const CAS_ATTEMPT_SINGLE: u8 = 2u8;
+
+public const CAS_OBS_OBSERVING: u8 = 1u8;
+public const CAS_OBS_NON_OBSERVING: u8 = 2u8;
+
+public const CAS_OUTCOME_EXCHANGE: u8 = 1u8;
+public const CAS_OUTCOME_EXCHANGE_ONCE: u8 = 2u8;
+public const CAS_OUTCOME_TRY_EXCHANGE: u8 = 3u8;
+public const CAS_OUTCOME_TRY_EXCHANGE_ONCE: u8 = 4u8;
+
+public const RES_EDGE_NONE: u8 = 1u8;
+public const RES_EDGE_INITIAL: u8 = 2u8;
+public const RES_EDGE_WRITE: u8 = 3u8;
+public const RES_EDGE_AFTER_EFFECT: u8 = 4u8;
+public const RES_EDGE_ALTERNATIVES: u8 = 5u8;
+
+public const RES_SRC_INITIAL: u8 = 1u8;
+public const RES_SRC_WRITE: u8 = 2u8;
+public const RES_SRC_AFTER_EFFECT: u8 = 3u8;
+
+// --- Scalar & operation field wire tags (operation_encoding.rs) ---
+public const SCALAR_BIT_TZ: u8 = 0u8;
+public const SCALAR_BIT_LZ: u8 = 1u8;
+public const SCALAR_BIT_BSWAP: u8 = 2u8;
+
+public const EV_REGION_WHOLE_COLLECTION: u8 = 0u8;
+public const EV_REGION_REPR_BYTES: u8 = 1u8;
+public const EV_REGION_WHOLE_REPR: u8 = 2u8;
+
+public const ACCESS_BACKING_ORDINARY_RAM: u8 = 0u8;
+public const ACCESS_BACKING_RESIDENT: u8 = 1u8;
+public const ACCESS_BACKING_BORROWED_EXTENT: u8 = 2u8;
+
+public const BRES_UNIT: u8 = 0u8;
+public const BRES_SCALAR: u8 = 1u8;
+public const BRES_STRUCTURAL: u8 = 2u8;
+
+public const SHIFT_POLICY_WRAPPING: u8 = 0u8;
+public const SHIFT_POLICY_EXACT: u8 = 1u8;
+
+public const SHIFT_DIR_LEFT: u8 = 0u8;
+public const SHIFT_DIR_RIGHT: u8 = 1u8;
+
+public const ARITH_OP_ADD: u8 = 0u8;
+public const ARITH_OP_SUB: u8 = 1u8;
+public const ARITH_OP_MUL: u8 = 2u8;
+public const ARITH_OP_DIV: u8 = 3u8;
+public const ARITH_OP_REM: u8 = 4u8;
+
+public const OVERFLOW_WRAPPING: u8 = 0u8;
+public const OVERFLOW_EXACT: u8 = 1u8;
+public const OVERFLOW_SATURATING: u8 = 2u8;
+
+public const TRAP_PRIM_ADD: u8 = 0u8;
+public const TRAP_PRIM_SUB: u8 = 1u8;
+public const TRAP_PRIM_MUL: u8 = 2u8;
+public const TRAP_PRIM_DIV: u8 = 3u8;
+public const TRAP_PRIM_REM: u8 = 4u8;
+public const TRAP_PRIM_SHL: u8 = 5u8;
+public const TRAP_PRIM_SHR: u8 = 6u8;
+public const TRAP_PRIM_CONVERT: u8 = 7u8;
+
+public const REC_FIELD_SCALAR: u8 = 0u8;
+public const REC_FIELD_STRUCTURAL: u8 = 1u8;
+public const REC_FIELD_UNINIT: u8 = 2u8;
+public const REC_FIELD_PENDING_SCALAR: u8 = 3u8;
+
+public const ACCESSOR_READ: u8 = 0u8;
+public const ACCESSOR_TAKE: u8 = 1u8;
+public const ACCESSOR_WRITE: u8 = 2u8;
+public const ACCESSOR_SWAP: u8 = 3u8;
+
+public const FN_RES_UNIT: u8 = 1u8;
+public const FN_RES_SCALAR: u8 = 2u8;
+public const FN_RES_STRUCTURAL: u8 = 3u8;
+
+// --- Data records ---
+
+public data WireAbstractResult [copy] {
+    value_id: u64;
+    scalar_type: |pi|::WireScalarType;
+}
+
+public data WireResidencySource [copy] {
+    kind: u8;
+    operation_id: u64;
+}
+
+public data WireResidencyEdge [copy] {
+    kind: u8;
+    operation_id: u64;
+    sources_start: u32;
+    sources_len: u32;
+}
+
+public data WireAtomicEvent [copy] {
+    kind: u8;
+    loc_root: u64;
+    loc_raw_start: u32;
+    loc_raw_len: u32;
+    rmw_op: u8;
+    ordering_a: u8;
+    ordering_b: u8;
+    val_a: u64;
+    val_b: u64;
+    abstract_res: WireAbstractResult;
+    cas_attempt: u8;
+    cas_obs: u8;
+    cas_outcome: u8;
+    fence_ord: u8;
+}
+
+public data WireRamFieldCodec [copy] {
+    access_slot: u32;
+    source_field: u64;
+    byte_offset: u64;
+    transfer_width_bits: u16;
+    is_structural: bool;
+    logical_scalar: |pi|::WireScalarType;
+    stored_scalar: |pi|::WireScalarType;
+    structural_type: u64;
+}
+
+public data WireAccessRefBacking [copy] {
+    kind: u8;
+    owner: u64;
+    schema: u64;
+    carrier: u64;
+    source_byte_length: u64;
+    base_modulus: u64;
+    base_residue: u64;
+    fields_start: u32;
+    fields_len: u32;
+    role_base: u64;
+    role_length: u64;
+    role_granted: u64;
+    role_resident: u64;
+    slot_commitment: [u8; 32];
+}
+
+public data WireIntArithmetic [copy] {
+    operator: u8;
+    policy: u8;
+    has_obligation: bool;
+    obligation_id: u64;
+}
+
+public data WireOwnedSeqBound [copy] {
+    type_id: u64;
+    bound: u64;
+}
+
+public data WireExecOwner [copy] {
+    type_id: u64;
+    bytes: u32;
+    alignment: u16;
+}
+
+public data WireReferentRow [copy] {
+    id: u64;
+    identity: u32;
+    foreign_descriptor: bool;
+    abstract_opaque: bool;
+}
+
+public data WireAcceptedFact [copy] {
+    identity: [u8; 32];
+    vocabulary_marker: u16;
+    program_fingerprint: [u8; 32];
+    proof_bundle_fingerprint: [u8; 32];
+    machine_id: u64;
+    owner_kind: u8;
+    owner_id: u64;
+    obligation_id: u64;
+    prop_start: u32;
+    prop_len: u32;
+    has_scalar_receiving: bool;
+    recv_start: u32;
+    recv_len: u32;
+}
+
+public data WireAccessorOpRow [copy] {
+    boundary_id: u64;
+    kind: u8;
+}
+
+public data WireAccessViewFieldRow [copy] {
+    access_slot: u32;
+    view_field: u32;
+    schema_field: u32;
+    accessor_id: u64;
+    ops_start: u32;
+    ops_len: u32;
+}
+
+public data WireAccessViewPlanRow [copy] {
+    carrier: u64;
+    schema: u64;
+    view_identity: u32;
+    policy_identity: u32;
+    policy_plan_machine_identity: u32;
+    schema_identity: u32;
+    commitment: [u8; 32];
+    fields_start: u32;
+    fields_len: u32;
+}
+
+// --- Atomic encoders (atomic.rs:16-177) ---
+
+public machine encode_memory_ordering(
+    enc: @mutable |de|::DomainDigestEncoder,
+    ord: u8
+) -> bool {
+    transition ord < MEM_ORD_NONE || ord > MEM_ORD_GLOBAL {
+        true -> false,
+        _ -> {
+            |de|::dde_byte(enc, ord);
+            true
+        }
+    }
+}
+
+public machine encode_abstract_result(
+    enc: @mutable |de|::DomainDigestEncoder,
+    res: WireAbstractResult
+) -> bool {
+    |de|::dde_u64(enc, res.value_id);
+    |pi|::encode_scalar_type(enc, res.scalar_type)
+}
+
+public machine encode_atomic_event(
+    enc: @mutable |de|::DomainDigestEncoder,
+    evt: WireAtomicEvent,
+    loc_raw_bytes: @[u8],
+    outcome_raw_bytes: @[u8]
+) -> bool {
+    transition evt.kind == ATOMIC_EVT_FENCE {
+        true -> {
+            transition evt.fence_ord < ATOMIC_FENCE_RECEIVE || evt.fence_ord > ATOMIC_FENCE_RECEIVE_PUBLISH {
+                true -> false,
+                _ -> {
+                    |de|::dde_byte(enc, ATOMIC_EVT_FENCE);
+                    |de|::dde_byte(enc, evt.fence_ord);
+                    true
+                }
+            }
+        },
+        _ -> {
+            let s: u64 = evt.loc_raw_start as u64;
+            let l: u64 = evt.loc_raw_len as u64;
+            transition s > loc_raw_bytes.length || l > loc_raw_bytes.length - s {
+                true -> false,
+                _ -> {
+                    transition {
+                        evt.kind == ATOMIC_EVT_LOAD -> {
+                            |de|::dde_byte(enc, ATOMIC_EVT_LOAD);
+                            |de|::dde_u64(enc, evt.loc_root);
+                            |de|::dde_raw(enc, @loc_raw_bytes[s..s + l]);
+                            transition !encode_memory_ordering(enc, evt.ordering_a) {
+                                true -> false,
+                                _ -> encode_abstract_result(enc, evt.abstract_res)
+                            }
+                        },
+                        evt.kind == ATOMIC_EVT_STORE -> {
+                            |de|::dde_byte(enc, ATOMIC_EVT_STORE);
+                            |de|::dde_u64(enc, evt.loc_root);
+                            |de|::dde_raw(enc, @loc_raw_bytes[s..s + l]);
+                            transition !encode_memory_ordering(enc, evt.ordering_a) {
+                                true -> false,
+                                _ -> {
+                                    |de|::dde_u64(enc, evt.val_a);
+                                    true
+                                }
+                            }
+                        },
+                        evt.kind == ATOMIC_EVT_RMW -> {
+                            transition evt.rmw_op < ATOMIC_RMW_ADD || evt.rmw_op > ATOMIC_RMW_AND {
+                                true -> false,
+                                _ -> {
+                                    |de|::dde_byte(enc, ATOMIC_EVT_RMW);
+                                    |de|::dde_u64(enc, evt.loc_root);
+                                    |de|::dde_raw(enc, @loc_raw_bytes[s..s + l]);
+                                    |de|::dde_byte(enc, evt.rmw_op);
+                                    transition !encode_memory_ordering(enc, evt.ordering_a) {
+                                        true -> false,
+                                        _ -> {
+                                            |de|::dde_u64(enc, evt.val_a);
+                                            encode_abstract_result(enc, evt.abstract_res)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        evt.kind == ATOMIC_EVT_SWAP -> {
+                            |de|::dde_byte(enc, ATOMIC_EVT_SWAP);
+                            |de|::dde_u64(enc, evt.loc_root);
+                            |de|::dde_raw(enc, @loc_raw_bytes[s..s + l]);
+                            transition !encode_memory_ordering(enc, evt.ordering_a) {
+                                true -> false,
+                                _ -> {
+                                    |de|::dde_u64(enc, evt.val_a);
+                                    encode_abstract_result(enc, evt.abstract_res)
+                                }
+                            }
+                        },
+                        evt.kind == ATOMIC_EVT_CAS -> {
+                            |de|::dde_byte(enc, ATOMIC_EVT_CAS);
+                            |de|::dde_u64(enc, evt.loc_root);
+                            |de|::dde_raw(enc, @loc_raw_bytes[s..s + l]);
+                            transition !encode_memory_ordering(enc, evt.ordering_a) || !encode_memory_ordering(enc, evt.ordering_b) {
+                                true -> false,
+                                _ -> {
+                                    |de|::dde_u64(enc, evt.val_a);
+                                    |de|::dde_u64(enc, evt.val_b);
+                                    encode_abstract_result(enc, evt.abstract_res)
+                                }
+                            }
+                        },
+                        evt.kind == ATOMIC_EVT_CAS_ONCE -> {
+                            transition evt.cas_attempt < CAS_ATTEMPT_DECISIVE || evt.cas_attempt > CAS_ATTEMPT_SINGLE || evt.cas_obs < CAS_OBS_OBSERVING
+                                    || evt.cas_obs > CAS_OBS_NON_OBSERVING || evt.cas_outcome < CAS_OUTCOME_EXCHANGE || evt.cas_outcome > CAS_OUTCOME_TRY_EXCHANGE_ONCE {
+                                true -> false,
+                                _ -> {
+                                    |de|::dde_byte(enc, ATOMIC_EVT_CAS_ONCE);
+                                    |de|::dde_u64(enc, evt.loc_root);
+                                    |de|::dde_raw(enc, @loc_raw_bytes[s..s + l]);
+                                    transition !encode_memory_ordering(enc, evt.ordering_a) || !encode_memory_ordering(enc, evt.ordering_b) {
+                                        true -> false,
+                                        _ -> {
+                                            |de|::dde_u64(enc, evt.val_a);
+                                            |de|::dde_u64(enc, evt.val_b);
+                                            |de|::dde_raw(enc, outcome_raw_bytes);
+                                            |de|::dde_byte(enc, evt.cas_attempt);
+                                            |de|::dde_byte(enc, evt.cas_obs);
+                                            |de|::dde_byte(enc, evt.cas_outcome);
+                                            true
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine encode_residency_sources_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    sources: @[WireResidencySource],
+    idx: u64,
+    end: u64
+) -> bool
+    requires idx <= end
+    requires end <= sources.length
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> true,
+        _ -> {
+            let src: WireResidencySource = sources[idx];
+            transition {
+                src.kind == RES_SRC_INITIAL -> {
+                    |de|::dde_byte(enc, RES_SRC_INITIAL);
+                    encode_residency_sources_loop(enc, sources, idx + 1u64, end)
+                },
+                src.kind == RES_SRC_WRITE || src.kind == RES_SRC_AFTER_EFFECT -> {
+                    |de|::dde_byte(enc, src.kind);
+                    |de|::dde_u64(enc, src.operation_id);
+                    encode_residency_sources_loop(enc, sources, idx + 1u64, end)
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine encode_atomic_residency_edge(
+    enc: @mutable |de|::DomainDigestEncoder,
+    edge: WireResidencyEdge,
+    sources: @[WireResidencySource]
+) -> bool {
+    transition {
+        edge.kind == RES_EDGE_NONE || edge.kind == RES_EDGE_INITIAL -> {
+            |de|::dde_byte(enc, edge.kind);
+            true
+        },
+        edge.kind == RES_EDGE_WRITE || edge.kind == RES_EDGE_AFTER_EFFECT -> {
+            |de|::dde_byte(enc, edge.kind);
+            |de|::dde_u64(enc, edge.operation_id);
+            true
+        },
+        edge.kind == RES_EDGE_ALTERNATIVES -> {
+            let s: u64 = edge.sources_start as u64;
+            let l: u64 = edge.sources_len as u64;
+            transition s > sources.length || l > sources.length - s {
+                true -> false,
+                _ -> {
+                    |de|::dde_byte(enc, RES_EDGE_ALTERNATIVES);
+                    |de|::dde_u64(enc, l);
+                    encode_residency_sources_loop(enc, sources, s, s + l)
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+// --- Packed SIMD & scalar op encoders (operation_encoding.rs:176-903) ---
+
+machine packed_int_unary_has_imm(
+    tag: u8
+) -> bool {
+    tag == 0u8 || tag == 7u8 || tag == 15u8 || tag == 20u8 || tag == 21u8 || tag == 23u8 || tag == 24u8 || tag == 25u8 || tag == 26u8 || tag == 29u8
+        || tag == 30u8 || tag == 31u8 || tag == 32u8 || tag == 33u8 || tag == 36u8 || tag == 37u8 || tag == 38u8 || tag == 41u8 || tag == 71u8
+        || tag == 73u8
+}
+
+public machine encode_packed_int_unary(
+    enc: @mutable |de|::DomainDigestEncoder,
+    tag: u8,
+    imm: u8
+) -> bool {
+    transition tag > 81u8 {
+        true -> false,
+        _ -> {
+            |de|::dde_byte(enc, tag);
+            encode_imm_if_needed(enc, packed_int_unary_has_imm(tag), imm);
+            true
+        }
+    }
+}
+
+machine encode_imm_if_needed(
+    enc: @mutable |de|::DomainDigestEncoder,
+    needed: bool,
+    imm: u8
+) {
+    transition needed {
+        true -> |de|::dde_byte(enc, imm),
+        _ -> {}
+    }
+}
+
+public machine encode_packed_int_binary(
+    enc: @mutable |de|::DomainDigestEncoder,
+    tag: u8,
+    imm: u8,
+    shuffle_lanes: [u8; 8]
+) -> bool {
+    transition tag > 157u8 {
+        true -> false,
+        _ -> {
+            |de|::dde_byte(enc, tag);
+            transition {
+                tag == 2u8 -> {
+                    |de|::dde_raw(enc, @shuffle_lanes[..]);
+                    true
+                },
+                tag == 67u8 || tag == 148u8 || tag == 149u8 -> {
+                    |de|::dde_byte(enc, imm);
+                    true
+                },
+                _ -> true
+            }
+        }
+    }
+}
+
+public machine encode_packed_float_unary(
+    enc: @mutable |de|::DomainDigestEncoder,
+    tag: u8,
+    control: u8
+) -> bool {
+    transition tag > 26u8 {
+        true -> false,
+        _ -> {
+            |de|::dde_byte(enc, tag);
+            encode_imm_if_needed(enc, tag == 7u8, control);
+            true
+        }
+    }
+}
+
+public machine encode_packed_float_binary(
+    enc: @mutable |de|::DomainDigestEncoder,
+    tag: u8
+) -> bool {
+    transition tag > 26u8 || tag == 3u8 || tag == 7u8 {
+        true -> false,
+        _ -> {
+            |de|::dde_byte(enc, tag);
+            true
+        }
+    }
+}
+
+public machine encode_packed_int_ternary(
+    enc: @mutable |de|::DomainDigestEncoder,
+    tag: u8
+) -> bool {
+    transition tag > 9u8 {
+        true -> false,
+        _ -> {
+            |de|::dde_byte(enc, tag);
+            true
+        }
+    }
+}
+
+public machine encode_packed_float_ternary(
+    enc: @mutable |de|::DomainDigestEncoder,
+    tag: u8
+) -> bool {
+    transition tag != 0u8 && tag != 3u8 && tag != 5u8 && tag != 6u8 && tag != 7u8 {
+        true -> false,
+        _ -> {
+            |de|::dde_byte(enc, tag);
+            true
+        }
+    }
+}
+
+public machine encode_int_arithmetic(
+    enc: @mutable |de|::DomainDigestEncoder,
+    arith: WireIntArithmetic
+) -> bool {
+    transition arith.operator > ARITH_OP_REM || arith.policy > OVERFLOW_SATURATING {
+        true -> false,
+        _ -> {
+            |de|::dde_byte(enc, arith.operator);
+            |de|::dde_byte(enc, arith.policy);
+            encode_opt_u64(enc, arith.has_obligation, arith.obligation_id);
+            true
+        }
+    }
+}
+
+machine encode_opt_u64(
+    enc: @mutable |de|::DomainDigestEncoder,
+    some: bool,
+    val: u64
+) {
+    transition some {
+        true -> {
+            |de|::dde_byte(enc, 1u8);
+            |de|::dde_u64(enc, val);
+        },
+        _ -> |de|::dde_byte(enc, 0u8)
+    }
+}
+
+public machine encode_element_view_region(
+    enc: @mutable |de|::DomainDigestEncoder,
+    kind: u8,
+    arg0: u64,
+    arg1: u64,
+    arg2: u64
+) -> bool {
+    transition {
+        kind == EV_REGION_WHOLE_COLLECTION -> {
+            |de|::dde_byte(enc, EV_REGION_WHOLE_COLLECTION);
+            true
+        },
+        kind == EV_REGION_WHOLE_REPR -> {
+            |de|::dde_byte(enc, EV_REGION_WHOLE_REPR);
+            |de|::dde_u64(enc, arg0);
+            |de|::dde_u64(enc, arg1);
+            true
+        },
+        kind == EV_REGION_REPR_BYTES -> {
+            |de|::dde_byte(enc, EV_REGION_REPR_BYTES);
+            |de|::dde_u64(enc, arg0);
+            |de|::dde_u64(enc, arg1);
+            |de|::dde_u64(enc, arg2);
+            true
+        },
+        _ -> false
+    }
+}
+
+machine encode_ram_fields_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    fields: @[WireRamFieldCodec],
+    idx: u64,
+    end: u64
+) -> bool
+    requires idx <= end
+    requires end <= fields.length
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> true,
+        _ -> {
+            let f: WireRamFieldCodec = fields[idx];
+            |de|::dde_u32(enc, f.access_slot);
+            |de|::dde_u64(enc, f.source_field);
+            |de|::dde_u64(enc, f.byte_offset);
+            |de|::dde_u16(enc, f.transfer_width_bits);
+            transition f.is_structural {
+                true -> {
+                    |de|::dde_byte(enc, 255u8);
+                    |de|::dde_u64(enc, f.structural_type);
+                    encode_ram_fields_loop(enc, fields, idx + 1u64, end)
+                },
+                _ -> {
+                    transition !|pi|::encode_scalar_type(enc, f.logical_scalar) || !|pi|::encode_scalar_type(enc, f.stored_scalar) {
+                        true -> false,
+                        _ -> encode_ram_fields_loop(enc, fields, idx + 1u64, end)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_access_ref_backing(
+    enc: @mutable |de|::DomainDigestEncoder,
+    b: WireAccessRefBacking,
+    fields: @[WireRamFieldCodec]
+) -> bool {
+    transition {
+        b.kind == ACCESS_BACKING_ORDINARY_RAM -> {
+            let s: u64 = b.fields_start as u64;
+            let l: u64 = b.fields_len as u64;
+            transition s > fields.length || l > fields.length - s {
+                true -> false,
+                _ -> {
+                    |de|::dde_byte(enc, ACCESS_BACKING_ORDINARY_RAM);
+                    |de|::dde_u64(enc, b.schema);
+                    |de|::dde_u64(enc, b.carrier);
+                    |de|::dde_u64(enc, b.source_byte_length);
+                    |de|::dde_u64(enc, b.base_modulus);
+                    |de|::dde_u64(enc, b.base_residue);
+                    |de|::dde_u64(enc, l);
+                    encode_ram_fields_loop(enc, fields, s, s + l)
+                }
+            }
+        },
+        b.kind == ACCESS_BACKING_RESIDENT -> {
+            |de|::dde_byte(enc, ACCESS_BACKING_RESIDENT);
+            |de|::dde_u64(enc, b.owner);
+            |de|::dde_u64(enc, b.schema);
+            |de|::dde_u64(enc, b.carrier);
+            |de|::dde_u64(enc, b.role_base);
+            |de|::dde_u64(enc, b.role_length);
+            |de|::dde_u64(enc, b.role_granted);
+            |de|::dde_u64(enc, b.role_resident);
+            |de|::dde_raw(enc, @b.slot_commitment[..]);
+            true
+        },
+        b.kind == ACCESS_BACKING_BORROWED_EXTENT -> {
+            |de|::dde_byte(enc, ACCESS_BACKING_BORROWED_EXTENT);
+            |de|::dde_u64(enc, b.owner);
+            |de|::dde_u64(enc, b.schema);
+            |de|::dde_u64(enc, b.carrier);
+            |de|::dde_u64(enc, b.role_base);
+            |de|::dde_u64(enc, b.role_length);
+            |de|::dde_u64(enc, b.role_granted);
+            |de|::dde_raw(enc, @b.slot_commitment[..]);
+            true
+        },
+        _ -> false
+    }
+}
+
+// --- Unit encoding: accepted facts, structural inputs, access-view plans (unit_encoding.rs) ---
+
+public machine encode_accepted_obligation_fact(
+    enc: @mutable |de|::DomainDigestEncoder,
+    fact: WireAcceptedFact,
+    prop_pool: @[u8],
+    recv_pool: @[u8]
+) -> bool {
+    let ps: u64 = fact.prop_start as u64;
+    let pl: u64 = fact.prop_len as u64;
+    let rs: u64 = fact.recv_start as u64;
+    let rl: u64 = fact.recv_len as u64;
+    transition fact.owner_kind > |iu|::FACT_OWNER_TERMINATOR || ps > prop_pool.length || pl > prop_pool.length - ps || (fact.has_scalar_receiving
+            && (rs > recv_pool.length || rl > recv_pool.length - rs)) {
+        true -> false,
+        _ -> {
+            |de|::dde_raw(enc, @fact.identity[..]);
+            |de|::dde_u16(enc, fact.vocabulary_marker);
+            |de|::dde_raw(enc, @fact.program_fingerprint[..]);
+            |de|::dde_raw(enc, @fact.proof_bundle_fingerprint[..]);
+            |de|::dde_u64(enc, fact.machine_id);
+            |de|::dde_byte(enc, fact.owner_kind);
+            |de|::dde_u64(enc, fact.owner_id);
+            |de|::dde_u64(enc, fact.obligation_id);
+            |de|::dde_bytes(enc, @prop_pool[ps..ps + pl]);
+            transition fact.has_scalar_receiving {
+                true -> {
+                    |de|::dde_byte(enc, 1u8);
+                    |de|::dde_bytes(enc, @recv_pool[rs..rs + rl]);
+                    true
+                },
+                _ -> {
+                    |de|::dde_byte(enc, 0u8);
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine encode_seq_bounds_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    rows: @[WireOwnedSeqBound],
+    idx: u64
+)
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx >= rows.length {
+        true -> {},
+        _ -> {
+            let r: WireOwnedSeqBound = rows[idx];
+            |de|::dde_u64(enc, r.type_id);
+            |de|::dde_u64(enc, r.bound);
+            encode_seq_bounds_loop(enc, rows, idx + 1u64)
+        }
+    }
+}
+
+machine encode_u64_ids_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    ids: @[u64],
+    idx: u64
+)
+    requires idx <= ids.length
+    terminates by ids.length - idx
+{
+    transition idx >= ids.length {
+        true -> {},
+        _ -> {
+            |de|::dde_u64(enc, ids[idx]);
+            encode_u64_ids_loop(enc, ids, idx + 1u64)
+        }
+    }
+}
+
+machine encode_exec_owners_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    rows: @[WireExecOwner],
+    idx: u64
+)
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx >= rows.length {
+        true -> {},
+        _ -> {
+            let r: WireExecOwner = rows[idx];
+            |de|::dde_u64(enc, r.type_id);
+            |de|::dde_u32(enc, r.bytes);
+            |de|::dde_u16(enc, r.alignment);
+            encode_exec_owners_loop(enc, rows, idx + 1u64)
+        }
+    }
+}
+
+machine encode_referents_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    rows: @[WireReferentRow],
+    idx: u64
+)
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx >= rows.length {
+        true -> {},
+        _ -> {
+            let r: WireReferentRow = rows[idx];
+            |de|::dde_u64(enc, r.id);
+            |de|::dde_u32(enc, r.identity);
+            |de|::dde_bool(enc, r.foreign_descriptor);
+            |de|::dde_bool(enc, r.abstract_opaque);
+            encode_referents_loop(enc, rows, idx + 1u64)
+        }
+    }
+}
+
+public machine encode_unit_structural_inputs(
+    enc: @mutable |de|::DomainDigestEncoder,
+    seq_bounds: @[WireOwnedSeqBound],
+    package_witnesses: @[u64],
+    exec_owners: @[WireExecOwner],
+    referents: @[WireReferentRow],
+    quotient_bytes: @[u8]
+) {
+    |de|::dde_u64(enc, seq_bounds.length);
+    encode_seq_bounds_loop(enc, seq_bounds, 0u64);
+    |de|::dde_u64(enc, package_witnesses.length);
+    encode_u64_ids_loop(enc, package_witnesses, 0u64);
+    |de|::dde_u64(enc, exec_owners.length);
+    encode_exec_owners_loop(enc, exec_owners, 0u64);
+    |de|::dde_u64(enc, referents.length);
+    encode_referents_loop(enc, referents, 0u64);
+    |de|::dde_bytes(enc, quotient_bytes);
+}
+
+machine encode_accessor_ops_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    ops: @[WireAccessorOpRow],
+    idx: u64,
+    end: u64
+) -> bool
+    requires idx <= end
+    requires end <= ops.length
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> true,
+        _ -> {
+            let op: WireAccessorOpRow = ops[idx];
+            transition op.kind > ACCESSOR_SWAP {
+                true -> false,
+                _ -> {
+                    |de|::dde_u64(enc, op.boundary_id);
+                    |de|::dde_byte(enc, op.kind);
+                    encode_accessor_ops_loop(enc, ops, idx + 1u64, end)
+                }
+            }
+        }
+    }
+}
+
+machine encode_access_view_fields_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    fields: @[WireAccessViewFieldRow],
+    ops: @[WireAccessorOpRow],
+    idx: u64,
+    end: u64
+) -> bool
+    requires idx <= end
+    requires end <= fields.length
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> true,
+        _ -> {
+            let f: WireAccessViewFieldRow = fields[idx];
+            let s: u64 = f.ops_start as u64;
+            let l: u64 = f.ops_len as u64;
+            transition s > ops.length || l > ops.length - s {
+                true -> false,
+                _ -> {
+                    |de|::dde_u32(enc, f.access_slot);
+                    |de|::dde_u32(enc, f.view_field);
+                    |de|::dde_u32(enc, f.schema_field);
+                    |de|::dde_u64(enc, f.accessor_id);
+                    |de|::dde_u64(enc, l);
+                    transition !encode_accessor_ops_loop(enc, ops, s, s + l) {
+                        true -> false,
+                        _ -> encode_access_view_fields_loop(enc, fields, ops, idx + 1u64, end)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine encode_access_view_plans_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    plans: @[WireAccessViewPlanRow],
+    fields: @[WireAccessViewFieldRow],
+    ops: @[WireAccessorOpRow],
+    idx: u64
+) -> bool
+    requires idx <= plans.length
+    terminates by plans.length - idx
+{
+    transition idx >= plans.length {
+        true -> true,
+        _ -> {
+            let p: WireAccessViewPlanRow = plans[idx];
+            let s: u64 = p.fields_start as u64;
+            let l: u64 = p.fields_len as u64;
+            transition s > fields.length || l > fields.length - s {
+                true -> false,
+                _ -> {
+                    |de|::dde_u64(enc, p.carrier);
+                    |de|::dde_u64(enc, p.schema);
+                    |de|::dde_u32(enc, p.view_identity);
+                    |de|::dde_u32(enc, p.policy_identity);
+                    |de|::dde_u32(enc, p.policy_plan_machine_identity);
+                    |de|::dde_u32(enc, p.schema_identity);
+                    |de|::dde_raw(enc, @p.commitment[..]);
+                    |de|::dde_u64(enc, l);
+                    transition !encode_access_view_fields_loop(enc, fields, ops, s, s + l) {
+                        true -> false,
+                        _ -> encode_access_view_plans_loop(enc, plans, fields, ops, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_access_view_plans(
+    enc: @mutable |de|::DomainDigestEncoder,
+    plans: @[WireAccessViewPlanRow],
+    fields: @[WireAccessViewFieldRow],
+    ops: @[WireAccessorOpRow]
+) -> bool {
+    |de|::dde_u64(enc, plans.length);
+    encode_access_view_plans_loop(enc, plans, fields, ops, 0u64)
+}
+
+public machine init_abstract_functions_digest(
+    enc: @mutable |de|::DomainDigestEncoder
+) {
+    let domain: [u8; 28] = "omega.abstract-functions.v1\0";
+    |de|::dde_init(enc, @domain[..]);
+}

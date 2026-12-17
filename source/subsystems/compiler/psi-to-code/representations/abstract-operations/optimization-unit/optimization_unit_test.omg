@@ -6,6 +6,7 @@ use graph_queries.omg as gq;
 use seed_construction.omg as sc;
 use identity_and_unoptimized.omg as iu;
 use proposition_identity.omg as pi;
+use operation_and_unit_identity.omg as oui;
 
 public data OuTestBufs {
     sets: |dom|::DominatorSets;
@@ -1292,4 +1293,337 @@ public machine test_proposition_and_scalar_term_identity_codecs(
         @mutable work_stack[..],
         64u64
     ));
+}
+
+public machine test_atomic_and_operation_identity_codecs(
+    bufs: @mutable OuTestBufs
+)
+    satisfies OptimizationUnitTests::run
+    crashes? Trap
+{
+    let dom: [u8; 4] = [65u8, 84u8, 79u8, 77u8];
+    let u64_t: |pi|::WireIntType = |pi|::WireIntType { carrier: |iu|::CARRIER_FIXED, is_signed: false, bits: 64u16 };
+    let sc_u64: |pi|::WireScalarType = |pi|::WireScalarType {
+        kind: |pi|::SCALAR_INTEGER,
+        int_type: u64_t,
+        float_fmt: 0u8,
+        callable_contract: 0u64
+    };
+    let ares: |oui|::WireAbstractResult = |oui|::WireAbstractResult { value_id: 7u64, scalar_type: sc_u64 };
+    let loc_bytes: [u8; 2] = [1u8, 2u8];
+    let out_bytes: [u8; 3] = [3u8, 4u8, 5u8];
+
+    // 1. Atomic events: CAS_ONCE vs Fence + invalid ordering negative twins.
+    let evt_cas: |oui|::WireAtomicEvent = |oui|::WireAtomicEvent {
+        kind: |oui|::ATOMIC_EVT_CAS_ONCE,
+        loc_root: 11u64,
+        loc_raw_start: 0u32,
+        loc_raw_len: 2u32,
+        rmw_op: 0u8,
+        ordering_a: |oui|::MEM_ORD_RECEIVE_PUBLISH,
+        ordering_b: |oui|::MEM_ORD_RECEIVE,
+        val_a: 1u64,
+        val_b: 2u64,
+        abstract_res: ares,
+        cas_attempt: |oui|::CAS_ATTEMPT_SINGLE,
+        cas_obs: |oui|::CAS_OBS_OBSERVING,
+        cas_outcome: |oui|::CAS_OUTCOME_TRY_EXCHANGE_ONCE,
+        fence_ord: 0u8
+    };
+    let evt_fence: |oui|::WireAtomicEvent = |oui|::WireAtomicEvent {
+        kind: |oui|::ATOMIC_EVT_FENCE,
+        loc_root: 0u64,
+        loc_raw_start: 0u32,
+        loc_raw_len: 0u32,
+        rmw_op: 0u8,
+        ordering_a: 0u8,
+        ordering_b: 0u8,
+        val_a: 0u64,
+        val_b: 0u64,
+        abstract_res: ares,
+        cas_attempt: 0u8,
+        cas_obs: 0u8,
+        cas_outcome: 0u8,
+        fence_ord: |oui|::ATOMIC_FENCE_PUBLISH
+    };
+    let evt_bad: |oui|::WireAtomicEvent = |oui|::WireAtomicEvent {
+        kind: |oui|::ATOMIC_EVT_FENCE,
+        loc_root: 0u64,
+        loc_raw_start: 0u32,
+        loc_raw_len: 0u32,
+        rmw_op: 0u8,
+        ordering_a: 0u8,
+        ordering_b: 0u8,
+        val_a: 0u64,
+        val_b: 0u64,
+        abstract_res: ares,
+        cas_attempt: 0u8,
+        cas_obs: 0u8,
+        cas_outcome: 0u8,
+        fence_ord: 99u8
+    };
+    |de|::dde_init(@mutable bufs.enc, @dom[..]);
+    require_ok(|oui|::encode_atomic_event(@mutable bufs.enc, evt_cas, @loc_bytes[..], @out_bytes[..]));
+    let da1: [u8; 32] = |de|::dde_finish(@bufs.enc);
+    |de|::dde_init(@mutable bufs.enc, @dom[..]);
+    require_ok(|oui|::encode_atomic_event(@mutable bufs.enc, evt_fence, @loc_bytes[..], @out_bytes[..]));
+    require_ok(!ou_digests_equal(da1, |de|::dde_finish(@bufs.enc)));
+    require_ok(!|oui|::encode_atomic_event(@mutable bufs.enc, evt_bad, @loc_bytes[..], @out_bytes[..]));
+
+    // 2. Atomic residency edge with alternatives.
+    let res_srcs: [|oui|::WireResidencySource; 2] = [
+        |oui|::WireResidencySource { kind: |oui|::RES_SRC_INITIAL, operation_id: 0u64 },
+        |oui|::WireResidencySource { kind: |oui|::RES_SRC_WRITE, operation_id: 42u64 }
+    ];
+    let edge_alt: |oui|::WireResidencyEdge = |oui|::WireResidencyEdge {
+        kind: |oui|::RES_EDGE_ALTERNATIVES,
+        operation_id: 0u64,
+        sources_start: 0u32,
+        sources_len: 2u32
+    };
+    let edge_bad: |oui|::WireResidencyEdge = |oui|::WireResidencyEdge {
+        kind: |oui|::RES_EDGE_ALTERNATIVES,
+        operation_id: 0u64,
+        sources_start: 0u32,
+        sources_len: 5u32
+    };
+    require_ok(|oui|::encode_atomic_residency_edge(@mutable bufs.enc, edge_alt, @res_srcs[..]));
+    require_ok(!|oui|::encode_atomic_residency_edge(@mutable bufs.enc, edge_bad, @res_srcs[..]));
+
+    // 3. Packed SIMD, arithmetic, element-view region, and access-ref backing codecs.
+    let lanes: [u8; 8] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8];
+    require_ok(|oui|::encode_packed_int_unary(@mutable bufs.enc, 31u8, 0xe4u8));
+    require_ok(!|oui|::encode_packed_int_unary(@mutable bufs.enc, 99u8, 0u8));
+    require_ok(|oui|::encode_packed_int_binary(@mutable bufs.enc, 2u8, 0u8, lanes));
+    require_ok(|oui|::encode_packed_int_binary(@mutable bufs.enc, 149u8, 3u8, lanes));
+    require_ok(!|oui|::encode_packed_int_binary(@mutable bufs.enc, 200u8, 0u8, lanes));
+    require_ok(|oui|::encode_packed_float_unary(@mutable bufs.enc, 7u8, 0x1bu8));
+    require_ok(|oui|::encode_packed_float_binary(@mutable bufs.enc, 26u8));
+    require_ok(!|oui|::encode_packed_float_binary(@mutable bufs.enc, 3u8));
+    require_ok(|oui|::encode_packed_int_ternary(@mutable bufs.enc, 9u8));
+    require_ok(|oui|::encode_packed_float_ternary(@mutable bufs.enc, 7u8));
+    require_ok(!|oui|::encode_packed_float_ternary(@mutable bufs.enc, 2u8));
+
+    let arith: |oui|::WireIntArithmetic = |oui|::WireIntArithmetic {
+        operator: |oui|::ARITH_OP_ADD,
+        policy: |oui|::OVERFLOW_EXACT,
+        has_obligation: true,
+        obligation_id: 5u64
+    };
+    require_ok(|oui|::encode_int_arithmetic(@mutable bufs.enc, arith));
+    require_ok(|oui|::encode_element_view_region(@mutable bufs.enc, |oui|::EV_REGION_REPR_BYTES, 1u64, 2u64, 3u64));
+    require_ok(!|oui|::encode_element_view_region(@mutable bufs.enc, 9u8, 0u64, 0u64, 0u64));
+
+    let z32: [u8; 32] = [
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        24u8,
+        25u8,
+        26u8,
+        27u8,
+        28u8,
+        29u8,
+        30u8,
+        31u8,
+        32u8
+    ];
+    let ram_fields: [|oui|::WireRamFieldCodec; 2] = [
+        |oui|::WireRamFieldCodec {
+            access_slot: 0u32,
+            source_field: 1u64,
+            byte_offset: 0u64,
+            transfer_width_bits: 64u16,
+            is_structural: false,
+            logical_scalar: sc_u64,
+            stored_scalar: sc_u64,
+            structural_type: 0u64
+        },
+        |oui|::WireRamFieldCodec {
+            access_slot: 1u32,
+            source_field: 2u64,
+            byte_offset: 8u64,
+            transfer_width_bits: 64u16,
+            is_structural: true,
+            logical_scalar: sc_u64,
+            stored_scalar: sc_u64,
+            structural_type: 99u64
+        }
+    ];
+    let backing_ram: |oui|::WireAccessRefBacking = |oui|::WireAccessRefBacking {
+        kind: |oui|::ACCESS_BACKING_ORDINARY_RAM,
+        owner: 0u64,
+        schema: 10u64,
+        carrier: 20u64,
+        source_byte_length: 16u64,
+        base_modulus: 8u64,
+        base_residue: 0u64,
+        fields_start: 0u32,
+        fields_len: 2u32,
+        role_base: 0u64,
+        role_length: 0u64,
+        role_granted: 0u64,
+        role_resident: 0u64,
+        slot_commitment: z32
+    };
+    let backing_res: |oui|::WireAccessRefBacking = |oui|::WireAccessRefBacking {
+        kind: |oui|::ACCESS_BACKING_RESIDENT,
+        owner: 1u64,
+        schema: 10u64,
+        carrier: 20u64,
+        source_byte_length: 0u64,
+        base_modulus: 0u64,
+        base_residue: 0u64,
+        fields_start: 0u32,
+        fields_len: 0u32,
+        role_base: 2u64,
+        role_length: 3u64,
+        role_granted: 4u64,
+        role_resident: 5u64,
+        slot_commitment: z32
+    };
+    |de|::dde_init(@mutable bufs.enc, @dom[..]);
+    require_ok(|oui|::encode_access_ref_backing(@mutable bufs.enc, backing_ram, @ram_fields[..]));
+    let db1: [u8; 32] = |de|::dde_finish(@bufs.enc);
+    |de|::dde_init(@mutable bufs.enc, @dom[..]);
+    require_ok(|oui|::encode_access_ref_backing(@mutable bufs.enc, backing_res, @ram_fields[..]));
+    require_ok(!ou_digests_equal(db1, |de|::dde_finish(@bufs.enc)));
+}
+
+public machine test_unit_facts_and_access_view_plans_codecs(
+    bufs: @mutable OuTestBufs
+)
+    satisfies OptimizationUnitTests::run
+    crashes? Trap
+{
+    let z32: [u8; 32] = [
+        11u8,
+        22u8,
+        33u8,
+        44u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        24u8,
+        25u8,
+        26u8,
+        27u8,
+        28u8,
+        29u8,
+        30u8,
+        31u8,
+        32u8
+    ];
+    let prop_pool: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let recv_pool: [u8; 2] = [9u8, 8u8];
+    let fact_with: |oui|::WireAcceptedFact = |oui|::WireAcceptedFact {
+        identity: z32,
+        vocabulary_marker: 5u16,
+        program_fingerprint: z32,
+        proof_bundle_fingerprint: z32,
+        machine_id: 1u64,
+        owner_kind: |iu|::FACT_OWNER_OPERATION,
+        owner_id: 10u64,
+        obligation_id: 20u64,
+        prop_start: 0u32,
+        prop_len: 4u32,
+        has_scalar_receiving: true,
+        recv_start: 0u32,
+        recv_len: 2u32
+    };
+    let fact_without: |oui|::WireAcceptedFact = |oui|::WireAcceptedFact {
+        identity: z32,
+        vocabulary_marker: 5u16,
+        program_fingerprint: z32,
+        proof_bundle_fingerprint: z32,
+        machine_id: 1u64,
+        owner_kind: |iu|::FACT_OWNER_OPERATION,
+        owner_id: 10u64,
+        obligation_id: 20u64,
+        prop_start: 0u32,
+        prop_len: 4u32,
+        has_scalar_receiving: false,
+        recv_start: 0u32,
+        recv_len: 0u32
+    };
+    let fact_bad: |oui|::WireAcceptedFact = |oui|::WireAcceptedFact {
+        identity: z32,
+        vocabulary_marker: 5u16,
+        program_fingerprint: z32,
+        proof_bundle_fingerprint: z32,
+        machine_id: 1u64,
+        owner_kind: 99u8,
+        owner_id: 10u64,
+        obligation_id: 20u64,
+        prop_start: 0u32,
+        prop_len: 4u32,
+        has_scalar_receiving: false,
+        recv_start: 0u32,
+        recv_len: 0u32
+    };
+    |oui|::init_abstract_functions_digest(@mutable bufs.enc);
+    require_ok(|oui|::encode_accepted_obligation_fact(@mutable bufs.enc, fact_with, @prop_pool[..], @recv_pool[..]));
+    let df1: [u8; 32] = |de|::dde_finish(@bufs.enc);
+    |oui|::init_abstract_functions_digest(@mutable bufs.enc);
+    require_ok(|oui|::encode_accepted_obligation_fact(@mutable bufs.enc, fact_without, @prop_pool[..], @recv_pool[..]));
+    require_ok(!ou_digests_equal(df1, |de|::dde_finish(@bufs.enc)));
+    require_ok(!|oui|::encode_accepted_obligation_fact(@mutable bufs.enc, fact_bad, @prop_pool[..], @recv_pool[..]));
+
+    // Structural inputs + access view plans.
+    let bounds: [|oui|::WireOwnedSeqBound; 1] = [|oui|::WireOwnedSeqBound { type_id: 1u64, bound: 64u64 }];
+    let witnesses: [u64; 2] = [3u64, 4u64];
+    let owners: [|oui|::WireExecOwner; 1] = [|oui|::WireExecOwner { type_id: 2u64, bytes: 16u32, alignment: 8u16 }];
+    let refs: [|oui|::WireReferentRow; 1] = [|oui|::WireReferentRow { id: 5u64, identity: 6u32, foreign_descriptor: true, abstract_opaque: false }];
+    let ops: [|oui|::WireAccessorOpRow; 2] = [
+        |oui|::WireAccessorOpRow { boundary_id: 100u64, kind: |oui|::ACCESSOR_READ },
+        |oui|::WireAccessorOpRow { boundary_id: 101u64, kind: |oui|::ACCESSOR_SWAP }
+    ];
+    let bad_ops: [|oui|::WireAccessorOpRow; 1] = [|oui|::WireAccessorOpRow { boundary_id: 100u64, kind: 99u8 }];
+    let fields: [|oui|::WireAccessViewFieldRow; 1] = [|oui|::WireAccessViewFieldRow { access_slot: 0u32, view_field: 1u32, schema_field: 2u32, accessor_id: 7u64, ops_start: 0u32, ops_len: 2u32 }];
+    let plans: [|oui|::WireAccessViewPlanRow; 1] = [|oui|::WireAccessViewPlanRow { carrier: 10u64, schema: 20u64, view_identity: 1u32, policy_identity: 2u32, policy_plan_machine_identity: 3u32, schema_identity: 4u32, commitment: z32, fields_start: 0u32, fields_len: 1u32 }];
+    |oui|::init_abstract_functions_digest(@mutable bufs.enc);
+    |oui|::encode_unit_structural_inputs(@mutable bufs.enc, @bounds[..], @witnesses[..], @owners[..], @refs[..], @prop_pool[..]);
+    require_ok(|oui|::encode_access_view_plans(@mutable bufs.enc, @plans[..], @fields[..], @ops[..]));
+    let dv1: [u8; 32] = |de|::dde_finish(@bufs.enc);
+    require_ok(dv1[0u64] != 0u8 || dv1[1u64] != 0u8);
+
+    // Negative twin: invalid accessor op kind fails closed.
+    let bad_fields: [|oui|::WireAccessViewFieldRow; 1] = [|oui|::WireAccessViewFieldRow { access_slot: 0u32, view_field: 1u32, schema_field: 2u32, accessor_id: 7u64, ops_start: 0u32, ops_len: 1u32 }];
+    require_ok(!|oui|::encode_access_view_plans(@mutable bufs.enc, @plans[..], @bad_fields[..], @bad_ops[..]));
 }
