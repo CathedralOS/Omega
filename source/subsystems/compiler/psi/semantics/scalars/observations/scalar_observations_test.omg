@@ -3,6 +3,7 @@
 // inline alignment chain tracking.
 
 use scalar_observations.omg as so;
+use observation_entrypoints.omg as oe;
 
 public trait PsiSemanticsScalarObservationsTests {
     machine run()
@@ -406,4 +407,42 @@ machine test_alignment_bounds_and_inline_chain()
     assert_true(prop_bounded.has_fact && prop_bounded.minimum == 4u64 && prop_bounded.has_maximum && prop_bounded.maximum == 16u64);
     assert_true(prop_lower.has_fact && prop_lower.minimum == 8u64 && !prop_lower.has_maximum);
     assert_true(obs_bound.has_fact && obs_bound.minimum == 1u64 && !obs_bound.has_maximum);
+}
+
+public machine test_wired_scalar_observations_subpackages()
+    satisfies PsiSemanticsScalarObservationsTests::run
+    crashes? Trap
+{
+    // 1. arrays (`psi_semantics_scalar_arrays`)
+    assert_true(|oe|::obs_is_plain_packed_array_type(true, false, false, false, false, false));
+    assert_true(!|oe|::obs_is_plain_packed_array_type(true, false, true, false, false, false));
+
+    // 2. evaluation-roots (`scalar_evaluation_roots`)
+    assert_true(|oe|::obs_lookup_single_boundary_machine(10u64, 7u64, 10u64) == 7u64);
+    assert_true(|oe|::obs_lookup_single_boundary_machine(10u64, 7u64, 99u64) != 7u64);
+
+    // 3. ordering (`scalar_ordering`)
+    assert_true(|oe|::obs_relation_negated_involutive(3u64, 8u64, true));
+    assert_true(|oe|::obs_relation_negated_involutive(3u64, 8u64, false));
+
+    // 4. origins (`psi_semantics_scalar_origins`)
+    assert_true(|oe|::obs_single_provider_edge_status(1u64, 2u64, 1u64, 2u64) == 0u8);
+    assert_true(|oe|::obs_single_provider_edge_status(1u64, 2u64, 1u64, 99u64) != 0u8);
+
+    // 5. producers (`psi_semantics_scalar_producers`)
+    assert_true(|oe|::obs_float_source_matches_empty(0u32));
+    assert_true(!|oe|::obs_float_source_matches_empty(5u32));
+
+    // 6. qualifications (`psi_semantics_scalar_qualifications`)
+    assert_true(|oe|::obs_known_alignment_and_reading_borrow(true, 8u64, 8u64, 1u8) == 8u64);
+    assert_true(|oe|::obs_known_alignment_and_reading_borrow(true, 8u64, 8u64, 0u8) == 0u64);
+    assert_true(|oe|::obs_known_alignment_and_reading_borrow(true, 4u64, 8u64, 1u8) == 0u64);
+
+    // 7. requirements (`psi_semantics_scalar_requirements`)
+    assert_true(|oe|::obs_scalar_field_needs_init_evidence(5u8));
+    assert_true(!|oe|::obs_scalar_field_needs_init_evidence(0u8));
+
+    // 8. target-ranges (`psi_semantics_scalar_target_ranges`)
+    assert_true(|oe|::obs_prop_is_reflexive_tautology(2u8, 4u64, 4u64));
+    assert_true(!|oe|::obs_prop_is_reflexive_tautology(2u8, 4u64, 5u64));
 }
