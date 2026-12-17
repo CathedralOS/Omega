@@ -418,3 +418,28 @@ public machine classify_windows_read_io_error(
         false -> WINDOWS_ERROR_ACCESS_DENIED
     }
 }
+
+// `WindowsStdIoOperation` tags (`windows_stdio.rs`, `#19941`).
+public const WINDOWS_STDIO_OP_GET_STD_HANDLE: u8 = 0u8;
+public const WINDOWS_STDIO_OP_READ_FILE: u8 = 1u8;
+public const WINDOWS_STDIO_OP_WRITE_FILE: u8 = 2u8;
+public const WINDOWS_STDIO_OP_GET_LAST_ERROR: u8 = 3u8;
+
+// Mirrors `WindowsStdIoOperation::uses_host_descriptor` (`#19941`):
+// - `GetStdHandle` and `GetLastError` touch only sentinel handles / private error cell -> false (synchronous local).
+// - `ReadFile` may read from a live host reader -> true (host descriptor).
+// - `WriteFile` uses a host descriptor iff output streams to host stdio (`output_writes_host_descriptor`).
+// - Unknown operation tags fail closed as host-descriptor I/O (true).
+public machine windows_stdio_uses_host_descriptor(
+    operation: u8,
+    output_writes_host_descriptor: bool
+) -> bool {
+    match operation == WINDOWS_STDIO_OP_GET_STD_HANDLE || operation == WINDOWS_STDIO_OP_GET_LAST_ERROR {
+        true -> false,
+        false ->
+            match operation == WINDOWS_STDIO_OP_WRITE_FILE {
+                true -> output_writes_host_descriptor,
+                false -> true
+            }
+    }
+}

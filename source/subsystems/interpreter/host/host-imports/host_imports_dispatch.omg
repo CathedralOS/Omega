@@ -905,3 +905,60 @@ public machine dispatch_foreign_host_import_slot(
         }
     }
 }
+
+// Installed host-import synchronization classes recorded only after binding
+// the verified winning adapter (`host_imports.rs::InstalledHostImports`, `#19941`).
+public const SYNC_CLASS_UNCLASSIFIED: u8 = 0u8;
+public const SYNC_CLASS_SYNCHRONOUS: u8 = 1u8;
+public const SYNC_CLASS_DESCRIPTORS: u8 = 2u8;
+public const SYNC_CLASS_TIMERS: u8 = 3u8;
+public const SYNC_CLASS_NUMERIC: u8 = 4u8;
+
+// Mirrors `host_imports.rs::bind` synchronization classification (`#19941`):
+// - Filesystem adapters & DescriptorIo -> `SYNC_CLASS_DESCRIPTORS`
+// - WindowsStdIo primary/fallback -> `SYNC_CLASS_DESCRIPTORS` if `stdio_uses_host_descriptor` else `SYNC_CLASS_SYNCHRONOUS`
+// - LinuxCommandLine, Allocation, VirtualMemory, DescriptorMode (`_setmode`) -> `SYNC_CLASS_SYNCHRONOUS`
+// - Clock -> `SYNC_CLASS_TIMERS` when `clock_is_timer_poll`, else `SYNC_CLASS_UNCLASSIFIED`
+// - WasmImport -> explicit `wasm_sync_class` (`SYNCHRONOUS`, `DESCRIPTORS`, or `TIMERS`)
+// - All other adapters fail closed as `SYNC_CLASS_UNCLASSIFIED`.
+public machine classify_bound_adapter_synchronization(
+    selected_adapter: u8,
+    stdio_uses_host_descriptor: bool,
+    clock_is_timer_poll: bool,
+    wasm_sync_class: u8
+) -> u8 {
+    match selected_adapter == ADAPTER_LINUX_FILESYSTEM || selected_adapter == ADAPTER_PRIVATE_POSIX_LIBC || selected_adapter == ADAPTER_WINDOWS_FILESYSTEM_MAPPED
+            || selected_adapter == ADAPTER_DARWIN_FILESYSTEM_MAPPED || selected_adapter == ADAPTER_DESCRIPTOR_IO {
+        true -> SYNC_CLASS_DESCRIPTORS,
+        false ->
+            match selected_adapter == ADAPTER_WINDOWS_STDIO_PRIMARY || selected_adapter == ADAPTER_WINDOWS_STDIO_FALLBACK {
+                true ->
+                    match stdio_uses_host_descriptor {
+                        true -> SYNC_CLASS_DESCRIPTORS,
+                        false -> SYNC_CLASS_SYNCHRONOUS
+                    },
+                false ->
+                    match selected_adapter == ADAPTER_LINUX_COMMAND_LINE || selected_adapter == ADAPTER_ALLOCATION || selected_adapter == ADAPTER_VIRTUAL_MEMORY
+                            || selected_adapter == ADAPTER_DESCRIPTOR_MODE {
+                        true -> SYNC_CLASS_SYNCHRONOUS,
+                        false ->
+                            match selected_adapter == ADAPTER_CLOCK {
+                                true ->
+                                    match clock_is_timer_poll {
+                                        true -> SYNC_CLASS_TIMERS,
+                                        false -> SYNC_CLASS_UNCLASSIFIED
+                                    },
+                                false ->
+                                    match selected_adapter == ADAPTER_WASM_IMPORT {
+                                        true ->
+                                            match wasm_sync_class == SYNC_CLASS_SYNCHRONOUS || wasm_sync_class == SYNC_CLASS_DESCRIPTORS || wasm_sync_class == SYNC_CLASS_TIMERS {
+                                                true -> wasm_sync_class,
+                                                false -> SYNC_CLASS_UNCLASSIFIED
+                                            },
+                                        false -> SYNC_CLASS_UNCLASSIFIED
+                                    }
+                            }
+                    }
+            }
+    }
+}
