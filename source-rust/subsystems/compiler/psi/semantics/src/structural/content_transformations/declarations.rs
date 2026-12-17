@@ -133,11 +133,11 @@ pub(crate) fn boundary_promises_result(
         || boundary_route_authorizes_result(module, machine, path, domain)
 }
 
-fn collect_boundary_result_paths(
-    boundary: &BoundaryMachineDeclaration,
+fn collect_boundary_result_paths<'a>(
+    boundary: &'a BoundaryMachineDeclaration,
     result_carrier: StructuralTypeId,
     domain: StructuralDomainId,
-    paths: &mut Vec<Vec<StructuralPathSegment>>,
+    paths: &mut Vec<&'a [StructuralPathSegment]>,
 ) {
     let BoundaryMachineResult::Structural(result) = &boundary.result else {
         return;
@@ -161,11 +161,11 @@ fn collect_boundary_result_paths(
             )
         })
     {
-        paths.push(Vec::new());
+        paths.push(&[]);
     }
     for qualification in &result.projected_qualifications {
         if qualification.domain == domain {
-            paths.push(qualification.path.clone());
+            paths.push(&qualification.path);
         }
     }
 }
@@ -177,7 +177,7 @@ pub(crate) fn boundary_promised_result_paths(
     machine: MachineId,
     result_carrier: StructuralTypeId,
     domain: StructuralDomainId,
-) -> Vec<Vec<StructuralPathSegment>> {
+) -> Vec<&[StructuralPathSegment]> {
     let mut paths = Vec::new();
     for candidate in module
         .interfaces
@@ -194,7 +194,7 @@ pub(crate) fn boundary_promised_result_paths(
         .is_some_and(|declared| declared.carrier == result_carrier)
         && boundary_route_authorizes_result(module, machine, &[], domain)
     {
-        paths.push(Vec::new());
+        paths.push(&[]);
     }
     paths
 }

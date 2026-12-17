@@ -196,7 +196,8 @@ fn check_concurrent_workers_with_analyzer<'m>(
         return None;
     }
     let mut combined = Vec::new();
-    let mut worker_protocols: Vec<Vec<ProtocolEvent<LockResource>>> = Vec::new();
+    let mut worker_event_offsets: Vec<u32> = vec![0u32];
+    let mut worker_events: Vec<ProtocolEvent<LockResource>> = Vec::new();
     // Only stores holding before EVERY worker is prepared can be treated as
     // initial signals at time 0; a store written after an earlier worker was
     // prepared cannot rescue a circular wait with that earlier worker.
@@ -334,13 +335,13 @@ fn check_concurrent_workers_with_analyzer<'m>(
         {
             return Some(failure);
         }
-        let mut events = Vec::new();
+        let worker_events_start = worker_events.len();
         for event in &worker.summary.protocol_events {
             if event
                 .bind_targets(
                     |subject| substitute_in_bindings(subject, &prepared.arguments),
                     &[],
-                    &mut events,
+                    &mut worker_events,
                 )
                 .is_none()
             {
@@ -348,13 +349,15 @@ fn check_concurrent_workers_with_analyzer<'m>(
             }
         }
         if !prepared.guaranteed {
-            for ev in &mut events {
+            for ev in &mut worker_events[worker_events_start..] {
                 if let ProtocolEvent::WriteSignal { guaranteed, .. } = ev {
                     *guaranteed = false;
                 }
             }
         }
-        worker_protocols.push(events);
+        worker_event_offsets.push(
+            u32::try_from(worker_events.len()).expect("worker protocol event count fits in u32"),
+        );
     }
     // If `root_machine` returns while holding an exclusive lock while concurrent
     // workers exist, it permanently leaks that lock.
@@ -385,14 +388,19 @@ fn check_concurrent_workers_with_analyzer<'m>(
     // Include root's own constraints and protocol events while workers exist.
     combined.extend(body.all_constraints.iter().cloned());
     dedup_edges(&mut combined);
-    if !body.all_protocol_events.is_empty() {
-        worker_protocols.push(body.all_protocol_events.clone());
-    }
     if let Some(failure) = find_cycle(&combined) {
         return Some(failure);
     }
     let initial_stores = initial_stores.unwrap_or_default();
-    if let Some(failure) = check_worker_protocols(&worker_protocols, &initial_stores) {
+    let mut protocol_slices: Vec<&[ProtocolEvent<LockResource>]> =
+        Vec::with_capacity(worker_event_offsets.len());
+    for span in worker_event_offsets.windows(2) {
+        protocol_slices.push(&worker_events[span[0] as usize..span[1] as usize]);
+    }
+    if !body.all_protocol_events.is_empty() {
+        protocol_slices.push(&body.all_protocol_events);
+    }
+    if let Some(failure) = check_worker_protocols(&protocol_slices, &initial_stores) {
         return Some(failure);
     }
     None

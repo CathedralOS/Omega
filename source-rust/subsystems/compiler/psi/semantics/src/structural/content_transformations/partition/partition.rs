@@ -578,27 +578,25 @@ pub(super) fn checked_return(
         }
     }
     for (domain_id, paths_for_domain, canonical_for_domain) in &by_domain {
-        let mut declared = result
+        let mut declared: Vec<&[terminal_psi::StructuralPathSegment]> = result
             .projected_qualifications
             .iter()
             .filter(|q| q.domain == *domain_id)
-            .map(|q| q.path.clone())
-            .collect::<Vec<_>>();
+            .map(|q| q.path.as_slice())
+            .collect();
         // A whole result promised in the domain (`ensures result in D`) is an
         // occurrence too: the law is what establishes that promise.
         if result.qualifications.contains(domain_id)
             || promises_whole_result(machine, result.place, *domain_id)
         {
-            declared.push(Vec::new());
+            declared.push(&[]);
         }
-        for path in super::declarations::boundary_promised_result_paths(
+        declared.extend(super::declarations::boundary_promised_result_paths(
             module,
             machine.id,
             result.structural_type,
             *domain_id,
-        ) {
-            declared.push(path);
-        }
+        ));
         if declared.len() > 1 && !declared.windows(2).all(|pair| pair[0] < pair[1]) {
             if !declared.is_sorted() {
                 declared.sort_unstable();
@@ -609,7 +607,12 @@ pub(super) fn checked_return(
             terminal_psi::RuntimeDomainMembership::Structural { root, path, version: ContentPlaceVersion::Current, domain: id }
             if *root == result.place && *id == *domain_id && canonical_for_domain.binary_search(path).is_err()
         ));
-        if unaccounted || *paths_for_domain != declared {
+        let paths_match = paths_for_domain.len() == declared.len()
+            && paths_for_domain
+                .iter()
+                .zip(&declared)
+                .all(|(covered, promised)| covered.as_slice() == *promised);
+        if unaccounted || !paths_match {
             return Err("partition must cover every returned occurrence of its domain".into());
         }
     }
