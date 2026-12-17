@@ -2,8 +2,12 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-alpha/binding.rs`.
 
 use {backend_target}/alpha_abi.omg as alpha;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
 use binding.omg as ab;
+use encoding.omg as enc;
+use isa_alpha_entrypoints.omg as iae;
 use operands.omg as opd;
+use tape.omg;
 
 public trait AlphaBindingTests {
     machine run()
@@ -186,4 +190,48 @@ public machine test_alpha_operand_description_and_staging_elision()
     // Negative fail-closed twins: instruction buffer overflow & successor buffer overflow.
     require_true(|opd|::describe_alpha_block(7u64, @code[..], @mutable insts[0u64..3u64], @mutable succs[..]).status == |opd|::OPERANDS_ERR_INST_OVERFLOW);
     require_true(|opd|::describe_alpha_block(7u64, @code[..], @mutable insts[..], @mutable succs[0u64..0u64]).status == |opd|::OPERANDS_ERR_SUCC_OVERFLOW);
+}
+
+public machine test_wired_all_isa_alpha_entrypoints()
+    satisfies AlphaBindingTests::run
+    crashes? Trap
+{
+    // 1. binding.omg
+    let r16: |ab|::AlphaReg = |iae|::alpha_reg_fixed(16u8);
+    require_true(!r16.is_value && r16.reg_num == 16u8);
+
+    // 2. encoding.omg (fail-closed unsorted targets)
+    mutable t: |tape|::Tape;
+    t.writing = true;
+    mutable out: [u8; 64];
+    let bad_targets: [|enc|::IndirectDispatchTarget; 2] = [
+        |enc|::IndirectDispatchTarget { machine_id: 5u64, address: 100u64 },
+        |enc|::IndirectDispatchTarget { machine_id: 5u64, address: 200u64 }
+    ];
+    require_true(!|iae|::alpha_emit_indirect_dispatch_stub(@mutable t, @mutable out[..], @bad_targets[..]));
+
+    // 3. frame.omg (positive argument reg move vs fail-closed out-of-range spill slot)
+    mutable func: |bound|::BoundFunctionEntry;
+    func.frame_size_bytes = 16u64;
+    func.spill_slot_count = 1u64;
+    require_true(|iae|::alpha_read_home(@mutable t, @mutable out[..], @func, 16u8, 0u16, 0u8));
+    require_true(!|iae|::alpha_read_home(@mutable t, @mutable out[..], @func, |bound|::PHYS_REG_NONE, 2u16, 0u8));
+
+    // 4. operands.omg
+    let empty_code: [|ab|::AlphaInst; 0] = [];
+    mutable insts: [|opd|::AlphaScalarInstruction; 2];
+    mutable succs: [u64; 2];
+    let desc: |opd|::AlphaBlockDescription = |iae|::alpha_describe_block(3u64, @empty_code[..], @mutable insts[..], @mutable succs[..]);
+    require_true(desc.status == |opd|::OPERANDS_OK && desc.source_block == 3u64 && desc.instruction_count == 0u64);
+
+    // 5. operations.omg (positive unit fence vs fail-closed fence with result)
+    require_true(|iae|::alpha_emit_atomic_fence(false));
+    require_true(!|iae|::alpha_emit_atomic_fence(true));
+
+    // 6. tape.omg
+    mutable t2: |tape|::Tape;
+    t2.writing = true;
+    mutable byte_out: [u8; 4];
+    |iae|::alpha_tape_byte(@mutable t2, @mutable byte_out[..], 0xABu8);
+    require_true(t2.length == 1u64 && byte_out[0u64] == 0xABu8);
 }

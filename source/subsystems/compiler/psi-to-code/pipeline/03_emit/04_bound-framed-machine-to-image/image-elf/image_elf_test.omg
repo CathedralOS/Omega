@@ -10,6 +10,7 @@ use dynamic_executable.omg as de;
 use dynamic_relocation.omg as dr;
 use shared_component.omg as sc;
 use imports.omg as imp;
+use image_elf_entrypoints.omg as iee;
 
 public data ElfTestBufs {
     file_buf: [u8; 16384];
@@ -2208,4 +2209,85 @@ public machine test_dynamic_entry_symbol_and_call_site_envelopes(
     require_ok(!|dl|::plan_dynamic_layout_with_call_sites(arm_inp, @arm_sites_unaligned[..], @mutable bufs.dyn_plan));
     let arm_sites_far: [u64; 1] = [134217800u64];
     require_ok(!|dl|::plan_dynamic_layout_with_call_sites(arm_inp, @arm_sites_far[..], @mutable bufs.dyn_plan));
+}
+
+public machine test_wired_all_image_elf_entrypoints(
+    bufs: @mutable ElfTestBufs
+)
+    satisfies ElfImageTests::run
+    crashes? Trap
+{
+    // 1. dynamic_executable.omg (fail-closed on invalid plan)
+    bufs.dyn_plan.ok = false;
+    let empty_bytes: [u8; 0] = [];
+    let emit_bad: |de|::DynamicEmitResult = |iee|::elf_emit_dynamic_executable(
+        @bufs.dyn_plan,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @mutable bufs.file_buf[..],
+        @mutable bufs.dyn_frags[..]
+    );
+    require_ok(emit_bad.status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+
+    // 2. dynamic_layout.omg
+    let shstr: @[u8] = |iee|::elf_complete_section_name_table();
+    require_ok(shstr.length > 0u64 && shstr[0u64] == 0u8);
+
+    // 3. dynamic_relocation.omg (positive valid slot vs fail-closed misaligned/oob slot)
+    require_ok(|iee|::elf_validate_general_slot(16u64, 8u64, 8u64) == |dr|::RELOC_OK);
+    require_ok(|iee|::elf_validate_general_slot(16u64, 12u64, 8u64) != |dr|::RELOC_OK);
+
+    // 4. dynamic_tables.omg
+    require_ok(|iee|::elf_sysv_hash(@empty_bytes[..]) == 0u32);
+    require_ok(|iee|::elf_sysv_hash("puts") != 0u32);
+
+    // 5. imports.omg
+    let origin_res: |cb|::WriteResult = |iee|::elf_format_origin_component_path("libdemo.so", @mutable bufs.table_buf[..]);
+    require_ok(origin_res.ok && origin_res.next_pos == 18u64 && bufs.table_buf[0u64] == 36u8);
+
+    // 6. linked_executable.omg (fail-closed on empty requests)
+    let empty_reqs: [|imp|::ElfImportRequest; 0] = [];
+    let empty_calls: [|linker|::Call; 0] = [];
+    mutable scratch_text: [u8; 16];
+    let link_bad: |de|::DynamicEmitResult = |iee|::elf_emit_versioned_calls(
+        |tp|::ARCH_X86_64,
+        0u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        "/lib64/ld-linux-x86-64.so.2\0",
+        "\0",
+        @empty_reqs[..],
+        @empty_calls[..],
+        @mutable scratch_text[..],
+        @mutable bufs.linker,
+        @mutable bufs.file_buf[..]
+    );
+    require_ok(link_bad.status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+
+    // 7. shared_component.omg
+    let shared_shstr: @[u8] = |iee|::elf_shared_section_names();
+    require_ok(shared_shstr.length > 0u64 && shared_shstr[0u64] == 0u8);
+
+    // 8. static_executable.omg (positive known arch vs fail-closed unknown arch)
+    require_ok(|iee|::elf_page_size(|tp|::ARCH_X86_64) == 4096u64);
+    require_ok(|iee|::elf_page_size(99u8) == 0u64);
+
+    // 9. version_requirements.omg (positive valid NUL-terminated span vs fail-closed empty span)
+    let ver_strings: [u8; 11] = [0u8, 71u8, 76u8, 73u8, 66u8, 67u8, 95u8, 50u8, 46u8, 50u8, 0u8];
+    let good_span: |dt|::NameSpan = |dt|::NameSpan { start: 1u64, len: 9u64 };
+    let bad_span: |dt|::NameSpan = |dt|::NameSpan { start: 1u64, len: 0u64 };
+    require_ok(|iee|::elf_valid_version_name(@ver_strings[..], good_span));
+    require_ok(!|iee|::elf_valid_version_name(@ver_strings[..], bad_span));
 }

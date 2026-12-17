@@ -1,0 +1,64 @@
+// Unified entrypoints for all 6 `backend_isa_alpha` modules:
+// `binding`, `encoding`, `frame`, `operands`, `operations`, and `tape`.
+
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
+use binding.omg as ab;
+use encoding.omg as enc;
+use frame.omg as fr;
+use operands.omg as opd;
+use operations.omg as ops;
+use tape.omg;
+
+// 1. binding.omg
+public machine alpha_reg_fixed(
+    reg_num: u8
+) -> |ab|::AlphaReg {
+    |ab|::reg_fixed(reg_num)
+}
+
+// 2. encoding.omg
+public machine alpha_emit_indirect_dispatch_stub(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    targets: @[|enc|::IndirectDispatchTarget]
+) -> bool {
+    |enc|::emit_indirect_dispatch_stub(t, out, targets)
+}
+
+// 3. frame.omg
+public machine alpha_read_home(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    func: @|bound|::BoundFunctionEntry,
+    reg: u8,
+    spill: u16,
+    dst: u8
+) -> bool {
+    |fr|::read_home(t, out, func, reg, spill, dst)
+}
+
+// 4. operands.omg
+public machine alpha_describe_block(
+    source_block: u64,
+    code: @[|ab|::AlphaInst],
+    out_instructions: @mutable [|opd|::AlphaScalarInstruction],
+    out_successors: @mutable [u64]
+) -> |opd|::AlphaBlockDescription {
+    |opd|::describe_alpha_block(source_block, code, out_instructions, out_successors)
+}
+
+// 5. operations.omg
+public machine alpha_emit_atomic_fence(
+    has_result: bool
+) -> bool {
+    |ops|::emit_atomic_fence(has_result)
+}
+
+// 6. tape.omg
+public machine alpha_tape_byte(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    value: u8
+) {
+    |tape|::byte(t, out, value);
+}
