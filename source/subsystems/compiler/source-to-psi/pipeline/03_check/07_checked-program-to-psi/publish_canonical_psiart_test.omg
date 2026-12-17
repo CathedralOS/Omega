@@ -1853,6 +1853,31 @@ public machine test_structural_return_has_separate_contract_source_and_caller_pl
     program.machines[1].return_type = |typed_table|::TYPE_UNIT;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 
+    // The producer, record member and projected result must retain the same IEEE format.
+    program.machines[1].return_type = ty;
+    program.machines[0].return_type = |typed_table|::TYPE_F32;
+    program.insts[4].type_id = |typed_table|::TYPE_F32;
+    typed.sym_types[(value - 1) as u64] = |typed_table|::TYPE_F32;
+    program.fields[0].type_id = |typed_table|::TYPE_F32;
+    let projected: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_semantic_round_trip(bufs, projected);
+    match bufs.workspace.input.structural_fields[0].field_type {
+        |field_wire|::FieldType::Scalar { value as carrier } -> require_ok(carrier.tag == 3 && carrier.sub_tag == 1 && carrier.width_bits == 0),
+        _ -> require_ok(false)
+    };
+    program.fields[0].type_id = |typed_table|::TYPE_U64;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    typed.sym_types[(value - 1) as u64] = |typed_table|::TYPE_U64;
+    program.insts[4].type_id = |typed_table|::TYPE_U64;
+    program.machines[0].return_type = |typed_table|::TYPE_U64;
+
     // An unsupported input prevents result allocation for either return shape.
     program.machines[1].return_type = ty;
     _ = |lowered_ir|::append_local(@mutable program, 100, |typed_table|::TYPE_STR, true, false);

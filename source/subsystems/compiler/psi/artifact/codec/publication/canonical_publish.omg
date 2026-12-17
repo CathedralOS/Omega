@@ -4045,7 +4045,7 @@ machine intern_identity(
 
 // The scalar execution reader only handles integer and Boolean values.
 // Publication also owns IEEE declarations in signatures, blocks and calls.
-machine publication_type(
+public machine publication_type(
     carrier: |scalar|::ScalarType
 ) -> |places|::ScalarTypeWire {
     transition {

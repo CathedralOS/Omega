@@ -1576,8 +1576,7 @@ machine emit_projection(
                 !write && aggregate -> capture_field(inst.type_id, |declaration|::ACCESS_OWNED, slot, place, @path, state, workspace),
                 !write && (bytes || |views|::shared_byte_list(@typed.pool, inst.type_id)) ->
                     capture_field(inst.type_id, |declaration|::ACCESS_SHARED_BORROW, slot, place, @path, state, workspace),
-                !aggregate && !bytes && |storage|::fixed_storage_scalar(inst.type_id) == |typed_table|::TYPE_NONE ->
-                    block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
+                !aggregate && !bytes && !|storage|::scalar_field(typed, inst.type_id) -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                 write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || (|typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE && |typed_table|::type_data_b(@typed.pool, source) != |projection|::REF_ACCESS_WRITE_ONLY)) && !writable_record_root(program, program.insts[root], place, workspace) ->
                     invalid,
                 aggregate -> emit_replacement(typed, program, slot, place, @path, state, workspace),
