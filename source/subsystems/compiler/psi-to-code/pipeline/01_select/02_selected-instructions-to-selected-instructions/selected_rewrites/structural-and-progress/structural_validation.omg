@@ -868,3 +868,390 @@ public machine validate_retained_selected_value_ranges(
         true -> prefix_equal_u32(output_range_machines, expected_scratch, expected.retained_count, 0u64)
     }
 }
+
+// 1:1 port of `structural_rewrites/checks.rs::{authored_call_sites, check_postconditions}`
+// and `program_contracts.rs::with_inlined_callees` (PR #20461):
+// A copied call keeps its original `(caller, call_operation)` at the end of its
+// inline path. Every inlining decision must match an authored, non-suspending
+// call to a machine in the input roster, may only be emitted by
+// `AcyclicCallInlining`, and the output contract must match the sorted deduped
+// union of input + step records.
+
+public data InlinedCalleeRecord [copy] {
+    caller: u32;
+    callee: u32;
+    call_operation: u64;
+}
+
+public data AuthoredCallSiteInput [copy] {
+    function_machine: u32;
+    has_operation_owner: bool;
+    operation: u64;
+    is_machine_target: bool;
+    callee_machine: u32;
+    is_authored_origin: bool;
+    has_suspension_crossing: bool;
+    has_inline_path: bool;
+    last_inline_caller: u32;
+    last_inline_operation: u64;
+}
+
+public data CollectAuthoredCallSitesResult [copy] {
+    ok: bool;
+    site_count: u64;
+}
+
+machine inlined_record_eq(
+    left: InlinedCalleeRecord,
+    right: InlinedCalleeRecord
+) -> bool {
+    left.caller == right.caller && left.callee == right.callee && left.call_operation == right.call_operation
+}
+
+machine inlined_record_lt(
+    left: InlinedCalleeRecord,
+    right: InlinedCalleeRecord
+) -> bool {
+    left.caller < right.caller || (left.caller == right.caller && (left.callee < right.callee || (left.callee == right.callee && left.call_operation < right.call_operation)))
+}
+
+machine bsearch_u32(
+    values: @[u32],
+    target: u32,
+    low: u64,
+    span: u64
+) -> bool
+    requires low <= values.length
+    requires span <= values.length - low
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> false,
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_minus_one && half < values.length - low {
+                false -> false,
+                true -> {
+                    let mid: u64 = low + half;
+                    let mid_val: u32 = values[mid];
+                    match mid_val == target {
+                        true -> true,
+                        false ->
+                            match mid_val < target {
+                                true -> bsearch_u32(values, target, mid + 1u64, span_minus_one - half),
+                                false -> bsearch_u32(values, target, low, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bsearch_inlined_record(
+    records: @[InlinedCalleeRecord],
+    target: InlinedCalleeRecord,
+    low: u64,
+    span: u64
+) -> bool
+    requires low <= records.length
+    requires span <= records.length - low
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> false,
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_minus_one && half < records.length - low {
+                false -> false,
+                true -> {
+                    let mid: u64 = low + half;
+                    let mid_rec: InlinedCalleeRecord = records[mid];
+                    match inlined_record_eq(mid_rec, target) {
+                        true -> true,
+                        false ->
+                            match inlined_record_lt(mid_rec, target) {
+                                true -> bsearch_inlined_record(records, target, mid + 1u64, span_minus_one - half),
+                                false -> bsearch_inlined_record(records, target, low, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sort_inlined_records_prefix(
+    records: @mutable [InlinedCalleeRecord],
+    count: u64
+)
+    requires count <= records.length
+{
+    transition count <= 1u64 {
+        true -> {},
+        false -> outer_loop(records, count, 1u64)
+    }
+
+    machine outer_loop(
+        records: @mutable [InlinedCalleeRecord],
+        count: u64,
+        idx: u64
+    )
+        requires count <= records.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                let key: InlinedCalleeRecord = records[idx];
+                insert_record(records, idx, key);
+                outer_loop(records, count, idx + 1u64)
+            }
+        }
+    }
+
+    machine insert_record(
+        records: @mutable [InlinedCalleeRecord],
+        slot_index: u64,
+        key: InlinedCalleeRecord
+    )
+        requires slot_index < records.length
+        terminates by slot_index
+    {
+        transition slot_index > 0u64 {
+            false -> {
+                records[0u64] = key;
+            },
+            true -> {
+                let prev: InlinedCalleeRecord = records[slot_index - 1u64];
+                match inlined_record_lt(key, prev) {
+                    true -> {
+                        records[slot_index] = prev;
+                        insert_record(records, slot_index - 1u64, key)
+                    },
+                    false -> {
+                        records[slot_index] = key;
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine dedup_sorted_inlined_records(
+    records: @mutable [InlinedCalleeRecord],
+    count: u64
+) -> u64
+    requires count <= records.length
+    ensures result <= count && result <= records.length
+{
+    transition count <= 1u64 {
+        true -> count,
+        false -> dedup_loop(records, count, 1u64, 1u64)
+    }
+
+    machine dedup_loop(
+        records: @mutable [InlinedCalleeRecord],
+        count: u64,
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires count <= records.length && read_idx <= count && write_idx >= 1u64 && write_idx <= read_idx
+        ensures result <= count && result <= records.length
+        terminates by count - read_idx
+    {
+        transition read_idx < count {
+            false -> write_idx,
+            true -> {
+                let cur: InlinedCalleeRecord = records[read_idx];
+                let prev: InlinedCalleeRecord = records[write_idx - 1u64];
+                match inlined_record_eq(cur, prev) {
+                    true -> dedup_loop(records, count, read_idx + 1u64, write_idx),
+                    false -> {
+                        records[write_idx] = cur;
+                        dedup_loop(records, count, read_idx + 1u64, write_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine inlined_records_prefix_equal(
+    left: @[InlinedCalleeRecord],
+    right: @[InlinedCalleeRecord],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= left.length && count <= right.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true ->
+            match inlined_record_eq(left[idx], right[idx]) {
+                false -> false,
+                true -> inlined_records_prefix_equal(left, right, count, idx + 1u64)
+            }
+    }
+}
+
+machine copy_inlined_records_at(
+    src: @[InlinedCalleeRecord],
+    dst: @mutable [InlinedCalleeRecord],
+    dst_offset: u64,
+    idx: u64
+)
+    requires idx <= src.length && dst_offset <= dst.length && src.length <= dst.length - dst_offset
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        false -> {},
+        true -> {
+            dst[dst_offset + idx] = src[idx];
+            copy_inlined_records_at(src, dst, dst_offset, idx + 1u64)
+        }
+    }
+}
+
+machine collect_authored_call_sites_loop(
+    input_machines: @[u32],
+    call_sites: @[AuthoredCallSiteInput],
+    idx: u64,
+    out_sites: @mutable [InlinedCalleeRecord],
+    written: u64
+) -> CollectAuthoredCallSitesResult
+    requires idx <= call_sites.length && written <= out_sites.length
+    ensures result.site_count <= out_sites.length
+    terminates by call_sites.length - idx
+{
+    transition idx < call_sites.length {
+        false -> CollectAuthoredCallSitesResult { ok: true, site_count: written },
+        true -> {
+            let site: AuthoredCallSiteInput = call_sites[idx];
+            let eligible: bool = site.has_operation_owner && site.is_machine_target && site.is_authored_origin && !site.has_suspension_crossing
+                && bsearch_u32(input_machines, site.callee_machine, 0u64, input_machines.length);
+            match eligible {
+                false -> collect_authored_call_sites_loop(input_machines, call_sites, idx + 1u64, out_sites, written),
+                true -> {
+                    transition written < out_sites.length {
+                        false -> CollectAuthoredCallSitesResult { ok: false, site_count: written },
+                        true -> {
+                            let caller: u32 = match site.has_inline_path {
+                                true -> site.last_inline_caller,
+                                false -> site.function_machine
+                            };
+                            let call_op: u64 = match site.has_inline_path {
+                                true -> site.last_inline_operation,
+                                false -> site.operation
+                            };
+                            out_sites[written] = InlinedCalleeRecord {
+                                caller: caller,
+                                callee: site.callee_machine,
+                                call_operation: call_op
+                            };
+                            collect_authored_call_sites_loop(input_machines, call_sites, idx + 1u64, out_sites, written + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_authored_call_sites(
+    input_machines: @[u32],
+    call_sites: @[AuthoredCallSiteInput],
+    out_sites: @mutable [InlinedCalleeRecord]
+) -> CollectAuthoredCallSitesResult
+    ensures result.site_count <= out_sites.length
+{
+    match machines_strictly_ascending(input_machines) {
+        false -> CollectAuthoredCallSitesResult { ok: false, site_count: 0u64 },
+        true -> {
+            let collected: CollectAuthoredCallSitesResult = collect_authored_call_sites_loop(input_machines, call_sites, 0u64, out_sites, 0u64);
+            match collected.ok {
+                false -> collected,
+                true -> {
+                    sort_inlined_records_prefix(out_sites, collected.site_count);
+                    collected
+                }
+            }
+        }
+    }
+}
+
+machine all_step_inlines_authored(
+    sites: @[InlinedCalleeRecord],
+    site_count: u64,
+    step_inlines: @[InlinedCalleeRecord],
+    idx: u64
+) -> bool
+    requires site_count <= sites.length && idx <= step_inlines.length
+    terminates by step_inlines.length - idx
+{
+    transition idx < step_inlines.length {
+        false -> true,
+        true ->
+            match bsearch_inlined_record(sites, step_inlines[idx], 0u64, site_count) {
+                false -> false,
+                true -> all_step_inlines_authored(sites, site_count, step_inlines, idx + 1u64)
+            }
+    }
+}
+
+public machine validate_inlined_callees_postcondition(
+    is_acyclic_inlining: bool,
+    input_machines: @[u32],
+    input_call_sites: @[AuthoredCallSiteInput],
+    input_inlined_callees: @[InlinedCalleeRecord],
+    step_inlined_callees: @[InlinedCalleeRecord],
+    output_inlined_callees: @[InlinedCalleeRecord],
+    sites_scratch: @mutable [InlinedCalleeRecord],
+    expected_scratch: @mutable [InlinedCalleeRecord]
+) -> bool {
+    transition step_inlined_callees.length == 0u64 {
+        true -> {
+            transition input_inlined_callees.length == output_inlined_callees.length {
+                false -> false,
+                true -> inlined_records_prefix_equal(input_inlined_callees, output_inlined_callees, input_inlined_callees.length, 0u64)
+            }
+        },
+        false -> {
+            transition !is_acyclic_inlining {
+                true -> false,
+                false -> {
+                    let collected: CollectAuthoredCallSitesResult = collect_authored_call_sites(input_machines, input_call_sites, sites_scratch);
+                    transition !collected.ok {
+                        true -> false,
+                        false -> {
+                            transition !all_step_inlines_authored(@sites_scratch[..], collected.site_count, step_inlined_callees, 0u64) {
+                                true -> false,
+                                false -> {
+                                    let in_len: u64 = input_inlined_callees.length;
+                                    let step_len: u64 = step_inlined_callees.length;
+                                    transition in_len <= expected_scratch.length && step_len <= expected_scratch.length - in_len {
+                                        false -> false,
+                                        true -> {
+                                            copy_inlined_records_at(input_inlined_callees, expected_scratch, 0u64, 0u64);
+                                            copy_inlined_records_at(step_inlined_callees, expected_scratch, in_len, 0u64);
+                                            let merged_len: u64 = in_len + step_len;
+                                            sort_inlined_records_prefix(expected_scratch, merged_len);
+                                            let deduped_len: u64 = dedup_sorted_inlined_records(expected_scratch, merged_len);
+                                            transition deduped_len == output_inlined_callees.length {
+                                                false -> false,
+                                                true -> inlined_records_prefix_equal(@expected_scratch[..], output_inlined_callees, deduped_len, 0u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

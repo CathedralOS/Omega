@@ -652,3 +652,218 @@ public machine test_retained_selected_value_ranges_across_rewrites(
     bufs.stamps[0u64] = 0u64;
     require_true(bufs.stamps[0u64] == 0u64);
 }
+
+public machine test_inlined_callees_validation_and_forged_evidence_rejection(
+    bufs: @mutable TestBufs
+)
+    satisfies StructuralAndProgressTests::run
+    crashes? Trap
+{
+    let input_machines: [u32; 3] = [10u32, 20u32, 30u32];
+    let call_sites: [|sv|::AuthoredCallSiteInput; 5] = [
+        // Direct authored call 10 -> 20 at op 100.
+        |sv|::AuthoredCallSiteInput {
+            function_machine: 10u32,
+            has_operation_owner: true,
+            operation: 100u64,
+            is_machine_target: true,
+            callee_machine: 20u32,
+            is_authored_origin: true,
+            has_suspension_crossing: false,
+            has_inline_path: false,
+            last_inline_caller: 0u32,
+            last_inline_operation: 0u64
+        },
+        // Copied call inside 10 -> 30 whose inline_path ends at original owner (20, 200).
+        |sv|::AuthoredCallSiteInput {
+            function_machine: 10u32,
+            has_operation_owner: true,
+            operation: 999u64,
+            is_machine_target: true,
+            callee_machine: 30u32,
+            is_authored_origin: true,
+            has_suspension_crossing: false,
+            has_inline_path: true,
+            last_inline_caller: 20u32,
+            last_inline_operation: 200u64
+        },
+        // Non-authored synthetic call -> must be ignored.
+        |sv|::AuthoredCallSiteInput {
+            function_machine: 10u32,
+            has_operation_owner: true,
+            operation: 300u64,
+            is_machine_target: true,
+            callee_machine: 20u32,
+            is_authored_origin: false,
+            has_suspension_crossing: false,
+            has_inline_path: false,
+            last_inline_caller: 0u32,
+            last_inline_operation: 0u64
+        },
+        // Suspension-crossing call -> must be ignored.
+        |sv|::AuthoredCallSiteInput {
+            function_machine: 10u32,
+            has_operation_owner: true,
+            operation: 400u64,
+            is_machine_target: true,
+            callee_machine: 20u32,
+            is_authored_origin: true,
+            has_suspension_crossing: true,
+            has_inline_path: false,
+            last_inline_caller: 0u32,
+            last_inline_operation: 0u64
+        },
+        // Call targeting external machine 99 not in input roster -> must be ignored.
+        |sv|::AuthoredCallSiteInput {
+            function_machine: 10u32,
+            has_operation_owner: true,
+            operation: 500u64,
+            is_machine_target: true,
+            callee_machine: 99u32,
+            is_authored_origin: true,
+            has_suspension_crossing: false,
+            has_inline_path: false,
+            last_inline_caller: 0u32,
+            last_inline_operation: 0u64
+        }
+    ];
+
+    let rec_direct: |sv|::InlinedCalleeRecord = |sv|::InlinedCalleeRecord { caller: 10u32, callee: 20u32, call_operation: 100u64 };
+    let rec_copied: |sv|::InlinedCalleeRecord = |sv|::InlinedCalleeRecord { caller: 20u32, callee: 30u32, call_operation: 200u64 };
+    let rec_forged_op: |sv|::InlinedCalleeRecord = |sv|::InlinedCalleeRecord {
+        caller: 10u32,
+        callee: 20u32,
+        call_operation: 18446744073709551615u64
+    };
+    let rec_synthetic: |sv|::InlinedCalleeRecord = |sv|::InlinedCalleeRecord { caller: 10u32, callee: 20u32, call_operation: 300u64 };
+    let rec_suspension: |sv|::InlinedCalleeRecord = |sv|::InlinedCalleeRecord { caller: 10u32, callee: 20u32, call_operation: 400u64 };
+    let rec_external: |sv|::InlinedCalleeRecord = |sv|::InlinedCalleeRecord { caller: 10u32, callee: 99u32, call_operation: 500u64 };
+
+    mutable sites_scratch: [|sv|::InlinedCalleeRecord; 4];
+    mutable expected_scratch: [|sv|::InlinedCalleeRecord; 4];
+    let empty_recs: [|sv|::InlinedCalleeRecord; 0] = [];
+    let step_direct: [|sv|::InlinedCalleeRecord; 1] = [rec_direct];
+    let step_both_dup: [|sv|::InlinedCalleeRecord; 2] = [rec_copied, rec_direct];
+    let out_both_sorted: [|sv|::InlinedCalleeRecord; 2] = [rec_direct, rec_copied];
+
+    // 1. Positive: AcyclicCallInlining records direct authored call (10 -> 20 @ op 100).
+    require_true(|sv|::validate_inlined_callees_postcondition(
+        true,
+        @input_machines[..],
+        @call_sites[..],
+        @empty_recs[..],
+        @step_direct[..],
+        @step_direct[..],
+        @mutable sites_scratch[..],
+        @mutable expected_scratch[..]
+    ));
+
+    // 2. Positive: Copied call uses original inline_path owner (20 -> 30 @ op 200) and dedups against existing input records.
+    require_true(|sv|::validate_inlined_callees_postcondition(
+        true,
+        @input_machines[..],
+        @call_sites[..],
+        @step_direct[..],
+        @step_both_dup[..],
+        @out_both_sorted[..],
+        @mutable sites_scratch[..],
+        @mutable expected_scratch[..]
+    ));
+
+    // 3. Positive: Non-inlining rewrite with empty step_inlined_callees preserves input records verbatim.
+    require_true(|sv|::validate_inlined_callees_postcondition(
+        false,
+        @input_machines[..],
+        @call_sites[..],
+        @step_direct[..],
+        @empty_recs[..],
+        @step_direct[..],
+        @mutable sites_scratch[..],
+        @mutable expected_scratch[..]
+    ));
+
+    // 4. Negative twin (mirrors Rust): output drops the recorded inlined callee -> refused.
+    require_true(!|sv|::validate_inlined_callees_postcondition(
+        true,
+        @input_machines[..],
+        @call_sites[..],
+        @empty_recs[..],
+        @step_direct[..],
+        @empty_recs[..],
+        @mutable sites_scratch[..],
+        @mutable expected_scratch[..]
+    ));
+
+    // 5. Negative twin (mirrors Rust): forged operation ID even when step and output agree -> refused.
+    let step_forged: [|sv|::InlinedCalleeRecord; 1] = [rec_forged_op];
+    require_true(!|sv|::validate_inlined_callees_postcondition(
+        true,
+        @input_machines[..],
+        @call_sites[..],
+        @empty_recs[..],
+        @step_forged[..],
+        @step_forged[..],
+        @mutable sites_scratch[..],
+        @mutable expected_scratch[..]
+    ));
+
+    // 6. Negative twins: non-inlining rewrite emitting records, synthetic call, suspension call, and external callee -> all refused.
+    require_true(!|sv|::validate_inlined_callees_postcondition(
+        false,
+        @input_machines[..],
+        @call_sites[..],
+        @empty_recs[..],
+        @step_direct[..],
+        @step_direct[..],
+        @mutable sites_scratch[..],
+        @mutable expected_scratch[..]
+    ));
+    let step_syn: [|sv|::InlinedCalleeRecord; 1] = [rec_synthetic];
+    require_true(!|sv|::validate_inlined_callees_postcondition(
+        true,
+        @input_machines[..],
+        @call_sites[..],
+        @empty_recs[..],
+        @step_syn[..],
+        @step_syn[..],
+        @mutable sites_scratch[..],
+        @mutable expected_scratch[..]
+    ));
+    let step_susp: [|sv|::InlinedCalleeRecord; 1] = [rec_suspension];
+    require_true(!|sv|::validate_inlined_callees_postcondition(
+        true,
+        @input_machines[..],
+        @call_sites[..],
+        @empty_recs[..],
+        @step_susp[..],
+        @step_susp[..],
+        @mutable sites_scratch[..],
+        @mutable expected_scratch[..]
+    ));
+    let step_ext: [|sv|::InlinedCalleeRecord; 1] = [rec_external];
+    require_true(!|sv|::validate_inlined_callees_postcondition(
+        true,
+        @input_machines[..],
+        @call_sites[..],
+        @empty_recs[..],
+        @step_ext[..],
+        @step_ext[..],
+        @mutable sites_scratch[..],
+        @mutable expected_scratch[..]
+    ));
+
+    // 7. Negative twin: undersized sites_scratch fails closed.
+    require_true(!|sv|::validate_inlined_callees_postcondition(
+        true,
+        @input_machines[..],
+        @call_sites[..],
+        @empty_recs[..],
+        @step_direct[..],
+        @step_direct[..],
+        @mutable sites_scratch[0u64..1u64],
+        @mutable expected_scratch[..]
+    ));
+
+    bufs.stamps[0u64] = 0u64;
+    require_true(bufs.stamps[0u64] == 0u64);
+}
