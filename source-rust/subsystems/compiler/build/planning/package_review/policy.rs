@@ -46,6 +46,7 @@ pub(super) fn project(
     let mut retained = Vec::new();
     let mut entries = Vec::new();
     let mut public_data = Vec::new();
+    let mut cleanups = Vec::new();
     let mut opaque = Vec::new();
     let mut candidates_by_conformance = Vec::new();
     let mut type_aliases = Vec::new();
@@ -144,10 +145,24 @@ pub(super) fn project(
                 if data.supply_mode == language_core::DataSupplyMode::BoundaryOpaque {
                     opaque.push(identity.clone());
                 }
+                if let Some(selection) = &data.cleanup_selection {
+                    let symbol = selection
+                        .path
+                        .last()
+                        .and_then(|member| {
+                            syntax
+                                .resolved
+                                .static_machine_argument(member.source_span())
+                        })
+                        .ok_or_else(|| unavailable("the resolved cleanup machine"))?;
+                    let owner = syntax
+                        .resolved
+                        .item_symbol(&syntax.dense_index, handle)
+                        .ok_or_else(|| unavailable("the cleanup owner"))?;
+                    cleanups.push((owner, symbol, data.is_public.then_some(public_data.len())));
+                }
                 if data.is_public {
                     public_data.push(data_shape(declarations, files, identity, data)?);
-                } else if data.cleanup_selection.is_some() {
-                    return Err(unavailable("the private cleanup selection"));
                 }
             }
             Item::Const(value) if !value.declaration.is_public => {}
@@ -162,6 +177,46 @@ pub(super) fn project(
                 type_aliases.push(super::extent::alias(declarations, files, identity, alias)?)
             }
             _ => return Err(unavailable(format!("the complete declaration of {path}"))),
+        }
+    }
+    // Private hooks contribute their checked body and effects just like other
+    // private machines. Public data also exposes the selected hook by name.
+    for (owner, symbol, public_index) in cleanups {
+        let incomplete = || unavailable("the selected cleanup on its checked owner");
+        let mut bodies = declarations
+            .bodies
+            .iter()
+            .filter(|(candidate, _)| *candidate == symbol.raw());
+        let (Some((_, body)), None) = (bodies.next(), bodies.next()) else {
+            return Err(incomplete());
+        };
+        let mut hooks = entries.iter().filter(|(_, _, candidate)| candidate == body);
+        let (Some((hook, identity, _)), None) = (hooks.next(), hooks.next()) else {
+            return Err(incomplete());
+        };
+        let state = ast.items.state(
+            *ast.items
+                .state_handles(hook.states)
+                .first()
+                .ok_or_else(incomplete)?,
+        );
+        let [parameter] = ast.items.state_parameters(state.parameters) else {
+            return Err(incomplete());
+        };
+        let reference = ast.items.state_parameter(*parameter).type_reference;
+        let mut selections = module.types.structural_types.iter().filter_map(|record| {
+            record.nominal_cleanup.as_ref().filter(|cleanup| {
+                cleanup.cleanup_machine == *body
+                    && cleanup.declaration.identity() == record.identity
+            })
+        });
+        if syntax.resolved.type_symbol(&syntax.dense_index, reference) != Some(owner)
+            || !matches!((selections.next(), selections.next()), (Some(_), None))
+        {
+            return Err(incomplete());
+        }
+        if let Some(index) = public_index {
+            public_data[index].cleanup = Some(identity.clone());
         }
     }
     let build_handle =
@@ -508,7 +563,6 @@ fn data_shape(
         || definition.generic_instance.is_some()
         || !definition.conformance_bounds.is_empty()
         || definition.quotient.is_some()
-        || definition.cleanup_selection.is_some()
     {
         return Err(unavailable(format!(
             "the public data contract of {}",

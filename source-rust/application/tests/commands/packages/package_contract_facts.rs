@@ -2,6 +2,103 @@
 use super::project;
 
 #[test]
+fn review_preserves_integer_policies_in_checked_signatures() {
+    for policy in ["Trapping", "Wrapping", "Saturating"] {
+        let api = format!(
+            "use {{omega}}/language/core/numeric/numeric_policy.omg;
+             public machine digit(value: u64 in |numeric_policy|::{policy})
+             requires 48 <= value && value <= 57
+             {{ }}"
+        );
+        review_signature(&api, true);
+    }
+    review_signature(
+        "use {omega}/language/core/numeric/numeric_policy.omg;
+         public machine digit(value: u8 in |numeric_policy|::Wrapping)
+         requires value <= 256
+         { }",
+        false,
+    );
+}
+
+#[test]
+fn review_binds_regions_inside_nested_applications() {
+    for (region, accepted) in [("input", true), ("missing", false)] {
+        let api = format!(
+            "use {{omega}}/language/core/types/option.omg;
+             data Found<'input> {{ bytes: @'input [u8]; }}
+             machine inspect<'input>(value: |option|::Optional<Found<'{region}>>) {{ }}"
+        );
+        review_signature(&api, accepted);
+    }
+}
+
+#[test]
+fn review_keeps_nested_field_owners_and_float_widths() {
+    review_signature(
+        "data Reading [copy] { value: f64; }
+         data Packet [copy] { reading: Reading; }
+         machine check(packet: Packet) requires packet.reading.value >= 1.5 { }",
+        true,
+    );
+    review_signature(
+        "data Reading [copy] { value: f64; }
+         data Packet [copy] { reading: Reading; }
+         machine check(packet: Packet) requires packet.value >= 1.5 { }",
+        false,
+    );
+}
+
+#[test]
+fn review_keeps_domain_removal_in_a_comparison() {
+    review_signature(
+        "use {omega}/language/core/numeric/numeric_policy.omg;
+         public machine check(value: u8 in |numeric_policy|::Wrapping)
+         requires (value as - |numeric_policy|::Wrapping) >= 10 { }",
+        true,
+    );
+}
+
+#[test]
+fn review_requires_the_cleanup_body_for_the_exact_record() {
+    for (owner, accepted) in [("Token", true), ("Other", false)] {
+        let api = format!(
+            "data Other {{ ready: bool; }}
+             data Token dropped by dispose {{ ready: bool; }}
+             machine dispose(token: {owner}) requires token.ready {{
+                 let {owner} {{ ready as _ }} = move token;
+             }}"
+        );
+        review_signature(&api, accepted);
+    }
+}
+
+fn review_signature(api: &str, accepted: bool) {
+    let build = r#"machine build(plan: @mutable BuildPlan) {
+        plan.product = BuildProduct::Package { name: "signatures" };
+    }"#;
+    let root = project::stage(
+        "review-signature",
+        &[("build.omg", build), ("api.omg", api)],
+    );
+    let output = project::omega(
+        root.path(),
+        &[
+            "packages",
+            "update",
+            "--offline",
+            "--target",
+            "linux_x86_64",
+            "--project",
+            ".",
+        ],
+    );
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.success(), accepted, "{api}: {diagnostic}");
+    assert_eq!(root.path().join("omega.lock").is_file(), accepted);
+}
+
+#[test]
 fn review_checks_both_comparisons_and_the_crash_ceiling() {
     let build = r#"machine build(plan: @mutable BuildPlan) {
         plan.product = BuildProduct::Package { name: "ranges" };
