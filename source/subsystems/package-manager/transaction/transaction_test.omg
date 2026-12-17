@@ -6,6 +6,7 @@ use {package_manager_review_inspect}/rendering.omg as review_render;
 use {package_manager_transaction_review_and_state}/change_decisions_render.omg as cdr;
 use {package_manager_transaction_review_and_state}/source_review_render.omg as srr;
 use {pm_restricted_build_grants}/restricted_build_grants.omg as rbg;
+use {pm_transaction_planning_and_proposal}/command_lifecycle.omg as cl;
 use {wire}/record_views.omg as views;
 
 public trait TransactionPrimitivesTests {
@@ -204,6 +205,39 @@ public machine test_wired_transaction_subpackages()
     let file_src: [u8; 9] = [102u8, 105u8, 108u8, 101u8, 58u8, 47u8, 47u8, 47u8, 97u8];
     require_true(|txe|::tx_is_network_source(@net_src[..]));
     require_true(!|txe|::tx_is_network_source(@file_src[..]));
+
+    let admit_in: |cl|::CommandAdmissionInput = |cl|::CommandAdmissionInput {
+        command: |cl|::CMD_INSTALL,
+        has_build_inputs: false,
+        requested_target_count: 1u64,
+        has_recovered_publication: false,
+        recovered_kind: |cl|::KIND_INSTALL,
+        has_pending_proposal: false,
+        pending_proposal_kind: |cl|::KIND_INSTALL,
+        before_build_changed: false,
+        before_lock_changed: false,
+        original_content_changed: false
+    };
+    require_true(|txe|::tx_admit_package_command(@admit_in) == |cl|::ADMIT_REVIEW);
+    let req_t: [u64; 2] = [15u64, 3u64];
+    let acc_t: [u64; 1] = [4u64];
+    mutable merged_t: [u64; 4];
+    let merged_res: |cl|::TargetResolveOutcome = |txe|::tx_resolve_command_targets(@req_t[..], @acc_t[..], true, 4u64, @mutable merged_t[..]);
+    require_true(merged_res.status == |cl|::TARGET_RESOLVE_OK && merged_res.count == 3u64 && merged_t[0u64] == 3u64 && merged_t[1u64] == 4u64
+        && merged_t[2u64] == 15u64);
+    let receipts: [|cl|::CompletionReviewReceipt; 3] = [
+        |cl|::CompletionReviewReceipt { identity_token: 7u64, target_id: 3u64 },
+        |cl|::CompletionReviewReceipt { identity_token: 7u64, target_id: 4u64 },
+        |cl|::CompletionReviewReceipt { identity_token: 7u64, target_id: 15u64 }
+    ];
+    require_true(|txe|::tx_validate_completion_reviews(@receipts[..], @merged_t[0u64..merged_res.count], 7u64) == |cl|::COMPLETE_REVIEWS_OK);
+    require_true(|txe|::tx_validate_completion_reviews(@receipts[..], @merged_t[0u64..merged_res.count], 8u64) == |cl|::COMPLETE_REVIEWS_ERR_WRONG_IDENTITY);
+    mutable pub_footer: [u8; 96];
+    let pub_out: |cl|::FooterWriteOutcome = |txe|::tx_format_published_footer(3u64, 1u64, @mutable pub_footer[..]);
+    require_true(pub_out.ok && |review_render|::bytes_eq(
+        @pub_footer[0u64..pub_out.written],
+        "\nPublished build.omg and omega.lock for 3 packages across 1 targets."
+    ));
 
     // 2. restricted-build-grants (`pm_restricted_build_grants`)
     mutable k_lo: [u8; 32];
@@ -656,4 +690,81 @@ public machine test_proposal_encode_negative_twins()
         @mutable tiny_buf[..]
     ) in |pe|::ProposalEncodeError::BufferTooSmall);
     require_true(|pe|::encode_error_message(|pe|::ProposalEncodeError::EmptyTargets).length > 0u64);
+}
+
+public machine test_command_lifecycle_admission_and_target_merge()
+    satisfies TransactionPrimitivesTests::run
+    crashes? Trap
+{
+    let base: |cl|::CommandAdmissionInput = |cl|::CommandAdmissionInput {
+        command: |cl|::CMD_RESUME_UPDATE,
+        has_build_inputs: false,
+        requested_target_count: 0u64,
+        has_recovered_publication: false,
+        recovered_kind: |cl|::KIND_UPDATE,
+        has_pending_proposal: true,
+        pending_proposal_kind: |cl|::KIND_UPDATE,
+        before_build_changed: false,
+        before_lock_changed: false,
+        original_content_changed: false
+    };
+    require_true(|txe|::tx_admit_package_command(@base) == |cl|::ADMIT_REVIEW);
+
+    mutable rec: |cl|::CommandAdmissionInput = base;
+    rec.has_recovered_publication = true;
+    require_true(|txe|::tx_admit_package_command(@rec) == |cl|::ADMIT_PUBLISHED_RECOVERED);
+    rec.recovered_kind = |cl|::KIND_INSTALL;
+    require_true(|txe|::tx_admit_package_command(@rec) == |cl|::ADMIT_ERR_RECOVERED_OTHER_COMMAND);
+
+    mutable bad: |cl|::CommandAdmissionInput = base;
+    bad.has_build_inputs = true;
+    require_true(|txe|::tx_admit_package_command(@bad) == |cl|::ADMIT_ERR_BUILD_INPUTS_DISALLOWED);
+    bad.has_build_inputs = false;
+    bad.requested_target_count = 1u64;
+    require_true(|txe|::tx_admit_package_command(@bad) == |cl|::ADMIT_ERR_RESUME_TARGETS_DISALLOWED);
+    bad.requested_target_count = 0u64;
+    bad.has_pending_proposal = false;
+    require_true(|txe|::tx_admit_package_command(@bad) == |cl|::ADMIT_ERR_NO_PENDING_REVIEW);
+    bad.has_pending_proposal = true;
+    bad.pending_proposal_kind = |cl|::KIND_INSTALL;
+    require_true(|txe|::tx_admit_package_command(@bad) == |cl|::ADMIT_ERR_PENDING_OTHER_COMMAND);
+    bad.pending_proposal_kind = |cl|::KIND_UPDATE;
+    bad.before_build_changed = true;
+    require_true(|txe|::tx_admit_package_command(@bad) == |cl|::ADMIT_ERR_PROJECT_FILES_CHANGED);
+    bad.before_build_changed = false;
+    bad.original_content_changed = true;
+    require_true(|txe|::tx_admit_package_command(@bad) == |cl|::ADMIT_ERR_PROJECT_SOURCE_CHANGED);
+    bad.original_content_changed = false;
+    bad.command = |cl|::CMD_INSTALL;
+    require_true(|txe|::tx_admit_package_command(@bad) == |cl|::ADMIT_ERR_PENDING_REVIEW_EXISTS);
+    bad.command = |cl|::CMD_DISCARD_REVIEW;
+    require_true(|txe|::tx_admit_package_command(@bad) == |cl|::ADMIT_ERR_DISCARD_NO_REVIEW);
+
+    // Target-set merge positive & negative twins.
+    let req: [u64; 2] = [15u64, 3u64];
+    let acc: [u64; 2] = [4u64, 15u64];
+    mutable out_t: [u64; 4];
+    let ok_t: |cl|::TargetResolveOutcome = |txe|::tx_resolve_command_targets(@req[..], @acc[..], true, 4u64, @mutable out_t[..]);
+    require_true(ok_t.status == |cl|::TARGET_RESOLVE_OK && ok_t.count == 3u64 && out_t[0u64] == 3u64 && out_t[1u64] == 4u64 && out_t[2u64] == 15u64);
+    let host_t: |cl|::TargetResolveOutcome = |txe|::tx_resolve_command_targets(@req[0u64..0u64], @acc[0u64..0u64], true, 6u64, @mutable out_t[..]);
+    require_true(host_t.status == |cl|::TARGET_RESOLVE_OK && host_t.count == 1u64 && out_t[0u64] == 6u64);
+    require_true(|txe|::tx_resolve_command_targets(@req[0u64..0u64], @acc[0u64..0u64], false, 0u64, @mutable out_t[..]).status == |cl|::TARGET_RESOLVE_ERR_NO_HOST_PROFILE);
+    let dup_t: [u64; 2] = [4u64, 4u64];
+    require_true(|txe|::tx_resolve_command_targets(@dup_t[..], @acc[0u64..0u64], true, 4u64, @mutable out_t[..]).status == |cl|::TARGET_RESOLVE_ERR_DUPLICATE);
+    let bad_acc: [u64; 2] = [15u64, 4u64];
+    require_true(|txe|::tx_resolve_command_targets(@req[..], @bad_acc[..], true, 4u64, @mutable out_t[..]).status == |cl|::TARGET_RESOLVE_ERR_UNSORTED_ACCEPTED);
+    mutable tiny_t: [u64; 2];
+    require_true(|txe|::tx_resolve_command_targets(@req[..], @acc[..], true, 4u64, @mutable tiny_t[..]).status == |cl|::TARGET_RESOLVE_ERR_CAPACITY);
+
+    // Review receipts & footer negative twins.
+    let exp: [u64; 2] = [3u64, 4u64];
+    let recs: [|cl|::CompletionReviewReceipt; 2] = [
+        |cl|::CompletionReviewReceipt { identity_token: 42u64, target_id: 3u64 },
+        |cl|::CompletionReviewReceipt { identity_token: 42u64, target_id: 4u64 }
+    ];
+    require_true(|txe|::tx_validate_completion_reviews(@recs[0u64..1u64], @exp[..], 42u64) == |cl|::COMPLETE_REVIEWS_ERR_COUNT_MISMATCH);
+    let swap_exp: [u64; 2] = [4u64, 3u64];
+    require_true(|txe|::tx_validate_completion_reviews(@recs[..], @swap_exp[..], 42u64) == |cl|::COMPLETE_REVIEWS_ERR_WRONG_TARGET);
+    mutable tiny_f: [u8; 16];
+    require_true(!|txe|::tx_format_published_footer(5u64, 2u64, @mutable tiny_f[..]).ok);
 }

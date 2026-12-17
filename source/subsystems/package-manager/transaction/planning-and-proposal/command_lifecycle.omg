@@ -1,0 +1,541 @@
+// Package command transaction lifecycle admission, sorted target-set union,
+// completion review receipt verification, and canonical outcome footers.
+//
+// 1:1 port of `source-rust/subsystems/package-manager/transaction/transaction.rs`
+// (`PackageCommandTransaction::prepare` admission checks, `targets`,
+// `PreparedPackageCommand::complete` review verification and outcome footers).
+//
+// Zero `terminates?`: every traversal uses a proved `terminates by` bound.
+
+public const CMD_INSTALL: u8 = 0u8;
+public const CMD_UPDATE: u8 = 1u8;
+public const CMD_RESUME_INSTALL: u8 = 2u8;
+public const CMD_RESUME_UPDATE: u8 = 3u8;
+public const CMD_DISCARD_REVIEW: u8 = 4u8;
+
+public const KIND_INSTALL: u8 = 0u8;
+public const KIND_UPDATE: u8 = 1u8;
+
+public const ADMIT_REVIEW: u8 = 0u8;
+public const ADMIT_PUBLISHED_RECOVERED: u8 = 1u8;
+public const ADMIT_ERR_BUILD_INPUTS_DISALLOWED: u8 = 2u8;
+public const ADMIT_ERR_RESUME_TARGETS_DISALLOWED: u8 = 3u8;
+public const ADMIT_ERR_RECOVERED_OTHER_COMMAND: u8 = 4u8;
+public const ADMIT_ERR_DISCARD_NO_REVIEW: u8 = 5u8;
+public const ADMIT_ERR_PENDING_REVIEW_EXISTS: u8 = 6u8;
+public const ADMIT_ERR_NO_PENDING_REVIEW: u8 = 7u8;
+public const ADMIT_ERR_PENDING_OTHER_COMMAND: u8 = 8u8;
+public const ADMIT_ERR_PROJECT_FILES_CHANGED: u8 = 9u8;
+public const ADMIT_ERR_PROJECT_SOURCE_CHANGED: u8 = 10u8;
+public const ADMIT_ERR_INVALID_COMMAND: u8 = 11u8;
+
+public const MAX_COMMAND_TARGETS: u64 = 32u64;
+
+public const TARGET_RESOLVE_OK: u8 = 0u8;
+public const TARGET_RESOLVE_ERR_TOO_MANY: u8 = 1u8;
+public const TARGET_RESOLVE_ERR_DUPLICATE: u8 = 2u8;
+public const TARGET_RESOLVE_ERR_NO_HOST_PROFILE: u8 = 3u8;
+public const TARGET_RESOLVE_ERR_UNSORTED_ACCEPTED: u8 = 4u8;
+public const TARGET_RESOLVE_ERR_CAPACITY: u8 = 5u8;
+
+public const COMPLETE_REVIEWS_OK: u8 = 0u8;
+public const COMPLETE_REVIEWS_ERR_COUNT_MISMATCH: u8 = 1u8;
+public const COMPLETE_REVIEWS_ERR_WRONG_IDENTITY: u8 = 2u8;
+public const COMPLETE_REVIEWS_ERR_WRONG_TARGET: u8 = 3u8;
+
+public data CommandAdmissionInput [copy] {
+    command: u8;
+    has_build_inputs: bool;
+    requested_target_count: u64;
+    has_recovered_publication: bool;
+    recovered_kind: u8;
+    has_pending_proposal: bool;
+    pending_proposal_kind: u8;
+    before_build_changed: bool;
+    before_lock_changed: bool;
+    original_content_changed: bool;
+}
+
+public data TargetResolveOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
+public data CompletionReviewReceipt [copy] {
+    identity_token: u64;
+    target_id: u64;
+}
+
+public data FooterWriteOutcome [copy] {
+    ok: bool;
+    written: u64;
+}
+
+data WriteStep [copy] {
+    ok: bool;
+    written: u64;
+}
+
+data DecimalDigits [copy] {
+    bytes: [u8; 20];
+    start: u64;
+}
+
+machine command_is_resume(
+    command: u8
+) -> bool {
+    command == CMD_RESUME_INSTALL || command == CMD_RESUME_UPDATE
+}
+
+machine resume_command_kind(
+    command: u8
+) -> u8 {
+    match command == CMD_RESUME_UPDATE {
+        true -> KIND_UPDATE,
+        false -> KIND_INSTALL
+    }
+}
+
+// Mirrors `PackageCommandTransaction::prepare` admission gate in `transaction.rs:88-232`.
+public machine admit_package_command(
+    input: @CommandAdmissionInput
+) -> u8 {
+    let cmd: u8 = input.command;
+    transition cmd > CMD_DISCARD_REVIEW {
+        true -> ADMIT_ERR_INVALID_COMMAND,
+        false -> {
+            let is_resume: bool = command_is_resume(cmd);
+            let is_discard: bool = cmd == CMD_DISCARD_REVIEW;
+            transition {
+                input.has_build_inputs && (is_resume || is_discard) -> ADMIT_ERR_BUILD_INPUTS_DISALLOWED,
+                is_resume && input.requested_target_count > 0u64 -> ADMIT_ERR_RESUME_TARGETS_DISALLOWED,
+                is_resume && input.has_recovered_publication && input.recovered_kind != resume_command_kind(cmd) -> ADMIT_ERR_RECOVERED_OTHER_COMMAND,
+                is_resume && input.has_recovered_publication -> ADMIT_PUBLISHED_RECOVERED,
+                is_discard -> ADMIT_ERR_DISCARD_NO_REVIEW,
+                !is_resume && input.has_pending_proposal -> ADMIT_ERR_PENDING_REVIEW_EXISTS,
+                is_resume && !input.has_pending_proposal -> ADMIT_ERR_NO_PENDING_REVIEW,
+                is_resume && input.pending_proposal_kind != resume_command_kind(cmd) -> ADMIT_ERR_PENDING_OTHER_COMMAND,
+                is_resume && (input.before_build_changed || input.before_lock_changed) -> ADMIT_ERR_PROJECT_FILES_CHANGED,
+                is_resume && input.original_content_changed -> ADMIT_ERR_PROJECT_SOURCE_CHANGED,
+                _ -> ADMIT_REVIEW
+            }
+        }
+    }
+}
+
+public machine admission_message(
+    status: u8
+) -> @[u8] {
+    transition {
+        status == ADMIT_PUBLISHED_RECOVERED -> "Recovered the reviewed build.omg and omega.lock.",
+        status == ADMIT_ERR_BUILD_INPUTS_DISALLOWED -> "--resume and --discard-review cannot override the pending input inventory",
+        status == ADMIT_ERR_RESUME_TARGETS_DISALLOWED -> "--resume uses the pending proposal's targets",
+        status == ADMIT_ERR_RECOVERED_OTHER_COMMAND -> "the recovered publication belongs to the other package command",
+        status == ADMIT_ERR_DISCARD_NO_REVIEW -> "discard does not require a review command",
+        status == ADMIT_ERR_PENDING_REVIEW_EXISTS ->
+            "a package review is pending; use --resume, or --discard-review to abandon that proposal before starting another command",
+        status == ADMIT_ERR_NO_PENDING_REVIEW -> "no pending package review; start an install or update first",
+        status == ADMIT_ERR_PENDING_OTHER_COMMAND -> "pending proposal belongs to the other package command",
+        status == ADMIT_ERR_PROJECT_FILES_CHANGED -> "build.omg or omega.lock changed since the proposal; use --discard-review and start a fresh command",
+        status == ADMIT_ERR_PROJECT_SOURCE_CHANGED -> "project source changed since the proposal; discard it and review a fresh candidate",
+        _ -> ""
+    }
+}
+
+machine strictly_ascending_targets_loop(
+    targets: @[u64],
+    index: u64
+) -> bool
+    requires index <= targets.length
+    terminates by targets.length - index
+{
+    transition targets.length > 1u64 && index < targets.length - 1u64 {
+        false -> true,
+        true -> {
+            let left: u64 = targets[index];
+            let right: u64 = targets[index + 1u64];
+            match left < right {
+                true -> strictly_ascending_targets_loop(targets, index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine copy_u64_loop(
+    src: @[u64],
+    dst: @mutable [u64; 32],
+    index: u64
+)
+    requires src.length <= MAX_COMMAND_TARGETS
+    requires index <= src.length
+    terminates by src.length - index
+{
+    transition index < src.length {
+        false -> {},
+        true -> {
+            dst[index] = src[index];
+            copy_u64_loop(src, dst, index + 1u64)
+        }
+    }
+}
+
+machine insert_sorted_step(
+    buf: @mutable [u64; 32],
+    pos: u64,
+    value: u64
+)
+    requires pos < MAX_COMMAND_TARGETS
+    terminates by pos
+{
+    transition pos > 0u64 {
+        false -> {
+            buf[0u64] = value;
+        },
+        true -> {
+            let prev: u64 = buf[pos - 1u64];
+            transition prev > value {
+                true -> {
+                    buf[pos] = prev;
+                    insert_sorted_step(buf, pos - 1u64, value)
+                },
+                false -> {
+                    buf[pos] = value;
+                }
+            }
+        }
+    }
+}
+
+machine insertion_sort_u64_loop(
+    buf: @mutable [u64; 32],
+    count: u64,
+    index: u64
+)
+    requires count <= MAX_COMMAND_TARGETS
+    requires index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> {},
+        true -> {
+            let value: u64 = buf[index];
+            insert_sorted_step(buf, index, value);
+            insertion_sort_u64_loop(buf, count, index + 1u64)
+        }
+    }
+}
+
+machine has_duplicate_sorted_loop(
+    buf: @[u64; 32],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= MAX_COMMAND_TARGETS
+    requires index <= count
+    terminates by count - index
+{
+    transition count > 1u64 && index < count - 1u64 {
+        false -> false,
+        true -> {
+            let left: u64 = buf[index];
+            let right: u64 = buf[index + 1u64];
+            match left == right {
+                true -> true,
+                false -> has_duplicate_sorted_loop(buf, count, index + 1u64)
+            }
+        }
+    }
+}
+
+machine merge_sorted_targets_loop(
+    requested: @[u64; 32],
+    req_count: u64,
+    req_index: u64,
+    accepted: @[u64],
+    acc_index: u64,
+    output: @mutable [u64],
+    out_count: u64
+) -> TargetResolveOutcome
+    requires req_count <= MAX_COMMAND_TARGETS
+    requires accepted.length <= MAX_COMMAND_TARGETS
+    requires req_index <= req_count
+    requires acc_index <= accepted.length
+    requires out_count <= output.length
+    terminates by req_count - req_index + (accepted.length - acc_index)
+    ensures result.count <= output.length
+{
+    transition req_index < req_count && acc_index < accepted.length {
+        true -> {
+            transition out_count < output.length {
+                false -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_CAPACITY, count: 0u64 },
+                true -> {
+                    let req_id: u64 = requested[req_index];
+                    let acc_id: u64 = accepted[acc_index];
+                    transition {
+                        req_id < acc_id -> {
+                            output[out_count] = req_id;
+                            merge_sorted_targets_loop(requested, req_count, req_index + 1u64, accepted, acc_index, output, out_count + 1u64)
+                        },
+                        req_id > acc_id -> {
+                            output[out_count] = acc_id;
+                            merge_sorted_targets_loop(requested, req_count, req_index, accepted, acc_index + 1u64, output, out_count + 1u64)
+                        },
+                        _ -> {
+                            output[out_count] = req_id;
+                            merge_sorted_targets_loop(requested, req_count, req_index + 1u64, accepted, acc_index + 1u64, output, out_count + 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition req_index < req_count {
+                true -> {
+                    transition out_count < output.length {
+                        false -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_CAPACITY, count: 0u64 },
+                        true -> {
+                            output[out_count] = requested[req_index];
+                            merge_sorted_targets_loop(requested, req_count, req_index + 1u64, accepted, acc_index, output, out_count + 1u64)
+                        }
+                    }
+                },
+                false -> {
+                    transition acc_index < accepted.length {
+                        true -> {
+                            transition out_count < output.length {
+                                false -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_CAPACITY, count: 0u64 },
+                                true -> {
+                                    output[out_count] = accepted[acc_index];
+                                    merge_sorted_targets_loop(requested, req_count, req_index, accepted, acc_index + 1u64, output, out_count + 1u64)
+                                }
+                            }
+                        },
+                        false -> TargetResolveOutcome { status: TARGET_RESOLVE_OK, count: out_count }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `transaction.rs::targets`: validates requested target limit and uniqueness,
+// performs O(R + A) sorted union with strictly ascending `accepted`, and falls back
+// to `host_target` when empty.
+public machine resolve_command_targets(
+    requested: @[u64],
+    accepted: @[u64],
+    has_host_target: bool,
+    host_target: u64,
+    output: @mutable [u64]
+) -> TargetResolveOutcome
+    ensures result.count <= output.length
+{
+    transition requested.length > MAX_COMMAND_TARGETS || accepted.length > MAX_COMMAND_TARGETS {
+        true -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_TOO_MANY, count: 0u64 },
+        false -> {
+            transition strictly_ascending_targets_loop(accepted, 0u64) {
+                false -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_UNSORTED_ACCEPTED, count: 0u64 },
+                true -> {
+                    mutable sorted_req: [u64; 32];
+                    copy_u64_loop(requested, @mutable sorted_req, 0u64);
+                    insertion_sort_u64_loop(@mutable sorted_req, requested.length, 0u64);
+                    transition has_duplicate_sorted_loop(@sorted_req, requested.length, 0u64) {
+                        true -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_DUPLICATE, count: 0u64 },
+                        false -> {
+                            transition requested.length == 0u64 && accepted.length == 0u64 {
+                                true -> {
+                                    transition has_host_target {
+                                        false -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_NO_HOST_PROFILE, count: 0u64 },
+                                        true -> {
+                                            transition output.length > 0u64 {
+                                                false -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_CAPACITY, count: 0u64 },
+                                                true -> {
+                                                    output[0u64] = host_target;
+                                                    TargetResolveOutcome { status: TARGET_RESOLVE_OK, count: 1u64 }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> merge_sorted_targets_loop(@sorted_req, requested.length, 0u64, accepted, 0u64, output, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_reviews_loop(
+    reviews: @[CompletionReviewReceipt],
+    expected_targets: @[u64],
+    command_identity_token: u64,
+    index: u64
+) -> u8
+    requires reviews.length == expected_targets.length
+    requires index <= reviews.length
+    terminates by reviews.length - index
+{
+    transition index < reviews.length {
+        false -> COMPLETE_REVIEWS_OK,
+        true -> {
+            let receipt: CompletionReviewReceipt = reviews[index];
+            let expected_target: u64 = expected_targets[index];
+            transition {
+                receipt.identity_token != command_identity_token -> COMPLETE_REVIEWS_ERR_WRONG_IDENTITY,
+                receipt.target_id != expected_target -> COMPLETE_REVIEWS_ERR_WRONG_TARGET,
+                _ -> validate_reviews_loop(reviews, expected_targets, command_identity_token, index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `PreparedPackageCommand::complete` review receipt checks in `transaction.rs:636-653`.
+public machine validate_completion_reviews(
+    reviews: @[CompletionReviewReceipt],
+    expected_targets: @[u64],
+    command_identity_token: u64
+) -> u8 {
+    transition reviews.length != expected_targets.length {
+        true -> COMPLETE_REVIEWS_ERR_COUNT_MISMATCH,
+        false -> validate_reviews_loop(reviews, expected_targets, command_identity_token, 0u64)
+    }
+}
+
+public machine completion_review_error_message(
+    status: u8
+) -> @[u8] {
+    transition {
+        status == COMPLETE_REVIEWS_ERR_COUNT_MISMATCH -> "package command did not receive every requested target review",
+        status == COMPLETE_REVIEWS_ERR_WRONG_IDENTITY -> "package command received a review from another command",
+        status == COMPLETE_REVIEWS_ERR_WRONG_TARGET -> "package command received a review for the wrong target",
+        _ -> ""
+    }
+}
+
+public machine review_blocked_footer_bytes(
+) -> @[u8] {
+    "\nAccepted project files are unchanged. Edit each pending decision to accept or reject, then rerun this command with --resume. Use --discard-review to abandon the proposal."
+}
+
+public machine restricted_build_pending_report_bytes(
+) -> @[u8] {
+    "Restricted Build actions await review. Generated-source and Product review are incomplete. Edit the Build decisions and resume the same package command."
+}
+
+machine copy_bytes_into_loop(
+    src: @[u8],
+    dst: @mutable [u8],
+    dst_offset: u64,
+    byte_index: u64
+)
+    requires dst_offset <= dst.length
+    requires src.length <= dst.length - dst_offset
+    requires byte_index <= src.length
+    terminates by src.length - byte_index
+{
+    transition byte_index < src.length {
+        false -> {},
+        true -> {
+            dst[dst_offset + byte_index] = src[byte_index];
+            copy_bytes_into_loop(src, dst, dst_offset, byte_index + 1u64)
+        }
+    }
+}
+
+machine append_bytes(
+    output: @mutable [u8],
+    cursor: u64,
+    bytes: @[u8]
+) -> WriteStep
+    requires cursor <= output.length
+    ensures result.written <= output.length
+{
+    transition bytes.length <= output.length - cursor {
+        false -> WriteStep { ok: false, written: cursor },
+        true -> {
+            copy_bytes_into_loop(bytes, output, cursor, 0u64);
+            WriteStep { ok: true, written: cursor + bytes.length }
+        }
+    }
+}
+
+machine format_u64_digits_loop(
+    remaining: u64,
+    buf: @mutable [u8; 20],
+    pos: u64
+) -> u64
+    requires pos <= 20u64
+    terminates by pos
+    ensures result <= 20u64
+{
+    transition remaining == 0u64 || pos == 0u64 {
+        true -> pos,
+        false -> {
+            let digit: u8 = (remaining % 10u64) as u8;
+            buf[pos - 1u64] = 48u8 + digit;
+            format_u64_digits_loop(remaining / 10u64, buf, pos - 1u64)
+        }
+    }
+}
+
+machine format_u64_decimal(
+    value: u64
+) -> DecimalDigits
+    ensures result.start <= 20u64
+{
+    mutable digits: [u8; 20];
+    transition value == 0u64 {
+        true -> {
+            digits[19u64] = 48u8;
+            DecimalDigits { bytes: digits, start: 19u64 }
+        },
+        false -> {
+            let start_pos: u64 = format_u64_digits_loop(value, @mutable digits, 20u64);
+            DecimalDigits { bytes: digits, start: start_pos }
+        }
+    }
+}
+
+// Mirrors `transaction.rs:747`: `"\nPublished build.omg and omega.lock for {package_count} packages across {target_count} targets."`.
+public machine format_published_footer(
+    package_count: u64,
+    target_count: u64,
+    output: @mutable [u8]
+) -> FooterWriteOutcome
+    ensures result.written <= output.length
+{
+    let s1: WriteStep = append_bytes(output, 0u64, "\nPublished build.omg and omega.lock for ");
+    transition s1.ok {
+        false -> FooterWriteOutcome { ok: false, written: 0u64 },
+        true -> {
+            let pkg_dec: DecimalDigits = format_u64_decimal(package_count);
+            let s2: WriteStep = append_bytes(output, s1.written, @pkg_dec.bytes[pkg_dec.start..20u64]);
+            transition s2.ok {
+                false -> FooterWriteOutcome { ok: false, written: 0u64 },
+                true -> {
+                    let s3: WriteStep = append_bytes(output, s2.written, " packages across ");
+                    transition s3.ok {
+                        false -> FooterWriteOutcome { ok: false, written: 0u64 },
+                        true -> {
+                            let tgt_dec: DecimalDigits = format_u64_decimal(target_count);
+                            let s4: WriteStep = append_bytes(output, s3.written, @tgt_dec.bytes[tgt_dec.start..20u64]);
+                            transition s4.ok {
+                                false -> FooterWriteOutcome { ok: false, written: 0u64 },
+                                true -> {
+                                    let s5: WriteStep = append_bytes(output, s4.written, " targets.");
+                                    transition s5.ok {
+                                        false -> FooterWriteOutcome { ok: false, written: 0u64 },
+                                        true -> FooterWriteOutcome { ok: true, written: s5.written }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

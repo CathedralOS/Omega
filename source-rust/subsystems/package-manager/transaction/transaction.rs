@@ -741,12 +741,10 @@ impl PreparedPackageCommand<'_, '_> {
             accepted_text,
         )
         .map_err(failure)?;
-        use std::fmt::Write as _;
-        let _ = write!(
-            choices.report,
-            "\nPublished build.omg and omega.lock for {} packages across {} targets.",
+        append_published_footer(
+            &mut choices.report,
             published.targets()[0].source().packages().len(),
-            published.targets().len()
+            published.targets().len(),
         );
         Ok(PackageCommandOutcome {
             status: PackageCommandStatus::Published,
@@ -807,9 +805,18 @@ fn digest(bytes: &[u8]) -> [u8; 32] {
     content_identity(bytes)
 }
 
-fn targets(
+fn append_published_footer(report: &mut String, package_count: usize, target_count: usize) {
+    use std::fmt::Write as _;
+    let _ = write!(
+        report,
+        "\nPublished build.omg and omega.lock for {package_count} packages across {target_count} targets."
+    );
+}
+
+fn resolve_target_profiles(
     mut requested: Vec<TargetProfile>,
-    accepted: Option<&PackageLock>,
+    accepted: &[TargetProfile],
+    host_target: Option<TargetProfile>,
 ) -> Result<Vec<TargetProfile>, PackageCommandError> {
     if requested.len() > PackageLockRecoveryLimits::default().maximum_targets {
         return Err(failure("too many requested package targets"));
@@ -822,30 +829,61 @@ fn targets(
             return Err(failure("duplicate requested package target"));
         }
     }
-    let mut added = false;
-    if let Some(accepted) = accepted {
-        for target in accepted.targets() {
-            if !requested.contains(&target.target()) {
-                requested.push(target.target());
-                added = true;
-            }
-        }
+    if requested.is_empty() && accepted.is_empty() {
+        return match host_target {
+            Some(host) => Ok(vec![host]),
+            None => Err(failure(
+                "no package target was requested and this host has no catalogued \
+                 Omega deployment profile; name an exact target with --target",
+            )),
+        };
+    }
+    if accepted.is_empty() {
+        return Ok(requested);
     }
     if requested.is_empty() {
-        match TargetProfile::host_if_supported() {
-            Some(host) => requested.push(host),
-            None => {
-                return Err(failure(
-                    "no package target was requested and this host has no catalogued \
-                     Omega deployment profile; name an exact target with --target",
-                ));
+        return Ok(accepted.to_vec());
+    }
+    // Two-pointer O(R + A) union over canonically name-sorted target slices.
+    let mut merged = Vec::with_capacity(requested.len().saturating_add(accepted.len()));
+    let mut req_index = 0usize;
+    let mut acc_index = 0usize;
+    while req_index < requested.len() && acc_index < accepted.len() {
+        let req_target = requested[req_index];
+        let acc_target = accepted[acc_index];
+        match req_target.target_name().cmp(acc_target.target_name()) {
+            std::cmp::Ordering::Less => {
+                merged.push(req_target);
+                req_index += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                merged.push(acc_target);
+                acc_index += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                merged.push(req_target);
+                req_index += 1;
+                acc_index += 1;
             }
         }
     }
-    if added && requested.len() > 1 && !requested.is_sorted_by_key(|target| target.target_name()) {
-        requested.sort_by_key(|target| target.target_name());
-    }
-    Ok(requested)
+    merged.extend_from_slice(&requested[req_index..]);
+    merged.extend_from_slice(&accepted[acc_index..]);
+    Ok(merged)
+}
+
+fn targets(
+    requested: Vec<TargetProfile>,
+    accepted: Option<&PackageLock>,
+) -> Result<Vec<TargetProfile>, PackageCommandError> {
+    let accepted_profiles: Vec<TargetProfile> = accepted
+        .map(|lock| lock.targets().iter().map(|entry| entry.target()).collect())
+        .unwrap_or_default();
+    resolve_target_profiles(
+        requested,
+        &accepted_profiles,
+        TargetProfile::host_if_supported(),
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1047,4 +1085,50 @@ impl std::error::Error for PackageCommandError {
 
 fn failure(message: impl fmt::Display) -> PackageCommandError {
     PackageCommandError::from(message.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_target_profiles_merges_sorted_sets_and_refuses_duplicates_or_missing_host() {
+        let merged = resolve_target_profiles(
+            vec![TargetProfile::WindowsX64, TargetProfile::LinuxArm64],
+            &[TargetProfile::LinuxX64, TargetProfile::WindowsX64],
+            Some(TargetProfile::LinuxX64),
+        )
+        .expect("sorted union");
+        assert_eq!(
+            merged,
+            vec![
+                TargetProfile::LinuxArm64,
+                TargetProfile::LinuxX64,
+                TargetProfile::WindowsX64,
+            ]
+        );
+
+        let host_only = resolve_target_profiles(Vec::new(), &[], Some(TargetProfile::MacosArm64))
+            .expect("host fallback");
+        assert_eq!(host_only, vec![TargetProfile::MacosArm64]);
+
+        assert!(resolve_target_profiles(Vec::new(), &[], None).is_err());
+        assert!(
+            resolve_target_profiles(
+                vec![TargetProfile::LinuxX64, TargetProfile::LinuxX64],
+                &[],
+                Some(TargetProfile::LinuxX64),
+            )
+            .is_err()
+        );
+        let too_many = vec![TargetProfile::LinuxX64; 33];
+        assert!(resolve_target_profiles(too_many, &[], Some(TargetProfile::LinuxX64)).is_err());
+
+        let mut report = String::new();
+        append_published_footer(&mut report, 5, 2);
+        assert_eq!(
+            report,
+            "\nPublished build.omg and omega.lock for 5 packages across 2 targets."
+        );
+    }
 }
