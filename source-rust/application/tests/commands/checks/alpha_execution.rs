@@ -132,6 +132,7 @@ fn alpha_matches_psi_and_native_for_scalar_programs() {
             BORROWED_SCALAR_REFERENCES,
             false,
         ),
+        ("alpha-byte-and-view-fields", BYTE_AND_VIEW_FIELDS, false),
         ("alpha-intentional-trap", INTENTIONAL_TRAP, true),
     ] {
         let directory = project::stage(case, &[("main.omg", program)]);
@@ -874,5 +875,126 @@ machine main() crashes? Trap {
     expect(x == 27u32 && c.mid == 142u32);
     pick_mut_u32_and_bump(true, @mutable x, @mutable c.mid, 3u32);
     expect(x == 30u32 && c.mid == 142u32);
+}
+"#;
+
+const BYTE_AND_VIEW_FIELDS: &str = r#"
+data Lexer<'src> {
+    source: @'src [u8];
+    pos: u64;
+}
+
+data Item {
+    id: u32;
+    weight: u16;
+}
+
+data Table<'buf> {
+    items: @'buf mutable [Item];
+    bytes: @'buf mutable [u8];
+    scratch: [u16; 4];
+}
+
+machine expect(cond: bool) crashes? Trap {
+    transition cond {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+
+machine count_alpha_in_lexer<'src>(lex: @mutable Lexer<'src>, acc: u32) -> u32
+    requires lex.pos <= lex.source.length
+    terminates by lex.source.length - lex.pos
+{
+    transition lex.pos == lex.source.length {
+        true -> acc,
+        false -> {
+            let ch: u8 = lex.source[lex.pos];
+            let hit: u32 = match ch == 97u8 {
+                true -> 1u32,
+                false -> 0u32
+            };
+            lex.pos = lex.pos + 1;
+            count_alpha_in_lexer(lex, acc +% hit)
+        }
+    }
+}
+
+machine advance_lexer_slice<'src>(lex: @mutable Lexer<'src>, skip: u64)
+    requires skip <= lex.source.length
+{
+    let rest: @'src [u8] = @lex.source[skip..];
+    lex.source = rest;
+    lex.pos = 0;
+}
+
+machine sum_u16_slice(v: @[u16], idx: u64, acc: u32) -> u32
+    requires idx <= v.length
+    terminates by v.length - idx
+{
+    transition idx == v.length {
+        true -> acc,
+        false -> sum_u16_slice(v, idx + 1, acc +% (v[idx] as u32))
+    }
+}
+
+machine sum_item_weights(items: @[Item], idx: u64, acc: u32) -> u32
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    transition idx == items.length {
+        true -> acc,
+        false -> sum_item_weights(items, idx + 1, acc +% (items[idx].weight as u32))
+    }
+}
+
+machine bump_table<'buf>(table: @mutable Table<'buf>, idx: u64, delta: u16, mark: u8)
+    requires idx < table.items.length && idx < table.bytes.length
+{
+    table.items[idx].weight = table.items[idx].weight +% delta;
+    table.bytes[idx] = mark;
+}
+
+machine test_lexer() crashes? Trap {
+    mutable lex: Lexer = Lexer {
+        source: "abracadabra",
+        pos: 0
+    };
+    expect(lex.source.length == 11);
+    expect(count_alpha_in_lexer(@mutable lex, 0u32) == 5u32);
+    advance_lexer_slice(@mutable lex, 4);
+    transition lex.source.length == 7 && lex.pos == 0 {
+        true -> {
+            expect(lex.source[0] == 99u8);
+            expect(count_alpha_in_lexer(@mutable lex, 0u32) == 3u32);
+        },
+        false -> { crash Trap; }
+    }
+}
+
+machine test_table() crashes? Trap {
+    mutable raw_items: [Item; 3] = [
+        Item { id: 1u32, weight: 10u16 },
+        Item { id: 2u32, weight: 20u16 },
+        Item { id: 3u32, weight: 30u16 }
+    ];
+    mutable raw_bytes: [u8; 3] = [65u8, 66u8, 67u8];
+    mutable table: Table = Table {
+        items: @mutable raw_items[..],
+        bytes: @mutable raw_bytes[..],
+        scratch: [5u16, 15u16, 25u16, 35u16]
+    };
+    expect(table.items.length == 3 && table.bytes.length == 3);
+    bump_table(@mutable table, 1, 7u16, 90u8);
+    expect(table.items[1].weight == 27u16 && table.bytes[1] == 90u8);
+    let tail_items: @[Item] = @table.items[1..];
+    expect(sum_item_weights(tail_items, 0, 0u32) == 57u32);
+    let scratch_view: @[u16] = @table.scratch[..];
+    expect(sum_u16_slice(scratch_view, 0, 0u32) == 80u32);
+}
+
+machine main() crashes? Trap {
+    test_lexer();
+    test_table();
 }
 "#;
