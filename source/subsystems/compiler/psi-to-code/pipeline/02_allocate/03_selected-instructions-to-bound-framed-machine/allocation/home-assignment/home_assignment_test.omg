@@ -2612,3 +2612,126 @@ public machine test_chordal_bitset_graph_80_vertices_and_fail_closed_twins()
     );
     require_ok(bad_cls.kind == |cs|::CERT_NONE);
 }
+
+machine build_64_2tree_edges_loop(
+    idx: u64,
+    edges: @mutable [|es|::SolverEdgeU32]
+)
+    requires idx <= 62u64 && 126u64 <= edges.length
+    terminates by 62u64 - idx
+{
+    transition idx < 62u64 {
+        false -> {},
+        true -> {
+            let pos: u64 = idx * 2u64;
+            edges[pos] = |es|::SolverEdgeU32 { left_domain: idx as u32, right_domain: (idx + 1u64) as u32 };
+            edges[pos + 1u64] = |es|::SolverEdgeU32 { left_domain: idx as u32, right_domain: (idx + 2u64) as u32 };
+            build_64_2tree_edges_loop(idx + 1u64, edges)
+        }
+    }
+}
+
+machine build_64_cycle4_chain_edges_loop(
+    idx: u64,
+    edges: @mutable [|es|::SolverEdgeU32]
+)
+    requires idx >= 3u64 && idx <= 63u64 && 66u64 <= edges.length
+    terminates by 63u64 - idx
+{
+    transition idx < 63u64 {
+        false -> {},
+        true -> {
+            edges[idx + 2u64] = |es|::SolverEdgeU32 { left_domain: idx as u32, right_domain: (idx + 1u64) as u32 };
+            build_64_cycle4_chain_edges_loop(idx + 1u64, edges)
+        }
+    }
+}
+
+public machine test_mcs_width_csr_u32_64_domains_and_fail_closed()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    mutable adj_offsets: [u32; 65];
+    mutable adj_cursor: [u32; 64];
+    mutable adj_neighbors: [u32; 260];
+    mutable rank: [u32; 64];
+    mutable selected_neighbors: [u32; 64];
+
+    // 1. 64-domain (> MAX_SOLVER_DOMAINS=32) chordal 2-tree: width == (chordal=true, lower=2, upper=2).
+    mutable tree_edges: [|es|::SolverEdgeU32; 126];
+    build_64_2tree_edges_loop(0u64, @mutable tree_edges[..]);
+    tree_edges[124u64] = |es|::SolverEdgeU32 { left_domain: 62u32, right_domain: 63u32 };
+    let tree_edge_count: u64 = 125u64;
+    let tree_res: |es|::WidthCsrResult = |es|::compute_width_mcs_csr_u32(
+        64u64,
+        @tree_edges[..],
+        tree_edge_count,
+        @mutable adj_offsets[..],
+        @mutable adj_cursor[..],
+        @mutable adj_neighbors[..],
+        @mutable rank[..],
+        @mutable selected_neighbors[..]
+    );
+    require_ok(tree_res.valid == 1u32 && tree_res.chordal == 1u32 && tree_res.lower_width == 2u64 && tree_res.upper_width == 2u64);
+
+    // 2. Non-chordal 64-domain graph: 4-cycle (0-1-2-3-0) + duplicate reversed edge (1, 0) + 60-vertex chain.
+    mutable nc_edges: [|es|::SolverEdgeU32; 66];
+    nc_edges[0u64] = |es|::SolverEdgeU32 { left_domain: 0u32, right_domain: 1u32 };
+    nc_edges[1u64] = |es|::SolverEdgeU32 { left_domain: 1u32, right_domain: 2u32 };
+    nc_edges[2u64] = |es|::SolverEdgeU32 { left_domain: 2u32, right_domain: 3u32 };
+    nc_edges[3u64] = |es|::SolverEdgeU32 { left_domain: 3u32, right_domain: 0u32 };
+    nc_edges[4u64] = |es|::SolverEdgeU32 { left_domain: 1u32, right_domain: 0u32 };
+    build_64_cycle4_chain_edges_loop(3u64, @mutable nc_edges[..]);
+    let nc_res: |es|::WidthCsrResult = |es|::compute_width_mcs_csr_u32(
+        64u64,
+        @nc_edges[..],
+        65u64,
+        @mutable adj_offsets[..],
+        @mutable adj_cursor[..],
+        @mutable adj_neighbors[..],
+        @mutable rank[..],
+        @mutable selected_neighbors[..]
+    );
+    require_ok(nc_res.valid == 1u32 && nc_res.chordal == 0u32 && nc_res.lower_width == 2u64 && nc_res.upper_width == 2u64);
+
+    // Adding chord (1, 3) makes the 64-domain graph chordal again: (true, 2, 2).
+    nc_edges[65u64] = |es|::SolverEdgeU32 { left_domain: 1u32, right_domain: 3u32 };
+    let chorded_res: |es|::WidthCsrResult = |es|::compute_width_mcs_csr_u32(
+        64u64,
+        @nc_edges[..],
+        66u64,
+        @mutable adj_offsets[..],
+        @mutable adj_cursor[..],
+        @mutable adj_neighbors[..],
+        @mutable rank[..],
+        @mutable selected_neighbors[..]
+    );
+    require_ok(chorded_res.valid == 1u32 && chorded_res.chordal == 1u32 && chorded_res.lower_width == 2u64 && chorded_res.upper_width == 2u64);
+
+    // 3. Negative twins: undersized adj_neighbors and out-of-range endpoint fail closed.
+    mutable tiny_neighbors: [u32; 8];
+    let bad_buf: |es|::WidthCsrResult = |es|::compute_width_mcs_csr_u32(
+        64u64,
+        @tree_edges[..],
+        tree_edge_count,
+        @mutable adj_offsets[..],
+        @mutable adj_cursor[..],
+        @mutable tiny_neighbors[..],
+        @mutable rank[..],
+        @mutable selected_neighbors[..]
+    );
+    require_ok(bad_buf.valid == 0u32);
+
+    nc_edges[0u64] = |es|::SolverEdgeU32 { left_domain: 99u32, right_domain: 1u32 };
+    let bad_endpoint: |es|::WidthCsrResult = |es|::compute_width_mcs_csr_u32(
+        64u64,
+        @nc_edges[..],
+        66u64,
+        @mutable adj_offsets[..],
+        @mutable adj_cursor[..],
+        @mutable adj_neighbors[..],
+        @mutable rank[..],
+        @mutable selected_neighbors[..]
+    );
+    require_ok(bad_endpoint.valid == 0u32);
+}
