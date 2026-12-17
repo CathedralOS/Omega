@@ -1,8 +1,14 @@
+use {omega}/build/dependency.omg;
 use lockfile_test.omg as lftest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "package_manager_lockfile_primitives" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compilation-text" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "decisions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "publication-transaction" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "target-and-acceptance" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "text-and-framing" }));
     _ = builder.tests.group::<|lftest|::LockfilePrimitivesTests::run>();
 }

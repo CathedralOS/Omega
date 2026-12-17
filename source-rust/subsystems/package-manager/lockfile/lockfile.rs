@@ -160,27 +160,33 @@ impl PackageLockTarget {
             .occurrences
             .iter()
             .any(|occurrence| !occurrence.compilation().semantic_bindings().is_empty());
-        let (package_identities, sorted_identities) = if has_semantic_bindings {
-            let mut identities = Vec::new();
-            crate::reserve!(identities, packages.len(), Error);
-            identities.extend(packages.iter().map(|package| package.key().identity()));
-            let mut sorted = Vec::new();
-            crate::reserve!(sorted, identities.len(), Error);
-            sorted.extend_from_slice(&identities);
-            if sorted.len() > 1 && !sorted.is_sorted() {
-                sorted.sort_unstable();
-            }
-            (Some(identities), Some(sorted))
-        } else {
-            (None, None)
-        };
+        let single_package_identity = (packages.len() == 1).then(|| packages[0].key().identity());
+        let (package_identities, sorted_identities) =
+            if has_semantic_bindings && single_package_identity.is_none() {
+                let mut identities = Vec::new();
+                crate::reserve!(identities, packages.len(), Error);
+                identities.extend(packages.iter().map(|package| package.key().identity()));
+                let sorted = if identities.len() > 1 && !identities.is_sorted() {
+                    let mut sorted = Vec::new();
+                    crate::reserve!(sorted, identities.len(), Error);
+                    sorted.extend_from_slice(&identities);
+                    sorted.sort_unstable();
+                    Some(sorted)
+                } else {
+                    None
+                };
+                (Some(identities), sorted)
+            } else {
+                (None, None)
+            };
         let mut occurrences = self.occurrences.iter();
         for (package_index, (package, &mask)) in
             packages.iter().zip(purpose_masks.iter()).enumerate()
         {
-            let package_identity = match package_identities.as_ref() {
-                Some(identities) => identities[package_index],
-                None => package.key().identity(),
+            let package_identity = match (single_package_identity, package_identities.as_ref()) {
+                (Some(only), _) => only,
+                (None, Some(identities)) => identities[package_index],
+                (None, None) => package.key().identity(),
             };
             for purpose in occurrences::purposes_for_mask(mask) {
                 let occurrence = occurrences.next().ok_or(Error::OccurrenceCoverage)?;
@@ -193,13 +199,23 @@ impl PackageLockTarget {
                 occurrence.validate()?;
                 let semantic_bindings = occurrence.compilation().semantic_bindings();
                 if !semantic_bindings.is_empty() {
-                    let identities = sorted_identities
-                        .as_deref()
-                        .expect("sorted identities are populated when semantic bindings exist");
-                    if semantic_bindings.iter().any(|binding| {
-                        find_sorted_by_key(identities, &binding.package(), |&id| id).is_none()
-                    }) {
-                        return Err(Error::SourceCoverage);
+                    if let Some(only) = single_package_identity {
+                        if semantic_bindings
+                            .iter()
+                            .any(|binding| binding.package() != only)
+                        {
+                            return Err(Error::SourceCoverage);
+                        }
+                    } else {
+                        let identities = sorted_identities
+                            .as_deref()
+                            .or(package_identities.as_deref())
+                            .expect("sorted identities are populated when semantic bindings exist");
+                        if semantic_bindings.iter().any(|binding| {
+                            find_sorted_by_key(identities, &binding.package(), |&id| id).is_none()
+                        }) {
+                            return Err(Error::SourceCoverage);
+                        }
                     }
                 }
                 if context.build_execution_profile() != expected_execution_profile {
