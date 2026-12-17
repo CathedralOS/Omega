@@ -3122,6 +3122,7 @@ impl Region {
 }
 
 const ALIAS_EXPAND_INLINE_THRESHOLD: usize = 16;
+const EMPTY_ALIAS_SLOT: u32 = u32::MAX;
 
 /// Inline-16 -> open-addressed deduplication set for `(PlaceId, Projection)`
 /// states in `resolve`, avoiding O(N^2) sorted-vector shifts on deep alias DAGs.
@@ -3129,26 +3130,34 @@ const ALIAS_EXPAND_INLINE_THRESHOLD: usize = 16;
 struct ExpandedAliases {
     entries: Vec<(PlaceId, Projection)>,
     hashes: Vec<u64>,
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
 }
 
 impl ExpandedAliases {
+    fn encode_slot(entry_index: usize) -> u32 {
+        u32::try_from(entry_index)
+            .ok()
+            .filter(|&slot| slot != EMPTY_ALIAS_SLOT)
+            .expect("ExpandedAliases entry index fits in u32 slot")
+    }
+
     fn key_hash(place: PlaceId, projection: &Projection) -> u64 {
         use std::hash::BuildHasher;
         arena::BuildIndexHasher.hash_one((place, projection))
     }
 
-    fn place_slot(slots: &mut [Option<usize>], hash: u64, entry_index: usize) {
+    fn place_slot(slots: &mut [u32], hash: u64, entry_index: usize) {
+        let slot_value = Self::encode_slot(entry_index);
         let mask = slots.len() - 1;
         let mut slot_index = (hash as usize) & mask;
-        while slots[slot_index].is_some() {
+        while slots[slot_index] != EMPTY_ALIAS_SLOT {
             slot_index = (slot_index + 1) & mask;
         }
-        slots[slot_index] = Some(entry_index);
+        slots[slot_index] = slot_value;
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity];
+        let mut slots = vec![EMPTY_ALIAS_SLOT; capacity];
         for (entry_index, &hash) in self.hashes.iter().enumerate() {
             Self::place_slot(&mut slots, hash, entry_index);
         }
@@ -3184,18 +3193,18 @@ impl ExpandedAliases {
         let mask = self.slots.len() - 1;
         let mut slot_index = (hash as usize) & mask;
         loop {
-            match self.slots[slot_index] {
-                None => break,
-                Some(entry_index) => {
-                    if self.hashes[entry_index] == hash
-                        && self.entries[entry_index].0 == place
-                        && self.entries[entry_index].1 == *projection
-                    {
-                        return false;
-                    }
-                    slot_index = (slot_index + 1) & mask;
-                }
+            let slot_value = self.slots[slot_index];
+            if slot_value == EMPTY_ALIAS_SLOT {
+                break;
             }
+            let entry_index = slot_value as usize;
+            if self.hashes[entry_index] == hash
+                && self.entries[entry_index].0 == place
+                && self.entries[entry_index].1 == *projection
+            {
+                return false;
+            }
+            slot_index = (slot_index + 1) & mask;
         }
         let entry_index = self.entries.len();
         self.entries.push((place, projection.clone()));
@@ -3204,7 +3213,7 @@ impl ExpandedAliases {
             let capacity = self.slots.len().saturating_mul(2);
             self.rebuild_slots(capacity);
         } else {
-            self.slots[slot_index] = Some(entry_index);
+            self.slots[slot_index] = Self::encode_slot(entry_index);
         }
         true
     }

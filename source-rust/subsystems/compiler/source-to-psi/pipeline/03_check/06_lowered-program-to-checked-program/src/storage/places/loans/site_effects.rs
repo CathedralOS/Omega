@@ -290,12 +290,14 @@ fn cleanup_site_slot_hash(edge_raw: u64, ordinal: u32) -> u64 {
     mixed_b ^ (mixed_b >> 16)
 }
 
+const EMPTY_CLEANUP_EFFECT_SLOT: u32 = u32::MAX;
+
 /// Open-addressed power-of-two linear-probing table mapping `(EdgeId, u32)`
 /// cleanup action coordinates to prepared cleanup effects in O(1) amortized
 /// time without O(C^2) `Vec::insert` shifts.
 pub(super) struct CleanupEffectTable<T> {
     entries: Vec<(EdgeId, u32, T)>,
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
 }
 
 impl<T> Default for CleanupEffectTable<T> {
@@ -308,6 +310,13 @@ impl<T> Default for CleanupEffectTable<T> {
 }
 
 impl<T> CleanupEffectTable<T> {
+    fn encode_slot(entry_index: usize) -> u32 {
+        u32::try_from(entry_index)
+            .ok()
+            .filter(|&slot| slot != EMPTY_CLEANUP_EFFECT_SLOT)
+            .expect("CleanupEffectTable entry index fits in u32 slot")
+    }
+
     fn lookup_index(&self, edge: EdgeId, ordinal: u32) -> Option<usize> {
         if self.slots.is_empty() {
             return None;
@@ -315,7 +324,11 @@ impl<T> CleanupEffectTable<T> {
         let mask = self.slots.len() - 1;
         let mut slot_index = (cleanup_site_slot_hash(edge.get(), ordinal) as usize) & mask;
         loop {
-            let entry_index = self.slots[slot_index]?;
+            let slot_value = self.slots[slot_index];
+            if slot_value == EMPTY_CLEANUP_EFFECT_SLOT {
+                return None;
+            }
+            let entry_index = slot_value as usize;
             let (existing_edge, existing_ordinal, _) = &self.entries[entry_index];
             if *existing_edge == edge && *existing_ordinal == ordinal {
                 return Some(entry_index);
@@ -334,23 +347,26 @@ impl<T> CleanupEffectTable<T> {
         }
         let mask = self.slots.len() - 1;
         let mut slot_index = (cleanup_site_slot_hash(edge.get(), ordinal) as usize) & mask;
-        while self.slots[slot_index].is_some() {
+        while self.slots[slot_index] != EMPTY_CLEANUP_EFFECT_SLOT {
             slot_index = (slot_index + 1) & mask;
         }
-        self.slots[slot_index] = Some(entry_index);
+        self.slots[slot_index] = Self::encode_slot(entry_index);
         entry_index
     }
 
     fn rehash(&mut self, new_slot_count: usize) {
-        let mut next_slots = vec![None; new_slot_count];
+        let mut next_slots = vec![EMPTY_CLEANUP_EFFECT_SLOT; new_slot_count];
         let mask = new_slot_count - 1;
-        for entry_index in self.slots.drain(..).flatten() {
-            let (edge, ordinal, _) = &self.entries[entry_index];
+        for slot_value in self.slots.drain(..) {
+            if slot_value == EMPTY_CLEANUP_EFFECT_SLOT {
+                continue;
+            }
+            let (edge, ordinal, _) = &self.entries[slot_value as usize];
             let mut slot_index = (cleanup_site_slot_hash(edge.get(), *ordinal) as usize) & mask;
-            while next_slots[slot_index].is_some() {
+            while next_slots[slot_index] != EMPTY_CLEANUP_EFFECT_SLOT {
                 slot_index = (slot_index + 1) & mask;
             }
-            next_slots[slot_index] = Some(entry_index);
+            next_slots[slot_index] = slot_value;
         }
         self.slots = next_slots;
     }

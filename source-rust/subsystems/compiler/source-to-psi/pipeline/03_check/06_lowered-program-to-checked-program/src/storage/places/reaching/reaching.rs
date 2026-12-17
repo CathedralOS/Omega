@@ -435,6 +435,15 @@ fn reaching_key_hash(
     hash ^ (hash >> 33) ^ (hash >> 16)
 }
 
+const EMPTY_REACHING_SLOT: u32 = u32::MAX;
+
+fn encode_reaching_slot(entry_index: usize) -> u32 {
+    u32::try_from(entry_index)
+        .ok()
+        .filter(|&slot| slot != EMPTY_REACHING_SLOT)
+        .expect("reaching table entry index fits in u32 slot")
+}
+
 /// Open-addressed power-of-two linear-probing equation key index for reaching
 /// walks. Probes by borrowed `(point, place, query, window)` so repeated visits
 /// avoid cloning `Lineage` or `DescriptorCallOrigin`, and inserts in O(1)
@@ -442,7 +451,7 @@ fn reaching_key_hash(
 #[derive(Default)]
 pub(super) struct ReachingKeyTable {
     entries: Vec<(u64, ReachingKey, usize)>,
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
     dirty_slots: Vec<usize>,
 }
 
@@ -456,7 +465,7 @@ impl ReachingKeyTable {
             return;
         }
         for slot_index in self.dirty_slots.drain(..) {
-            self.slots[slot_index] = None;
+            self.slots[slot_index] = EMPTY_REACHING_SLOT;
         }
         self.entries.clear();
     }
@@ -475,21 +484,20 @@ impl ReachingKeyTable {
         let mask = self.slots.len() - 1;
         let mut slot_index = (key_hash as usize) & mask;
         loop {
-            match self.slots[slot_index] {
-                None => return Err(key_hash),
-                Some(entry_index) => {
-                    let (existing_hash, existing_key, address) = &self.entries[entry_index];
-                    if *existing_hash == key_hash
-                        && existing_key.point == point
-                        && existing_key.query == query
-                        && existing_key.place == *place
-                        && existing_key.window.as_deref() == window
-                    {
-                        return Ok(*address);
-                    }
-                    slot_index = (slot_index + 1) & mask;
-                }
+            let slot_value = self.slots[slot_index];
+            if slot_value == EMPTY_REACHING_SLOT {
+                return Err(key_hash);
             }
+            let (existing_hash, existing_key, address) = &self.entries[slot_value as usize];
+            if *existing_hash == key_hash
+                && existing_key.point == point
+                && existing_key.query == query
+                && existing_key.place == *place
+                && existing_key.window.as_deref() == window
+            {
+                return Ok(*address);
+            }
+            slot_index = (slot_index + 1) & mask;
         }
     }
 
@@ -503,24 +511,27 @@ impl ReachingKeyTable {
         }
         let mask = self.slots.len() - 1;
         let mut slot_index = (key_hash as usize) & mask;
-        while self.slots[slot_index].is_some() {
+        while self.slots[slot_index] != EMPTY_REACHING_SLOT {
             slot_index = (slot_index + 1) & mask;
         }
-        self.slots[slot_index] = Some(entry_index);
+        self.slots[slot_index] = encode_reaching_slot(entry_index);
         self.dirty_slots.push(slot_index);
     }
 
     fn rehash(&mut self, new_slot_count: usize) {
-        let mut next_slots = vec![None; new_slot_count];
+        let mut next_slots = vec![EMPTY_REACHING_SLOT; new_slot_count];
         let mask = new_slot_count - 1;
         self.dirty_slots.clear();
-        for entry_index in self.slots.drain(..).flatten() {
-            let key_hash = self.entries[entry_index].0;
+        for slot_value in self.slots.drain(..) {
+            if slot_value == EMPTY_REACHING_SLOT {
+                continue;
+            }
+            let key_hash = self.entries[slot_value as usize].0;
             let mut slot_index = (key_hash as usize) & mask;
-            while next_slots[slot_index].is_some() {
+            while next_slots[slot_index] != EMPTY_REACHING_SLOT {
                 slot_index = (slot_index + 1) & mask;
             }
-            next_slots[slot_index] = Some(entry_index);
+            next_slots[slot_index] = slot_value;
             self.dirty_slots.push(slot_index);
         }
         self.slots = next_slots;
@@ -559,7 +570,7 @@ pub(super) struct SolvedInitialization {
         Reached,
         usize,
     )>,
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
 }
 
 impl SolvedInitialization {
@@ -577,29 +588,28 @@ impl SolvedInitialization {
         let mask = self.slots.len() - 1;
         let mut slot_index = (key_hash as usize) & mask;
         loop {
-            match self.slots[slot_index] {
-                None => return Err(key_hash),
-                Some(entry_index) => {
-                    let (
-                        existing_hash,
-                        existing_mode,
-                        existing_point,
-                        existing_place,
-                        existing_query,
-                        reached,
-                        max_depth,
-                    ) = &self.entries[entry_index];
-                    if *existing_hash == key_hash
-                        && *existing_mode == mode
-                        && *existing_point == point
-                        && *existing_query == query
-                        && *existing_place == *place
-                    {
-                        return Ok((*reached, *max_depth));
-                    }
-                    slot_index = (slot_index + 1) & mask;
-                }
+            let slot_value = self.slots[slot_index];
+            if slot_value == EMPTY_REACHING_SLOT {
+                return Err(key_hash);
             }
+            let (
+                existing_hash,
+                existing_mode,
+                existing_point,
+                existing_place,
+                existing_query,
+                reached,
+                max_depth,
+            ) = &self.entries[slot_value as usize];
+            if *existing_hash == key_hash
+                && *existing_mode == mode
+                && *existing_point == point
+                && *existing_query == query
+                && *existing_place == *place
+            {
+                return Ok((*reached, *max_depth));
+            }
+            slot_index = (slot_index + 1) & mask;
         }
     }
 
@@ -617,22 +627,21 @@ impl SolvedInitialization {
             let mask = self.slots.len() - 1;
             let mut slot_index = (key_hash as usize) & mask;
             loop {
-                match self.slots[slot_index] {
-                    None => break,
-                    Some(entry_index) => {
-                        let entry = &mut self.entries[entry_index];
-                        if entry.0 == key_hash
-                            && entry.1 == mode
-                            && entry.2 == point
-                            && entry.4 == query
-                            && entry.3 == *place
-                        {
-                            entry.6 = entry.6.min(max_depth);
-                            return;
-                        }
-                        slot_index = (slot_index + 1) & mask;
-                    }
+                let slot_value = self.slots[slot_index];
+                if slot_value == EMPTY_REACHING_SLOT {
+                    break;
                 }
+                let entry = &mut self.entries[slot_value as usize];
+                if entry.0 == key_hash
+                    && entry.1 == mode
+                    && entry.2 == point
+                    && entry.4 == query
+                    && entry.3 == *place
+                {
+                    entry.6 = entry.6.min(max_depth);
+                    return;
+                }
+                slot_index = (slot_index + 1) & mask;
             }
         }
         let entry_index = self.entries.len();
@@ -652,22 +661,25 @@ impl SolvedInitialization {
         }
         let mask = self.slots.len() - 1;
         let mut slot_index = (key_hash as usize) & mask;
-        while self.slots[slot_index].is_some() {
+        while self.slots[slot_index] != EMPTY_REACHING_SLOT {
             slot_index = (slot_index + 1) & mask;
         }
-        self.slots[slot_index] = Some(entry_index);
+        self.slots[slot_index] = encode_reaching_slot(entry_index);
     }
 
     fn rehash(&mut self, new_slot_count: usize) {
-        let mut next_slots = vec![None; new_slot_count];
+        let mut next_slots = vec![EMPTY_REACHING_SLOT; new_slot_count];
         let mask = new_slot_count - 1;
-        for entry_index in self.slots.drain(..).flatten() {
-            let key_hash = self.entries[entry_index].0;
+        for slot_value in self.slots.drain(..) {
+            if slot_value == EMPTY_REACHING_SLOT {
+                continue;
+            }
+            let key_hash = self.entries[slot_value as usize].0;
             let mut slot_index = (key_hash as usize) & mask;
-            while next_slots[slot_index].is_some() {
+            while next_slots[slot_index] != EMPTY_REACHING_SLOT {
                 slot_index = (slot_index + 1) & mask;
             }
-            next_slots[slot_index] = Some(entry_index);
+            next_slots[slot_index] = slot_value;
         }
         self.slots = next_slots;
     }
