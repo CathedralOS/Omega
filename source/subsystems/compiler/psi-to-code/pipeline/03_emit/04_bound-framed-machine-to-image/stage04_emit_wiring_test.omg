@@ -1,0 +1,50 @@
+// Positive and negative twin tests verifying the four wired Stage 04 child
+// packages (`encoding-and-layout`, `image`, `image-emission`, and
+// `native-artifact`) through `stage04_emit_entrypoints.omg`.
+
+use stage04_emit_entrypoints.omg as s04_ep;
+
+public trait Stage04EmitWiringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_wired_stage04_emit_subpackages()
+    satisfies Stage04EmitWiringTests::run
+    crashes? Trap
+{
+    // 1. encoding-and-layout (`encoding_and_layout`)
+    require_ok(|s04_ep|::stage04_admit_sealed_bound_form_accepted(0u64, true));
+    require_ok(!|s04_ep|::stage04_admit_sealed_bound_form_accepted(0u64, false));
+    require_ok(!|s04_ep|::stage04_admit_sealed_bound_form_accepted(99u64, true));
+
+    // 2. image (`native_image`)
+    require_ok(|s04_ep|::stage04_image_align_to_u64(17u64, 16u64) == 32u64);
+    require_ok(|s04_ep|::stage04_image_align_to_u64(16u64, 16u64) == 16u64);
+    require_ok(|s04_ep|::stage04_image_align_to_u64(17u64, 0u64) == 17u64);
+
+    // 3. image-emission (`backend_image_emission`)
+    let callback_ids: [u64; 4] = [7u64, 3u64, 7u64, 9u64];
+    mutable unique_callbacks: [u64; 4];
+    require_ok(|s04_ep|::stage04_dedup_callbacks_count(@callback_ids[..], @mutable unique_callbacks[..]) == 3u64);
+    let empty_callbacks: [u64; 0] = [];
+    require_ok(|s04_ep|::stage04_dedup_callbacks_count(@empty_callbacks[..], @mutable unique_callbacks[..]) == 0u64);
+
+    // 4. native-artifact (`backend_native_artifact`)
+    require_ok(|s04_ep|::stage04_unique_root_descriptors_ok(1u64, 16u64, 2u64, 32u64));
+    require_ok(!|s04_ep|::stage04_unique_root_descriptors_ok(1u64, 16u64, 1u64, 16u64));
+}
