@@ -129,7 +129,7 @@ machine push_hidden_step(
     requires base_len <= hidden_stack.length
     requires additions.length <= hidden_stack.length - base_len
     requires idx <= additions.length
-    ensures result == base_len + additions.length
+    ensures base_len <= hidden_stack.length && additions.length <= hidden_stack.length - base_len && result == base_len + additions.length
     terminates by additions.length - idx
 {
     match idx >= additions.length {
@@ -152,7 +152,7 @@ public machine push_hidden_scope(
 ) -> u64
     requires hidden_len <= hidden_stack.length
     requires additions.length <= hidden_stack.length - hidden_len
-    ensures result == hidden_len + additions.length
+    ensures hidden_len <= hidden_stack.length && additions.length <= hidden_stack.length - hidden_len && result == hidden_len + additions.length
 {
     push_hidden_step(hidden_stack, additions, hidden_len, 0u64)
 }

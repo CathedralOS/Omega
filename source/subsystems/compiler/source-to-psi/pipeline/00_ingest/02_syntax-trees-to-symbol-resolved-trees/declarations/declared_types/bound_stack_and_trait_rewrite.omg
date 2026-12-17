@@ -87,7 +87,7 @@ public machine push_bound_scope(
 ) -> u64
     requires active_count <= stack.length
     requires added_names.length <= stack.length - active_count
-    ensures result == active_count + added_names.length
+    ensures active_count <= stack.length && added_names.length <= stack.length - active_count && result == active_count + added_names.length
 {
     append_names(stack, active_count, added_names, 0);
     active_count + added_names.length
