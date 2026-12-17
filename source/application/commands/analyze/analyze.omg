@@ -6703,6 +6703,7 @@ machine compile_and_analyze_source(
                 },
                 _ -> {
                     let check: |project|::SourceCheck = blocks? |project|::check_product(
+                        |build_sources|::Origin::Product,
                         source,
                         logical_path,
                         prefix,

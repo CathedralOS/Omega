@@ -99,14 +99,29 @@ machine copy_into(
     }
 }
 
-public machine retain(
+public data Origin<'stage> [copy] {
+    case Build;
+    case Product;
+    case Bound(inputs: @'stage Workspace, frozen: bool, author: |custody|::SourceFile);
+}
+
+// Capture the Build author once. Only the file reader needs access to
+// the borrowed workspace. Product assembly uses the copied owner.
+public machine bound<'stage>(
+    inputs: @'stage Workspace,
+    frozen: bool
+) -> Origin<'stage> {
+    Origin::Bound { inputs: inputs, frozen: frozen, author: inputs.files[0] }
+}
+
+public machine retain<'stage>(
     source: @[u8],
     parsed: @|syntax|::ParsedText,
     logical_path: @[u8],
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     workspace: @mutable Workspace,
-    product: bool
+    origin: Origin<'stage>
 ) -> |batch|::BatchResult
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -114,6 +129,7 @@ public machine retain(
     crashes? Trap
     crashes? Abort
 {
+    let product: bool = !(origin in Origin::Build);
     workspace.child = false;
     workspace.successors.reservations = Reservations {
         requests: |authored|::EntryImports { capture_only: true, .. },
@@ -140,14 +156,17 @@ public machine retain(
                 true -> source.length,
                 false -> |prelude|::seed_prelude(@mutable workspace.files[..], @mutable workspace.pool[..], source.length)
             };
-            let result: |batch|::BatchResult = blocks? discover(prefix, inventory, workspace, 0);
+            let result: |batch|::BatchResult = blocks? discover(origin, prefix, inventory, workspace, 0);
             transition result {
                 |batch|::BatchResult::Complete { count } -> {
                     transition blocks? capture_successors(logical_path, prefix, inventory, workspace, 0) {
                         false -> |batch|::BatchResult::PageCapacity,
                         true -> {
                             workspace.retained = count;
-                            result
+                            transition product && !prepare_product(origin, logical_path, workspace) {
+                                true -> |batch|::BatchResult::InvalidSource,
+                                false -> result
+                            }
                         }
                     }
                 },
@@ -159,7 +178,8 @@ public machine retain(
 
 // The path table is also the work queue. Each pass captures only its new
 // suffix. Aliases and cycles append occurrences without enqueueing a page.
-machine discover(
+machine discover<'stage>(
+    origin: Origin<'stage>,
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     workspace: @mutable Workspace,
@@ -185,13 +205,126 @@ machine discover(
         workspace.captured.used == 0 || cursor > limit -> |batch|::BatchResult::InvalidSource,
         cursor == limit -> |batch|::BatchResult::Complete { count: first },
         end > workspace.files.length || limit > workspace.captured.files.length -> |batch|::BatchResult::PageCapacity,
-        !blocks? |local|::read(@workspace.requests, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.captured, cursor) ->
+        !blocks? read(origin, @workspace.requests, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.captured, cursor) ->
             |batch|::BatchResult::InvalidSource,
         _ -> {
             let parsed: |batch|::BatchResult = admit_pages(workspace, cursor, limit, first, end);
             transition parsed {
-                |batch|::BatchResult::Complete { .. } -> blocks? discover(prefix, inventory, workspace, limit),
+                |batch|::BatchResult::Complete { .. } -> blocks? discover(origin, prefix, inventory, workspace, limit),
                 _ -> parsed
+            }
+        }
+    }
+}
+
+public machine read<'stage>(
+    origin: Origin<'stage>,
+    imports: @|authored|::EntryImports,
+    inventory: @|capture|::Inventory,
+    prefix: @[u8],
+    pool: @mutable [u8],
+    captured: @mutable |local|::Captured,
+    slot: u64
+) -> bool
+    requires slot <= imports.local_count
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition {
+        slot == imports.local_count -> true,
+        slot >= captured.files.length || slot >= imports.local_paths.length || captured.used > pool.length -> false,
+        _ -> {
+            let path: |custody|::TextSpan = imports.local_paths[slot];
+            let first: u64 = path.start;
+            let end: u64 = first +| path.len;
+            transition {
+                first >= end || end > imports.used || end > imports.paths.length || end - first != path.len -> false,
+                _ -> {
+                    let name: @[u8] = @imports.paths[first..end];
+                    let stored: bool = match origin {
+                        Origin::Bound { inputs, frozen,.. } -> blocks? bound_file(inputs, frozen, name, inventory, prefix, pool, captured, slot),
+                        _ -> blocks? |local|::read_file(inventory, prefix, name, pool, captured, slot) in |local|::Stored::Present
+                    };
+                    transition stored {
+                        false -> false,
+                        true -> {
+                            // Only an authorized read can add a Product member.
+                            // The Build owns it even when its bytes were frozen.
+                            match origin {
+                                Origin::Bound { author,.. } -> {
+                                    captured.files[slot].has_package_identity = author.has_package_identity;
+                                    captured.files[slot].package_identity = author.package_identity;
+                                },
+                                _ -> {}
+                            };
+                            blocks? read(origin, imports, inventory, prefix, pool, captured, slot + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The same local path may be a Build input, a reserved successor input
+// or just a Product operand. A captured path always wins over the live
+// filesystem, including a reservation that recorded an unavailable file.
+machine bound_file(
+    inputs: @Workspace,
+    frozen: bool,
+    name: @[u8],
+    inventory: @|capture|::Inventory,
+    prefix: @[u8],
+    pool: @mutable [u8],
+    files: @mutable |local|::Captured,
+    slot: u64
+) -> bool
+    requires slot < files.files.length && files.used <= pool.length
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let root: |custody|::TextSpan = inputs.files[0].path;
+    let prior: u64 = |authored|::local_slot(@inputs.requests, name);
+    let reserved: u64 = |authored|::local_slot(@inputs.successors.reservations.requests, name);
+    transition {
+        root.len == 0 || root.start > inputs.pool.length || root.len > inputs.pool.length - root.start -> false,
+        |tokens|::bytes_equal(name, @inputs.pool[root.start..root.start + root.len]) -> false,
+        prior > inputs.requests.local_count || reserved > inputs.successors.reservations.requests.local_count -> false,
+        frozen || (prior == inputs.requests.local_count && reserved < inputs.successors.reservations.requests.local_count) ->
+            store_captured(@inputs.successors, name, pool, files, slot),
+        prior < inputs.requests.local_count -> reuse_member(name, @inputs.captured, @inputs.pool[..], prior, pool, files, slot),
+        _ -> blocks? |local|::read_file(inventory, prefix, name, pool, files, slot) in |local|::Stored::Present
+    }
+}
+
+machine reuse_member(
+    name: @[u8],
+    captured: @|local|::Captured,
+    bytes: @[u8],
+    slot: u64,
+    pool: @mutable [u8],
+    files: @mutable |local|::Captured,
+    output: u64
+) -> bool {
+    transition {
+        slot >= captured.files.length || captured.used > bytes.length -> false,
+        _ -> {
+            let file: |custody|::SourceFile = captured.files[slot];
+            let first: u64 = file.path.start;
+            let body: u64 = file.source.start;
+            let end: u64 = body +| file.source.len;
+            transition {
+                file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD -> false,
+                first >= body || body > bytes.length || body >= end || end > bytes.length || end > captured.used -> false,
+                body - first != file.path.len || end - body != file.source.len -> false,
+                !|tokens|::bytes_equal(name, @bytes[first..body]) -> false,
+                _ -> |local|::store(name, @bytes[body..end], pool, files, output) in |local|::Stored::Present
             }
         }
     }
@@ -1038,55 +1171,11 @@ public machine parse_range(
     }
 }
 
-// The bound member is already captured and parsed. Only installed imports
-// may extend it. Keep file zero and the entry generation used by the parser.
-public machine prepare_member(
-    source: @[u8],
-    logical_path: @[u8],
-    member: |custody|::SourceFile,
-    parsed: @|syntax|::ParsedText,
-    workspace: @mutable Workspace
-) -> bool
-    crashes? Trap
-{
-    workspace.prepared = |prelude|::PreparedSources { .. };
-    workspace.requests = |authored|::EntryImports { .. };
-    workspace.captured.product = true;
-    workspace.captured.used = source.length;
-    workspace.retained = 1;
-    workspace.source_length = source.length;
-    transition {
-        source.length == 0 || source.length > workspace.pool.length -> false,
-        !|local_sources|::begin(logical_path, @mutable workspace.requests) -> false,
-        !page_imports(source, @parsed.roots, 0, 1, true, @mutable workspace.requests, 0) -> false,
-        _ -> {
-            copy_into(@mutable workspace.pool[..], source, 0);
-            assemble_product(logical_path, member, true, workspace)
-        }
-    }
-}
-
 // Keep the entry in the same byte pool as its local imports. A source
 // selected for a standalone Product cannot supply a Build declaration.
-public machine prepare_product(
+machine prepare_product<'stage>(
+    origin: Origin<'stage>,
     logical_path: @[u8],
-    workspace: @mutable Workspace
-) -> bool
-    crashes? Trap
-{
-    let entry: |custody|::SourceFile = |custody|::SourceFile {
-        origin: |custody|::SOURCE_ORIGIN_USER,
-        dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
-        resolution_stratum: |custody|::STRATUM_BASE,
-        ..
-    };
-    assemble_product(logical_path, entry, false, workspace)
-}
-
-machine assemble_product(
-    logical_path: @[u8],
-    entry: |custody|::SourceFile,
-    bound: bool,
     workspace: @mutable Workspace
 ) -> bool
     crashes? Trap
@@ -1100,17 +1189,37 @@ machine assemble_product(
         _ -> {
             let used: u64 = offset + logical_path.length;
             copy_into(@mutable workspace.pool[offset..used], logical_path, 0);
-            workspace.files[0] = entry;
-            workspace.files[0].path = |custody|::TextSpan { start: offset, len: logical_path.length };
-            workspace.files[0].source = |custody|::TextSpan { start: 0, len: workspace.source_length };
+            let author: |custody|::SourceFile = match origin {
+                Origin::Bound { author,.. } -> author,
+                _ -> |custody|::SourceFile { .. }
+            };
+            workspace.files[0] = |custody|::SourceFile {
+                has_package_identity: author.has_package_identity,
+                package_identity: author.package_identity,
+                path: |custody|::TextSpan { start: offset, len: logical_path.length },
+                source: |custody|::TextSpan { start: 0, len: workspace.source_length },
+                origin: |custody|::SOURCE_ORIGIN_USER,
+                dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
+                resolution_stratum: |custody|::STRATUM_BASE,
+                ..
+            };
             // The capture loop parsed all local files. Only the installed
             // suffix is new, including imports of other core declarations.
             mutable prepared: |prelude|::PreparedSources;
-            let assembled: bool = match bound {
-                true ->
+            let assembled: bool = match {
+                count == 1 && origin in Origin::Bound ->
                     |local_sources|::assemble_member(@workspace.requests, @mutable workspace.files[..], @mutable workspace.pool[..], used, @mutable prepared),
-                false ->
-                    |local_sources|::assemble(@workspace.requests, @mutable workspace.files[..], count, @mutable workspace.pool[..], used, @mutable prepared)
+                author.has_package_identity ->
+                    |local_sources|::assemble_package(
+                        author.package_identity,
+                        @workspace.requests,
+                        @mutable workspace.files[..],
+                        count,
+                        @mutable workspace.pool[..],
+                        used,
+                        @mutable prepared
+                    ),
+                _ -> |local_sources|::assemble(@workspace.requests, @mutable workspace.files[..], count, @mutable workspace.pool[..], used, @mutable prepared)
             };
             transition {
                 !assembled -> false,

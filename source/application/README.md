@@ -70,9 +70,13 @@ the pending registrations. The launcher supplies the checked sites and retains t
 executed paths before Product publication.
 
 For a local Application, [Product preparation](project_build/bound_product.omg)
-resolves the executed alias against the original Build imports. It reuses a Build
-or successor capture when one exists. Otherwise it reads the selected
-file once per command. It checks that file in a separate workspace.
+resolves the executed alias against the original Build imports.
+[Source capture](project_build/build_sources.omg) looks up the entry and
+each imported helper in the Build and successor captures before reading
+new paths. A supplied Application uses only the frozen package for authored
+files. The [Product checker](project_build/project_build.omg) checks the same
+source batch as a direct file. Each target selects its own entry from
+the checked program.
 A check failure uses the captured Product file and its own symbols to
 report the failing operation. An explicit `terminates?` stays open in
 the published contract, even when the body has a private progress proof.

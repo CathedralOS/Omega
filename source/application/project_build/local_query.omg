@@ -69,9 +69,8 @@ machine prepare(
             let path: @[u8] = @subject.path[prefix..end];
             transition {
                 !(|syntax|::parse_text(body, @mutable product.parsed) in |syntax|::ParseResult::Complete) -> false,
-                !(blocks? |sources|::retain(body, @product.parsed, path, @subject.path[..prefix], inventory, scratch, true) in |batch|::BatchResult::Complete) ->
+                !(blocks? |sources|::retain(body, @product.parsed, path, @subject.path[..prefix], inventory, scratch, |sources|::Origin::Product) in |batch|::BatchResult::Complete) ->
                     false,
-                !|sources|::prepare_product(path, scratch) -> false,
                 !(|sources|::resolve_entry(@product.parsed.roots, scratch, @mutable product.resolved) in |resolver|::ModuleResult::Complete) -> false,
                 _ ->
                     |sources|::type_entry(@product.parsed.roots, scratch, @mutable product.resolved, @mutable product.typed) in |typing|::ModuleResult::Complete

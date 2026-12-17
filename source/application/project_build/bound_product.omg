@@ -3,7 +3,6 @@
 // target in the same command.
 use arguments/build_inputs.omg as capture;
 use project_build/build_sources.omg as build;
-use project_build/project_build.omg as project;
 use project_build/local_build_imports.omg as local;
 use {build_entry}/product/local_product.omg as product;
 use {build_entry}/product/product_imports.omg as deferred;
@@ -12,14 +11,12 @@ use {build_inputs_build_execution_inputs}/successor_sources.omg as successor;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {prepared_source}/prepared_syntax_side_table.omg as prep;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {backend_target}/target_profile.omg as targets;
-use {omega_source}/source.omg as src;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {system}/virtual_memory.omg as vm;
 
@@ -35,6 +32,7 @@ public data Workspace {
     imports: |authored|::EntryImports;
     files: |local|::Captured;
     capture_failed: bool;
+    frozen: bool;
     pool: [u8; 1048576];
     checked: |frontend|::Stage06Workspace;
     name: |custody|::TextSpan;
@@ -47,7 +45,9 @@ public data Workspace {
 public machine begin(
     workspace: @mutable Workspace
 ) {
+    workspace.checked.verdict.admitted = false;
     workspace.files.used = 0;
+    workspace.files.product = true;
     workspace.capture_failed = false;
     workspace.machine_id = 0;
 }
@@ -122,7 +122,7 @@ public data Preparation [copy] {
     case WrongType;
     case InvalidParameters;
     case CheckFailed(outcome: |frontend|::ParseThroughCheckResult);
-    case NestedImports;
+    case InvalidSources;
     case ParseFailed;
     case InvalidEncoding;
     case InvalidSource;
@@ -149,7 +149,7 @@ public machine preparation_message(
         Preparation::WrongType -> "invalid entry parameter type",
         Preparation::InvalidParameters -> "invalid Product parameters",
         Preparation::CheckFailed { .. } -> "could not check Product source",
-        Preparation::NestedImports -> "nested Product imports require source selection",
+        Preparation::InvalidSources -> "cannot resolve the selected local Product sources",
         Preparation::ParseFailed -> "could not parse Product source",
         Preparation::InvalidEncoding -> "invalid UTF-8 in Product source",
         Preparation::InvalidSource -> "invalid Product source",
@@ -163,15 +163,20 @@ public machine preparation_message(
     }
 }
 
-public machine prepare(
+// The alias is a span of the Build that selected the retained Product.
+public data Member [copy] {
+    case Captured(alias: |custody|::TextSpan);
+    case Failed(reason: Preparation);
+}
+
+public machine capture_entry(
+    frozen: bool,
     inputs: @|build|::Workspace,
     roots: @|parser|::ParsedRootItems,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
-    target: u8,
-    product_inputs: @mutable |build|::Workspace,
     workspace: @mutable Workspace
-) -> Preparation
+) -> Member
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -185,13 +190,12 @@ public machine prepare(
     workspace.wrong_arguments = workspace.selected.count;
     workspace.wrong_mode = false;
     workspace.argument_type = |types|::TYPE_NONE;
-    workspace.checked.verdict.admitted = false;
     let length: u64 = inputs.source_length;
     let count: u64 = roots.import_count;
     let used: u64 = roots.used as u64;
     transition {
-        length == 0 || length > inputs.pool.length || inputs.files[0].source.len != length -> Preparation::InvalidBuild,
-        count > roots.imports.length || used > roots.members.length -> Preparation::InvalidImports,
+        length == 0 || length > inputs.pool.length || inputs.files[0].source.len != length -> Member::Failed { reason: Preparation::InvalidBuild },
+        count > roots.imports.length || used > roots.members.length -> Member::Failed { reason: Preparation::InvalidImports },
         _ -> {
             let source: @[u8] = @inputs.pool[..length];
             let selected: |deferred|::Selection = |deferred|::select_local(
@@ -204,93 +208,32 @@ public machine prepare(
                 @mutable workspace.imports
             );
             transition selected {
-                |deferred|::Selection::Refused -> Preparation::InvisibleBinding,
+                |deferred|::Selection::Refused -> Member::Failed { reason: Preparation::InvisibleBinding },
                 |deferred|::Selection::Local { ordinal } -> {
                     transition {
-                        ordinal >= count || workspace.imports.local_count != 1 -> Preparation::InvalidImport,
+                        ordinal >= count || workspace.imports.local_count != 1 -> Member::Failed { reason: Preparation::InvalidImport },
                         _ -> {
                             let first: u64 = roots.imports[ordinal].alias.source_span.span.start;
                             let limit: u64 = roots.imports[ordinal].alias.source_span.span.end;
                             transition {
-                                first >= limit || limit > source.length -> Preparation::InvalidAlias,
-                                workspace.capture_failed -> Preparation::ReadFailed,
-                                workspace.files.used != 0 && !same_member(workspace) -> Preparation::PathChanged,
-                                workspace.files.used == 0 && !blocks? capture_member(inputs, @workspace.imports, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.files) -> {
+                                first >= limit || limit > source.length -> Member::Failed { reason: Preparation::InvalidAlias },
+                                workspace.capture_failed -> Member::Failed { reason: Preparation::ReadFailed },
+                                workspace.files.used != 0 && (workspace.frozen != frozen || !same_member(workspace)) ->
+                                    Member::Failed { reason: Preparation::PathChanged },
+                                workspace.files.used == 0 && !blocks? |build|::read(|build|::bound(inputs, frozen), @workspace.imports, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.files, 0) -> {
                                     workspace.capture_failed = true;
-                                    Preparation::ReadFailed
+                                    Member::Failed { reason: Preparation::ReadFailed }
                                 },
-                                _ -> check_member(@inputs.files[0], @source[first..limit], target, product_inputs, workspace)
+                                _ -> {
+                                    workspace.frozen = frozen;
+                                    Member::Captured {
+                                        alias: |custody|::TextSpan { start: first, len: limit - first }
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-// The same local path may be a Build input, a reserved successor input
-// or just a Product operand. A captured path always wins over the live
-// filesystem, including a reservation that recorded an unavailable file.
-machine capture_member(
-    inputs: @|build|::Workspace,
-    imports: @|authored|::EntryImports,
-    inventory: @|capture|::Inventory,
-    prefix: @[u8],
-    pool: @mutable [u8],
-    files: @mutable |local|::Captured
-) -> bool
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    let path: |custody|::TextSpan = imports.local_paths[0];
-    let first: u64 = path.start;
-    let end: u64 = first +| path.len;
-    let root: |custody|::TextSpan = inputs.files[0].path;
-    let limit: u64 = root.start +| root.len;
-    transition {
-        first >= end || end > imports.used || end > imports.paths.length || end - first != path.len -> false,
-        root.start >= limit || limit > inputs.pool.length || limit - root.start != root.len -> false,
-        _ -> {
-            let name: @[u8] = @imports.paths[first..end];
-            let prior: u64 = |authored|::local_slot(@inputs.requests, name);
-            let reserved: u64 = |authored|::local_slot(@inputs.successors.reservations.requests, name);
-            transition {
-                |targets|::bytes_eq(name, @inputs.pool[root.start..limit]) -> false,
-                prior > inputs.requests.local_count || reserved > inputs.successors.reservations.requests.local_count -> false,
-                prior < inputs.requests.local_count -> reuse_member(name, @inputs.captured, @inputs.pool[..], prior, pool, files),
-                reserved < inputs.successors.reservations.requests.local_count ->
-                    reuse_member(name, @inputs.successors.captured, @inputs.successors.pool[..], reserved, pool, files),
-                _ -> blocks? |local|::read(imports, inventory, prefix, pool, files, 0)
-            }
-        }
-    }
-}
-
-machine reuse_member(
-    name: @[u8],
-    captured: @|local|::Captured,
-    bytes: @[u8],
-    slot: u64,
-    pool: @mutable [u8],
-    files: @mutable |local|::Captured
-) -> bool {
-    transition {
-        slot >= captured.files.length || captured.used > bytes.length -> false,
-        _ -> {
-            let file: |custody|::SourceFile = captured.files[slot];
-            let first: u64 = file.path.start;
-            let body: u64 = file.source.start;
-            let end: u64 = body +| file.source.len;
-            transition {
-                file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD -> false,
-                first >= body || body > bytes.length || body >= end || end > bytes.length || end > captured.used -> false,
-                body - first != file.path.len || end - body != file.source.len -> false,
-                !|targets|::bytes_eq(name, @bytes[first..body]) -> false,
-                _ -> |local|::store(name, @bytes[body..end], pool, files, 0) in |local|::Stored::Present
             }
         }
     }
@@ -314,14 +257,14 @@ machine same_member(
     }
 }
 
-machine check_member(
+// Resolve the binding only after the Product entry has passed the same
+// source checks as a directly selected file. Recheck every target slot.
+public machine select_entry(
     build_file: @|custody|::SourceFile,
     alias: @[u8],
     target: u8,
-    product_inputs: @mutable |build|::Workspace,
     workspace: @mutable Workspace
 ) -> Preparation
-    terminates?
     crashes? Trap
 {
     // read() captured the exact relative path and bytes authorized by the
@@ -345,76 +288,58 @@ machine check_member(
         _ -> {
             let source: @[u8] = @workspace.pool[start..used];
             transition {
-                !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) -> Preparation::InvalidEncoding,
-                !(|syntax|::parse_page(source, 0, 1, false, @mutable workspace.checked.parsed) in |syntax|::ParseResult::Complete) -> Preparation::ParseFailed,
-                member.path.start != 0 || member.path.len != start -> Preparation::InvalidSource,
+                !workspace.checked.verdict.admitted -> Preparation::InvalidSource,
+                (workspace.checked.parsed.roots.parameters.used as u64) > workspace.checked.parsed.roots.parameters.items.length ->
+                    Preparation::InvalidParameters,
                 _ -> {
-                    let checked: |project|::SourceCheck = |project|::check_bound_source(
-                        source,
-                        @workspace.pool[..start],
-                        member,
-                        product_inputs,
-                        @mutable workspace.checked
+                    let planned_index: u64 = match workspace.planning.validated.binding_count == 1 {
+                        true -> workspace.planning.validated.binding_indices[0],
+                        false -> workspace.selected.count
+                    };
+                    let choice: |product|::Selection = |product|::select(
+                        @workspace.selected,
+                        build_file,
+                        alias,
+                        @member,
+                        @workspace.checked.resolved,
+                        @workspace.checked.parsed.roots.parameters.items[..workspace.checked.parsed.roots.parameters.used as u64],
+                        @workspace.checked.typed,
+                        target,
+                        planned_index
                     );
-                    transition {
-                        !|project|::accepted(checked) ->
-                            match checked {
-                                |project|::SourceCheck::Finished { outcome,.. } -> Preparation::CheckFailed { outcome: outcome },
-                                _ -> Preparation::NestedImports
-                            },
-                        (workspace.checked.parsed.roots.parameters.used as u64) > workspace.checked.parsed.roots.parameters.items.length ->
-                            Preparation::InvalidParameters,
-                        _ -> {
-                            let planned_index: u64 = match workspace.planning.validated.binding_count == 1 {
-                                true -> workspace.planning.validated.binding_indices[0],
-                                false -> workspace.selected.count
-                            };
-                            let choice: |product|::Selection = |product|::select(
-                                @workspace.selected,
-                                build_file,
-                                alias,
-                                @member,
-                                @workspace.checked.resolved,
-                                @workspace.checked.parsed.roots.parameters.items[..workspace.checked.parsed.roots.parameters.used as u64],
-                                @workspace.checked.typed,
-                                target,
-                                planned_index
-                            );
-                            transition choice {
-                                |product|::Selection::WrongArguments { name, index, actual, mode } -> {
-                                    workspace.wrong_mode = mode;
-                                    workspace.argument_type = actual;
-                                    workspace.wrong_arguments = index;
-                                    workspace.mismatch.name = name;
-                                    Preparation::WrongType
-                                },
-                                |product|::Selection::Unknown { index } -> {
-                                    workspace.unknown = index;
-                                    Preparation::UnknownMachine
-                                },
-                                |product|::Selection::UnexpectedResult { name } -> {
-                                    workspace.mismatch.name = name;
-                                    workspace.unexpected_result = true;
-                                    Preparation::UnexpectedResult
-                                },
-                                |product|::Selection::WrongArity { problem } -> {
-                                    workspace.mismatch = problem;
-                                    Preparation::WrongArity
-                                },
-                                |product|::Selection::Missing -> Preparation::MissingContract,
-                                |product|::Selection::Refused -> Preparation::InvalidBinding,
-                                |product|::Selection::Selected { slot, symbol } -> {
-                                    let id: u64 = entry_id(@workspace.checked, symbol, slot, source, @mutable workspace.name);
-                                    transition {
-                                        workspace.planning.validated.binding_count != 1 -> Preparation::MissingContract,
-                                        id == 0 || workspace.name.start > length -> Preparation::MissingBody,
-                                        _ -> {
-                                            workspace.name.start = start + workspace.name.start;
-                                            workspace.slot = slot;
-                                            workspace.machine_id = id;
-                                            Preparation::Ready
-                                        }
-                                    }
+                    transition choice {
+                        |product|::Selection::WrongArguments { name, index, actual, mode } -> {
+                            workspace.wrong_mode = mode;
+                            workspace.argument_type = actual;
+                            workspace.wrong_arguments = index;
+                            workspace.mismatch.name = name;
+                            Preparation::WrongType
+                        },
+                        |product|::Selection::Unknown { index } -> {
+                            workspace.unknown = index;
+                            Preparation::UnknownMachine
+                        },
+                        |product|::Selection::UnexpectedResult { name } -> {
+                            workspace.mismatch.name = name;
+                            workspace.unexpected_result = true;
+                            Preparation::UnexpectedResult
+                        },
+                        |product|::Selection::WrongArity { problem } -> {
+                            workspace.mismatch = problem;
+                            Preparation::WrongArity
+                        },
+                        |product|::Selection::Missing -> Preparation::MissingContract,
+                        |product|::Selection::Refused -> Preparation::InvalidBinding,
+                        |product|::Selection::Selected { slot, symbol } -> {
+                            let id: u64 = entry_id(@workspace.checked, symbol, slot, source, @mutable workspace.name);
+                            transition {
+                                workspace.planning.validated.binding_count != 1 -> Preparation::MissingContract,
+                                id == 0 || workspace.name.start > length -> Preparation::MissingBody,
+                                _ -> {
+                                    workspace.name.start = start + workspace.name.start;
+                                    workspace.slot = slot;
+                                    workspace.machine_id = id;
+                                    Preparation::Ready
                                 }
                             }
                         }
