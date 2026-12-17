@@ -301,3 +301,201 @@ public machine process_exit_dispatch_ready(
             )
     }
 }
+
+// ============================================================================
+// Shared Cohort Process-Exit Requirement Collection (#18994)
+// Mirrors `capabilities.rs::check_reach` (`require_all_exit_sites`) and
+// `boundary_effects.rs::TerminalRuntimeSupplies::admit_compiler_evaluation`.
+// ============================================================================
+
+public const COMPLETION_SUPPLY_MISSING: u8 = 0u8;
+public const COMPLETION_SUPPLY_CHECKED_PROVIDER: u8 = 1u8;
+public const COMPLETION_SUPPLY_EXTERNAL_DEMAND: u8 = 2u8;
+
+public const EXIT_COLLECT_OK: u8 = 0u8;
+public const EXIT_COLLECT_ERR_PROVIDER_MISSING: u8 = 1u8;
+public const EXIT_COLLECT_ERR_OUTPUT_FULL: u8 = 2u8;
+
+public data ExternalCompletionSite [copy] {
+    reachable_from_entry: bool;
+    boundary_id: u64;
+    completion_kind: u8;
+    public_requirement_boundary: u64;
+    installed_supply_kind: u8;
+}
+
+public data ExitSiteCollectionResult [copy] {
+    status: u8;
+    missing_boundary_id: u64;
+    demand_count: u64;
+}
+
+machine demand_less(
+    left: ExternalCompletionDemand,
+    right: ExternalCompletionDemand
+) -> bool {
+    left.boundary_id < right.boundary_id || (left.boundary_id == right.boundary_id && left.completion_kind < right.completion_kind)
+}
+
+machine demand_equal(
+    left: ExternalCompletionDemand,
+    right: ExternalCompletionDemand
+) -> bool {
+    left.boundary_id == right.boundary_id && left.completion_kind == right.completion_kind
+}
+
+machine insert_sorted_unique_demand(
+    out_demands: @mutable [ExternalCompletionDemand],
+    current_count: u64,
+    demand: ExternalCompletionDemand
+) -> ExitSiteCollectionResult
+    requires current_count <= out_demands.length
+    ensures result.demand_count <= out_demands.length
+{
+    let pos: u64 = find_insert_pos(out_demands, current_count, demand, 0u64);
+    match pos < current_count && demand_equal(out_demands[pos], demand) {
+        true -> ExitSiteCollectionResult {
+                status: EXIT_COLLECT_OK,
+                missing_boundary_id: 0u64,
+                demand_count: current_count
+            },
+        false ->
+            match current_count >= out_demands.length {
+                true -> ExitSiteCollectionResult {
+                        status: EXIT_COLLECT_ERR_OUTPUT_FULL,
+                        missing_boundary_id: 0u64,
+                        demand_count: current_count
+                    },
+                false -> {
+                    shift_right(out_demands, pos, current_count);
+                    out_demands[pos] = demand;
+                    ExitSiteCollectionResult {
+                        status: EXIT_COLLECT_OK,
+                        missing_boundary_id: 0u64,
+                        demand_count: current_count + 1u64
+                    }
+                }
+            }
+    }
+
+    machine find_insert_pos(
+        demands: @[ExternalCompletionDemand],
+        count: u64,
+        target: ExternalCompletionDemand,
+        index: u64
+    ) -> u64
+        requires count <= demands.length && index <= count
+        ensures result <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> count,
+            true ->
+                match demand_less(demands[index], target) {
+                    true -> find_insert_pos(demands, count, target, index + 1u64),
+                    false -> index
+                }
+        }
+    }
+
+    machine shift_right(
+        demands: @mutable [ExternalCompletionDemand],
+        insert_at: u64,
+        cursor: u64
+    )
+        requires insert_at <= cursor && cursor < demands.length
+        terminates by cursor - insert_at
+    {
+        transition cursor > insert_at {
+            false -> {},
+            true -> {
+                demands[cursor] = demands[cursor - 1u64];
+                shift_right(demands, insert_at, cursor - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `capabilities.rs::check_reach` (`#18994`):
+// resolves every reachable external-completion site and, when
+// `require_all_exit_sites` is set on a module with external completion
+// boundaries, resolves every dormant retained site as well. A checked provider
+// stays local (no external demand); an unresolved provider fails with
+// `EXIT_COLLECT_ERR_PROVIDER_MISSING`. Output demands are sorted & deduplicated.
+public machine collect_external_completion_demands(
+    require_all_exit_sites: bool,
+    module_has_external_completion_boundary: bool,
+    sites: @[ExternalCompletionSite],
+    out_demands: @mutable [ExternalCompletionDemand]
+) -> ExitSiteCollectionResult
+    ensures result.demand_count <= out_demands.length
+{
+    let include_dormant: bool = require_all_exit_sites && module_has_external_completion_boundary;
+    walk_sites(include_dormant, sites, 0u64, out_demands, 0u64)
+
+    machine walk_sites(
+        include_dormant_sites: bool,
+        all_sites: @[ExternalCompletionSite],
+        site_index: u64,
+        demands: @mutable [ExternalCompletionDemand],
+        demand_count: u64
+    ) -> ExitSiteCollectionResult
+        requires site_index <= all_sites.length && demand_count <= demands.length
+        ensures result.demand_count <= demands.length
+        terminates by all_sites.length - site_index
+    {
+        transition site_index < all_sites.length {
+            false -> ExitSiteCollectionResult {
+                    status: EXIT_COLLECT_OK,
+                    missing_boundary_id: 0u64,
+                    demand_count: demand_count
+                },
+            true -> {
+                let site: ExternalCompletionSite = all_sites[site_index];
+                let should_resolve: bool = site.reachable_from_entry || include_dormant_sites;
+                match !should_resolve {
+                    true -> walk_sites(include_dormant_sites, all_sites, site_index + 1u64, demands, demand_count),
+                    false ->
+                        match site.installed_supply_kind == COMPLETION_SUPPLY_CHECKED_PROVIDER {
+                            true -> walk_sites(include_dormant_sites, all_sites, site_index + 1u64, demands, demand_count),
+                            false ->
+                                match site.installed_supply_kind == COMPLETION_SUPPLY_EXTERNAL_DEMAND {
+                                    true -> {
+                                        let inserted: ExitSiteCollectionResult = insert_sorted_unique_demand(
+                                            demands,
+                                            demand_count,
+                                            ExternalCompletionDemand {
+                                                boundary_id: site.public_requirement_boundary,
+                                                completion_kind: site.completion_kind
+                                            }
+                                        );
+                                        match inserted.status == EXIT_COLLECT_OK {
+                                            true -> walk_sites(include_dormant_sites, all_sites, site_index + 1u64, demands, inserted.demand_count),
+                                            false -> inserted
+                                        }
+                                    },
+                                    false ->
+                                        ExitSiteCollectionResult {
+                                            status: EXIT_COLLECT_ERR_PROVIDER_MISSING,
+                                            missing_boundary_id: site.boundary_id,
+                                            demand_count: demand_count
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `boundary_effects.rs::TerminalRuntimeSupplies::admit_compiler_evaluation`
+// (`#18994`): cohort `require_all_exit_sites` supplies are never accepted as
+// compiler-evaluation supplies.
+public machine compiler_evaluation_supplies_valid(
+    require_all_exit_sites: bool,
+    code_identity_matches: bool,
+    providers_match: bool,
+    target_machines_match: bool
+) -> bool {
+    !require_all_exit_sites && code_identity_matches && providers_match && target_machines_match
+}
