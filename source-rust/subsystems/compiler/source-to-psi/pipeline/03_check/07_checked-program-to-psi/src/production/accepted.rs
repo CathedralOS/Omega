@@ -1366,6 +1366,11 @@ impl AcceptedTerminalSource {
         &self.closure
     }
 
+    /// Exact source owners of checked mathematical functions and laws.
+    pub fn mathematical_bodies(&self) -> &[symbols::SymbolHandle] {
+        &self.correspondence().mathematical_bodies
+    }
+
     /// Every accepted generic check form retained on this compilation.
     pub fn all_generic_callable_forms(&self) -> &[GenericCallableForm] {
         &self.generic_callables

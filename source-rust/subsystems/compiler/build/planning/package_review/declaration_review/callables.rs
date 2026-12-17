@@ -84,6 +84,7 @@ impl PolicySource<'_> {
     pub(in crate::planning::package_review) fn build_callables(
         &self,
         package: PackageKeyIdentity,
+        product: &[PackagePolicyCallable],
     ) -> Result<Vec<PackagePolicyCallable>, Vec<Diagnostic>> {
         let Some(selected) = &self.build().executed_entry else {
             return Err(unavailable(
@@ -152,13 +153,20 @@ impl PolicySource<'_> {
                             .is_ok()
                         },
                     );
-                    let (Some((_, body)), None) = (bodies.next(), bodies.next()) else {
-                        return Err(unavailable(format!(
-                            "one checked Build body for `{}`",
-                            declaration.symbol_spelling(),
-                        )));
-                    };
-                    Some(*body)
+                    match (bodies.next(), bodies.next()) {
+                        (Some((_, body)), None) => Some(*body),
+                        (None, None)
+                            if self.product_only_helper(declaration.symbol, symbol, product)? =>
+                        {
+                            continue;
+                        }
+                        _ => {
+                            return Err(unavailable(format!(
+                                "one checked Build body for `{}`",
+                                declaration.symbol_spelling(),
+                            )));
+                        }
+                    }
                 } else {
                     None
                 };
@@ -172,6 +180,74 @@ impl PolicySource<'_> {
             )?);
         }
         Ok(rows)
+    }
+
+    // Build checks its whole entry file but only the demanded declarations of
+    // imported files. A sibling outside that invocation is still reviewed in
+    // Product. Do not infer a Build body or its effects from the Product row.
+    fn product_only_helper(
+        &self,
+        symbol: symbols::SymbolHandle,
+        entry: symbols::SymbolHandle,
+        product: &[PackagePolicyCallable],
+    ) -> Result<bool, Vec<Diagnostic>> {
+        let symbols = &self.typed().symbols;
+        let source_span = |symbol| {
+            symbols
+                .symbol_source_span(symbol)
+                .ok_or_else(|| unavailable("an authored Build source coordinate"))
+        };
+        let span = source_span(symbol)?;
+        if span.source_id == source_span(entry)?.source_id {
+            return Ok(false);
+        }
+        let file = symbols
+            .source_file(span)
+            .ok_or_else(|| unavailable("a Build helper's source custody"))?;
+        if !self
+            .build()
+            .accepted_build_bodies
+            .iter()
+            .any(|(retained, _)| file.continues_capture_of(retained.source()))
+        {
+            return Ok(false);
+        }
+        let identity = self.nominal(symbol)?;
+        let Ok(index) = product.binary_search_by(|row| row.identity.cmp(&identity)) else {
+            return Ok(false);
+        };
+        let row = &product[index];
+        if row.role != PackagePolicyCallableRole::Public
+            || row.supply != PackageReviewCallableSupply::CheckedBody
+        {
+            return Ok(false);
+        }
+        // Match the authored occurrence as well as its nominal identity. A
+        // generated file at the same logical path may hold different source.
+        let mut matches = self
+            .accepted()
+            .closure()
+            .elaboration()
+            .machines
+            .iter()
+            .filter(|(_, original)| {
+                let Some(other) = symbols.symbol_source_span(**original) else {
+                    return false;
+                };
+                span.span == other.span
+                    && symbols
+                        .source_file(other)
+                        .is_some_and(|other| super::declarations::same_product_source(file, other))
+            });
+        Ok(matches.next().is_some() && matches.next().is_none())
+    }
+
+    pub(super) fn checked_mathematical_body(&self, symbol: symbols::SymbolHandle) -> bool {
+        let key = super::super::providers::symbol_key;
+        self.accepted()
+            .mathematical_bodies()
+            .binary_search_by_key(&key(symbol), |candidate| key(*candidate))
+            .is_ok()
     }
 
     pub(in crate::planning::package_review) fn callables(
@@ -212,7 +288,12 @@ impl PolicySource<'_> {
                 });
             let private_body =
                 !exposes_machine_interface(declaration) && declaration.supplies_checked_body();
+            // Public laws may name private mathematical functions. Keep their
+            // checked signatures under the private role, never as public APIs.
+            let mathematical_body =
+                first == end && self.checked_mathematical_body(declaration.symbol);
             if private_body
+                && !mathematical_body
                 && !bodies[first..end].iter().any(|&(_, machine)| {
                     !contains_sorted(provider_bodies, &machine)
                         && inventory
@@ -267,6 +348,16 @@ impl PolicySource<'_> {
                 continue;
             }
             let body = if declaration.supplies_checked_body() {
+                if mathematical_body {
+                    rows.push(self.mathematical_callable(
+                        &inventory,
+                        declaration.symbol,
+                        identity,
+                        role,
+                        supply,
+                    )?);
+                    continue;
+                }
                 let [(original, entry)] = &bodies[first..end] else {
                     let mut diagnostic = Diagnostic::error(format!(
                         "package review expected one checked body for public callable `{}`, found {}",
@@ -481,7 +572,8 @@ impl PolicySource<'_> {
                     // mathematical signature as an assumed law, so no
                     // runtime contract carries it.
                     if supply == PackageReviewCallableSupply::AdmissionClaim {
-                        return self.mathematical_claim(inventory, original, identity, role);
+                        return self
+                            .mathematical_callable(inventory, original, identity, role, supply);
                     }
                     return Err(unavailable("the accepted bodyless contract"));
                 };
@@ -1128,31 +1220,33 @@ fn contribution(
 /// authored position and the exact type/field identities instead, so another
 /// compilation's numbering cannot change which sibling storage may be written.
 impl PolicySource<'_> {
-    /// The row of an admission claim over mathematical data: an axiom the
-    /// package states, which the mathematical signature records as an
-    /// assumed law (contracts.md, "Axioms and receiving policy"). A claim
-    /// does no work, so its row is complete only when its header promises
-    /// none: `reaches none`, no suspension, blocking or crash route.
-    fn mathematical_claim(
+    /// Mathematical bodies have no runtime effects. Preserve every authored
+    /// contract and distinguish checked definitions and laws from assumptions.
+    fn mathematical_callable(
         &self,
         inventory: &CallableInventory<'_>,
         original: symbols::SymbolHandle,
         identity: PackageReviewNominalIdentity,
         role: PackagePolicyCallableRole,
+        supply: PackageReviewCallableSupply,
     ) -> Result<PackagePolicyCallable, Vec<Diagnostic>> {
+        let checked = supply == PackageReviewCallableSupply::CheckedBody;
         let source = inventory.source;
         let declaration = source
             .machine(original)
-            .ok_or_else(|| unavailable("the claim's approved source machine"))?;
+            .ok_or_else(|| unavailable("the mathematical callable's approved source machine"))?;
         let state = source
             .machine_states(declaration)
             .first()
-            .ok_or_else(|| unavailable("the claim's source entry signature"))?;
+            .ok_or_else(|| unavailable("the mathematical callable's source entry signature"))?;
         let mut reach = source.authored_service_reach_rows_for(original);
-        let reaches_none = matches!(
-            (reach.next(), reach.next()),
-            (Some(row), None) if row.targets.is_empty() && !row.installation_bound
-        );
+        let declared_service_reach = match (reach.next(), reach.next()) {
+            (Some(row), None) if row.targets.is_empty() && !row.installation_bound => {
+                Some(Vec::new())
+            }
+            (None, None) if checked => None,
+            _ => return Err(unavailable("a mathematical callable's service reach")),
+        };
         let has_crash_route = source
             .machine_contracts(declaration)
             .iter()
@@ -1163,7 +1257,10 @@ impl PolicySource<'_> {
                     source_compiler::representations::source_state::signature::SignatureContractKind::Crashes { .. }
                 )
             });
-        if !reaches_none
+        if !declaration.invokes.is_empty()
+            || !declaration.satisfies.is_empty()
+            || !declaration.conformance_bounds.is_empty()
+            || declaration.service_reach_is_installation_bound
             || declaration.suspends
             || declaration.blocks
             || !declaration.suspends_keyword_source_spans.is_empty()
@@ -1173,7 +1270,7 @@ impl PolicySource<'_> {
             || !source.machine_type_parameters(declaration).is_empty()
         {
             return Err(unavailable(
-                "a mathematical claim whose header promises some effect or binder",
+                "a mathematical callable whose header promises an effect or binder",
             ));
         }
         for reference in source
@@ -1190,7 +1287,9 @@ impl PolicySource<'_> {
         }
         let (parameter_types, result, elided_lifetimes) = source
             .exact_machine_definition_types(declaration, inventory.exact_sources)
-            .ok_or_else(|| unavailable("the claim's complete declared signature"))?;
+            .ok_or_else(|| {
+                unavailable("the mathematical callable's complete declared signature")
+            })?;
         let parameters = source
             .state_parameters(state)
             .iter()
@@ -1210,7 +1309,7 @@ impl PolicySource<'_> {
             target_context: PackagePolicyTargetContext::TargetIndependent,
             role,
             identity,
-            supply: PackageReviewCallableSupply::AdmissionClaim,
+            supply,
             spelling: declaration.spelling,
             lifetime_parameter_count: elided_lifetimes,
             type_parameters: Vec::new(),
@@ -1225,13 +1324,20 @@ impl PolicySource<'_> {
             operator_realizations: Vec::new(),
             requirement_realizations: Vec::new(),
             contracts,
-            declared_service_reach: Some(Vec::new()),
+            declared_service_reach,
             service_reach_dependency: PackagePolicyServiceReachDependency {
                 concrete: Vec::new(),
                 parameters: Vec::new(),
                 members: Vec::new(),
             },
-            checked_service_reach: PackageReviewCheckedServiceReach::NoCheckedBody,
+            checked_service_reach: if checked {
+                PackageReviewCheckedServiceReach::CheckedBody {
+                    realized: Vec::new(),
+                    concrete: Vec::new(),
+                }
+            } else {
+                PackageReviewCheckedServiceReach::NoCheckedBody
+            },
             unresolved_installation_reaches: Vec::new(),
             declared_synchronous_invocations: Some(Vec::new()),
             realized_synchronous_invocations: Vec::new(),
@@ -1247,7 +1353,11 @@ impl PolicySource<'_> {
                 interface: PackageReviewCrashInterface::PublishedCeiling,
                 published: Vec::new(),
                 structural_runtime_requirements: None,
-                inferred: PackagePolicyInferredCrash::Unknown,
+                inferred: if checked {
+                    PackagePolicyInferredCrash::Complete { causes: Vec::new() }
+                } else {
+                    PackagePolicyInferredCrash::Unknown
+                },
             },
             mutation: PackagePolicyMutation {
                 completeness: PackageReviewWriteFrameCompleteness::Complete,

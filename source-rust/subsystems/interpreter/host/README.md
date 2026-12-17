@@ -27,6 +27,10 @@ providers, built-in numeric imports, finite timer polls/waits and isolated
 process exit. Descriptor operations (fact `4`) include filesystem access,
 streamed output and WASI preview1/preview2 I/O. These may wait on the
 external environment. Both versions of WASI can read host stdin.
+The Windows standard-stream adapter records reads and streamed writes as
+descriptor operations. Its sentinel handles, private error state and
+captured writes complete locally. The MSVCRT `_setmode` adapter also
+completes locally because it changes only its own descriptor mode table.
 Fact `11` covers captured output, invocation-owned allocation and virtual
 memory, local WASI operations and `WasmMemory::grow_pages`. Fact `12`
 covers a checked generated field accessor, placement with a matching

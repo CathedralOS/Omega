@@ -21,6 +21,9 @@ pub struct SourceFormCorrespondence {
     /// The public machine whose authored generic body this particular form checks.
     /// A conformance witness or an application does not review the template.
     pub generic_callable: Option<symbols::SymbolHandle>,
+    /// On the primary form, definitions and proved laws in the compilation's
+    /// mathematical signature. These have no executable machine ID.
+    pub mathematical_bodies: Vec<symbols::SymbolHandle>,
     #[cfg(feature = "legacy-typed-trees")]
     pub records: Vec<crate::source_state::SourceRecordCorrespondence>,
     /// Declaration-owned review facts from this exact form. They become

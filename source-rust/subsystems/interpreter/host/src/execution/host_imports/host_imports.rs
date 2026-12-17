@@ -878,36 +878,44 @@ pub(super) fn bind<'host>(
                         layouts,
                     )
                 );
-                bind_admitted!(io::windows_stdio::WindowsStdIoImport::admit(
-                    program,
-                    declaration,
-                    binding,
-                    layouts,
-                    input.as_ref().cloned(),
-                    output.clone(),
-                    std::sync::Arc::clone(&windows_stdio_last_error),
-                    false,
-                ));
-                bind_reviewed!(
-                    descriptors,
-                    filesystem::WindowsFilesystemImport::admit(
-                        &context.filesystem,
+                let admit_stdio = |allow_get_last_error| {
+                    io::windows_stdio::WindowsStdIoImport::admit(
                         program,
                         declaration,
                         binding,
                         layouts,
+                        input.as_ref().cloned(),
+                        output.clone(),
+                        std::sync::Arc::clone(&windows_stdio_last_error),
+                        allow_get_last_error,
                     )
-                );
-                bind_admitted!(io::windows_stdio::WindowsStdIoImport::admit(
-                    program,
-                    declaration,
-                    binding,
-                    layouts,
-                    input.as_ref().cloned(),
-                    output.clone(),
-                    std::sync::Arc::clone(&windows_stdio_last_error),
-                    true,
-                ));
+                };
+                // A mapped filesystem has priority over the stdio fallback for GetLastError.
+                let stdio = if let Some(adapter) = admit_stdio(false)? {
+                    Some(adapter)
+                } else {
+                    bind_reviewed!(
+                        descriptors,
+                        filesystem::WindowsFilesystemImport::admit(
+                            &context.filesystem,
+                            program,
+                            declaration,
+                            binding,
+                            layouts,
+                        )
+                    );
+                    admit_stdio(true)?
+                };
+                if let Some(adapter) = stdio {
+                    let descriptor = adapter.uses_host_descriptor();
+                    instance.bind_import(*slot, adapter)?;
+                    if descriptor {
+                        installed.descriptors.push(*slot);
+                    } else {
+                        installed.synchronous.push(*slot);
+                    }
+                    continue;
+                }
                 bind_reviewed!(
                     descriptors,
                     filesystem::DarwinFilesystemImport::admit(
@@ -1028,10 +1036,11 @@ pub(super) fn bind<'host>(
                     application,
                     std::sync::Arc::clone(addresses),
                 ));
-                bind_admitted!(descriptor_mode::DescriptorModeImport::admit(
-                    declaration,
-                    binding
-                ));
+                // The admitted _setmode adapter updates only its private mode table.
+                bind_reviewed!(
+                    synchronous,
+                    descriptor_mode::DescriptorModeImport::admit(declaration, binding)
+                );
                 bind_admitted!(process::LinuxProcessIdentityImport::admit(
                     declaration,
                     binding

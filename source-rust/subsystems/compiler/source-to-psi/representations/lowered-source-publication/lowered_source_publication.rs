@@ -72,8 +72,14 @@ impl LoweredSourcePublication {
     pub fn from_lowering(
         _issuer: LoweringIssuer,
         program: TerminalCompilation,
-        source: PublicationSource,
+        mut source: PublicationSource,
     ) -> Self {
+        if let Some(Some(primary)) = source.correspondence.forms.first_mut() {
+            primary.mathematical_bodies.clear();
+            if let TerminalCompilation::Prepared(prepared) = &program {
+                primary.mathematical_bodies = mathematical_bodies(&prepared.mathematics);
+            }
+        }
         Self { program, source }
     }
 
@@ -84,6 +90,31 @@ impl LoweredSourcePublication {
     pub const fn source(&self) -> &PublicationSource {
         &self.source
     }
+}
+
+// Keep only source identities. The checker consumes the signature, and
+// publication exposes these rows only after the whole judgment succeeds.
+fn mathematical_bodies(
+    signature: &terminal_check_tables::mathematics::MathematicalSignature,
+) -> Vec<symbols::SymbolHandle> {
+    use terminal_check_tables::mathematics::{LawProof, SignatureEntryKind};
+    let mut bodies = Vec::new();
+    for (entry, declaration) in signature.entries.iter().zip(&signature.declarations) {
+        if let SignatureEntryKind::Function { machine, .. } = entry.kind
+            && declaration.body.is_some()
+        {
+            bodies.push(machine);
+        }
+    }
+    for law in &signature.laws {
+        if !matches!(law.proof, LawProof::Assumed) {
+            bodies.push(law.machine);
+        }
+    }
+    // Each guarantee has a separate law, all under the same source body.
+    bodies.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
+    bodies.dedup();
+    bodies
 }
 
 /// Source-free publication metadata emitted by additive side-table Stage 05
@@ -135,6 +166,43 @@ mod tests {
     use super::*;
     use crate::issuer::LOWERING;
     use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
+
+    #[test]
+    fn mathematical_bodies_exclude_assumptions_and_preserve_exact_owners() {
+        use terminal_check_tables::mathematics::{Law, LawProof, MathematicalSignature};
+        let owner = symbols::SymbolHandle::from_parts(4, 1);
+        let mut signature = MathematicalSignature::default();
+        let law = Law {
+            machine: owner,
+            clause: 0,
+            statement: 0,
+            formals: Vec::new(),
+            premises: Vec::new(),
+            goal: arena::Handle::invalid(),
+            declared: None,
+            proof: LawProof::Integers,
+            formal_names: Vec::new(),
+            machine_name: "law".into(),
+            text: String::new(),
+            source: None,
+        };
+        signature.laws.push(law.clone());
+        signature.laws.push(Law {
+            clause: 1,
+            ..law.clone()
+        });
+        assert_eq!(mathematical_bodies(&signature), [owner]);
+        for clause in &mut signature.laws {
+            clause.proof = LawProof::Assumed;
+        }
+        assert!(mathematical_bodies(&signature).is_empty());
+        let other = symbols::SymbolHandle::from_parts(4, 2);
+        signature.laws.push(Law {
+            machine: other,
+            ..law
+        });
+        assert_eq!(mathematical_bodies(&signature), [other]);
+    }
 
     #[test]
     fn lowered_source_free_publication_round_trips_program_and_metadata() {

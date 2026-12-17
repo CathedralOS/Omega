@@ -16,6 +16,12 @@ against their installed declarations, parent and revision, even when the produce
 supplies no service mappings. The [Product driver](../../../driver/compile_product/compile_product.rs)
 checks the resulting atoms against the subject's Build permissions.
 
+For package review, the [lowered publication](../../../representations/lowered-source-publication/lowered_source_publication.rs)
+keeps the source symbols of defined mathematical functions and non-assumed
+laws with the primary form. The accepted source exposes these owners after the
+whole judgment succeeds. [Callable review](../../../../build/planning/package_review/declaration_review/callables.rs)
+can then distinguish a checked proof from a missing executable body.
+
 For a call to a const-generic trait member, the entered body can be a
 specialization of the selected implementation. Publication checks the exact body
 named by the call and follows its recorded specialization back to the

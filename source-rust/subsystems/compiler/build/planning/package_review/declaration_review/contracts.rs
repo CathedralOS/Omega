@@ -974,7 +974,10 @@ impl PolicySource<'_> {
                                         && machine.type_parameters.len() == types.len()
                                 });
                         if !retained {
-                            return Err(unavailable("a complete public contract-call signature"));
+                            return Err(unavailable(format!(
+                                "a complete contract-call signature for `{}`",
+                                nominal.path
+                            )));
                         }
                         for &reference in types {
                             static_arguments.push(
@@ -988,6 +991,26 @@ impl PolicySource<'_> {
                             );
                         }
                     }
+                    let retained_machine = |symbol| -> Result<bool, Vec<Diagnostic>> {
+                        let Some(machine) = source.machine(symbol) else {
+                            return Ok(false);
+                        };
+                        if !machine.type_parameters.is_empty() {
+                            return Ok(false);
+                        }
+                        if machine.is_public {
+                            return Ok(true);
+                        }
+                        let Some(package) = self.sources().package_identity() else {
+                            return Ok(false);
+                        };
+                        Ok(machine.supplies_checked_body()
+                            && self.checked_mathematical_body(symbol)
+                            && self.owns(symbol, package)?
+                            && source
+                                .machine_instantiation(symbol)
+                                .is_ok_and(|instance| instance.is_none()))
+                    };
                     let retained = applied_types.is_some()
                         || match source.symbols.get(selected).kind {
                             symbols::SymbolKind::MathematicalDefinition => {
@@ -999,6 +1022,11 @@ impl PolicySource<'_> {
                                         if self.sources().package_identity() == Some(package) =>
                                     {
                                         self.owns(selected, package)?
+                                            || self.owns_in_scope(
+                                                selected,
+                                                package,
+                                                source_provenance::DependencyScope::Build,
+                                            )?
                                     }
                                     _ => false,
                                 };
@@ -1016,22 +1044,22 @@ impl PolicySource<'_> {
                             }
                             symbols::SymbolKind::State => {
                                 let parent = source.symbols.get(selected).parent;
-                                source.machine(parent).is_some_and(|machine| {
-                                    machine.is_public
-                                        && machine.type_parameters.is_empty()
-                                        && source
+                                retained_machine(parent)?
+                                    && source.machine(parent).is_some_and(|machine| {
+                                        source
                                             .machine_states
                                             .span(machine.states)
                                             .and_then(|states| states.as_array())
                                             .is_some_and(|[state]| state.symbol == selected)
-                                })
+                                    })
                             }
-                            _ => source.machine(selected).is_some_and(|machine| {
-                                machine.is_public && machine.type_parameters.is_empty()
-                            }),
+                            _ => retained_machine(selected)?,
                         };
                     if !retained {
-                        return Err(unavailable("a complete public contract-call signature"));
+                        return Err(unavailable(format!(
+                            "a complete contract-call signature for `{}`",
+                            nominal.path
+                        )));
                     }
                     PackageReviewContractCallTarget::Nominal(nominal)
                 };

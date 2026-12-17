@@ -101,6 +101,61 @@ pub(in crate::planning::package_review) fn nominal_identity(
     })
 }
 
+/// Compare authored inputs only. No executable evidence crosses scopes.
+#[cfg(feature = "legacy-typed-trees")]
+pub(super) fn same_product_source(
+    build: &source_admission::SourceFile,
+    product: &source_admission::SourceFile,
+) -> bool {
+    use source_provenance::DependencyScope;
+    build.dependency_scope == DependencyScope::Build
+        && product.dependency_scope == DependencyScope::Product
+        && build.package_identity.is_some()
+        && build.package_identity == product.package_identity
+        && build.path == product.path
+        && build.package_root == product.package_root
+        && build.origin == product.origin
+        && build.resolution_stratum == product.resolution_stratum
+        && build.source == product.source
+}
+
+/// The same source can be checked separately for Product and Build. Only
+/// matching complete rows from distinct scopes represent one public contract.
+#[cfg(feature = "legacy-typed-trees")]
+pub(in crate::planning::package_review) fn merge_scopes<Row: Eq>(
+    mut product: Vec<Row>,
+    mut build: Vec<Row>,
+    identity: impl Fn(&Row) -> &PackageReviewNominalIdentity,
+) -> Result<Vec<Row>, Vec<Diagnostic>> {
+    for rows in [&mut product, &mut build] {
+        rows.sort_unstable_by(|left, right| identity(left).cmp(identity(right)));
+        if rows
+            .windows(2)
+            .any(|pair| identity(&pair[0]) == identity(&pair[1]))
+        {
+            return Err(unavailable("repeated declarations in one checked scope"));
+        }
+    }
+    let product_count = product.len();
+    for row in build {
+        match product[..product_count].binary_search_by(|other| identity(other).cmp(identity(&row)))
+        {
+            Ok(index) if product[index] != row => {
+                return Err(unavailable(format!(
+                    "different Build and Product contracts for `{}`",
+                    identity(&row).path
+                )));
+            }
+            Ok(_) => {}
+            Err(_) => product.push(row),
+        }
+    }
+    if product.len() != product_count {
+        product.sort_unstable_by(|left, right| identity(left).cmp(identity(right)));
+    }
+    Ok(product)
+}
+
 #[cfg(feature = "legacy-typed-trees")]
 impl<'a> PolicySource<'a> {
     pub(in crate::planning::package_review) fn owns(
@@ -352,15 +407,24 @@ impl<'a> PolicySource<'a> {
             MathematicalBody, MathematicalType,
         };
         let typed = self.typed();
-        let mut definitions = Vec::new();
+        let mut product = Vec::new();
+        let mut build = Vec::new();
         for definition in typed
             .mathematical_definitions()
             .iter()
             .filter(|row| row.is_public && row.application.is_none())
         {
-            if !self.owns(definition.symbol, package)? {
+            let rows = if self.owns(definition.symbol, package)? {
+                &mut product
+            } else if self.owns_in_scope(
+                definition.symbol,
+                package,
+                source_provenance::DependencyScope::Build,
+            )? {
+                &mut build
+            } else {
                 continue;
-            }
+            };
             let MathematicalBody::Definition(body) = definition.body else {
                 return Err(unavailable(
                     "a public mathematical declaration without a transparent expression body",
@@ -410,7 +474,7 @@ impl<'a> PolicySource<'a> {
                 parameters: super::super::contracts::ContractParameters::Mathematical(&inputs),
                 result: None,
             };
-            definitions.push(
+            rows.push(
                 review_evidence::record::PackagePolicyMathematicalDefinition {
                     identity: self.nominal(definition.symbol)?,
                     parameter_types,
@@ -420,12 +484,7 @@ impl<'a> PolicySource<'a> {
                 },
             );
         }
-        if definitions.len() > 1
-            && !definitions.is_sorted_by(|left, right| left.identity <= right.identity)
-        {
-            definitions.sort_by(|left, right| left.identity.cmp(&right.identity));
-        }
-        Ok(definitions)
+        merge_scopes(product, build, |row| &row.identity)
     }
 
     pub(in crate::planning::package_review) fn public_type_aliases(
@@ -471,16 +530,25 @@ impl<'a> PolicySource<'a> {
         &self,
         package: PackageKeyIdentity,
     ) -> Result<Vec<PackagePolicyDataShape>, Vec<Diagnostic>> {
-        let mut rows = Vec::new();
+        let mut product = Vec::new();
+        let mut build = Vec::new();
         for definition in self
             .typed()
             .data_definitions()
             .iter()
             .filter(|row| row.is_public)
         {
-            if !self.owns(definition.symbol, package)? {
+            let rows = if self.owns(definition.symbol, package)? {
+                &mut product
+            } else if self.owns_in_scope(
+                definition.symbol,
+                package,
+                source_provenance::DependencyScope::Build,
+            )? {
+                &mut build
+            } else {
                 continue;
-            }
+            };
             // Lifetime binders are retained by this declaration's exact
             // owner and count; field type identities name the ordinals in
             // that scope.
@@ -571,10 +639,7 @@ impl<'a> PolicySource<'a> {
                 members,
             });
         }
-        if rows.len() > 1 && !rows.is_sorted_by(|left, right| left.identity <= right.identity) {
-            rows.sort_by(|left, right| left.identity.cmp(&right.identity));
-        }
-        Ok(rows)
+        merge_scopes(product, build, |row| &row.identity)
     }
 
     pub(in crate::planning::package_review) fn public_consts(
@@ -681,6 +746,48 @@ mod tests {
     use source_provenance::DependencyScope;
     use std::path::PathBuf;
 
+    #[test]
+    fn package_review_merges_only_equal_contracts_from_distinct_scopes() {
+        let package = PackageKeyIdentity::from_digest([1; 32]).unwrap();
+        let data = |path: &str| PackagePolicyDataShape {
+            identity: PackageReviewNominalIdentity {
+                owner: PackageReviewNominalOwner::Package(package),
+                path: path.into(),
+            },
+            kind: PackageReviewDataKind::Ordinary,
+            cleanup: None,
+            supply: language_core::DataSupplyMode::CheckedShape,
+            lifetime_parameter_count: 0,
+            type_parameters: Vec::new(),
+            properties: PackageReviewDataProperties {
+                multiplicity: Default::default(),
+            },
+            zero_gated: false,
+            invariants: Vec::new(),
+            retired_identities: vec![3],
+            members: Vec::new(),
+        };
+        let shared = data("shared.omg::Record");
+        let build_only = data("build.omg::Input");
+        let merge = |product, build| {
+            merge_scopes(product, build, |row: &PackagePolicyDataShape| &row.identity)
+        };
+        assert_eq!(
+            merge(
+                vec![shared.clone()],
+                vec![shared.clone(), build_only.clone()]
+            )
+            .unwrap(),
+            [build_only, shared.clone()]
+        );
+        let mut changed = shared.clone();
+        changed.retired_identities.clear();
+        assert!(merge(vec![shared.clone()], vec![changed]).is_err());
+        let repeated = vec![shared.clone(), shared];
+        assert!(merge(repeated.clone(), Vec::new()).is_err());
+        assert!(merge(Vec::new(), repeated).is_err());
+    }
+
     fn file(
         path: &str,
         owner: Option<PackageKeyIdentity>,
@@ -699,6 +806,26 @@ mod tests {
                 scope,
             )
             .clone()
+    }
+
+    #[test]
+    fn package_review_product_sibling_requires_the_exact_cross_scope_source() {
+        let package = PackageKeyIdentity::from_digest([1; 32]).unwrap();
+        let build = file(
+            "pkg/helper.omg",
+            Some(package),
+            SourceOrigin::User,
+            DependencyScope::Build,
+        );
+        let mut product = build.clone();
+        assert!(!same_product_source(&build, &product));
+        product.dependency_scope = DependencyScope::Product;
+        assert!(same_product_source(&build, &product));
+        let mut foreign = product.clone();
+        foreign.package_identity = PackageKeyIdentity::from_digest([2; 32]);
+        assert!(!same_product_source(&build, &foreign));
+        product.source = "machine m() { refuse(); }".into();
+        assert!(!same_product_source(&build, &product));
     }
 
     #[test]
