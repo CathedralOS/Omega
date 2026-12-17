@@ -560,21 +560,21 @@ machine test_alpha_physical_register_model_and_allocation_window(
     // Check formatted register names r0, r16, r255.
     let r0_name: |rv|::SliceRange = model.views[0u64].name;
     match r0_name.start <= 1276u64 && r0_name.end == r0_name.start + 2u64 {
-        false -> {
-            crash Trap;
-        },
         true -> {
             require_true(model.name_pool[r0_name.start] == 114u8 && model.name_pool[r0_name.start + 1u64] == 48u8);
+        },
+        false -> {
+            crash Trap;
         }
     };
     let r255_name: |rv|::SliceRange = model.views[255u64].name;
     match r255_name.start <= 1276u64 && r255_name.end == r255_name.start + 4u64 {
-        false -> {
-            crash Trap;
-        },
         true -> {
             require_true(model.name_pool[r255_name.start] == 114u8 && model.name_pool[r255_name.start + 1u64] == 50u8 && model.name_pool[r255_name.start + 2u64] == 53u8
                 && model.name_pool[r255_name.start + 3u64] == 53u8);
+        },
+        false -> {
+            crash Trap;
         }
     };
 

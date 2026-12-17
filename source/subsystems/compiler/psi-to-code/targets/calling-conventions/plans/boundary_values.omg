@@ -209,7 +209,7 @@ public machine leaf_classifier_push(
     };
 
     // 2. Update System V AMD64 two-eightbyte state (only needed for <= 16-byte aggregates).
-    match acc.policy == |voc|::POLICY_SYSTEM_V_AMD64 && acc.referent.byte_size <= 16u32 && acc.sysv_error == BV_OK {
+    transition acc.policy == |voc|::POLICY_SYSTEM_V_AMD64 && acc.referent.byte_size <= 16u32 && acc.sysv_error == BV_OK {
         true -> {
             transition {
                 byte_size == 0u32 || offset > 4294967295u32 - byte_size -> {
@@ -245,7 +245,7 @@ public machine leaf_classifier_push(
             }
         },
         _ -> {}
-    };
+    }
 }
 
 public machine leaf_classifier_finish(
