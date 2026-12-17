@@ -231,7 +231,7 @@ public machine lookup_for_extension(
     load_size: u32
 ) -> ForwardLookupResult {
     let index: u64 = exact_store(tracked, tracked_count, slot_id, byte_offset, load_size);
-    transition index < tracked.length && (load_size == 1 || load_size == 2 || load_size == 4) {
+    transition index < tracked.length && load_size > 0 && load_size < 8 {
         true -> ForwardLookupResult { found: true, value_register: tracked[index].value_register },
         false -> ForwardLookupResult { .. }
     }

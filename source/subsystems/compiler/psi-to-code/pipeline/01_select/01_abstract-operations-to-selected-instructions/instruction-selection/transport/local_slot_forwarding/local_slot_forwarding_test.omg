@@ -134,6 +134,10 @@ public machine test_zero_ext_propagation_and_forwarding_lookup()
     require_true(!|lsf|::lookup_for_extension(@dup_tracked[..], 1, 1, 1, 1).found);
     require_true(!|lsf|::lookup_for_extension(@dup_tracked[..], 1, 1, 0, 4).found);
     require_true(!|lsf|::lookup_for_extension(@dup_tracked[..], 3, 1, 0, 2).found);
+    let packed: [|lsf|::TrackedLocalValue; 1] = [|lsf|::TrackedLocalValue { slot_id: 4, byte_offset: 8, byte_size: 3, value_register: 7, from_exact_load: false }];
+    require_true(|lsf|::lookup_for_extension(@packed[..], 1, 4, 8, 3).value_register == 7);
+    require_true(!|lsf|::lookup_for_extension(@packed[..], 1, 4, 8, 2).found);
+    require_true(!|lsf|::lookup_for_extension(@packed[..], 1, 4, 9, 3).found);
 }
 
 public machine test_dead_store_range_coverage()
