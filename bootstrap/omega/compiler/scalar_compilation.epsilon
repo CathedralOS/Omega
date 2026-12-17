@@ -12493,10 +12493,42 @@ machine OmegaScalarCompiler::preserve_entry_place(@mutable self, state_index: i3
     }
 }
 
+// Match a ProjectedRead `collection[index].field` from an immutable shared
+// slice or fixed array when immutable local struct `root` was initialized from
+// the exact same indexed read and has the same record type and field offset.
+machine OmegaScalarCompiler::guard_projected_local_field(
+    @mutable self, expression: i32, root: i32, offset: i32
+) -> i32 {
+    let fld: i32 = self.value_payloads[expression];
+    transition (fld >= 0) && (self.field_offsets[fld] == offset) &&
+        (root >= 65536) && (root < 81920) &&
+        ((self.field_types[fld] == 1) ||
+         (omega_unsigned_width(self.field_types[fld]) > 0) ||
+         (omega_signed_width(self.field_types[fld]) > 0)) {
+        true -> syntax(self.parser.expressions[expression], self.parser.local_data_statements[root - 65536])
+        _ -> return 0
+    }
+    machine syntax(ex: OmegaExpressionSyntax, lrow: OmegaLocalDataStatementSyntax) {
+        transition ex.kind {
+            OmegaExpressionKind::Projection -> check(ex.payload0, lrow)
+            _ -> return 0
+        }
+    }
+    machine check(base: i32, lrow: OmegaLocalDataStatementSyntax) {
+        let st: i32 = self.value_states[expression];
+        return (lrow.is_mutable == 0) && (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) &&
+            (st >= 0) && (self.value_states[lrow.initial_value] == st) &&
+            (self.cell_types[98304 + base] == self.cell_types[root]) &&
+            (self.stable_predicate(st, base) == 1) &&
+            (self.same_index_read(base, lrow.initial_value) == 1);
+    }
+}
+
 machine OmegaScalarCompiler::guard_place(@mutable self, expression: i32, root: i32, offset: i32) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::RepresentationCast -> return self.guard_place(self.value_payloads[expression], root, offset)
         OmegaCheckedValueKind::Place -> place()
+        OmegaCheckedValueKind::ProjectedRead -> return self.guard_projected_local_field(expression, root, offset)
         _ -> return 0
     }
     machine place() {

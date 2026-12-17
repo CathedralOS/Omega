@@ -3124,9 +3124,10 @@ machine OmegaScalarCompiler::prove_result_field_param_upper(
     }
     machine place_origin() {
         let origin: i32 = self.immutable_value_source(value);
-        transition (origin >= 0) && (origin != value) {
-            true -> return self.prove_result_field_param_upper(source, state_index, before, origin,
-                field, param, is_slice_len, strict, guard, truth, depth - 1)
+        transition (origin >= 0) && (origin != value) &&
+            (self.prove_result_field_param_upper(source, state_index, before, origin,
+                field, param, is_slice_len, strict, guard, truth, depth - 1) == 1) {
+            true -> return 1
             _ -> place_entry_field()
         }
     }
