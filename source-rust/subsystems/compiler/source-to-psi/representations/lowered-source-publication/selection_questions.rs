@@ -1,21 +1,29 @@
 //! The source questions stage 05 captured for one lowered form. They retain
 //! exact operands and grant no permission.
 
+#[cfg(feature = "legacy-typed-trees")]
 use crate::declaration_selection::AuthoredDeclarationSelectionIntrinsic;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::declaration_selection::AuthoredDeclarationSelectionLateBinding;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_selections::AuthoredDeclarationSelectionOccurrenceId;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::TypedTrees;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::callable_values::RuntimeCallBinding;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::expression::ExpressionHandle;
 use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
 use symbols::SymbolHandle;
 
+#[cfg(feature = "legacy-typed-trees")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RawSelectionRole {
     Execution,
     ProductDesignation,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RawSelectionTarget {
     Declaration(SymbolHandle),
@@ -35,6 +43,7 @@ pub enum RawSelectionTarget {
     },
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RawSelectionQuestion {
     pub lexical_owner: SymbolHandle,
@@ -44,6 +53,7 @@ pub struct RawSelectionQuestion {
     pub designation: Option<RawDesignationInput>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RawDesignationInput {
     pub expression: ExpressionHandle,
@@ -52,6 +62,7 @@ pub struct RawDesignationInput {
     pub resolved_target: Option<SymbolHandle>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RawDependencyKind {
     Declaration,
@@ -61,6 +72,7 @@ pub enum RawDependencyKind {
     Layout,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RawSelectionDependency {
     pub lexical_owner: SymbolHandle,
@@ -69,6 +81,7 @@ pub struct RawSelectionDependency {
     pub kind: RawDependencyKind,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[derive(Debug, Clone, Default)]
 pub struct RawSelectionQuestions {
     /// Anonymous source declarations in this form can own an application
@@ -80,6 +93,7 @@ pub struct RawSelectionQuestions {
     pub dependencies: Vec<RawSelectionDependency>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl RawSelectionQuestions {
     /// Start the questions of one form from the declarations it selects.
     pub const fn for_declarations(declarations: Vec<SymbolHandle>) -> Self {
@@ -103,6 +117,7 @@ impl RawSelectionQuestions {
 }
 
 /// Source custody is a question input, never a package permission or proof.
+#[cfg(feature = "legacy-typed-trees")]
 pub fn declaration_custody(
     typed: &TypedTrees,
     symbol: SymbolHandle,

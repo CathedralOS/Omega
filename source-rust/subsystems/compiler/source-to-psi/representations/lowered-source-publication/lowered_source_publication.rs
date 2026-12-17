@@ -8,14 +8,15 @@ pub mod issuer;
 
 mod compilation;
 mod correspondence;
+#[cfg(feature = "legacy-typed-trees")]
 pub mod provider_selections;
 pub mod selection_questions;
+#[cfg(feature = "legacy-typed-trees")]
 pub mod source_roster;
 
-pub use compilation::{
-    CallingPolicySelections, Compilation, ProgramEntryContractSelection,
-    SourceFreeCompilationRequest,
-};
+pub use compilation::SourceFreeCompilationRequest;
+#[cfg(feature = "legacy-typed-trees")]
+pub use compilation::{CallingPolicySelections, Compilation, ProgramEntryContractSelection};
 pub use correspondence::{
     DesignatedOperands, RequirementInvocation, RequirementReview, RequirementReviewMetadata,
     RequirementService, SourceCorrespondence, SourceDependencyCallSummary,
@@ -24,9 +25,12 @@ pub use correspondence::{
 };
 
 use crate::issuer::LoweringIssuer;
+#[cfg(feature = "legacy-typed-trees")]
 use prepared_source::PreparedTypedTrees;
+#[cfg(feature = "legacy-typed-trees")]
 use source_declarations::{declaration_selection, source_selections};
 use terminal_check_tables::compilation::{CompilationForPublication, TerminalCompilation};
+#[cfg(feature = "legacy-typed-trees")]
 use typed_trees::source_state;
 
 /// A frozen source and its publication mode, bound to the exact terminal
@@ -35,18 +39,22 @@ use typed_trees::source_state;
 /// The checker takes this value, reads only the terminal compilation, and
 /// returns the source with its verdicts. Stage 07 accepts a judgment of this
 /// input type and no other.
+#[cfg(feature = "legacy-typed-trees")]
 pub struct LoweredSourcePublication {
     program: TerminalCompilation,
     source: PublicationSource,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub struct PublicationSource {
     pub owner: PreparedTypedTrees,
     pub publication: terminal_codec::TerminalPublication,
     pub correspondence: SourceCorrespondence,
+    #[cfg(feature = "legacy-typed-trees")]
     pub roster: Option<source_roster::SourceCompilationRoster>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl CompilationForPublication for LoweredSourcePublication {
     type Source = PublicationSource;
 
@@ -55,6 +63,7 @@ impl CompilationForPublication for LoweredSourcePublication {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl LoweredSourcePublication {
     /// Bind the lowered program to the source it was lowered from. The issuer
     /// argument is the reason no other crate can call this: only stage 05 links
@@ -82,6 +91,7 @@ impl LoweredSourcePublication {
 pub struct SourceFreePublicationSource {
     pub publication: terminal_codec::TerminalPublication,
     pub correspondence: SourceCorrespondence,
+    #[cfg(feature = "legacy-typed-trees")]
     pub roster: Option<source_roster::SourceCompilationRoster>,
 }
 
@@ -131,6 +141,7 @@ mod tests {
         let source = SourceFreePublicationSource {
             publication: terminal_codec::TerminalPublication::default(),
             correspondence: SourceCorrespondence::default(),
+            #[cfg(feature = "legacy-typed-trees")]
             roster: None,
         };
         let lowered = LoweredSourceFreePublication::from_lowering(
@@ -138,6 +149,7 @@ mod tests {
             TerminalCompilation::FormationFailures(Vec::new()),
             source,
         );
+        #[cfg(feature = "legacy-typed-trees")]
         assert!(lowered.source().roster.is_none());
         let (_program, returned_source) = lowered.into_program_and_source();
         assert!(returned_source.correspondence.forms.is_empty());

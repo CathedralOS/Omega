@@ -65,7 +65,9 @@ mod runtime_consent;
 pub use provider_correspondence::trust::selected_provider_grants;
 pub use request_outcome::CompilerRequestOutcome;
 pub use runtime_consent::{
-    RealizedServicePermissions, reviewed_nominal_identity, reviewed_service_declaration,
+    RealizedServicePermissions, ReviewedServiceCandidate, reviewed_nominal_identity,
+    reviewed_nominal_identity_from, reviewed_service_declaration,
+    reviewed_service_declaration_from,
 };
 
 use diagnostics::Diagnostic;

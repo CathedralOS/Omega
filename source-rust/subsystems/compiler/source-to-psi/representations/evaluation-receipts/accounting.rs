@@ -6,8 +6,11 @@ use std::sync::Arc;
 use build_model::values::BuildTimeValue;
 use published_source_invocation::{
     CheckedSourceCall, PublishedInvocationProgram, PublishedSourceFreeInvocation,
-    PublishedSourceInvocation, SourceFreeInvocationSite, SourceInvocationSite,
+    SourceFreeInvocationSite,
 };
+#[cfg(feature = "legacy-typed-trees")]
+use published_source_invocation::{PublishedSourceInvocation, SourceInvocationSite};
+#[cfg(feature = "legacy-typed-trees")]
 use typed_trees::source_state;
 
 use build_time_evaluation::scalars::PURE_PSI_WORK_BUDGET;
@@ -70,6 +73,7 @@ pub struct PureTerminalEvaluationReceipt {
 }
 
 /// The source site and both argument lists used to set up this invocation.
+#[cfg(feature = "legacy-typed-trees")]
 pub struct SourceInvocationInputs<'a> {
     pub site: SourceInvocationSite<'a>,
     pub arguments: &'a Arc<[BuildTimeValue]>,
@@ -89,6 +93,7 @@ pub struct SourceFreeInvocationInputs<'a> {
 pub struct RecordedSourceInvocation {
     value: Result<build_time_evaluation::invocations::InvocationValue, String>,
     receipt: PureTerminalEvaluationReceipt,
+    #[cfg(feature = "legacy-typed-trees")]
     constant_input: Option<Arc<source_state::TypedTrees>>,
 }
 
@@ -97,7 +102,9 @@ impl RecordedSourceInvocation {
         checked: CheckedSourceCall,
         program: PublishedInvocationProgram<'_>,
         requested_by_constant: bool,
-        constant_input: Option<Arc<source_state::TypedTrees>>,
+        #[cfg(feature = "legacy-typed-trees")] constant_input: Option<
+            Arc<source_state::TypedTrees>,
+        >,
         arguments: &Arc<[BuildTimeValue]>,
         inputs: &Arc<[BuildTimeValue]>,
         admission: build_model::admission::AdmittedCompilerEvaluation,
@@ -147,10 +154,12 @@ impl RecordedSourceInvocation {
         Ok(Self {
             value,
             receipt,
+            #[cfg(feature = "legacy-typed-trees")]
             constant_input,
         })
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn record(
         call: SourceInvocationInputs<'_>,
         published: PublishedSourceInvocation<'_>,
@@ -193,6 +202,7 @@ impl RecordedSourceInvocation {
             checked,
             program,
             call.requested_by_constant,
+            #[cfg(feature = "legacy-typed-trees")]
             None,
             call.arguments,
             call.inputs,
@@ -214,6 +224,7 @@ impl RecordedSourceInvocation {
                 reason: reason.clone(),
             };
         }
+        #[cfg(feature = "legacy-typed-trees")]
         if let Some(source) = self.constant_input {
             Arc::make_mut(&mut accounting.constant_inputs)
                 .upsert(Arc::as_ptr(&source) as usize, source);
@@ -251,6 +262,7 @@ impl PureTerminalEvaluationReceipt {
     pub const fn requested_by_constant(&self) -> bool {
         self.requested_by_constant
     }
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn require_site(&self, current: &SourceInvocationInputs<'_>) -> Result<(), String> {
         self.site.require_site(&current.site)?;
         if !Arc::ptr_eq(&self.arguments, current.arguments)
@@ -493,6 +505,7 @@ pub struct SourceCompletionAccounting {
     receipts: Arc<Vec<PureEvaluationRecord>>,
     // Materializing a named constant must also check the original expressions.
     // Keep those inputs only until the source preparation finishes.
+    #[cfg(feature = "legacy-typed-trees")]
     constant_inputs: Arc<OpenAccountingMap<usize, Arc<source_state::TypedTrees>>>,
     constant_reaches: Arc<OpenAccountingMap<(u32, u32), Vec<symbols::SymbolHandle>>>,
 }
@@ -500,6 +513,7 @@ pub struct SourceCompletionAccounting {
 impl SourceCompletionAccounting {
     /// Constant materialization uses the exact source of the checked call. The
     /// pointer is local to this account and the table keeps that allocation alive.
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn constant_input(
         &self,
         receipt: &PureTerminalEvaluationReceipt,
@@ -538,6 +552,7 @@ impl SourceCompletionAccounting {
 
     /// Once preparation returns its result or diagnostics, only the charges travel on.
     pub fn release_constant_inputs(&mut self) {
+        #[cfg(feature = "legacy-typed-trees")]
         if !self.constant_inputs.is_empty() {
             self.constant_inputs = Arc::default();
         }
@@ -577,6 +592,7 @@ impl Extend<CanonicalScalarEvaluationReceipt> for SourceCompletionAccounting {
 
 impl SourceCompletionAccounting {
     pub fn append(&mut self, other: Self) {
+        #[cfg(feature = "legacy-typed-trees")]
         if self.constant_inputs.is_empty() {
             self.constant_inputs = other.constant_inputs;
         } else if !other.constant_inputs.is_empty()

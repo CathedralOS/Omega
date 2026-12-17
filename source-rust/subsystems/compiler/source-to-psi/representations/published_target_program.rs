@@ -84,7 +84,6 @@ pub struct RuntimePermissionDeclarations {
 impl RuntimePermissionDeclarations {
     /// Construct checked runtime permission declarations directly from
     /// source-free grant pairs and service summaries without `TypedTrees`.
-    #[allow(dead_code)]
     pub fn from_parts(
         grants: &[(
             symbols::root_grants::AuthoredRootGrant,
@@ -105,7 +104,6 @@ impl RuntimePermissionDeclarations {
 
     /// Extract checked Product boundary service declarations directly from frozen
     /// `SyntaxTrees` and `SourceMap` without `TypedTrees`.
-    #[allow(dead_code)]
     pub fn from_side_tables(
         syntax: &syntax_trees::SyntaxTrees,
         sources: &crate::source_inputs::SourceMap,

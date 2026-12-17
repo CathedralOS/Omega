@@ -11,28 +11,38 @@ use source_compiler::representations::source_state::{
     TypedTrees, trait_definition::TraitDefinition,
 };
 
-/// Review and locked execution resolve the same Product declaration. Core declares
-/// ProcessExit even when a dependency supplies its selected implementation.
-pub fn reviewed_service_declaration<'a>(
-    source: &'a TypedTrees,
+/// Source-free metadata describing one checked Product boundary service candidate
+/// so review and locked execution can match `AcceptedSemanticBinding` without `TypedTrees`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewedServiceCandidate {
+    pub declaration_path: String,
+    pub is_boundary: bool,
+    pub in_product_scope: bool,
+    pub is_process_exit_service: bool,
+    pub package: Option<semantic_vocabulary::PackageKeyIdentity>,
+}
+
+/// Source-free matcher for [`AcceptedSemanticBinding`] over checked Product
+/// service candidates without requiring `TypedTrees`.
+pub fn reviewed_service_declaration_from<T>(
+    candidates: impl IntoIterator<Item = (T, ReviewedServiceCandidate)>,
     binding: &AcceptedSemanticBinding,
-) -> Result<&'a TraitDefinition, Vec<Diagnostic>> {
+) -> Result<T, Vec<Diagnostic>> {
     let path = binding.declaration_path();
-    let mut services = source.traits().iter().filter(|service| {
-        service.is_boundary
-            && source.symbols.symbol_is_in_dependency_scope(
-                service.symbol,
-                source_provenance::DependencyScope::Product,
-            )
-            && source.symbols.display_path(service.symbol, "::") == path
-            && if binding.role() == AcceptedSemanticBindingRole::ProcessExitExitProcessI32 {
-                source.core_vocabulary(service.symbol)
-                    == Some(language_core::core_vocabulary::CoreVocabulary::ProcessExitService)
-            } else {
-                source.symbols.symbol_package_identity(service.symbol) == Some(binding.package())
-            }
-    });
-    match (services.next(), services.next()) {
+    let mut matched = candidates
+        .into_iter()
+        .filter(|(_, candidate)| {
+            candidate.is_boundary
+                && candidate.in_product_scope
+                && candidate.declaration_path == path
+                && if binding.role() == AcceptedSemanticBindingRole::ProcessExitExitProcessI32 {
+                    candidate.is_process_exit_service
+                } else {
+                    candidate.package == Some(binding.package())
+                }
+        })
+        .map(|(value, _)| value);
+    match (matched.next(), matched.next()) {
         (Some(service), None) => Ok(service),
         _ => Err(vec![
             Diagnostic::error(format!(
@@ -41,6 +51,50 @@ pub fn reviewed_service_declaration<'a>(
             .with_refusal_kind(diagnostics::DriverRefusalKind::RuntimeConsentInvalid),
         ]),
     }
+}
+
+/// Source-free nominal coordinate validator matching [`reviewed_nominal_identity`]
+/// without requiring `TypedTrees`.
+pub fn reviewed_nominal_identity_from(
+    owner: PackageReviewNominalOwner,
+    path: String,
+) -> Result<PackageReviewNominalIdentity, Vec<Diagnostic>> {
+    if path.is_empty() {
+        return Err(vec![
+            Diagnostic::error(
+                "cannot identify the accepted declaration: declaration without a stable path",
+            )
+            .with_refusal_kind(diagnostics::DriverRefusalKind::RuntimeConsentInvalid),
+        ]);
+    }
+    Ok(PackageReviewNominalIdentity { owner, path })
+}
+
+/// Review and locked execution resolve the same Product declaration. Core declares
+/// ProcessExit even when a dependency supplies its selected implementation.
+pub fn reviewed_service_declaration<'a>(
+    source: &'a TypedTrees,
+    binding: &AcceptedSemanticBinding,
+) -> Result<&'a TraitDefinition, Vec<Diagnostic>> {
+    reviewed_service_declaration_from(
+        source.traits().iter().map(|service| {
+            (
+                service,
+                ReviewedServiceCandidate {
+                    declaration_path: source.symbols.display_path(service.symbol, "::"),
+                    is_boundary: service.is_boundary,
+                    in_product_scope: source.symbols.symbol_is_in_dependency_scope(
+                        service.symbol,
+                        source_provenance::DependencyScope::Product,
+                    ),
+                    is_process_exit_service: source.core_vocabulary(service.symbol)
+                        == Some(language_core::core_vocabulary::CoreVocabulary::ProcessExitService),
+                    package: source.symbols.symbol_package_identity(service.symbol),
+                },
+            )
+        }),
+        binding,
+    )
 }
 
 /// The nominal coordinate recorded at review and re-derived from the locked
@@ -79,10 +133,7 @@ pub fn reviewed_nominal_identity(
     let path = source
         .authored_declaration_path(symbol)
         .map_err(|reason| unavailable(&reason))?;
-    if path.is_empty() {
-        return Err(unavailable("declaration without a stable path"));
-    }
-    Ok(PackageReviewNominalIdentity { owner, path })
+    reviewed_nominal_identity_from(owner, path)
 }
 
 /// The receiving target checks both package-supplied permissions and the
@@ -344,5 +395,69 @@ mod tests {
             assert!(realized.supplied_requirement(&provider, supplied).is_err());
         }
         assert!(RealizedServicePermissions::new(&[grant.clone(), grant], &identities).is_err());
+    }
+}
+
+#[cfg(test)]
+mod source_free_tests {
+    use super::*;
+
+    #[test]
+    fn source_free_reviewed_service_and_nominal_identity_match_and_fail_closed() {
+        let pkg = semantic_vocabulary::PackageKeyIdentity::from_digest([7; 32])
+            .expect("nonzero package key");
+        let other_pkg = semantic_vocabulary::PackageKeyIdentity::from_digest([8; 32])
+            .expect("nonzero other package key");
+        let binding = AcceptedSemanticBinding::new(
+            AcceptedSemanticBindingRole::ConsoleIo,
+            pkg,
+            "system::Clock",
+            ServiceSchemaDigest::from_digest([1; 32]),
+            semantic_vocabulary::provider_identity::ProviderPlanDigest::from_digest([2; 32]),
+        )
+        .expect("valid accepted semantic binding");
+        let candidates = vec![
+            (
+                1u32,
+                ReviewedServiceCandidate {
+                    declaration_path: "system::Clock".to_owned(),
+                    is_boundary: true,
+                    in_product_scope: true,
+                    is_process_exit_service: false,
+                    package: Some(pkg),
+                },
+            ),
+            (
+                2u32,
+                ReviewedServiceCandidate {
+                    declaration_path: "system::Clock".to_owned(),
+                    is_boundary: true,
+                    in_product_scope: true,
+                    is_process_exit_service: false,
+                    package: Some(other_pkg),
+                },
+            ),
+        ];
+        assert_eq!(
+            reviewed_service_declaration_from(candidates, &binding).unwrap(),
+            1u32
+        );
+
+        let missing = reviewed_service_declaration_from(
+            Vec::<(u32, ReviewedServiceCandidate)>::new(),
+            &binding,
+        );
+        assert!(missing.is_err());
+
+        let nominal = reviewed_nominal_identity_from(
+            PackageReviewNominalOwner::Package(pkg),
+            "system::Clock".to_owned(),
+        )
+        .expect("valid nominal identity");
+        assert_eq!(nominal.path, "system::Clock");
+        assert!(
+            reviewed_nominal_identity_from(PackageReviewNominalOwner::Package(pkg), String::new())
+                .is_err()
+        );
     }
 }
