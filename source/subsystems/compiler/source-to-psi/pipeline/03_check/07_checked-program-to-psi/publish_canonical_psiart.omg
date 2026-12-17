@@ -129,6 +129,8 @@ data MachineBlockState [copy] {
     program_base: u64;
     direct_calls: u64;
     pending_views: u64;
+    entry_block: bool;
+    forwarded_return: u32;
     machine_id: u64;
     next_obligation_id: u64;
     first_op: u64;
@@ -1265,6 +1267,125 @@ machine element_value(
         id == 0 || id > slot || id > program.insts.length || id > workspace.val_remap.length || id > workspace.val_types.length -> 0,
         program.insts[id - 1].type_id != inst.type_id || !|scalar_body|::same_type(scalar, workspace.val_types[id - 1]) -> 0,
         _ -> workspace.val_remap[id - 1]
+    }
+}
+
+// A call must see the original cell. Keep one home for a mutable local
+// so a load after a call observes any write through the returned loan.
+machine lend_integer(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    block: u64,
+    first: u64,
+    count: u64,
+    state: MachineBlockState,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
+{
+    let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
+    let loan: |lowered_ir|::LoweredInst = program.insts[slot];
+    let source: u64 = loan.arg_a as u64;
+    let access: u8 = |projection|::borrow_access(loan.arg_b);
+    let ty: u32 = |typed_table|::type_data_a(@typed.pool, loan.type_id);
+    transition {
+        source == 0 || source <= block || source > slot || loan.imm_u64 != 0 -> invalid,
+        access == 0 || |typed_table|::type_data_b(@typed.pool, loan.type_id) != loan.arg_b -> invalid,
+        _ -> {
+            let base: |lowered_ir|::LoweredInst = program.insts[source - 1];
+            let local: u64 = (base.arg_a as u64) -| 1;
+            let value: u64 = workspace.val_remap[source - 1];
+            let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
+            transition {
+                base.op != |lowered_ir|::OP_LOAD_LOCAL && base.op != |lowered_ir|::OP_PARAM -> invalid,
+                base.arg_a == 0 || local < first || local - first >= count || local >= program.locals.length || local >= program.local_count as u64 -> invalid,
+                program.locals[local].type_id != ty || base.type_id != ty || value == 0 || !|scalar_body|::same_type(carrier, workspace.val_types[source - 1]) ->
+                    invalid,
+                access != |declaration|::ACCESS_SHARED_BORROW && !program.locals[local].is_mutable -> invalid,
+                _ -> {
+                    let home: |projection|::Place = workspace.local_places[local];
+                    let storage: u64 = |canonical_publish|::scalar_storage_type(@mutable workspace.input, carrier, false, 0);
+                    let fresh: bool = home.id == 0;
+                    transition {
+                        storage == 0 -> block_state_error(CANONICAL_PUB_CAPACITY),
+                        !fresh && (home.storage != storage || home.access != |declaration|::ACCESS_OWNED) -> invalid,
+                        fresh && (workspace.local_val[local] != value || (program.locals[local].is_mutable && !state.entry_block)) -> invalid,
+                        _ -> {
+                            let cell: u64 = match fresh {
+                                true -> |canonical_publish|::push_primitive_local(@mutable workspace.input, state.next_op_id, storage, value),
+                                false -> home.id
+                            };
+                            transition cell == 0 {
+                                true -> block_state_error(CANONICAL_PUB_CAPACITY),
+                                false -> {
+                                    workspace.value_places[slot] = |projection|::Place { id: cell, storage: storage, access: access, .. };
+                                    match fresh && program.locals[local].is_mutable {
+                                        true -> {
+                                            workspace.local_places[local] = |projection|::Place {
+                                                id: cell,
+                                                storage: storage,
+                                                access: |declaration|::ACCESS_OWNED,
+                                                ..
+                                            };
+                                            workspace.local_val[local] = 0;
+                                        },
+                                        false -> {}
+                                    };
+                                    match fresh {
+                                        true -> block_state_with_op_and_value(state, state.next_op_id +| 1, state.next_value_id),
+                                        false -> state
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_integer_home(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    local: u64,
+    state: MachineBlockState,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS && local < |lowered_ir|::MAX_LOWERED_LOCALS
+{
+    let home: |projection|::Place = workspace.local_places[local];
+    let ty: u32 = program.insts[slot].type_id;
+    let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
+    let index: u64 = workspace.input.struct_op_count;
+    let target: u64 = workspace.input.op_count;
+    transition {
+        program.locals[local].type_id != ty || !program.locals[local].is_mutable || !is_fixed_integer_scalar(carrier) ->
+            block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+        home.access != |declaration|::ACCESS_OWNED || |projection|::whole(home) == 0 -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+        index >= workspace.input.struct_ops.length || target >= workspace.input.ops.length -> block_state_error(CANONICAL_PUB_CAPACITY),
+        _ -> {
+            workspace.input.struct_ops[index] = |canonical_publish|::PublishedStructOp {
+                op_tag: |structural|::OP_PRIMITIVE_SCALAR_READ,
+                result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                id_a: home.id,
+                ..
+            };
+            workspace.input.struct_op_count = index + 1;
+            workspace.input.ops[target] = |scalar_body|::ScalarOperation {
+                id: state.next_op_id,
+                kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                constant: index,
+                result: |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: carrier },
+                ..
+            };
+            workspace.input.op_count = target + 1;
+            workspace.val_remap[slot] = state.next_value_id;
+            workspace.val_types[slot] = carrier;
+            block_state_with_op_and_value(state, state.next_op_id +| 1, state.next_value_id +| 1)
+        }
     }
 }
 
@@ -2758,6 +2879,8 @@ machine translate_program(
                                                             program_base: destination - machine_slot,
                                                             direct_calls: 0,
                                                             pending_views: 0,
+                                                            entry_block: local_entry_block == 1,
+                                                            forwarded_return: 0,
                                                             machine_id: machine_id,
                                                             next_obligation_id: 1,
                                                             error_code: CANONICAL_PUB_OK,
@@ -3081,8 +3204,14 @@ machine translate_program(
                         let inst_count: u64 = lowered_block.inst_count as u64;
                         // An earlier block need not dominate this one.
                         workspace.block_byte_values = zero_value::<[u64; 256]>();
+                        mutable start: MachineBlockState = state;
+                        start.entry_block = state.entry_block && block_offset == 0;
+                        start.forwarded_return = match shape.referent != 0 && lowered_block.terminator_kind == |lowered_ir|::TERM_RETURN {
+                            true -> lowered_block.term_val_a,
+                            false -> 0
+                        };
                         let ops_state: MachineBlockState = match inst_base <= |lowered_ir|::MAX_LOWERED_INSTS && inst_count <= |lowered_ir|::MAX_LOWERED_INSTS - inst_base {
-                            true -> emit_block_ops(resolved, typed, verdict, program, inst_base, 0u64, inst_count, local_start, local_count, state, workspace),
+                            true -> emit_block_ops(resolved, typed, verdict, program, inst_base, 0u64, inst_count, local_start, local_count, start, workspace),
                             false -> block_state_error(CANONICAL_PUB_CAPACITY)
                         };
                         transition ops_state.error_code != CANONICAL_PUB_OK {
@@ -3407,9 +3536,22 @@ machine translate_program(
             true -> {
                 let inst_slot: u64 = inst_base + offset;
                 let original: |lowered_ir|::LoweredInst = program.insts[inst_slot];
-                let instruction: |lowered_ir|::LoweredInst = match original.op == |lowered_ir|::OP_SIZE_OF || original.op == |lowered_ir|::OP_ALIGN_OF {
-                    true -> layout_constant(typed, original, verdict.ranges[inst_slot]),
-                    false -> original
+                let instruction: |lowered_ir|::LoweredInst = match {
+                    original.op == |lowered_ir|::OP_SIZE_OF || original.op == |lowered_ir|::OP_ALIGN_OF ->
+                        layout_constant(typed, original, verdict.ranges[inst_slot]),
+                    original.op == |lowered_ir|::OP_INDIRECT_CALL -> {
+                        let target: u32 = |lowered_ir|::stored_callee(program, inst_base, inst_slot);
+                        mutable call: |lowered_ir|::LoweredInst = original;
+                        match target != |lowered_ir|::MACHINE_NONE {
+                            true -> {
+                                call.op = |lowered_ir|::OP_CALL;
+                                call.arg_a = target;
+                            },
+                            false -> {}
+                        };
+                        call
+                    },
+                    _ -> original
                 };
                 let opcode: u8 = instruction.op;
                 let safety: u8 = |evidence|::safety_operation(instruction);
@@ -3418,6 +3560,21 @@ machine translate_program(
                     false -> 0u8
                 };
                 match {
+                    (opcode == |lowered_ir|::OP_MACHINE_VALUE || opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL) && |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_MACHINE -> {
+                        transition |call_arguments|::closed_binding(typed, program, inst_slot, local_start, local_count) {
+                            true ->
+                                emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, state, workspace),
+                            false -> block_state_error(CANONICAL_PUB_INVALID_OPERAND)
+                        }
+                    },
+                    opcode == |lowered_ir|::OP_BORROW && workspace.needs_value[inst_slot] && |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE && |storage|::fixed_storage_scalar(|typed_table|::type_data_a(@typed.pool, instruction.type_id)) != |typed_table|::TYPE_NONE -> {
+                        let next: MachineBlockState = lend_integer(typed, program, inst_slot, inst_base, local_start, local_count, state, workspace);
+                        transition next.error_code == CANONICAL_PUB_OK {
+                            false -> next,
+                            true ->
+                                emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace)
+                        }
+                    },
                     |scalar_views|::handles(@typed.pool, instruction) -> {
                         let reading: bool = opcode == |lowered_ir|::OP_DEREF;
                         let ops_before_view: u64 = workspace.input.op_count;
@@ -3490,9 +3647,29 @@ machine translate_program(
                             true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                             false -> {
                                 let local_slot: u64 = (instruction.arg_a - 1u32) as u64;
-                                transition local_slot < local_start || (local_slot - local_start) >= local_count {
-                                    true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
-                                    false -> {
+                                transition {
+                                    local_slot < local_start || (local_slot - local_start) >= local_count -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+                                    workspace.local_places[local_slot].id != 0 -> {
+                                        let next: MachineBlockState = read_integer_home(typed, program, inst_slot, local_slot, state, workspace);
+                                        transition next.error_code == CANONICAL_PUB_OK {
+                                            false -> next,
+                                            true ->
+                                                emit_block_ops(
+                                                    resolved,
+                                                    typed,
+                                                    verdict,
+                                                    program,
+                                                    inst_base,
+                                                    offset + 1,
+                                                    inst_count,
+                                                    local_start,
+                                                    local_count,
+                                                    next,
+                                                    workspace
+                                                )
+                                        }
+                                    },
+                                    _ -> {
                                         let local_value: u64 = workspace.local_val[local_slot];
                                         let local_type: |scalar_body|::ScalarType = workspace.local_types[local_slot];
                                         transition local_value == 0u64 || !is_local_scalar(local_type) || (local_type.width == 128u16 && !|scalar_body|::same_type(
@@ -3802,7 +3979,10 @@ machine translate_program(
                         // for an opaque mutable return. Release it without publishing a
                         // usable value, so a later settings consumer must still fail.
                         let registration: bool = result_shape.referent != 0 && opcode == |lowered_ir|::OP_BOUNDARY_CALL;
-                        let borrowed: bool = result_shape.referent != 0 && !registration;
+                        // A final call can transfer its reference carrier directly to the
+                        // return edge. Only an intermediate consumer needs a projection.
+                        let forwarded: bool = opcode == |lowered_ir|::OP_CALL && offset + 1 == inst_count && state.forwarded_return as u64 == inst_slot + 1;
+                        let borrowed: bool = result_shape.referent != 0 && !registration && !forwarded;
                         let unsupported: bool = (!unit && !is_value_scalar(carrier)) || (borrowed && (opcode != |lowered_ir|::OP_CALL || !borrows_once(
                             typed,
                             program,
@@ -3815,6 +3995,7 @@ machine translate_program(
                                 |call_arguments|::direct(
                                     typed,
                                     program,
+                                    instruction,
                                     state.program_base,
                                     inst_slot,
                                     state.next_op_id,

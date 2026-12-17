@@ -272,9 +272,47 @@ public data Emitted [copy] {
     place: u64;
 }
 
+// Stage 06 checks the reaching definition of a closed stored call in
+// this block. No callable crosses the wire in that case. Leave its SSA
+// slot unmapped so any other use still needs a real callable carrier.
+public machine closed_binding(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    slot: u64,
+    first: u64,
+    count: u64
+) -> bool
+    requires slot < program.insts.length
+{
+    let inst: |ir|::LoweredInst = program.insts[slot];
+    let local: u64 = (inst.arg_a as u64) -| 1;
+    let source: u64 = inst.arg_b as u64;
+    transition {
+        inst.selection != 0 || inst.imm_u64 != 0 || |types|::type_kind(@typed.pool, inst.type_id) != |types|::TY_KIND_MACHINE -> false,
+        inst.op == |ir|::OP_MACHINE_VALUE -> {
+            let id: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
+            id != 0 && id <= program.machines.length && program.machines[id - 1].sym_id == inst.arg_b && source > 0 && source <= typed.sym_types.length
+                && typed.sym_types[source - 1] == inst.type_id
+        },
+        inst.arg_a == 0 || local < first || local - first >= count || local >= program.locals.length || local >= program.local_count as u64 -> false,
+        _ -> {
+            let binding: |ir|::LoweredLocal = program.locals[local];
+            let symbol: u64 = binding.sym_id as u64;
+            transition {
+                binding.is_param || binding.is_mutable || binding.type_id != inst.type_id -> false,
+                symbol == 0 || symbol > typed.callable_contracts.length || !typed.callable_contracts[symbol - 1].plain_closed -> false,
+                inst.op == |ir|::OP_LOAD_LOCAL -> source == 0,
+                inst.op != |ir|::OP_STORE_LOCAL || source == 0 || source > slot -> false,
+                _ -> program.insts[source - 1].op == |ir|::OP_MACHINE_VALUE && program.insts[source - 1].type_id == inst.type_id
+            }
+        }
+    }
+}
+
 public machine direct(
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
+    inst: |ir|::LoweredInst,
     program_base: u64,
     slot: u64,
     op: u64,
@@ -288,7 +326,6 @@ public machine direct(
 ) -> Emitted
     requires slot < program.insts.length
 {
-    let inst: |ir|::LoweredInst = program.insts[slot];
     let id: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
     transition {
         inst.selection != 0 || id == 0 || id >(program.machine_count as u64) || id > program.machines.length -> Emitted { .. },
