@@ -21,6 +21,9 @@ use {access_referent}/access_referent.omg as referent_semantics;
 use {psi_proof_evidence}/proof_evidence.omg;
 use {psi_proof_evidence}/node_ops.omg as proof_node_ops;
 use {psi_proofs_evidence}/declarations.omg as proof_declarations;
+use {psi_publication_records}/checked_program_entry.omg;
+use {psi_publication_records}/published_entry.omg;
+use {psi_publication_records}/machine_provenance.omg;
 use refusals.omg;
 
 // Verify identity table scoping, nominal and retained terminal execution roots,
@@ -421,6 +424,65 @@ public machine verify_proof_evidence_bundle(
                         false -> |refusals|::AspectVerifyOutcome::Refused {
                                 reason: |refusals|::VerifyRefusal::ProofNodeVerificationFailed
                             }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Verify checked program-entry terminal receipt, published entry declaration
+// custody and export relocations, and machine provenance caller-chain
+// attribution back to the entry root.
+public machine verify_publication_records_aspect(
+    source_signature_identity: [u8; 32],
+    source_machine_name: @[u8],
+    entry_declaration: u32,
+    program_fingerprint: [u8; 32],
+    terminal_entry: u64,
+    receipt_out: @mutable |checked_program_entry|::CheckedProgramEntryTerminalReceipt,
+    metadata: @|published_entry|::PublishedEntryMetadata,
+    expected_entry_declarations: @[u32],
+    expected_calling_declarations: @[u32],
+    known_machines: @[u64],
+    attributed_machine: u64
+) -> |refusals|::AspectVerifyOutcome {
+    let receipt_ok: bool = |published_entry|::digest_is_nonzero(@source_signature_identity) && |published_entry|::digest_is_nonzero(@program_fingerprint)
+        && |checked_program_entry|::receipt_new(
+        source_signature_identity,
+        source_machine_name,
+        entry_declaration,
+        program_fingerprint,
+        terminal_entry,
+        receipt_out
+    );
+    transition !receipt_ok {
+        true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::PublicationReceiptInvalid },
+        false -> {
+            let declarations_ok: bool = |published_entry|::pub_validate_declarations(
+                metadata,
+                expected_entry_declarations,
+                expected_calling_declarations,
+                known_machines
+            );
+            let entry_custody: |published_entry|::CustodyLookup = |published_entry|::pub_entry_schema_custody(metadata, entry_declaration);
+            let custody_valid: bool = match entry_custody.custody.kind == |published_entry|::CUSTODY_PACKAGE {
+                true -> |published_entry|::digest_is_nonzero(@entry_custody.custody.package_digest),
+                false ->
+                    entry_custody.custody.kind == |published_entry|::CUSTODY_TOOLCHAIN || entry_custody.custody.kind == |published_entry|::CUSTODY_TOOLCHAIN_CONTRACT
+            };
+            transition !(declarations_ok && entry_custody.found && entry_custody.is_ok && custody_valid) {
+                true -> |refusals|::AspectVerifyOutcome::Refused {
+                        reason: |refusals|::VerifyRefusal::PublicationMetadataInvalid
+                    },
+                false -> {
+                    let root_name: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name(@metadata.provenance, terminal_entry);
+                    let ancestor: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor(@metadata.provenance, attributed_machine);
+                    let provenance_ok: bool = root_name.found && root_name.name.len > 0u32 && ancestor.found && ancestor.
+                    machine == terminal_entry;
+                    transition provenance_ok {
+                        true -> |refusals|::AspectVerifyOutcome::Admitted,
+                        false -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MachineProvenanceInvalid }
                     }
                 }
             }
