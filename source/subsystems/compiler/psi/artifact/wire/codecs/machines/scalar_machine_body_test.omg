@@ -1,3 +1,4 @@
+use codecs/layout/record_write_frames.omg as frames;
 use codecs/layout/place_set.omg as sets;
 // Rust named Psi export of tick(x: u32) = x +% 1. The source artifact has
 // SHA-256 97b75d57873d067578543718b411605d6a07cb215ce97833b1f1053d18c71f87.
@@ -611,6 +612,83 @@ public machine test_shared_record_signature_retains_the_declared_referent_and_re
     parameter.access = |tags|::ACCESS_OWNED;
     require_true(!|body|::record_signature_matches(@bytes[..], @ids[..], 2, parameter));
     require_true(|body|::record_signature_matches(@bytes[..], @ids[..], 1, parameter));
+}
+
+public machine test_forwarded_writes_translate_by_place_and_field()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    let loan: u8 = |tags|::ACCESS_MUTABLE_BORROW;
+    mutable table: |inputs|::Table;
+    mutable parameters: |inputs|::Span;
+    mutable arguments: |inputs|::Span;
+    require_true(|inputs|::append(@mutable table, @mutable parameters, |inputs|::Input { place: 1, access: loan, count: 3,.. }));
+    require_true(|inputs|::append(@mutable table, @mutable parameters, |inputs|::Input { place: 2, access: loan, count: 2,.. }));
+    require_true(|inputs|::append(@mutable table, @mutable arguments, |inputs|::Input { place: 2, access: loan, count: 2,.. }));
+    let starts: [u8; 2] = [0, 3];
+    let callee: |frames|::Frame = |frames|::Frame { writable: true, precise: true, fields: 2 };
+    mutable caller: |frames|::Frame = |frames|::Frame { writable: true, precise: true, fields: 0 };
+    require_true(!|frames|::covers_call(@table, arguments, parameters, caller, callee, @starts[..]));
+    caller.fields = 2;
+    require_true(!|frames|::covers_call(@table, arguments, parameters, caller, callee, @starts[..]));
+    caller.fields = 16;
+    require_true(|frames|::covers_call(@table, arguments, parameters, caller, callee, @starts[..]));
+    let unknown: |frames|::Frame = |frames|::Frame { writable: true, .. };
+    require_true(!|frames|::covers_call(@table, arguments, parameters, caller, unknown, @starts[..]));
+    caller.fields = 24;
+    require_true(|frames|::covers_call(@table, arguments, parameters, caller, unknown, @starts[..]));
+    require_true(!|frames|::covers_call(@table, arguments, parameters, caller, unknown, @starts[..1]));
+}
+
+public machine test_mutable_records_require_matching_access_region_and_exclusive_use()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    let shared: u8 = |tags|::ACCESS_SHARED_BORROW;
+    let exclusive: u8 = |tags|::ACCESS_MUTABLE_BORROW;
+    let owned: u8 = |tags|::ACCESS_OWNED;
+    mutable ids: [|names|::IdentitySlot; 3];
+    ids[1] = |names|::IdentitySlot { start: 0, end: 3 };
+    ids[2] = |names|::IdentitySlot { start: 3, end: 48 };
+    mutable table: |inputs|::Table;
+    mutable span: |inputs|::Span;
+    require_true(|inputs|::append(@mutable table, @mutable span, |inputs|::Input { identity: 1, access: shared,.. }));
+    require_true(|inputs|::append(@mutable table, @mutable span, |inputs|::Input { identity: 1, access: exclusive,.. }));
+    require_true(span.loans == 2 && table.rows[1].region == 1);
+    let bytes: [u8; 48] = "Rowref-mut(Row,region(owner(schema),ordinal(1)))";
+    require_true(|body|::record_signature_matches(@bytes[..], @ids[..], 2, table.rows[1]));
+    require_true(!|body|::record_signature_matches("Rowref-mut(Row,region(owner(schema),ordinal(0)))", @ids[..], 2, table.rows[1]));
+    table.rows[1].access = shared;
+    require_true(!|body|::record_signature_matches(@bytes[..], @ids[..], 2, table.rows[1]));
+
+    mutable uses: |inputs|::Uses;
+    require_true(|inputs|::record_use(@mutable uses, 1, shared));
+    require_true(|inputs|::record_use(@mutable uses, 1, shared));
+    require_true(!|inputs|::record_use(@mutable uses, 1, exclusive));
+    require_true(!|inputs|::record_use(@mutable uses, 1, owned));
+    require_true(|inputs|::record_use(@mutable uses, 2, exclusive));
+    require_true(!|inputs|::record_use(@mutable uses, 2, shared));
+    require_true(!|inputs|::record_use(@mutable uses, 2, exclusive));
+    require_true(!|inputs|::record_use(@mutable uses, 2, owned));
+    require_true(|inputs|::record_use(@mutable uses, 3, owned));
+    require_true(!|inputs|::record_use(@mutable uses, 3, exclusive));
+
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.shared_parameters = |sets|::single(1);
+    locals.mutable_parameters = |sets|::single(2);
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        count: 2,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.slots[1] = locals.slots[0];
+    require_true(!|homes|::pass_record(@mutable locals, 1, exclusive));
+    require_true(|homes|::pass_record(@mutable locals, 2, exclusive));
+    require_true(|homes|::pass_record(@mutable locals, 2, shared));
+    require_true(!|homes|::pass_record(@mutable locals, 2, owned));
+    require_true(|homes|::readable_record(@locals, 2));
 }
 
 public machine test_length_requires_a_live_array_and_shared_access()

@@ -4757,9 +4757,9 @@ public machine push_parameter_place(
         first > at || at >= input.structural_params.length || place >= input.structural_places.length -> 0,
         _ -> {
             let position: u32 = (at -| first) as u32;
-            // The parameter is the shared view. Its referent keeps its
+            // A borrowed parameter carries no ownership. Its referent keeps its
             // declared multiplicity and remains owned by the caller.
-            let multiplicity: u8 = match access == |decl_tags|::ACCESS_SHARED_BORROW {
+            let multiplicity: u8 = match access == |decl_tags|::ACCESS_SHARED_BORROW || access == |decl_tags|::ACCESS_MUTABLE_BORROW {
                 true -> |decl_tags|::MULTIPLICITY_UNRESTRICTED,
                 false -> input.structural_types[slot].multiplicity
             };

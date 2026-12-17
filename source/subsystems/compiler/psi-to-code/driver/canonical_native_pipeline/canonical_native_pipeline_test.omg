@@ -1396,7 +1396,7 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
     require_ok(|value_types|::index(
         @mutable table,
         @fields[..0],
-        0,
+        @fields[..0],
         @params[..],
         @bufs.publish_input.blocks.rows[1..2],
         @bufs.publish_input.blocks.params[..],
@@ -1411,7 +1411,7 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
     require_ok(|value_types|::index(
         @mutable table,
         @fields[..0],
-        0,
+        @fields[..0],
         @params[..],
         @bufs.publish_input.blocks.rows[..0],
         @bufs.publish_input.blocks.params[..0],
@@ -1424,7 +1424,7 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
     require_ok(|value_types|::index(
         @mutable table,
         @fields[..],
-        1,
+        @fields[..],
         @params[..],
         @bufs.publish_input.blocks.rows[..0],
         @bufs.publish_input.blocks.params[..0],
@@ -1437,7 +1437,7 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
     require_ok(!|value_types|::index(
         @mutable table,
         @fields[..0],
-        0,
+        @fields[..0],
         @params[..],
         @bufs.publish_input.blocks.rows[..0],
         @bufs.publish_input.blocks.params[..0],

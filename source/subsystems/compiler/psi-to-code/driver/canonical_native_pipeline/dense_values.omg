@@ -5,6 +5,7 @@
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
+use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 
 data Binding [copy] {
@@ -92,6 +93,45 @@ machine bind(
     }
 }
 
+// Read-only fields can be forwarded as values. References that permit
+// writes need a single address on both sides of the call.
+public machine by_address(
+    row: |inputs|::Input
+) -> bool {
+    row.access == |selectors|::ACCESS_MUTABLE_BORROW
+}
+
+public machine width(
+    row: |inputs|::Input
+) -> u64 {
+    match by_address(row) {
+        true -> 1,
+        false -> row.count
+    }
+}
+
+public machine arity(
+    records: @|inputs|::Table,
+    span: |inputs|::Span
+) -> u64 {
+    count(records, span.first as u64, span.count as u64, 0)
+
+    machine count(
+        records: @|inputs|::Table,
+        slot: u64,
+        remaining: u64,
+        total: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> total,
+            slot >= records.count || slot >= records.rows.length -> 18446744073709551615u64,
+            _ -> count(records, slot + 1, remaining - 1, total +| width(records.rows[slot]))
+        }
+    }
+}
+
 // An incoming field has an ABI register even when the caller transfers
 // ownership. Local places may share its layout but never this range.
 machine record_parameters(
@@ -108,11 +148,16 @@ machine record_parameters(
         slot >= rows.count || slot >= rows.rows.length -> false,
         _ -> {
             let row: |inputs|::Input = rows.rows[slot];
-            let end: u64 = first +| row.count;
+            let end: u64 = first +| width(row);
             transition {
                 row.place == 0 || row.place > map.inputs.length || end > map.count -> false,
                 _ -> {
-                    map.inputs[row.place - 1] = FieldRange { first: first, count: row.count };
+                    match !by_address(row) {
+                        true -> {
+                            map.inputs[row.place - 1] = FieldRange { first: first, count: row.count };
+                        },
+                        false -> {}
+                    };
                     record_parameters(map, rows, slot + 1, remaining - 1, end)
                 }
             }
@@ -136,11 +181,13 @@ machine input_register(
     }
 }
 
-// The decoded machine restricts field stores to the entry block. Scan
-// before compaction so the answer is independent of block storage order.
+// Scan all stores and mutable borrows before compaction. A field
+// may be read after a call or written through the same address on
+// another block, independently of the storage order of the blocks.
 // A move consumes a place without changing any incoming scalar value.
 machine mark_writes(
     map: @mutable Registers,
+    records: @|inputs|::Table,
     ops: @[|body|::ScalarOperation],
     i: u64
 )
@@ -162,7 +209,32 @@ machine mark_writes(
                 },
                 false -> {}
             };
-            mark_writes(map, ops, i + 1)
+            let span: |inputs|::Span = ops[i].record_arguments;
+            invalidate_inputs(map, records, span.first as u64, span.count as u64);
+            mark_writes(map, records, ops, i + 1)
+        }
+    }
+}
+
+machine invalidate_inputs(
+    map: @mutable Registers,
+    records: @|inputs|::Table,
+    slot: u64,
+    remaining: u64
+)
+    terminates by remaining
+{
+    transition remaining != 0 && slot < records.count && slot < records.rows.length {
+        false -> {},
+        true -> {
+            let row: |inputs|::Input = records.rows[slot];
+            match by_address(row) && row.place > 0 && row.place <= map.inputs.length {
+                true -> {
+                    map.inputs[row.place - 1] = FieldRange { .. };
+                },
+                false -> {}
+            };
+            invalidate_inputs(map, records, slot + 1, remaining - 1)
         }
     }
 }
@@ -440,13 +512,13 @@ public machine compact(
     args: @mutable [u64]
 ) -> u64 {
     // Incoming record fields have registers but no wire ValueIds.
-    mutable map: Registers = Registers { count: records.fields as u64, .. };
+    mutable map: Registers = Registers { count: arity(@blocks.records, records), .. };
     transition {
         map.count > |ir|::MAX_ABSTRACT_CALL_ARGS -> 0,
         !record_parameters(@mutable map, @blocks.records, records.first as u64, records.count as u64, 0) -> 0,
         first > blocks.rows.length || count > blocks.rows.length - first || !parameters(@mutable map, params, 0) -> 0,
         _ -> {
-            mark_writes(@mutable map, @ops[..], 0);
+            mark_writes(@mutable map, @blocks.records, @ops[..], 0);
             transition {
                 !block_parameters(@mutable map, blocks, first, count) -> 0,
                 !results(@mutable map, @mutable blocks.rows[first..first + count], ops, 0, 0) -> 0,

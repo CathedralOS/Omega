@@ -434,6 +434,48 @@ public machine test_zeroed_record_call_defines_typed_operands_after_dense_values
     require_ok(bufs.bridge_workspace.input_program.arguments.values[0] == first.result_value_id && bufs.bridge_workspace.input_program.arguments.values[1] == second.result_value_id);
 }
 
+public machine test_mutable_record_call_binds_one_address_on_both_sides(
+    bufs: @mutable PsiartMultifuncTestBufs
+)
+    satisfies PsiartMultifuncBridgeTests::run
+    crashes? Trap
+{
+    direct_call_input(bufs);
+    owned_record(@mutable bufs.publish_input, 2);
+    bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_MUTABLE_BORROW;
+    require_ok(!compile_helper(bufs));
+    bufs.publish_input.structural_params[0].access = |selectors|::ACCESS_MUTABLE_BORROW;
+    require_ok(compile_helper(bufs));
+    let address: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
+    require_ok(address.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && address.local_storage_bytes == 9);
+    let call: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[5];
+    require_ok(call.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && call.arguments.count == 1);
+    require_ok(bufs.bridge_workspace.input_program.arguments.values[0] == address.result_value_id);
+    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_count == 1);
+    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types[0] == |abstract_ir|::SCALAR_TYPE_U64);
+    let read: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[6];
+    require_ok(read.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && read.left_value_id == 1 && read.storage_access_bytes == 8);
+    // Rust separates construction and the first loan with a jump.
+    bufs.publish_input.blocks.rows[2] = bufs.publish_input.blocks.rows[1];
+    bufs.publish_input.blocks.rows[1] = bufs.publish_input.blocks.rows[0];
+    bufs.publish_input.blocks.rows[1].id = 2;
+    bufs.publish_input.blocks.rows[1].first_op = 3;
+    bufs.publish_input.blocks.rows[1].op_count = 1;
+    bufs.publish_input.blocks.rows[1].exit = |scalar_body|::ScalarExit::Return { edge: 2, value: bufs.publish_input.machines[0].result.id };
+    bufs.publish_input.blocks.rows[0].op_count = 3;
+    bufs.publish_input.blocks.rows[0].exit = |scalar_body|::ScalarExit::Jump {
+        successor: |scalar_body|::ScalarSuccessor { edge: 1, target: 2, .. }
+    };
+    bufs.publish_input.blocks.count = 3;
+    bufs.publish_input.machines[0].block_count = 2;
+    bufs.publish_input.machines[1].first_block = 2;
+    require_ok(compile_helper(bufs));
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 4);
+    require_ok(bufs.bridge_workspace.input_program.operations[2].operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS);
+    bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_SHARED_BORROW;
+    require_ok(!compile_helper(bufs));
+}
+
 public machine test_owned_record_call_preserves_field_order_and_parameter_identity(
     bufs: @mutable PsiartMultifuncTestBufs
 )

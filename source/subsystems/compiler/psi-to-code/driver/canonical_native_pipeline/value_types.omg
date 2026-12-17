@@ -127,17 +127,13 @@ machine record_fields(
 public machine index(
     types: @mutable ValueTypeTable,
     fields: @[|body|::ScalarType],
-    incoming: u64,
+    incoming: @[|body|::ScalarType],
     params: @[|body|::ScalarValue],
     block_rows: @[|body|::ScalarBlock],
     block_params: @[|body|::ScalarValue],
     ops: @[|body|::ScalarOperation]
 ) -> bool {
     $types = ValueTypeTable { .. };
-    incoming <= fields.length && record_fields(types, @fields[..incoming], 1, 0) && parameters(types, params, 0, params.length) && block_parameters(
-        types,
-        block_rows,
-        block_params,
-        0
-    ) && results(types, fields, ops, 0)
+    record_fields(types, incoming, 1, 0) && parameters(types, params, 0, params.length) && block_parameters(types, block_rows, block_params, 0)
+        && results(types, fields, ops, 0)
 }
