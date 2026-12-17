@@ -143,6 +143,24 @@ public machine test_unqualified_domains_require_their_selected_carrier()
     );
 }
 
+public machine test_imported_alias_keeps_its_domain_carrier()
+    satisfies ImportedDomainTests::run
+    crashes? Trap
+{
+    check_domain(
+        "use left.omg as left; use also.omg as also; public domain |also|::Device::Live; public boundary trait Ops { machine read(device: @|also|::View in Live) reaches none; }public data Device {}public data View = Handle; public data Handle = Device; public data Device {}",
+        167,
+        0,
+        2
+    );
+    check_domain(
+        "use left.omg as left; use also.omg as also; public domain |left|::Device::Live; public boundary trait Ops { machine read(device: @|also|::View in Live) reaches none; }public data Device {}public data View = Handle; public data Handle = Device; public data Device {}",
+        167,
+        146,
+        1
+    );
+}
+
 public machine test_qualified_attachment_checks_the_carrier_file()
     satisfies ImportedDomainTests::run
     crashes? Trap

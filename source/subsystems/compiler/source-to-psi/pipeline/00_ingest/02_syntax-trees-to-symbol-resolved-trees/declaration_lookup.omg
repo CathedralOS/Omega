@@ -436,10 +436,11 @@ public machine simple_static_name(
     }
 }
 
-public machine membership_variant(
+// Cases and attached domains belong to the record behind a transparent alias.
+// Follow each indexed expansion in its declaring scope, including forward aliases.
+machine membership_carrier(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     owner: u32,
-    leaf: u32,
     fuel: u64
 ) -> u32
     terminates by fuel
@@ -449,14 +450,27 @@ public machine membership_variant(
         _ -> {
             let slot: u64 = (owner - 1) as u64;
             transition {
-                resolved.symbol_kind[slot] == |rside|::KIND_DATA -> |rside|::find_child_by_name_and_kind(resolved, owner, leaf, |rside|::KIND_VARIANT),
+                resolved.symbol_kind[slot] == |rside|::KIND_DATA -> owner,
                 resolved.symbol_kind[slot] == |rside|::KIND_TYPE_ALIAS -> {
                     let next: u32 = |rside|::lookup_lexical(resolved, owner, resolved.alias_target_name[slot], |rside|::NS_TYPE);
-                    membership_variant(resolved, next, leaf, fuel - 1)
+                    membership_carrier(resolved, next, fuel - 1)
                 },
                 _ -> |rside|::SYMBOL_NONE
             }
         }
+    }
+}
+
+public machine membership_variant(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    leaf: u32,
+    fuel: u64
+) -> u32 {
+    let record: u32 = membership_carrier(resolved, owner, fuel);
+    transition record == |rside|::SYMBOL_NONE {
+        true -> |rside|::SYMBOL_NONE,
+        false -> |rside|::find_child_by_name_and_kind(resolved, record, leaf, |rside|::KIND_VARIANT)
     }
 }
 
@@ -1031,6 +1045,7 @@ public machine constraint_carrier(
                 carrier.file.name == 0 && kind == |rside|::KIND_BUILTIN_TYPE -> symbol,
                 resolved.symbol_parent[slot] != carrier.file.scope -> |rside|::SYMBOL_NONE,
                 carrier.file.name != 0 && kind != |rside|::KIND_DATA && kind != |rside|::KIND_TYPE_ALIAS -> |rside|::SYMBOL_NONE,
+                kind == |rside|::KIND_TYPE_ALIAS -> membership_carrier(resolved, symbol, |rside|::MAX_WALK_DEPTH),
                 _ -> symbol
             }
         }
