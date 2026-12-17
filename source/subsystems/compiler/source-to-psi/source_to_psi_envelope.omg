@@ -663,23 +663,26 @@ machine has_field_bounds(
     program: @|lpir|::LoweredProgram,
     owner: u32,
     offset: u64,
-    found: bool
+    missing: u32
 ) -> bool
     requires offset <= program.field_bound_count
     terminates by program.field_bound_count - offset
 {
+    // One requirement may contribute several bounds. As in explicit_bounds,
+    // only rows owned by this declaration count toward its required minimum.
+    // Check the remaining rows even after reaching that minimum.
     transition {
-        offset == program.field_bound_count -> found,
+        offset == program.field_bound_count -> missing == 0,
         offset >= program.field_bounds.length -> false,
         _ -> {
             let bound: |lpir|::FieldBound = program.field_bounds[offset];
             transition bound.owner == owner {
                 true ->
                     match bound.depth >= 1u64 || bound.sufficient_case != 0u32 || retained_alternative(program, bound.alternative as u64) {
-                        true -> has_field_bounds(program, owner, offset + 1u64, true),
+                        true -> has_field_bounds(program, owner, offset + 1u64, missing -| 1),
                         false -> false
                     },
-                false -> has_field_bounds(program, owner, offset + 1u64, found)
+                false -> has_field_bounds(program, owner, offset + 1u64, missing)
             }
         }
     }
@@ -711,12 +714,12 @@ machine direct_case_storage(
                         program,
                         owner,
                         0u64,
-                        false
+                        definition.requires_facts.count
                     ),
                 |lpir|::SourceRecord::Fields { first, count } ->
                     no_generics && count == definition.members.count && (first as u64) + (count as u64) <= program.field_count && program.field_count <= program.fields.length
                         && ((count == 0u32 && definition.requires_facts.count == 0u32) || (definition.requires_facts.count > 0u32 && program.field_bound_count <= program.field_bounds.length
-                        && has_field_bounds(program, owner, 0u64, false))),
+                        && has_field_bounds(program, owner, 0u64, definition.requires_facts.count))),
                 _ -> false
             }
         },
@@ -1405,7 +1408,7 @@ machine supported_domain(
                 @workspace.lowered,
                 symbol,
                 0,
-                false
+                1
             )
         },
         carrier != |tside|::TYPE_BOOL && !unsigned_scalar(carrier) -> false,
