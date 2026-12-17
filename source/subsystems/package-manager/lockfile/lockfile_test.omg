@@ -5,6 +5,7 @@ use {pm_lockfile_decisions}/historical_decisions.omg as hd;
 use {pm_lockfile_decisions}/text_codec.omg as dtc;
 use {pm_publication_transaction}/publication_transaction.omg as pubtx;
 use {pm_lockfile_target_and_acceptance}/lockfile_target_validation.omg as ltv;
+use {pm_lockfile_text_and_framing}/acceptance_wire.omg as aw;
 use {pm_lockfile_text_and_framing}/lock_acceptance_and_budget.omg as lab;
 use hex_and_canonical.omg as hc;
 use lockfile.omg as lf;
@@ -1071,4 +1072,54 @@ public machine test_canonical_compilation_section_wire_roundtrip()
         @mutable out_native[..]
     );
     require_true(bad_tgt.status == |ct|::ERR_OCCURRENCE_COVERAGE);
+}
+
+public machine test_canonical_acceptance_section_wire_roundtrip()
+    satisfies LockfilePrimitivesTests::run
+    crashes? Trap
+{
+    mutable key_a: [u8; 32] = zero_value::<[u8; 32]>();
+    key_a[0u64] = 0x11u8;
+    mutable key_b: [u8; 32] = zero_value::<[u8; 32]>();
+    key_b[0u64] = 0x22u8;
+
+    let pool: @[u8] = "allow console\nrestrict domain\n";
+    mutable rows_in: [|aw|::CanonicalAcceptanceRow; 2] = zero_value::<[|aw|::CanonicalAcceptanceRow; 2]>();
+    rows_in[0u64] = |aw|::CanonicalAcceptanceRow {
+        kind: |aw|::ROW_KIND_TERMINAL_PERMISSION,
+        key: key_a,
+        meaning_offset: 0u64,
+        meaning_length: 14u64
+    };
+    rows_in[1u64] = |aw|::CanonicalAcceptanceRow {
+        kind: |aw|::ROW_KIND_DOMAIN_ISSUANCE,
+        key: key_b,
+        meaning_offset: 14u64,
+        meaning_length: 16u64
+    };
+
+    mutable wire_buf: [u8; 1024] = zero_value::<[u8; 1024]>();
+    let enc: |aw|::AcceptanceEncodeResult = |lf|::lockfile_encode_acceptance_section(
+        @rows_in[..],
+        2u64,
+        pool,
+        |aw|::MAXIMUM_ACCEPTANCE_TEXT_BYTES,
+        @mutable wire_buf[..]
+    );
+    require_true(enc.status == |lab|::TEXT_OK && enc.written > 0u64);
+
+    mutable rows_out: [|aw|::CanonicalAcceptanceRow; 4] = zero_value::<[|aw|::CanonicalAcceptanceRow; 4]>();
+    let rec: |aw|::AcceptanceWireRecoveryResult = |lf|::lockfile_recover_acceptance_section(@wire_buf[0u64..enc.written], 4u64, 4096u64, @mutable rows_out[..]);
+    require_true(rec.status == |lab|::TEXT_OK && rec.row_count == 2u64);
+    require_true(rows_out[0u64].kind == |aw|::ROW_KIND_TERMINAL_PERMISSION && |aw|::digests_equal(@rows_out[0u64].key, @key_a));
+    require_true(rows_out[1u64].kind == |aw|::ROW_KIND_DOMAIN_ISSUANCE && |aw|::digests_equal(@rows_out[1u64].key, @key_b));
+
+    // Negative twin: superseded acceptance schema version fails closed.
+    let bad_ver: |aw|::AcceptanceWireRecoveryResult = |lf|::lockfile_recover_acceptance_section(
+        "acceptance_schema 79\nrows 0\nend_acceptance\n",
+        4u64,
+        4096u64,
+        @mutable rows_out[..]
+    );
+    require_true(bad_ver.status == |lab|::ERR_UNSUPPORTED_VERSION);
 }
