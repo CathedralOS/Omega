@@ -1,0 +1,40 @@
+use capabilities.omg as cap;
+use rewrite_rules.omg as rw;
+
+public machine known_flags_some(
+    lhs: u64,
+    rhs: u64
+) -> |cap|::KnownFlagOutcome {
+    |cap|::known_flags_some(lhs, rhs)
+}
+
+public machine known_flags_eval(
+    f: |cap|::KnownFlagOutcome,
+    cond: u8
+) -> bool {
+    |cap|::known_flags_eval(f, cond)
+}
+
+public machine is_power_of_two_u64(
+    x: u64
+) -> bool {
+    |cap|::is_power_of_two_u64(x)
+}
+
+public machine push_equiv(
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: |rw|::EmitCounts,
+    class_id: u64,
+    node: |cap|::ENode
+) -> |rw|::EmitCounts {
+    |rw|::push_equiv(out_equivs, counts, class_id, node)
+}
+
+public machine push_union(
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: |rw|::EmitCounts,
+    lhs: u64,
+    rhs: u64
+) -> |rw|::EmitCounts {
+    |rw|::push_union(out_unions, counts, lhs, rhs)
+}

@@ -1,0 +1,29 @@
+use bitwise_and_shift_folds.omg as bsf;
+use scalar_immediates.omg as si;
+
+public machine is_power_of_two_u64(
+    value: u64
+) -> bool {
+    |bsf|::is_power_of_two_u64(value)
+}
+
+public machine fold_shift_with_constant(
+    shift_kind: u8,
+    base_register: u32,
+    shift_amount: u64
+) -> |bsf|::RewriteDecision {
+    |bsf|::fold_shift_with_constant(shift_kind, base_register, shift_amount)
+}
+
+public machine bit_width_u64(
+    v: u64
+) -> u8 {
+    |si|::bit_width_u64(v)
+}
+
+public machine admits_unsigned_imm12(
+    arch: u8,
+    val: u64
+) -> bool {
+    |si|::admits_unsigned_imm12(arch, val)
+}

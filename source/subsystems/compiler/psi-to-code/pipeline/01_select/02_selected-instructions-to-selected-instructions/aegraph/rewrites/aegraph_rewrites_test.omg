@@ -1,5 +1,6 @@
 use capabilities.omg as cap;
 use rewrite_rules.omg as rw;
+use aegraph_rewrites_entrypoints.omg as entry;
 
 public data TestBufs {
     nodes: [|cap|::ENode; 24];
@@ -1447,4 +1448,23 @@ public machine test_nested_extension_widths(
     _ = reset_all(bufs);
     bufs.class_head[4] = 4;
     check_extension_widths(bufs, 0)
+}
+
+public machine test_aegraph_rewrites_entrypoints_wiring(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphRewritesTests::run
+    crashes? Trap
+{
+    _ = reset_all(bufs);
+    let fl: |cap|::KnownFlagOutcome = |entry|::known_flags_some(5u64, 5u64);
+    let ok_cmp: bool = |entry|::known_flags_eval(fl, |cap|::COND_EQ) && |entry|::is_power_of_two_u64(8u64);
+    let c0: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
+    let c1: |rw|::EmitCounts = |entry|::push_union(@mutable bufs.unions[..], c0, 1u64, 2u64);
+    match ok_cmp && (c1.union_len == 1u64) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
 }
