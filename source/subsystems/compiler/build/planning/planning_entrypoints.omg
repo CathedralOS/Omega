@@ -1,0 +1,24 @@
+// Unified package entrypoints for compiler build planning.
+use observations.omg;
+use package_job_queue.omg;
+use registered_tests.omg;
+
+public machine exit_obs_exited(
+    code: i32
+) -> |observations|::ProcessExitObservation {
+    |observations|::exit_obs_exited(code)
+}
+
+public machine inline_queue_init(
+    queue: @mutable |package_job_queue|::InlinePackageJobQueue,
+    package_count: u64
+) -> bool {
+    |package_job_queue|::inline_queue_init(queue, package_count)
+}
+
+public machine first_byte_difference(
+    left: @[u8],
+    right: @[u8]
+) -> |registered_tests|::ByteDiff {
+    |registered_tests|::first_byte_difference(left, right)
+}

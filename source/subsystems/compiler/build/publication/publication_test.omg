@@ -3,6 +3,7 @@ use components_wasm.omg as cw;
 use output.omg as out_mod;
 use output_directory.omg as od;
 use publication.omg as pub_mod;
+use publication_entrypoints.omg as entrypoints;
 
 public trait PublicationTests {
     machine run()
@@ -482,4 +483,24 @@ public machine test_alpha_tape_publication_and_path_staging()
     let alpha_path: |out_mod|::CheckedPathResult = |out_mod|::checked_native_executable_path(alpha_pub_res.product);
     require_true(alpha_path.ok && alpha_path.path_hash == 5050u64);
     require_true(|out_mod|::record_alpha_tape_publication(alpha_pub_res.product, valid_exec).status == |out_mod|::OUT_ERR_WRONG_PRODUCT_KIND);
+}
+
+public machine test_wired_publication_entrypoints()
+    satisfies PublicationTests::run
+    crashes? Trap
+{
+    require_true(|entrypoints|::check_alpha_tape_staging(16u64, 0u64, false) == |out_mod|::OUT_OK);
+    require_true(|entrypoints|::check_alpha_tape_staging(0u64, 0u64, false) == |out_mod|::OUT_ERR_EMPTY_ALPHA_TAPE);
+
+    require_true(|entrypoints|::bytes_eq("abc", "abc"));
+    require_true(!|entrypoints|::bytes_eq("abc", "abd"));
+
+    require_true(|entrypoints|::product_output_kind(0u8) == |out_mod|::OUTPUT_TERMINAL_ARTIFACT);
+    require_true(|entrypoints|::product_output_kind(3u8) == |out_mod|::OUTPUT_NATIVE_EXECUTABLE);
+
+    let owner_bad: |od|::OwnerCheckResult = |entrypoints|::check_owner_record("bad", "/root");
+    require_true(owner_bad.status == |od|::OWNER_INVALID);
+
+    require_true(|entrypoints|::requirement_is_tsv_safe("clean_name"));
+    require_true(!|entrypoints|::requirement_is_tsv_safe("bad\tname"));
 }

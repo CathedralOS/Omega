@@ -1,0 +1,40 @@
+// Unified package entrypoints for compiler build publication.
+use alpha.omg;
+use components_wasm.omg;
+use output.omg;
+use output_directory.omg;
+use publication.omg;
+
+public machine check_alpha_tape_staging(
+    tape_len: u64,
+    component_count: u64,
+    executable_mode: bool
+) -> u8 {
+    |alpha|::check_alpha_tape_staging(tape_len, component_count, executable_mode)
+}
+
+public machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    |components_wasm|::bytes_eq(a, b)
+}
+
+public machine product_output_kind(
+    product_kind: u8
+) -> u8 {
+    |output|::product_output_kind(product_kind)
+}
+
+public machine check_owner_record(
+    contents: @[u8],
+    requested_root: @[u8]
+) -> |output_directory|::OwnerCheckResult {
+    |output_directory|::check_owner_record(contents, requested_root)
+}
+
+public machine requirement_is_tsv_safe(
+    text: @[u8]
+) -> bool {
+    |publication|::requirement_is_tsv_safe(text)
+}

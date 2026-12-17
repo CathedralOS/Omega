@@ -1,0 +1,33 @@
+// Unified package entrypoints for compiler build settings.
+use normalized_settings.omg;
+use optimization_requests.omg;
+use settings_extract.omg;
+
+public machine elf_selections_empty(
+) -> |normalized_settings|::ElfInterpreterSelections {
+    |normalized_settings|::elf_selections_empty()
+}
+
+public machine elf_selections_count(
+    selections: |normalized_settings|::ElfInterpreterSelections
+) -> u64
+    ensures result <= 2u64
+{
+    |normalized_settings|::elf_selections_count(selections)
+}
+
+public machine rollback_empty(
+) -> |optimization_requests|::OptimizationRollback {
+    |optimization_requests|::rollback_empty()
+}
+
+public machine rollback_disable_all(
+) -> |optimization_requests|::OptimizationRollback {
+    |optimization_requests|::rollback_disable_all()
+}
+
+public machine classify_plain_setting_field(
+    name: @[u8]
+) -> u8 {
+    |settings_extract|::classify_plain_setting_field(name)
+}

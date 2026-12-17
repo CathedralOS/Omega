@@ -1,0 +1,35 @@
+// Unified package entrypoints for compiler build product planning.
+use checked_product.omg;
+use observations.omg;
+use outgoing_operations.omg;
+
+public machine uses_default_product_entry(
+    has_default_main: bool,
+    is_shared_library: bool
+) -> bool {
+    |checked_product|::uses_default_product_entry(has_default_main, is_shared_library)
+}
+
+public machine observation_exited(
+    exit_code: i32
+) -> |observations|::ProcessExitObservation {
+    |observations|::observation_exited(exit_code)
+}
+
+public machine classify_outgoing_boundary(
+    has_imported_component: bool,
+    has_local_adapter: bool,
+    plan_binding_kind: u8,
+    has_replaceable_selection: bool,
+    has_native_binding: bool,
+    service_reach_is_installation_bound: bool
+) -> |outgoing_operations|::BoundaryClassificationResult {
+    |outgoing_operations|::classify_outgoing_boundary(
+        has_imported_component,
+        has_local_adapter,
+        plan_binding_kind,
+        has_replaceable_selection,
+        has_native_binding,
+        service_reach_is_installation_bound
+    )
+}
