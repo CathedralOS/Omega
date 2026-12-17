@@ -1062,10 +1062,11 @@ machine builtin_zero(
 
 machine scalar_zero(
     typed: @|tside|::TypedSyntaxSideTable,
-    ty: u32,
+    instance: u32,
     block: u32,
     program: @mutable |lpir|::LoweredProgram
 ) -> u32 {
+    let ty: u32 = runtime_carrier(typed, instance);
     transition {
         ty == |tside|::TYPE_BOOL -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_BOOL, ty, 0, 0, 0),
         ty == |tside|::TYPE_F32 -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_FLOAT, ty, 0, 0, 0),
@@ -1729,7 +1730,7 @@ machine initialize_local(
             };
             match zero != |lpir|::VALUE_NONE {
                 true -> {
-                    let store: u32 = |lpir|::append_inst(program, block, |lpir|::OP_STORE_LOCAL, ty, id, zero, 0);
+                    let store: u32 = |lpir|::append_inst(program, block, |lpir|::OP_STORE_LOCAL, runtime_carrier(typed, ty), id, zero, 0);
                     match store != |lpir|::VALUE_NONE && id > 0 && id <= program.local_count && id as u64 <= program.locals.length {
                         true -> {
                             program.locals[(id - 1) as u64].defaulted = true;
@@ -2255,15 +2256,12 @@ machine finish_lower_expr(
                         true -> |tside|::type_data_c(@typed.pool, signature_binding),
                         false -> typed.expr_types[slot]
                     };
-                    let runtime: u32 = match |tside|::type_kind(@typed.pool, declared) == |tside|::TY_KIND_POLICY_INTEGER {
-                        true -> |tside|::type_data_a(@typed.pool, declared),
-                        false -> declared
+                    let instance: u32 = match tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Call && |tside|::type_kind(@typed.pool, declared) == |tside|::TY_KIND_GENERIC_INSTANCE
+                            && |instance_types|::lookup(@val_map.substitutions, declared) == |tside|::TYPE_NONE {
+                        true -> specialized_result(resolved, typed, prepared, val_map.owner_spec, slot, declared, program),
+                        false -> instance_type(@val_map.substitutions, declared, program)
                     };
-                    let expr_ty: u32 = match tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Call && |tside|::type_kind(@typed.pool, runtime) == |tside|::TY_KIND_GENERIC_INSTANCE
-                            && |instance_types|::lookup(@val_map.substitutions, runtime) == |tside|::TYPE_NONE {
-                        true -> specialized_result(resolved, typed, prepared, val_map.owner_spec, slot, runtime, program),
-                        false -> instance_type(@val_map.substitutions, runtime, program)
-                    };
+                    let expr_ty: u32 = runtime_carrier(typed, instance);
                     let span_start: u64 = tables.expressions.spans[slot].span.start;
                     let span_end: u64 = tables.expressions.spans[slot].span.end;
                     let folded: |pside|::ConstValue = prepared.expr_const[slot];
@@ -2342,7 +2340,7 @@ machine finish_lower_expr(
                                     let name_policy: u8 = get_sym_policy(val_map, sym);
                                     val_map.expr_policy[slot] = match name_policy != 0u8 {
                                         true -> name_policy,
-                                        false -> |policies|::numeric_policy_from_type_id(resolved, typed, expr_ty)
+                                        false -> |policies|::numeric_policy_from_type_id(resolved, typed, instance)
                                     };
                                     let bound: u32 = predicate_value(val_map, sym);
                                     let sym_const: |pside|::ConstValue = |instance_types|::name_constant(resolved, typed, prepared, val_map.owner_spec, sym);
@@ -2441,7 +2439,10 @@ machine finish_lower_expr(
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_DEREF, expr_ty, operand_val, 0u32, 0u64)
                                         },
                                         |exprs|::UnaryOperator::BitwiseNot -> {
-                                            let operand_type: u32 = instance_type(@val_map.substitutions, get_expr_type(typed, expression.operand), program);
+                                            let operand_type: u32 = runtime_carrier(
+                                                typed,
+                                                instance_type(@val_map.substitutions, get_expr_type(typed, expression.operand), program)
+                                            );
                                             let is_integer: bool = operand_type == |tside|::TYPE_NONE || |tside|::is_int_type(@typed.pool, operand_type);
                                             match |s5_policy|::bitwise_not_allowed(is_integer, false, 0u64) {
                                                 true -> |lpir|::append_inst(program, block_id, |lpir|::OP_BIT_NOT, expr_ty, operand_val, 0u32, 0u64),
@@ -2518,8 +2519,14 @@ machine finish_lower_expr(
                                                 true ->
                                                     |tside|::unify_types(
                                                         @typed.pool,
-                                                        instance_type(@val_map.substitutions, get_expr_type(typed, expression.left), program),
-                                                        instance_type(@val_map.substitutions, get_expr_type(typed, expression.right), program)
+                                                        runtime_carrier(
+                                                            typed,
+                                                            instance_type(@val_map.substitutions, get_expr_type(typed, expression.left), program)
+                                                        ),
+                                                        runtime_carrier(
+                                                            typed,
+                                                            instance_type(@val_map.substitutions, get_expr_type(typed, expression.right), program)
+                                                        )
                                                     ),
                                                 false -> expr_ty
                                             };
@@ -2561,7 +2568,7 @@ machine finish_lower_expr(
                                         is_domain_add -> |policies|::numeric_policy_from_constraint(source, @tables.type_references, expression.semantic_domain),
                                         is_domain_remove -> 0u8,
                                         _ -> {
-                                            let ty_policy: u8 = |policies|::numeric_policy_from_type_id(resolved, typed, expr_ty);
+                                            let ty_policy: u8 = |policies|::numeric_policy_from_type_id(resolved, typed, instance);
                                             match ty_policy != 0u8 {
                                                 true -> ty_policy,
                                                 false -> get_expr_policy(val_map, expression.value)
@@ -2593,7 +2600,16 @@ machine finish_lower_expr(
                                             };
                                             // Keep the declared domain on indexed entries. An unresolved
                                             // carrier or index proof cannot become an ordinary integer cast.
-                                            let obligation: u32 = match (predicate.facts.count > 0 || arity > 0) && |tside|::type_kind(@typed.pool, expr_ty) == |tside|::TY_KIND_INT {
+                                            // The policy predicate checks the fixed-width type at
+                                            // selection. Only that exact tag has no value predicate.
+                                            let policy: bool = dom_sym != 0 && arity == 0 && predicate.indices.count == 0 && |tside|::type_kind(
+                                                @typed.pool,
+                                                instance
+                                            ) == |tside|::TY_KIND_POLICY_INTEGER && |tside|::type_data_b(@typed.pool, instance) == dom_sym;
+                                            let obligation: u32 = match !policy && (predicate.facts.count > 0 || arity > 0) && |tside|::type_kind(
+                                                    @typed.pool,
+                                                    expr_ty
+                                                ) == |tside|::TY_KIND_INT {
                                                 true -> dom_sym,
                                                 false -> 0
                                             };
@@ -2614,7 +2630,7 @@ machine finish_lower_expr(
                                             let fpol: u8 = |policies|::field_policy_from_symbol(source, tables, resolved, typed.member_fields[slot]);
                                             val_map.expr_policy[slot] = match fpol != 0u8 {
                                                 true -> fpol,
-                                                false -> |policies|::numeric_policy_from_type_id(resolved, typed, expr_ty)
+                                                false -> |policies|::numeric_policy_from_type_id(resolved, typed, instance)
                                             };
                                             let field_offset: u32 = member_field_offset(resolved, typed, prepared, slot, program);
                                             let variant: u64 = projection_case(typed, resolved, slot);
@@ -2668,7 +2684,7 @@ machine finish_lower_expr(
                                             let ipol: u8 = get_expr_policy(val_map, expression.collection);
                                             val_map.expr_policy[slot] = match ipol != 0u8 {
                                                 true -> ipol,
-                                                false -> |policies|::numeric_policy_from_type_id(resolved, typed, expr_ty)
+                                                false -> |policies|::numeric_policy_from_type_id(resolved, typed, instance)
                                             };
                                             let idx_val: u32 = get_expr_val(val_map, expression.index);
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_INDEX_READ, expr_ty, coll_val, idx_val, 0u64)
@@ -2783,7 +2799,7 @@ machine finish_lower_expr(
                                                                     val_map.expr_policy[slot] = |policies|::numeric_policy_from_type_id(
                                                                         resolved,
                                                                         typed,
-                                                                        expr_ty
+                                                                        instance
                                                                     );
                                                                     |lpir|::append_inst(
                                                                         program,
@@ -2824,7 +2840,7 @@ machine finish_lower_expr(
                                                         val_map,
                                                         program
                                                     );
-                                                    val_map.expr_policy[slot] = |policies|::numeric_policy_from_type_id(resolved, typed, expr_ty);
+                                                    val_map.expr_policy[slot] = |policies|::numeric_policy_from_type_id(resolved, typed, instance);
                                                     |lpir|::append_inst(program, block_id, opcode, expr_ty, id, args_start, value.arguments.count as u64)
                                                 }
                                             }
@@ -3967,14 +3983,15 @@ machine drain_lower_worklist(
                                                         true -> {},
                                                         false -> {
                                                             let local_sym: u32 = |rside|::local_symbol(resolved, stmt_slot);
-                                                            let local_ty: u32 = instance_type(@val_map.substitutions, get_sym_type(typed, local_sym), program);
+                                                            let instance: u32 = instance_type(@val_map.substitutions, get_sym_type(typed, local_sym), program);
+                                                            let local_ty: u32 = runtime_carrier(typed, instance);
                                                             let local_pol: u8 = |policies|::numeric_policy_from_type_ref(source, tables, value.type_reference);
                                                             set_sym_policy(
                                                                 val_map,
                                                                 local_sym,
                                                                 match local_pol != 0u8 {
                                                                     true -> local_pol,
-                                                                    false -> |policies|::numeric_policy_from_type_id(resolved, typed, local_ty)
+                                                                    false -> |policies|::numeric_policy_from_type_id(resolved, typed, instance)
                                                                 }
                                                             );
                                                             let local_id: u32 = |lpir|::append_local(program, local_sym, local_ty, false, value.is_mutable);
@@ -4003,7 +4020,7 @@ machine drain_lower_worklist(
                                                                         value,
                                                                         block_id,
                                                                         local_id,
-                                                                        local_ty,
+                                                                        instance,
                                                                         program
                                                                     )
                                                             };
@@ -4114,7 +4131,10 @@ machine drain_lower_worklist(
                                             match stmt {
                                                 |flow|::StatementNode::Assignment { value } -> {
                                                     let rhs_val: u32 = get_expr_val(val_map, value.value);
-                                                    let destination: u32 = instance_type(@val_map.substitutions, get_expr_type(typed, value.target), program);
+                                                    let destination: u32 = runtime_carrier(
+                                                        typed,
+                                                        instance_type(@val_map.substitutions, get_expr_type(typed, value.target), program)
+                                                    );
                                                     let rhs_ty: u32 = land_integer_destination(
                                                         tables,
                                                         typed,
@@ -4432,6 +4452,18 @@ machine enqueue_nested_lower(
             },
             false -> {}
         }
+    }
+}
+
+// A policy is part of the selected type. Storage and SSA use its integer
+// carrier, while the operation policy comes from the instantiated type.
+machine runtime_carrier(
+    typed: @|tside|::TypedSyntaxSideTable,
+    instance: u32
+) -> u32 {
+    match |tside|::type_kind(@typed.pool, instance) == |tside|::TY_KIND_POLICY_INTEGER {
+        true -> |tside|::type_data_a(@typed.pool, instance),
+        false -> instance
     }
 }
 
@@ -4765,7 +4797,8 @@ machine lower_instance(
     mutable val_map: ExprValueMap = zero_value::<ExprValueMap>();
     val_map.owner_spec = spec_id;
     |instance_types|::bind(resolved, typed, @prepared.specs, spec_id, @mutable val_map.substitutions);
-    let ret_ty: u32 = instance_type(@val_map.substitutions, |tside|::type_data_c(@typed.pool, get_sym_type(typed, machine_sym)), program);
+    let result: u32 = |tside|::type_data_c(@typed.pool, get_sym_type(typed, machine_sym));
+    let ret_ty: u32 = runtime_carrier(typed, instance_type(@val_map.substitutions, result, program));
     match |lpir|::is_ok(program) && spec_id != |pside|::SPEC_NONE && declaration.ranking_subjects.count != 0 {
         true -> {
             let refusal: u8 = |ranking_inputs|::refusal(tables, resolved, typed, prepared, @declaration, machine_sym as u64);
@@ -5080,7 +5113,8 @@ machine lower_instance(
                 let param: |machines|::StateParameterNode = parameters.items[pslot];
                 let param_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, machine_sym, pslot as u32, |rside|::KIND_PARAMETER);
                 let declared: u32 = get_sym_type(typed, param_sym);
-                let param_ty: u32 = instance_type(@val_map.substitutions, declared, program);
+                let instance: u32 = instance_type(@val_map.substitutions, declared, program);
+                let param_ty: u32 = runtime_carrier(typed, instance);
                 match val_map.substitutions.active && |tside|::type_kind(@typed.pool, declared) == |tside|::TY_KIND_GENERIC_INSTANCE && declared == |tside|::type_data_c(
                         @typed.pool,
                         get_sym_type(typed, machine_sym)
@@ -5094,7 +5128,7 @@ machine lower_instance(
                     param_sym,
                     match param_pol != 0u8 {
                         true -> param_pol,
-                        false -> |policies|::numeric_policy_from_type_id(resolved, typed, param_ty)
+                        false -> |policies|::numeric_policy_from_type_id(resolved, typed, instance)
                     }
                 );
                 transition |tside|::type_kind(@typed.pool, param_ty) == |tside|::TY_KIND_MATHEMATICAL_INTEGER {

@@ -1685,6 +1685,54 @@ public machine test_const_generic_callback_instance_and_plain_type_refusal()
     };
 }
 
+public machine test_policy_integer_signature_uses_runtime_carrier()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "identity");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 8);
+    let parameter: u32 = |rside|::intern_name(@mutable resolved.names, "x");
+    let binding: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, parameter, false, 0, 9, 10);
+    let policy: u32 = |rside|::intern_name(@mutable resolved.names, "Trapping");
+    let domain: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, policy, true, 1, 11, 19);
+    require_ok(domain > 0);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let tagged: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_I8, domain, 0);
+    typed.pool.args[0] = tagged;
+    typed.pool.args_count = 1;
+    let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 1, tagged);
+    set_sym_type(@mutable typed, owner, signature);
+    set_sym_type(@mutable typed, binding, tagged);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    require_ok(|pside|::register_monomorphic_spec(@mutable prepared, owner, 0, false) != |pside|::SPEC_NONE);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: |ids|::ident_missing(), .. };
+    tables.expressions.count = 1;
+    resolved.expr_syms[0] = binding;
+    typed.expr_types[0] = tagged;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(0) };
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.count = 1;
+    tables.statements.handle_count = 1;
+    mutable params: |machines|::ParameterPage;
+    params.items[0] = |machines|::StateParameterNode { .. };
+    params.used = 1;
+    mutable clauses: |machines|::ClausePage;
+    let decl: |machines|::Machine = |machines|::Machine { parameters: make_span(0, 1), statements: make_span(0, 1), .. };
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("identity x Trapping", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, owner, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.machine_count == 1 && program.local_count == 1);
+    require_ok(program.machines[0].return_type == |tside|::TYPE_I8 && program.locals[0].type_id == |tside|::TYPE_I8);
+    require_ok(program.locals[0].numeric_policy == 3 && program.inst_count == 2);
+    require_ok(program.insts[0].type_id == |tside|::TYPE_I8 && program.insts[1].type_id == |tside|::TYPE_I8);
+}
+
 public machine test_numeric_policy_propagation_and_removal_cast()
     satisfies LowerSyntaxTests::run
     crashes? Trap
@@ -1812,6 +1860,18 @@ public machine test_numeric_policy_propagation_and_removal_cast()
     mutable saw_exact_add: bool = false;
     check_insts(@program, 0u64, program.inst_count as u64, @mutable saw_sat_mul, @mutable saw_exact_add);
     require_ok(saw_sat_mul && saw_exact_add);
+
+    // A policy on the exact selected domain constrains the type. A scalar
+    // refinement on the same carrier still needs a value proof.
+    typed.domain_predicates[6].facts = make_span(0, 1);
+    typed.membership_domains[2] = 7;
+    typed.membership_domains[3] = 7;
+    typed.expr_types[2] = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_U64, 7, 0);
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(src, "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.inst_count >= 4);
+    require_ok(program.insts[1].op == |lpir|::OP_CAST && program.insts[1].arg_b == 0);
+    require_ok(program.insts[3].op == |lpir|::OP_CAST && program.insts[3].arg_b == 7);
 
     machine check_insts(
         program: @|lpir|::LoweredProgram,
