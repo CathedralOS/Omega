@@ -23,6 +23,9 @@ use lowering/lower_storage_and_scalar.omg as lss;
 use lowering/memory_layout.omg as mlay;
 use simd/simd_emit.omg as semit;
 use simd/simd_v128.omg as sv128;
+use core_module.omg as coremod;
+use integer_arithmetic.omg as intarith;
+use wasm_envelope.omg as wenv;
 
 public machine wasm_encode_u32(
     out_bytes: @mutable [u8],
@@ -164,4 +167,27 @@ public machine wasm_simd_scratch_init(
 public machine wasm_prefixed_imm_none(
 ) -> |sv128|::PrefixedImm {
     |sv128|::prefixed_imm_none()
+}
+
+public machine wasm_core_module_plan_exports(
+    mode: |wemit|::CoreEntry,
+    entry: u32,
+    helper: u32,
+    name: @[u8],
+    state: @mutable |wemit|::WasmWorkspace
+) -> u64 {
+    |coremod|::plan_exports(mode, entry, helper, name, state)
+}
+
+public machine wasm_integer_arithmetic_accepts(
+    kind: u8
+) -> bool {
+    |intarith|::accepts(kind)
+}
+
+public machine wasm_default_closure_spec(
+) -> |wenv|::WasmClosureSpec
+    reaches none
+{
+    |wenv|::default_wasm_closure_spec()
 }

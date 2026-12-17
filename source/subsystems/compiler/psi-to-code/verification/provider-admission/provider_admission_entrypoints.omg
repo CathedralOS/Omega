@@ -1,0 +1,28 @@
+// Canonical facade entrypoints for the native_provider_admission package.
+// Wires all 3 direct sibling modules (admission_and_handles,
+// installation_and_bindings, task_stack_and_entries).
+
+use admission_and_handles.omg as ah;
+use installation_and_bindings.omg as ib;
+use task_stack_and_entries.omg as tse;
+
+public machine provider_admission_join_handle_state(
+    a: u8,
+    b: u8
+) -> u8 {
+    |ah|::join_handle_state(a, b)
+}
+
+public machine provider_admission_rejoin_source_evaluated_imports(
+    exact_plans: @[|ib|::ExactPlanRow],
+    supplied: @[|ib|::SuppliedImportRow]
+) -> u8 {
+    |ib|::rejoin_source_evaluated_imports(exact_plans, supplied)
+}
+
+public machine provider_admission_align_up_checked(
+    value: u64,
+    alignment: u64
+) -> |tse|::AlignResult {
+    |tse|::align_up_checked(value, alignment)
+}

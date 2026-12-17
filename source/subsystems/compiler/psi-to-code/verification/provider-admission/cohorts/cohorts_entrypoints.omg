@@ -1,0 +1,27 @@
+// Canonical facade entrypoints for the provider_cohorts package.
+// Wires all 3 sibling modules (cohorts, helpers, placements).
+
+use cohorts.omg as co;
+use helpers.omg as hl;
+use placements.omg as pl;
+
+public machine provider_cohorts_site_eq(
+    a: |co|::OperationSite,
+    b: |co|::OperationSite
+) -> bool {
+    |co|::site_eq(a, b)
+}
+
+public machine provider_cohorts_require_answer(
+    answers: @[|hl|::HelperAnswer],
+    operation: |co|::OperationSite,
+    kind: u8
+) -> u8 {
+    |hl|::require_answer(answers, operation, kind)
+}
+
+public machine provider_cohorts_dest_app_direct(
+    application_hash: u64
+) -> |pl|::PrivateCallbackDestinationApplication {
+    |pl|::dest_app_direct(application_hash)
+}

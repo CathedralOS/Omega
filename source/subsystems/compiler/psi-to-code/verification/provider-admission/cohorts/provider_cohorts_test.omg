@@ -1,6 +1,7 @@
 use cohorts.omg as co;
 use helpers.omg as hl;
 use placements.omg as pl;
+use cohorts_entrypoints.omg as entry;
 
 public trait ProviderCohortsTests {
     machine run()
@@ -267,4 +268,18 @@ public machine test_fail_closed_cohort_ordering_kinds_and_capacity()
     ];
     require_true(|hl|::require_answer(@unsorted_answers[..], s1, 9u8) == |hl|::HELPER_ERR_INSTALL_NOT_HELPER);
     require_true(|hl|::require_answer(@unsorted_answers[..], s1, |co|::INTERRUPT_OP_CONTEXT) == |hl|::HELPER_ERR_NO_ASSOCIATION);
+}
+
+public machine test_wired_all_provider_cohorts_entrypoints()
+    satisfies ProviderCohortsTests::run
+    crashes? Trap
+{
+    let s1: |co|::OperationSite = |co|::OperationSite { machine_id: 1u64, operation_id: 2u64 };
+    require_true(|entry|::provider_cohorts_site_eq(s1, s1));
+
+    let no_answers: [|hl|::HelperAnswer; 0] = [];
+    require_true(|entry|::provider_cohorts_require_answer(@no_answers[..], s1, |co|::INTERRUPT_OP_CONTEXT) == |hl|::HELPER_ERR_NO_ASSOCIATION);
+
+    let dest: |pl|::PrivateCallbackDestinationApplication = |entry|::provider_cohorts_dest_app_direct(99u64);
+    require_true(dest.kind == |pl|::DEST_APP_DIRECT && dest.application_hash == 99u64);
 }
