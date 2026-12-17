@@ -1,0 +1,41 @@
+// Unified package entrypoints for the Psi ownership, lock-order, and
+// synchronization semantic verifier.
+
+use {psi_semantics_returned_addresses}/returned_addresses.omg;
+use affine_verifier.omg as affine_v;
+use lock_order_verifier.omg as lock_v;
+use sync_and_borrows_verifier.omg as sync_v;
+use refusals.omg;
+use ownership_and_sync_verifier.omg as verifier;
+
+public machine verifier_verify_ownership_lock_order_and_sync(
+    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+) -> |refusals|::SemanticVerifyOutcome {
+    |verifier|::verify_ownership_lock_order_and_sync(bundle)
+}
+
+public machine verifier_verify_affine_ownership_and_cleanup(
+    input: @|affine_v|::AffineVerificationInput
+) -> |refusals|::PillarVerifyOutcome {
+    |affine_v|::verify_affine_ownership_and_cleanup(input)
+}
+
+public machine verifier_verify_lock_order_deadlock_freedom(
+    input: @|lock_v|::LockOrderVerificationInput
+) -> |refusals|::PillarVerifyOutcome {
+    |lock_v|::verify_lock_order_deadlock_freedom(input)
+}
+
+public machine verifier_verify_sync_suspension_and_borrows(
+    input: @|sync_v|::SyncAndBorrowsVerificationInput,
+    returned_sources: @mutable |returned_addresses|::ReturnSources,
+    returned_catalog: @|returned_addresses|::BodyCatalog
+) -> |refusals|::PillarVerifyOutcome {
+    |sync_v|::verify_sync_suspension_and_borrows(input, returned_sources, returned_catalog)
+}
+
+public machine verifier_semantic_refusal_code(
+    outcome: |refusals|::SemanticVerifyOutcome
+) -> u8 {
+    |refusals|::semantic_refusal_code(outcome)
+}

@@ -1,5 +1,6 @@
 use quotient_origins.omg as origins;
 use quotient_operations_and_catalog.omg as qops;
+use quotient_operations_entrypoints.omg as ep;
 
 public trait ContentQuotientOperationsTests {
     machine run()
@@ -519,4 +520,19 @@ public machine test_validate_quotient_operation_and_catalog()
     assert_true(|qops|::adaptation_source_is_clean(@pub_params[..], @pub_ops[..], 1u64));
     assert_true(|qops|::adaptation_source_is_clean(@pub_params[..], @pub_ops[..], 5u64));
     assert_true(!|qops|::adaptation_source_is_clean(@pub_params[..], @pub_ops[..], 999u64));
+}
+
+public machine test_quotient_operations_entrypoints_wiring()
+    satisfies ContentQuotientOperationsTests::run
+    crashes? Trap
+{
+    let empty_set: |origins|::ActiveSet = |ep|::quotient_empty_active_set();
+    assert_true(!|ep|::quotient_active_contains(empty_set, 1u64));
+
+    let no_ops: [|qops|::QuotientOperationRow; 0] = [];
+    assert_true(!|ep|::quotient_has_duplicate_call_correspondence(@no_ops[..]));
+
+    let no_params: [|origins|::StructuralParam; 0] = [];
+    let no_prod: [|origins|::ProducingOp; 0] = [];
+    assert_true(!|ep|::quotient_adaptation_source_is_clean(@no_params[..], @no_prod[..], 1u64));
 }

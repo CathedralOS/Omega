@@ -1,0 +1,38 @@
+// Unified package entrypoints for Psi semantics partial-affine path syntax,
+// prefix checks, and sum/vacancy overlap queries.
+
+use partial_affine.omg as pa;
+use sum_and_vacancy.omg as sv;
+
+public machine partial_affine_is_path_syntax(
+    segments: @[|pa|::PathSeg],
+    path: |pa|::PathSlice,
+    allow_empty: bool
+) -> bool
+    requires segments.length <= |pa|::MAX_SEGMENT_BUFFER
+    reaches none
+{
+    |pa|::is_partial_affine_path_syntax(segments, path, allow_empty)
+}
+
+public machine partial_affine_path_starts_with(
+    segments: @[|pa|::PathSeg],
+    path: |pa|::PathSlice,
+    prefix: |pa|::PathSlice
+) -> bool
+    requires segments.length <= |pa|::MAX_SEGMENT_BUFFER
+    reaches none
+{
+    |pa|::path_starts_with(segments, path, prefix)
+}
+
+public machine partial_affine_static_paths_overlap(
+    segments: @[|pa|::PathSeg],
+    left: |pa|::PathSlice,
+    right: |pa|::PathSlice
+) -> bool
+    requires segments.length <= |pa|::MAX_SEGMENT_BUFFER
+    reaches none
+{
+    |sv|::static_paths_overlap(segments, left, right)
+}
