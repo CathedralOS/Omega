@@ -1787,6 +1787,7 @@ public machine insert_symbol_raw(
                 false -> {}
             };
             resolved.type_parameters[slot] = |rel|::PageHandleSpan { .. };
+            resolved.data_lifetime_count[slot] = 0;
             resolved.stored_view_owner[slot] = SYMBOL_NONE;
             resolved.installed_machine_header[slot] = false;
             resolved.core_vocabulary[slot] = |vocabulary|::CoreVocabularyResult { found: false, .. };
