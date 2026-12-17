@@ -1,5 +1,6 @@
 use block_promotion.omg as bp;
 use symbolic_bytes.omg as sym;
+use block_promotion_entrypoints.omg as ep;
 
 public trait BlockPromotionTests {
     machine run()
@@ -410,4 +411,19 @@ public machine test_unknown_xor_and_malformed_symbolic_consumers()
         4095u32,
         @mutable scratch[..]
     ));
+}
+
+public machine test_block_promotion_entrypoints_wiring()
+    satisfies BlockPromotionTests::run
+    crashes? Trap
+{
+    let w_zero: |sym|::SymWord8 = |ep|::block_promotion_sym_word_from_const_u64(0u64);
+    let w_one: |sym|::SymWord8 = |ep|::block_promotion_sym_word_from_const_u64(1u64);
+    require_true(|ep|::block_promotion_word_is_all_zero(w_zero, 8u8));
+    require_true(!|ep|::block_promotion_word_is_all_zero(w_one, 8u8));
+
+    require_true(|ep|::block_promotion_is_specializable_inline_codec(8u64));
+    require_true(!|ep|::block_promotion_is_specializable_inline_codec(3u64));
+    require_true(|ep|::block_promotion_classify_encoded_scalar_load_ext(8u64) == |bp|::ENCODED_EXT_COPY_I64);
+    require_true(|ep|::block_promotion_classify_encoded_scalar_load_ext(257u64) == |bp|::ENCODED_EXT_SEXT_I8);
 }

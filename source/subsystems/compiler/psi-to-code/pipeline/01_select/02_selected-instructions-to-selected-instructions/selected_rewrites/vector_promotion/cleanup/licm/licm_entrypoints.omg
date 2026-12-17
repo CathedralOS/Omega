@@ -1,0 +1,19 @@
+// Unified package entrypoints for Stage 02 loop-invariant code motion
+// eligibility and loop write/pointer analysis.
+
+use licm.omg;
+use write_and_pointer_analysis.omg as wpa;
+
+public machine licm_can_hoist_into_preheader(
+    preheader_is_jump: bool,
+    preheader_has_settlement: bool
+) -> bool {
+    |licm|::can_hoist_into_preheader(preheader_is_jump, preheader_has_settlement)
+}
+
+public machine licm_loop_has_call_in_body_or_terminators(
+    insts: @[|wpa|::PtrAnalysisInst],
+    terminator_insts: @[|wpa|::PtrAnalysisInst]
+) -> bool {
+    |wpa|::loop_has_call_in_body_or_terminators(insts, terminator_insts)
+}
