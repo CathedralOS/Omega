@@ -1,4 +1,5 @@
 use publish_canonical_psiart.omg as stage;
+use {psi_artifact_codec}/integer_evidence.omg as facts;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/recursive_calls.omg;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
@@ -127,6 +128,19 @@ public machine verify_structural(
             check(input.struct_ops[1].id_a == 2);
         }
     }
+}
+
+public machine verify_parameter_result_bound(
+    workspace: @|stage|::CanonicalPsiPublishWorkspace,
+    bound: i128
+)
+    crashes? Trap
+{
+    check(workspace.input.machines[0].contract_require_count == 1 && workspace.input.machines[0].contract_ensure_count == 1);
+    let premise: |facts|::ScalarContractProp = workspace.input.contract_requires[0];
+    let conclusion: |facts|::ScalarContractProp = workspace.input.contract_ensures[0];
+    check(premise.relation_tag == |facts|::SCALAR_PROP_LESS_OR_EQUAL && premise.left_value_id == 1 && premise.right_value_id == 0 && premise.right_literal == bound);
+    check(conclusion.relation_tag == |facts|::SCALAR_PROP_LESS_OR_EQUAL && conclusion.left_value_id == 2 && conclusion.right_value_id == 0 && conclusion.right_literal == bound);
 }
 
 public machine verify_appended_guarantee(
