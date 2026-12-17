@@ -1,0 +1,521 @@
+// Omega port of `source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences/binding.rs`.
+// Mirrors O(1) dense-probe + O(log N) binary-search structural domain lookups,
+// ByteSequenceBinding access/reborrow/exclusive-upgrade rules, mutable-referent
+// validation across Representation/MutableArray/MutableOwner/MutableField,
+// descriptor qualification checking, and owned/borrowed descriptor argument preparation.
+
+public const BSB_OK: u32 = 0u32;
+public const BSB_ERR_MALFORMED: u32 = 1u32;
+public const BSB_ERR_UNSUPPORTED: u32 = 2u32;
+public const BSB_ERR_REFERENCE_FORMATION: u32 = 3u32;
+public const BSB_ERR_QUALIFICATION_FAILED: u32 = 4u32;
+
+public const BSB_U64_MAX: u64 = 18446744073709551615u64;
+
+public const BSB_ACCESS_NONE: u32 = 0u32;
+public const BSB_ACCESS_OWNED: u32 = 1u32;
+public const BSB_ACCESS_SHARED_BORROW: u32 = 2u32;
+public const BSB_ACCESS_MUTABLE_BORROW: u32 = 3u32;
+public const BSB_ACCESS_WRITE_ONLY_BORROW: u32 = 4u32;
+
+public const BSB_MULT_UNRESTRICTED: u32 = 0u32;
+public const BSB_MULT_AFFINE: u32 = 1u32;
+public const BSB_MULT_LINEAR: u32 = 2u32;
+
+public const BSB_BINDING_IMMUTABLE: u32 = 0u32;
+public const BSB_BINDING_REPRESENTATION: u32 = 1u32;
+public const BSB_BINDING_MUTABLE_ARRAY: u32 = 2u32;
+public const BSB_BINDING_MUTABLE_FIELD: u32 = 3u32;
+public const BSB_BINDING_MUTABLE_OWNER: u32 = 4u32;
+
+public const BSB_OWNER_HOME_FRAME: u32 = 0u32;
+public const BSB_OWNER_HOME_STORAGE: u32 = 1u32;
+
+public const BSB_UPGRADE_NONE: u32 = 0u32;
+public const BSB_UPGRADE_MUTABLE_ARRAY: u32 = 1u32;
+public const BSB_UPGRADE_LEND_ORIGINAL_OWNER: u32 = 2u32;
+public const BSB_UPGRADE_KEEP_MUTABLE: u32 = 3u32;
+
+public const BSB_REBORROW_NONE: u32 = 0u32;
+public const BSB_REBORROW_CLONE: u32 = 1u32;
+public const BSB_REBORROW_NARROW_REPRESENTATION: u32 = 2u32;
+public const BSB_REBORROW_SNAPSHOT_IMMUTABLE: u32 = 3u32;
+
+public data StructuralDomainEntry [copy] {
+    domain_id: u64;
+    carrier_type_id: u64;
+    has_byte_predicate: bool;
+    byte_predicate_holds: bool;
+}
+
+public data DomainLookupResult [copy] {
+    found: bool;
+    entry_index: u64;
+}
+
+public data ExclusiveReborrowResult [copy] {
+    status: u32;
+    action_kind: u32;
+}
+
+public data MutableReferentSpec [copy] {
+    binding_kind: u32;
+    representation_access: u32;
+    matches_descriptor_home: bool;
+    value_matches_home_or_referent: bool;
+    value_qualifications_empty: bool;
+    value_projected_qualifications_empty: bool;
+    has_descriptor_home: bool;
+    descriptor_home_reborrow_matches: bool;
+    descriptor_home_qualifications_ok: bool;
+    descriptor_home_projected_empty: bool;
+    has_fixed_range_segment: bool;
+    range_start: u64;
+    range_end: u64;
+    offset: u64;
+    length: u64;
+    has_array_extent: bool;
+    array_extent: u64;
+    backing_identity_and_path_match: bool;
+    referent_projected_empty: bool;
+    byte_qualification_predicates_ok: bool;
+    owner_home_kind: u32;
+    referent_path_empty: bool;
+    storage_home_and_type_match: bool;
+    referent_is_bounded_owned_capacity: bool;
+    has_trailing_field_segment: bool;
+    field_parent_and_prefix_match: bool;
+    referent_qualifications_empty: bool;
+    active_field_matches_bounded_owned: bool;
+}
+
+public data ReborrowBindingResult [copy] {
+    status: u32;
+    action_kind: u32;
+}
+
+public data OwnedByteDescriptorArgSpec [copy] {
+    binding_kind: u32;
+    representation_access: u32;
+    carrier_access: u32;
+    has_carrier_capacity: bool;
+    carrier_capacity: u64;
+    descriptor_length: u64;
+    parameter_multiplicity: u32;
+    parameter_qualifications_empty: bool;
+    parameter_projected_empty: bool;
+    argument_access: u32;
+    argument_path_empty: bool;
+    presented_matches_resolved: bool;
+    resolved_type_matches_parameter: bool;
+    resolved_qualifications_empty: bool;
+    resolved_projected_empty: bool;
+    owned_source: bool;
+    is_live_activation_descriptor: bool;
+    projected_claim_count: u64;
+    first_claim_path_empty: bool;
+    shared_borrow_valid: bool;
+    qualifications_hold: bool;
+}
+
+public data BorrowedByteDescriptorArgSpec [copy] {
+    is_view_descriptor_parameter: bool;
+    has_storage_ceiling: bool;
+    storage_ceiling_access: u32;
+    parameter_access: u32;
+    argument_access: u32;
+    parameter_projected_empty: bool;
+    place_is_claimed: bool;
+    is_live_activation_descriptor: bool;
+    source_borrow_valid: bool;
+    reborrow_geometry_matches: bool;
+    parameter_qualifications_empty: bool;
+    value_qualifications_empty: bool;
+    qualifications_hold: bool;
+}
+
+machine bsearch_domain_entries(
+    domains: @[StructuralDomainEntry],
+    target_id: u64,
+    limit_index: u64,
+    low_index: u64,
+    span: u64
+) -> DomainLookupResult
+    requires limit_index <= domains.length && low_index <= limit_index && span <= limit_index - low_index
+    terminates by span
+{
+    match span == 0u64 {
+        true -> DomainLookupResult { found: false, entry_index: 0u64 },
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < limit_index - low_index {
+                true -> {
+                    let mid: u64 = low_index + half;
+                    let candidate_id: u64 = domains[mid].domain_id;
+                    transition {
+                        candidate_id == target_id -> DomainLookupResult { found: true, entry_index: mid },
+                        candidate_id < target_id -> bsearch_domain_entries(domains, target_id, limit_index, mid + 1u64, span_minus_one - half),
+                        _ -> bsearch_domain_entries(domains, target_id, limit_index, low_index, half)
+                    }
+                },
+                false -> DomainLookupResult { found: false, entry_index: 0u64 }
+            }
+        }
+    }
+}
+
+// Mirrors `lookup_structural_domain`: O(1) endpoint + 1-based dense probe + O(log N) binary search.
+public machine lookup_structural_domain(
+    domains: @[StructuralDomainEntry],
+    target_id: u64
+) -> DomainLookupResult {
+    match domains.length == 0u64 {
+        true -> DomainLookupResult { found: false, entry_index: 0u64 },
+        false -> {
+            let first_id: u64 = domains[0u64].domain_id;
+            transition {
+                target_id < first_id -> DomainLookupResult { found: false, entry_index: 0u64 },
+                target_id == first_id -> DomainLookupResult { found: true, entry_index: 0u64 },
+                domains.length == 1u64 -> DomainLookupResult { found: false, entry_index: 0u64 },
+                _ -> {
+                    let last_index: u64 = domains.length - 1u64;
+                    let last_id: u64 = domains[last_index].domain_id;
+                    transition {
+                        target_id > last_id -> DomainLookupResult { found: false, entry_index: 0u64 },
+                        target_id == last_id -> DomainLookupResult { found: true, entry_index: last_index },
+                        last_index <= 1u64 -> DomainLookupResult { found: false, entry_index: 0u64 },
+                        _ ->
+                            match target_id > 0u64 && (target_id - 1u64) < domains.length && domains[target_id - 1u64].domain_id == target_id {
+                                true -> DomainLookupResult { found: true, entry_index: target_id - 1u64 },
+                                false -> bsearch_domain_entries(domains, target_id, last_index, 1u64, last_index - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bsearch_sorted_u64(
+    ids: @[u64],
+    target: u64,
+    limit_index: u64,
+    low_index: u64,
+    span: u64
+) -> bool
+    requires limit_index <= ids.length && low_index <= limit_index && span <= limit_index - low_index
+    terminates by span
+{
+    match span == 0u64 {
+        true -> false,
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < limit_index - low_index {
+                true -> {
+                    let mid: u64 = low_index + half;
+                    let candidate: u64 = ids[mid];
+                    transition {
+                        candidate == target -> true,
+                        candidate < target -> bsearch_sorted_u64(ids, target, limit_index, mid + 1u64, span_minus_one - half),
+                        _ -> bsearch_sorted_u64(ids, target, limit_index, low_index, half)
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+// Mirrors `contains_sorted_domain`: O(1) endpoint + dense-offset probe + O(log N) binary search.
+public machine contains_sorted_domain(
+    qualifications: @[u64],
+    target_id: u64
+) -> bool {
+    match qualifications.length == 0u64 {
+        true -> false,
+        false -> {
+            let first: u64 = qualifications[0u64];
+            transition {
+                target_id < first -> false,
+                target_id == first -> true,
+                qualifications.length == 1u64 -> false,
+                _ -> {
+                    let last_index: u64 = qualifications.length - 1u64;
+                    let last: u64 = qualifications[last_index];
+                    transition {
+                        target_id > last -> false,
+                        target_id == last -> true,
+                        last_index <= 1u64 -> false,
+                        _ -> {
+                            let offset: u64 = target_id - first;
+                            match offset < qualifications.length && qualifications[offset] == target_id {
+                                true -> true,
+                                false -> bsearch_sorted_u64(qualifications, target_id, last_index, 1u64, last_index - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ByteSequenceBinding::access`.
+public machine binding_access_kind(
+    binding_kind: u32,
+    representation_access: u32
+) -> u32 {
+    transition {
+        binding_kind == BSB_BINDING_IMMUTABLE -> BSB_ACCESS_SHARED_BORROW,
+        binding_kind == BSB_BINDING_REPRESENTATION -> representation_access,
+        _ -> BSB_ACCESS_MUTABLE_BORROW
+    }
+}
+
+// Mirrors `ByteSequenceBinding::exclusive_reborrow`.
+public machine classify_exclusive_reborrow(
+    binding_kind: u32,
+    has_original_array: bool,
+    window_offset: u64,
+    window_length: u64,
+    bytes_length: u64,
+    stored_array_length: u64,
+    referent_is_bounded_owned: bool,
+    matches_bound_descriptor_home: bool,
+    mutable_referent_valid: bool
+) -> ExclusiveReborrowResult {
+    transition {
+        binding_kind == BSB_BINDING_IMMUTABLE ->
+            match !has_original_array {
+                true ->
+                    match referent_is_bounded_owned && matches_bound_descriptor_home {
+                        true -> ExclusiveReborrowResult { status: BSB_OK, action_kind: BSB_UPGRADE_LEND_ORIGINAL_OWNER },
+                        false -> ExclusiveReborrowResult { status: BSB_ERR_UNSUPPORTED, action_kind: BSB_UPGRADE_NONE }
+                    },
+                false ->
+                    match window_length > BSB_U64_MAX - window_offset || bytes_length != window_length || window_offset + window_length > stored_array_length
+                            || !mutable_referent_valid {
+                        true -> ExclusiveReborrowResult { status: BSB_ERR_MALFORMED, action_kind: BSB_UPGRADE_NONE },
+                        false -> ExclusiveReborrowResult { status: BSB_OK, action_kind: BSB_UPGRADE_MUTABLE_ARRAY }
+                    }
+            },
+        binding_kind == BSB_BINDING_REPRESENTATION -> ExclusiveReborrowResult { status: BSB_ERR_UNSUPPORTED, action_kind: BSB_UPGRADE_NONE },
+        mutable_referent_valid -> ExclusiveReborrowResult { status: BSB_OK, action_kind: BSB_UPGRADE_KEEP_MUTABLE },
+        _ -> ExclusiveReborrowResult { status: BSB_ERR_MALFORMED, action_kind: BSB_UPGRADE_NONE }
+    }
+}
+
+// Mirrors `ByteSequenceBinding::validate_mutable_referent`.
+public machine validate_mutable_referent(
+    spec: MutableReferentSpec
+) -> u32 {
+    transition {
+        spec.binding_kind == BSB_BINDING_REPRESENTATION ->
+            match spec.representation_access == BSB_ACCESS_MUTABLE_BORROW && spec.matches_descriptor_home && spec.value_qualifications_empty && spec.value_projected_qualifications_empty {
+                true -> BSB_OK,
+                false -> BSB_ERR_MALFORMED
+            },
+        spec.binding_kind == BSB_BINDING_MUTABLE_ARRAY -> {
+            let exact_window: bool = match spec.has_fixed_range_segment {
+                true -> spec.range_start == spec.offset && spec.length <= BSB_U64_MAX - spec.range_start && spec.range_start + spec.length == spec.range_end,
+                false -> spec.offset == 0u64 && spec.has_array_extent && spec.array_extent == spec.length
+            };
+            let home_ok: bool = !spec.has_descriptor_home || (spec.descriptor_home_reborrow_matches && spec.descriptor_home_qualifications_ok
+                && spec.descriptor_home_projected_empty);
+            let extent_ok: bool = spec.has_array_extent && spec.length <= BSB_U64_MAX - spec.offset && spec.offset + spec.length <= spec.array_extent;
+            match spec.value_matches_home_or_referent && home_ok && spec.backing_identity_and_path_match && exact_window && spec.referent_projected_empty
+                    && spec.byte_qualification_predicates_ok && extent_ok {
+                true -> BSB_OK,
+                false -> BSB_ERR_MALFORMED
+            }
+        },
+        spec.binding_kind == BSB_BINDING_MUTABLE_OWNER -> {
+            let exact_home: bool = match spec.owner_home_kind == BSB_OWNER_HOME_FRAME {
+                true -> spec.referent_path_empty,
+                false -> spec.storage_home_and_type_match
+            };
+            match spec.value_matches_home_or_referent && exact_home && spec.referent_is_bounded_owned_capacity {
+                true -> BSB_OK,
+                false -> BSB_ERR_MALFORMED
+            }
+        },
+        spec.binding_kind == BSB_BINDING_MUTABLE_FIELD ->
+            match spec.has_trailing_field_segment && spec.value_matches_home_or_referent && spec.field_parent_and_prefix_match && (spec.referent_qualifications_empty
+                    || spec.referent_is_bounded_owned_capacity) && spec.active_field_matches_bounded_owned {
+                true -> BSB_OK,
+                false -> BSB_ERR_MALFORMED
+            },
+        _ -> BSB_ERR_MALFORMED
+    }
+}
+
+machine is_strictly_increasing_loop(
+    values: @[u64],
+    index: u64
+) -> bool
+    requires index <= values.length
+    terminates by values.length - index
+{
+    match index < values.length {
+        false -> true,
+        true -> {
+            let next: u64 = index + 1u64;
+            match next < values.length {
+                false -> true,
+                true ->
+                    match values[index] < values[next] {
+                        false -> false,
+                        true -> is_strictly_increasing_loop(values, next)
+                    }
+            }
+        }
+    }
+}
+
+machine check_descriptor_qualifications_loop(
+    domains: @[StructuralDomainEntry],
+    value_structural_type_id: u64,
+    value_qualifications: @[u64],
+    required_qualifications: @[u64],
+    index: u64
+) -> u32
+    requires index <= required_qualifications.length
+    terminates by required_qualifications.length - index
+{
+    match index == required_qualifications.length {
+        true -> BSB_OK,
+        false -> {
+            let req_id: u64 = required_qualifications[index];
+            let found: DomainLookupResult = lookup_structural_domain(domains, req_id);
+            match !found.found || found.entry_index >= domains.length {
+                true -> BSB_ERR_MALFORMED,
+                false -> {
+                    let domain: StructuralDomainEntry = domains[found.entry_index];
+                    match domain.carrier_type_id != value_structural_type_id {
+                        true -> BSB_ERR_MALFORMED,
+                        false -> {
+                            let holds: bool = match domain.has_byte_predicate {
+                                true -> domain.byte_predicate_holds,
+                                false -> contains_sorted_domain(value_qualifications, req_id)
+                            };
+                            match holds {
+                                false -> BSB_ERR_QUALIFICATION_FAILED,
+                                true ->
+                                    check_descriptor_qualifications_loop(
+                                        domains,
+                                        value_structural_type_id,
+                                        value_qualifications,
+                                        required_qualifications,
+                                        index + 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalExecution::byte_descriptor_qualifications_hold`.
+public machine validate_byte_descriptor_qualifications(
+    domains: @[StructuralDomainEntry],
+    value_structural_type_id: u64,
+    value_qualifications: @[u64],
+    required_qualifications: @[u64]
+) -> u32 {
+    match !is_strictly_increasing_loop(required_qualifications, 0u64) {
+        true -> BSB_ERR_QUALIFICATION_FAILED,
+        false -> check_descriptor_qualifications_loop(domains, value_structural_type_id, value_qualifications, required_qualifications, 0u64)
+    }
+}
+
+// Mirrors `TerminalExecution::reborrow_byte_sequence_binding`.
+public machine classify_byte_descriptor_reborrow(
+    binding_kind: u32,
+    representation_access: u32,
+    requested_access: u32,
+    matches_home: bool,
+    mutable_referent_valid: bool,
+    mutable_array_offset: u64,
+    mutable_array_length: u64
+) -> ReborrowBindingResult {
+    transition {
+        requested_access != BSB_ACCESS_SHARED_BORROW && requested_access != BSB_ACCESS_MUTABLE_BORROW ->
+            ReborrowBindingResult { status: BSB_ERR_MALFORMED, action_kind: BSB_REBORROW_NONE },
+        binding_kind == BSB_BINDING_REPRESENTATION -> {
+            let access_covers: bool = representation_access == requested_access || (representation_access == BSB_ACCESS_MUTABLE_BORROW && requested_access == BSB_ACCESS_SHARED_BORROW);
+            match !matches_home || !access_covers {
+                true -> ReborrowBindingResult { status: BSB_ERR_MALFORMED, action_kind: BSB_REBORROW_NONE },
+                false ->
+                    match representation_access == requested_access {
+                        true -> ReborrowBindingResult { status: BSB_OK, action_kind: BSB_REBORROW_CLONE },
+                        false -> ReborrowBindingResult {
+                                status: BSB_OK,
+                                action_kind: BSB_REBORROW_NARROW_REPRESENTATION
+                            }
+                    }
+            }
+        },
+        binding_kind == BSB_BINDING_IMMUTABLE ->
+            match requested_access == BSB_ACCESS_SHARED_BORROW && matches_home {
+                true -> ReborrowBindingResult { status: BSB_OK, action_kind: BSB_REBORROW_CLONE },
+                false -> ReborrowBindingResult { status: BSB_ERR_MALFORMED, action_kind: BSB_REBORROW_NONE }
+            },
+        !mutable_referent_valid -> ReborrowBindingResult { status: BSB_ERR_MALFORMED, action_kind: BSB_REBORROW_NONE },
+        requested_access == BSB_ACCESS_MUTABLE_BORROW -> ReborrowBindingResult { status: BSB_OK, action_kind: BSB_REBORROW_CLONE },
+        binding_kind == BSB_BINDING_MUTABLE_ARRAY && mutable_array_length > BSB_U64_MAX - mutable_array_offset ->
+            ReborrowBindingResult { status: BSB_ERR_MALFORMED, action_kind: BSB_REBORROW_NONE },
+        _ -> ReborrowBindingResult { status: BSB_OK, action_kind: BSB_REBORROW_SNAPSHOT_IMMUTABLE }
+    }
+}
+
+// Mirrors `TerminalExecution::prepare_owned_byte_descriptor_argument`.
+public machine validate_prepare_owned_byte_descriptor_argument(
+    spec: OwnedByteDescriptorArgSpec
+) -> u32 {
+    let activation_claim: bool = spec.parameter_multiplicity == BSB_MULT_LINEAR && spec.is_live_activation_descriptor;
+    let activation_claim_ok: bool = !activation_claim || (spec.projected_claim_count == 1u64 && spec.first_claim_path_empty);
+    let structural_shape_ok: bool = spec.presented_matches_resolved && activation_claim_ok && spec.argument_access == BSB_ACCESS_OWNED && (spec.argument_path_empty
+        || activation_claim) && spec.resolved_type_matches_parameter && spec.parameter_projected_empty && spec.resolved_projected_empty;
+    let is_mutable_binding: bool = (spec.binding_kind == BSB_BINDING_REPRESENTATION && spec.representation_access == BSB_ACCESS_MUTABLE_BORROW)
+        || spec.binding_kind == BSB_BINDING_MUTABLE_ARRAY || spec.binding_kind == BSB_BINDING_MUTABLE_FIELD || spec.binding_kind == BSB_BINDING_MUTABLE_OWNER;
+    let permission_ok: bool = match is_mutable_binding {
+        true ->
+            (spec.parameter_multiplicity == BSB_MULT_AFFINE || activation_claim) && (spec.carrier_access == BSB_ACCESS_NONE || spec.carrier_access == BSB_ACCESS_MUTABLE_BORROW)
+                && (spec.owned_source || activation_claim) && spec.parameter_qualifications_empty && spec.resolved_qualifications_empty,
+        false ->
+            spec.shared_borrow_valid && spec.parameter_multiplicity == BSB_MULT_UNRESTRICTED && (spec.carrier_access == BSB_ACCESS_NONE || spec.carrier_access == BSB_ACCESS_SHARED_BORROW)
+                && spec.qualifications_hold
+    };
+    let capacity_ok: bool = !spec.has_carrier_capacity || spec.descriptor_length == spec.carrier_capacity;
+    match structural_shape_ok && permission_ok && capacity_ok {
+        true -> BSB_OK,
+        false -> BSB_ERR_MALFORMED
+    }
+}
+
+// Mirrors `TerminalExecution::prepare_byte_descriptor_argument`.
+public machine validate_prepare_byte_descriptor_argument(
+    spec: BorrowedByteDescriptorArgSpec
+) -> u32 {
+    let claimed_elsewhere: bool = spec.place_is_claimed && !spec.is_live_activation_descriptor;
+    let requested_access: u32 = match spec.has_storage_ceiling {
+        true -> spec.storage_ceiling_access,
+        false -> spec.parameter_access
+    };
+    transition {
+        (!spec.is_view_descriptor_parameter && !spec.has_storage_ceiling) || spec.argument_access != spec.parameter_access || !spec.parameter_projected_empty || claimed_elsewhere || !spec.source_borrow_valid ->
+            BSB_ERR_MALFORMED,
+        !spec.reborrow_geometry_matches -> BSB_ERR_REFERENCE_FORMATION,
+        requested_access == BSB_ACCESS_MUTABLE_BORROW || requested_access == BSB_ACCESS_WRITE_ONLY_BORROW ->
+            match spec.parameter_qualifications_empty && spec.value_qualifications_empty {
+                true -> BSB_OK,
+                false -> BSB_ERR_MALFORMED
+            },
+        !spec.qualifications_hold -> BSB_ERR_QUALIFICATION_FAILED,
+        _ -> BSB_OK
+    }
+}
