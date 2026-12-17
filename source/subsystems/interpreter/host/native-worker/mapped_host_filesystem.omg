@@ -13,6 +13,8 @@ public const MAPPED_SLOT_OPEN_READ_WRITE: u8 = 2u8;
 public const MAPPED_SLOT_UNCERTAIN: u8 = 3u8;
 
 public const MAPPED_OK: i32 = 0i32;
+public const MAPPED_ENOENT: i32 = 2i32;
+public const MAPPED_EIO: i32 = 5i32;
 public const MAPPED_EBADF: i32 = 9i32;
 public const MAPPED_EACCES: i32 = 13i32;
 public const MAPPED_EBUSY: i32 = 16i32;
@@ -21,6 +23,18 @@ public const MAPPED_EINVAL: i32 = 22i32;
 public const MAPPED_EMFILE: i32 = 24i32;
 public const MAPPED_ENAMETOOLONG: i32 = 36i32;
 public const MAPPED_EOPNOTSUPP: i32 = 95i32;
+
+public const IO_ERROR_PERMISSION_DENIED: u8 = 0u8;
+public const IO_ERROR_NOT_FOUND: u8 = 1u8;
+public const IO_ERROR_INVALID_INPUT: u8 = 2u8;
+public const IO_ERROR_UNSUPPORTED: u8 = 3u8;
+public const IO_ERROR_OTHER: u8 = 4u8;
+
+public const PINNED_LEAF_MISSING: u8 = 0u8;
+public const PINNED_LEAF_REGULAR_FILE: u8 = 1u8;
+public const PINNED_LEAF_DIRECTORY: u8 = 2u8;
+public const PINNED_LEAF_SYMLINK: u8 = 3u8;
+public const PINNED_LEAF_SPECIAL: u8 = 4u8;
 
 public const INITIAL_MODELED_STANDARD_MASK: u8 = 7u8;
 public const AT_SYMLINK_NOFOLLOW_FLAG: u32 = 32u32;
@@ -45,6 +59,11 @@ public data MappedCloseResult [copy] {
 public data DecimalFormatResult [copy] {
     succeeded: bool;
     digit_count: u64;
+}
+
+public data MappedRealpathResult [copy] {
+    errno: i64;
+    guest_path_length: u64;
 }
 
 public machine is_modeled_standard_descriptor(
@@ -356,5 +375,232 @@ public machine format_nonnegative_fd_decimal(
                 }
             },
         false -> DecimalFormatResult { succeeded: false, digit_count: 0u64 }
+    }
+}
+
+// Mirrors `mapped.rs::errno(error: io::Error) -> i64` (`#19059`).
+public machine map_io_error_to_linux_errno(
+    has_raw_os_error: bool,
+    raw_os_error: i32,
+    error_kind: u8
+) -> i64 {
+    match has_raw_os_error {
+        true -> raw_os_error as i64,
+        false ->
+            match error_kind == IO_ERROR_PERMISSION_DENIED {
+                true -> MAPPED_EACCES as i64,
+                false ->
+                    match error_kind == IO_ERROR_NOT_FOUND {
+                        true -> MAPPED_ENOENT as i64,
+                        false ->
+                            match error_kind == IO_ERROR_INVALID_INPUT {
+                                true -> MAPPED_EINVAL as i64,
+                                false ->
+                                    match error_kind == IO_ERROR_UNSUPPORTED {
+                                        true -> MAPPED_EOPNOTSUPP as i64,
+                                        false -> MAPPED_EIO as i64
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine is_valid_canonical_segment(
+    bytes: @[u8],
+    start: u64,
+    end: u64
+) -> bool
+    requires start <= end && end <= bytes.length
+{
+    let segment: @[u8] = @bytes[start..end];
+    match segment.length == 0u64 {
+        true -> false,
+        false ->
+            match segment.length == 1u64 {
+                true -> segment[0u64] != 46u8,
+                false ->
+                    match segment.length == 2u64 {
+                        true -> !(segment[0u64] == 46u8 && segment[1u64] == 46u8),
+                        false -> true
+                    }
+            }
+    }
+}
+
+machine scan_canonical_components(
+    bytes: @[u8],
+    segment_start: u64,
+    byte_index: u64
+) -> bool
+    requires segment_start <= byte_index && byte_index <= bytes.length
+    terminates by bytes.length - byte_index
+{
+    transition byte_index < bytes.length {
+        false -> is_valid_canonical_segment(bytes, segment_start, bytes.length),
+        true -> {
+            let b: u8 = bytes[byte_index];
+            match b == 0u8 || b == 92u8 {
+                true -> false,
+                false ->
+                    match b == 47u8 {
+                        true ->
+                            match is_valid_canonical_segment(bytes, segment_start, byte_index) {
+                                true -> scan_canonical_components(bytes, byte_index + 1u64, byte_index + 1u64),
+                                false -> false
+                            },
+                        false -> scan_canonical_components(bytes, segment_start, byte_index + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `directory_mappings.rs::valid_components` (POSIX canonical guest path check).
+public machine has_valid_canonical_components(
+    relative_bytes: @[u8]
+) -> bool {
+    scan_canonical_components(relative_bytes, 0u64, 0u64)
+}
+
+machine copy_bytes_at(
+    source: @[u8],
+    destination: @mutable [u8],
+    dest_offset: u64,
+    index: u64
+)
+    requires dest_offset <= destination.length
+    requires source.length <= destination.length - dest_offset
+    requires index <= source.length
+    terminates by source.length - index
+{
+    transition index < source.length {
+        false -> {},
+        true -> {
+            destination[dest_offset + index] = source[index];
+            copy_bytes_at(source, destination, dest_offset, index + 1u64)
+        }
+    }
+}
+
+machine bytes_prefix_equal(
+    prefix: @[u8],
+    haystack: @[u8],
+    index: u64
+) -> bool
+    requires prefix.length <= haystack.length && index <= prefix.length
+    terminates by prefix.length - index
+{
+    transition index < prefix.length {
+        false -> true,
+        true ->
+            match prefix[index] == haystack[index] {
+                true -> bytes_prefix_equal(prefix, haystack, index + 1u64),
+                false -> false
+            }
+    }
+}
+
+// Mirrors `DirectoryMappings::resolve_entry` single-mount boundary match:
+// `"/"` matches any absolute guest path; `"/view"` matches `"/view"` and
+// `"/view/..."`, never `"/view2/..."`.
+public machine mount_prefix_matches_guest_path(
+    mount_prefix: @[u8],
+    guest_path: @[u8]
+) -> bool {
+    match mount_prefix.length == 0u64 || guest_path.length == 0u64 || mount_prefix[0u64] != 47u8 || guest_path[0u64] != 47u8 {
+        true -> false,
+        false ->
+            match mount_prefix.length == 1u64 {
+                true -> true,
+                false ->
+                    match guest_path.length < mount_prefix.length {
+                        true -> false,
+                        false ->
+                            match !bytes_prefix_equal(mount_prefix, guest_path, 0u64) {
+                                true -> false,
+                                false -> guest_path.length == mount_prefix.length || guest_path[mount_prefix.length] == 47u8
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `Entry::pinned(0)` leaf check used by `LinuxFilesystem::mapped_realpath`:
+// accepts only an existing regular file or directory; refuses missing (`ENOENT`)
+// and symbolic links / special nodes (`EACCES`).
+public machine check_mapped_realpath_leaf_kind(
+    leaf_kind: u8
+) -> i64 {
+    match leaf_kind == PINNED_LEAF_REGULAR_FILE || leaf_kind == PINNED_LEAF_DIRECTORY {
+        true -> 0i64,
+        false ->
+            match leaf_kind == PINNED_LEAF_MISSING {
+                true -> MAPPED_ENOENT as i64,
+                false -> MAPPED_EACCES as i64
+            }
+    }
+}
+
+// Mirrors `LinuxFilesystem::mapped_realpath` (`#19059`):
+// resolves an absolute or `AT_FDCWD`-relative guest path against a granted mount
+// without following symlinks, checks leaf pinning, and writes only the canonical
+// guest path bytes to `output_buffer`.
+public machine resolve_mapped_realpath_guest_path(
+    has_mapped_filesystem: bool,
+    mount_prefix: @[u8],
+    input_path: @[u8],
+    leaf_kind: u8,
+    output_buffer: @mutable [u8]
+) -> MappedRealpathResult
+    ensures result.guest_path_length <= output_buffer.length
+{
+    match !has_mapped_filesystem {
+        true -> MappedRealpathResult { errno: MAPPED_EACCES as i64, guest_path_length: 0u64 },
+        false ->
+            match input_path.length == 0u64 {
+                true -> MappedRealpathResult { errno: MAPPED_ENOENT as i64, guest_path_length: 0u64 },
+                false -> {
+                    let starts_with_slash: bool = input_path[0u64] == 47u8;
+                    let fits: bool = match starts_with_slash {
+                        true -> input_path.length <= output_buffer.length,
+                        false -> output_buffer.length >= 1u64 && input_path.length <= output_buffer.length - 1u64
+                    };
+                    match !fits {
+                        true -> MappedRealpathResult { errno: MAPPED_ENAMETOOLONG as i64, guest_path_length: 0u64 },
+                        false -> {
+                            let guest_len: u64 = match starts_with_slash {
+                                true -> {
+                                    copy_bytes_at(input_path, output_buffer, 0u64, 0u64);
+                                    input_path.length
+                                },
+                                false -> {
+                                    output_buffer[0u64] = 47u8;
+                                    copy_bytes_at(input_path, output_buffer, 1u64, 0u64);
+                                    input_path.length + 1u64
+                                }
+                            };
+                            let valid_rel: bool = match guest_len <= 1u64 {
+                                true -> true,
+                                false -> has_valid_canonical_components(@output_buffer[1u64..guest_len])
+                            };
+                            match !valid_rel {
+                                true -> MappedRealpathResult { errno: MAPPED_EINVAL as i64, guest_path_length: 0u64 },
+                                false ->
+                                    match !mount_prefix_matches_guest_path(mount_prefix, @output_buffer[0u64..guest_len]) {
+                                        true -> MappedRealpathResult { errno: MAPPED_EACCES as i64, guest_path_length: 0u64 },
+                                        false -> {
+                                            let leaf_errno: i64 = check_mapped_realpath_leaf_kind(leaf_kind);
+                                            match leaf_errno == 0i64 {
+                                                true -> MappedRealpathResult { errno: 0i64, guest_path_length: guest_len },
+                                                false -> MappedRealpathResult { errno: leaf_errno, guest_path_length: 0u64 }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
     }
 }
