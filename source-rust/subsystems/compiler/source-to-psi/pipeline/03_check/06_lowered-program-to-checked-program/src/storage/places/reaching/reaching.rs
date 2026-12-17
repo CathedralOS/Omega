@@ -8,7 +8,7 @@ use semantic_vocabulary::{
     ValueId,
 };
 use terminal_check_tables::bindings::Segment;
-use terminal_check_tables::{ExactPlaceId, ProgramPoint};
+use terminal_check_tables::{Construct, ExactPlaceId, ProgramPoint};
 use terminal_psi::StructuralCaseDeclaration;
 use terminal_semantics::descriptor_results::DescriptorCallOrigin;
 
@@ -1103,7 +1103,11 @@ impl<'q> Asked<'q> {
             return false;
         }
         match self {
-            Self::Contents(_) => true,
+            Self::Contents(_) => !row.backing.writes_payload_below_extent(
+                storage,
+                watched,
+                Construct::Operation(row.operation),
+            ),
             Self::Case(..) => {
                 !watched.strictly_contains(&row.backing)
                     && !watched.current_subject_strictly_contains(&row.backing, crossed)

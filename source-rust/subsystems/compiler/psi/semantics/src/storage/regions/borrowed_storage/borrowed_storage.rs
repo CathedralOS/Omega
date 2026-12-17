@@ -2089,7 +2089,7 @@ impl Projection {
     /// Recover the inline backing path before any window when the remaining
     /// steps only narrow through captured windows and fixed-array window
     /// presentations (`[T; N]`) whose elements have plain owned shapes.
-    pub(crate) fn window_presentation_input_path<'a>(
+    pub fn window_presentation_input_path<'a>(
         &self,
         types: impl crate::StructuralDeclarations<'a>,
         mut position_exists: impl FnMut(Position) -> bool,
