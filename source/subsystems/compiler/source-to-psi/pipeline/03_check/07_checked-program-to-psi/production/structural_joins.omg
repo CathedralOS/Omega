@@ -1,7 +1,9 @@
-// A match can carry one result from each arm. Copyable nominal values use
+// A match can carry one result from each arm. Owned nominal values use
 // a structural edge argument and a block place, never a scalar value id.
 use production/field_projection.omg as projection;
 use production/boolean_edges.omg;
+use cleanup.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use production/storage_types.omg as storage;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -37,7 +39,7 @@ public machine parameter(
         |storage|::Declaration::Ready { id } -> {
             transition {
                 id == 0 || id > input.structural_type_count || id > input.structural_types.length -> invalid,
-                input.structural_types[id - 1].multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> invalid,
+                !eligible(input.structural_types[id - 1], exclusive) -> invalid,
                 _ ->
                     |projection|::Place {
                         id: |codec|::push_block_place(input, block_id),
@@ -52,6 +54,14 @@ public machine parameter(
         },
         _ -> invalid
     }
+}
+
+machine eligible(
+    row: |codec|::PublishedStructuralTypeSpec,
+    exclusive: bool
+) -> bool {
+    row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || (!exclusive && row.multiplicity == |tags|::MULTIPLICITY_AFFINE && !row.owns_linear_claim
+        && row.no_code_affine_cleanup && row.descriptor_cleanup)
 }
 
 // Check every incoming edge, including missing arguments and branches
@@ -194,6 +204,7 @@ machine attach(
     let count: u64 = input.block_ext_count;
     let ext: u64 = find(input, block_id, count);
     transition {
+        place.storage == 0 || place.storage > input.structural_type_count || place.storage > input.structural_types.length -> false,
         at >= input.structural_params.length || ext >= input.block_exts.length || block_id >= input.blocks.rows.length -> false,
         _ -> {
             match ext == count {
@@ -207,7 +218,7 @@ machine attach(
                 place_id: place.id,
                 structural_type: place.storage,
                 access: place.access,
-                multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                multiplicity: input.structural_types[place.storage - 1].multiplicity,
                 ..
             };
             input.structural_param_count = at + 1;
@@ -228,6 +239,158 @@ machine attach(
             limit == 0 || limit > input.block_exts.length -> input.block_ext_count,
             input.block_exts[limit - 1].block_slot as u64 == block_id -> limit - 1,
             _ -> find(input, block_id, limit - 1)
+        }
+    }
+}
+
+// All predecessors precede the join in the publication schedule. Use
+// their actual arguments to decide which inherited roots survive. If
+// one edge transfers a root, the other edges must settle it here.
+public machine receive(
+    input: @mutable |codec|::CanonicalPublishInput,
+    first_block: u64,
+    slot: u64,
+    place: |projection|::Place,
+    roots: @mutable |cleanup|::BlockRoots
+) -> bool {
+    let storage: u64 = place.storage;
+    transition {
+        place.id == 0 -> true,
+        storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> false,
+        input.structural_types[storage - 1].multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED -> true,
+        first_block >= slot || slot >= input.blocks.rows.length || place.id > |codec|::CANONICAL_MAX_STRUCTURAL_PLACES -> false,
+        _ -> {
+            let target: u64 = slot - first_block + 1;
+            let end: u64 = input.block_ext_count;
+            mutable moved: [bool; |codec|::CANONICAL_MAX_STRUCTURAL_PLACES];
+            mutable retired: |cleanup|::InheritedLocals;
+            mutable kept: |cleanup|::InheritedLocals;
+            kept.places[0] = place.id as u16;
+            kept.count = 1;
+            transition {
+                !incoming(input, first_block, target, @mutable moved[..], end, false) -> false,
+                !partition(@roots.inherited, @moved[..], @mutable kept, @mutable retired, 0) -> false,
+                retired.count != 0 && !settle(input, first_block, target, @retired, end) -> false,
+                _ -> {
+                    roots.inherited = kept;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine incoming_argument(
+    input: @|codec|::CanonicalPublishInput,
+    first_block: u64,
+    target: u64,
+    ext: |codec|::PublishedBlockExt
+) -> u64 {
+    let slot: u64 = ext.block_slot as u64;
+    let arg: u64 = ext.first_struct_arg as u64;
+    transition {
+        slot < first_block || slot >= input.blocks.count || slot >= input.blocks.rows.length -> 0,
+        ext.struct_arg_count != 1 || arg >= input.struct_arg_count || arg >= input.struct_args.length -> 0,
+        input.struct_args[arg].access != |tags|::ACCESS_OWNED -> 0,
+        _ -> {
+            match input.blocks.rows[slot].exit {
+                |scalar|::ScalarExit::Jump { successor } ->
+                    match successor.target == target {
+                        true -> input.struct_args[arg].place_id,
+                        false -> 0
+                    },
+                _ -> 0
+            }
+        }
+    }
+}
+
+machine incoming(
+    input: @|codec|::CanonicalPublishInput,
+    first_block: u64,
+    target: u64,
+    moved: @mutable [bool],
+    end: u64,
+    found: bool
+) -> bool
+    terminates by end
+{
+    transition {
+        end == 0 -> found,
+        end > input.block_exts.length -> false,
+        _ -> {
+            let source: u64 = incoming_argument(input, first_block, target, input.block_exts[end - 1]);
+            transition {
+                source == 0 -> incoming(input, first_block, target, moved, end - 1, found),
+                source > moved.length -> false,
+                _ -> {
+                    moved[source - 1] = true;
+                    incoming(input, first_block, target, moved, end - 1, true)
+                }
+            }
+        }
+    }
+}
+
+machine partition(
+    inherited: @|cleanup|::InheritedLocals,
+    moved: @[bool],
+    kept: @mutable |cleanup|::InheritedLocals,
+    retired: @mutable |cleanup|::InheritedLocals,
+    index: u64
+) -> bool
+    requires index <= inherited.places.length
+    terminates by inherited.places.length - index
+{
+    transition {
+        index == inherited.count -> true,
+        index >= inherited.places.length -> false,
+        _ -> {
+            let place: u64 = inherited.places[index] as u64;
+            let next: u64 = kept.count;
+            transition {
+                place == 0 || place > moved.length -> false,
+                moved[place - 1] -> {
+                    let at: u64 = retired.count;
+                    transition at < retired.places.length {
+                        false -> false,
+                        true -> {
+                            retired.places[at] = inherited.places[index];
+                            retired.count = at + 1;
+                            partition(inherited, moved, kept, retired, index + 1)
+                        }
+                    }
+                },
+                next >= kept.places.length -> false,
+                _ -> {
+                    kept.places[next] = inherited.places[index];
+                    kept.count = next + 1;
+                    partition(inherited, moved, kept, retired, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine settle(
+    input: @mutable |codec|::CanonicalPublishInput,
+    first_block: u64,
+    target: u64,
+    retired: @|cleanup|::InheritedLocals,
+    end: u64
+) -> bool
+    terminates by end
+{
+    transition {
+        end == 0 -> true,
+        end > input.block_exts.length -> false,
+        _ -> {
+            let ext: |codec|::PublishedBlockExt = input.block_exts[end - 1];
+            let source: u64 = incoming_argument(input, first_block, target, ext);
+            transition source != 0 && !|cleanup|::settle_edge(input, retired, source, end - 1) {
+                true -> false,
+                false -> settle(input, first_block, target, retired, end - 1)
+            }
         }
     }
 }
