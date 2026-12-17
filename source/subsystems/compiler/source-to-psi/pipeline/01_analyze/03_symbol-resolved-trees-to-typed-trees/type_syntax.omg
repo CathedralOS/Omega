@@ -5930,55 +5930,22 @@ machine erased_application(
 machine proof_application(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
-    handle: |rel|::PageHandle,
-    remaining: u32,
+    root: |rel|::PageHandle,
     stack: @mutable ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool
-    terminates by remaining
-{
+) -> bool {
+    let handle: |rel|::PageHandle = negations(tables, root, root.arena_index, |tside|::TYPE_NONE, typed);
     let index: u64 = handle.arena_index as u64;
-    transition {
-        remaining == 0 || resolved.first_fixed_core == 0 || index == 0 || index > resolved.expr_syms.length || index > tables.expressions.count || index > tables.expressions.nodes.length ->
+    let formed: bool = match {
+        resolved.first_fixed_core == 0 || index == 0 || index > resolved.expr_syms.length || index > tables.expressions.count || index > tables.expressions.nodes.length ->
             false,
         _ -> {
             let slot: u64 = index - 1;
             let symbol: u32 = resolved.expr_syms[slot];
-            transition tables.expressions.nodes[slot] {
-                // A negated proposition stays in proof position. Its operand
-                // retains its own sort and target. Ordinary Boolean negation
-                // still goes through the expression reader.
-                |exprs|::ExpressionNode::Unary { expression } -> {
-                    let child: |rel|::PageHandle = expression.operand;
-                    transition {
-                        !(expression.operator in |exprs|::UnaryOperator::LogicalNot) || child.generation != handle.generation || child.arena_index == 0 || child.arena_index >= handle.arena_index ->
-                            false,
-                        !proof_application(tables, resolved, child, remaining - 1, stack, typed) -> false,
-                        !|tside|::is_ok(typed) -> true,
-                        _ -> {
-                            let strict: u32 = resolved.first_fixed_core +| (|builtin|::CORE_STRICT as u32);
-                            let start: u64 = expr_span_start(tables, handle);
-                            let end: u64 = expr_span_end(tables, handle);
-                            match {
-                                slot >= typed.expr_types.length || |type_declarations|::lookup_symbol_kind(resolved, strict) != |rside|::KIND_MATHEMATICAL_DEFINITION ->
-                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
-                                _ -> {
-                                    let sort: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_SORT, strict, 0, 0);
-                                    match sort == |tside|::TYPE_NONE {
-                                        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
-                                        false -> {
-                                            typed.expr_types[slot] = sort;
-                                        }
-                                    };
-                                }
-                            };
-                            true
-                        }
-                    }
-                },
+            match tables.expressions.nodes[slot] {
                 |exprs|::ExpressionNode::Call { value } -> {
                     let identity: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
-                    transition {
+                    match {
                         |type_declarations|::lookup_symbol_kind(resolved, symbol) != |rside|::KIND_MATHEMATICAL_DEFINITION -> false,
                         identity.found && (symbol as u64) == (resolved.first_fixed_core as u64) +| identity.ordinal -> {
                             check_identity(tables, resolved, handle, value, symbol, stack, typed);
@@ -5992,6 +5959,67 @@ machine proof_application(
                     }
                 },
                 _ -> false
+            }
+        }
+    };
+    match formed && |tside|::is_ok(typed) && root.arena_index != handle.arena_index {
+        true -> {
+            let strict: u32 = resolved.first_fixed_core +| (|builtin|::CORE_STRICT as u32);
+            let start: u64 = expr_span_start(tables, root);
+            let end: u64 = expr_span_end(tables, root);
+            match |type_declarations|::lookup_symbol_kind(resolved, strict) == |rside|::KIND_MATHEMATICAL_DEFINITION {
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
+                true -> {
+                    let sort: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_SORT, strict, 0, 0);
+                    match sort == |tside|::TYPE_NONE {
+                        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
+                        false -> {
+                            _ = negations(tables, root, root.arena_index, sort, typed);
+                        }
+                    };
+                }
+            };
+        },
+        false -> {}
+    };
+    formed
+
+    // Look through logical negations without claiming Boolean expressions.
+    // Once a proof is recognized, annotate just those negations. The call
+    // retains its own sort and target.
+    machine negations(
+        tables: @|trees|::SyntaxTreeTables,
+        handle: |rel|::PageHandle,
+        remaining: u32,
+        sort: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> |rel|::PageHandle
+        terminates by remaining
+    {
+        let index: u64 = handle.arena_index as u64;
+        transition {
+            remaining == 0 || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > typed.expr_types.length ->
+                handle,
+            _ -> {
+                transition tables.expressions.nodes[index - 1] {
+                    |exprs|::ExpressionNode::Unary { expression } -> {
+                        let child: |rel|::PageHandle = expression.operand;
+                        transition {
+                            !(expression.operator in |exprs|::UnaryOperator::LogicalNot) || child.generation != handle.generation || child.arena_index == 0 || child.arena_index >= handle.arena_index ->
+                                handle,
+                            _ -> {
+                                match sort != |tside|::TYPE_NONE {
+                                    true -> {
+                                        typed.expr_types[index - 1] = sort;
+                                    },
+                                    false -> {}
+                                };
+                                negations(tables, child, remaining - 1, sort, typed)
+                            }
+                        }
+                    },
+                    _ -> handle
+                }
             }
         }
     }
@@ -6200,7 +6228,7 @@ machine type_predicate_facts(
                         true -> value,
                         false -> |rel|::PageHandle { .. }
                     };
-                    let proof: bool = fact in |machines|::ProofFact::Expression && proof_application(tables, resolved, value, value.arena_index, stack, typed);
+                    let proof: bool = fact in |machines|::ProofFact::Expression && proof_application(tables, resolved, value, stack, typed);
                     match !proof {
                         true -> {
                             match fact in |machines|::ProofFact::Expression {
