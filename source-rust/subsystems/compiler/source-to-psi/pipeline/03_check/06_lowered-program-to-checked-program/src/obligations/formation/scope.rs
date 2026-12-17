@@ -55,18 +55,27 @@ pub(super) struct Value {
 }
 
 const PROVED_GOALS_INLINE_THRESHOLD: usize = 16;
+const EMPTY_PROVED_GOAL_SLOT: u32 = u32::MAX;
 
 fn proved_goal_hash(goal: &Proposition) -> u64 {
     use std::hash::BuildHasher;
     arena::BuildIndexHasher.hash_one(goal)
 }
 
-fn place_proved_goal_slot(slots: &mut [Option<usize>], hash: u64, entry_index: usize) {
+fn encode_proved_goal_slot(entry_index: usize) -> u32 {
+    u32::try_from(entry_index)
+        .ok()
+        .filter(|&slot| slot != EMPTY_PROVED_GOAL_SLOT)
+        .expect("ProvedGoals entry index fits in u32 slot")
+}
+
+fn place_proved_goal_slot(slots: &mut [u32], hash: u64, entry_index: usize) {
+    let slot_value = encode_proved_goal_slot(entry_index);
     let mask = slots.len() - 1;
     let mut slot_position = (hash as usize) & mask;
     loop {
-        if slots[slot_position].is_none() {
-            slots[slot_position] = Some(entry_index);
+        if slots[slot_position] == EMPTY_PROVED_GOAL_SLOT {
+            slots[slot_position] = slot_value;
             return;
         }
         slot_position = (slot_position + 1) & mask;
@@ -76,7 +85,7 @@ fn place_proved_goal_slot(slots: &mut [Option<usize>], hash: u64, entry_index: u
 #[derive(Clone, Default)]
 pub(super) struct ProvedGoals {
     entries: Vec<(u64, Proposition)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl ProvedGoals {
@@ -91,7 +100,11 @@ impl ProvedGoals {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            let entry_index = slots[slot_position]?;
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_PROVED_GOAL_SLOT {
+                return None;
+            }
+            let entry_index = slot_value as usize;
             let (entry_hash, entry) = &self.entries[entry_index];
             if *entry_hash == hash && entry == goal {
                 return Some((entry_index, slot_position));
@@ -101,7 +114,7 @@ impl ProvedGoals {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_PROVED_GOAL_SLOT; capacity].into_boxed_slice();
         for (entry_index, &(entry_hash, _)) in self.entries.iter().enumerate() {
             place_proved_goal_slot(&mut slots, entry_hash, entry_index);
         }
@@ -157,17 +170,19 @@ impl ProvedGoals {
             let mask = slots.len() - 1;
             let mut empty_slot = slot_position;
             let mut scan_slot = (empty_slot + 1) & mask;
-            while let Some(candidate_index) = slots[scan_slot] {
+            while slots[scan_slot] != EMPTY_PROVED_GOAL_SLOT {
+                let candidate_slot = slots[scan_slot];
+                let candidate_index = candidate_slot as usize;
                 let natural_slot = (self.entries[candidate_index].0 as usize) & mask;
                 let distance_to_empty = empty_slot.wrapping_sub(natural_slot) & mask;
                 let distance_to_scan = scan_slot.wrapping_sub(natural_slot) & mask;
                 if distance_to_empty < distance_to_scan {
-                    slots[empty_slot] = Some(candidate_index);
+                    slots[empty_slot] = candidate_slot;
                     empty_slot = scan_slot;
                 }
                 scan_slot = (scan_slot + 1) & mask;
             }
-            slots[empty_slot] = None;
+            slots[empty_slot] = EMPTY_PROVED_GOAL_SLOT;
         }
         self.entries.swap_remove(entry_index);
         let moved_from = self.entries.len();
@@ -175,12 +190,14 @@ impl ProvedGoals {
             if moved_from == 0 {
                 self.slots = None;
             } else if entry_index < moved_from {
+                let moved_from_slot = encode_proved_goal_slot(moved_from);
+                let entry_slot = encode_proved_goal_slot(entry_index);
                 let moved_hash = self.entries[entry_index].0;
                 let mask = slots.len() - 1;
                 let mut probe_slot = (moved_hash as usize) & mask;
-                while let Some(stored_index) = slots[probe_slot] {
-                    if stored_index == moved_from {
-                        slots[probe_slot] = Some(entry_index);
+                while slots[probe_slot] != EMPTY_PROVED_GOAL_SLOT {
+                    if slots[probe_slot] == moved_from_slot {
+                        slots[probe_slot] = entry_slot;
                         break;
                     }
                     probe_slot = (probe_slot + 1) & mask;
