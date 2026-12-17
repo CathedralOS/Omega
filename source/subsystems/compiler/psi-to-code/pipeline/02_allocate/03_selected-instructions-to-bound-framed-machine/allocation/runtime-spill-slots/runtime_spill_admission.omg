@@ -1,0 +1,894 @@
+// 1:1 Omega port of:
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/runtime_spill/admission.rs`
+//
+// Runtime-spill reload and store synthesis:
+// - `restated_origin`, `fresh_u32`, `operand_pair`
+// - `synthesize_reload` (direct & indirect word/float/packed reloads, bits conversion,
+//   optional address scratch, exact stream ordering)
+// - `synthesize_store` (packed direct/indirect, direct float frame, and word+conversion
+//   stores, exact stream ordering)
+
+use runtime_spill_core.omg as core;
+
+public const ADM_OK: u8 = 0u8;
+public const ADM_ERR_IDENTITY_OVERFLOW: u8 = 1u8;
+public const ADM_ERR_UNSUPPORTED_DIRECT_WIDE: u8 = 2u8;
+public const ADM_ERR_INVALID_TRANSFER_KIND: u8 = 3u8;
+
+public const LINEAGE_SCALAR: u8 = 0u8;
+public const LINEAGE_STRUCTURAL: u8 = 1u8;
+public const LINEAGE_SCRATCH: u8 = 2u8;
+
+public const ORIGIN_INST_RESULT: u8 = 0u8;
+public const ORIGIN_STRUCTURAL_OBS: u8 = 1u8;
+public const ORIGIN_INST_SCRATCH: u8 = 2u8;
+public const ORIGIN_SPILL_ADDRESS: u8 = 3u8;
+
+public const TRANSFER_GPR_WORD_DIRECT_FRAME: u8 = 0u8;
+public const TRANSFER_GPR_WORD_INDIRECT_LOAD: u8 = 1u8;
+public const TRANSFER_FLOAT_WORD_DIRECT_FRAME: u8 = 2u8;
+public const TRANSFER_FLOAT_WORD_CARRIER_DIRECT_FRAME: u8 = 3u8;
+public const TRANSFER_FLOAT_WORD_CARRIER_INDIRECT_LOAD: u8 = 4u8;
+public const TRANSFER_PACKED128_DIRECT_FRAME: u8 = 5u8;
+public const TRANSFER_PACKED128_INDIRECT: u8 = 6u8;
+public const TRANSFER_PACKED256_INDIRECT: u8 = 7u8;
+public const TRANSFER_PACKED512_INDIRECT: u8 = 8u8;
+
+public const SYNTH_INST_NONE: u8 = 0u8;
+public const SYNTH_INST_FRAME_ADDRESS: u8 = 1u8;
+public const SYNTH_INST_LOAD64_FRAME: u8 = 2u8;
+public const SYNTH_INST_LOAD_FLOAT64_FRAME: u8 = 3u8;
+public const SYNTH_INST_PACKED_LOAD128_FRAME: u8 = 4u8;
+public const SYNTH_INST_LOAD64: u8 = 5u8;
+public const SYNTH_INST_PACKED_LOAD128: u8 = 6u8;
+public const SYNTH_INST_PACKED_LOAD256: u8 = 7u8;
+public const SYNTH_INST_PACKED_LOAD512: u8 = 8u8;
+public const SYNTH_INST_STORE64: u8 = 9u8;
+public const SYNTH_INST_STORE_FLOAT64_FRAME: u8 = 10u8;
+public const SYNTH_INST_PACKED_STORE128_FRAME: u8 = 11u8;
+public const SYNTH_INST_PACKED_STORE128: u8 = 12u8;
+public const SYNTH_INST_PACKED_STORE256: u8 = 13u8;
+public const SYNTH_INST_PACKED_STORE512: u8 = 14u8;
+public const SYNTH_INST_CONVERT_FROM_BITS: u8 = 15u8;
+public const SYNTH_INST_CONVERT_TO_BITS: u8 = 16u8;
+
+public data VictimLineageSpec [copy] {
+    kind: u8;
+    source_value: u64;
+    slot_id: u64;
+    byte_offset: u32;
+}
+
+public data RestatedOriginSpec [copy] {
+    kind: u8;
+    instruction_id: u32;
+    operand: u16;
+    source_value: u64;
+    slot_id: u64;
+    byte_offset: u32;
+    spill_victim_reg: u32;
+}
+
+public data FreshU32 [copy] {
+    ok: bool;
+    value: u32;
+    next: u32;
+}
+
+public data OperandPair [copy] {
+    len: u8;
+    op0: u32;
+    op1: u32;
+}
+
+public data SynthVreg [copy] {
+    present: bool;
+    id: u32;
+    scalar_type_tag: u64;
+    reg_class: u32;
+    origin: RestatedOriginSpec;
+    has_def_site: bool;
+    def_site: u32;
+}
+
+public data SynthInst [copy] {
+    present: bool;
+    id: u32;
+    kind: u8;
+    slot_id: u32;
+    operand_len: u8;
+    op0: u32;
+    op1: u32;
+}
+
+public data SpillAdmissionSpec [copy] {
+    width: u8;
+    transfer_kind: u8;
+    direct_frame_load: bool;
+    direct_frame_store: bool;
+    direct_float_frame: bool;
+    has_bits_conversion: bool;
+    lineage: VictimLineageSpec;
+    victim_id: u32;
+    victim_scalar_type: u64;
+    victim_class: u32;
+    victim_has_def_site: bool;
+    victim_def_site: u32;
+    address_scalar_type: u64;
+    carrier_class: u32;
+    load_op0_ordinal: u16;
+    load_has_op1: bool;
+    load_op1_ordinal: u16;
+    load_op1_class: u32;
+    store_has_op1: bool;
+    store_op1_ordinal: u16;
+    store_op1_class: u32;
+    from_bits_op1_ordinal: u16;
+    to_bits_op1_ordinal: u16;
+}
+
+public data ReloadSynthesis [copy] {
+    status: u8;
+    next_instruction: u32;
+    next_register: u32;
+    address_register: SynthVreg;
+    address_scratch: SynthVreg;
+    carrier_register: SynthVreg;
+    reload_register: SynthVreg;
+    address_inst: SynthInst;
+    load_inst: SynthInst;
+    convert_inst: SynthInst;
+    stream_reg_count: u8;
+    stream_reg_ids: [u32; 4];
+    stream_inst_count: u8;
+    stream_inst_ids: [u32; 3];
+}
+
+public data StoreSynthesis [copy] {
+    status: u8;
+    next_instruction: u32;
+    next_register: u32;
+    carrier_register: SynthVreg;
+    address_scratch: SynthVreg;
+    address_register: SynthVreg;
+    convert_inst: SynthInst;
+    address_inst: SynthInst;
+    store_inst: SynthInst;
+    stream_reg_count: u8;
+    stream_reg_ids: [u32; 3];
+    stream_inst_count: u8;
+    stream_inst_ids: [u32; 3];
+}
+
+machine empty_origin(
+) -> RestatedOriginSpec {
+    RestatedOriginSpec {
+        kind: ORIGIN_INST_SCRATCH,
+        instruction_id: 0u32,
+        operand: 0u16,
+        source_value: 0u64,
+        slot_id: 0u64,
+        byte_offset: 0u32,
+        spill_victim_reg: 0u32
+    }
+}
+
+public machine empty_vreg(
+) -> SynthVreg {
+    SynthVreg {
+        present: false,
+        id: 0u32,
+        scalar_type_tag: 0u64,
+        reg_class: 0u32,
+        origin: empty_origin(),
+        has_def_site: false,
+        def_site: 0u32
+    }
+}
+
+public machine empty_inst(
+) -> SynthInst {
+    SynthInst {
+        present: false,
+        id: 0u32,
+        kind: SYNTH_INST_NONE,
+        slot_id: 0u32,
+        operand_len: 0u8,
+        op0: 0u32,
+        op1: 0u32
+    }
+}
+
+machine err_reload(
+    status: u8,
+    next_inst: u32,
+    next_reg: u32
+) -> ReloadSynthesis {
+    ReloadSynthesis {
+        status: status,
+        next_instruction: next_inst,
+        next_register: next_reg,
+        address_register: empty_vreg(),
+        address_scratch: empty_vreg(),
+        carrier_register: empty_vreg(),
+        reload_register: empty_vreg(),
+        address_inst: empty_inst(),
+        load_inst: empty_inst(),
+        convert_inst: empty_inst(),
+        stream_reg_count: 0u8,
+        stream_reg_ids: [0u32, 0u32, 0u32, 0u32],
+        stream_inst_count: 0u8,
+        stream_inst_ids: [0u32, 0u32, 0u32]
+    }
+}
+
+machine err_store(
+    status: u8,
+    next_inst: u32,
+    next_reg: u32
+) -> StoreSynthesis {
+    StoreSynthesis {
+        status: status,
+        next_instruction: next_inst,
+        next_register: next_reg,
+        carrier_register: empty_vreg(),
+        address_scratch: empty_vreg(),
+        address_register: empty_vreg(),
+        convert_inst: empty_inst(),
+        address_inst: empty_inst(),
+        store_inst: empty_inst(),
+        stream_reg_count: 0u8,
+        stream_reg_ids: [0u32, 0u32, 0u32],
+        stream_inst_count: 0u8,
+        stream_inst_ids: [0u32, 0u32, 0u32]
+    }
+}
+
+public machine restated_origin(
+    lineage: VictimLineageSpec,
+    instruction_id: u32,
+    operand: u16
+) -> RestatedOriginSpec {
+    match {
+        lineage.kind == LINEAGE_SCALAR ->
+            RestatedOriginSpec {
+                kind: ORIGIN_INST_RESULT,
+                instruction_id: instruction_id,
+                operand: 0u16,
+                source_value: lineage.source_value,
+                slot_id: 0u64,
+                byte_offset: 0u32,
+                spill_victim_reg: 0u32
+            },
+        lineage.kind == LINEAGE_STRUCTURAL ->
+            RestatedOriginSpec {
+                kind: ORIGIN_STRUCTURAL_OBS,
+                instruction_id: instruction_id,
+                operand: 0u16,
+                source_value: 0u64,
+                slot_id: lineage.slot_id,
+                byte_offset: lineage.byte_offset,
+                spill_victim_reg: 0u32
+            },
+        _ ->
+            RestatedOriginSpec {
+                kind: ORIGIN_INST_SCRATCH,
+                instruction_id: instruction_id,
+                operand: operand,
+                source_value: 0u64,
+                slot_id: 0u64,
+                byte_offset: 0u32,
+                spill_victim_reg: 0u32
+            }
+    }
+}
+
+public machine fresh_u32(
+    next: u32
+) -> FreshU32 {
+    match next == |core|::U32_MAX_VAL {
+        true -> FreshU32 { ok: false, value: 0u32, next: next },
+        false -> FreshU32 { ok: true, value: next, next: next + 1u32 }
+    }
+}
+
+public machine operand_pair(
+    first: u32,
+    has_second: bool,
+    second: u32
+) -> OperandPair {
+    match has_second {
+        true -> OperandPair { len: 2u8, op0: first, op1: second },
+        false -> OperandPair { len: 1u8, op0: first, op1: first }
+    }
+}
+
+machine maybe_fresh(
+    need: bool,
+    next: u32
+) -> FreshU32 {
+    match need {
+        false -> FreshU32 { ok: true, value: 0u32, next: next },
+        true -> fresh_u32(next)
+    }
+}
+
+machine spill_address_origin(
+    inst_id: u32,
+    victim_reg: u32
+) -> RestatedOriginSpec {
+    RestatedOriginSpec {
+        kind: ORIGIN_SPILL_ADDRESS,
+        instruction_id: inst_id,
+        operand: 0u16,
+        source_value: 0u64,
+        slot_id: 0u64,
+        byte_offset: 0u32,
+        spill_victim_reg: victim_reg
+    }
+}
+
+machine scratch_origin(
+    inst_id: u32,
+    operand: u16
+) -> RestatedOriginSpec {
+    RestatedOriginSpec {
+        kind: ORIGIN_INST_SCRATCH,
+        instruction_id: inst_id,
+        operand: operand,
+        source_value: 0u64,
+        slot_id: 0u64,
+        byte_offset: 0u32,
+        spill_victim_reg: 0u32
+    }
+}
+
+data Stream4 [copy] {
+    count: u8;
+    ids: [u32; 4];
+}
+
+data Stream3 [copy] {
+    count: u8;
+    ids: [u32; 3];
+}
+
+machine stream4_push(
+    s: Stream4,
+    cond: bool,
+    val: u32
+) -> Stream4 {
+    match cond {
+        false -> s,
+        true ->
+            match {
+                s.count == 0u8 -> Stream4 {
+                        count: 1u8,
+                        ids: [val, s.ids[1u64], s.ids[2u64], s.ids[3u64]]
+                    },
+                s.count == 1u8 -> Stream4 {
+                        count: 2u8,
+                        ids: [s.ids[0u64], val, s.ids[2u64], s.ids[3u64]]
+                    },
+                s.count == 2u8 -> Stream4 {
+                        count: 3u8,
+                        ids: [s.ids[0u64], s.ids[1u64], val, s.ids[3u64]]
+                    },
+                s.count == 3u8 -> Stream4 {
+                        count: 4u8,
+                        ids: [s.ids[0u64], s.ids[1u64], s.ids[2u64], val]
+                    },
+                _ -> s
+            }
+    }
+}
+
+machine stream3_push(
+    s: Stream3,
+    cond: bool,
+    val: u32
+) -> Stream3 {
+    match cond {
+        false -> s,
+        true ->
+            match {
+                s.count == 0u8 -> Stream3 { count: 1u8, ids: [val, s.ids[1u64], s.ids[2u64]] },
+                s.count == 1u8 -> Stream3 { count: 2u8, ids: [s.ids[0u64], val, s.ids[2u64]] },
+                s.count == 2u8 -> Stream3 { count: 3u8, ids: [s.ids[0u64], s.ids[1u64], val] },
+                _ -> s
+            }
+    }
+}
+
+public machine synthesize_reload(
+    spec: SpillAdmissionSpec,
+    slot_id: u32,
+    victim_reg: u32,
+    next_inst: u32,
+    next_reg: u32
+) -> ReloadSynthesis {
+    let direct: bool = spec.direct_frame_load;
+    match direct && (spec.width == |core|::SPILL_WIDTH_PACKED256 || spec.width == |core|::SPILL_WIDTH_PACKED512) {
+        true -> err_reload(ADM_ERR_UNSUPPORTED_DIRECT_WIDE, next_inst, next_reg),
+        false -> {
+            let need_addr: bool = !direct;
+            let need_conv: bool = spec.has_bits_conversion;
+            let need_scratch: bool = direct && (spec.width == |core|::SPILL_WIDTH_PACKED128 || spec.direct_float_frame) && spec.load_has_op1;
+
+            let i_addr: FreshU32 = maybe_fresh(need_addr, next_inst);
+            let i_load: FreshU32 = match i_addr.ok {
+                false -> FreshU32 { ok: false, value: 0u32, next: i_addr.next },
+                true -> fresh_u32(i_addr.next)
+            };
+            let i_conv: FreshU32 = match i_load.ok {
+                false -> FreshU32 { ok: false, value: 0u32, next: i_load.next },
+                true -> maybe_fresh(need_conv, i_load.next)
+            };
+            let r_addr: FreshU32 = match i_conv.ok {
+                false -> FreshU32 { ok: false, value: 0u32, next: next_reg },
+                true -> maybe_fresh(need_addr, next_reg)
+            };
+            let r_carr: FreshU32 = match r_addr.ok {
+                false -> FreshU32 { ok: false, value: 0u32, next: r_addr.next },
+                true -> maybe_fresh(need_conv, r_addr.next)
+            };
+            let r_reload: FreshU32 = match r_carr.ok {
+                false -> FreshU32 { ok: false, value: 0u32, next: r_carr.next },
+                true -> fresh_u32(r_carr.next)
+            };
+            let r_scratch: FreshU32 = match r_reload.ok {
+                false -> FreshU32 { ok: false, value: 0u32, next: r_reload.next },
+                true -> maybe_fresh(need_scratch, r_reload.next)
+            };
+            match r_scratch.ok {
+                false -> err_reload(ADM_ERR_IDENTITY_OVERFLOW, next_inst, next_reg),
+                true -> {
+                    let loaded_reg: u32 = match need_conv {
+                        true -> r_carr.value,
+                        false -> r_reload.value
+                    };
+                    let restating_inst: u32 = match need_conv {
+                        true -> i_conv.value,
+                        false -> i_load.value
+                    };
+                    let loaded_op: u16 = match direct {
+                        true -> spec.load_op0_ordinal,
+                        false -> spec.load_op1_ordinal
+                    };
+                    let restated_op: u16 = match need_conv {
+                        true -> spec.from_bits_op1_ordinal,
+                        false -> loaded_op
+                    };
+                    let load_kind: u8 = match direct {
+                        true ->
+                            match {
+                                spec.width == |core|::SPILL_WIDTH_WORD && spec.direct_float_frame -> SYNTH_INST_LOAD_FLOAT64_FRAME,
+                                spec.width == |core|::SPILL_WIDTH_WORD -> SYNTH_INST_LOAD64_FRAME,
+                                _ -> SYNTH_INST_PACKED_LOAD128_FRAME
+                            },
+                        false ->
+                            match {
+                                spec.width == |core|::SPILL_WIDTH_WORD -> SYNTH_INST_LOAD64,
+                                spec.width == |core|::SPILL_WIDTH_PACKED128 -> SYNTH_INST_PACKED_LOAD128,
+                                spec.width == |core|::SPILL_WIDTH_PACKED256 -> SYNTH_INST_PACKED_LOAD256,
+                                _ -> SYNTH_INST_PACKED_LOAD512
+                            }
+                    };
+                    let load_ops: OperandPair = match direct {
+                        true ->
+                            match spec.width == |core|::SPILL_WIDTH_WORD && !spec.direct_float_frame {
+                                true -> operand_pair(loaded_reg, false, 0u32),
+                                false -> operand_pair(loaded_reg, need_scratch, r_scratch.value)
+                            },
+                        false -> operand_pair(r_addr.value, true, loaded_reg)
+                    };
+                    let addr_vreg: SynthVreg = match need_addr {
+                        false -> empty_vreg(),
+                        true ->
+                            SynthVreg {
+                                present: true,
+                                id: r_addr.value,
+                                scalar_type_tag: spec.address_scalar_type,
+                                reg_class: spec.carrier_class,
+                                origin: spill_address_origin(i_addr.value, victim_reg),
+                                has_def_site: false,
+                                def_site: 0u32
+                            }
+                    };
+                    let scratch_vreg: SynthVreg = match need_scratch {
+                        false -> empty_vreg(),
+                        true ->
+                            SynthVreg {
+                                present: true,
+                                id: r_scratch.value,
+                                scalar_type_tag: spec.address_scalar_type,
+                                reg_class: spec.load_op1_class,
+                                origin: scratch_origin(i_load.value, spec.load_op1_ordinal),
+                                has_def_site: false,
+                                def_site: 0u32
+                            }
+                    };
+                    let carr_vreg: SynthVreg = match need_conv {
+                        false -> empty_vreg(),
+                        true ->
+                            SynthVreg {
+                                present: true,
+                                id: r_carr.value,
+                                scalar_type_tag: spec.address_scalar_type,
+                                reg_class: spec.carrier_class,
+                                origin: restated_origin(spec.lineage, i_load.value, loaded_op),
+                                has_def_site: spec.victim_has_def_site,
+                                def_site: spec.victim_def_site
+                            }
+                    };
+                    let rel_vreg: SynthVreg = SynthVreg {
+                        present: true,
+                        id: r_reload.value,
+                        scalar_type_tag: spec.victim_scalar_type,
+                        reg_class: spec.victim_class,
+                        origin: restated_origin(spec.lineage, restating_inst, restated_op),
+                        has_def_site: spec.victim_has_def_site,
+                        def_site: spec.victim_def_site
+                    };
+                    let addr_inst: SynthInst = match need_addr {
+                        false -> empty_inst(),
+                        true ->
+                            SynthInst {
+                                present: true,
+                                id: i_addr.value,
+                                kind: SYNTH_INST_FRAME_ADDRESS,
+                                slot_id: slot_id,
+                                operand_len: 1u8,
+                                op0: r_addr.value,
+                                op1: 0u32
+                            }
+                    };
+                    let load_inst: SynthInst = SynthInst {
+                        present: true,
+                        id: i_load.value,
+                        kind: load_kind,
+                        slot_id: match direct {
+                            true -> slot_id,
+                            false -> 0u32
+                        },
+                        operand_len: load_ops.len,
+                        op0: load_ops.op0,
+                        op1: load_ops.op1
+                    };
+                    let conv_inst: SynthInst = match need_conv {
+                        false -> empty_inst(),
+                        true ->
+                            SynthInst {
+                                present: true,
+                                id: i_conv.value,
+                                kind: SYNTH_INST_CONVERT_FROM_BITS,
+                                slot_id: 0u32,
+                                operand_len: 2u8,
+                                op0: loaded_reg,
+                                op1: r_reload.value
+                            }
+                    };
+                    // Stream order: regs = [addr?, carrier?, reload, scratch?], insts = [addr?, load, conv?].
+                    let sr0: Stream4 = Stream4 { count: 0u8, ids: [0u32, 0u32, 0u32, 0u32] };
+                    let sr1: Stream4 = stream4_push(sr0, need_addr, r_addr.value);
+                    let sr2: Stream4 = stream4_push(sr1, need_conv, r_carr.value);
+                    let sr3: Stream4 = stream4_push(sr2, true, r_reload.value);
+                    let sr4: Stream4 = stream4_push(sr3, need_scratch, r_scratch.value);
+
+                    let si0: Stream3 = Stream3 { count: 0u8, ids: [0u32, 0u32, 0u32] };
+                    let si1: Stream3 = stream3_push(si0, need_addr, i_addr.value);
+                    let si2: Stream3 = stream3_push(si1, true, i_load.value);
+                    let si3: Stream3 = stream3_push(si2, need_conv, i_conv.value);
+
+                    ReloadSynthesis {
+                        status: ADM_OK,
+                        next_instruction: i_conv.next,
+                        next_register: r_scratch.next,
+                        address_register: addr_vreg,
+                        address_scratch: scratch_vreg,
+                        carrier_register: carr_vreg,
+                        reload_register: rel_vreg,
+                        address_inst: addr_inst,
+                        load_inst: load_inst,
+                        convert_inst: conv_inst,
+                        stream_reg_count: sr4.count,
+                        stream_reg_ids: sr4.ids,
+                        stream_inst_count: si3.count,
+                        stream_inst_ids: si3.ids
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine synthesize_store(
+    spec: SpillAdmissionSpec,
+    slot_id: u32,
+    stored_reg: u32,
+    next_inst: u32,
+    next_reg: u32
+) -> StoreSynthesis {
+    match |core|::spill_width_is_packed(spec.width) {
+        true ->
+            match spec.direct_frame_store {
+                true -> {
+                    let i_store: FreshU32 = fresh_u32(next_inst);
+                    let r_scratch: FreshU32 = match i_store.ok {
+                        false -> FreshU32 { ok: false, value: 0u32, next: next_reg },
+                        true -> maybe_fresh(spec.store_has_op1, next_reg)
+                    };
+                    match r_scratch.ok {
+                        false -> err_store(ADM_ERR_IDENTITY_OVERFLOW, next_inst, next_reg),
+                        true -> {
+                            let ops: OperandPair = operand_pair(stored_reg, spec.store_has_op1, r_scratch.value);
+                            let scratch_vreg: SynthVreg = match spec.store_has_op1 {
+                                false -> empty_vreg(),
+                                true ->
+                                    SynthVreg {
+                                        present: true,
+                                        id: r_scratch.value,
+                                        scalar_type_tag: spec.address_scalar_type,
+                                        reg_class: spec.store_op1_class,
+                                        origin: scratch_origin(i_store.value, spec.store_op1_ordinal),
+                                        has_def_site: false,
+                                        def_site: 0u32
+                                    }
+                            };
+                            let s_inst: SynthInst = SynthInst {
+                                present: true,
+                                id: i_store.value,
+                                kind: SYNTH_INST_PACKED_STORE128_FRAME,
+                                slot_id: slot_id,
+                                operand_len: ops.len,
+                                op0: ops.op0,
+                                op1: ops.op1
+                            };
+                            let sr_count: u8 = match spec.store_has_op1 {
+                                true -> 1u8,
+                                false -> 0u8
+                            };
+                            let sr_ids: [u32; 3] = [r_scratch.value, 0u32, 0u32];
+                            StoreSynthesis {
+                                status: ADM_OK,
+                                next_instruction: i_store.next,
+                                next_register: r_scratch.next,
+                                carrier_register: empty_vreg(),
+                                address_scratch: scratch_vreg,
+                                address_register: empty_vreg(),
+                                convert_inst: empty_inst(),
+                                address_inst: empty_inst(),
+                                store_inst: s_inst,
+                                stream_reg_count: sr_count,
+                                stream_reg_ids: sr_ids,
+                                stream_inst_count: 1u8,
+                                stream_inst_ids: [i_store.value, 0u32, 0u32]
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let store_kind: u8 = match {
+                        spec.transfer_kind == TRANSFER_PACKED256_INDIRECT -> SYNTH_INST_PACKED_STORE256,
+                        spec.transfer_kind == TRANSFER_PACKED512_INDIRECT -> SYNTH_INST_PACKED_STORE512,
+                        spec.transfer_kind == TRANSFER_PACKED128_INDIRECT || spec.transfer_kind == TRANSFER_PACKED128_DIRECT_FRAME -> SYNTH_INST_PACKED_STORE128,
+                        _ -> SYNTH_INST_NONE
+                    };
+                    match store_kind == SYNTH_INST_NONE {
+                        true -> err_store(ADM_ERR_INVALID_TRANSFER_KIND, next_inst, next_reg),
+                        false -> {
+                            let i_addr: FreshU32 = fresh_u32(next_inst);
+                            let i_store: FreshU32 = match i_addr.ok {
+                                false -> FreshU32 { ok: false, value: 0u32, next: i_addr.next },
+                                true -> fresh_u32(i_addr.next)
+                            };
+                            let r_addr: FreshU32 = match i_store.ok {
+                                false -> FreshU32 { ok: false, value: 0u32, next: next_reg },
+                                true -> fresh_u32(next_reg)
+                            };
+                            match r_addr.ok {
+                                false -> err_store(ADM_ERR_IDENTITY_OVERFLOW, next_inst, next_reg),
+                                true -> {
+                                    let addr_vreg: SynthVreg = SynthVreg {
+                                        present: true,
+                                        id: r_addr.value,
+                                        scalar_type_tag: spec.address_scalar_type,
+                                        reg_class: spec.carrier_class,
+                                        origin: spill_address_origin(i_addr.value, spec.victim_id),
+                                        has_def_site: false,
+                                        def_site: 0u32
+                                    };
+                                    let addr_inst: SynthInst = SynthInst {
+                                        present: true,
+                                        id: i_addr.value,
+                                        kind: SYNTH_INST_FRAME_ADDRESS,
+                                        slot_id: slot_id,
+                                        operand_len: 1u8,
+                                        op0: r_addr.value,
+                                        op1: 0u32
+                                    };
+                                    let s_inst: SynthInst = SynthInst {
+                                        present: true,
+                                        id: i_store.value,
+                                        kind: store_kind,
+                                        slot_id: 0u32,
+                                        operand_len: 2u8,
+                                        op0: r_addr.value,
+                                        op1: stored_reg
+                                    };
+                                    StoreSynthesis {
+                                        status: ADM_OK,
+                                        next_instruction: i_store.next,
+                                        next_register: r_addr.next,
+                                        carrier_register: empty_vreg(),
+                                        address_scratch: empty_vreg(),
+                                        address_register: addr_vreg,
+                                        convert_inst: empty_inst(),
+                                        address_inst: addr_inst,
+                                        store_inst: s_inst,
+                                        stream_reg_count: 1u8,
+                                        stream_reg_ids: [r_addr.value, 0u32, 0u32],
+                                        stream_inst_count: 2u8,
+                                        stream_inst_ids: [i_addr.value, i_store.value, 0u32]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        false ->
+            match spec.direct_float_frame {
+                true -> {
+                    let i_store: FreshU32 = fresh_u32(next_inst);
+                    let r_scratch: FreshU32 = match i_store.ok {
+                        false -> FreshU32 { ok: false, value: 0u32, next: next_reg },
+                        true -> maybe_fresh(spec.store_has_op1, next_reg)
+                    };
+                    match r_scratch.ok {
+                        false -> err_store(ADM_ERR_IDENTITY_OVERFLOW, next_inst, next_reg),
+                        true -> {
+                            let ops: OperandPair = operand_pair(stored_reg, spec.store_has_op1, r_scratch.value);
+                            let scratch_vreg: SynthVreg = match spec.store_has_op1 {
+                                false -> empty_vreg(),
+                                true ->
+                                    SynthVreg {
+                                        present: true,
+                                        id: r_scratch.value,
+                                        scalar_type_tag: spec.address_scalar_type,
+                                        reg_class: spec.store_op1_class,
+                                        origin: scratch_origin(i_store.value, spec.store_op1_ordinal),
+                                        has_def_site: false,
+                                        def_site: 0u32
+                                    }
+                            };
+                            let s_inst: SynthInst = SynthInst {
+                                present: true,
+                                id: i_store.value,
+                                kind: SYNTH_INST_STORE_FLOAT64_FRAME,
+                                slot_id: slot_id,
+                                operand_len: ops.len,
+                                op0: ops.op0,
+                                op1: ops.op1
+                            };
+                            let sr_count: u8 = match spec.store_has_op1 {
+                                true -> 1u8,
+                                false -> 0u8
+                            };
+                            StoreSynthesis {
+                                status: ADM_OK,
+                                next_instruction: i_store.next,
+                                next_register: r_scratch.next,
+                                carrier_register: empty_vreg(),
+                                address_scratch: scratch_vreg,
+                                address_register: empty_vreg(),
+                                convert_inst: empty_inst(),
+                                address_inst: empty_inst(),
+                                store_inst: s_inst,
+                                stream_reg_count: sr_count,
+                                stream_reg_ids: [r_scratch.value, 0u32, 0u32],
+                                stream_inst_count: 1u8,
+                                stream_inst_ids: [i_store.value, 0u32, 0u32]
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let need_conv: bool = spec.has_bits_conversion;
+                    let i_conv: FreshU32 = maybe_fresh(need_conv, next_inst);
+                    let i_store: FreshU32 = match i_conv.ok {
+                        false -> FreshU32 { ok: false, value: 0u32, next: i_conv.next },
+                        true -> fresh_u32(i_conv.next)
+                    };
+                    let r_carr: FreshU32 = match i_store.ok {
+                        false -> FreshU32 { ok: false, value: 0u32, next: next_reg },
+                        true -> maybe_fresh(need_conv, next_reg)
+                    };
+                    let r_scratch: FreshU32 = match r_carr.ok {
+                        false -> FreshU32 { ok: false, value: 0u32, next: r_carr.next },
+                        true -> maybe_fresh(spec.store_has_op1, r_carr.next)
+                    };
+                    match r_scratch.ok {
+                        false -> err_store(ADM_ERR_IDENTITY_OVERFLOW, next_inst, next_reg),
+                        true -> {
+                            let eff_stored: u32 = match need_conv {
+                                true -> r_carr.value,
+                                false -> stored_reg
+                            };
+                            let ops: OperandPair = operand_pair(eff_stored, spec.store_has_op1, r_scratch.value);
+                            let carr_vreg: SynthVreg = match need_conv {
+                                false -> empty_vreg(),
+                                true ->
+                                    SynthVreg {
+                                        present: true,
+                                        id: r_carr.value,
+                                        scalar_type_tag: spec.address_scalar_type,
+                                        reg_class: spec.carrier_class,
+                                        origin: restated_origin(spec.lineage, i_conv.value, spec.to_bits_op1_ordinal),
+                                        has_def_site: spec.victim_has_def_site,
+                                        def_site: spec.victim_def_site
+                                    }
+                            };
+                            let scratch_vreg: SynthVreg = match spec.store_has_op1 {
+                                false -> empty_vreg(),
+                                true ->
+                                    SynthVreg {
+                                        present: true,
+                                        id: r_scratch.value,
+                                        scalar_type_tag: spec.address_scalar_type,
+                                        reg_class: spec.store_op1_class,
+                                        origin: scratch_origin(i_store.value, spec.store_op1_ordinal),
+                                        has_def_site: false,
+                                        def_site: 0u32
+                                    }
+                            };
+                            let c_inst: SynthInst = match need_conv {
+                                false -> empty_inst(),
+                                true ->
+                                    SynthInst {
+                                        present: true,
+                                        id: i_conv.value,
+                                        kind: SYNTH_INST_CONVERT_TO_BITS,
+                                        slot_id: 0u32,
+                                        operand_len: 2u8,
+                                        op0: stored_reg,
+                                        op1: eff_stored
+                                    }
+                            };
+                            let s_inst: SynthInst = SynthInst {
+                                present: true,
+                                id: i_store.value,
+                                kind: SYNTH_INST_STORE64,
+                                slot_id: slot_id,
+                                operand_len: ops.len,
+                                op0: ops.op0,
+                                op1: ops.op1
+                            };
+                            // Stream order: regs = [carrier?, scratch?], insts = [conv?, store].
+                            let sr0: Stream3 = Stream3 { count: 0u8, ids: [0u32, 0u32, 0u32] };
+                            let sr1: Stream3 = stream3_push(sr0, need_conv, r_carr.value);
+                            let sr2: Stream3 = stream3_push(sr1, spec.store_has_op1, r_scratch.value);
+                            let si0: Stream3 = Stream3 { count: 0u8, ids: [0u32, 0u32, 0u32] };
+                            let si1: Stream3 = stream3_push(si0, need_conv, i_conv.value);
+                            let si2: Stream3 = stream3_push(si1, true, i_store.value);
+                            StoreSynthesis {
+                                status: ADM_OK,
+                                next_instruction: i_store.next,
+                                next_register: r_scratch.next,
+                                carrier_register: carr_vreg,
+                                address_scratch: scratch_vreg,
+                                address_register: empty_vreg(),
+                                convert_inst: c_inst,
+                                address_inst: empty_inst(),
+                                store_inst: s_inst,
+                                stream_reg_count: sr2.count,
+                                stream_reg_ids: sr2.ids,
+                                stream_inst_count: si2.count,
+                                stream_inst_ids: si2.ids
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
