@@ -904,3 +904,36 @@ public machine test_wired_stage00_admit_pipeline_positive_and_fail_closed(
     require_ok(dup_fn == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
     require_ok(!bufs.abstract_program.admitted);
 }
+
+public machine test_wired_stage00_remaining_five_subpackages()
+    satisfies AdmitLoweringTests::run
+    crashes? Trap
+{
+    // 1. admit_abstract_lowering: single atomic write collapses cleanly; unknown reaching fact refuses.
+    let single_write: [|s0_al|::ReachingFact; 1] = [|s0_al|::ReachingFact { kind: |s0_al|::REACHING_ATOMIC, op_id: 7u32 }];
+    let edge_ok: |s0_al|::ResidencyEdgeSummary = |ae|::stage00_collapse_residency_edge(true, @single_write[..]);
+    require_ok(edge_ok.edge_kind == |s0_al|::EDGE_WRITE && edge_ok.single_op_id == 7u32 && edge_ok.source_count == 1u64);
+    let unknown_fact: [|s0_al|::ReachingFact; 1] = [|s0_al|::ReachingFact { kind: |s0_al|::REACHING_UNKNOWN, op_id: 0u32 }];
+    let edge_bad: |s0_al|::ResidencyEdgeSummary = |ae|::stage00_collapse_residency_edge(true, @unknown_fact[..]);
+    require_ok(edge_bad.edge_kind == |s0_al|::EDGE_ERROR);
+
+    // 2. admit_calling_policy_plans: x86-64 supervisor syscall accepted; Wasm syscall refused.
+    let ctrl_ok: u32 = |ae|::stage00_check_binding_entry_control(|s0_cpp|::BINDING_SYSCALL, |s0_cpp|::ARCH_X86_64, |s0_cpp|::CTRL_SUPERVISOR_X86_RAX, 0u32);
+    require_ok(ctrl_ok == |s0_cpp|::CTRL_OK);
+    let ctrl_wasm: u32 = |ae|::stage00_check_binding_entry_control(|s0_cpp|::BINDING_SYSCALL, |s0_cpp|::ARCH_WASM, |s0_cpp|::CTRL_SUPERVISOR_X86_RAX, 0u32);
+    require_ok(ctrl_wasm == |s0_cpp|::CTRL_WASM_SYSCALL_UNSUPPORTED);
+
+    // 3. admit_calling_policy_selection: empty requests pass without metadata; non-empty without metadata fails closed.
+    require_ok(|ae|::stage00_validate_calling_policy_custody(0u64, false, false) == |s0_cps|::CALLING_CUSTODY_OK);
+    require_ok(|ae|::stage00_validate_calling_policy_custody(1u64, true, true) == |s0_cps|::CALLING_CUSTODY_OK);
+    require_ok(|ae|::stage00_validate_calling_policy_custody(1u64, false, true) == |s0_cps|::CALLING_CUSTODY_ERR_MISSING_METADATA);
+    require_ok(|ae|::stage00_validate_calling_policy_custody(1u64, true, false) == |s0_cps|::CALLING_CUSTODY_ERR_INVALID_CUSTODY);
+
+    // 4. admit_machine_and_scalar_lowering: matching scalar return admitted; unit return from scalar machine refused.
+    require_ok(|ae|::stage00_check_return_terminator_kind(|s0_msl|::MACHINE_RESULT_SCALAR, |s0_msl|::MACHINE_RESULT_SCALAR) == |s0_msl|::TERMINATOR_OK);
+    require_ok(|ae|::stage00_check_return_terminator_kind(|s0_msl|::MACHINE_RESULT_SCALAR, |s0_msl|::MACHINE_RESULT_UNIT) == |s0_msl|::TERMINATOR_RETURN_MISMATCH);
+
+    // 5. admit_storage_lowering: mutable borrow admits shared requirement; shared borrow refuses mutable requirement.
+    require_ok(|ae|::stage00_access_admits_referent(|s0_sl|::ACCESS_SHARED_BORROW, |s0_sl|::ACCESS_MUTABLE_BORROW));
+    require_ok(!|ae|::stage00_access_admits_referent(|s0_sl|::ACCESS_MUTABLE_BORROW, |s0_sl|::ACCESS_SHARED_BORROW));
+}
