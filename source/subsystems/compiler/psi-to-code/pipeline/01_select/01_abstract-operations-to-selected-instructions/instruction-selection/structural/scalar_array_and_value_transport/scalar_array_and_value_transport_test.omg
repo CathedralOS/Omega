@@ -1,4 +1,5 @@
 use scalar_array_and_value_transport.omg as svt;
+use scalar_array_lowering.omg as sal;
 
 public trait ScalarArrayAndValueTransportTests {
     machine run()
@@ -224,4 +225,479 @@ public machine test_scalar_array_and_value_transport_fail_closed_soundness()
     mutable worklist: [u32; 4];
     let ovf_count: u64 = |svt|::compute_required_values_bitset(@roots[..], @ovf_deps[..], @mutable words[..], @mutable worklist[..]);
     require_true(ovf_count == 0u64 && words[0u64] == 0u64 && words[1u64] == 0u64);
+}
+
+machine insert_high_places_desc(
+    set: @mutable |sal|::ImmutableByteSeqSet,
+    remaining: u64
+) -> bool
+    requires remaining <= 36u64
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> true,
+        true -> {
+            let step: u64 = remaining - 1u64;
+            let place_id: u64 = 300u64 + step * 7u64;
+            let first: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(set, place_id);
+            let second: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(set, place_id);
+            match first.ok && first.inserted && second.ok && !second.inserted {
+                false -> false,
+                true -> insert_high_places_desc(set, step)
+            }
+        }
+    }
+}
+
+machine verify_high_places_asc(
+    set: @|sal|::ImmutableByteSeqSet,
+    step: u64
+) -> bool
+    requires step <= 36u64
+    terminates by 36u64 - step
+{
+    transition step < 36u64 {
+        false -> true,
+        true -> {
+            let place_id: u64 = 300u64 + step * 7u64;
+            match |sal|::immutable_byte_seq_set_contains(set, place_id) {
+                false -> false,
+                true -> verify_high_places_asc(set, step + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_immutable_byte_seq_set_dense_and_high_places()
+    satisfies ScalarArrayAndValueTransportTests::run
+    crashes? Trap
+{
+    mutable set: |sal|::ImmutableByteSeqSet = |sal|::immutable_byte_seq_set_new();
+    require_true(|sal|::immutable_byte_seq_set_is_empty(@set));
+
+    // Inline dense places (< 256): 1, 64, 255
+    let r1a: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(@mutable set, 1u64);
+    let r1b: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(@mutable set, 1u64);
+    require_true(r1a.ok && r1a.inserted && r1b.ok && !r1b.inserted && |sal|::immutable_byte_seq_set_contains(@set, 1u64));
+
+    let r64a: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(@mutable set, 64u64);
+    let r64b: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(@mutable set, 64u64);
+    require_true(r64a.ok && r64a.inserted && r64b.ok && !r64b.inserted && |sal|::immutable_byte_seq_set_contains(@set, 64u64));
+
+    let r255a: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(@mutable set, 255u64);
+    let r255b: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(@mutable set, 255u64);
+    require_true(r255a.ok && r255a.inserted && r255b.ok && !r255b.inserted && |sal|::immutable_byte_seq_set_contains(@set, 255u64));
+
+    require_true(!|sal|::immutable_byte_seq_set_is_empty(@set));
+    require_true(!set.has_overflow_slots);
+
+    // 36 high places (>= 256) trigger overflow hash table promotion and rehash.
+    require_true(insert_high_places_desc(@mutable set, 36u64));
+    require_true(set.has_overflow_slots);
+    require_true(set.overflow_len == 36u64);
+    require_true(verify_high_places_asc(@set, 0u64));
+    require_true(!|sal|::immutable_byte_seq_set_contains(@set, 9999u64));
+    require_true(!|sal|::immutable_byte_seq_set_contains(@set, 2u64));
+}
+
+machine make_empty_sa_row(
+) -> |sal|::SaInstructionRow {
+    |sal|::SaInstructionRow {
+        operation_id: 0u32,
+        has_result: false,
+        result_value_id: 0u32,
+        result_is_u8: false,
+        has_ownership: false,
+        kind: |sal|::SaInstructionKind::Other,
+        place_id: 0u64,
+        source_place_id: 0u64,
+        source_path_empty: true,
+        indices_empty: true,
+        byte_offset: 0u32,
+        constant_u64: 0u64,
+        index_value_id: 0u32,
+        length_value_id: 0u32,
+        elem_start: 0u64,
+        elem_len: 0u64,
+        unrestricted_multiplicity: true,
+        has_claims: false,
+        has_qual_establishments: false,
+        element_is_u8: false,
+        shape_byte_size: 0u64,
+        shape_alignment: 0u64,
+        is_immutable_result: true,
+        has_byte_literal: false
+    }
+}
+
+machine run_alias_analysis_case(
+    off0: u64,
+    off1: u64,
+    off2: u64,
+    off3: u64,
+    access: |sal|::SaStructuralAccess,
+    add_write_to_derived: bool
+) -> |sal|::ByteSliceArrayAliasPlan {
+    mutable params: [|sal|::SaStructuralParam; 1];
+    params[0u64] = |sal|::SaStructuralParam {
+        place_id: 1u64,
+        param_access: |sal|::SaStructuralAccess::Owned,
+        carrier: |sal|::SaByteSeqCarrier::BorrowedView,
+        has_carrier_access: true,
+        carrier_access: access
+    };
+    let func_param_vals: [u32; 1] = [999u32];
+
+    mutable rows: [|sal|::SaInstructionRow; 11];
+    // Row 0: subslice 1 -> 500 (tests high place ID propagation through ImmutableByteSeqSet)
+    rows[0u64] = make_empty_sa_row();
+    rows[0u64].operation_id = 1u32;
+    rows[0u64].kind = |sal|::SaInstructionKind::ByteSequenceSubslice;
+    rows[0u64].source_place_id = 1u64;
+    rows[0u64].place_id = 500u64;
+
+    // Rows 1..8: 4 (ConstantUnsigned, ByteSequenceRead) pairs reading from place 500.
+    rows[1u64] = make_empty_sa_row();
+    rows[1u64].operation_id = 10u32;
+    rows[1u64].has_result = true;
+    rows[1u64].result_value_id = 10u32;
+    rows[1u64].kind = |sal|::SaInstructionKind::ConstantUnsigned;
+    rows[1u64].constant_u64 = off0;
+
+    rows[2u64] = make_empty_sa_row();
+    rows[2u64].operation_id = 11u32;
+    rows[2u64].has_result = true;
+    rows[2u64].result_value_id = 11u32;
+    rows[2u64].result_is_u8 = true;
+    rows[2u64].kind = |sal|::SaInstructionKind::ByteSequenceRead;
+    rows[2u64].source_place_id = 500u64;
+    rows[2u64].index_value_id = 10u32;
+    rows[2u64].length_value_id = 1u32;
+
+    rows[3u64] = make_empty_sa_row();
+    rows[3u64].operation_id = 12u32;
+    rows[3u64].has_result = true;
+    rows[3u64].result_value_id = 12u32;
+    rows[3u64].kind = |sal|::SaInstructionKind::ConstantUnsigned;
+    rows[3u64].constant_u64 = off1;
+
+    rows[4u64] = make_empty_sa_row();
+    rows[4u64].operation_id = 13u32;
+    rows[4u64].has_result = true;
+    rows[4u64].result_value_id = 13u32;
+    rows[4u64].result_is_u8 = true;
+    rows[4u64].kind = |sal|::SaInstructionKind::ByteSequenceRead;
+    rows[4u64].source_place_id = 500u64;
+    rows[4u64].index_value_id = 12u32;
+    rows[4u64].length_value_id = 1u32;
+
+    rows[5u64] = make_empty_sa_row();
+    rows[5u64].operation_id = 14u32;
+    rows[5u64].has_result = true;
+    rows[5u64].result_value_id = 14u32;
+    rows[5u64].kind = |sal|::SaInstructionKind::ConstantUnsigned;
+    rows[5u64].constant_u64 = off2;
+
+    rows[6u64] = make_empty_sa_row();
+    rows[6u64].operation_id = 15u32;
+    rows[6u64].has_result = true;
+    rows[6u64].result_value_id = 15u32;
+    rows[6u64].result_is_u8 = true;
+    rows[6u64].kind = |sal|::SaInstructionKind::ByteSequenceRead;
+    rows[6u64].source_place_id = 500u64;
+    rows[6u64].index_value_id = 14u32;
+    rows[6u64].length_value_id = 1u32;
+
+    rows[7u64] = make_empty_sa_row();
+    rows[7u64].operation_id = 16u32;
+    rows[7u64].has_result = true;
+    rows[7u64].result_value_id = 16u32;
+    rows[7u64].kind = |sal|::SaInstructionKind::ConstantUnsigned;
+    rows[7u64].constant_u64 = off3;
+
+    rows[8u64] = make_empty_sa_row();
+    rows[8u64].operation_id = 17u32;
+    rows[8u64].has_result = true;
+    rows[8u64].result_value_id = 17u32;
+    rows[8u64].result_is_u8 = true;
+    rows[8u64].kind = |sal|::SaInstructionKind::ByteSequenceRead;
+    rows[8u64].source_place_id = 500u64;
+    rows[8u64].index_value_id = 16u32;
+    rows[8u64].length_value_id = 1u32;
+
+    // Row 9: EstablishScalarArray [u8; 4] from elements [11, 13, 15, 17].
+    rows[9u64] = make_empty_sa_row();
+    rows[9u64].operation_id = 30u32;
+    rows[9u64].kind = |sal|::SaInstructionKind::EstablishScalarArray;
+    rows[9u64].place_id = 2u64;
+    rows[9u64].elem_start = 0u64;
+    rows[9u64].elem_len = 4u64;
+    rows[9u64].element_is_u8 = true;
+    rows[9u64].shape_byte_size = 4u64;
+    rows[9u64].shape_alignment = 1u64;
+
+    // Row 10: optional write to derived place 500.
+    rows[10u64] = make_empty_sa_row();
+    rows[10u64].operation_id = 31u32;
+    match add_write_to_derived {
+        true -> {
+            rows[10u64].kind = |sal|::SaInstructionKind::ByteSequenceWrite;
+            rows[10u64].place_id = 500u64;
+        },
+        false -> {}
+    };
+
+    let blocks: [|sal|::SaBlockSpan; 1] = [|sal|::SaBlockSpan { inst_start: 0u64, inst_len: 11u64 }];
+    let elem_pool: [u32; 4] = [11u32, 13u32, 15u32, 17u32];
+
+    |sal|::analyze_byte_slice_array_aliases(true, @params[..], @func_param_vals[..], @blocks[..], @rows[..], @elem_pool[..])
+}
+
+public machine test_byte_slice_array_alias_plan_full_analysis()
+    satisfies ScalarArrayAndValueTransportTests::run
+    crashes? Trap
+{
+    // Positive: contiguous offsets [4, 5, 6, 7] on shared `@[u8]` subslice alias cleanly
+    // and mark all 4 ByteSequenceRead operations as elidable.
+    let plan: |sal|::ByteSliceArrayAliasPlan = run_alias_analysis_case(4u64, 5u64, 6u64, 7u64, |sal|::SaStructuralAccess::SharedBorrow, false);
+    require_true(|sal|::plan_is_aliased_array(@plan, 30u32));
+    let lk: |sal|::ByteSliceAliasLookup = |sal|::plan_lookup_alias(@plan, 30u32);
+    require_true(lk.found && lk.alias.operation_id == 30u32 && lk.alias.sequence_place_id == 500u64 && lk.alias.base_offset == 4u32);
+    require_true(|sal|::plan_is_elidable_read(@plan, 11u32));
+    require_true(|sal|::plan_is_elidable_read(@plan, 13u32));
+    require_true(|sal|::plan_is_elidable_read(@plan, 15u32));
+    require_true(|sal|::plan_is_elidable_read(@plan, 17u32));
+    require_true(!|sal|::plan_is_elidable_read(@plan, 10u32));
+
+    // Negative: non-contiguous offsets [0, 2, 1, 3] must not alias.
+    let reordered: |sal|::ByteSliceArrayAliasPlan = run_alias_analysis_case(0u64, 2u64, 1u64, 3u64, |sal|::SaStructuralAccess::SharedBorrow, false);
+    require_true(!|sal|::plan_is_aliased_array(@reordered, 30u32));
+    require_true(!|sal|::plan_is_elidable_read(@reordered, 11u32));
+
+    // Negative: mutable `@mutable [u8]` slice must not alias.
+    let mut_plan: |sal|::ByteSliceArrayAliasPlan = run_alias_analysis_case(0u64, 1u64, 2u64, 3u64, |sal|::SaStructuralAccess::MutableBorrow, false);
+    require_true(!|sal|::plan_is_aliased_array(@mut_plan, 30u32));
+
+    // Negative: ByteSequenceWrite to derived subslice place 500 fails closed.
+    let written_plan: |sal|::ByteSliceArrayAliasPlan = run_alias_analysis_case(0u64, 1u64, 2u64, 3u64, |sal|::SaStructuralAccess::SharedBorrow, true);
+    require_true(!|sal|::plan_is_aliased_array(@written_plan, 30u32));
+}
+
+public machine test_scalar_array_establish_pooled_unpooled_aliased_and_wide()
+    satisfies ScalarArrayAndValueTransportTests::run
+    crashes? Trap
+{
+    let empty_plan: |sal|::ByteSliceArrayAliasPlan = |sal|::byte_slice_alias_plan_empty();
+    let elems2: [u32; 2] = [1u32, 2u32];
+
+    // 1. Pooled constant [u32; 2]: emits single ImageAddressByteLiteral, zero local slots.
+    mutable st_pool: |sal|::SaEmitState = |sal|::sa_emit_state_new();
+    let pooled_in: |sal|::SaEstablishInput = |sal|::SaEstablishInput {
+        operation_id: 10u32,
+        established_place_id: 1u64,
+        shape_byte_size: 8u32,
+        shape_alignment: 4u16,
+        element_scalar_type_id: 32u32,
+        element_byte_stride: 4u32,
+        element_scalar_width: 4u32,
+        unsliced_payload_offset: 0u32,
+        work_count: 1u32,
+        literal: |sal|::SaByteLiteral {
+            present: true,
+            place_id: 1u64,
+            byte_len: 8u32,
+            alignment: 4u16
+        }
+    };
+    let r_pool: |sal|::SaEstablishStatus = |sal|::emit_scalar_array_establish(pooled_in, @elems2[..], @empty_plan, @mutable st_pool);
+    require_true(
+        match r_pool {
+            |sal|::SaEstablishStatus::Ok -> true,
+            _ -> false
+        }
+    );
+    require_true(st_pool.local_slot_len == 0u64 && st_pool.inst_len == 1u64 && st_pool.pointer_len == 1u64);
+    require_true(
+        match st_pool.insts[0u64].kind {
+            |sal|::SaEmittedKind::ImageAddressByteLiteral ->
+                st_pool.insts[0u64].operation_id == 10u32 && st_pool.insts[0u64].place_id == 1u64 && st_pool.insts[0u64].constraint_key == 7u32,
+            _ -> false
+        }
+    );
+
+    // Negative twin: pooled literal alignment below shape alignment fails closed.
+    mutable bad_pool_in: |sal|::SaEstablishInput = pooled_in;
+    bad_pool_in.literal.alignment = 2u16;
+    mutable st_bad_pool: |sal|::SaEmitState = |sal|::sa_emit_state_new();
+    require_true(
+        match |sal|::emit_scalar_array_establish(bad_pool_in, @elems2[..], @empty_plan, @mutable st_bad_pool) {
+            |sal|::SaEstablishStatus::CustodyError -> true,
+            _ -> false
+        }
+    );
+
+    // 2. Unpooled [u32; 2]: allocates 1 local slot, emits FrameAddress + 2 displaced Stores.
+    mutable st_unpooled: |sal|::SaEmitState = |sal|::sa_emit_state_new();
+    st_unpooled.values[0u64] = |sal|::SaValueBinding {
+        value_id: 1u32,
+        is_wide: false,
+        reg_or_slot: 10u32,
+        scalar_type_id: 32u32
+    };
+    st_unpooled.values[1u64] = |sal|::SaValueBinding {
+        value_id: 2u32,
+        is_wide: false,
+        reg_or_slot: 11u32,
+        scalar_type_id: 32u32
+    };
+    st_unpooled.value_len = 2u64;
+    mutable unpooled_in: |sal|::SaEstablishInput = pooled_in;
+    unpooled_in.literal.present = false;
+    require_true(
+        match |sal|::emit_scalar_array_establish(unpooled_in, @elems2[..], @empty_plan, @mutable st_unpooled) {
+            |sal|::SaEstablishStatus::Ok -> true,
+            _ -> false
+        }
+    );
+    require_true(st_unpooled.local_slot_len == 1u64 && st_unpooled.inst_len == 3u64 && st_unpooled.pointer_len == 1u64);
+    require_true(
+        match st_unpooled.insts[0u64].kind {
+            |sal|::SaEmittedKind::FrameAddress -> st_unpooled.insts[0u64].byte_width == 8u32 && st_unpooled.insts[0u64].is_write,
+            _ -> false
+        }
+    );
+    require_true(
+        match st_unpooled.insts[1u64].kind {
+            |sal|::SaEmittedKind::StoreScalarToPlace -> st_unpooled.insts[1u64].byte_offset == 0u32 && st_unpooled.insts[1u64].src_reg == 10u32,
+            _ -> false
+        }
+    );
+    require_true(
+        match st_unpooled.insts[2u64].kind {
+            |sal|::SaEmittedKind::StoreScalarToPlace -> st_unpooled.insts[2u64].byte_offset == 4u32 && st_unpooled.insts[2u64].src_reg == 11u32,
+            _ -> false
+        }
+    );
+
+    // Negative twin: scalar type mismatch fails closed with CustodyError.
+    st_unpooled.values[1u64].scalar_type_id = 64u32;
+    require_true(
+        match |sal|::emit_scalar_array_establish(unpooled_in, @elems2[..], @empty_plan, @mutable st_unpooled) {
+            |sal|::SaEstablishStatus::CustodyError -> true,
+            _ -> false
+        }
+    );
+
+    // 3. Contiguous byte-slice alias with TransportView + base_offset=4 -> ByteViewAddress + AddressOffset, 0 local slots.
+    let alias_plan: |sal|::ByteSliceArrayAliasPlan = run_alias_analysis_case(4u64, 5u64, 6u64, 7u64, |sal|::SaStructuralAccess::SharedBorrow, false);
+    mutable st_alias_view: |sal|::SaEmitState = |sal|::sa_emit_state_new();
+    st_alias_view.pointers[0u64] = |sal|::SaPointerBinding { place_id: 500u64, pointer_reg: 50u32 };
+    st_alias_view.pointer_len = 1u64;
+    st_alias_view.views[0u64] = |sal|::SaTransportView { place_id: 500u64, byte_offset_reg: 51u32 };
+    st_alias_view.view_len = 1u64;
+    let alias_in: |sal|::SaEstablishInput = |sal|::SaEstablishInput {
+        operation_id: 30u32,
+        established_place_id: 2u64,
+        shape_byte_size: 4u32,
+        shape_alignment: 1u16,
+        element_scalar_type_id: 8u32,
+        element_byte_stride: 1u32,
+        element_scalar_width: 1u32,
+        unsliced_payload_offset: 0u32,
+        work_count: 2u32,
+        literal: |sal|::SaByteLiteral {
+            present: false,
+            place_id: 0u64,
+            byte_len: 0u32,
+            alignment: 0u16
+        }
+    };
+    let elems4: [u32; 4] = [11u32, 13u32, 15u32, 17u32];
+    require_true(
+        match |sal|::emit_scalar_array_establish(alias_in, @elems4[..], @alias_plan, @mutable st_alias_view) {
+            |sal|::SaEstablishStatus::Ok -> true,
+            _ -> false
+        }
+    );
+    require_true(st_alias_view.local_slot_len == 0u64 && st_alias_view.inst_len == 2u64 && st_alias_view.pointer_len == 2u64);
+    require_true(
+        match st_alias_view.insts[0u64].kind {
+            |sal|::SaEmittedKind::ByteViewAddress -> st_alias_view.insts[0u64].src_reg == 50u32 && st_alias_view.insts[0u64].aux_reg == 51u32,
+            _ -> false
+        }
+    );
+    require_true(
+        match st_alias_view.insts[1u64].kind {
+            |sal|::SaEmittedKind::AddressOffset ->
+                st_alias_view.insts[1u64].byte_offset == 4u32 && st_alias_view.insts[1u64].src_reg == st_alias_view.insts[0u64].dst_reg,
+            _ -> false
+        }
+    );
+
+    // 4. Contiguous byte-slice alias with base_offset=0 and NO TransportView -> 0 insts, records pending_provenance.
+    let alias_plan_zero: |sal|::ByteSliceArrayAliasPlan = run_alias_analysis_case(0u64, 1u64, 2u64, 3u64, |sal|::SaStructuralAccess::SharedBorrow, false);
+    mutable st_alias_zero: |sal|::SaEmitState = |sal|::sa_emit_state_new();
+    st_alias_zero.pointers[0u64] = |sal|::SaPointerBinding { place_id: 500u64, pointer_reg: 50u32 };
+    st_alias_zero.pointer_len = 1u64;
+    require_true(
+        match |sal|::emit_scalar_array_establish(alias_in, @elems4[..], @alias_plan_zero, @mutable st_alias_zero) {
+            |sal|::SaEstablishStatus::Ok -> true,
+            _ -> false
+        }
+    );
+    require_true(st_alias_zero.local_slot_len == 0u64 && st_alias_zero.inst_len == 0u64);
+    require_true(st_alias_zero.pending_provenance_op_len == 1u64 && st_alias_zero.pending_provenance_ops[0u64] == 30u32 && st_alias_zero.pending_provenance_work_total == 2u64);
+    require_true(st_alias_zero.pointer_len == 2u64 && st_alias_zero.pointers[1u64].pointer_reg == 50u32);
+
+    // 5. Wide-integer [u128; 2]: allocates 1 local slot and emits 2 StoreWideToMemory at offsets 0 and 16.
+    mutable st_wide: |sal|::SaEmitState = |sal|::sa_emit_state_new();
+    st_wide.values[0u64] = |sal|::SaValueBinding {
+        value_id: 1u32,
+        is_wide: true,
+        reg_or_slot: 70u32,
+        scalar_type_id: 128u32
+    };
+    st_wide.values[1u64] = |sal|::SaValueBinding {
+        value_id: 2u32,
+        is_wide: true,
+        reg_or_slot: 71u32,
+        scalar_type_id: 128u32
+    };
+    st_wide.value_len = 2u64;
+    let wide_in: |sal|::SaEstablishInput = |sal|::SaEstablishInput {
+        operation_id: 40u32,
+        established_place_id: 9u64,
+        shape_byte_size: 32u32,
+        shape_alignment: 16u16,
+        element_scalar_type_id: 128u32,
+        element_byte_stride: 16u32,
+        element_scalar_width: 16u32,
+        unsliced_payload_offset: 0u32,
+        work_count: 0u32,
+        literal: |sal|::SaByteLiteral {
+            present: false,
+            place_id: 0u64,
+            byte_len: 0u32,
+            alignment: 0u16
+        }
+    };
+    require_true(
+        match |sal|::emit_scalar_array_establish(wide_in, @elems2[..], @empty_plan, @mutable st_wide) {
+            |sal|::SaEstablishStatus::Ok -> true,
+            _ -> false
+        }
+    );
+    require_true(st_wide.local_slot_len == 1u64 && st_wide.inst_len == 3u64);
+    require_true(
+        match st_wide.insts[1u64].kind {
+            |sal|::SaEmittedKind::StoreWideToMemory -> st_wide.insts[1u64].slot_id == 70u32 && st_wide.insts[1u64].byte_offset == 0u32,
+            _ -> false
+        }
+    );
+    require_true(
+        match st_wide.insts[2u64].kind {
+            |sal|::SaEmittedKind::StoreWideToMemory -> st_wide.insts[2u64].slot_id == 71u32 && st_wide.insts[2u64].byte_offset == 16u32,
+            _ -> false
+        }
+    );
 }
