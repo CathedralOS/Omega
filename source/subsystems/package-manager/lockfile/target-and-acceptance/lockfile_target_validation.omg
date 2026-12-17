@@ -270,21 +270,14 @@ machine check_semantic_bindings_loop(
                 true -> BindingCheckOutcome { status: |oa|::ERR_SOURCE_COVERAGE, searches: searches },
                 false -> {
                     let slot: u64 = offset + idx;
-                    transition (slot < 16u64) {
+                    let needle: u64 = bindings[slot];
+                    let found: u64 = contains_sorted_u64(sorted_pkg_ids, pkg_count, needle);
+                    transition (found == 0u64) {
                         true -> {
-                            let needle: u64 = bindings[slot];
-                            let found: u64 = contains_sorted_u64(sorted_pkg_ids, pkg_count, needle);
-                            transition (found == 0u64) {
-                                true -> {
-                                    BindingCheckOutcome { status: |oa|::ERR_SOURCE_COVERAGE, searches: searches + 1u64 }
-                                },
-                                false -> {
-                                    check_semantic_bindings_loop(bindings, offset, idx + 1u64, count, sorted_pkg_ids, pkg_count, searches + 1u64)
-                                }
-                            }
+                            BindingCheckOutcome { status: |oa|::ERR_SOURCE_COVERAGE, searches: searches + 1u64 }
                         },
                         false -> {
-                            BindingCheckOutcome { status: |oa|::ERR_SOURCE_COVERAGE, searches: searches }
+                            check_semantic_bindings_loop(bindings, offset, idx + 1u64, count, sorted_pkg_ids, pkg_count, searches + 1u64)
                         }
                     }
                 }
