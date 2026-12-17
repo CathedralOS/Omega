@@ -1,5 +1,6 @@
 use effects_and_clauses.omg;
 use outcome_ensures_validation.omg;
+use contracts_entrypoints.omg as ce;
 
 public trait Stage01ContractsTests {
     machine run()
@@ -157,4 +158,21 @@ public machine test_outcome_ensures_single_pass_guard_scanner()
         |outcome_ensures_validation|::validate_terminates_clause_state(true, false, true),
         |outcome_ensures_validation|::TERMINATES_CONFLICT_QUESTION_AND_BY
     );
+}
+
+public machine test_wired_signature_clauses_and_facts()
+    satisfies Stage01ContractsTests::run
+    crashes? Trap
+{
+    // `reaches` (kind 24) is a clause boundary when not an operand, and NOT when an operand.
+    let boundary_ok: u32 = match |ce|::contracts_is_signature_clause_boundary(24u32, false) {
+        true -> 1u32,
+        false -> 0u32
+    };
+    let operand_not_boundary: u32 = match |ce|::contracts_is_signature_clause_boundary(24u32, true) {
+        true -> 1u32,
+        false -> 0u32
+    };
+    assert_equal_u32(boundary_ok, 1u32);
+    assert_equal_u32(operand_not_boundary, 0u32);
 }
