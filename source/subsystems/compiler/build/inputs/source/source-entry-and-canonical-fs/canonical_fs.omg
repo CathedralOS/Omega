@@ -165,17 +165,13 @@ public machine compute_line_column(
     transition text_offset <= pool.length {
         false -> LineColumn { line: 1u32, column: 1u32 },
         true -> {
-            let avail: u64 = pool.length - text_offset;
-            transition text_len <= avail {
+            transition text_len <= pool.length - text_offset {
                 false -> LineColumn { line: 1u32, column: 1u32 },
                 true -> {
-                    let limit: u64 = match byte_offset < text_len {
-                        true -> byte_offset,
-                        _ -> text_len
-                    };
-                    transition limit <= avail {
-                        true -> line_col_loop(pool, text_offset, limit, 0u64, 1u32, 1u32),
-                        false -> LineColumn { line: 1u32, column: 1u32 }
+                    let text: @[u8] = @pool[text_offset..text_offset + text_len];
+                    transition byte_offset < text.length {
+                        true -> line_col_loop(text, byte_offset, 0u64, 1u32, 1u32),
+                        false -> line_col_loop(text, text.length, 0u64, 1u32, 1u32)
                     }
                 }
             }
@@ -184,36 +180,34 @@ public machine compute_line_column(
 }
 
 machine line_col_loop(
-    pool: @[u8],
-    base: u64,
+    text: @[u8],
     limit: u64,
     idx: u64,
     line: u32,
     column: u32
 ) -> LineColumn
-    requires base <= pool.length
-    requires limit <= pool.length - base
+    requires limit <= text.length
     requires idx <= limit
     terminates by limit - idx
 {
-    transition idx == limit {
-        true -> LineColumn { line: line, column: column },
-        false -> {
-            let b: u8 = pool[base + idx];
+    transition idx < limit {
+        false -> LineColumn { line: line, column: column },
+        true -> {
+            let b: u8 = text[idx];
             transition b == 10u8 {
                 true -> {
                     let next_line: u32 = match line < 4294967295u32 {
                         true -> line + 1u32,
                         _ -> line
                     };
-                    line_col_loop(pool, base, limit, idx + 1u64, next_line, 1u32)
+                    line_col_loop(text, limit, idx + 1u64, next_line, 1u32)
                 },
                 false -> {
                     let next_col: u32 = match column < 4294967295u32 {
                         true -> column + 1u32,
                         _ -> column
                     };
-                    line_col_loop(pool, base, limit, idx + 1u64, line, next_col)
+                    line_col_loop(text, limit, idx + 1u64, line, next_col)
                 }
             }
         }

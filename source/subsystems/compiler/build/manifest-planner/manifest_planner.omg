@@ -40,9 +40,9 @@ use {build_time_evaluation}/scalars.omg as build_scalars;
 // Normalization retains the full project-relative locator and its alias.
 public const MAX_MANIFEST_TEXT_BYTES: u64 = 32768u64;
 public const MAX_MANIFEST_DEPS: u64 = 256u64;
-const MAX_MANIFEST_SERVICES: u64 = 1024;
+public const MAX_MANIFEST_SERVICES: u64 = 1024u64;
 const MAX_DIRECT_PACKAGES: u64 = MAX_MANIFEST_DEPS + 1u64;
-const MAX_DIRECT_OFFSETS: u64 = MAX_DIRECT_PACKAGES + 1u64;
+public const MAX_DIRECT_OFFSETS: u64 = MAX_DIRECT_PACKAGES + 1u64;
 public const MAX_AUTHORED_BINDINGS: u64 = 128u64;
 public const MAX_GRAPH_PACKAGES: u64 = 16u64;
 public const MAX_GRAPH_EDGES: u64 = 64u64;
