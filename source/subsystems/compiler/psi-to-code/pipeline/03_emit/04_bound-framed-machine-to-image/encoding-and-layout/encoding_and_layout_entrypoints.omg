@@ -1,0 +1,115 @@
+// Package facade wiring all 12 direct canonical `encoding_and_layout` modules:
+// `branches/{branch_patching, jump_threading, relative_branches,
+// x86_branch_relaxation}`, `encoding/publication_and_control_encoding`,
+// `layout/{ordinary_order, text_placement}`, `post_alloc_opt/{aarch64_ldpstp,
+// post_alloc_decode_and_liveness, post_alloc_scheduler, spill_reload}`, and
+// `resolve_layout`.
+
+use {wire}/codec_bytes.omg as cb;
+use {resolve_layout_and_views}/resolve_layout_and_views.omg as resolve_views;
+use branches/branch_patching.omg as bp;
+use branches/jump_threading.omg as jt;
+use branches/relative_branches.omg as rb;
+use branches/x86_branch_relaxation.omg as br;
+use encoding/publication_and_control_encoding.omg as pce;
+use layout/ordinary_order.omg as oo;
+use layout/text_placement.omg as tplace;
+use post_alloc_opt/aarch64_ldpstp.omg as ldp;
+use post_alloc_opt/post_alloc_decode_and_liveness.omg as pdl;
+use post_alloc_opt/post_alloc_scheduler.omg as pas;
+use post_alloc_opt/spill_reload.omg as sr;
+use resolve_layout.omg as rl;
+
+public machine el_shift_offset_by_insertions(
+    offset: u64,
+    insertions: @[|bp|::InsertionPoint],
+    ins_count: u64
+) -> |cb|::OptU64
+    requires ins_count <= insertions.length
+{
+    |bp|::shift_offset_by_insertions(offset, insertions, ins_count)
+}
+
+public machine el_build_block_index_table(
+    blocks: @[|jt|::ThreadBlock],
+    block_count: u64,
+    indices: @mutable [|jt|::BlockIndexEntry]
+) -> bool
+    requires block_count <=
+    blocks.length && block_count <= indices.length
+{
+    |jt|::build_block_index_table(blocks, block_count, indices)
+}
+
+public machine el_is_valid_fallthrough(
+    arch: u8,
+    end_offset: u64,
+    fallthrough_offset: u64
+) -> bool {
+    |rb|::is_valid_fallthrough(arch, end_offset, fallthrough_offset)
+}
+
+public machine el_x86_checked_delta(
+    target: u64,
+    base: u64
+) -> |br|::DeltaResult {
+    |br|::checked_delta(target, base)
+}
+
+public machine el_bridge_call_relocation_from_field(
+    field_kind: u8,
+    field_offset: u64
+) -> |pce|::BridgeCallRelocation {
+    |pce|::bridge_call_relocation_from_field(field_kind, field_offset)
+}
+
+public machine el_derive_block_order(
+    blocks: @[|oo|::OrderBlock],
+    count: u64,
+    entry_block_id: u64,
+    single_entry_policy: bool,
+    out_order: @mutable [u64]
+) -> bool
+    requires count <=
+    blocks.length && count <= out_order.length
+{
+    |oo|::derive_block_order(blocks, count, entry_block_id, single_entry_policy, out_order)
+}
+
+public machine el_text_section_alignment(
+    arch: u8
+) -> u64 {
+    |tplace|::text_section_alignment(arch)
+}
+
+public machine el_aarch64_may_alias_loc(
+    a: |ldp|::A64MemLoc,
+    b: |ldp|::A64MemLoc
+) -> bool {
+    |ldp|::may_alias_loc(a, b)
+}
+
+public machine el_gpr_bit_u16(
+    reg_code: u8
+) -> u16 {
+    |pdl|::gpr_bit_u16(reg_code)
+}
+
+public machine el_gpr_or_sp_mask(
+    reg: u8
+) -> u64 {
+    |pas|::gpr_or_sp_mask(reg)
+}
+
+public machine el_aarch64_word_escapes_sp_extended(
+    word: u32
+) -> bool {
+    |sr|::aarch64_word_escapes_sp_extended(word)
+}
+
+public machine el_admit_sealed_bound_form(
+    form_kind: u64,
+    sealed_by_binder: bool
+) -> |resolve_views|::SealedRouteResult {
+    |rl|::admit_sealed_bound_form(form_kind, sealed_by_binder)
+}
