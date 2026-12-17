@@ -1,4 +1,5 @@
 use structural_views_literals_and_writes.omg as sv;
+use views_literals_and_writes_lowering.omg as vlw;
 
 public trait StructuralViewsLiteralsAndWritesTests {
     machine run()
@@ -96,4 +97,368 @@ public machine test_byte_views_length_read_and_backing_index()
     assert_true(|sv|::classify_byte_backing_index_mode(true, true, 0u64) == |sv|::BACKING_INDEX_FOLDED_ZERO);
     assert_true(|sv|::classify_byte_backing_index_mode(true, true, 12u64) == |sv|::BACKING_INDEX_FOLDED_IMMEDIATE);
     assert_true(|sv|::classify_byte_backing_index_mode(true, false, 0u64) == |sv|::BACKING_INDEX_DYNAMIC_ADD);
+}
+
+machine default_keys(
+) -> |vlw|::ViewConstraintKeys {
+    |vlw|::ViewConstraintKeys {
+        materialize_i64: 1u32,
+        byte_literal_image_address: 2u32,
+        has_byte_literal_image_address: true,
+        frame_address: 3u32,
+        address_offset: 4u32,
+        byte_view_address: 5u32,
+        word_binary: 6u32,
+        extend_integer_word: 7u32,
+        load8: 8u32,
+        has_load8: true,
+        load16: 9u32,
+        has_load16: true,
+        load32: 10u32,
+        has_load32: true,
+        load64: 11u32,
+        has_load64: true,
+        load8_indexed: 12u32,
+        has_load8_indexed: true,
+        store: 13u32,
+        packed_load_128: 14u32,
+        packed_store_128: 15u32,
+        has_packed_128: true,
+        packed_load_256: 16u32,
+        packed_store_256: 17u32,
+        has_packed_256: true,
+        packed_load_512: 18u32,
+        packed_store_512: 19u32,
+        has_packed_512: true,
+        copy_bytes: 20u32,
+        has_copy_bytes: true,
+        streaming_copy: 21u32,
+        has_streaming_copy: true
+    }
+}
+
+public machine test_literal_establish_field_read_and_view_field_store()
+    satisfies StructuralViewsLiteralsAndWritesTests::run
+    crashes? Trap
+{
+    mutable st: |vlw|::ViewEmitState = |vlw|::ViewEmitState {
+        arch: |vlw|::ARCH_X86_64,
+        allow_vector128_copy: true,
+        has_avx512f: false,
+        keys: default_keys(),
+        next_vreg: 100u32,
+        inst_len: 0u64,
+        fp_len: 0u64,
+        slot_len: 0u64,
+        ptr_len: 0u64,
+        offset_cache_len: 0u64
+    };
+    mutable insts: [|vlw|::ViewEmittedInst; 32];
+    mutable fps: [|vlw|::ViewEmittedFootprint; 32];
+    mutable slots: [|vlw|::ViewLocalSlot; 8];
+    mutable ptrs: [|vlw|::ViewPlacePointer; 8];
+
+    // 1. Byte literal establishment (`literals.rs`).
+    let lit_spec: |vlw|::ByteLiteralSpec = |vlw|::ByteLiteralSpec {
+        operation: 7u64,
+        place: 11u64,
+        has_scalar_result: false,
+        place_is_matching_literal: true,
+        is_borrowed_byte_view: true,
+        byte_len: 42u64
+    };
+    let ls: u8 = |vlw|::emit_byte_literal_establish(@mutable st, @mutable insts[..], @mutable slots[..], @mutable ptrs[..], lit_spec);
+    assert_true(ls == |vlw|::VLW_OK);
+    assert_true(st.slot_len == 1u64 && slots[0u64].byte_size == 16u32 && slots[0u64].alignment == 8u32);
+    assert_true(st.ptr_len == 1u64 && ptrs[0u64].place == 11u64);
+    assert_true(st.inst_len == 5u64);
+    assert_true(insts[0u64].kind == |vlw|::IK_IMAGE_ADDRESS_BYTE_LITERAL);
+    assert_true(insts[1u64].kind == |vlw|::IK_FRAME_ADDRESS);
+    assert_true(insts[2u64].kind == |vlw|::IK_STORE && insts[2u64].imm_u32 == 0u32 && insts[2u64].imm_u8 == 8u8);
+    assert_true(insts[3u64].kind == |vlw|::IK_MATERIALIZE_I64 && insts[3u64].imm_u64 == 42u64);
+    assert_true(insts[4u64].kind == |vlw|::IK_STORE && insts[4u64].imm_u32 == 8u32 && insts[4u64].imm_u8 == 8u8);
+
+    // Negative twin: duplicate literal place fails closed.
+    let ls_dup: u8 = |vlw|::emit_byte_literal_establish(@mutable st, @mutable insts[..], @mutable slots[..], @mutable ptrs[..], lit_spec);
+    assert_true(ls_dup == |vlw|::VLW_ERR_INVALID);
+
+    // 2. Byte sequence field read (`byte_field_read.rs`): descriptor + pointer-slot crossing + runtime index.
+    let idx_rows: [|vlw|::RuntimeIndexRow; 1] = [|vlw|::RuntimeIndexRow { index_vreg: 50u32, stride: 16u64 }];
+    let cross_rows: [|vlw|::PointerSlotCrossRow; 1] = [|vlw|::PointerSlotCrossRow { index_count: 1u64, slot_offset: 8u32 }];
+    let read_spec: |vlw|::ByteFieldReadSpec = |vlw|::ByteFieldReadSpec {
+        place: 12u64,
+        root_vreg: 20u32,
+        index_vreg: 21u32,
+        index_value: 300u64,
+        length_value: 301u64,
+        obligation: 400u64,
+        accepted_fact: 401u64,
+        has_result: true,
+        index_is_u64: true,
+        length_is_u64: true,
+        result_is_u8: true,
+        is_descriptor: true,
+        payload_offset: 24u32
+    };
+    let rr: |vlw|::ViewVregResult = |vlw|::emit_byte_field_read(@mutable st, @mutable insts[..], @mutable fps[..], read_spec, @idx_rows[..], @cross_rows[..]);
+    assert_true(rr.status == |vlw|::VLW_OK);
+    // ShiftLeft(4) + ByteViewAddress + Load64(slot 8) + Load64(desc 24) + Load8Indexed = 5 instructions (5..9), 3 footprints (0..2).
+    assert_true(st.inst_len == 10u64);
+    assert_true(insts[5u64].kind == |vlw|::IK_SHIFT_LEFT_I64_IMM && insts[5u64].imm_u8 == 4u8);
+    assert_true(insts[9u64].kind == |vlw|::IK_LOAD8_INDEXED && insts[9u64].op2 == rr.vreg);
+    assert_true(st.fp_len == 3u64);
+    assert_true(fps[2u64].role == |vlw|::FP_READ_BYTE_SEQUENCE && fps[2u64].obligation == 400u64);
+
+    // Negative twin: non-u8 result fails closed.
+    let bad_read: |vlw|::ByteFieldReadSpec = |vlw|::ByteFieldReadSpec {
+        place: 12u64,
+        root_vreg: 20u32,
+        index_vreg: 21u32,
+        index_value: 300u64,
+        length_value: 301u64,
+        obligation: 400u64,
+        accepted_fact: 401u64,
+        has_result: true,
+        index_is_u64: true,
+        length_is_u64: true,
+        result_is_u8: false,
+        is_descriptor: false,
+        payload_offset: 8u32
+    };
+    assert_true(|vlw|::emit_byte_field_read(@mutable st, @mutable insts[..], @mutable fps[..], bad_read, @idx_rows[..], @cross_rows[..]).status == |vlw|::VLW_ERR_INVALID);
+
+    // 3. Byte view field store (`byte_view_field_store.rs`): copies backing + extent from literal place 11 to place 13.
+    let no_idx: [|vlw|::RuntimeIndexRow; 0] = [];
+    let bvfs: |vlw|::ByteViewFieldStoreSpec = |vlw|::ByteViewFieldStoreSpec {
+        has_scalar_result: false,
+        has_field: true,
+        dst_access: |sv|::ACCESS_MUTABLE_BORROW,
+        src_place: 11u64,
+        dst_place: 13u64,
+        src_is_borrowed_byte_view: true,
+        indices_match: true,
+        descriptor_offset: 32u32,
+        has_projection_base: true,
+        projection_base_vreg: 30u32
+    };
+    assert_true(|vlw|::emit_byte_view_field_store(@mutable st, @mutable insts[..], @mutable fps[..], @ptrs[..], bvfs, @no_idx[..]) == |vlw|::VLW_OK);
+    // Load64(0), Load64(8), Store(32, 8), Store(40, 8) = instructions 10..13 + 4 footprints (3..6).
+    assert_true(st.inst_len == 14u64);
+    assert_true(insts[10u64].kind == |vlw|::IK_LOAD64 && insts[10u64].imm_u32 == 0u32);
+    assert_true(insts[11u64].kind == |vlw|::IK_LOAD64 && insts[11u64].imm_u32 == 8u32);
+    assert_true(insts[12u64].kind == |vlw|::IK_STORE && insts[12u64].imm_u32 == 32u32);
+    assert_true(insts[13u64].kind == |vlw|::IK_STORE && insts[13u64].imm_u32 == 40u32);
+    assert_true(st.fp_len == 7u64);
+
+    // Negative twin: self-aliasing src_place == dst_place rejected.
+    let bad_bvfs: |vlw|::ByteViewFieldStoreSpec = |vlw|::ByteViewFieldStoreSpec {
+        has_scalar_result: false,
+        has_field: true,
+        dst_access: |sv|::ACCESS_MUTABLE_BORROW,
+        src_place: 11u64,
+        dst_place: 11u64,
+        src_is_borrowed_byte_view: true,
+        indices_match: true,
+        descriptor_offset: 32u32,
+        has_projection_base: true,
+        projection_base_vreg: 30u32
+    };
+    assert_true(|vlw|::emit_byte_view_field_store(@mutable st, @mutable insts[..], @mutable fps[..], @ptrs[..], bad_bvfs, @no_idx[..]) == |vlw|::VLW_ERR_INVALID);
+}
+
+public machine test_element_view_write_byte_field_store_and_byte_copy()
+    satisfies StructuralViewsLiteralsAndWritesTests::run
+    crashes? Trap
+{
+    mutable st: |vlw|::ViewEmitState = |vlw|::ViewEmitState {
+        arch: |vlw|::ARCH_X86_64,
+        allow_vector128_copy: true,
+        has_avx512f: true,
+        keys: default_keys(),
+        next_vreg: 200u32,
+        inst_len: 0u64,
+        fp_len: 0u64,
+        slot_len: 0u64,
+        ptr_len: 1u64,
+        offset_cache_len: 0u64
+    };
+    mutable insts: [|vlw|::ViewEmittedInst; 64];
+    mutable fps: [|vlw|::ViewEmittedFootprint; 64];
+    mutable ptrs: [|vlw|::ViewPlacePointer; 4];
+    ptrs[0u64] = |vlw|::ViewPlacePointer { place: 22u64, vreg: 60u32 };
+    mutable cache: [|vlw|::OffsetAddressCacheEntry; 16];
+
+    // 1. Element view write (`element_view_write.rs`): active view with offset fold, stride 16 (12 aligned to 8).
+    let evw: |vlw|::ElementViewWriteSpec = |vlw|::ElementViewWriteSpec {
+        place: 21u64,
+        has_scalar_result: false,
+        index_is_u64: true,
+        value_has_scalar_shape: true,
+        elem_bytes: 12u64,
+        elem_align: 8u64,
+        path_is_empty: true,
+        has_active_view: true,
+        active_backing_vreg: 40u32,
+        active_has_byte_offset: true,
+        active_byte_offset_vreg: 41u32,
+        direct_backing_vreg: 0u32,
+        projected_backing_vreg: 0u32,
+        index_vreg: 42u32,
+        value_vreg: 43u32,
+        leaf_offset: 4u32,
+        leaf_bytes: 4u32,
+        index_value: 500u64,
+        length_value: 501u64,
+        obligation: 502u64,
+        accepted_fact: 503u64
+    };
+    assert_true(|vlw|::emit_element_view_write(@mutable st, @mutable insts[..], @mutable fps[..], evw) == |vlw|::VLW_OK);
+    // ShiftLeft(4), Add(view_offset, scaled), ByteViewAddress, Store(4, 4) = instructions 0..3.
+    assert_true(st.inst_len == 4u64);
+    assert_true(insts[0u64].kind == |vlw|::IK_SHIFT_LEFT_I64_IMM && insts[0u64].imm_u8 == 4u8);
+    assert_true(insts[1u64].kind == |vlw|::IK_ADD_I64);
+    assert_true(insts[2u64].kind == |vlw|::IK_BYTE_VIEW_ADDRESS);
+    assert_true(insts[3u64].kind == |vlw|::IK_STORE && insts[3u64].imm_u32 == 4u32 && insts[3u64].imm_u8 == 4u8);
+    assert_true(st.fp_len == 1u64 && fps[0u64].role == |vlw|::FP_WRITE_ELEMENT_VIEW);
+
+    // 2. Byte sequence store (`byte_field_store.rs::replace`) & single-byte field store (`replace_byte`).
+    let bss: |vlw|::ByteSequenceStoreSpec = |vlw|::ByteSequenceStoreSpec {
+        has_scalar_result: false,
+        has_field: false,
+        dst_place: 22u64,
+        src_place: 23u64,
+        dst_access: |sv|::ACCESS_OWNED,
+        param_access: |sv|::ACCESS_OWNED,
+        dst_multiplicity: |vlw|::MULT_UNRESTRICTED,
+        has_qualifications: false,
+        has_projected_qualifications: false,
+        is_bounded_owned_dest: true,
+        has_referent: false,
+        src_is_readable_bytes: true,
+        length_is_u64: true,
+        metadata_offset: 0u32,
+        src_backing_vreg: 61u32,
+        src_has_view_offset: true,
+        src_view_offset_vreg: 62u32,
+        src_payload_offset: 8u32,
+        dst_place_ptr_vreg: 60u32,
+        count_vreg: 63u32,
+        length_value: 600u64,
+        obligation: 601u64,
+        accepted_fact: 602u64
+    };
+    assert_true(|vlw|::emit_byte_sequence_store(@mutable st, @mutable insts[..], @mutable fps[..], @ptrs[..], bss) == |vlw|::VLW_OK);
+    // ByteViewAddress(src), AddressOffset(dst, 8), CopyBytes, Store(meta=0, 8) = instructions 4..7.
+    assert_true(st.inst_len == 8u64);
+    assert_true(insts[6u64].kind == |vlw|::IK_COPY_BYTES && insts[6u64].op_count == 5u8);
+    assert_true(insts[7u64].kind == |vlw|::IK_STORE && insts[7u64].imm_u32 == 0u32 && insts[7u64].imm_u8 == 8u8);
+
+    let bfbs: |vlw|::ByteFieldByteStoreSpec = |vlw|::ByteFieldByteStoreSpec {
+        has_scalar_result: false,
+        dst_place: 22u64,
+        dst_access: |sv|::ACCESS_MUTABLE_BORROW,
+        param_access: |sv|::ACCESS_MUTABLE_BORROW,
+        dst_multiplicity: |vlw|::MULT_UNRESTRICTED,
+        has_qualifications: false,
+        has_projected_qualifications: false,
+        metadata_offset: 16u32,
+        index_is_u64: true,
+        length_is_u64: true,
+        value_is_u8: true,
+        index_vreg: 70u32,
+        value_vreg: 71u32,
+        index_value: 700u64,
+        length_value: 701u64,
+        obligation: 702u64,
+        accepted_fact: 703u64
+    };
+    assert_true(|vlw|::emit_byte_sequence_field_byte_store(@mutable st, @mutable insts[..], @mutable fps[..], @ptrs[..], bfbs) == |vlw|::VLW_OK);
+    // AddressOffset(24), ByteViewAddress, Store(0, 1) = instructions 8..10.
+    assert_true(st.inst_len == 11u64);
+    assert_true(insts[8u64].kind == |vlw|::IK_ADDRESS_OFFSET && insts[8u64].imm_u32 == 24u32);
+    assert_true(insts[10u64].kind == |vlw|::IK_STORE && insts[10u64].imm_u8 == 1u8);
+
+    // Negative twin: linear multiplicity rejected on field byte store.
+    let bad_bfbs: |vlw|::ByteFieldByteStoreSpec = |vlw|::ByteFieldByteStoreSpec {
+        has_scalar_result: false,
+        dst_place: 22u64,
+        dst_access: |sv|::ACCESS_MUTABLE_BORROW,
+        param_access: |sv|::ACCESS_MUTABLE_BORROW,
+        dst_multiplicity: |vlw|::MULT_LINEAR,
+        has_qualifications: false,
+        has_projected_qualifications: false,
+        metadata_offset: 16u32,
+        index_is_u64: true,
+        length_is_u64: true,
+        value_is_u8: true,
+        index_vreg: 70u32,
+        value_vreg: 71u32,
+        index_value: 700u64,
+        length_value: 701u64,
+        obligation: 702u64,
+        accepted_fact: 703u64
+    };
+    assert_true(|vlw|::emit_byte_sequence_field_byte_store(@mutable st, @mutable insts[..], @mutable fps[..], @ptrs[..], bad_bfbs) == |vlw|::VLW_ERR_INVALID);
+
+    // 3. Exact extent copy (`byte_copy.rs`):
+    let src_end: |vlw|::CopyEndSpec = |vlw|::CopyEndSpec {
+        place: 30u64,
+        pointer_vreg: 80u32,
+        byte_offset: 0u32,
+        has_dynamic_elements: false
+    };
+    let dst_end: |vlw|::CopyEndSpec = |vlw|::CopyEndSpec {
+        place: 31u64,
+        pointer_vreg: 81u32,
+        byte_offset: 16u32,
+        has_dynamic_elements: false
+    };
+
+    // 3a. 64B on x86_64 with AVX-512F -> single PackedLoad512 + PackedStore512 (instructions 11..12).
+    assert_true(|vlw|::emit_byte_copy(@mutable st, @mutable insts[..], @mutable fps[..], @mutable cache[..], src_end, dst_end, 64u32, true) == |vlw|::VLW_OK);
+    assert_true(st.inst_len == 13u64);
+    assert_true(insts[11u64].kind == |vlw|::IK_PACKED_LOAD512);
+    assert_true(insts[12u64].kind == |vlw|::IK_PACKED_STORE512 && insts[12u64].imm_u32 == 16u32);
+
+    // 3b. 45B on x86_64 -> Packed256 (32) + Load64/Store(8) + Load32/Store(4) + Load8/Store(1) = instructions 13..20.
+    assert_true(|vlw|::emit_byte_copy(@mutable st, @mutable insts[..], @mutable fps[..], @mutable cache[..], src_end, dst_end, 45u32, true) == |vlw|::VLW_OK);
+    assert_true(st.inst_len == 21u64);
+    assert_true(insts[13u64].kind == |vlw|::IK_PACKED_LOAD256);
+    assert_true(insts[15u64].kind == |vlw|::IK_LOAD64 && insts[15u64].imm_u32 == 32u32);
+    assert_true(insts[17u64].kind == |vlw|::IK_LOAD32 && insts[17u64].imm_u32 == 40u32);
+    assert_true(insts[19u64].kind == |vlw|::IK_LOAD8 && insts[19u64].imm_u32 == 44u32);
+
+    // 3c. >64B (128B) -> bulk CopyBytes (AddressOffset(dst, 16) + MaterializeI64(128) + CopyBytes = instructions 21..23).
+    assert_true(|vlw|::emit_byte_copy(@mutable st, @mutable insts[..], @mutable fps[..], @mutable cache[..], src_end, dst_end, 128u32, true) == |vlw|::VLW_OK);
+    assert_true(st.inst_len == 24u64);
+    assert_true(insts[21u64].kind == |vlw|::IK_ADDRESS_OFFSET && insts[21u64].imm_u32 == 16u32);
+    assert_true(insts[22u64].kind == |vlw|::IK_MATERIALIZE_I64 && insts[22u64].imm_u64 == 128u64);
+    assert_true(insts[23u64].kind == |vlw|::IK_COPY_BYTES);
+
+    // 3d. AArch64 32B copy with unaligned byte_offset=3 emits AddressOffset + caches it + PackedLoad128/Store128 (instructions 24..29).
+    st.arch = |vlw|::ARCH_AARCH64;
+    let a64_src: |vlw|::CopyEndSpec = |vlw|::CopyEndSpec {
+        place: 32u64,
+        pointer_vreg: 90u32,
+        byte_offset: 3u32,
+        has_dynamic_elements: false
+    };
+    let a64_dst: |vlw|::CopyEndSpec = |vlw|::CopyEndSpec {
+        place: 33u64,
+        pointer_vreg: 91u32,
+        byte_offset: 0u32,
+        has_dynamic_elements: false
+    };
+    assert_true(|vlw|::emit_byte_copy(@mutable st, @mutable insts[..], @mutable fps[..], @mutable cache[..], a64_src, a64_dst, 32u32, true) == |vlw|::VLW_OK);
+    assert_true(st.offset_cache_len == 2u64);
+    assert_true(st.inst_len == 30u64);
+    assert_true(insts[24u64].kind == |vlw|::IK_ADDRESS_OFFSET && insts[24u64].imm_u32 == 3u32);
+    assert_true(insts[25u64].kind == |vlw|::IK_PACKED_LOAD128 && insts[25u64].imm_u32 == 0u32);
+
+    // 3e. Explicit streaming copy (instructions 30..31) + negative twin when streaming_copy key absent.
+    assert_true(|vlw|::emit_bulk_byte_copy(@mutable st, @mutable insts[..], @mutable fps[..], src_end, a64_dst, 256u32, true) == |vlw|::VLW_OK);
+    assert_true(st.inst_len == 32u64);
+    assert_true(insts[31u64].kind == |vlw|::IK_STREAMING_COPY);
+    st.keys.has_streaming_copy = false;
+    assert_true(|vlw|::emit_bulk_byte_copy(@mutable st, @mutable insts[..], @mutable fps[..], src_end, a64_dst, 256u32, true) == |vlw|::VLW_ERR_CUSTODY);
 }
