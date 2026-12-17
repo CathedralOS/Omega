@@ -337,6 +337,97 @@ fn side_table_resolves_multi_file_aliases_and_enforces_public_visibility() {
 }
 
 #[test]
+fn side_table_imports_require_a_unique_visible_target() {
+    use crate::source_symbols::SourceScopedTopLevelBinding;
+    use source_provenance::PackageKeyIdentity;
+
+    let consumer = PackageKeyIdentity::from_digest([1; 32]).unwrap();
+    let provider = PackageKeyIdentity::from_digest([2; 32]).unwrap();
+    let resolve = |path: &str, declaration: &str, targets: &[&str]| {
+        let mut sources = SourceMap::default();
+        let mut syntax = None;
+        let mut page = 1;
+        let mut append = |folder: &str, file: &str, owner, text: &str| {
+            let source = sources
+                .add_with_metadata(
+                    PathBuf::from(folder).join(file),
+                    text.to_owned(),
+                    folder.into(),
+                    Some(owner),
+                    source_admission::SourceOrigin::User,
+                )
+                .source_id;
+            parse_and_append_unit(&mut syntax, &mut page, source, text).unwrap();
+            source
+        };
+        let importer = append(
+            "app",
+            "main.omg",
+            consumer,
+            &format!("use {path} as types; machine read(value: |types|::Token) {{}}"),
+        );
+        append("app", "types.omg", consumer, "data Token {}");
+        append("vendor", "types.omg", provider, declaration);
+        append("vendor", "other/mod.omg", provider, "public data Token {}");
+        sources.retain_product_dependency_scope([(consumer, "api", provider)]);
+        let mut request = ResolutionRequest::new(syntax.unwrap());
+        for target in targets {
+            let source = sources
+                .files()
+                .find(|file| file.path == std::path::Path::new(target))
+                .unwrap();
+            request
+                .top_level_bindings
+                .push(SourceScopedTopLevelBinding::file_import(
+                    importer,
+                    source.source_id,
+                    "types",
+                ));
+        }
+        request.sources = Some(Arc::new(sources));
+        resolve_to_side_table(request)
+    };
+
+    let public = "public data Token {}";
+    let local = resolve("types.omg", public, &[]);
+    assert!(local.is_ok(), "{:?}", local.side_table.refusals());
+    assert!(local.side_table.file_aliases[0].same_instance);
+    let direct = resolve("{api}/types.omg", public, &[]);
+    assert!(direct.is_ok(), "{:?}", direct.side_table.refusals());
+    assert!(!direct.side_table.file_aliases[0].same_instance);
+
+    for (case, program) in [
+        (
+            "missing dependency",
+            resolve("{absent}/types.omg", public, &[]),
+        ),
+        ("missing file", resolve("{api}/other.omg", public, &[])),
+        (
+            "directory without a dependency",
+            resolve("{vendor}/types.omg", public, &[]),
+        ),
+        (
+            "private member",
+            resolve("{api}/types.omg", "data Token {}", &[]),
+        ),
+        (
+            "conflicting loader bindings",
+            resolve("types.omg", public, &["app/types.omg", "vendor/types.omg"]),
+        ),
+    ] {
+        assert!(
+            program
+                .side_table
+                .refusals()
+                .iter()
+                .any(|refusal| { refusal.kind == ResolveRefusalKind::UndeclaredType }),
+            "{case}: {:?}",
+            program.side_table.refusals()
+        );
+    }
+}
+
+#[test]
 fn side_table_refusals_agree_with_legacy_resolver() {
     let shared_stage02_refusal_cases: &[(&str, ResolveRefusalKind)] = &[
         (

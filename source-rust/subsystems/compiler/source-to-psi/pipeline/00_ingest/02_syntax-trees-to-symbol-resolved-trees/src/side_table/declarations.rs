@@ -172,15 +172,17 @@ pub(crate) fn index_file_aliases(
     }
 
     // 1. Recover explicit file-import bindings supplied via `top_level_bindings`.
-    if !top_level_bindings.is_empty() {
+    let unresolved_bindings = if top_level_bindings.is_empty() {
+        Vec::new()
+    } else {
         register_explicit_top_level_file_aliases(
             program,
             symbols,
             sources,
             top_level_bindings,
             &all_source_ids,
-        );
-    }
+        )
+    };
 
     // 2. Resolve authored `Item::Use` file imports against `SourceMap`.
     let root_items: Vec<ItemHandle> = program.ast.root_item_handles().to_vec();
@@ -197,7 +199,10 @@ pub(crate) fn index_file_aliases(
             continue;
         }
 
-        if let Some(source_map) = sources
+        // A loader binding owns its alias even when its targets conflict or
+        // are unavailable. Never retry that name against a lookalike file.
+        if !unresolved_bindings.contains(&(importer_source, alias_name))
+            && let Some(source_map) = sources
             && let Some(target_source) =
                 resolve_use_target_source(&program.ast, &use_item, source_map)
         {
@@ -220,7 +225,8 @@ fn register_explicit_top_level_file_aliases(
     sources: Option<&SourceMap>,
     top_level_bindings: &[SourceScopedTopLevelBinding],
     all_source_ids: &[SourceId],
-) {
+) -> Vec<(SourceId, u32)> {
+    let mut unresolved_bindings = Vec::new();
     const PROBE_SYMBOL_NAME: &str = "__omega_side_table_alias_probe__";
     let mut builder =
         SymbolTableBuilder::with_sources_and_top_level_bindings(None, top_level_bindings.to_vec());
@@ -269,12 +275,16 @@ fn register_explicit_top_level_file_aliases(
                 reference_span,
                 |_| true,
             );
+            let alias_name = symbols.names.intern(&alias);
             if let SymbolLookup::Unique(found_handle) = lookup
                 && let Some(&(_, target_source)) = probe_handles
                     .iter()
                     .find(|&&(handle, _)| handle == found_handle)
+                && sources.is_none_or(|files| {
+                    files.source_is_selected(importer_source)
+                        && files.source_is_selected(target_source)
+                })
             {
-                let alias_name = symbols.names.intern(&alias);
                 let target_scope = symbols.ensure_source_module(target_source);
                 let same_instance = sources.is_some_and(|source_map| {
                     sources_share_instance(source_map, importer_source, target_source)
@@ -285,6 +295,8 @@ fn register_explicit_top_level_file_aliases(
                     target_scope,
                     same_instance,
                 });
+            } else {
+                unresolved_bindings.push((importer_source, alias_name));
             }
         }
 
@@ -374,6 +386,7 @@ fn register_explicit_top_level_file_aliases(
             }
         }
     }
+    unresolved_bindings
 }
 
 fn sources_share_instance(
@@ -410,60 +423,44 @@ fn resolve_use_target_source(
     let joined_path = components.join("/");
     let root_name = use_item.root.as_ref().map(|root| root.as_str(syntax));
 
-    let (expected_package_root, named_package, relative_path, is_toolchain) = match root_name {
-        None => (
-            Some(importer.package_root.as_path()),
-            None,
-            joined_path.as_str(),
-            false,
-        ),
-        Some("omega") => (
-            None,
-            None,
-            joined_path
-                .strip_prefix("language/core/")
-                .or_else(|| joined_path.strip_prefix("build/"))
-                .unwrap_or(&joined_path),
-            true,
-        ),
-        Some(package_name) => (None, Some(package_name), joined_path.as_str(), false),
+    let relative = match root_name {
+        Some("omega") => joined_path
+            .strip_prefix("language/core/")
+            .or_else(|| joined_path.strip_prefix("build/"))?,
+        _ => &joined_path,
     };
-
-    let target_with_ext = format!("{relative_path}.omg");
-    let target_mod = format!("{relative_path}/mod.omg");
-    let mut matched: Option<SourceId> = None;
-    for file in source_map.selected_files() {
-        let owner_matches = if is_toolchain {
-            file.origin == source_admission::SourceOrigin::Toolchain
-                && file.path != file.package_root
-        } else if let Some(pkg_name) = named_package {
-            file.package_root
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name == pkg_name)
-                && file.path != file.package_root
-        } else {
-            expected_package_root.is_some_and(|root| file.package_root == root)
-                && file.package_identity == importer.package_identity
-        };
-        if !owner_matches {
-            continue;
+    let filename = format!("{relative}.omg");
+    let dependency = match (root_name, importer.package_identity) {
+        (None | Some("omega"), _) | (_, None) => None,
+        (Some(alias), Some(requester)) => {
+            Some(source_map.product_dependency_target(requester, alias)?)
         }
-        let Ok(file_relative) = file.path.strip_prefix(&file.package_root) else {
-            continue;
-        };
-        let file_relative_normalized = file_relative.to_string_lossy().replace('\\', "/");
-        if file_relative_normalized == target_with_ext
-            || file_relative_normalized == target_mod
-            || file_relative_normalized == relative_path
-        {
-            if matched.is_some() {
-                return None;
+    };
+    let mut candidates = source_map.selected_files().filter(|file| {
+        if source_map.logical_filename(file.source_id) != Some(Ok(filename.as_str())) {
+            return false;
+        }
+        match root_name {
+            None => {
+                file.package_root == importer.package_root
+                    && file.package_identity == importer.package_identity
             }
-            matched = Some(file.source_id);
+            Some("omega") => file.origin == source_admission::SourceOrigin::Toolchain,
+            Some(_) if dependency.is_some() => file.package_identity == dependency,
+            // Standalone toolchain inputs can lack package keys. A directory
+            // name alone never authorizes a user package.
+            Some(alias) => {
+                file.origin == source_admission::SourceOrigin::Toolchain
+                    && file.package_identity.is_none()
+                    && file
+                        .package_root
+                        .file_name()
+                        .is_some_and(|name| name == alias)
+            }
         }
-    }
-    matched
+    });
+    let target = candidates.next()?;
+    candidates.next().is_none().then_some(target.source_id)
 }
 
 pub(crate) fn index_all_declarations(

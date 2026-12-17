@@ -1884,6 +1884,100 @@ fn gui_windowed_apps_publish_via_side_tables_and_library_providers_fail_closed()
 }
 
 #[test]
+fn nested_program_entry_resolves_from_the_manifest_package_root() {
+    // This sample's entry is below the package root. Load its import graph
+    // from the manifest, then parse only the product sources for Stage 02.
+    let root = repo_root();
+    let sample = root.join("samples/programs/scientific/spectrometer_attribution");
+    let library = root.join("source/library");
+    let roots = super::SideTableImportRoots::with_library_root(&library);
+    let manifest = sample.join("build.omg");
+    let entry = sample.join("spectrometer/program.omg");
+    let loaded = SideTablePipelineRequest::from_entry_file_with_imports(
+        &manifest,
+        &roots,
+        &mut crate::CompileTimings::default(),
+    )
+    .expect("load the nested entry and its imports")
+    .resolution;
+    let mut files = Arc::unwrap_or_clone(loaded.sources.unwrap());
+    let build_library = library.join("build");
+    files.retain_selected_sources(|file| {
+        file.path != manifest && !file.path.starts_with(&build_library)
+    });
+    let primary = files
+        .selected_files()
+        .find(|file| file.path == entry)
+        .expect("manifest imports the program")
+        .source_id;
+    let parsed =
+        crate::ParsedStageSources::parse(Arc::new(files), vec![primary], loaded.top_level_bindings)
+            .expect("parse the product");
+    let request = parsed.into_side_table_request(primary).unwrap();
+    let program = super::resolve_to_side_table(request.resolution);
+    assert!(program.is_ok(), "{:?}", program.side_table.refusals());
+}
+
+#[test]
+fn positive_samples_stage02_resolution() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    let mut failures = Vec::new();
+    let full_sweep = std::env::var_os("OMEGA_STAGE02_SAMPLE_SWEEP").is_some();
+    for (cohort, example) in [
+        (
+            "samples/spec/language",
+            "transparent_generic_aliases/qualified_cases/field",
+        ),
+        ("samples/programs", "basics/temperature_convert"),
+    ] {
+        let mut entries = Vec::new();
+        if full_sweep {
+            collect_main_sample_directories(&root.join(cohort), &root, &mut entries);
+        } else {
+            entries.push((format!("{cohort}/{example}/main.omg"), Vec::new()));
+        }
+        let mut checked = 0;
+        for (relative, _) in entries {
+            if sample_is_negative_path(&root, &relative) {
+                continue;
+            }
+            checked += 1;
+            let entry = root.join(&relative);
+            let mut roots = super::SideTableImportRoots::with_library_root(&library_root);
+            roots.register_build_manifest_paths(entry.parent().unwrap());
+            let request = match SideTablePipelineRequest::from_entry_file_with_imports(
+                &entry,
+                &roots,
+                &mut crate::CompileTimings::default(),
+            ) {
+                Ok(request) => request,
+                Err(errors) => {
+                    failures.push(format!("{relative}: load: {errors:?}"));
+                    continue;
+                }
+            };
+            let sources = Arc::clone(request.resolution.sources.as_ref().unwrap());
+            let resolved = super::resolve_to_side_table(request.resolution);
+            for refusal in resolved.side_table.refusals() {
+                let file = sources.get(refusal.span.source_id).unwrap();
+                let span = refusal.span.span;
+                let name = file.source.get(span.start..span.end);
+                failures.push(format!(
+                    "{relative}: {:?} {name:?} at {}:{}",
+                    refusal.kind,
+                    file.path.display(),
+                    span.start
+                ));
+            }
+        }
+        assert!(checked > 0);
+        eprintln!("{cohort}: checked {checked} positive entries");
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn gui_samples_stage02_resolution_is_clean() {
     let root = repo_root();
     let library_root = root.join("source/library");
