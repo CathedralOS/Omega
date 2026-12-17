@@ -9,6 +9,7 @@ use package_report.omg as prep;
 use package_report_render.omg as prr;
 use policy_authority_render.omg as par;
 use policy_sections_render.omg as psr;
+use policy_baseline_render.omg as pbr;
 use policy_rendering.omg as pol;
 
 public data ReviewInspectTestBufs {
@@ -2354,4 +2355,457 @@ public machine test_render_policy_domains_callables_providers_and_representation
     );
     assert_true(tight_rep.failed);
     assert_true(tight_rep.error_code == |prep|::REPORT_ERR_BYTE_LIMIT);
+}
+
+public machine test_render_policy_baseline_summary_verbose_and_refusals(
+    bufs: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap
+{
+    // 1. Binary search over sorted 32-byte digests.
+    let d10: [u8; 32] = inspect_make_digest(0x10u8);
+    let d20: [u8; 32] = inspect_make_digest(0x20u8);
+    let d30: [u8; 32] = inspect_make_digest(0x30u8);
+    let d40: [u8; 32] = inspect_make_digest(0x40u8);
+    let d05: [u8; 32] = inspect_make_digest(0x05u8);
+    let d25: [u8; 32] = inspect_make_digest(0x25u8);
+    let d50: [u8; 32] = inspect_make_digest(0x50u8);
+    mutable sorted_digests: [[u8; 32]; 4];
+    sorted_digests[0u64] = d10;
+    sorted_digests[1u64] = d20;
+    sorted_digests[2u64] = d30;
+    sorted_digests[3u64] = d40;
+    assert_true(|ie|::inspect_contains_sorted_digest32(@sorted_digests[..], @d10));
+    assert_true(|ie|::inspect_contains_sorted_digest32(@sorted_digests[..], @d20));
+    assert_true(|ie|::inspect_contains_sorted_digest32(@sorted_digests[..], @d30));
+    assert_true(|ie|::inspect_contains_sorted_digest32(@sorted_digests[..], @d40));
+    assert_true(!|ie|::inspect_contains_sorted_digest32(@sorted_digests[..], @d05));
+    assert_true(!|ie|::inspect_contains_sorted_digest32(@sorted_digests[..], @d25));
+    assert_true(!|ie|::inspect_contains_sorted_digest32(@sorted_digests[..], @d50));
+    assert_true(!|ie|::inspect_contains_sorted_digest32(@sorted_digests[0u64..0u64], @d20));
+
+    // 2. Full top-level policy baseline rendering (summary + verbose canonical policy).
+    mutable pool: [u8; 1024];
+    let sp_label: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 0u64, "fresh-policy");
+    let sp_dep: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 16u64, "dep");
+    let sp_alias: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 24u64, "Alias");
+    let sp_u64: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 32u64, "u64");
+    let sp_axiom: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 40u64, "axiom");
+    let sp_bool: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 52u64, "bool");
+    let sp_vault: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 60u64, "Vault");
+    let sp_limit: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 72u64, "LIMIT");
+    let sp_io: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 84u64, "Io");
+    let sp_read: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 92u64, "read");
+    let sp_op: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 100u64, "op");
+    let sp_host_read: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 108u64, "host_read");
+    let sp_ext_bind: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 124u64, "HostFn");
+    let sp_nat_req: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 136u64, "\"dep\"::\"read\"");
+    let sp_nat_prod: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 156u64, "\"dep\"::\"host_read\"");
+    let sp_contract: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 180u64, "Requires(Valid)");
+    let sp_perm_dbg: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 200u64, "Allowed");
+    let sp_token: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 212u64, "Token");
+    let sp_public: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 224u64, "Public");
+    let sp_native: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 236u64, "Native");
+    let sp_empty_br: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 248u64, "[]");
+    let sp_canon: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 256u64, "line-one\r\nline-two\n");
+    let empty_span: |ren|::TextSpan = |ren|::TextSpan { start: 0u64, len: 0u64 };
+
+    mutable display_entries: [|prep|::PackageDisplayEntry; 1];
+    display_entries[0u64] = |prep|::PackageDisplayEntry { key_digest: d10, name: sp_dep, ambiguous_name: false };
+
+    let id_alias: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: d10,
+        symbol_path: sp_alias
+    };
+    let id_axiom: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: d10,
+        symbol_path: sp_axiom
+    };
+    let id_vault: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: d10,
+        symbol_path: sp_vault
+    };
+    let id_limit: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: d10,
+        symbol_path: sp_limit
+    };
+    let id_io: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: d10,
+        symbol_path: sp_io
+    };
+    let id_read: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: d10,
+        symbol_path: sp_read
+    };
+    let id_op: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: d10,
+        symbol_path: sp_op
+    };
+    let id_host_read: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: d10,
+        symbol_path: sp_host_read
+    };
+    let id_token: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: d10,
+        symbol_path: sp_token
+    };
+
+    mutable type_aliases: [|pbr|::PublicTypeAliasRow; 1];
+    type_aliases[0u64] = |pbr|::PublicTypeAliasRow { identity: id_alias, expansion_canonical: sp_u64 };
+    mutable math_defs: [|pbr|::MathematicalDefinitionRow; 1];
+    math_defs[0u64] = |pbr|::MathematicalDefinitionRow { identity: id_axiom, result_type_canonical: sp_bool };
+    mutable domains: [|psr|::DomainShapeRow; 1];
+    domains[0u64] = |psr|::DomainShapeRow {
+        identity: id_vault,
+        is_restricted: false,
+        was_restricted: false,
+        has_direct_issuance: false,
+        direct_issuance_offset: 0u64,
+        direct_issuance_count: 0u64,
+        has_access_plan: false,
+        access_plan_index: 0u64,
+        atom_offset: 0u64,
+        atom_count: 0u64,
+        use_offset: 0u64,
+        use_count: 0u64
+    };
+    mutable dom_digests: [|pbr|::DomainRestrictedDigestRef; 1];
+    dom_digests[0u64] = |pbr|::DomainRestrictedDigestRef { has_issuance_digest: true, issuance_digest: d30 };
+
+    mutable constants: [|par|::NominalIdentityRef; 1];
+    constants[0u64] = id_limit;
+    mutable contracts: [|ren|::TextSpan; 1];
+    contracts[0u64] = sp_contract;
+    mutable trait_reqs: [|pbr|::TraitRequirementRow; 1];
+    trait_reqs[0u64] = |pbr|::TraitRequirementRow {
+        identity: id_read,
+        has_default_realization: false,
+        has_declared_reach: false,
+        declared_reach_offset: 0u64,
+        declared_reach_count: 0u64,
+        declared_invocations_offset: 0u64,
+        declared_invocations_count: 0u64,
+        installation_bound: true,
+        suspends: false,
+        blocks: true,
+        contract_offset: 0u64,
+        contract_count: 1u64
+    };
+    mutable traits: [|pbr|::PublicTraitRow; 1];
+    traits[0u64] = |pbr|::PublicTraitRow {
+        identity: id_io,
+        is_boundary: true,
+        requirement_offset: 0u64,
+        requirement_count: 1u64
+    };
+    mutable operators: [|pbr|::PublicOperatorRow; 1];
+    operators[0u64] = |pbr|::PublicOperatorRow {
+        identity: id_op,
+        is_boundary: true,
+        contract_offset: 0u64,
+        contract_count: 0u64
+    };
+    mutable ext_supplies: [|pbr|::ExternalSupplyRow; 1];
+    ext_supplies[0u64] = |pbr|::ExternalSupplyRow { callable: id_host_read, binding_debug: sp_ext_bind };
+    mutable methods: [|psr|::ServiceMethodRow; 1];
+    methods[0u64] = |psr|::ServiceMethodRow {
+        name: sp_read,
+        requirement: id_read,
+        may_suspend: false,
+        may_block: true,
+        reach_offset: 0u64,
+        reach_count: 0u64,
+        invocation_offset: 0u64,
+        invocation_count: 0u64,
+        entry_claims_debug: sp_empty_br,
+        result_claims_debug: sp_empty_br,
+        progress_premise_count: 1u64
+    };
+    mutable nat_bindings: [|pbr|::PolicyNativeBindingRow; 1];
+    nat_bindings[0u64] = |pbr|::PolicyNativeBindingRow {
+        binding: |pol|::NativeBindingRenderInput {
+            requirement_name: sp_nat_req,
+            app_kind: |pol|::NATIVE_APP_CONCRETE_PLAIN,
+            calling_plan_count: 1u64,
+            binding_kind: |pol|::NATIVE_BIND_SYSCALL,
+            primary_text: empty_span,
+            secondary_text: empty_span,
+            tertiary_text: empty_span,
+            numeric_value: 60u64,
+            has_producer: true,
+            producer_name: sp_nat_prod
+        },
+        angle_item_offset: 0u64,
+        angle_item_count: 0u64,
+        method_index: 0u64
+    };
+    mutable term_perms: [|pbr|::TerminalPermissionEntryRow; 1];
+    term_perms[0u64] = |pbr|::TerminalPermissionEntryRow { requirement: id_read, permitted_debug: sp_perm_dbg };
+    mutable term_services: [|pbr|::TerminalPermissionServiceRow; 1];
+    term_services[0u64] = |pbr|::TerminalPermissionServiceRow {
+        service: |par|::ServiceIdentityRef {
+            declaration: id_io,
+            has_application: false,
+            application: empty_span
+        },
+        permission_offset: 0u64,
+        permission_count: 1u64,
+        method_offset: 0u64,
+        method_count: 1u64
+    };
+    mutable carried: [|pbr|::CarriedTypeDependencyRow; 1];
+    carried[0u64] = |pbr|::CarriedTypeDependencyRow { dependency: id_token, exposure_debug: sp_public };
+    mutable b_demands: [|pbr|::BoundaryDemandRow; 1];
+    b_demands[0u64] = |pbr|::BoundaryDemandRow { operator_identity: id_op, producer_callable: id_host_read };
+    mutable b_reals: [|pbr|::BoundaryRealizationRow; 1];
+    b_reals[0u64] = |pbr|::BoundaryRealizationRow {
+        operator_identity: id_op,
+        selected_plan_index: 0u64,
+        realization_debug: sp_native
+    };
+
+    mutable dummy_routes: [|psr|::DomainEstablishmentRouteRow; 1];
+    mutable dummy_plans: [|psr|::DomainAccessPlanRow; 1];
+    mutable dummy_rules: [|psr|::DomainAccessCallerRuleRow; 1];
+    mutable dummy_callers: [|psr|::DomainAccessCallerEntry; 1];
+    mutable dummy_obs: [|psr|::DomainObservationRow; 1];
+    mutable dummy_atoms: [|psr|::DomainRequirementAtomRow; 1];
+    mutable dummy_spans: [|ren|::TextSpan; 1];
+    mutable dummy_uses: [|psr|::DomainUseSiteIdentityRow; 1];
+    mutable dummy_callables: [|psr|::PolicyCallableRow; 1];
+    mutable dummy_dangers: [|par|::DangerousCapabilityEntry; 1];
+    mutable dummy_slacks: [|par|::SlackUseEntry; 1];
+    mutable dummy_pplans: [|psr|::ProviderPlanRow; 1];
+    mutable dummy_pbinds: [|psr|::ProviderPlanBindingRow; 1];
+    mutable dummy_pfams: [|psr|::ProviderFamilyRow; 1];
+    mutable dummy_pcoords: [|psr|::ProviderFamilyCoordinateRow; 1];
+    mutable dummy_svcs: [|par|::ServiceIdentityRef; 1];
+    mutable dummy_invs: [|psr|::SynchronousInvocationRef; 1];
+    mutable dummy_flows: [|psr|::CapabilityFlowRow; 1];
+    mutable dummy_insts: [|psr|::UnresolvedInstallationRow; 1];
+    mutable dummy_cands: [|psr|::OpaqueCandidateRow; 1];
+    mutable dummy_sels: [|psr|::OpaqueSelectionRow; 1];
+    mutable dummy_dems: [|psr|::OpaqueDemandRow; 1];
+
+    mutable header: |pbr|::PolicyBaselineHeader = |pbr|::PolicyBaselineHeader {
+        label: sp_label,
+        public_data_count: 2u64,
+        public_conformance_count: 3u64,
+        public_proposition_count: 4u64,
+        semantic_dependency_count: 2u64,
+        verbose: true,
+        has_canonical_policy_text: true,
+        canonical_policy_text: sp_canon
+    };
+
+    mutable base_buf: [u8; 4096];
+    mutable base_out: |prep|::BoundedOutput = |prep|::bounded_output_new(4096u64);
+    |ie|::inspect_render_policy_baseline(
+        @mutable base_out,
+        @mutable base_buf[..],
+        @header,
+        @type_aliases[..],
+        @math_defs[..],
+        @domains[..],
+        @dom_digests[..],
+        @sorted_digests[..],
+        @dummy_routes[0u64..0u64],
+        @dummy_plans[0u64..0u64],
+        @dummy_rules[0u64..0u64],
+        @dummy_callers[0u64..0u64],
+        @dummy_obs[0u64..0u64],
+        @dummy_atoms[0u64..0u64],
+        @dummy_spans[0u64..0u64],
+        @dummy_uses[0u64..0u64],
+        @constants[..],
+        @dummy_callables[0u64..0u64],
+        @traits[..],
+        @trait_reqs[..],
+        @operators[..],
+        @dummy_dangers[0u64..0u64],
+        @constants[0u64..0u64],
+        @dummy_slacks[0u64..0u64],
+        @ext_supplies[..],
+        @nat_bindings[..],
+        @dummy_spans[0u64..0u64],
+        @dummy_pplans[0u64..0u64],
+        @dummy_pbinds[0u64..0u64],
+        @dummy_pfams[0u64..0u64],
+        @dummy_pcoords[0u64..0u64],
+        @term_services[..],
+        @term_perms[..],
+        @methods[..],
+        @dummy_svcs[0u64..0u64],
+        @dummy_invs[0u64..0u64],
+        @dummy_flows[0u64..0u64],
+        @dummy_insts[0u64..0u64],
+        @contracts[..],
+        @constants[0u64..0u64],
+        @dummy_cands[0u64..0u64],
+        @dummy_sels[0u64..0u64],
+        @dummy_dems[0u64..0u64],
+        @carried[..],
+        @b_demands[..],
+        @b_reals[..],
+        @display_entries[..],
+        @pool[..]
+    );
+    assert_true(!base_out.failed);
+    let base_len: u64 = base_out.writer.len;
+    match base_len <= 4096u64 {
+        true -> {
+            let bs: @[u8] = @base_buf[0u64..base_len];
+            assert_true(inspect_contains_bytes(
+                bs,
+                "fresh-policy\n  public declarations: data 2 traits 1 conformances 3 domains 1 propositions 4 constants 1 operators 1; full shapes: --details\n"
+            ));
+            assert_true(inspect_contains_bytes(bs, "  public type aliases 1\n    \"dep\"::\"Alias\" = u64\n"));
+            assert_true(inspect_contains_bytes(bs, "  mathematical definition \"dep\"::\"axiom\" -> bool\n"));
+            assert_true(inspect_contains_bytes(bs, "    finding: issuance changed from restricted to unrestricted\n"));
+            assert_true(inspect_contains_bytes(bs, "  constant \"dep\"::\"LIMIT\"\n"));
+            assert_true(inspect_contains_bytes(bs, "  trait \"dep\"::\"Io\" boundary true\n"));
+            assert_true(inspect_contains_bytes(bs, "    requirement \"dep\"::\"read\" checked-reach unknown (requirement); default-realization false\n"));
+            assert_true(inspect_contains_bytes(bs, "    installation-bound true suspend false block true\n"));
+            assert_true(inspect_contains_bytes(bs, "    contract Requires(Valid)\n"));
+            assert_true(inspect_contains_bytes(bs, "  operator \"dep\"::\"op\" boundary true; calling and authority application details: --details\n"));
+            assert_true(inspect_contains_bytes(bs, "  external-supplies 2 (opaque executable assumptions)\n"));
+            assert_true(inspect_contains_bytes(bs, "    external \"dep\"::\"host_read\"\n    binding HostFn\n"));
+            assert_true(inspect_contains_bytes(bs, "  native binding \"dep\"::\"read\" -> syscall 60\n    supplied by \"dep\"::\"host_read\"\n"));
+            assert_true(inspect_contains_bytes(bs, "  terminal-permission-services 1\n    service \"dep\"::\"Io\"\n    permission \"dep\"::\"read\" Allowed\n"));
+            assert_true(inspect_contains_bytes(
+                bs,
+                "  semantic-dependencies 2; complete owner/type relationships: --details\n    carried type \"dep\"::\"Token\" (Public)\n"
+            ));
+            assert_true(inspect_contains_bytes(bs, "  boundary-demand \"dep\"::\"op\" producer \"dep\"::\"host_read\"; arguments: --details\n"));
+            assert_true(inspect_contains_bytes(bs, "  boundary-realization \"dep\"::\"op\" provider-plan 0 Native\n"));
+            assert_true(inspect_contains_bytes(bs, "  complete canonical policy:\n  line-one\n  line-two\n"));
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // 3. Negative twin: verbose requested without canonical policy text fails closed.
+    header.has_canonical_policy_text = false;
+    mutable no_canon_out: |prep|::BoundedOutput = |prep|::bounded_output_new(4096u64);
+    |ie|::inspect_render_policy_baseline(
+        @mutable no_canon_out,
+        @mutable base_buf[..],
+        @header,
+        @type_aliases[0u64..0u64],
+        @math_defs[0u64..0u64],
+        @domains[0u64..0u64],
+        @dom_digests[0u64..0u64],
+        @sorted_digests[0u64..0u64],
+        @dummy_routes[0u64..0u64],
+        @dummy_plans[0u64..0u64],
+        @dummy_rules[0u64..0u64],
+        @dummy_callers[0u64..0u64],
+        @dummy_obs[0u64..0u64],
+        @dummy_atoms[0u64..0u64],
+        @dummy_spans[0u64..0u64],
+        @dummy_uses[0u64..0u64],
+        @constants[0u64..0u64],
+        @dummy_callables[0u64..0u64],
+        @traits[0u64..0u64],
+        @trait_reqs[0u64..0u64],
+        @operators[0u64..0u64],
+        @dummy_dangers[0u64..0u64],
+        @constants[0u64..0u64],
+        @dummy_slacks[0u64..0u64],
+        @ext_supplies[0u64..0u64],
+        @nat_bindings[0u64..0u64],
+        @dummy_spans[0u64..0u64],
+        @dummy_pplans[0u64..0u64],
+        @dummy_pbinds[0u64..0u64],
+        @dummy_pfams[0u64..0u64],
+        @dummy_pcoords[0u64..0u64],
+        @term_services[0u64..0u64],
+        @term_perms[0u64..0u64],
+        @methods[0u64..0u64],
+        @dummy_svcs[0u64..0u64],
+        @dummy_invs[0u64..0u64],
+        @dummy_flows[0u64..0u64],
+        @dummy_insts[0u64..0u64],
+        @contracts[0u64..0u64],
+        @constants[0u64..0u64],
+        @dummy_cands[0u64..0u64],
+        @dummy_sels[0u64..0u64],
+        @dummy_dems[0u64..0u64],
+        @carried[0u64..0u64],
+        @b_demands[0u64..0u64],
+        @b_reals[0u64..0u64],
+        @display_entries[..],
+        @pool[..]
+    );
+    assert_true(no_canon_out.failed);
+    assert_true(no_canon_out.error_code == |pbr|::REPORT_ERR_POLICY_RENDER_FAILED);
+
+    // 4. Negative twin: native binding missing producer fails closed.
+    header.verbose = false;
+    nat_bindings[0u64].binding.has_producer = false;
+    mutable bad_nat_out: |prep|::BoundedOutput = |prep|::bounded_output_new(4096u64);
+    |ie|::inspect_render_policy_baseline(
+        @mutable bad_nat_out,
+        @mutable base_buf[..],
+        @header,
+        @type_aliases[0u64..0u64],
+        @math_defs[0u64..0u64],
+        @domains[0u64..0u64],
+        @dom_digests[0u64..0u64],
+        @sorted_digests[0u64..0u64],
+        @dummy_routes[0u64..0u64],
+        @dummy_plans[0u64..0u64],
+        @dummy_rules[0u64..0u64],
+        @dummy_callers[0u64..0u64],
+        @dummy_obs[0u64..0u64],
+        @dummy_atoms[0u64..0u64],
+        @dummy_spans[0u64..0u64],
+        @dummy_uses[0u64..0u64],
+        @constants[0u64..0u64],
+        @dummy_callables[0u64..0u64],
+        @traits[0u64..0u64],
+        @trait_reqs[0u64..0u64],
+        @operators[0u64..0u64],
+        @dummy_dangers[0u64..0u64],
+        @constants[0u64..0u64],
+        @dummy_slacks[0u64..0u64],
+        @ext_supplies[0u64..0u64],
+        @nat_bindings[..],
+        @dummy_spans[0u64..0u64],
+        @dummy_pplans[0u64..0u64],
+        @dummy_pbinds[0u64..0u64],
+        @dummy_pfams[0u64..0u64],
+        @dummy_pcoords[0u64..0u64],
+        @term_services[0u64..0u64],
+        @term_perms[0u64..0u64],
+        @methods[..],
+        @dummy_svcs[0u64..0u64],
+        @dummy_invs[0u64..0u64],
+        @dummy_flows[0u64..0u64],
+        @dummy_insts[0u64..0u64],
+        @contracts[0u64..0u64],
+        @constants[0u64..0u64],
+        @dummy_cands[0u64..0u64],
+        @dummy_sels[0u64..0u64],
+        @dummy_dems[0u64..0u64],
+        @carried[0u64..0u64],
+        @b_demands[0u64..0u64],
+        @b_reals[0u64..0u64],
+        @display_entries[..],
+        @pool[..]
+    );
+    assert_true(bad_nat_out.failed);
+    assert_true(bad_nat_out.error_code == |pbr|::REPORT_ERR_NATIVE_BINDING_INVALID);
+    assert_true(bufs.out_buf.length == 2048u64);
 }
