@@ -11,6 +11,7 @@ use {target_vocabulary}/operations.omg as ops;
 use {target_vocabulary}/calling.omg as callv;
 use validation.omg as val;
 use scalar_graph.omg as sg;
+use structural_step_walker.omg as ssw;
 
 public trait LegalizedOperationsTests {
     machine run()
@@ -926,4 +927,526 @@ public machine test_scalar_graph_operands_and_function_references()
     };
     require_true(|sg|::structural_case_source_place(case_source) == 42u32);
     require_true(|sg|::structural_case_source_type(case_source) == 73u32);
+}
+
+public machine test_structural_step_walker_and_referent_crossings()
+    satisfies LegalizedOperationsTests::run
+    crashes? Trap
+{
+    // Type 1: Root Record (byte_size=128, align=8), fields 0..3 (field 0 erased, field 1 scalar u32, field 2 FixedArray[4] of Type 3 with stride=16)
+    // Type 2: FixedArray[4] of Type 3 (byte_size=64, align=8)
+    // Type 3: MixedSum (byte_size=16, align=8), case 0 (case_id=10) -> field 3 (identity=100, authored_offset=8, scalar u64)
+    // Type 4: Reference (MutableBorrow) -> Type 1
+    // Type 5: Reference (WriteOnlyBorrow) -> Type 4
+    let types: [|ssw|::TypeEntry; 5] = [
+        |ssw|::TypeEntry {
+            id: 1u64,
+            kind: |ssw|::TKind_RECORD,
+            byte_size: 128u32,
+            alignment: 8u16,
+            element_or_referent_id: 0u64,
+            array_len_or_capacity: 0u64,
+            owned_seq_elements_offset: 0u32,
+            elem_view_length_offset: 0u32,
+            ref_granted_access: 0u8,
+            fields_start: 0u32,
+            fields_len: 3u32,
+            cases_start: 0u32,
+            cases_len: 0u32
+        },
+        |ssw|::TypeEntry {
+            id: 2u64,
+            kind: |ssw|::TKind_FIXED_ARRAY,
+            byte_size: 64u32,
+            alignment: 8u16,
+            element_or_referent_id: 3u64,
+            array_len_or_capacity: 4u64,
+            owned_seq_elements_offset: 0u32,
+            elem_view_length_offset: 0u32,
+            ref_granted_access: 0u8,
+            fields_start: 0u32,
+            fields_len: 0u32,
+            cases_start: 0u32,
+            cases_len: 0u32
+        },
+        |ssw|::TypeEntry {
+            id: 3u64,
+            kind: |ssw|::TKind_MIXED_SUM,
+            byte_size: 16u32,
+            alignment: 8u16,
+            element_or_referent_id: 0u64,
+            array_len_or_capacity: 0u64,
+            owned_seq_elements_offset: 0u32,
+            elem_view_length_offset: 0u32,
+            ref_granted_access: 0u8,
+            fields_start: 0u32,
+            fields_len: 0u32,
+            cases_start: 0u32,
+            cases_len: 1u32
+        },
+        |ssw|::TypeEntry {
+            id: 4u64,
+            kind: |ssw|::TKind_REFERENCE,
+            byte_size: 8u32,
+            alignment: 8u16,
+            element_or_referent_id: 1u64,
+            array_len_or_capacity: 0u64,
+            owned_seq_elements_offset: 0u32,
+            elem_view_length_offset: 0u32,
+            ref_granted_access: |ops|::ACCESS_EXCLUSIVE,
+            fields_start: 0u32,
+            fields_len: 0u32,
+            cases_start: 0u32,
+            cases_len: 0u32
+        },
+        |ssw|::TypeEntry {
+            id: 5u64,
+            kind: |ssw|::TKind_REFERENCE,
+            byte_size: 8u32,
+            alignment: 8u16,
+            element_or_referent_id: 4u64,
+            array_len_or_capacity: 0u64,
+            owned_seq_elements_offset: 0u32,
+            elem_view_length_offset: 0u32,
+            ref_granted_access: |si|::ACCESS_WRITE_ONLY_BORROW,
+            fields_start: 0u32,
+            fields_len: 0u32,
+            cases_start: 0u32,
+            cases_len: 0u32
+        }
+    ];
+    let fields: [|ssw|::FieldEntry; 4] = [
+        // 0: erased field (must be skipped!)
+        |ssw|::FieldEntry {
+            id: 10u64,
+            identity: 10u64,
+            is_erased: true,
+            val_kind: |ssw|::FVAL_ERASED,
+            child_type_id: 0u64,
+            scalar_tag: 0u8,
+            scalar_byte_size: 0u32,
+            is_atomic: false,
+            has_authored_offset: false,
+            authored_offset: 0u32,
+            field_byte_size: 16u32,
+            field_alignment: 8u16,
+            has_repeated_stride: false,
+            repeated_stride: 0u32,
+            has_stored_scalar: false,
+            stored_scalar_tag: 0u8,
+            stored_scalar_bytes: 0u32,
+            is_fragmented: false,
+            frag_byte_start: 0u32,
+            frag_byte_len: 0u32,
+            byte_seq_capacity: 0u64
+        },
+        // 1: u32 at offset 0 (size 4, align 4)
+        |ssw|::FieldEntry {
+            id: 11u64,
+            identity: 11u64,
+            is_erased: false,
+            val_kind: |ssw|::FVAL_SCALAR,
+            child_type_id: 0u64,
+            scalar_tag: 1u8,
+            scalar_byte_size: 4u32,
+            is_atomic: false,
+            has_authored_offset: false,
+            authored_offset: 0u32,
+            field_byte_size: 4u32,
+            field_alignment: 4u16,
+            has_repeated_stride: false,
+            repeated_stride: 0u32,
+            has_stored_scalar: false,
+            stored_scalar_tag: 0u8,
+            stored_scalar_bytes: 0u32,
+            is_fragmented: false,
+            frag_byte_start: 0u32,
+            frag_byte_len: 0u32,
+            byte_seq_capacity: 0u64
+        },
+        // 2: FixedArray[4] aligned to 8 -> offset 8, repeated_stride = 16
+        |ssw|::FieldEntry {
+            id: 12u64,
+            identity: 12u64,
+            is_erased: false,
+            val_kind: |ssw|::FVAL_STRUCTURAL,
+            child_type_id: 2u64,
+            scalar_tag: 0u8,
+            scalar_byte_size: 0u32,
+            is_atomic: false,
+            has_authored_offset: false,
+            authored_offset: 0u32,
+            field_byte_size: 64u32,
+            field_alignment: 8u16,
+            has_repeated_stride: true,
+            repeated_stride: 16u32,
+            has_stored_scalar: false,
+            stored_scalar_tag: 0u8,
+            stored_scalar_bytes: 0u32,
+            is_fragmented: false,
+            frag_byte_start: 0u32,
+            frag_byte_len: 0u32,
+            byte_seq_capacity: 0u64
+        },
+        // 3: Case 10 field (identity=100, authored_offset=8, scalar u64)
+        |ssw|::FieldEntry {
+            id: 100u64,
+            identity: 100u64,
+            is_erased: false,
+            val_kind: |ssw|::FVAL_SCALAR,
+            child_type_id: 0u64,
+            scalar_tag: 2u8,
+            scalar_byte_size: 8u32,
+            is_atomic: false,
+            has_authored_offset: true,
+            authored_offset: 8u32,
+            field_byte_size: 8u32,
+            field_alignment: 8u16,
+            has_repeated_stride: false,
+            repeated_stride: 0u32,
+            has_stored_scalar: false,
+            stored_scalar_tag: 0u8,
+            stored_scalar_bytes: 0u32,
+            is_fragmented: false,
+            frag_byte_start: 0u32,
+            frag_byte_len: 0u32,
+            byte_seq_capacity: 0u64
+        }
+    ];
+    let cases: [|ssw|::CaseEntry; 1] = [|ssw|::CaseEntry { case_id: 10u64, fields_start: 3u32, fields_len: 1u32 }];
+
+    // Walk Field(12) -> FixedIndex(2) -> Case(10) -> Field(100):
+    // offset = 8 (array) + 2 * 16 (index) + 8 (case field) = 48.
+    let steps_fixed: [|ssw|::StepSegment; 4] = [
+        |ssw|::StepSegment { kind: |ssw|::STEP_FIELD, id_or_pos: 12u64, obligation: 0u64 },
+        |ssw|::StepSegment {
+            kind: |ssw|::STEP_FIXED_INDEX,
+            id_or_pos: 2u64,
+            obligation: 0u64
+        },
+        |ssw|::StepSegment { kind: |ssw|::STEP_CASE, id_or_pos: 10u64, obligation: 0u64 },
+        |ssw|::StepSegment { kind: |ssw|::STEP_FIELD, id_or_pos: 100u64, obligation: 0u64 }
+    ];
+    mutable elems: [|si|::RuntimeElement; 4];
+    let w_fixed: |ssw|::StorageWalkResult = |ssw|::walk_storage_steps(
+        1u64,
+        @steps_fixed[..],
+        0u64,
+        4u64,
+        @types[..],
+        @fields[..],
+        @cases[..],
+        @mutable elems[..]
+    );
+    require_true(w_fixed.ok);
+    require_true(w_fixed.byte_offset == 48u32);
+    require_true(w_fixed.selected_scalar_tag == 2u8);
+    require_true(w_fixed.element_count == 0u64);
+
+    // Runtime index walk: offset = 8 + 8 = 16, 1 emitted RuntimeElement (stride=16, extent=4).
+    let steps_rt: [|ssw|::StepSegment; 4] = [
+        |ssw|::StepSegment { kind: |ssw|::STEP_FIELD, id_or_pos: 12u64, obligation: 0u64 },
+        |ssw|::StepSegment {
+            kind: |ssw|::STEP_RUNTIME_INDEX,
+            id_or_pos: 7u64,
+            obligation: 9u64
+        },
+        |ssw|::StepSegment { kind: |ssw|::STEP_CASE, id_or_pos: 10u64, obligation: 0u64 },
+        |ssw|::StepSegment { kind: |ssw|::STEP_FIELD, id_or_pos: 100u64, obligation: 0u64 }
+    ];
+    let w_rt: |ssw|::StorageWalkResult = |ssw|::walk_storage_steps(1u64, @steps_rt[..], 0u64, 4u64, @types[..], @fields[..], @cases[..], @mutable elems[..]);
+    require_true(w_rt.ok && w_rt.byte_offset == 16u32 && w_rt.element_count == 1u64);
+    require_true(elems[0u64].index == 7u64 && elems[0u64].stride == 16u32 && elems[0u64].extent == 4u64);
+
+    // Negative twin: FixedIndex(4) out of bounds on FixedArray[4].
+    let steps_oob: [|ssw|::StepSegment; 2] = [
+        |ssw|::StepSegment { kind: |ssw|::STEP_FIELD, id_or_pos: 12u64, obligation: 0u64 },
+        |ssw|::StepSegment {
+            kind: |ssw|::STEP_FIXED_INDEX,
+            id_or_pos: 4u64,
+            obligation: 0u64
+        }
+    ];
+    require_true(!|ssw|::walk_storage_steps(1u64, @steps_oob[..], 0u64, 2u64, @types[..], @fields[..], @cases[..], @mutable elems[..]).ok);
+
+    // Referent crossings: Type 4 (MutableBorrow -> Type 1) accepts SharedBorrow downgrade;
+    // Type 5 (WriteOnlyBorrow -> Type 4) followed by another Referent is rejected!
+    let one_ref: [|ssw|::StepSegment; 2] = [
+        |ssw|::StepSegment {
+            kind: |ssw|::STEP_REFERENT,
+            id_or_pos: 0u64,
+            obligation: 0u64
+        },
+        |ssw|::StepSegment { kind: |ssw|::STEP_FIELD, id_or_pos: 11u64, obligation: 0u64 }
+    ];
+    let cross_ok: |ssw|::ReferentCrossResult = |ssw|::validate_referent_crossings(
+        4u64,
+        @one_ref[..],
+        |ops|::ACCESS_SHARED,
+        @types[..],
+        @fields[..],
+        @cases[..],
+        @mutable elems[..]
+    );
+    require_true(cross_ok.ok && cross_ok.final_root == 1u64 && cross_ok.crossings == 1u64 && cross_ok.tail_start == 1u64);
+
+    // Owned access fails closed.
+    require_true(!|ssw|::validate_referent_crossings(4u64, @one_ref[..], |ops|::ACCESS_OWNED, @types[..], @fields[..], @cases[..], @mutable elems[..]).ok);
+
+    // WriteOnlyBorrow crossing followed by another Referent fails closed.
+    let two_refs: [|ssw|::StepSegment; 2] = [
+        |ssw|::StepSegment {
+            kind: |ssw|::STEP_REFERENT,
+            id_or_pos: 0u64,
+            obligation: 0u64
+        },
+        |ssw|::StepSegment {
+            kind: |ssw|::STEP_REFERENT,
+            id_or_pos: 0u64,
+            obligation: 0u64
+        }
+    ];
+    require_true(!|ssw|::validate_referent_crossings(
+        5u64,
+        @two_refs[..],
+        |si|::ACCESS_WRITE_ONLY_BORROW,
+        @types[..],
+        @fields[..],
+        @cases[..],
+        @mutable elems[..]
+    ).ok);
+}
+
+public machine test_scalar_field_geometry_byte_desc_and_closed_types()
+    satisfies LegalizedOperationsTests::run
+    crashes? Trap
+{
+    let types: [|ssw|::TypeEntry; 2] = [
+        // Type 1: Record (byte_size=64, align=8) with 4 fields
+        |ssw|::TypeEntry {
+            id: 1u64,
+            kind: |ssw|::TKind_RECORD,
+            byte_size: 64u32,
+            alignment: 8u16,
+            element_or_referent_id: 0u64,
+            array_len_or_capacity: 0u64,
+            owned_seq_elements_offset: 0u32,
+            elem_view_length_offset: 0u32,
+            ref_granted_access: 0u8,
+            fields_start: 0u32,
+            fields_len: 4u32,
+            cases_start: 0u32,
+            cases_len: 0u32
+        },
+        // Type 2: OwnedElementView with length offset 0
+        |ssw|::TypeEntry {
+            id: 2u64,
+            kind: |ssw|::TKind_OWNED_ELEMENT_VIEW,
+            byte_size: 32u32,
+            alignment: 8u16,
+            element_or_referent_id: 0u64,
+            array_len_or_capacity: 4u64,
+            owned_seq_elements_offset: 8u32,
+            elem_view_length_offset: 0u32,
+            ref_granted_access: 0u8,
+            fields_start: 0u32,
+            fields_len: 0u32,
+            cases_start: 0u32,
+            cases_len: 0u32
+        }
+    ];
+    let fields: [|ssw|::FieldEntry; 4] = [
+        // 0: Fragmented bitfield at envelope [4..6]
+        |ssw|::FieldEntry {
+            id: 1u64,
+            identity: 1u64,
+            is_erased: false,
+            val_kind: |ssw|::FVAL_SCALAR,
+            child_type_id: 0u64,
+            scalar_tag: 7u8,
+            scalar_byte_size: 2u32,
+            is_atomic: false,
+            has_authored_offset: true,
+            authored_offset: 4u32,
+            field_byte_size: 2u32,
+            field_alignment: 2u16,
+            has_repeated_stride: false,
+            repeated_stride: 0u32,
+            has_stored_scalar: false,
+            stored_scalar_tag: 0u8,
+            stored_scalar_bytes: 0u32,
+            is_fragmented: true,
+            frag_byte_start: 4u32,
+            frag_byte_len: 2u32,
+            byte_seq_capacity: 0u64
+        },
+        // 1: Stored-scalar override field at offset 8 (logical 4B, stored 2B)
+        |ssw|::FieldEntry {
+            id: 2u64,
+            identity: 2u64,
+            is_erased: false,
+            val_kind: |ssw|::FVAL_SCALAR,
+            child_type_id: 0u64,
+            scalar_tag: 8u8,
+            scalar_byte_size: 4u32,
+            is_atomic: false,
+            has_authored_offset: true,
+            authored_offset: 8u32,
+            field_byte_size: 2u32,
+            field_alignment: 2u16,
+            has_repeated_stride: false,
+            repeated_stride: 0u32,
+            has_stored_scalar: true,
+            stored_scalar_tag: 9u8,
+            stored_scalar_bytes: 2u32,
+            is_fragmented: false,
+            frag_byte_start: 0u32,
+            frag_byte_len: 0u32,
+            byte_seq_capacity: 0u64
+        },
+        // 2: Borrowed byte sequence at offset 16 (length word at +8 -> 24)
+        |ssw|::FieldEntry {
+            id: 3u64,
+            identity: 3u64,
+            is_erased: false,
+            val_kind: |ssw|::FVAL_BORROWED_BYTES,
+            child_type_id: 0u64,
+            scalar_tag: 0u8,
+            scalar_byte_size: 0u32,
+            is_atomic: false,
+            has_authored_offset: true,
+            authored_offset: 16u32,
+            field_byte_size: 16u32,
+            field_alignment: 8u16,
+            has_repeated_stride: false,
+            repeated_stride: 0u32,
+            has_stored_scalar: false,
+            stored_scalar_tag: 0u8,
+            stored_scalar_bytes: 0u32,
+            is_fragmented: false,
+            frag_byte_start: 0u32,
+            frag_byte_len: 0u32,
+            byte_seq_capacity: 0u64
+        },
+        // 3: BoundedOwned bytes at offset 32 (capacity=24, length word at +0)
+        |ssw|::FieldEntry {
+            id: 4u64,
+            identity: 4u64,
+            is_erased: false,
+            val_kind: |ssw|::FVAL_BOUNDED_OWNED_BYTES,
+            child_type_id: 0u64,
+            scalar_tag: 0u8,
+            scalar_byte_size: 0u32,
+            is_atomic: false,
+            has_authored_offset: true,
+            authored_offset: 32u32,
+            field_byte_size: 32u32,
+            field_alignment: 8u16,
+            has_repeated_stride: false,
+            repeated_stride: 0u32,
+            has_stored_scalar: false,
+            stored_scalar_tag: 0u8,
+            stored_scalar_bytes: 0u32,
+            is_fragmented: false,
+            frag_byte_start: 0u32,
+            frag_byte_len: 0u32,
+            byte_seq_capacity: 24u64
+        }
+    ];
+    let empty_steps: [|ssw|::StepSegment; 0] = [];
+    let empty_cases: [|ssw|::CaseEntry; 0] = [];
+    mutable elems: [|si|::RuntimeElement; 2];
+
+    // 1. Fragmented field envelope & eligibility.
+    let g_frag: |ssw|::ScalarFieldGeomResult = |ssw|::resolve_scalar_field_geometry(
+        1u64,
+        @empty_steps[..],
+        1u64,
+        7u8,
+        false,
+        false,
+        @types[..],
+        @fields[..],
+        @empty_cases[..],
+        @mutable elems[..]
+    );
+    require_true(g_frag.ok && g_frag.byte_offset == 4u32 && g_frag.byte_size == 2u32);
+    require_true(|ssw|::field_fragments_admissible(fields[0u64]));
+    require_true(!|ssw|::resolve_scalar_field_codec(fields[0u64]).ok);
+
+    // 2. Stored-scalar codec override (2 bytes instead of 4).
+    let g_stored: |ssw|::ScalarFieldGeomResult = |ssw|::resolve_scalar_field_geometry(
+        1u64,
+        @empty_steps[..],
+        2u64,
+        8u8,
+        false,
+        false,
+        @types[..],
+        @fields[..],
+        @empty_cases[..],
+        @mutable elems[..]
+    );
+    require_true(g_stored.ok && g_stored.byte_offset == 8u32 && g_stored.byte_size == 2u32);
+    let codec_stored: |ssw|::FieldCodecResult = |ssw|::resolve_scalar_field_codec(fields[1u64]);
+    require_true(codec_stored.ok && codec_stored.scalar_tag == 9u8 && codec_stored.byte_size == 2u32);
+
+    // 3. observes_byte_length on BorrowedView (offset 16 + 8 = 24) and BoundedOwned (offset 32 + 0 = 32).
+    let g_blen: |ssw|::ScalarFieldGeomResult = |ssw|::resolve_scalar_field_geometry(
+        1u64,
+        @empty_steps[..],
+        3u64,
+        0u8,
+        true,
+        true,
+        @types[..],
+        @fields[..],
+        @empty_cases[..],
+        @mutable elems[..]
+    );
+    require_true(g_blen.ok && g_blen.byte_offset == 24u32 && g_blen.byte_size == 8u32);
+    // Reject non-u64 scalar when observing byte length.
+    require_true(!|ssw|::resolve_scalar_field_geometry(
+        1u64,
+        @empty_steps[..],
+        3u64,
+        0u8,
+        false,
+        true,
+        @types[..],
+        @fields[..],
+        @empty_cases[..],
+        @mutable elems[..]
+    ).ok);
+
+    // 4. Byte-field descriptor classification.
+    let desc_borrowed: |ssw|::ByteFieldDescResult = |ssw|::classify_byte_field_descriptor(fields[2u64], 16u32, @types[..]);
+    require_true(desc_borrowed.ok && desc_borrowed.has_descriptor && desc_borrowed.descriptor_offset == 16u32 && desc_borrowed.length_offset == 24u32);
+    let desc_bounded: |ssw|::ByteFieldDescResult = |ssw|::classify_byte_field_descriptor(fields[3u64], 32u32, @types[..]);
+    require_true(desc_bounded.ok && !desc_bounded.has_descriptor && desc_bounded.has_capacity && desc_bounded.capacity == 24u64 && desc_bounded.length_offset == 32u32);
+
+    // 5. Closed-type visitor validation (`scalar_graph.rs:visit_closed_types`).
+    let accepted: [u32; 3] = [1u32, 2u32, 3u32];
+    let fn_params: [u32; 2] = [1u32, 2u32];
+    let blk_params: [u32; 1] = [3u32];
+    let ret_types: [u32; 1] = [1u32];
+    let ok_insts: [|ssw|::ClosedTypeInstRow; 2] = [
+        |ssw|::ClosedTypeInstRow {
+            kind: |ssw|::INST_CT_ONE_TYPE,
+            has_result: true,
+            result_type_tag: 2u32,
+            extra_type_a: 1u32,
+            extra_type_b: 0u32
+        },
+        |ssw|::ClosedTypeInstRow {
+            kind: |ssw|::INST_CT_COMPARE_TWO,
+            has_result: false,
+            result_type_tag: 0u32,
+            extra_type_a: 2u32,
+            extra_type_b: 3u32
+        }
+    ];
+    let bad_insts: [|ssw|::ClosedTypeInstRow; 1] = [|ssw|::ClosedTypeInstRow { kind: |ssw|::INST_CT_COMPARE_TWO, has_result: false, result_type_tag: 0u32, extra_type_a: 2u32, extra_type_b: 99u32 }];
+    require_true(|ssw|::validate_function_closed_types(@fn_params[..], @blk_params[..], @ok_insts[..], @ret_types[..], @accepted[..]));
+    require_true(!|ssw|::validate_function_closed_types(@fn_params[..], @blk_params[..], @bad_insts[..], @ret_types[..], @accepted[..]));
 }
