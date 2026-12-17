@@ -319,5 +319,41 @@ machine test_settings_extract_rules(
     let i_ovf: |se|::LeafIntResult = |se|::admit_unsigned_leaf_integer(9223372036854775808u64);
     assert_true(i_ok.status == |se|::SETTINGS_OK && i_ok.value == 9223372036854775807i64);
     assert_true(i_ovf.status == |se|::SETTINGS_ERR_INT_OVERFLOW);
+
+    // `#19957`: closed record owner suffix stripping (`record_name`).
+    assert_true(|se|::strip_record_owner_suffix("Optimizations@452") == 13u64);
+    assert_true(|se|::strip_record_owner_suffix("BuildPlan@4294967295") == 9u64);
+    assert_true(|se|::strip_record_owner_suffix("A@1") == 1u64);
+    // Negative twins: zero, leading zero, u32 overflow, generic application, non-digit, bare name preserved.
+    assert_true(|se|::strip_record_owner_suffix("Optimizations@0") == 15u64);
+    assert_true(|se|::strip_record_owner_suffix("Optimizations@042") == 17u64);
+    assert_true(|se|::strip_record_owner_suffix("BuildPlan@4294967296") == 20u64);
+    assert_true(|se|::strip_record_owner_suffix("List<Item@1>") == 12u64);
+    assert_true(|se|::strip_record_owner_suffix("Optimizations@") == 14u64);
+    assert_true(|se|::strip_record_owner_suffix("BuildPlan") == 9u64);
+
+    // `#19957`: receiver setting-field scan & minimal vs partial/template-backed extraction policy.
+    let min_pool: @[u8] = "productdirectories";
+    let min_s: [u64; 2] = [0u64, 7u64];
+    let min_e: [u64; 2] = [7u64, 18u64];
+    let min_scan: |se|::SettingMaskScanResult = |se|::scan_receiver_setting_fields(min_pool, @min_s[..], @min_e[..]);
+    assert_true(min_scan.status == |se|::SETTINGS_OK && min_scan.setting_mask == 0u16);
+    assert_true(|se|::evaluate_receiver_settings_extraction(false, false, 0u16, min_scan.setting_mask, false) == |se|::RECEIVER_EXTRACT_DEFAULT);
+
+    // Partial side-table receiver with `tests` and `proof` must pass decoder rather than resetting to defaults.
+    let partial_scan: |se|::SettingMaskScanResult = |se|::scan_receiver_setting_fields(pool, @s3[..], @e3[..]);
+    assert_true(partial_scan.status == |se|::SETTINGS_OK && partial_scan.setting_mask != 0u16);
+    assert_true(|se|::evaluate_receiver_settings_extraction(false, false, 0u16, partial_scan.setting_mask, false) == |se|::RECEIVER_EXTRACT_DECODE);
+
+    // Duplicate setting field rejected in declaration scan and extraction policy.
+    let amb_scan: |se|::SettingMaskScanResult = |se|::scan_receiver_setting_fields(amb_pool, @s2[..], @e2[..]);
+    assert_true(amb_scan.status == |se|::SETTINGS_ERR_AMBIGUOUS_FIELD);
+    assert_true(|se|::evaluate_receiver_settings_extraction(false, false, 0u16, partial_scan.setting_mask, true) == |se|::RECEIVER_EXTRACT_ERR_AMBIGUOUS);
+
+    // Source-backed template requires all template settings present and a record template.
+    assert_true(|se|::evaluate_receiver_settings_extraction(true, true, partial_scan.setting_mask, partial_scan.setting_mask, false) == |se|::RECEIVER_EXTRACT_DECODE);
+    assert_true(|se|::evaluate_receiver_settings_extraction(true, true, partial_scan.setting_mask | 128u16, partial_scan.setting_mask, false) == |se|::RECEIVER_EXTRACT_ERR_MISSING_TEMPLATE_FIELD);
+    assert_true(|se|::evaluate_receiver_settings_extraction(true, false, 0u16, partial_scan.setting_mask, false) == |se|::RECEIVER_EXTRACT_ERR_INVALID_TEMPLATE);
+
     assert_true(bufs.text_out.length == 512u64);
 }
