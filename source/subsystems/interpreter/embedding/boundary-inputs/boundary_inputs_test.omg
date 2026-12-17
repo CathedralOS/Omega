@@ -1402,3 +1402,331 @@ public machine test_byte_array_establishment_and_view_argument_rules()
     };
     require_true(|bas|::classify_fixed_array_argument(fixed_linear_blocked).status == |bas|::FIXED_ARRAY_ARG_ERR_INVALID);
 }
+
+public machine test_reference_output_uniqueness_buffers_and_case_prefix_lookup()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    // 1. Destination parameter uniqueness across bindings.
+    let out_dests: [u64; 2] = [0u64, 2u64];
+    let unique_bindings: [u64; 3] = [0u64, 1u64, 2u64];
+    let dup_bindings: [u64; 3] = [0u64, 2u64, 2u64];
+    let missing_bindings: [u64; 2] = [0u64, 1u64];
+    require_true(|rosb|::validate_reference_output_destinations_unique(@out_dests[..], @unique_bindings[..]) == |rosb|::REF_STAGE_OK);
+    require_true(|rosb|::validate_reference_output_destinations_unique(@out_dests[..], @dup_bindings[..]) == |rosb|::REF_STAGE_ERR_DESTINATION_NOT_UNIQUE);
+    require_true(|rosb|::validate_reference_output_destinations_unique(@out_dests[..], @missing_bindings[..]) == |rosb|::REF_STAGE_ERR_DESTINATION_NOT_UNIQUE);
+
+    // 2. Structural buffer lookup and overflow-checked request accumulation.
+    let buffers: [|rosb|::StructuralBufferDescriptor; 3] = [
+        |rosb|::StructuralBufferDescriptor {
+            buffer_kind: |rosb|::STORAGE_BUFFER_SCALAR,
+            argument_index: 0u64,
+            identity_token: 10u64,
+            reference_request_count: 9u64
+        },
+        |rosb|::StructuralBufferDescriptor {
+            buffer_kind: |rosb|::STORAGE_BUFFER_STRUCTURAL,
+            argument_index: 0u64,
+            identity_token: 10u64,
+            reference_request_count: 2u64
+        },
+        |rosb|::StructuralBufferDescriptor {
+            buffer_kind: |rosb|::STORAGE_BUFFER_STRUCTURAL,
+            argument_index: 2u64,
+            identity_token: 20u64,
+            reference_request_count: 3u64
+        }
+    ];
+    let binding_ids: [|rosb|::BindingIdentityEntry; 2] = [
+        |rosb|::BindingIdentityEntry { argument_index: 0u64, identity_token: 10u64 },
+        |rosb|::BindingIdentityEntry { argument_index: 2u64, identity_token: 20u64 }
+    ];
+    // Undeclared request rejected when no reference outputs are declared.
+    let undeclared: |rosb|::RequestTotalsResult = |rosb|::accumulate_structural_buffer_requests(@buffers[..], @binding_ids[..], false);
+    require_true(undeclared.status == |rosb|::REF_STAGE_ERR_UNDECLARED_REQUEST);
+    // Declared outputs sum unique structural buffers (ignoring scalar buffer on arg 0).
+    let totals: |rosb|::RequestTotalsResult = |rosb|::accumulate_structural_buffer_requests(@buffers[..], @binding_ids[..], true);
+    require_true(totals.status == |rosb|::REF_STAGE_OK && totals.total_request_count == 5u64);
+    // Overflow check fails closed.
+    let overflow_buffers: [|rosb|::StructuralBufferDescriptor; 2] = [
+        |rosb|::StructuralBufferDescriptor {
+            buffer_kind: |rosb|::STORAGE_BUFFER_STRUCTURAL,
+            argument_index: 0u64,
+            identity_token: 10u64,
+            reference_request_count: |rosb|::MAX_U64_VALUE
+        },
+        |rosb|::StructuralBufferDescriptor {
+            buffer_kind: |rosb|::STORAGE_BUFFER_STRUCTURAL,
+            argument_index: 2u64,
+            identity_token: 20u64,
+            reference_request_count: 1u64
+        }
+    ];
+    let overflow_res: |rosb|::RequestTotalsResult = |rosb|::accumulate_structural_buffer_requests(@overflow_buffers[..], @binding_ids[..], true);
+    require_true(overflow_res.status == |rosb|::REF_STAGE_ERR_REQUEST_COUNT_OVERFLOW);
+
+    // 3. Unique request lookup & endpoint/source access checks.
+    let reqs: [|rosb|::ReferenceReplacementRequest; 2] = [
+        |rosb|::ReferenceReplacementRequest {
+            path_hash: 100u64,
+            source_argument_index: 1u64,
+            source_identity_token: 55u64,
+            source_access: |rosb|::REF_ACCESS_SHARED_BORROW,
+            write_kind: |rosb|::REF_WRITE_DESCRIPTOR
+        },
+        |rosb|::ReferenceReplacementRequest {
+            path_hash: 200u64,
+            source_argument_index: 1u64,
+            source_identity_token: 55u64,
+            source_access: |rosb|::REF_ACCESS_MUTABLE_BORROW,
+            write_kind: |rosb|::REF_WRITE_ADDRESS
+        }
+    ];
+    let req_ok: |rosb|::RequestLookupResult = |rosb|::find_unique_reference_request_for_path(@reqs[..], 200u64);
+    require_true(req_ok.status == |rosb|::REF_STAGE_OK && req_ok.request_index == 1u64);
+    require_true(|rosb|::find_unique_reference_request_for_path(@reqs[..], 999u64).status == |rosb|::REF_STAGE_ERR_REQUEST_NOT_UNIQUE);
+    require_true(|rosb|::validate_reference_output_endpoint_and_source_access(
+        true,
+        |rosb|::REF_ACCESS_SHARED_BORROW,
+        |rosb|::REF_ACCESS_SHARED_BORROW,
+        |rosb|::REF_ACCESS_MUTABLE_BORROW,
+        |rosb|::REF_ACCESS_SHARED_BORROW,
+        |rosb|::REF_ACCESS_MUTABLE_BORROW
+    ) == |rosb|::REF_STAGE_OK);
+    require_true(|rosb|::validate_reference_output_endpoint_and_source_access(
+        true,
+        |rosb|::REF_ACCESS_SHARED_BORROW,
+        |rosb|::REF_ACCESS_SHARED_BORROW,
+        |rosb|::REF_ACCESS_SHARED_BORROW,
+        |rosb|::REF_ACCESS_SHARED_BORROW,
+        |rosb|::REF_ACCESS_MUTABLE_BORROW
+    ) == |rosb|::REF_STAGE_ERR_INVALID_ENDPOINT_OR_BINDING_ACCESS);
+    require_true(|rosb|::validate_reference_output_endpoint_and_source_access(
+        true,
+        |rosb|::REF_ACCESS_MUTABLE_BORROW,
+        |rosb|::REF_ACCESS_MUTABLE_BORROW,
+        |rosb|::REF_ACCESS_MUTABLE_BORROW,
+        |rosb|::REF_ACCESS_MUTABLE_BORROW,
+        |rosb|::REF_ACCESS_SHARED_BORROW
+    ) == |rosb|::REF_STAGE_ERR_ACCESS_EXCEEDED);
+
+    // 4. Sorted source-case prefix sort + first/last/interior binary search lookup.
+    mutable cases: [|rosb|::SortedCasePrefixEntry; 4] = [
+        |rosb|::SortedCasePrefixEntry { path_hash: 40u64, case_id: 400u64 },
+        |rosb|::SortedCasePrefixEntry { path_hash: 10u64, case_id: 100u64 },
+        |rosb|::SortedCasePrefixEntry { path_hash: 30u64, case_id: 300u64 },
+        |rosb|::SortedCasePrefixEntry { path_hash: 20u64, case_id: 200u64 }
+    ];
+    |rosb|::sort_source_case_prefixes(@mutable cases[..], 4u64);
+    let c_first: |rosb|::CasePrefixLookupResult = |rosb|::lookup_sorted_source_case_prefix(@cases[..], 4u64, 10u64);
+    let c_mid: |rosb|::CasePrefixLookupResult = |rosb|::lookup_sorted_source_case_prefix(@cases[..], 4u64, 30u64);
+    let c_last: |rosb|::CasePrefixLookupResult = |rosb|::lookup_sorted_source_case_prefix(@cases[..], 4u64, 40u64);
+    let c_miss: |rosb|::CasePrefixLookupResult = |rosb|::lookup_sorted_source_case_prefix(@cases[..], 4u64, 25u64);
+    require_true(c_first.found && c_first.case_id == 100u64);
+    require_true(c_mid.found && c_mid.case_id == 300u64);
+    require_true(c_last.found && c_last.case_id == 400u64);
+    require_true(!c_miss.found);
+}
+
+public machine test_reference_output_dependencies_memberships_and_opaque_leaf()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    // 1. Dependency validation & anchor matching (including fail-closed on later invalid dependency).
+    let captures: [|rosb|::CapturedReferenceEntry; 2] = [
+        |rosb|::CapturedReferenceEntry {
+            identity_token: 1u64,
+            argument_index: 1u64,
+            access: |rosb|::REF_ACCESS_MUTABLE_BORROW
+        },
+        |rosb|::CapturedReferenceEntry {
+            identity_token: 2u64,
+            argument_index: 2u64,
+            access: |rosb|::REF_ACCESS_SHARED_BORROW
+        }
+    ];
+    let deps_ok: [|rosb|::LifetimeDependencyEntry; 2] = [
+        |rosb|::LifetimeDependencyEntry {
+            argument_index: 2u64,
+            expected_access: |rosb|::REF_ACCESS_SHARED_BORROW,
+            is_stored_path: true,
+            parameter_exists: true,
+            parameter_access: |rosb|::REF_ACCESS_SHARED_BORROW,
+            tip_is_reference: true,
+            tip_access: |rosb|::REF_ACCESS_SHARED_BORROW,
+            projection_live: true,
+            relative_prefix_matches_anchor: false
+        },
+        |rosb|::LifetimeDependencyEntry {
+            argument_index: 1u64,
+            expected_access: |rosb|::REF_ACCESS_MUTABLE_BORROW,
+            is_stored_path: false,
+            parameter_exists: true,
+            parameter_access: |rosb|::REF_ACCESS_MUTABLE_BORROW,
+            tip_is_reference: false,
+            tip_access: |rosb|::REF_ACCESS_OWNED,
+            projection_live: true,
+            relative_prefix_matches_anchor: false
+        }
+    ];
+    require_true(|rosb|::match_reference_output_dependencies(
+        @deps_ok[..],
+        @captures[..],
+        1u64,
+        |rosb|::REF_ACCESS_SHARED_BORROW,
+        |rosb|::REF_ACCESS_MUTABLE_BORROW,
+        false
+    ) == |rosb|::REF_STAGE_OK);
+    // Negative twin: even if first dependency matches, a dead stored projection on the second fails closed.
+    let deps_bad_second: [|rosb|::LifetimeDependencyEntry; 2] = [
+        |rosb|::LifetimeDependencyEntry {
+            argument_index: 1u64,
+            expected_access: |rosb|::REF_ACCESS_MUTABLE_BORROW,
+            is_stored_path: false,
+            parameter_exists: true,
+            parameter_access: |rosb|::REF_ACCESS_MUTABLE_BORROW,
+            tip_is_reference: false,
+            tip_access: |rosb|::REF_ACCESS_OWNED,
+            projection_live: true,
+            relative_prefix_matches_anchor: false
+        },
+        |rosb|::LifetimeDependencyEntry {
+            argument_index: 2u64,
+            expected_access: |rosb|::REF_ACCESS_SHARED_BORROW,
+            is_stored_path: true,
+            parameter_exists: true,
+            parameter_access: |rosb|::REF_ACCESS_SHARED_BORROW,
+            tip_is_reference: true,
+            tip_access: |rosb|::REF_ACCESS_SHARED_BORROW,
+            projection_live: false,
+            relative_prefix_matches_anchor: false
+        }
+    ];
+    require_true(|rosb|::match_reference_output_dependencies(
+        @deps_bad_second[..],
+        @captures[..],
+        1u64,
+        |rosb|::REF_ACCESS_SHARED_BORROW,
+        |rosb|::REF_ACCESS_MUTABLE_BORROW,
+        false
+    ) == |rosb|::REF_STAGE_ERR_INVALID_DEPENDENCY);
+
+    // 2. Normal qualification preservation, descriptor-membership refusal, and active projected checks.
+    let whole_domains: [u64; 1] = [77u64];
+    let actual_projected: [|rosb|::ProjectedQualificationEntry; 1] = [|rosb|::ProjectedQualificationEntry { relative_path_hash: 500u64, domain_id: 88u64 }];
+    let required_ok: [|rosb|::RequiredNormalQualificationRow; 3] = [
+        |rosb|::RequiredNormalQualificationRow {
+            argument_index: 0u64,
+            under_output_path: true,
+            starts_with_referent: true,
+            is_whole_after_referent: true,
+            is_active_after_referent: true,
+            relative_path_hash: 0u64,
+            domain_id: 77u64
+        },
+        |rosb|::RequiredNormalQualificationRow {
+            argument_index: 0u64,
+            under_output_path: true,
+            starts_with_referent: true,
+            is_whole_after_referent: false,
+            is_active_after_referent: true,
+            relative_path_hash: 500u64,
+            domain_id: 88u64
+        },
+        // Inactive case projection is ignored.
+        |rosb|::RequiredNormalQualificationRow {
+            argument_index: 0u64,
+            under_output_path: true,
+            starts_with_referent: true,
+            is_whole_after_referent: false,
+            is_active_after_referent: false,
+            relative_path_hash: 999u64,
+            domain_id: 99u64
+        }
+    ];
+    require_true(|rosb|::validate_reference_output_normal_memberships(
+        |rosb|::REF_ACCESS_MUTABLE_BORROW,
+        true,
+        0u64,
+        @required_ok[..],
+        @whole_domains[..],
+        @actual_projected[..]
+    ) == |rosb|::REF_STAGE_OK);
+    // Negative twin: non-shared source without normal qualification preservation fails closed.
+    require_true(|rosb|::validate_reference_output_normal_memberships(
+        |rosb|::REF_ACCESS_MUTABLE_BORROW,
+        false,
+        0u64,
+        @required_ok[..],
+        @whole_domains[..],
+        @actual_projected[..]
+    ) == |rosb|::REF_STAGE_ERR_NORMAL_QUALIFICATION_UNPRESERVED);
+    // Shared source skips normal qualification preservation gate.
+    require_true(|rosb|::validate_reference_output_normal_memberships(
+        |rosb|::REF_ACCESS_SHARED_BORROW,
+        false,
+        0u64,
+        @required_ok[..],
+        @whole_domains[..],
+        @actual_projected[..]
+    ) == |rosb|::REF_STAGE_OK);
+    // Negative twin: membership on descriptor itself (missing leading Referent) fails closed.
+    let descriptor_row: [|rosb|::RequiredNormalQualificationRow; 1] = [|rosb|::RequiredNormalQualificationRow { argument_index: 0u64, under_output_path: true, starts_with_referent: false, is_whole_after_referent: true, is_active_after_referent: true, relative_path_hash: 0u64, domain_id: 77u64 }];
+    require_true(|rosb|::validate_reference_output_normal_memberships(
+        |rosb|::REF_ACCESS_SHARED_BORROW,
+        true,
+        0u64,
+        @descriptor_row[..],
+        @whole_domains[..],
+        @actual_projected[..]
+    ) == |rosb|::REF_STAGE_ERR_DESCRIPTOR_MEMBERSHIP_DISALLOWED);
+    // Negative twin: missing active projected membership fails closed.
+    let missing_proj: [|rosb|::RequiredNormalQualificationRow; 1] = [|rosb|::RequiredNormalQualificationRow { argument_index: 0u64, under_output_path: true, starts_with_referent: true, is_whole_after_referent: false, is_active_after_referent: true, relative_path_hash: 500u64, domain_id: 999u64 }];
+    require_true(|rosb|::validate_reference_output_normal_memberships(
+        |rosb|::REF_ACCESS_SHARED_BORROW,
+        true,
+        0u64,
+        @missing_proj[..],
+        @whole_domains[..],
+        @actual_projected[..]
+    ) == |rosb|::REF_STAGE_ERR_MISSING_NORMAL_MEMBERSHIP);
+
+    // 3. Unique opaque leaf destination lookup.
+    let leaves: [|rosb|::OpaqueLeafDescriptor; 3] = [
+        |rosb|::OpaqueLeafDescriptor {
+            is_opaque: false,
+            declaration_id: 10u64,
+            canonical_path_hash: 300u64,
+            destination_id: 1u64
+        },
+        |rosb|::OpaqueLeafDescriptor {
+            is_opaque: true,
+            declaration_id: 10u64,
+            canonical_path_hash: 300u64,
+            destination_id: 42u64
+        },
+        |rosb|::OpaqueLeafDescriptor {
+            is_opaque: true,
+            declaration_id: 10u64,
+            canonical_path_hash: 301u64,
+            destination_id: 43u64
+        }
+    ];
+    let leaf_ok: |rosb|::DestinationLeafLookupResult = |rosb|::find_unique_opaque_reference_destination(@leaves[..], 10u64, 300u64);
+    require_true(leaf_ok.status == |rosb|::REF_STAGE_OK && leaf_ok.destination_id == 42u64);
+    let dup_leaves: [|rosb|::OpaqueLeafDescriptor; 2] = [
+        |rosb|::OpaqueLeafDescriptor {
+            is_opaque: true,
+            declaration_id: 10u64,
+            canonical_path_hash: 300u64,
+            destination_id: 42u64
+        },
+        |rosb|::OpaqueLeafDescriptor {
+            is_opaque: true,
+            declaration_id: 10u64,
+            canonical_path_hash: 300u64,
+            destination_id: 43u64
+        }
+    ];
+    require_true(|rosb|::find_unique_opaque_reference_destination(@dup_leaves[..], 10u64, 300u64).status == |rosb|::REF_STAGE_ERR_DESTINATION_LEAF_NOT_UNIQUE);
+}
