@@ -172,6 +172,18 @@ pub(crate) fn unproved(
                      guarantee, domain membership, or guard) in state `{}`",
                     callee_names.machine, names.machine, names.state
                 ),
+                (Some(caller), Some(callee), None)
+                    if !caller.machine.is_empty()
+                        && !callee.machine.is_empty()
+                        && site.span().is_some() =>
+                {
+                    format!(
+                        "cannot prove requires contract for call {} from {}: clause {}",
+                        callee.machine,
+                        caller.machine,
+                        u64::from(clause) + 1
+                    )
+                }
                 _ => {
                     // Boundary requirements have no machine names table; use the
                     // caller's call-site record instead.
@@ -231,23 +243,23 @@ pub(crate) fn unproved(
         }
         ObligationKind::NormalGuarantee { clause, .. }
         | ObligationKind::PublishedGuarantee { clause } => {
-            let text = names.and_then(|names| {
-                let text = names.ensures.get(usize::try_from(clause).ok()?)?;
-                Some((names, names.authored(text)))
-            });
-            match text {
-                Some((names, text)) => match names.exit_statement(site) {
-                    Some(statement) => format!(
-                        "cannot prove ensures contract for exit from {} at statement {statement}: \
-                         {text}",
-                        names.machine
-                    ),
-                    None => format!(
-                        "cannot prove ensures contract for exit from {}: {text}",
-                        names.machine
-                    ),
-                },
-                None => format!("cannot prove ensures clause {}", u64::from(clause) + 1),
+            let Some(names) = names.filter(|names| !names.machine.is_empty()) else {
+                return format!("cannot prove ensures clause {}", u64::from(clause) + 1);
+            };
+            let condition = usize::try_from(clause)
+                .ok()
+                .and_then(|index| names.ensures.get(index))
+                .map(|text| names.authored(text))
+                .unwrap_or_else(|| format!("clause {}", u64::from(clause) + 1));
+            match names.exit_statement(site) {
+                Some(statement) => format!(
+                    "cannot prove ensures contract for exit from {} at statement {statement}: {condition}",
+                    names.machine
+                ),
+                None => format!(
+                    "cannot prove ensures contract for exit from {}: {condition}",
+                    names.machine
+                ),
             }
         }
         ObligationKind::OperationSafety { site: execution } => {
