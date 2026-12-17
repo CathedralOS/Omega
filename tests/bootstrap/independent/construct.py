@@ -2060,6 +2060,7 @@ CLI_DEPENDENCIES = {
         'wire', 'compiler_foundation',
     ),
     'native_abstract_operations': (
+        'wire', 'function_identity',
         'native_optimization_unit', 'operation_operands', 'target_vocabulary',
         'native_optimization_unit_semantics', 'backend_verified_optimization_input',
     ),
@@ -2108,6 +2109,8 @@ CLI_DEPENDENCIES = {
     'interpreter_embedding_instance_and_program': (),
     'interpreter_execution_capabilities': (),
     'interpreter_facade': (
+        'interpreter_memory_primitives', 'interpreter_memory_providers',
+        'interpreter_host_filesystem', 'interpreter_host_numerics', 'storage_allocation', 'interpreter_host_imports',
         'interpreter_activation_funding', 'interpreter_block_bindings', 'interpreter_call_frames',
         'interpreter_calls_and_components', 'interpreter_embedding_boundary_effects', 'interpreter_embedding_boundary_inputs',
         'interpreter_embedding_boundary_values', 'interpreter_embedding_instance_and_program', 'interpreter_execution_capabilities',
@@ -2500,8 +2503,8 @@ CLI_DEPENDENCIES = {
     'stage01_parameters_and_properties': ('compiler_foundation', 'psi_tokens', 'source_parser_token_input', 'stage01_types_and_cast_entries', 'syntax_trees_text',
         'omega_source',
     ),
-    'stage01_pattern_bindings': ('compiler_foundation', 'psi_tokens', 'syntax_trees_text',),
-    'stage01_pattern_rows': ('psi_tokens', 'source_parser_expressions', 'source_parser_token_input', 'stage01_pattern_bindings', 'stage01_patterns_and_membership', 'syntax_trees_text',),
+    'stage01_pattern_bindings': ('compiler_foundation', 'psi_tokens', 'source_parser_token_input', 'syntax_trees_text',),
+    'stage01_pattern_rows': ('psi_tokens', 'source_parser_token_input', 'stage01_pattern_bindings', 'stage01_patterns_and_membership', 'syntax_trees_text',),
     'stage01_patterns_and_membership': ('psi_tokens',),
     'stage01_statements_and_transitions': ('compiler_foundation', 'omega_source', 'psi_tokens',
         'source_parser_expressions', 'source_parser_patterns', 'source_parser_token_input', 'stage01_contracts',
