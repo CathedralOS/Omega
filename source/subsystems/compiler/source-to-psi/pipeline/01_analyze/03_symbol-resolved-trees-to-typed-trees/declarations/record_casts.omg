@@ -278,7 +278,9 @@ public machine account(
     // Each accepted entry must account for a distinct destination atom.
     mutable sites: [|accounting|::CastSite; 512];
     transition {
-        |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_DATA || !local_data(resolved, owner) -> false,
+        !local_data(resolved, owner) -> false,
+        |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_DATA && !(|types|::valid_data_application(typed, carrier) && |types|::type_data_c(@typed.pool, carrier) == 0) ->
+            false,
         id == 0 || id > typed.expr_types.length || id > resolved.expr_syms.length -> false,
         typed.expr_types[id - 1] != carrier || (resolved.expr_syms[id - 1] != owner && !|types|::is_variant(typed, resolved.expr_syms[id - 1])) -> false,
         count == 0 || count > sites.length || first == 0 || first > tables.type_references.constraint_count -> false,

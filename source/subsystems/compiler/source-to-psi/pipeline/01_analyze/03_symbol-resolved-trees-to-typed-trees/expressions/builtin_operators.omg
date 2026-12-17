@@ -67,6 +67,12 @@ machine plain_integer_operand(
                         let kind: u8 = resolved.symbol_kind[row];
                         transition {
                             kind == |rside|::KIND_CONSTANT -> true,
+                            kind == |rside|::KIND_GENERIC_PARAM && slot < tables.generics.type_count as u64 && slot < tables.generics.types.length ->
+                                match tables.generics.types[slot].kind {
+                                    |decl|::TypeParameterKind::Value { type_reference } -> plain_type(tables, resolved, type_reference),
+                                    |decl|::TypeParameterKind::Const { type_reference } -> plain_type(tables, resolved, type_reference),
+                                    _ -> false
+                                },
                             kind == |rside|::KIND_PARAMETER && slot < parameters.length -> plain_type(tables, resolved, parameters[slot].type_reference),
                             kind == |rside|::KIND_LOCAL && slot < (tables.statements.count as u64) && slot < tables.statements.statements.length ->
                                 match tables.statements.statements[slot] {

@@ -1047,6 +1047,7 @@ public machine index_type_alias(
                         true -> {
                             let target: u32 = |declarations|::simple_type_name(source, tables, definition.expansion, resolved);
                             resolved.alias_target_name[(alias_sym - 1) as u64] = target;
+                            resolved.data_lifetime_count[(alias_sym - 1) as u64] = definition.generics.lifetime_parameters.count;
                         },
                         false -> {}
                     };
@@ -5249,6 +5250,11 @@ public machine resolve_type_alias_types(
     transition |installed_aliases|::select(source, tables, alias_sym, definition.expansion, resolved) {
         true -> {},
         false -> {
+            let binders: |rel|::PageHandleSpan = definition.generics.type_parameters;
+            mutable stack: WorkStack;
+            stack.len = 0;
+            enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, alias_sym, @mutable stack, resolved);
+            drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
             _ = resolve_type_reference(source, tables, signatures, parameters, definition.expansion, alias_sym, resolved);
         }
     }

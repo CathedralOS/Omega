@@ -75,6 +75,15 @@ public const TY_KIND_CONST_INTEGER: u8 = 20u8;
 // A selected implementation is a static value. Its payload is the
 // supplying symbol, the required trait and the checked subject type.
 public const TY_KIND_CONST_IMPLEMENTATION: u8 = 21u8;
+// A signature may index a result by an ordinary input. The symbol keeps
+// distinct binders apart. The zero-based position selects the call operand.
+public const TY_KIND_INPUT_INDEX: u8 = 22u8;
+
+public data IndexValue [copy] {
+    case Unknown;
+    case Literal(value: u64);
+    case Input(symbol: u32, position: u32);
+}
 
 // Reference access tags stored in `data_b` for `TY_KIND_REFERENCE`.
 public const REF_ACCESS_SHARED: u32 = 0u32;
@@ -392,6 +401,8 @@ public data TypedSyntaxSideTable {
     boundary_epoch: u16;
     pool: TypePool;
     sym_types: [u32; MAX_TYPED_SYMBOLS];
+    // Copies retain their own snapshot when the source binding changes.
+    index_values: [IndexValue; MAX_TYPED_SYMBOLS];
     // A scalar binding's closed domain is distinct from its storage carrier.
     binding_domains: [u32; MAX_TYPED_SYMBOLS];
     // Indexed by the alias symbol. A carrier alone cannot distinguish an
@@ -1200,9 +1211,14 @@ machine lends_shared_argument(
 ) -> bool {
     let referent: u32 = type_data_a(pool, formal);
     let access: u32 = type_data_b(pool, actual);
-    type_kind(pool, formal) == TY_KIND_REFERENCE && type_kind(pool, actual) == TY_KIND_REFERENCE && referent != TYPE_NONE && referent <= pool.count
-        && referent == type_data_a(pool, actual) && type_data_b(pool, formal) == REF_ACCESS_SHARED && access != REF_ACCESS_SHARED && access <= (|semantics|::REF_WRITE_ONLY as u32)
-        && |semantics|::ref_access_forms(access as u8, |semantics|::REF_SHARED)
+    transition {
+        type_kind(pool, formal) != TY_KIND_REFERENCE || type_data_b(pool, formal) != REF_ACCESS_SHARED || referent == TYPE_NONE || referent > pool.count ->
+            false,
+        actual == referent -> true,
+        _ ->
+            type_kind(pool, actual) == TY_KIND_REFERENCE && referent == type_data_a(pool, actual) && access != REF_ACCESS_SHARED && access <= (|semantics|::REF_WRITE_ONLY as u32)
+                && |semantics|::ref_access_forms(access as u8, |semantics|::REF_SHARED)
+    }
 }
 
 public machine types_compatible(
@@ -2078,6 +2094,7 @@ public machine init_typed_side_table(
     // Domain indices and fact operands are written only for the current spans.
     typed.sym_types = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.binding_domains = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    typed.index_values = zero_value::<[IndexValue; MAX_TYPED_SYMBOLS]>();
     typed.selection_count = 0;
     typed.selection_names.count = 0;
     typed.selection_names.byte_len = 0;
