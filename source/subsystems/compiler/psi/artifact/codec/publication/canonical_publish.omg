@@ -493,6 +493,7 @@ public data PublishedMachineSpec [copy] {
     // Private progress can strengthen the callable envelope without
     // changing the declaration or its contract digest.
     derived_termination: bool;
+    declared_must_crash: bool;
     package_key: [u8; 32];
     promises: ScalarPromises;
     id: u64;
@@ -2925,6 +2926,8 @@ machine classify_machine_cfg(
                 first_block: spec.first_block,
                 block_count: spec.block_count,
                 entry_block: spec.entry_block,
+                declared_must_crash: spec.declared_must_crash,
+                crash_mask: spec.promises.crash_mask,
                 ..
             };
             |scalar|::classify_blocks(@input.blocks, @body)
@@ -10071,7 +10074,9 @@ machine validate_machine_effects_and_ranks(
                                 flow.valid && validate_ranked_components(input, spec, spec.first_ranked_component, spec.ranked_component_count, 0u64)
                                     && validate_strict_edges_cut_all_cycles(input, spec)
                         };
-                        transition struct_ok && reach_ok && rank_ok {
+                        // Only the scalar classifier checks every exit against a guaranteed cause.
+                        let guarantee_ok: bool = !spec.declared_must_crash || (spec.block_ext_count == 0 && flow.valid);
+                        transition struct_ok && reach_ok && rank_ok && guarantee_ok {
                             true -> validate_all_machines(input, scratch, m_idx + 1u64),
                             _ -> false
                         }
@@ -14718,7 +14723,7 @@ machine encode_semantic_module(
                     spec.may_block as u8,
                     0u8,
                     0u8,
-                    0u8,
+                    spec.declared_must_crash as u8,
                     spec.may_suspend as u8,
                     spec.may_block as u8,
                     0u8

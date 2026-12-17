@@ -2815,6 +2815,14 @@ public machine test_nested_application_checks_every_helper_contract()
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine main() { machine helper() { machine fail() crashes Trap { crash Trap; } } }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let nested: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(nested.ok && nested.written > 0 && publication.publication.input.machine_count == 3);
+    require_ok(!publication.publication.input.machines[0].declared_must_crash && !publication.publication.input.machines[1].declared_must_crash
+        && publication.publication.input.machines[2].declared_must_crash);
+    // An uncalled helper still needs a representable contract. A guarded
+    // permission cannot be flattened into an unconditional crash route.
+    let guarded: @[u8] = "machine main() { machine helper() { machine fail(flag: bool) crashes? Trap flag {} } }";
+    require_ok(|envelope|::parse_through_check_text(guarded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let unsupported: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
         "main",
         2,
@@ -2830,6 +2838,31 @@ public machine test_nested_application_checks_every_helper_contract()
     workspace.parsed.roots.tables.nested_machines.used = 0;
     let missing: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     require_ok(!missing.ok && missing.written == 0);
+}
+
+public machine test_application_publishes_guaranteed_crashes()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let stop: @[u8] = "machine main() crashes Trap { crash Trap; }";
+    require_ok(|envelope|::parse_through_check_text(stop, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let trap: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(trap.ok && trap.written > 0 && publication.publication.input.machine_count == 1 && publication.publication.input.machines[0].declared_must_crash);
+    let aborting: @[u8] = "machine main() crashes Abort { crash Abort; }";
+    require_ok(|envelope|::parse_through_check_text(aborting, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let aborted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(aborted.ok && aborted.written > 0 && publication.publication.input.machines[0].declared_must_crash);
+    let possible: @[u8] = "machine main() crashes? Trap { crash Trap; }";
+    require_ok(|envelope|::parse_through_check_text(possible, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let allowed: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(allowed.ok && allowed.written > 0 && !publication.publication.input.machines[0].declared_must_crash);
+    let wrong: @[u8] = "machine main() crashes Trap { crash Abort; }";
+    require_ok(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    let normal: @[u8] = "machine main() crashes Trap {}";
+    require_ok(|envelope|::parse_through_check_text(normal, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
 }
 
 public machine test_nested_crash_routes_belong_to_the_declaring_machine()

@@ -3397,7 +3397,32 @@ public machine test_canonical_publish_crash_routes(
     require_ok(twice.ok && used <= 8192);
     read_published_graph(@bufs.artifact[..used], 2, @mutable graph);
     require_ok(graph.obligation_owner_count == 2 && graph.rows[0].owns_obligations && graph.rows[1].owns_obligations);
+
+    // Both branches now crash. Round-trip field 17 for the guard without
+    // strengthening its caller, which only permits a possible crash.
+    bufs.input.machines[1].declared_must_crash = true;
+    let guaranteed: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let size: u64 = guaranteed.written;
+    require_ok(guaranteed.ok && size > 0 && size <= bufs.artifact.length);
+    require_ok(
+        match |si|::read_with_arguments(
+                @bufs.artifact[..size],
+                |cm|::default_load_limits(),
+                @mutable bufs.parameters[..],
+                @mutable bufs.operations[..],
+                @mutable bufs.arguments[..]
+            ) {
+            |si|::Inspection::Program { summary } ->
+                summary.count == 2 && !summary.machines[0].body.declared_must_crash && summary.machines[1].body.declared_must_crash && summary.machines[1].body.crash_mask == |scalar|::CRASH_MASK_TRAP,
+            _ -> false
+        }
+    );
+    // A single normal successor contradicts the promise even though the
+    // other path still crashes with the declared cause.
     bufs.input.blocks.rows[2].exit = |scalar|::ScalarExit::ReturnUnit { edge: 3 };
+    let normal: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(!normal.ok && normal.written == 0);
+    bufs.input.machines[1].declared_must_crash = false;
 
     // Negative twin 1: caller omits CRASH_MASK_TRAP while calling a Trap-crashing callee -> refused.
     bufs.input.machines[0u64].promises.crash_mask = 0u8;

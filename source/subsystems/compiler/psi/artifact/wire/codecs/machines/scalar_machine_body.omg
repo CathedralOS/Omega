@@ -350,6 +350,7 @@ public data ScalarBodyResult [copy] {
     has_empty_write_frame: bool;
     cyclic: bool;
     termination_guaranteed: bool;
+    declared_must_crash: bool;
     crash_mask: u8;
     next_offset: u64;
     parameter_count: u64;
@@ -2169,6 +2170,16 @@ machine termination_promise(
     tag.ok && (tag.value == |contract|::TERMINATION_TERMINATES || tag.value == |contract|::TERMINATION_NO_GUARANTEE)
 }
 
+machine crash_promise(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    body: @mutable ScalarBodyResult
+) -> bool {
+    let flag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+    body.declared_must_crash = flag.ok && flag.value == 1;
+    flag.ok && flag.value <= 1
+}
+
 // MachineContract::ensures in callable-encoding/src/contracts.rs. Retain
 // only a single result comparison. The caller checks its actual witness.
 public data ResultBound [copy] {
@@ -2322,8 +2333,9 @@ machine contract_tail(
             transition {
                 declared_mask == 255u8 -> false,
                 !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 0) -> false,
-                // Three must flags, two published flags, absent closed reach application.
-                !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) -> false,
+                // Only the crash axis may carry a guarantee in this profile.
+                !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !crash_promise(bytes, pos, body) -> false,
+                // Two published flags, absent closed reach application.
                 !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) -> false,
                 // Empty service ceiling and synchronous entries, then optional writes.
                 !empty_lists(bytes, pos, 2) || !published_writes(bytes, pos, body) -> false,
@@ -2525,7 +2537,9 @@ data BlockGraph {
     reached: [bool; 512];
 }
 
-// Publication and inspection must agree on back edges in the unranked profile.
+// Publication and inspection share the scalar flow check. A guaranteed
+// crash needs one declared cause and an acyclic graph whose exits all
+// crash via that cause. A reachable normal return breaks the promise.
 public machine classify_blocks(
     table: @ScalarBlocks,
     body: @ScalarBodyResult
@@ -2546,6 +2560,7 @@ machine analyze(
     transition {
         count == 0 || count > MAX_BLOCKS || root >= MAX_BLOCKS || root < body.first_block || table.rows[root].param_count != 0 ->
             ControlFlow { valid: false, cyclic: false },
+        body.declared_must_crash && body.crash_mask != CRASH_MASK_TRAP && body.crash_mask != CRASH_MASK_ABORT -> ControlFlow { valid: false, cyclic: false },
         !rows(table, body, walk, 0) || walk.used > walk.targets.length -> ControlFlow { valid: false, cyclic: false },
         _ -> {
             walk.root = root - body.first_block;
@@ -2563,7 +2578,7 @@ machine analyze(
                 @mutable walk.order[..]
             );
             ControlFlow {
-                valid: order.finished_count == count,
+                valid: order.finished_count == count && !(body.declared_must_crash && order.has_back_edge),
                 cyclic: order.has_back_edge
             }
         }
@@ -2587,7 +2602,8 @@ machine analyze(
                     ScalarExit::Jump { successor } -> edge(table, body, walk, successor.target),
                     ScalarExit::Conditional { condition as _, when_true, when_false } ->
                         edge(table, body, walk, when_true.target) && edge(table, body, walk, when_false.target),
-                    _ -> true
+                    ScalarExit::Crash { cause,.. } -> !body.declared_must_crash || declared_crash(body.crash_mask, cause),
+                    _ -> !body.declared_must_crash
                 };
                 transition ok {
                     true -> {
@@ -3719,6 +3735,7 @@ public machine read_with_records(
         has_empty_write_frame: false,
         cyclic: false,
         termination_guaranteed: false,
+        declared_must_crash: false,
         crash_mask: 0u8,
         next_offset: start,
         parameter_count: 0,
