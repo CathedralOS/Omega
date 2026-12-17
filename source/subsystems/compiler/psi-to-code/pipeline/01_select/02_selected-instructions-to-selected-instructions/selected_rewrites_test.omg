@@ -49,7 +49,6 @@ machine require_ok(
 }
 
 public machine test_selection_uses_exact_operation_bounds()
-    satisfies SelectedRewritesTests::run
     crashes? Trap
 {
     let minimum: |evidence|::I128 = |evidence|::i128_from_i64(-7i64);
@@ -62,7 +61,6 @@ public machine test_selection_uses_exact_operation_bounds()
 }
 
 public machine test_window_hazards_and_place_storage()
-    satisfies SelectedRewritesTests::run
     crashes? Trap
 {
     // Window hazards classification.
@@ -139,7 +137,6 @@ public machine test_window_hazards_and_place_storage()
 }
 
 public machine test_condition_state_and_progress_measure()
-    satisfies SelectedRewritesTests::run
     crashes? Trap
 {
     require_ok(|cs|::resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64));
@@ -263,7 +260,6 @@ public machine test_condition_state_and_progress_measure()
 }
 
 public machine test_stage02_rewrite_envelope()
-    satisfies SelectedRewritesTests::run
     crashes? Trap
 {
     let flag_defs: [u64; 1] = [1u64];
@@ -317,7 +313,6 @@ public machine test_stage02_rewrite_envelope()
 }
 
 public machine test_stage02_rewrite_closure_phases()
-    satisfies SelectedRewritesTests::run
     crashes? Trap
 {
     // Positive path: all 5 phases pass (31 subpackage checks).
@@ -473,7 +468,6 @@ public machine test_wired_stage02_rewrite_pipeline_positive_and_fail_closed(
 }
 
 public machine test_wired_stage02_aegraph_dp_extract_facade()
-    satisfies SelectedRewritesTests::run
     crashes? Trap
 {
     // Positive twins across wired DP-extract facade entrypoints.
@@ -527,7 +521,6 @@ public machine test_wired_stage02_aegraph_dp_extract_facade()
 }
 
 public machine test_wired_stage02_aegraph_bridge_facade()
-    satisfies SelectedRewritesTests::run
     crashes? Trap
 {
     // Positive twins across wired aegraph/bridge facade entrypoints.
@@ -560,7 +553,6 @@ public machine test_wired_stage02_aegraph_bridge_facade()
 }
 
 public machine test_wired_stage02_structural_progress_and_call_inlining_facades()
-    satisfies SelectedRewritesTests::run
     crashes? Trap
 {
     // structural-and-progress facade positive + negative twins
@@ -603,7 +595,6 @@ public machine test_wired_stage02_structural_progress_and_call_inlining_facades(
 }
 
 public machine test_wired_stage02_direct_modules()
-    satisfies SelectedRewritesTests::run
     crashes? Trap
 {
     let r: |ranges|::AeRange = |sr|::stage02_ae_range_new(1i64, 10i64);
@@ -638,7 +629,6 @@ public machine test_wired_stage02_direct_modules()
 }
 
 public machine test_stage02_wired_vector_promotion_facade()
-    satisfies SelectedRewritesTests::run
     crashes? Trap
 {
     // 1. vzeroupper_and_movemask via vector_promotion_entrypoints
@@ -772,4 +762,21 @@ public machine test_stage02_wired_vector_promotion_facade()
         compare_limit_first: false
     };
     require_ok(!|sr|::stage02_vp_plan_divisibility(div_bad).folded);
+}
+
+// Compile the group once. Each case still starts with fresh local storage.
+public machine test_selected_rewrites_cases()
+    satisfies SelectedRewritesTests::run
+    crashes? Trap
+{
+    test_selection_uses_exact_operation_bounds();
+    test_window_hazards_and_place_storage();
+    test_condition_state_and_progress_measure();
+    test_stage02_rewrite_envelope();
+    test_stage02_rewrite_closure_phases();
+    test_wired_stage02_aegraph_dp_extract_facade();
+    test_wired_stage02_aegraph_bridge_facade();
+    test_wired_stage02_structural_progress_and_call_inlining_facades();
+    test_wired_stage02_direct_modules();
+    test_stage02_wired_vector_promotion_facade();
 }

@@ -157,6 +157,85 @@ machine find_reservation_overlay_name(
     }
 }
 
+// These results never escape the assembly pass. Only the architecture selects
+// the physical model. Calling conventions and reservations remain per target.
+data ValidatedModel {
+    ready: bool;
+    result: |register_model|::PhysicalModelValidationResult;
+}
+
+public data RegisterEnvironmentRow {
+    target: |target_profile|::NativeTarget;
+    force_overlay: bool;
+    plan: RegisterEnvironmentPlan;
+    reserved_units: [u16; 64];
+}
+
+public machine assemble_register_environments(
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    scratch: @mutable RegisterScratch,
+    targets: @[|target_profile|::NativeTarget],
+    force_overlay: @[bool],
+    rows: @mutable [RegisterEnvironmentRow]
+)
+    requires targets.length == rows.length && targets.length == force_overlay.length
+{
+    mutable x86_model: ValidatedModel;
+    mutable arm_model: ValidatedModel;
+    assemble(encoder, scratch, targets, force_overlay, rows, @mutable x86_model, @mutable arm_model, 0)
+
+    machine assemble(
+        encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+        scratch: @mutable RegisterScratch,
+        targets: @[|target_profile|::NativeTarget],
+        force_overlay: @[bool],
+        rows: @mutable [RegisterEnvironmentRow],
+        x86_model: @mutable ValidatedModel,
+        arm_model: @mutable ValidatedModel,
+        index: u64
+    )
+        requires targets.length == rows.length && targets.length == force_overlay.length && index <= targets.length
+        terminates by targets.length - index
+    {
+        transition index < targets.length {
+            true -> {
+                let target: |target_profile|::NativeTarget = targets[index];
+                let plan: RegisterEnvironmentPlan = match target.architecture {
+                    |target_profile|::ARCH_X86_64 -> assemble_x86_64_environment(encoder, scratch, x86_model, target),
+                    |target_profile|::ARCH_AARCH64 -> assemble_aarch64_environment(encoder, scratch, arm_model, target, force_overlay[index]),
+                    _ -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_UNSUPPORTED_HOSTED_TARGET, target.architecture)
+                };
+                rows[index].target = target;
+                rows[index].force_overlay = force_overlay[index];
+                rows[index].plan = plan;
+                rows[index].reserved_units = scratch.reserved_units;
+                assemble(encoder, scratch, targets, force_overlay, rows, x86_model, arm_model, index + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine check_register_request(
+    row: @RegisterEnvironmentRow,
+    check_allocatable_unit: bool,
+    requested_unit_id: u16
+) -> RegisterEnvironmentPlan {
+    let count: u64 = row.plan.reserved_unit_count;
+    match !row.plan.ok || !check_allocatable_unit {
+        true -> row.plan,
+        false ->
+            match count <= 64u64 {
+                false -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, 0),
+                true ->
+                    match unit_list_contains(@row.reserved_units[0..count], requested_unit_id) {
+                        true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_RESERVED_REGISTER_CONFLICT, (requested_unit_id & 255u16) as u8),
+                        false -> row.plan
+                    }
+            }
+    }
+}
+
 // Builds and validates the canonical physical register model, preservation
 // storage catalog, conservative baseline reservation overlays, and BLAKE3-sealed
 // register environment for `native_target`.
@@ -176,23 +255,18 @@ public machine assemble_and_verify_register_environment(
     check_allocatable_unit: bool,
     requested_unit_id: u16
 ) -> RegisterEnvironmentPlan {
-    transition native_target.architecture == |target_profile|::ARCH_X86_64 {
-        true -> assemble_x86_64_environment(encoder, scratch, native_target, check_allocatable_unit, requested_unit_id),
-        _ -> {
-            transition native_target.architecture == |target_profile|::ARCH_AARCH64 {
-                true -> assemble_aarch64_environment(encoder, scratch, native_target, force_darwin_platform_overlay, check_allocatable_unit, requested_unit_id),
-                _ -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_UNSUPPORTED_HOSTED_TARGET, native_target.architecture)
-            }
-        }
-    }
+    let targets: [|target_profile|::NativeTarget; 1] = [native_target];
+    let overlays: [bool; 1] = [force_darwin_platform_overlay];
+    mutable rows: [RegisterEnvironmentRow; 1];
+    assemble_register_environments(encoder, scratch, @targets[..], @overlays[..], @mutable rows[..]);
+    check_register_request(@rows[0], check_allocatable_unit, requested_unit_id)
 }
 
 machine assemble_x86_64_environment(
     encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable RegisterScratch,
-    native_target: |target_profile|::NativeTarget,
-    check_allocatable_unit: bool,
-    requested_unit_id: u16
+    model: @mutable ValidatedModel,
+    native_target: |target_profile|::NativeTarget
 ) -> RegisterEnvironmentPlan {
     let layout: |x86_physical_model|::X86PhysicalModelLayout = |x86_physical_model|::build_x86_64_physical_register_model(
         @mutable scratch.units[0u64..116u64],
@@ -208,19 +282,26 @@ machine assemble_x86_64_environment(
             || layout.reservation_count != 6u64 {
         true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_PHYSICAL_MODEL_INVALID, 1u8),
         _ -> {
-            let validation: |register_model|::PhysicalModelValidationResult = |x86_physical_model|::validate_x86_64_physical_register_model(
-                encoder,
-                @mutable scratch.digest_scratch[..],
-                @mutable scratch.flags_scratch[..],
-                @scratch.units[0u64..116u64],
-                @scratch.views[0u64..121u64],
-                @scratch.classes[0u64..11u64],
-                @scratch.conventions[0u64..2u64],
-                @scratch.reservations[0u64..6u64],
-                @scratch.name_pool[0u64..layout.name_pool_len],
-                @scratch.unit_pool[0u64..layout.unit_pool_len],
-                @scratch.view_pool[0u64..layout.view_pool_len]
-            );
+            match model.ready {
+                false -> {
+                    model.result = |x86_physical_model|::validate_x86_64_physical_register_model(
+                        encoder,
+                        @mutable scratch.digest_scratch[..],
+                        @mutable scratch.flags_scratch[..],
+                        @scratch.units[0u64..116u64],
+                        @scratch.views[0u64..121u64],
+                        @scratch.classes[0u64..11u64],
+                        @scratch.conventions[0u64..2u64],
+                        @scratch.reservations[0u64..6u64],
+                        @scratch.name_pool[0u64..layout.name_pool_len],
+                        @scratch.unit_pool[0u64..layout.unit_pool_len],
+                        @scratch.view_pool[0u64..layout.view_pool_len]
+                    );
+                    model.ready = true;
+                },
+                true -> {}
+            };
+            let validation: |register_model|::PhysicalModelValidationResult = model.result;
             transition validation.error != |register_model|::REG_MODEL_OK {
                 true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_PHYSICAL_MODEL_INVALID, validation.error),
                 _ -> {
@@ -299,35 +380,23 @@ machine assemble_x86_64_environment(
                                                             transition !pointer_disp_ok || !vector_disp_ok || !immediate_ok {
                                                                 true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, 2u8),
                                                                 _ -> {
-                                                                    let conflict: bool = check_allocatable_unit && unit_list_contains(
-                                                                        @scratch.reserved_units[0u64..assembled.reserved_unit_count],
-                                                                        requested_unit_id
-                                                                    );
-                                                                    transition conflict {
-                                                                        true ->
-                                                                            fail_register_env_plan(
-                                                                                |refusals|::ABI_DRIVER_ERR_RESERVED_REGISTER_CONFLICT,
-                                                                                (requested_unit_id & 255u16) as u8
-                                                                            ),
-                                                                        _ ->
-                                                                            RegisterEnvironmentPlan {
-                                                                                ok: true,
-                                                                                refusal: |refusals|::ABI_DRIVER_OK,
-                                                                                detail: 0u8,
-                                                                                unit_count: layout.unit_count,
-                                                                                view_count: layout.view_count,
-                                                                                class_count: layout.class_count,
-                                                                                preservation_group_count: preservation.group_count,
-                                                                                preservation_total_bytes: preservation.total_size_bytes,
-                                                                                frame_abi_tag: frame_abi.value,
-                                                                                active_overlay_count: selected_overlays.count,
-                                                                                reserved_unit_count: assembled.reserved_unit_count,
-                                                                                reserves_platform_register: false,
-                                                                                physical_model_identity: validation.identity,
-                                                                                preservation_catalog_identity: preservation.identity,
-                                                                                reservation_identity: assembled.reservation_identity,
-                                                                                environment_identity: assembled.environment_identity
-                                                                            }
+                                                                    RegisterEnvironmentPlan {
+                                                                        ok: true,
+                                                                        refusal: |refusals|::ABI_DRIVER_OK,
+                                                                        detail: 0u8,
+                                                                        unit_count: layout.unit_count,
+                                                                        view_count: layout.view_count,
+                                                                        class_count: layout.class_count,
+                                                                        preservation_group_count: preservation.group_count,
+                                                                        preservation_total_bytes: preservation.total_size_bytes,
+                                                                        frame_abi_tag: frame_abi.value,
+                                                                        active_overlay_count: selected_overlays.count,
+                                                                        reserved_unit_count: assembled.reserved_unit_count,
+                                                                        reserves_platform_register: false,
+                                                                        physical_model_identity: validation.identity,
+                                                                        preservation_catalog_identity: preservation.identity,
+                                                                        reservation_identity: assembled.reservation_identity,
+                                                                        environment_identity: assembled.environment_identity
                                                                     }
                                                                 }
                                                             }
@@ -350,10 +419,9 @@ machine assemble_x86_64_environment(
 machine assemble_aarch64_environment(
     encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable RegisterScratch,
+    model: @mutable ValidatedModel,
     native_target: |target_profile|::NativeTarget,
-    force_darwin_platform_overlay: bool,
-    check_allocatable_unit: bool,
-    requested_unit_id: u16
+    force_darwin_platform_overlay: bool
 ) -> RegisterEnvironmentPlan {
     let layout: |aarch64_physical_model|::A64PhysicalModelLayout = |aarch64_physical_model|::build_aarch64_physical_register_model(
         @mutable scratch.units[0u64..101u64],
@@ -369,19 +437,26 @@ machine assemble_aarch64_environment(
             || layout.reservation_count != 7u64 {
         true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_PHYSICAL_MODEL_INVALID, 2u8),
         _ -> {
-            let validation: |register_model|::PhysicalModelValidationResult = |aarch64_physical_model|::validate_aarch64_physical_register_model(
-                encoder,
-                @mutable scratch.digest_scratch[..],
-                @mutable scratch.flags_scratch[..],
-                @scratch.units[0u64..101u64],
-                @scratch.views[0u64..166u64],
-                @scratch.classes[0u64..11u64],
-                @scratch.conventions[0u64..2u64],
-                @scratch.reservations[0u64..7u64],
-                @scratch.name_pool[0u64..layout.name_pool_len],
-                @scratch.unit_pool[0u64..layout.unit_pool_len],
-                @scratch.view_pool[0u64..layout.view_pool_len]
-            );
+            match model.ready {
+                false -> {
+                    model.result = |aarch64_physical_model|::validate_aarch64_physical_register_model(
+                        encoder,
+                        @mutable scratch.digest_scratch[..],
+                        @mutable scratch.flags_scratch[..],
+                        @scratch.units[0u64..101u64],
+                        @scratch.views[0u64..166u64],
+                        @scratch.classes[0u64..11u64],
+                        @scratch.conventions[0u64..2u64],
+                        @scratch.reservations[0u64..7u64],
+                        @scratch.name_pool[0u64..layout.name_pool_len],
+                        @scratch.unit_pool[0u64..layout.unit_pool_len],
+                        @scratch.view_pool[0u64..layout.view_pool_len]
+                    );
+                    model.ready = true;
+                },
+                true -> {}
+            };
+            let validation: |register_model|::PhysicalModelValidationResult = model.result;
             transition validation.error != |register_model|::REG_MODEL_OK {
                 true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_PHYSICAL_MODEL_INVALID, validation.error),
                 _ -> {
@@ -472,35 +547,23 @@ machine assemble_aarch64_environment(
                                                             transition !pointer_disp_ok || !unaligned_disp_rejected || !shifted_imm_ok {
                                                                 true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, 4u8),
                                                                 _ -> {
-                                                                    let conflict: bool = check_allocatable_unit && unit_list_contains(
-                                                                        @scratch.reserved_units[0u64..assembled.reserved_unit_count],
-                                                                        requested_unit_id
-                                                                    );
-                                                                    transition conflict {
-                                                                        true ->
-                                                                            fail_register_env_plan(
-                                                                                |refusals|::ABI_DRIVER_ERR_RESERVED_REGISTER_CONFLICT,
-                                                                                (requested_unit_id & 255u16) as u8
-                                                                            ),
-                                                                        _ ->
-                                                                            RegisterEnvironmentPlan {
-                                                                                ok: true,
-                                                                                refusal: |refusals|::ABI_DRIVER_OK,
-                                                                                detail: 0u8,
-                                                                                unit_count: layout.unit_count,
-                                                                                view_count: layout.view_count,
-                                                                                class_count: layout.class_count,
-                                                                                preservation_group_count: preservation.group_count,
-                                                                                preservation_total_bytes: preservation.total_size_bytes,
-                                                                                frame_abi_tag: frame_abi.value,
-                                                                                active_overlay_count: overlay_count,
-                                                                                reserved_unit_count: assembled.reserved_unit_count,
-                                                                                reserves_platform_register: |register_catalog|::aarch64_reserves_platform_register(native_target),
-                                                                                physical_model_identity: validation.identity,
-                                                                                preservation_catalog_identity: preservation.identity,
-                                                                                reservation_identity: assembled.reservation_identity,
-                                                                                environment_identity: assembled.environment_identity
-                                                                            }
+                                                                    RegisterEnvironmentPlan {
+                                                                        ok: true,
+                                                                        refusal: |refusals|::ABI_DRIVER_OK,
+                                                                        detail: 0u8,
+                                                                        unit_count: layout.unit_count,
+                                                                        view_count: layout.view_count,
+                                                                        class_count: layout.class_count,
+                                                                        preservation_group_count: preservation.group_count,
+                                                                        preservation_total_bytes: preservation.total_size_bytes,
+                                                                        frame_abi_tag: frame_abi.value,
+                                                                        active_overlay_count: overlay_count,
+                                                                        reserved_unit_count: assembled.reserved_unit_count,
+                                                                        reserves_platform_register: |register_catalog|::aarch64_reserves_platform_register(native_target),
+                                                                        physical_model_identity: validation.identity,
+                                                                        preservation_catalog_identity: preservation.identity,
+                                                                        reservation_identity: assembled.reservation_identity,
+                                                                        environment_identity: assembled.environment_identity
                                                                     }
                                                                 }
                                                             }

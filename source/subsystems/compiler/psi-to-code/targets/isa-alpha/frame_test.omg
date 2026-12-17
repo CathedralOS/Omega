@@ -25,7 +25,6 @@ machine require_true(
 }
 
 public machine test_spills_do_not_overlap_saved_homes()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable program: |bound|::BoundFramedMachineProgram;
@@ -71,7 +70,6 @@ public machine test_spills_do_not_overlap_saved_homes()
 }
 
 public machine test_ninth_function_and_late_block_have_distinct_targets()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable program: |bound|::BoundFramedMachineProgram;
@@ -139,7 +137,6 @@ public machine test_ninth_function_and_late_block_have_distinct_targets()
 }
 
 public machine test_call_captures_all_arguments_before_permuting()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable func: |bound|::BoundFunctionEntry;
@@ -166,7 +163,6 @@ public machine test_call_captures_all_arguments_before_permuting()
 }
 
 public machine test_saturating_branches_target_the_final_store()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable func: |bound|::BoundFunctionEntry;
@@ -518,7 +514,6 @@ machine eval_alpha_tape(
 }
 
 public machine test_saturating_mul_64_executes_all_boundaries()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     let u64_max: u64 = 18446744073709551615u64;
@@ -633,7 +628,6 @@ public machine test_saturating_mul_64_executes_all_boundaries()
 }
 
 public machine test_neg_and_div_rem_executes_all_modes_and_traps()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     let u64_max: u64 = 18446744073709551615u64;
@@ -788,7 +782,6 @@ public machine test_neg_and_div_rem_executes_all_modes_and_traps()
 }
 
 public machine test_shifts_execute_all_directions_and_counts()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     let u64_max: u64 = 18446744073709551615u64;
@@ -905,7 +898,6 @@ public machine test_shifts_execute_all_directions_and_counts()
 }
 
 public machine test_trapping_integer_executes_all_operations_and_traps()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     let u64_max: u64 = 18446744073709551615u64;
@@ -1166,7 +1158,6 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
 }
 
 public machine test_saturating_div_rem_and_memory_load_store()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     let u64_max: u64 = 18446744073709551615u64;
@@ -1394,7 +1385,6 @@ public machine test_saturating_div_rem_and_memory_load_store()
 }
 
 public machine test_bitwise_or_xor_ror_and_mneg()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     let u64_max: u64 = 18446744073709551615u64;
@@ -1525,7 +1515,6 @@ public machine test_bitwise_or_xor_ror_and_mneg()
 }
 
 public machine test_bitfield_extract_mul_add_and_shifted_alu()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     let u64_max: u64 = 18446744073709551615u64;
@@ -1667,7 +1656,6 @@ public machine test_bitfield_extract_mul_add_and_shifted_alu()
 }
 
 public machine test_test_bit_branch_encodes_and_executes_all_bits()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     let i64_min: u64 = 9223372036854775808u64;
@@ -1802,7 +1790,6 @@ public machine test_test_bit_branch_encodes_and_executes_all_bits()
 }
 
 public machine test_indexed_function_and_block_lookup_dense_sparse_and_unsorted()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable prog: |bound|::BoundFramedMachineProgram;
@@ -1987,7 +1974,6 @@ public machine test_indexed_function_and_block_lookup_dense_sparse_and_unsorted(
 }
 
 public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable prog: |bound|::BoundFramedMachineProgram;
@@ -2249,7 +2235,6 @@ public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
 }
 
 public machine test_scalar_bit_ops_execute_all_widths_and_reject_invalid()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     let sign_bit: u64 = 9223372036854775808u64;
@@ -2401,7 +2386,6 @@ public machine test_scalar_bit_ops_execute_all_widths_and_reject_invalid()
 }
 
 public machine test_indirect_dispatch_stub_routes_and_traps_on_alpha_vm()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     // 1. Five-target closed-world binary-search stub executing on `eval_alpha_tape`.
@@ -2563,7 +2547,6 @@ public machine test_indirect_dispatch_stub_routes_and_traps_on_alpha_vm()
 }
 
 public machine test_atomics_and_storage_alignment_execute_on_alpha_vm()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     // 1. ObserveStorageLocation::Alignment capping via `(addr | limit) & (0 -% (addr | limit))`.
@@ -2792,7 +2775,6 @@ public machine test_atomics_and_storage_alignment_execute_on_alpha_vm()
 }
 
 public machine test_write_concat_equal_and_byte_predicates_execute_on_alpha_vm()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable code: [u8; 2048];
@@ -3006,7 +2988,6 @@ public machine test_write_concat_equal_and_byte_predicates_execute_on_alpha_vm()
 }
 
 public machine test_zero_words_copy_ptr_bytes_and_encoded_scalars_execute_on_alpha_vm()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable code: [u8; 2048];
@@ -3213,7 +3194,6 @@ public machine test_zero_words_copy_ptr_bytes_and_encoded_scalars_execute_on_alp
 }
 
 public machine test_byte_literals_fields_and_sums_execute_on_alpha_vm()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable code: [u8; 8192];
@@ -3434,7 +3414,6 @@ public machine test_byte_literals_fields_and_sums_execute_on_alpha_vm()
 }
 
 public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable code_buf: [u8; 4096];
@@ -3795,7 +3774,6 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
 }
 
 public machine test_structural_bindings_swaps_and_call_return_staging_on_alpha_vm()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable code_buf: [u8; 4096];
@@ -4088,7 +4066,6 @@ public machine test_structural_bindings_swaps_and_call_return_staging_on_alpha_v
 }
 
 public machine test_byte_runs_and_raw_borrows_execute_on_alpha_vm()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable code_buf: [u8; 4096];
@@ -4351,7 +4328,6 @@ public machine test_byte_runs_and_raw_borrows_execute_on_alpha_vm()
 }
 
 public machine test_activation_claims_execute_and_fail_closed()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable code_buf: [u8; 4096];
@@ -4522,7 +4498,6 @@ public machine test_activation_claims_execute_and_fail_closed()
 }
 
 public machine test_storage_and_access_references_execute_and_fail_closed()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable code_buf: [u8; 4096];
@@ -4739,7 +4714,6 @@ public machine test_storage_and_access_references_execute_and_fail_closed()
 }
 
 public machine test_ieee_float_compare_classify_and_policy_on_alpha_vm()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable code_buf: [u8; 4096];
@@ -4970,7 +4944,6 @@ public machine test_ieee_float_compare_classify_and_policy_on_alpha_vm()
 }
 
 public machine test_ieee_float_predicates_negate_minmax_and_scalar_classify_on_alpha_vm()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable code_buf: [u8; 4096];
@@ -5217,7 +5190,6 @@ public machine test_ieee_float_predicates_negate_minmax_and_scalar_classify_on_a
 }
 
 public machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable code_buf: [u8; 4096];
@@ -5476,7 +5448,6 @@ public machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
 }
 
 public machine test_ieee_float_add_and_subtract_on_alpha_vm()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable code_buf: [u8; 4096];
@@ -5611,7 +5582,6 @@ public machine test_ieee_float_add_and_subtract_on_alpha_vm()
 }
 
 public machine test_ieee_float_mul_div_sqrt_and_multiply_then_add_on_alpha_vm()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable code_buf: [u8; 8192];
@@ -5862,7 +5832,6 @@ public machine test_ieee_float_mul_div_sqrt_and_multiply_then_add_on_alpha_vm()
 }
 
 public machine test_ieee_float_directed_binary_and_sqrt_on_alpha_vm()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable code_buf: [u8; 4096];
@@ -6110,7 +6079,6 @@ public machine test_ieee_float_directed_binary_and_sqrt_on_alpha_vm()
 }
 
 public machine test_ieee_float_fma_and_directed_fma_on_alpha_vm()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable code_buf: [u8; 8192];
@@ -6253,7 +6221,6 @@ public machine test_ieee_float_fma_and_directed_fma_on_alpha_vm()
 }
 
 public machine test_scalar_representation_view()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable code_buf: [u8; 256];
@@ -6319,7 +6286,6 @@ public machine test_scalar_representation_view()
 }
 
 public machine test_projected_cases_initializers_and_byte_operands()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable code_buf: [u8; 2048];
@@ -6635,7 +6601,6 @@ public machine test_projected_cases_initializers_and_byte_operands()
 }
 
 public machine test_accessor_scalar_and_structural_access()
-    satisfies AlphaFrameTests::run
     crashes? Trap
 {
     mutable code_buf: [u8; 2048];
@@ -6887,4 +6852,46 @@ public machine test_accessor_scalar_and_structural_access()
             }
         }
     }
+}
+
+// Compile the group once. Each case still starts with fresh local storage.
+public machine test_alpha_frame_cases()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    test_spills_do_not_overlap_saved_homes();
+    test_ninth_function_and_late_block_have_distinct_targets();
+    test_call_captures_all_arguments_before_permuting();
+    test_saturating_branches_target_the_final_store();
+    test_saturating_mul_64_executes_all_boundaries();
+    test_neg_and_div_rem_executes_all_modes_and_traps();
+    test_shifts_execute_all_directions_and_counts();
+    test_trapping_integer_executes_all_operations_and_traps();
+    test_saturating_div_rem_and_memory_load_store();
+    test_bitwise_or_xor_ror_and_mneg();
+    test_bitfield_extract_mul_add_and_shifted_alu();
+    test_test_bit_branch_encodes_and_executes_all_bits();
+    test_indexed_function_and_block_lookup_dense_sparse_and_unsorted();
+    test_stack_arguments_execute_and_reject_invalid_outgoing_area();
+    test_scalar_bit_ops_execute_all_widths_and_reject_invalid();
+    test_indirect_dispatch_stub_routes_and_traps_on_alpha_vm();
+    test_atomics_and_storage_alignment_execute_on_alpha_vm();
+    test_write_concat_equal_and_byte_predicates_execute_on_alpha_vm();
+    test_zero_words_copy_ptr_bytes_and_encoded_scalars_execute_on_alpha_vm();
+    test_byte_literals_fields_and_sums_execute_on_alpha_vm();
+    test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm();
+    test_structural_bindings_swaps_and_call_return_staging_on_alpha_vm();
+    test_byte_runs_and_raw_borrows_execute_on_alpha_vm();
+    test_activation_claims_execute_and_fail_closed();
+    test_storage_and_access_references_execute_and_fail_closed();
+    test_ieee_float_compare_classify_and_policy_on_alpha_vm();
+    test_ieee_float_predicates_negate_minmax_and_scalar_classify_on_alpha_vm();
+    test_ieee_float_conversions_and_truncation_on_alpha_vm();
+    test_ieee_float_add_and_subtract_on_alpha_vm();
+    test_ieee_float_mul_div_sqrt_and_multiply_then_add_on_alpha_vm();
+    test_ieee_float_directed_binary_and_sqrt_on_alpha_vm();
+    test_ieee_float_fma_and_directed_fma_on_alpha_vm();
+    test_scalar_representation_view();
+    test_projected_cases_initializers_and_byte_operands();
+    test_accessor_scalar_and_structural_access();
 }

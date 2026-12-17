@@ -9,9 +9,16 @@ use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use emit_pipeline.omg as emitter;
 
+// The longest fixture crosses one 4 KiB text page. Keep a second page for
+// the patched branch and its destination, independent of the image buffer.
+public data TestEmitWorkspace {
+    state: |emitter|::EmitScratch;
+    text_bytes: [u8; 8192];
+}
+
 public data EmitTestBuffers {
     bound: |bound_ir|::BoundFramedMachineProgram;
-    workspace: |emitter|::EmitPipelineWorkspace;
+    workspace: TestEmitWorkspace;
     image_output: [u8; 65536];
 }
 
@@ -48,7 +55,7 @@ machine require_ok(
 machine emit_image(
     bound: @|bound_ir|::BoundFramedMachineProgram,
     profile: u8,
-    workspace: @mutable |emitter|::EmitPipelineWorkspace,
+    workspace: @mutable TestEmitWorkspace,
     image_output: @mutable [u8]
 ) -> |emitter|::EmittedNativeImage {
     |emitter|::emit_batch(@mutable workspace.text_bytes[..], bound, profile, @mutable workspace.state, image_output, 0, bound.function_count)
@@ -112,7 +119,6 @@ machine seed_bound_add_constants(
 public machine test_pending_batches_keep_the_admitted_entry(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     let profile: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
@@ -226,7 +232,6 @@ public machine test_pending_batches_keep_the_admitted_entry(
 public machine test_emit_integer_word_extensions(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
@@ -273,7 +278,6 @@ public machine test_emit_integer_word_extensions(
 public machine test_emit_x86_64_elf_and_pe_images(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
@@ -307,7 +311,6 @@ public machine test_emit_x86_64_elf_and_pe_images(
 public machine test_emit_crash_terminator_ud2_and_brk0(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     seed_crash_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
@@ -370,7 +373,6 @@ public machine test_emit_crash_terminator_ud2_and_brk0(
 public machine test_unit_entry_zeroes_exit_register_and_pe_reports_buffer_too_small(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. Linux x86-64 unit entry: emits `xor eax, eax` (31 c0) followed by 11-byte `exit_group(eax)` (13 bytes total).
@@ -494,7 +496,6 @@ public machine test_unit_entry_zeroes_exit_register_and_pe_reports_buffer_too_sm
 public machine test_emit_sext_i8_i16_i32_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     seed_sext_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
@@ -593,7 +594,6 @@ public machine test_emit_sext_i8_i16_i32_x86_64_and_aarch64(
 public machine test_emit_aarch64_elf_and_signed_macho_images(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
@@ -625,7 +625,6 @@ public machine test_emit_aarch64_elf_and_signed_macho_images(
 public machine test_emit_refuses_unadmitted_arch_mismatch_and_bad_preg(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
@@ -745,7 +744,6 @@ machine seed_three_block_branch_cfg(
 public machine test_emit_multiblock_branch_and_backpatch_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. x86-64 Linux ELF64 with 3-block conditional branch + backpatched rel32 offsets.
@@ -905,7 +903,6 @@ machine seed_rich_scalar_program(
 public machine test_emit_alu_immediates_shifts_matbool_and_div_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. x86-64 Linux ELF64 with immediate ALU, arithmetic/variable shifts, CMP_RI, MAT_BOOL, and DIV.
@@ -1023,7 +1020,6 @@ machine seed_two_function_call_program(
 public machine test_emit_multifunction_direct_calls_and_frames_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. Linux x86-64 ELF64: entry calls helper via CALL rel32 with 16-byte stack frame prologue/epilogue.
@@ -1160,7 +1156,6 @@ machine seed_spill_and_mem_program(
 public machine test_emit_spill_reloads_and_memory_load_store_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. Linux x86-64 ELF64 with spilled destination, spilled source reload, AND_MASK, and LOAD_MEM/STORE_MEM.
@@ -1201,7 +1196,6 @@ public machine test_emit_spill_reloads_and_memory_load_store_x86_64_and_aarch64(
 public machine test_packed_memory_spilled_pointer_value_and_result(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     check_target(bufs, |bound_ir|::BOUND_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64);
@@ -1241,7 +1235,6 @@ public machine test_packed_memory_spilled_pointer_value_and_result(
 public machine test_spilled_integer_inputs_and_result(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     check_target(bufs, |bound_ir|::BOUND_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64);
@@ -1363,7 +1356,6 @@ machine seed_nonzero_entry_spilled_return_program(
 public machine test_emit_nonzero_entry_macho_spilled_return_and_mul_add_shifted(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. Linux x86-64 ELF64: non-zero entry offset, compact LEA+SHL for MUL_ADD_SHIFTED, and spilled return reload.
@@ -1501,7 +1493,6 @@ machine seed_signed_div_rem_program(
 public machine test_emit_signed_div_rem_across_all_six_hosted_targets(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // Verify signed DIV/REM and container emission across all 6 hosted targets:
@@ -1578,7 +1569,6 @@ public machine test_emit_signed_div_rem_across_all_six_hosted_targets(
 public machine test_coalesced_copy_elision(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     check_copy(bufs, |bound_ir|::BOUND_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64);
@@ -1754,7 +1744,6 @@ machine seed_saturating_arith_program(
 public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. x86-64: all 6 saturating forms (including r14/r15 swap & dst==lhs/rhs aliasing) emit cleanly.
@@ -1901,7 +1890,6 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
 public machine test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. x86-64 (Linux ELF64 & Windows PE64): saving/restoring rbx (3) and r12 (12) on helper function
@@ -1984,7 +1972,6 @@ public machine test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64(
 public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. Verify all 10 canonical TERM_COND_* (2..11, including signed ILE=10 and IGT=11) fused branch opcodes on x86-64 and AArch64.
@@ -2179,7 +2166,6 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
 public machine test_parameter_move_precedes_first_branch_target(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
@@ -2303,7 +2289,6 @@ public machine test_parameter_move_precedes_first_branch_target(
 public machine test_emit_compact_aarch64_movn_movz_and_x86_64_imm8(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. AArch64 MOV_IMM64(-1) -> single 4-byte MOVN X0, #0 (0x9280_0000) + 4-byte RET = 8 bytes!
@@ -2381,7 +2366,6 @@ public machine test_emit_compact_aarch64_movn_movz_and_x86_64_imm8(
 public machine test_emit_aarch64_cbz_cbnz_and_shifted_imm12(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. AArch64 shifted-12-bit immediates: ADD_RI(x0, x0, 4096) + CMP_RI(x0, 65536) + RET = 12 bytes!
@@ -2470,7 +2454,6 @@ public machine test_emit_aarch64_cbz_cbnz_and_shifted_imm12(
 public machine test_emit_aarch64_logical_immediates_and_orr_bitmask_loads(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 4 logical-immediate instructions + RET = 20 bytes (down from 44 bytes with MOVZ/MOVK + RR)!
@@ -2531,7 +2514,6 @@ public machine test_emit_aarch64_logical_immediates_and_orr_bitmask_loads(
 public machine test_emit_x86_64_lea_three_operand_add_sub_ri(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // Non-destructive 3-operand ADD_RI(rdx, rdi, 42) + SUB_RI(rax, rdx, 16) + RET:
@@ -2578,7 +2560,6 @@ public machine test_emit_x86_64_lea_three_operand_add_sub_ri(
 public machine test_emit_x86_64_compact_shift_by_one_and_lea_double(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. SHL_RI(rax, rdi, 1) -> LEA RAX, [RDI + RDI]: 48 8D 04 3F (4 bytes, down from MOV+SHL 7 bytes)
@@ -2631,7 +2612,6 @@ public machine test_emit_x86_64_compact_shift_by_one_and_lea_double(
 public machine test_emit_aarch64_mvn_cmn_and_x86_64_not_neg_imm(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. AArch64:
@@ -2756,7 +2736,6 @@ public machine test_emit_aarch64_mvn_cmn_and_x86_64_not_neg_imm(
 public machine test_emit_aarch64_lsr_asr_shifted_alu_and_x86_64_test_zero(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. AArch64:
@@ -2839,7 +2818,6 @@ public machine test_emit_aarch64_lsr_asr_shifted_alu_and_x86_64_test_zero(
 public machine test_emit_x86_64_inc_dec_and_identity_zero_shift_elision(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. x86-64:
@@ -2940,7 +2918,6 @@ public machine test_emit_x86_64_inc_dec_and_identity_zero_shift_elision(
 public machine test_emit_x86_64_compact_mem_disp0_and_disp8(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. LOAD_MEM(rax, [rdi + 0], w=8)  -> MOV RAX, [RDI]:     48 8B 07 (3 bytes, down from 7)
@@ -2998,7 +2975,6 @@ public machine test_emit_x86_64_compact_mem_disp0_and_disp8(
 public machine test_emit_x86_64_compact_frame_and_spill_slots(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // Frame of 16 bytes with 1 callee-saved reg (rbx=3, mask=8) and 1 spill slot:
@@ -3047,7 +3023,6 @@ public machine test_emit_x86_64_compact_frame_and_spill_slots(
 public machine test_emit_sel_op_neg_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. x86-64: NEG RAX (48 F7 D8, 3 bytes) + RET (C3, 1 byte) = 4 bytes!
@@ -3110,7 +3085,6 @@ public machine test_emit_sel_op_neg_x86_64_and_aarch64(
 public machine test_emit_sel_op_mul_ri_x86_64_imm8_and_imm32(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. IMUL RAX, RDI, 77  -> 48 6B C7 4D (4 bytes, non-destructive 3-operand imm8!)
@@ -3153,7 +3127,6 @@ public machine test_emit_sel_op_mul_ri_x86_64_imm8_and_imm32(
 public machine test_emit_test_bit_branch_aarch64_tbz_tbnz_and_x86_64_bt(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. AArch64: B0 `TBNZ X0, #35, B2` (fallthrough B1) -> 0xB718_0040 (4 bytes) + B1 RET (4B) + B2 RET (4B) = 12 bytes!
@@ -3263,7 +3236,6 @@ public machine test_emit_test_bit_branch_aarch64_tbz_tbnz_and_x86_64_bt(
 public machine test_emit_test_rr_and_test_ri_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. x86-64:
@@ -3360,7 +3332,6 @@ public machine test_emit_test_rr_and_test_ri_x86_64_and_aarch64(
 public machine test_emit_arm64_bic_orn_eon_and_x86_64_compact_add_rr(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. AArch64: BIC X0, X0, X1 (0x8A21_0000), ORN X0, X0, X1 (0xAA21_0000), EON X0, X0, X1 (0xCA21_0000), RET = 16 bytes!
@@ -3439,7 +3410,6 @@ public machine test_emit_arm64_bic_orn_eon_and_x86_64_compact_add_rr(
 public machine test_emit_x86_64_short_rax_imm32_encodings(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. ADD RAX, 1000  -> 48 05 E8 03 00 00 (6 bytes, down from 7)
@@ -3483,7 +3453,6 @@ public machine test_emit_x86_64_short_rax_imm32_encodings(
 public machine test_emit_arm64_pre_post_index_prologue_and_epilogue(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. Single LR save (`has_calls = true`, `spill_slot_count = 0`, `frame_bytes = 16`):
@@ -3533,7 +3502,6 @@ public machine test_emit_arm64_pre_post_index_prologue_and_epilogue(
 public machine test_emit_sel_op_ror_ri_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. x86-64: ROR RAX, 1 (48 D1 C8, 3B) + ROR RAX, 7 (48 C1 C8 07, 4B) + RET (C3, 1B) = 8 bytes!
@@ -3599,7 +3567,6 @@ public machine test_emit_sel_op_ror_ri_x86_64_and_aarch64(
 public machine test_emit_sel_op_csel_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. x86-64:
@@ -3674,7 +3641,6 @@ public machine test_emit_sel_op_csel_x86_64_and_aarch64(
 public machine test_emit_x86_64_short_backward_jmp_and_jcc_rel8(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 2-block x86-64 loop:
@@ -3755,7 +3721,6 @@ public machine test_emit_x86_64_short_backward_jmp_and_jcc_rel8(
 public machine test_emit_x86_64_elides_redundant_rex_on_mat_bool_and_narrow_mem(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. MAT_BOOL(rax=0, EQ=0): SETE AL (0F 94 C0, 3B) + MOVZX EAX, AL (0F B6 C0, 3B) = 6 bytes (down from 8)!
@@ -3830,7 +3795,6 @@ public machine test_emit_x86_64_elides_redundant_rex_on_mat_bool_and_narrow_mem(
 public machine test_emit_arm64_multireg_pre_post_index_stp_ldp(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. AArch64 3 saved regs (LR + x19 + x20), frame_bytes=32, spill_slot_count=0:
@@ -3880,7 +3844,6 @@ public machine test_emit_arm64_multireg_pre_post_index_stp_ldp(
 public machine test_emit_x86_64_push_pop_callee_saved_prologue_and_epilogue(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. x86-64 rbx + r12 with frame_size_bytes = 16 (remaining_bytes = 0, SUB/ADD RSP elided):
@@ -3927,7 +3890,6 @@ public machine test_emit_x86_64_push_pop_callee_saved_prologue_and_epilogue(
 public machine test_emit_aarch64_sel_op_mneg(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // AArch64: MNEG X0, X1, X2 (MSUB X0, X1, X2, XZR) = 0x9B02_FC20 (20 FC 02 9B, 4B) + RET (4B) = 8 bytes!
@@ -3959,7 +3921,6 @@ public machine test_emit_aarch64_sel_op_mneg(
 public machine test_emit_x86_64_scaled_index_lea(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. LEA RAX(0), [RDI(7) + RSI(6) * 8]: 48 8D 04 F7 (4B)
@@ -4006,7 +3967,6 @@ public machine test_emit_x86_64_scaled_index_lea(
 public machine test_emit_x86_64_compact_and_masks_movzx_mov32_and32(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. AND_RI(RAX, RCX, 0xFF) -> MOVZX EAX, CL (3B: 0F B6 C1)
@@ -4067,7 +4027,6 @@ public machine test_emit_x86_64_compact_and_masks_movzx_mov32_and32(
 public machine test_emit_mat_bool_ge_gt_conditions_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. x86-64: MAT_BOOL(RAX, IGE=6) -> SETGE AL (0F 9D C0) + MOVZX (0F B6 C0);
@@ -4141,7 +4100,6 @@ public machine test_emit_mat_bool_ge_gt_conditions_x86_64_and_aarch64(
 public machine test_emit_mul_ri_lea_x86_64_and_shifted_add_sub_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. x86-64:
@@ -4242,7 +4200,6 @@ public machine test_emit_mul_ri_lea_x86_64_and_shifted_add_sub_aarch64(
 public machine test_emit_aarch64_ubfx_and_sbfx(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // AArch64:
@@ -4289,7 +4246,6 @@ public machine test_emit_aarch64_ubfx_and_sbfx(
 public machine test_emit_aarch64_split24_add_sub_and_bitwise_identities(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // AArch64:
@@ -4366,7 +4322,6 @@ public machine test_emit_aarch64_split24_add_sub_and_bitwise_identities(
 public machine test_emit_aarch64_ror_shifted_logical_alu(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // AArch64:
@@ -4413,7 +4368,6 @@ public machine test_emit_aarch64_ror_shifted_logical_alu(
 public machine test_emit_self_operand_alu_rr_fast_paths_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. x86-64:
@@ -4517,7 +4471,6 @@ public machine test_emit_self_operand_alu_rr_fast_paths_x86_64_and_aarch64(
 public machine test_emits_aarch64_csinc_csinv_csneg_and_refuses_invalid_variants(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. AArch64:
@@ -4610,7 +4563,6 @@ public machine test_emits_aarch64_csinc_csinv_csneg_and_refuses_invalid_variants
 public machine test_emit_x86_64_mul_and_ri_identities_and_short_test_rax(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // x86-64:
@@ -4696,7 +4648,6 @@ public machine test_emit_x86_64_mul_and_ri_identities_and_short_test_rax(
 public machine test_emit_aarch64_csel_xzr_zero_one_all_ones(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // AArch64:
@@ -4757,7 +4708,6 @@ public machine test_emit_aarch64_csel_xzr_zero_one_all_ones(
 public machine test_emit_aarch64_extended_reg_add_sub_and_refuses_invalid(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. AArch64:
@@ -4846,7 +4796,6 @@ public machine test_emit_aarch64_extended_reg_add_sub_and_refuses_invalid(
 public machine test_emits_aarch64_shifted_and_extended_cmp_rr_and_refuses_invalid(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. AArch64 shifted & extended CMP_RR:
@@ -4957,7 +4906,6 @@ public machine test_emits_aarch64_shifted_and_extended_cmp_rr_and_refuses_invali
 public machine test_emits_aarch64_shifted_tst_and_bics_and_refuses_invalid(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // 1. AArch64 shifted TST & BICS:
@@ -5046,7 +4994,6 @@ public machine test_emits_aarch64_shifted_tst_and_bics_and_refuses_invalid(
 public machine test_packed_load_before_jump_observes_successor_flags(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
@@ -5106,7 +5053,6 @@ public machine test_packed_load_before_jump_observes_successor_flags(
 public machine test_zero_materialization_respects_live_x86_flags(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     // Zero before CMP may use XOR. The zero between CMP and JNE must
@@ -5186,17 +5132,9 @@ public machine test_zero_materialization_respects_live_x86_flags(
     require_ok(bufs.workspace.text_bytes[8] == 0x41 && bufs.workspace.text_bytes[9] == 0xb8);
 }
 
-public trait ShiftImageTests {
-    machine run(
-        bufs: @mutable EmitTestBuffers
-    )
-        crashes? Trap;
-}
-
 public machine test_aarch64_shifted_alu_image_words(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies ShiftImageTests::run
     crashes? Trap
 {
     // GNU binutils 2.44, aarch64-linux-gnu-as, then objcopy -O binary -j .text.
@@ -5345,12 +5283,6 @@ machine check_shift_series(
         }
     }
 }
-public trait PageBoundaryTests {
-    machine run(
-        bufs: @mutable EmitTestBuffers
-    )
-        crashes? Trap;
-}
 
 // 409 ten-byte movabs instructions and three single-byte NOPs put the
 // first byte of the jump's rel32 at 4094. Its target skips a return block.
@@ -5383,7 +5315,6 @@ machine fill_page(
 public machine test_jump_patch_crosses_text_page(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies PageBoundaryTests::run
     crashes? Trap
 {
     seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
@@ -5439,7 +5370,6 @@ public machine test_jump_patch_crosses_text_page(
 public machine test_aarch64_trapping_shift_image_words(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies ShiftImageTests::run
     crashes? Trap
 {
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
@@ -5510,17 +5440,9 @@ public machine test_aarch64_trapping_shift_image_words(
     }
 }
 
-public trait BitOpImageTests {
-    machine run(
-        bufs: @mutable EmitTestBuffers
-    )
-        crashes? Trap;
-}
-
 public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies BitOpImageTests::run
     crashes? Trap
 {
     // 1. x86-64:
@@ -5800,7 +5722,6 @@ public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
 public machine test_direct_result_pair_swaps_and_spills(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     seed_two_function_call_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
@@ -5891,7 +5812,6 @@ public machine test_direct_result_pair_swaps_and_spills(
 public machine test_indirect_result_addresses_follow_the_target_abi(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
     crashes? Trap
 {
     seed_two_function_call_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
@@ -5935,4 +5855,89 @@ public machine test_indirect_result_addresses_follow_the_target_abi(
         @mutable bufs.image_output[..]
     );
     require_ok(!short.admitted);
+}
+
+// Instruction encoding cases use independent workspaces.
+public machine test_emit_instruction_forms(
+    bufs: @mutable EmitTestBuffers
+)
+    crashes? Trap
+{
+    test_emit_aarch64_logical_immediates_and_orr_bitmask_loads(bufs);
+    with_emit_bufs::<test_emit_x86_64_lea_three_operand_add_sub_ri>();
+    with_emit_bufs::<test_emit_x86_64_compact_shift_by_one_and_lea_double>();
+    with_emit_bufs::<test_emit_aarch64_mvn_cmn_and_x86_64_not_neg_imm>();
+    with_emit_bufs::<test_emit_aarch64_lsr_asr_shifted_alu_and_x86_64_test_zero>();
+    with_emit_bufs::<test_emit_x86_64_inc_dec_and_identity_zero_shift_elision>();
+    with_emit_bufs::<test_emit_x86_64_compact_mem_disp0_and_disp8>();
+    with_emit_bufs::<test_emit_x86_64_compact_frame_and_spill_slots>();
+    with_emit_bufs::<test_emit_sel_op_neg_x86_64_and_aarch64>();
+    with_emit_bufs::<test_emit_sel_op_mul_ri_x86_64_imm8_and_imm32>();
+    with_emit_bufs::<test_emit_test_bit_branch_aarch64_tbz_tbnz_and_x86_64_bt>();
+    with_emit_bufs::<test_emit_test_rr_and_test_ri_x86_64_and_aarch64>();
+    with_emit_bufs::<test_emit_arm64_bic_orn_eon_and_x86_64_compact_add_rr>();
+    with_emit_bufs::<test_emit_x86_64_short_rax_imm32_encodings>();
+    with_emit_bufs::<test_emit_arm64_pre_post_index_prologue_and_epilogue>();
+    with_emit_bufs::<test_emit_sel_op_ror_ri_x86_64_and_aarch64>();
+    with_emit_bufs::<test_emit_sel_op_csel_x86_64_and_aarch64>();
+    with_emit_bufs::<test_emit_x86_64_short_backward_jmp_and_jcc_rel8>();
+    with_emit_bufs::<test_emit_x86_64_elides_redundant_rex_on_mat_bool_and_narrow_mem>();
+    with_emit_bufs::<test_emit_arm64_multireg_pre_post_index_stp_ldp>();
+    with_emit_bufs::<test_emit_x86_64_push_pop_callee_saved_prologue_and_epilogue>();
+    with_emit_bufs::<test_emit_aarch64_sel_op_mneg>();
+    with_emit_bufs::<test_emit_x86_64_scaled_index_lea>();
+    with_emit_bufs::<test_emit_x86_64_compact_and_masks_movzx_mov32_and32>();
+    with_emit_bufs::<test_emit_mat_bool_ge_gt_conditions_x86_64_and_aarch64>();
+    with_emit_bufs::<test_emit_mul_ri_lea_x86_64_and_shifted_add_sub_aarch64>();
+    with_emit_bufs::<test_emit_aarch64_ubfx_and_sbfx>();
+    with_emit_bufs::<test_emit_aarch64_split24_add_sub_and_bitwise_identities>();
+    with_emit_bufs::<test_emit_aarch64_ror_shifted_logical_alu>();
+    with_emit_bufs::<test_emit_self_operand_alu_rr_fast_paths_x86_64_and_aarch64>();
+    with_emit_bufs::<test_emits_aarch64_csinc_csinv_csneg_and_refuses_invalid_variants>();
+    with_emit_bufs::<test_emit_x86_64_mul_and_ri_identities_and_short_test_rax>();
+    with_emit_bufs::<test_emit_aarch64_csel_xzr_zero_one_all_ones>();
+    with_emit_bufs::<test_emit_aarch64_extended_reg_add_sub_and_refuses_invalid>();
+    with_emit_bufs::<test_emits_aarch64_shifted_and_extended_cmp_rr_and_refuses_invalid>();
+    with_emit_bufs::<test_emits_aarch64_shifted_tst_and_bics_and_refuses_invalid>();
+    with_emit_bufs::<test_packed_load_before_jump_observes_successor_flags>();
+    with_emit_bufs::<test_zero_materialization_respects_live_x86_flags>();
+    with_emit_bufs::<test_direct_result_pair_swaps_and_spills>();
+    with_emit_bufs::<test_indirect_result_addresses_follow_the_target_abi>();
+    with_emit_bufs::<test_aarch64_shifted_alu_image_words>();
+    with_emit_bufs::<test_aarch64_trapping_shift_image_words>();
+    with_emit_bufs::<test_emit_scalar_bit_ops_x86_64_and_aarch64>();
+}
+
+// Compile the group once. Each case still starts with fresh local storage.
+public machine test_emit_pipeline_cases(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    test_jump_patch_crosses_text_page(bufs);
+    with_emit_bufs::<test_pending_batches_keep_the_admitted_entry>();
+    with_emit_bufs::<test_emit_integer_word_extensions>();
+    with_emit_bufs::<test_emit_x86_64_elf_and_pe_images>();
+    with_emit_bufs::<test_emit_crash_terminator_ud2_and_brk0>();
+    with_emit_bufs::<test_unit_entry_zeroes_exit_register_and_pe_reports_buffer_too_small>();
+    with_emit_bufs::<test_emit_sext_i8_i16_i32_x86_64_and_aarch64>();
+    with_emit_bufs::<test_emit_aarch64_elf_and_signed_macho_images>();
+    with_emit_bufs::<test_emit_refuses_unadmitted_arch_mismatch_and_bad_preg>();
+    with_emit_bufs::<test_emit_multiblock_branch_and_backpatch_x86_64_and_aarch64>();
+    with_emit_bufs::<test_emit_alu_immediates_shifts_matbool_and_div_x86_64_and_aarch64>();
+    with_emit_bufs::<test_emit_multifunction_direct_calls_and_frames_x86_64_and_aarch64>();
+    with_emit_bufs::<test_emit_spill_reloads_and_memory_load_store_x86_64_and_aarch64>();
+    with_emit_bufs::<test_packed_memory_spilled_pointer_value_and_result>();
+    with_emit_bufs::<test_spilled_integer_inputs_and_result>();
+    with_emit_bufs::<test_emit_nonzero_entry_macho_spilled_return_and_mul_add_shifted>();
+    with_emit_bufs::<test_emit_signed_div_rem_across_all_six_hosted_targets>();
+    with_emit_bufs::<test_coalesced_copy_elision>();
+    with_emit_bufs::<test_emit_saturating_arithmetic_x86_64_and_aarch64>();
+    with_emit_bufs::<test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64>();
+    with_emit_bufs::<test_emit_fused_branch_conditions_and_fallthrough_elision>();
+    with_emit_bufs::<test_parameter_move_precedes_first_branch_target>();
+    with_emit_bufs::<test_emit_compact_aarch64_movn_movz_and_x86_64_imm8>();
+    with_emit_bufs::<test_emit_aarch64_cbz_cbnz_and_shifted_imm12>();
+    with_emit_bufs::<test_emit_instruction_forms>();
 }

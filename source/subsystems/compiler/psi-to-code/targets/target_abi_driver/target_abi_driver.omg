@@ -183,6 +183,36 @@ public machine plan_and_verify_target_abi(
     workspace: @mutable TargetAbiDriverWorkspace,
     request: TargetAbiDriverRequest
 ) -> TargetAbiDriverReport {
+    mutable empty: [|register_and_call_abi|::RegisterEnvironmentRow; 0];
+    plan_request(workspace, request, @empty[..])
+}
+
+machine find_environment(
+    rows: @[|register_and_call_abi|::RegisterEnvironmentRow],
+    target: |target_profile|::NativeTarget,
+    force_overlay: bool,
+    index: u64
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    match index < rows.length {
+        false -> rows.length,
+        true ->
+            match rows[index].force_overlay == force_overlay && |target_profile|::native_target_eq(rows[index].target, target) {
+                true -> index,
+                false -> find_environment(rows, target, force_overlay, index + 1)
+            }
+    }
+}
+
+// Only this module supplies the rows. An ordinary request constructs its own
+// environment. A matrix run uses the rows it just assembled.
+machine plan_request(
+    workspace: @mutable TargetAbiDriverWorkspace,
+    request: TargetAbiDriverRequest,
+    environments: @[|register_and_call_abi|::RegisterEnvironmentRow]
+) -> TargetAbiDriverReport {
     // Stage 1A: Hosted target profile, pointer/word geometry, and calling policy.
     let target_plan: |abi_and_layout|::HostedTargetPlan = |abi_and_layout|::plan_hosted_target_profile(
         request.profile,
@@ -235,14 +265,24 @@ public machine plan_and_verify_target_abi(
                                 true -> fail_driver_report(request.profile, intrinsic_check.refusal, intrinsic_check.detail),
                                 _ -> {
                                     // Stage 2A: Physical register model, preservation storage, reservations, and sealed environment.
-                                    let reg_env: |register_and_call_abi|::RegisterEnvironmentPlan = |register_and_call_abi|::assemble_and_verify_register_environment(
-                                        @mutable workspace.encoder,
-                                        @mutable workspace.register_scratch,
-                                        target_plan.native_target,
-                                        request.force_darwin_platform_overlay,
-                                        request.check_allocatable_unit,
-                                        request.requested_unit_id
-                                    );
+                                    let row_index: u64 = find_environment(environments, target_plan.native_target, request.force_darwin_platform_overlay, 0);
+                                    let reg_env: |register_and_call_abi|::RegisterEnvironmentPlan = match row_index < environments.length {
+                                        true ->
+                                            |register_and_call_abi|::check_register_request(
+                                                @environments[row_index],
+                                                request.check_allocatable_unit,
+                                                request.requested_unit_id
+                                            ),
+                                        false ->
+                                            |register_and_call_abi|::assemble_and_verify_register_environment(
+                                                @mutable workspace.encoder,
+                                                @mutable workspace.register_scratch,
+                                                target_plan.native_target,
+                                                request.force_darwin_platform_overlay,
+                                                request.check_allocatable_unit,
+                                                request.requested_unit_id
+                                            )
+                                    };
                                     transition !reg_env.ok {
                                         true -> fail_driver_report(request.profile, reg_env.refusal, reg_env.detail),
                                         _ -> {
@@ -322,6 +362,44 @@ public machine plan_and_verify_target_abi(
 public machine verify_all_six_hosted_targets(
     workspace: @mutable TargetAbiDriverWorkspace
 ) -> SixTargetMatrixReport {
+    mutable requests: [TargetAbiDriverRequest; 0];
+    mutable results: [TargetAbiDriverReport; 0];
+    verify_hosted_matrix_with_requests(workspace, @requests[..], @mutable results[..])
+}
+
+public machine verify_hosted_matrix_with_requests(
+    workspace: @mutable TargetAbiDriverWorkspace,
+    requests: @[TargetAbiDriverRequest],
+    results: @mutable [TargetAbiDriverReport]
+) -> SixTargetMatrixReport
+    requires requests.length == results.length
+{
+    let targets: [|target_profile|::NativeTarget; 9] = [
+        |target_profile|::target_linux_x64(),
+        |target_profile|::target_windows_x64(),
+        |target_profile|::target_macos_x64(),
+        |target_profile|::target_linux_arm64(),
+        |target_profile|::target_windows_arm64(),
+        |target_profile|::target_macos_arm64(),
+        |target_profile|::target_linux_arm64(),
+        |target_profile|::target_windows_arm64(),
+        |target_profile|::target_macos_arm64()
+    ];
+    let overlays: [bool; 9] = [false, false, false, false, false, false, true, true, true];
+    // The ordinary matrix needs only the six baseline environments.
+    let count: u64 = match requests.length == 0 {
+        true -> 6u64,
+        false -> 9u64
+    };
+    mutable rows: [|register_and_call_abi|::RegisterEnvironmentRow; 9];
+    |register_and_call_abi|::assemble_register_environments(
+        @mutable workspace.encoder,
+        @mutable workspace.register_scratch,
+        @targets[0..count],
+        @overlays[0..count],
+        @mutable rows[0..count]
+    );
+    run_requests(workspace, requests, results, @rows[0..count], 0);
     let empty_report: TargetAbiDriverReport = fail_driver_report(0u8, |refusals|::ABI_DRIVER_OK, 0u8);
     mutable reports: [TargetAbiDriverReport; 6] = [
         empty_report,
@@ -331,11 +409,31 @@ public machine verify_all_six_hosted_targets(
         empty_report,
         empty_report
     ];
-    run_target(workspace, @mutable reports[..], 0u64)
+    run_target(workspace, @mutable reports[..], @rows[0..count], 0u64)
+
+    machine run_requests(
+        workspace: @mutable TargetAbiDriverWorkspace,
+        requests: @[TargetAbiDriverRequest],
+        results: @mutable [TargetAbiDriverReport],
+        environments: @[|register_and_call_abi|::RegisterEnvironmentRow],
+        index: u64
+    )
+        requires requests.length == results.length && index <= requests.length
+        terminates by requests.length - index
+    {
+        transition index < requests.length {
+            true -> {
+                results[index] = plan_request(workspace, requests[index], environments);
+                run_requests(workspace, requests, results, environments, index + 1)
+            },
+            _ -> {}
+        }
+    }
 
     machine run_target(
         workspace: @mutable TargetAbiDriverWorkspace,
         reports: @mutable [TargetAbiDriverReport],
+        environments: @[|register_and_call_abi|::RegisterEnvironmentRow],
         target_index: u64
     ) -> SixTargetMatrixReport
         requires reports.length == 6u64 && target_index <= 6u64
@@ -345,7 +443,7 @@ public machine verify_all_six_hosted_targets(
             true -> {
                 let profile: u8 = ALL_SIX_HOSTED_PROFILES[target_index];
                 let request: TargetAbiDriverRequest = default_driver_request_for_profile(profile);
-                let report: TargetAbiDriverReport = plan_and_verify_target_abi(workspace, request);
+                let report: TargetAbiDriverReport = plan_request(workspace, request, environments);
                 reports[target_index] = report;
                 transition !report.ok {
                     true ->
@@ -364,7 +462,7 @@ public machine verify_all_six_hosted_targets(
                                 reports[5u64]
                             ]
                         },
-                    _ -> run_target(workspace, reports, target_index + 1u64)
+                    _ -> run_target(workspace, reports, environments, target_index + 1u64)
                 }
             },
             _ -> {

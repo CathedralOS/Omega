@@ -114,21 +114,32 @@ machine zero_range(
     requires start <= end && end <= dst.length
     reaches none
 {
-    loop (dst, start, end)
+    clear(dst, start, end)
 
-    machine loop(
-        dst: @mutable [u8],
-        i: u64,
-        end: u64
+    machine clear(
+        bytes: @mutable [u8],
+        offset: u64,
+        limit: u64
     )
-        requires i <= end && end <= dst.length
+        requires offset <= limit && limit <= bytes.length
         reaches none
-        terminates by end - i
+        terminates by limit - offset
     {
-        transition i < end {
-            true -> {
-                dst[i] = 0u8;
-                loop (dst, i + 1u64, end)
+        transition {
+            limit >= 8u64 && offset <= limit - 8u64 -> {
+                bytes[offset] = 0;
+                bytes[offset + 1] = 0;
+                bytes[offset + 2] = 0;
+                bytes[offset + 3] = 0;
+                bytes[offset + 4] = 0;
+                bytes[offset + 5] = 0;
+                bytes[offset + 6] = 0;
+                bytes[offset + 7] = 0;
+                clear(bytes, offset + 8, limit)
+            },
+            offset < limit -> {
+                bytes[offset] = 0;
+                clear(bytes, offset + 1, limit)
             },
             _ -> {}
         }

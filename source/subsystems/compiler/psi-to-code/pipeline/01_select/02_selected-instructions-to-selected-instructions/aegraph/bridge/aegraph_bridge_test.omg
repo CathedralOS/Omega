@@ -199,7 +199,6 @@ machine fill_u64_buf(
 public machine test_live_implicit_units_and_region_partitioning(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     _ = zero_u8_buf(@mutable bufs.known_const_valid[..], 0u64);
@@ -258,7 +257,6 @@ public machine test_live_implicit_units_and_region_partitioning(
 public machine test_peak_live_regs_and_acceptance_and_ext_overlap(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     _ = zero_u8_buf(@mutable bufs.defined_in_region[..], 0u64);
@@ -339,7 +337,6 @@ public machine test_peak_live_regs_and_acceptance_and_ext_overlap(
 public machine test_sync_vreg_origins_and_entry_fixed_view_reanchor(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     _ = fill_u32_buf(@mutable bufs.defining_inst[..], |rp|::NONE_U32, 0u64);
@@ -391,7 +388,6 @@ public machine test_sync_vreg_origins_and_entry_fixed_view_reanchor(
 public machine test_visibility_foldable_tail_accepts_safe_separators_and_rejects_hazards(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     bufs.live_after[0u64] = 0u64;
@@ -571,7 +567,6 @@ public machine test_visibility_foldable_tail_accepts_safe_separators_and_rejects
 public machine test_collect_region_live_units_and_clobber_check(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     bufs.insts[0u64] = |rp|::BridgeInst {
@@ -645,7 +640,6 @@ public machine test_collect_region_live_units_and_clobber_check(
 public machine test_vreg_range_csr_worklist_propagation(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // Reverse-ordered 4-step range chain starting from v0 in [16, 120]:
@@ -762,7 +756,6 @@ machine mk_op_node(
 public machine test_placement_reorders_and_breaks_overwrite_cycles(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // Case 1: `an_input_copy_can_precede_an_independent_constant`
@@ -921,7 +914,6 @@ public machine test_placement_reorders_and_breaks_overwrite_cycles(
 public machine test_placement_rematerialization_mixed_vector_and_home_upgrade(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // Case 1: `read_before_rematerializing_a_live_input`
@@ -1195,7 +1187,6 @@ machine mk_flow_block(
 public machine test_flow_dominates_and_branch_bounds(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // 1. Comparison classification (x86_64 zero cmp, arm64 u16 cmp, invalid flags/arity).
@@ -1441,7 +1432,6 @@ public machine test_flow_dominates_and_branch_bounds(
 public machine test_shift_catalog_and_dominating_call_literal(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // 1. Unmasked shift catalog (`shifts.rs::tests`):
@@ -1831,7 +1821,6 @@ machine mk_contract_row(
 public machine test_replay_outputs_and_origins_audit(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // 1. `outputs.rs::different_architectures_can_finish_in_reverse_order` + latest prior visit selection.
@@ -2115,7 +2104,6 @@ machine mk_group_inst(
 public machine test_shared_literal_group_witness_and_placement(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // 1. `groups/tests.rs::tied_extension_source_has_one_permitted_realization` (ARM64):
@@ -2301,7 +2289,6 @@ machine mk_xfer_inst(
 public machine test_copy_transfer_replay_pricing_identities_and_dataflow(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // A live copy through a dead temporary may be shortened. Redirecting
@@ -2452,7 +2439,6 @@ machine check_logical_shift_threshold_loop(
 public machine test_algebra_values_polynomials_bounds_and_rewrites(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // 1. Exact logical-shift-to-zero threshold for all legal shifts 1..64 (`values/tests.rs`).
@@ -2676,7 +2662,6 @@ machine mk_mix_input(
 public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // 1. x86_64 scalar arithmetic + PackedMaterializeZero (from `isolated.rs`).
@@ -3974,7 +3959,6 @@ machine mk_preg_form(
 public machine test_packed_regions_and_literal_transfers_replay(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     let no_prems: [|prr|::PackedPremiseLiteral; 0] = [];
@@ -4303,7 +4287,6 @@ machine check_bound_operation(
 public machine test_indexed_masked_arithmetic(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     |av|::algebra_reset(@mutable bufs.alg_ws);
@@ -4545,7 +4528,6 @@ public machine test_indexed_masked_arithmetic(
 public machine test_correspondence_binary_facts_and_single_packed(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // 1. `binary.rs`: single-instruction binary choice & effects check.
@@ -5204,7 +5186,6 @@ machine verify_three_bit_add_loop(
 public machine test_known_bits_and_entry_ranges(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // 1. Exhaustive 3-bit concrete addition carry check + wrap-around `u64::MAX + 1 == 0`.
@@ -5553,7 +5534,6 @@ machine mk_bind_reg(
 public machine test_bindings_and_arguments_audit(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // 1. Placement & provenance audit (`bindings.rs::placement_tests::output_references_remain_attached_to_their_instruction`).
@@ -5951,7 +5931,6 @@ public machine test_bindings_and_arguments_audit(
 public machine test_visits_and_arm_inputs_audit(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // 1. `direct_arguments_use_the_recorded_arm64_destinations` (`visits.rs:750`):
@@ -6334,7 +6313,6 @@ machine encode_bytes_to_hex_loop(
 public machine test_sealed_invocations_audit(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // Build canonical 182-byte envelope prefix: 32-byte domain + 142-byte metadata + 8-byte LE entry machine id (1).
@@ -6722,7 +6700,6 @@ machine cost_err(
 public machine test_byte_matrix_and_report(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // 1. Verify all 32 coprime-stride cases (covers every scale_by_five x branch x demand).
@@ -6877,7 +6854,6 @@ public machine test_byte_matrix_and_report(
 public machine test_byte_capture_and_dag_profile(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // 1. Capture graph: 4 classes (3 unioned -> 2), 2 roots [3, 0], schedule [0, 1, 2].
@@ -7238,7 +7214,6 @@ public machine test_byte_capture_and_dag_profile(
 public machine test_byte_sites_and_invocations(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // 1. Excluded producers supply evidence without joining the region (`byte_sites.rs:249`)
@@ -7704,7 +7679,6 @@ machine check_foreign_site_mutations(
 public machine test_foreign_result_chain_and_known_bits_bounds_fail_closed(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // 1. `known_bits_from_bounds` fails closed on inverted bounds (min > max).
@@ -7984,7 +7958,6 @@ public machine test_foreign_result_chain_and_known_bits_bounds_fail_closed(
 public machine test_flow_erased_unsigned_sum_and_increment_bounds(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // 1. Two-register unsigned CompareI64 literal classification (`flow.rs::comparison` #17834).
@@ -8457,7 +8430,6 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
 public machine test_foreign_pointer_exports_and_masked_array_direct_stores(
     _bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // 1. Retained foreign pointer exports (#18062):
@@ -8627,7 +8599,6 @@ public machine test_foreign_pointer_exports_and_masked_array_direct_stores(
 public machine test_known_bits_contradictory_masks_fail_closed(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     let bad_bits: |kb|::KnownBits = |kb|::KnownBits { known_zeros: |kb|::ALL_ONES_U64, known_ones: 1u64 };
@@ -8693,7 +8664,6 @@ public machine test_known_bits_contradictory_masks_fail_closed(
 public machine test_known_bits_projection_width_contract_parity(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // 1. valid_projection_width admits 1..=64 for KB_OP_AND_MASK and only 8/16/32 for KB_OP_ZEXT.
@@ -8774,7 +8744,6 @@ public machine test_known_bits_projection_width_contract_parity(
 public machine test_wired_all_aegraph_bridge_entrypoints(
     bufs: @mutable TestBufs
 )
-    satisfies AegraphBridgeTests::run
     crashes? Trap
 {
     // 1. placement
@@ -8937,4 +8906,44 @@ public machine test_wired_all_aegraph_bridge_entrypoints(
         @mutable bufs.preg_ws
     );
     require_true(preg_bad == |prr|::PREG_STATUS_UNSUPPORTED);
+}
+
+// Compile the group once. Each case still starts with fresh local storage.
+public machine test_aegraph_bridge_cases(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    test_live_implicit_units_and_region_partitioning(bufs);
+    with_bufs::<test_peak_live_regs_and_acceptance_and_ext_overlap>();
+    with_bufs::<test_sync_vreg_origins_and_entry_fixed_view_reanchor>();
+    with_bufs::<test_visibility_foldable_tail_accepts_safe_separators_and_rejects_hazards>();
+    with_bufs::<test_collect_region_live_units_and_clobber_check>();
+    with_bufs::<test_vreg_range_csr_worklist_propagation>();
+    with_bufs::<test_placement_reorders_and_breaks_overwrite_cycles>();
+    with_bufs::<test_placement_rematerialization_mixed_vector_and_home_upgrade>();
+    with_bufs::<test_flow_dominates_and_branch_bounds>();
+    with_bufs::<test_shift_catalog_and_dominating_call_literal>();
+    with_bufs::<test_replay_outputs_and_origins_audit>();
+    with_bufs::<test_shared_literal_group_witness_and_placement>();
+    with_bufs::<test_copy_transfer_replay_pricing_identities_and_dataflow>();
+    with_bufs::<test_algebra_values_polynomials_bounds_and_rewrites>();
+    with_bufs::<test_packed_isolated_replay_banks_pricing_and_disjointness>();
+    with_bufs::<test_packed_regions_and_literal_transfers_replay>();
+    with_bufs::<test_indexed_masked_arithmetic>();
+    with_bufs::<test_correspondence_binary_facts_and_single_packed>();
+    with_bufs::<test_known_bits_and_entry_ranges>();
+    with_bufs::<test_bindings_and_arguments_audit>();
+    with_bufs::<test_visits_and_arm_inputs_audit>();
+    with_bufs::<test_sealed_invocations_audit>();
+    with_bufs::<test_byte_matrix_and_report>();
+    with_bufs::<test_byte_capture_and_dag_profile>();
+    with_bufs::<test_byte_sites_and_invocations>();
+    with_bufs::<test_foreign_result_chain_and_known_bits_bounds_fail_closed>();
+    with_bufs::<test_flow_erased_unsigned_sum_and_increment_bounds>();
+    with_bufs::<test_foreign_pointer_exports_and_masked_array_direct_stores>();
+    with_bufs::<test_known_bits_contradictory_masks_fail_closed>();
+    with_bufs::<test_known_bits_projection_width_contract_parity>();
+    with_bufs::<test_wired_all_aegraph_bridge_entrypoints>();
 }
