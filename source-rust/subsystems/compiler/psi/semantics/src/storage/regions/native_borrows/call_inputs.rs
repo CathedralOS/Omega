@@ -170,6 +170,7 @@ fn necessary_block_matches_forward_fixed_point_on_three_blocks() {
 }
 
 const VISITED_CALL_INPUT_INLINE_LIMIT: usize = 16;
+const EMPTY_VISITED_CALL_INPUT_SLOT: u32 = u32::MAX;
 
 fn hash_call_input_key(key: (MachineId, ValueId)) -> u64 {
     use std::hash::BuildHasher as _;
@@ -179,10 +180,17 @@ fn hash_call_input_key(key: (MachineId, ValueId)) -> u64 {
 #[derive(Default)]
 struct VisitedCallInputSet {
     entries: Vec<(MachineId, ValueId)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl VisitedCallInputSet {
+    fn encode_slot(entry_index: usize) -> u32 {
+        u32::try_from(entry_index)
+            .ok()
+            .filter(|&slot| slot != EMPTY_VISITED_CALL_INPUT_SLOT)
+            .expect("VisitedCallInputSet entry index fits in u32 slot")
+    }
+
     fn insert(&mut self, key: (MachineId, ValueId)) -> bool {
         if self.slots.is_none() {
             if self.entries.contains(&key) {
@@ -203,28 +211,29 @@ impl VisitedCallInputSet {
         let mask = slots.len() - 1;
         let mut slot_position = (hash_call_input_key(key) as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) if self.entries[entry_index] == key => return false,
-                Some(_) => slot_position = (slot_position + 1) & mask,
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push(key);
-                    slots[slot_position] = Some(entry_index);
-                    return true;
-                }
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_VISITED_CALL_INPUT_SLOT {
+                let entry_index = self.entries.len();
+                self.entries.push(key);
+                slots[slot_position] = Self::encode_slot(entry_index);
+                return true;
             }
+            if self.entries[slot_value as usize] == key {
+                return false;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_VISITED_CALL_INPUT_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
         for (entry_index, &entry_key) in self.entries.iter().enumerate() {
             let mut slot_position = (hash_call_input_key(entry_key) as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_VISITED_CALL_INPUT_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = Self::encode_slot(entry_index);
         }
         self.slots = Some(slots);
     }

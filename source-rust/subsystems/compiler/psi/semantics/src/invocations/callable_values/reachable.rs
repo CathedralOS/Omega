@@ -171,26 +171,32 @@ struct FormalInputEntry {
     in_dirty_queue: bool,
 }
 
+const EMPTY_FORMAL_INPUT_SLOT: u32 = u32::MAX;
+
 /// Inline-16 -> open-addressed formal-input table storing each
 /// `CallableFormalInput` once with stable dense IDs and O(1) lookup/insertion.
 #[derive(Default)]
 pub(super) struct FormalInputTable {
     entries: Vec<FormalInputEntry>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl FormalInputTable {
-    fn place_slot(slots: &mut [Option<usize>], hash: u64, entry_index: usize) {
+    fn place_slot(slots: &mut [u32], hash: u64, entry_index: usize) {
+        let slot_value = u32::try_from(entry_index)
+            .ok()
+            .filter(|&slot| slot != EMPTY_FORMAL_INPUT_SLOT)
+            .expect("FormalInputTable entry index fits in u32 slot");
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
-        while slots[slot_position].is_some() {
+        while slots[slot_position] != EMPTY_FORMAL_INPUT_SLOT {
             slot_position = (slot_position + 1) & mask;
         }
-        slots[slot_position] = Some(entry_index);
+        slots[slot_position] = slot_value;
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_FORMAL_INPUT_SLOT; capacity].into_boxed_slice();
         for (entry_index, entry) in self.entries.iter().enumerate() {
             Self::place_slot(&mut slots, entry.hash, entry_index);
         }
@@ -213,7 +219,11 @@ impl FormalInputTable {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            let entry_index = slots[slot_position]?;
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_FORMAL_INPUT_SLOT {
+                return None;
+            }
+            let entry_index = slot_value as usize;
             let entry = &self.entries[entry_index];
             if entry.hash == hash && entry.input == *input {
                 return Some((entry_index, &entry.value));

@@ -472,6 +472,7 @@ fn folded_parameter_extent_matches(
 }
 
 const VISITED_TYPE_PAIR_INLINE_LIMIT: usize = 16;
+const EMPTY_VISITED_TYPE_PAIR_SLOT: u32 = u32::MAX;
 
 #[inline]
 fn type_pair_hash(
@@ -488,10 +489,17 @@ struct VisitedTypePairSet {
         semantic_vocabulary::StructuralTypeId,
         semantic_vocabulary::StructuralTypeId,
     )>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl VisitedTypePairSet {
+    fn encode_slot(row_position: usize) -> u32 {
+        u32::try_from(row_position)
+            .ok()
+            .filter(|&slot| slot != EMPTY_VISITED_TYPE_PAIR_SLOT)
+            .expect("VisitedTypePairSet row index fits in u32 slot")
+    }
+
     fn contains(
         &self,
         pair: (
@@ -502,7 +510,8 @@ impl VisitedTypePairSet {
         if let Some(slots) = &self.slots {
             let mask = slots.len() - 1;
             let mut slot_position = (type_pair_hash(pair.0, pair.1) as usize) & mask;
-            while let Some(row_position) = slots[slot_position] {
+            while slots[slot_position] != EMPTY_VISITED_TYPE_PAIR_SLOT {
+                let row_position = slots[slot_position] as usize;
                 if self.rows[row_position] == pair {
                     return true;
                 }
@@ -515,14 +524,14 @@ impl VisitedTypePairSet {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_VISITED_TYPE_PAIR_SLOT; slot_count].into_boxed_slice();
         let mask = slot_count - 1;
         for (row_position, &(actual, expected)) in self.rows.iter().enumerate() {
             let mut slot_position = (type_pair_hash(actual, expected) as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_VISITED_TYPE_PAIR_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(row_position);
+            slots[slot_position] = Self::encode_slot(row_position);
         }
         self.slots = Some(slots);
     }
@@ -547,10 +556,10 @@ impl VisitedTypePairSet {
             }
             let mask = slots.len() - 1;
             let mut slot_position = (type_pair_hash(pair.0, pair.1) as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_VISITED_TYPE_PAIR_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(row_position);
+            slots[slot_position] = Self::encode_slot(row_position);
         } else if self.rows.len() > VISITED_TYPE_PAIR_INLINE_LIMIT {
             let initial_slot_count = (self.rows.len() * 2).next_power_of_two().max(64);
             self.rebuild_slots(initial_slot_count);
