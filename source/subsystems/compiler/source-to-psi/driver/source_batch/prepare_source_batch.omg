@@ -14,6 +14,7 @@ use driver/source_batch/type_source_batch.omg as typing;
 
 data Pass [copy] {
     case Declarations;
+    case Constants;
     case Bodies;
     case Requested;
     case Records;
@@ -119,7 +120,9 @@ machine prepare_page(
         Pass::Declarations -> {
             mutable initializers: [|rel|::PageHandle; |rside|::MAX_SYMBOLS];
             index_constants(roots, resolved, symbols, 0, @mutable initializers[..]);
+            // A constant can call a machine declared later on the same page.
             prepare_roots(roots, resolved, typed, symbols, phase, @initializers[..], 0, prepared);
+            prepare_roots(roots, resolved, typed, symbols, Pass::Constants, @initializers[..], 0, prepared);
         },
         _ -> {
             let empty: [|rel|::PageHandle; 0] = [];
@@ -179,6 +182,7 @@ machine prepare_roots(
             let declarations: bool = declares(phase);
             let root: |parser|::Root = roots.items[index];
             match root {
+                _ if phase in Pass::Constants && !(root in |parser|::Root::Constant) -> {},
                 _ if phase in Pass::Machines && !(root in |parser|::Root::Machine) -> {},
                 _ if phase in Pass::Records && !(root in |parser|::Root::Data) -> {},
                 |parser|::Root::Machine { declaration } -> {
@@ -224,7 +228,7 @@ machine prepare_roots(
                     }
                 },
                 |parser|::Root::Constant { declaration } ->
-                    match declarations {
+                    match phase in Pass::Constants {
                         true -> {
                             let symbol: u32 = lookup(resolved, symbols, index, |rside|::KIND_CONSTANT, prepared);
                             |stage04_prepare|::prepare_constant(@roots.tables, resolved, typed, declaration.initializer, symbol, initializers, prepared);
@@ -292,12 +296,12 @@ machine prepare_roots(
         terminates by signatures.count - offset
     {
         let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
+        let slot: u64 = at -| 1;
         transition {
             offset == signatures.count || !|pside|::is_ok(prepared) -> {},
-            signatures.start.arena_index == 0 || signatures.start.generation != roots.tables.text.sources[0].generation || at == 0 || at >(roots.signatures.used as u64) || at > roots.signatures.items.length ->
+            signatures.start.arena_index == 0 || signatures.start.generation != roots.tables.text.sources[0].generation || at == 0 || slot >= (roots.signatures.used as u64) || slot >= roots.signatures.items.length ->
                 |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
             _ -> {
-                let slot: u64 = at - 1u64;
                 let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_STATE);
                 let id: u64 = symbol as u64;
                 let requirement: |machine_decl|::Machine = roots.signatures.items[slot];

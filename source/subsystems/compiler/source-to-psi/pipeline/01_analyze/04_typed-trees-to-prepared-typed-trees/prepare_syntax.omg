@@ -473,7 +473,10 @@ machine validate_generic_machine_template(
         service_reach_is_installation_bound: declaration.service_reach_is_installation_bound,
         termination_no_guarantee: |rside|::without_checked_termination(resolved, machine_symbol),
         invokes_span_valid: true,
-        plain_satisfies: declaration.satisfies_clause.arena_index == 0u32,
+        // Resolution already checked the trait and member. A checked body
+        // retains its own clause in the frozen tree across specialization.
+        plain_satisfies: declaration.satisfies_clause.arena_index == 0 || (!declaration.bodyless && declaration.path.count == 1 && declaration.satisfies_clause.generation == declaration.path.start.generation
+            && declaration.path.start.generation != 0),
         plain_service_reach: !declaration.service_reach_is_installation_bound,
         has_proof_output_calls: false,
         has_evidence_forwardings: false
@@ -885,6 +888,14 @@ public machine prepare_machine_spec(
                     |pside|::set_sym_param_count(prepared, machine_sym, declaration.parameters.count);
                     |pside|::set_sym_generic_param_count(prepared, machine_sym, declaration.generics.type_parameters.count);
                     |pside|::set_sym_lifetime_param_count(prepared, machine_sym, declaration.generics.lifetime_parameters.count);
+                    // Only a declared, closed-effect root body can be evaluated
+                    // by the compile-time interpreter. Keep its ordinary spec.
+                    match resolved_kind == |rside|::KIND_MACHINE && symbol_slot < resolved.symbol_parent.length && (resolved.symbol_parent[symbol_slot] == |rside|::ROOT_SYMBOL
+                            || resolved.symbol_parent[symbol_slot] == resolved.active_module) && !declaration.bodyless && !declaration.boundary
+                            && declaration.service_reaches.count == 0 && !declaration.service_reach_is_installation_bound && declaration.invokes.count == 0 {
+                        true -> |pside|::set_sym_flag_bits(prepared, machine_sym, |pside|::SYM_FLAG_INITIALIZER_BODY),
+                        false -> {}
+                    };
                     match declaration.bodyless {
                         true -> |pside|::set_sym_flag_bits(prepared, machine_sym, |pside|::SYM_FLAG_BODYLESS),
                         false -> {}
@@ -1176,6 +1187,15 @@ machine cast_index(
     }
 }
 
+machine constant_index_expression(
+    node: |type_nodes|::TypeReferenceNode
+) -> |rel|::PageHandle {
+    transition node {
+        |type_nodes|::TypeReferenceNode::ConstExpression { expression } -> expression,
+        _ -> |rel|::PageHandle { .. }
+    }
+}
+
 machine push_cast_indices(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -1205,10 +1225,7 @@ machine push_cast_indices(
                 _ -> {
                     let binder: u32 = resolved.type_syms[formal - 1];
                     let index: u64 = (binder as u64) -| 1;
-                    let term: |rel|::PageHandle = match tables.type_references.nodes[actual - 1] {
-                        |type_nodes|::TypeReferenceNode::ConstExpression { expression } -> expression,
-                        _ -> |rel|::PageHandle { .. }
-                    };
+                    let term: |rel|::PageHandle = constant_index_expression(tables.type_references.nodes[actual - 1]);
                     transition {
                         binder == 0 || index >= resolved.symbol_parent.length || index >= typed.sym_types.length || index >= resolved.symbol_kind.length ->
                             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_DOMAIN_APPLICATION, 0, 0, domain),
@@ -3552,7 +3569,8 @@ machine finish_prep_expr(
                         },
                         |exprs|::ExpressionNode::Call { value } -> {
                             match {
-                                require_const -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
+                                require_const && (caller != 0 || |rside|::is_selection(resolved.call_routes[expr_slot])) ->
+                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, work.destination_symbol),
                                 // The worklist prepares operands normally. Proof intrinsics
                                 // in contracts do not demand a runtime body.
                                 !(context in ExpressionUse::Runtime) && contract_intrinsic(resolved, typed, expr_slot) -> {},
@@ -3582,7 +3600,32 @@ machine finish_prep_expr(
                                         prepared
                                     )
                             };
-                            |pside|::const_none()
+                            match require_const && |pside|::is_ok(prepared) {
+                                false -> |pside|::const_none(),
+                                true -> {
+                                    let target: u32 = match prepared.calls[expr_slot].target {
+                                        |pside|::CallTarget::Machine { spec } ->
+                                            match spec > 0 && spec <= prepared.specs.count && spec as u64 <= prepared.specs.template_sym.length {
+                                                true -> prepared.specs.template_sym[(spec - 1) as u64],
+                                                false -> 0
+                                            },
+                                        _ -> 0
+                                    };
+                                    match |pside|::has_sym_flag_bits(prepared, target, |pside|::SYM_FLAG_INITIALIZER_BODY) {
+                                        true ->
+                                            |pside|::ConstValue {
+                                                kind: |pside|::CONST_DEFERRED_CALL,
+                                                record_expression: handle.arena_index,
+                                                record_module: resolved.active_module,
+                                                ..
+                                            },
+                                        false -> {
+                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, target);
+                                            |pside|::const_none()
+                                        }
+                                    }
+                                }
+                            }
                         },
                         _ -> {
                             match require_const {
@@ -3608,7 +3651,12 @@ machine finish_prep_expr(
                                 false -> {
                                     |pside|::set_sym_const(prepared, symbol, evaluated);
                                     |pside|::set_const_eval_state(prepared, symbol, |pside|::CONST_STATE_EVALUATED);
-                                    prepared.metrics.const_folded_count = increment_u32_saturating(prepared.metrics.const_folded_count);
+                                    match evaluated.kind != |pside|::CONST_DEFERRED_CALL {
+                                        true -> {
+                                            prepared.metrics.const_folded_count = increment_u32_saturating(prepared.metrics.const_folded_count);
+                                        },
+                                        false -> {}
+                                    };
                                 }
                             }
                     };
@@ -4120,7 +4168,7 @@ machine drain_with_initializers(
                                                             push_expr_handles(
                                                                 @tables.expressions.expression_handles[..],
                                                                 value.arguments,
-                                                                false,
+                                                                work.require_const,
                                                                 stack,
                                                                 prepared
                                                             );

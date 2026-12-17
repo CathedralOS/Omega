@@ -879,6 +879,24 @@ public machine test_call_site_binding_arity_and_runtime_merge()
     let target_spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, target_sym);
     require_ok(target_spec != |pside|::SPEC_NONE && |pside|::get_spec_hash(@prepared, target_spec) != 0u64);
 
+    // An initializer retains its closed call. An invocation requirement on
+    // the same declaration rules out compile-time evaluation.
+    let constant_name: u32 = |rside|::intern_name(@mutable resolved.names, "SUM");
+    let constant: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, constant_name, true, 3, 26, 29);
+    let initializer: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(3), .. };
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, initializer, constant, @mutable prepared);
+    let deferred: |pside|::ConstValue = |pside|::get_sym_const(@prepared, constant);
+    require_ok(|prep|::is_ok(@prepared) && deferred.kind == |pside|::CONST_DEFERRED_CALL && deferred.record_expression == 4);
+    require_ok(prepared.calls[3].target in |pside|::CallTarget::Machine && prepared.metrics.const_folded_count == 0);
+    mutable effectful: |machines|::Machine = target_decl;
+    effectful.invokes = make_span(0, 1);
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, effectful, target_sym, 0, @mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, initializer, constant, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, target_decl, target_sym, 0, @mutable prepared);
+
     // Positive: both direct machine call and state-entry call bind to `target_spec`.
     let good_caller: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 2u64), .. };
     let clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
@@ -1124,6 +1142,17 @@ public machine test_generic_specialization_copy_bounds_and_template_validation()
     require_ok(|prep|::is_ok(@prepared) && !|pside|::has_sym_flag_bits(@prepared, template_sym, |pside|::SYM_FLAG_COPYABLE));
     _ = |prep|::prepare_generic_specialization(@tables, @resolved, non_copyable_decl, template_sym, 2u32, @u64_args[..], @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_TEMPLATE_INVALID);
+
+    mutable realization: |machines|::Machine = template_decl;
+    realization.path = make_span(0, 1);
+    realization.satisfies_clause = make_handle(0);
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, realization, template_sym, 2, @mutable prepared);
+    require_ok(|pside|::has_sym_flag_bits(@prepared, template_sym, |pside|::SYM_FLAG_COPYABLE));
+    realization.satisfies_clause.generation = 2;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, realization, template_sym, 2, @mutable prepared);
+    require_ok(!|pside|::has_sym_flag_bits(@prepared, template_sym, |pside|::SYM_FLAG_COPYABLE));
 
     // Validate the same template with missing, mismatched and then matching typed inputs.
     let ranked: |machines|::Machine = |machines|::Machine {

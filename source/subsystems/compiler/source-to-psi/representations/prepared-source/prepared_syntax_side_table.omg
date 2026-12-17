@@ -28,6 +28,8 @@ public const CONST_BOOL: u8 = 3u8;
 public const CONST_CASE: u8 = 4u8;
 public const CONST_FLOAT: u8 = 5u8;
 public const CONST_STRUCT: u8 = 6u8;
+// The initializer owns a closed call. Its result still needs Psi evaluation.
+public const CONST_DEFERRED_CALL: u8 = 7u8;
 
 // Constant evaluation cycle-tracking states.
 public const CONST_STATE_UNVISITED: u8 = 0u8;
@@ -43,6 +45,7 @@ public const SYM_FLAG_BOUNDARY_CONTRACT: u8 = 8u8;
 public const SYM_FLAG_PARAM_COUNT_KNOWN: u8 = 16u8;
 public const SYM_FLAG_TEMPLATE_VALIDATED: u8 = 32u8;
 public const SYM_FLAG_MEASURE: u8 = 64u8;
+public const SYM_FLAG_INITIALIZER_BODY: u8 = 128u8;
 
 // Fail-closed Stage 04 refusal kinds.
 public const PREP_REFUSAL_NONE: u8 = 0u8;
@@ -69,7 +72,7 @@ public data ConstValue [copy] {
     u64_val: u64;
     i64_val: i64;
     bool_val: bool;
-    // A folded record keeps the literal on its own syntax page.
+    // Record literals and deferred calls retain their expression and syntax page.
     record_expression: u32;
     record_module: u32;
 }
