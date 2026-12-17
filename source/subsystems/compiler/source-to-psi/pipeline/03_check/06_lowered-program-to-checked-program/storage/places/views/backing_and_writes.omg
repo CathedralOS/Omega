@@ -1392,6 +1392,55 @@ public machine region_retains_runtime_indices(
     }
 }
 
+machine region_needs_index_capture(
+    segment_pool: @[BackingSegment],
+    region: CapturedStorageRegion
+) -> bool {
+    region.place_is_exact && !region.native_storage && !region.window_projection.has_window && region.origin_kind == CALL_ORIGIN_ARGUMENT && !region.origin_indirect
+        && !region_retains_runtime_indices(segment_pool, region)
+}
+
+machine backing_needs_index_capture_step(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    region_offset: u64,
+    region_count: u64,
+    step_index: u64
+) -> bool
+    requires region_offset <= regions.length
+    requires region_count <= regions.length - region_offset
+    requires step_index <= region_count
+    terminates by region_count - step_index
+{
+    match step_index == region_count {
+        true -> true,
+        false ->
+            match region_needs_index_capture(segment_pool, regions[region_offset + step_index]) {
+                false -> false,
+                true -> backing_needs_index_capture_step(segment_pool, regions, region_offset, region_count, step_index + 1u64)
+            }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::needs_index_capture` (#19987).
+// Resolving a reference up to the first dynamic index leaves its suffix in the
+// physical place only; record that suffix when lending the place so subsequent
+// views compare the actual capture events.
+public machine backing_needs_index_capture(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    backing: StorageBacking
+) -> bool {
+    match backing.region_count == 0u64 || backing.region_offset > regions.length {
+        true -> false,
+        false ->
+            match backing.region_count > regions.length - backing.region_offset {
+                true -> false,
+                false -> backing_needs_index_capture_step(segment_pool, regions, backing.region_offset, backing.region_count, 0u64)
+            }
+    }
+}
+
 // 1:1 port of `backing.rs::Backing::region_contains`.
 public machine captured_region_contains(
     segment_pool: @[BackingSegment],

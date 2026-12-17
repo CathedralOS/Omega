@@ -2029,6 +2029,132 @@ public machine resolve_storage_loan_region(
     }
 }
 
+// 1:1 port of `sources.rs::borrow_backing` route constants (#19987).
+public const BORROW_BACKING_ROUTE_USE_ELEMENT_PREFIX_CAPTURE: u64 = 0u64;
+public const BORROW_BACKING_ROUTE_USE_STORAGE_LOAN_REGION: u64 = 1u64;
+public const BORROW_BACKING_ROUTE_REPLAY_CAPTURED_FAMILY: u64 = 2u64;
+public const BORROW_BACKING_ROUTE_CAPTURE_PAYLOAD: u64 = 3u64;
+
+public data BorrowBackingInput [copy] {
+    borrowed_resource: u64;
+    is_view: bool;
+    has_element_prefix: bool;
+    element_prefix_position: u64;
+    path_length: u64;
+    raw_segments_length: u64;
+    path_has_runtime_index: bool;
+    element_prefix_capture: PayloadCaptureResult;
+    storage_region: PayloadCaptureResult;
+    storage_backing_needs_index_capture: bool;
+}
+
+public data BorrowBackingRouteResult [copy] {
+    status: u64;
+    route_kind: u64;
+    region: PayloadCaptureResult;
+}
+
+machine empty_payload_capture(
+    status: u64
+) -> PayloadCaptureResult {
+    PayloadCaptureResult {
+        status: status,
+        region_kind: |conflicts_mod|::REGION_STORAGE,
+        provider_access: |conflicts_mod|::STRUCT_OWNED,
+        root_place: 0u64,
+        path_start: 0u64,
+        path_length: 0u64,
+        exact: false,
+        part_count: 0u64
+    }
+}
+
+machine replay_captured_family_decision(
+    path_length: u64,
+    raw_segments_length: u64
+) -> BorrowBackingRouteResult {
+    match path_length != raw_segments_length {
+        true ->
+            BorrowBackingRouteResult {
+                status: STATUS_FOREIGN_IDENTITY,
+                route_kind: BORROW_BACKING_ROUTE_REPLAY_CAPTURED_FAMILY,
+                region: empty_payload_capture(STATUS_FOREIGN_IDENTITY)
+            },
+        false ->
+            BorrowBackingRouteResult {
+                status: STATUS_OK,
+                route_kind: BORROW_BACKING_ROUTE_REPLAY_CAPTURED_FAMILY,
+                region: empty_payload_capture(STATUS_OK)
+            }
+    }
+}
+
+// 1:1 port of `sources.rs::borrow_backing` (#19987).
+// An indexed borrow must carry the selector proof and formation point from
+// the actual argument, including indices following a reference returned by an
+// earlier call (detected via `backing_needs_index_capture`).
+public machine resolve_borrow_backing_route(
+    input: BorrowBackingInput
+) -> BorrowBackingRouteResult {
+    match input.borrowed_resource == RESOURCE_STORAGE || !input.is_view {
+        false -> BorrowBackingRouteResult {
+                status: STATUS_OK,
+                route_kind: BORROW_BACKING_ROUTE_CAPTURE_PAYLOAD,
+                region: empty_payload_capture(STATUS_OK)
+            },
+        true ->
+            match input.has_element_prefix {
+                true ->
+                    match input.element_prefix_position > input.path_length {
+                        true ->
+                            BorrowBackingRouteResult {
+                                status: STATUS_FOREIGN_IDENTITY,
+                                route_kind: BORROW_BACKING_ROUTE_USE_ELEMENT_PREFIX_CAPTURE,
+                                region: empty_payload_capture(STATUS_FOREIGN_IDENTITY)
+                            },
+                        false ->
+                            match input.element_prefix_capture.status != STATUS_OK {
+                                true ->
+                                    BorrowBackingRouteResult {
+                                        status: input.element_prefix_capture.status,
+                                        route_kind: BORROW_BACKING_ROUTE_USE_ELEMENT_PREFIX_CAPTURE,
+                                        region: input.element_prefix_capture
+                                    },
+                                false ->
+                                    match !input.element_prefix_capture.exact || input.element_prefix_capture.region_kind != |conflicts_mod|::REGION_STORAGE {
+                                        true ->
+                                            BorrowBackingRouteResult {
+                                                status: STATUS_OK,
+                                                route_kind: BORROW_BACKING_ROUTE_USE_ELEMENT_PREFIX_CAPTURE,
+                                                region: input.element_prefix_capture
+                                            },
+                                        false -> replay_captured_family_decision(input.path_length, input.raw_segments_length)
+                                    }
+                            }
+                    },
+                false ->
+                    match input.storage_region.status != STATUS_OK {
+                        true ->
+                            BorrowBackingRouteResult {
+                                status: input.storage_region.status,
+                                route_kind: BORROW_BACKING_ROUTE_USE_STORAGE_LOAN_REGION,
+                                region: input.storage_region
+                            },
+                        false ->
+                            match !input.path_has_runtime_index || input.storage_region.region_kind != |conflicts_mod|::REGION_STORAGE || !input.storage_backing_needs_index_capture {
+                                true ->
+                                    BorrowBackingRouteResult {
+                                        status: STATUS_OK,
+                                        route_kind: BORROW_BACKING_ROUTE_USE_STORAGE_LOAN_REGION,
+                                        region: input.storage_region
+                                    },
+                                false -> replay_captured_family_decision(input.path_length, input.raw_segments_length)
+                            }
+                    }
+            }
+    }
+}
+
 machine source_lender_error(
     error_status: u64
 ) -> SourceLenderResult {
