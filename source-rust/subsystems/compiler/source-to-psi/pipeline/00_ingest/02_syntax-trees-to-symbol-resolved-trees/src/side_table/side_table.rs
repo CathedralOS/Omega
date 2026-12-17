@@ -451,4 +451,92 @@ mod tests {
             "private trait in another module must fail closed with UndeclaredType in reaches"
         );
     }
+
+    #[test]
+    fn alias_qualified_trait_machine_requirement_resolves_in_const_param_and_refuses_unknown() {
+        use crate::source_symbols::SourceScopedTopLevelBinding;
+        use syntax_trees::item::{StateSignature, TypeParameter, TypeParameterKind};
+
+        let run_case = |param_type_path: &str| {
+            let thread_source = SourceId(1);
+            let pool_source = SourceId(2);
+            let mut syntax = SyntaxTrees::new(pool_source);
+
+            let sig = syntax.items.insert_state_signature(&StateSignature {
+                name: make_ident("spawn_worker", thread_source),
+                ..Default::default()
+            });
+            let sig_slot = syntax.items.append_state_signature_handle(sig);
+            let trait_machines = HandleSpan::from_parts(sig_slot, 1);
+            syntax.push_root_item(Item::Trait(TraitDefinition {
+                is_boundary: true,
+                is_public: true,
+                name: make_ident("WorkerPoolSpawner", thread_source),
+                lifetime_parameters: Vec::new(),
+                type_parameters: HandleSpan::empty(),
+                conformance_bounds: Vec::new(),
+                parents: HandleSpan::empty(),
+                requires: HandleSpan::empty(),
+                machines: trait_machines,
+                fields: HandleSpan::empty(),
+                requires_facts: HandleSpan::empty(),
+                refines: None,
+                refinement_clauses: Vec::new(),
+            }));
+
+            let type_ref = syntax
+                .type_references
+                .insert(TypeReferenceNode::Named(make_ident(
+                    param_type_path,
+                    pool_source,
+                )));
+            let param_slot = syntax.items.append_type_parameter(TypeParameter {
+                name: make_ident("Spawn", pool_source),
+                kind: TypeParameterKind::Const {
+                    type_reference: type_ref,
+                },
+                ..Default::default()
+            });
+            let type_params = HandleSpan::from_parts(param_slot, 1);
+            let state_name = make_ident("start_worker_group", pool_source);
+            let state = syntax.items.insert_state(&State {
+                name: state_name.clone(),
+                ..Default::default()
+            });
+            let state_slot = syntax.items.append_state_handle(state);
+            syntax.push_root_item(Item::Machine(Machine {
+                name: state_name,
+                type_parameters: type_params,
+                states: HandleSpan::from_parts(state_slot, 1),
+                ..Default::default()
+            }));
+
+            resolve_to_side_table(ResolutionRequest {
+                syntax,
+                sources: None,
+                top_level_bindings: vec![SourceScopedTopLevelBinding::file_import(
+                    pool_source,
+                    thread_source,
+                    "thread",
+                )],
+            })
+        };
+
+        let positive = run_case("|thread|::WorkerPoolSpawner::spawn_worker");
+        assert!(
+            positive.is_ok(),
+            "alias-qualified trait machine requirement must resolve in const param contract: {:?}",
+            positive.side_table.refusals()
+        );
+
+        let negative = run_case("|thread|::WorkerPoolSpawner::missing_worker");
+        assert!(
+            negative
+                .side_table
+                .refusals()
+                .iter()
+                .any(|refusal| refusal.kind == ResolveRefusalKind::UndeclaredType),
+            "unknown member on alias-qualified trait must fail closed with UndeclaredType"
+        );
+    }
 }

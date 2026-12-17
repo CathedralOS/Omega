@@ -1208,22 +1208,8 @@ impl SideTableSymbolIndex {
         for (segment_index, &segment) in segments[1..].iter().enumerate() {
             let is_last = segment_index + 1 == segments.len() - 1;
             let lookup_parent = self.follow_alias_target(current);
-            let mask = if is_last {
-                if final_namespace_mask == NS_TYPE
-                    && self.record(lookup_parent).is_some_and(|record| {
-                        matches!(
-                            record.kind,
-                            SideTableSymbolKind::Trait | SideTableSymbolKind::Conformance
-                        )
-                    })
-                {
-                    NS_TYPE | NS_VALUE
-                } else {
-                    final_namespace_mask
-                }
-            } else {
-                NS_TYPE | NS_VALUE | NS_CONFORMANCE
-            };
+            let mask =
+                self.member_lookup_namespace_mask(lookup_parent, is_last, final_namespace_mask);
             let resolved_member = self.names.lookup(segment).and_then(|segment_name_id| {
                 self.find_direct_child_in_namespace(lookup_parent, segment_name_id, mask)
                     .or_else(|| {
@@ -1289,6 +1275,29 @@ impl SideTableSymbolIndex {
         }
     }
 
+    fn member_lookup_namespace_mask(
+        &self,
+        lookup_parent: SymbolId,
+        is_last: bool,
+        final_namespace_mask: u32,
+    ) -> u32 {
+        if !is_last {
+            return NS_TYPE | NS_VALUE | NS_CONFORMANCE;
+        }
+        if final_namespace_mask == NS_TYPE
+            && self.record(lookup_parent).is_some_and(|record| {
+                matches!(
+                    record.kind,
+                    SideTableSymbolKind::Trait | SideTableSymbolKind::Conformance
+                )
+            })
+        {
+            NS_TYPE | NS_VALUE
+        } else {
+            final_namespace_mask
+        }
+    }
+
     fn resolve_alias_qualified_path(
         &self,
         side_table: &ResolvedSideTable,
@@ -1308,12 +1317,9 @@ impl SideTableSymbolIndex {
 
         for (segment_index, &segment) in segments[1..].iter().enumerate() {
             let is_last = segment_index + 1 == segments.len() - 1;
-            let mask = if is_last {
-                final_namespace_mask
-            } else {
-                NS_TYPE | NS_VALUE | NS_CONFORMANCE
-            };
             let lookup_parent = self.follow_alias_target(current);
+            let mask =
+                self.member_lookup_namespace_mask(lookup_parent, is_last, final_namespace_mask);
             let Some(segment_name_id) = self.names.lookup(segment) else {
                 return QualifiedNameLookup::UnknownMember {
                     parent: lookup_parent,
