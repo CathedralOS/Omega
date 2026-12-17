@@ -1,5 +1,6 @@
 use structural_views_literals_and_writes.omg as sv;
 use views_literals_and_writes_lowering.omg as vlw;
+use byte_and_element_views_lowering.omg as bev;
 
 public trait StructuralViewsLiteralsAndWritesTests {
     machine run()
@@ -461,4 +462,496 @@ public machine test_element_view_write_byte_field_store_and_byte_copy()
     assert_true(insts[31u64].kind == |vlw|::IK_STREAMING_COPY);
     st.keys.has_streaming_copy = false;
     assert_true(|vlw|::emit_bulk_byte_copy(@mutable st, @mutable insts[..], @mutable fps[..], src_end, a64_dst, 256u32, true) == |vlw|::VLW_ERR_CUSTODY);
+}
+
+machine default_bev_keys(
+) -> |bev|::BevConstraintKeys {
+    |bev|::BevConstraintKeys {
+        materialize_i64: 1u32,
+        copy_i64: 2u32,
+        frame_address: 3u32,
+        address_offset: 4u32,
+        byte_view_address: 5u32,
+        add_i64: 6u32,
+        add_i64_immediate: 7u32,
+        subtract_i64: 8u32,
+        divide_u64: 9u32,
+        word_binary: 10u32,
+        extend_integer_word: 11u32,
+        load8: 12u32,
+        has_load8: true,
+        load16: 13u32,
+        has_load16: true,
+        load32: 14u32,
+        has_load32: true,
+        load64: 15u32,
+        has_load64: true,
+        load8_indexed: 16u32,
+        has_load8_indexed: true,
+        store: 17u32,
+        scan_byte_sequence: 18u32,
+        has_scan_byte_sequence: true,
+        compare_byte_sequences: 19u32,
+        has_compare_byte_sequences: true
+    }
+}
+
+public machine test_byte_views_read_write_length_predicate_and_equal()
+    satisfies StructuralViewsLiteralsAndWritesTests::run
+    crashes? Trap
+{
+    mutable st: |bev|::BevEmitState = |bev|::BevEmitState {
+        arch: |vlw|::ARCH_X86_64,
+        keys: default_bev_keys(),
+        next_vreg: 300u32,
+        inst_len: 0u64,
+        fp_len: 0u64,
+        slot_len: 0u64,
+        ptr_len: 0u64,
+        pending_alias_count: 0u64
+    };
+    mutable insts: [|bev|::BevEmittedInst; 64];
+    mutable fps: [|bev|::BevEmittedFootprint; 32];
+
+    let view: |bev|::ActiveByteView = |bev|::ActiveByteView {
+        backing_pointer: 10u32,
+        byte_offset: 11u32,
+        byte_length: 12u32,
+        root_length: 90u64
+    };
+    let roots: [|bev|::BackingRootRow; 1] = [|bev|::BackingRootRow { root_place: 5u64, extent_value: 91u64 }];
+    let no_roots: [|bev|::BackingRootRow; 0] = [];
+
+    // 1. ByteSequenceWrite (32-bit, active view, folded imm=4): ExactAddI64Imm(4), ByteViewAddress, Store(0, 4) = insts 0..2.
+    let ws: |bev|::ByteSequenceWriteSpec = |bev|::ByteSequenceWriteSpec {
+        place: 1u64,
+        has_result: false,
+        path_is_empty: true,
+        runtime_indices_match: true,
+        index_is_u64: true,
+        value_is_unsigned_int: true,
+        value_bits: 32u64,
+        has_active_view: true,
+        active_view: view,
+        direct_backing_vreg: 0u32,
+        projected_backing_vreg: 0u32,
+        has_index_vreg: false,
+        index_vreg: 0u32,
+        has_folded_imm: true,
+        folded_imm: 4u64,
+        value_vreg: 20u32,
+        index_value: 100u64,
+        length_value: 101u64,
+        obligation: 102u64,
+        accepted_fact: 103u64
+    };
+    assert_true(|bev|::emit_byte_sequence_write(@mutable st, @mutable insts[..], @mutable fps[..], ws, @roots[..]) == |bev|::BEV_OK);
+    assert_true(st.inst_len == 3u64);
+    assert_true(insts[0u64].kind == |bev|::BIK_EXACT_ADD_I64_IMM && insts[0u64].imm_u64 == 4u64);
+    assert_true(insts[1u64].kind == |bev|::BIK_BYTE_VIEW_ADDRESS);
+    assert_true(insts[2u64].kind == |bev|::BIK_STORE && insts[2u64].imm_u8 == 4u8);
+    assert_true(st.fp_len == 1u64 && fps[0u64].role == |bev|::BFP_WRITE_BYTE_SPAN && fps[0u64].place == 5u64);
+
+    // Negative twin: unsupported u16 write rejected.
+    let bad_ws: |bev|::ByteSequenceWriteSpec = |bev|::ByteSequenceWriteSpec {
+        place: 1u64,
+        has_result: false,
+        path_is_empty: true,
+        runtime_indices_match: true,
+        index_is_u64: true,
+        value_is_unsigned_int: true,
+        value_bits: 16u64,
+        has_active_view: true,
+        active_view: view,
+        direct_backing_vreg: 0u32,
+        projected_backing_vreg: 0u32,
+        has_index_vreg: false,
+        index_vreg: 0u32,
+        has_folded_imm: true,
+        folded_imm: 0u64,
+        value_vreg: 20u32,
+        index_value: 100u64,
+        length_value: 101u64,
+        obligation: 102u64,
+        accepted_fact: 103u64
+    };
+    assert_true(|bev|::emit_byte_sequence_write(@mutable st, @mutable insts[..], @mutable fps[..], bad_ws, @roots[..]) == |bev|::BEV_ERR_INVALID);
+
+    // 2. ByteSequenceRead (u8, active view, folded imm=0): direct Load8Indexed = inst 3, zero_offset_folded = true.
+    let rs1: |bev|::ByteSequenceReadSpec = |bev|::ByteSequenceReadSpec {
+        place: 2u64,
+        has_result: true,
+        path_is_empty: true,
+        runtime_indices_match: true,
+        index_is_u64: true,
+        result_is_unsigned_int: true,
+        result_bits: 8u64,
+        has_active_view: true,
+        active_view: view,
+        direct_backing_vreg: 0u32,
+        projected_backing_vreg: 0u32,
+        has_index_vreg: false,
+        index_vreg: 0u32,
+        has_folded_imm: true,
+        folded_imm: 0u64,
+        is_owner_layout_place: true,
+        index_value: 200u64,
+        length_value: 201u64,
+        obligation: 202u64,
+        accepted_fact: 203u64
+    };
+    let r1: |bev|::BevVregResult = |bev|::emit_byte_sequence_read(@mutable st, @mutable insts[..], @mutable fps[..], rs1, @no_roots[..]);
+    assert_true(r1.status == |bev|::BEV_OK && r1.zero_offset_folded);
+    assert_true(st.inst_len == 4u64 && insts[3u64].kind == |bev|::BIK_LOAD8_INDEXED && insts[3u64].op1 == 11u32);
+    assert_true(st.fp_len == 2u64 && fps[1u64].role == |bev|::BFP_READ_BYTE_SEQUENCE && fps[1u64].byte_offset == 8u32);
+
+    // 3. ByteSequenceRead (u64, active view, dynamic index): ExactAddI64 + ByteViewAddress + Load64 = insts 4..6.
+    let rs8: |bev|::ByteSequenceReadSpec = |bev|::ByteSequenceReadSpec {
+        place: 2u64,
+        has_result: true,
+        path_is_empty: true,
+        runtime_indices_match: true,
+        index_is_u64: true,
+        result_is_unsigned_int: true,
+        result_bits: 64u64,
+        has_active_view: true,
+        active_view: view,
+        direct_backing_vreg: 0u32,
+        projected_backing_vreg: 0u32,
+        has_index_vreg: true,
+        index_vreg: 25u32,
+        has_folded_imm: false,
+        folded_imm: 0u64,
+        is_owner_layout_place: false,
+        index_value: 200u64,
+        length_value: 201u64,
+        obligation: 202u64,
+        accepted_fact: 203u64
+    };
+    let r8: |bev|::BevVregResult = |bev|::emit_byte_sequence_read(@mutable st, @mutable insts[..], @mutable fps[..], rs8, @roots[..]);
+    assert_true(r8.status == |bev|::BEV_OK && !r8.zero_offset_folded);
+    assert_true(st.inst_len == 7u64 && insts[4u64].kind == |bev|::BIK_EXACT_ADD_I64 && insts[6u64].kind == |bev|::BIK_LOAD64);
+
+    // 4. ByteSequenceLength: bounded const (inst 7), active alias (0 insts), active copy (inst 8), primitive read (inst 9).
+    let l_const: |bev|::ByteSequenceLengthSpec = |bev|::ByteSequenceLengthSpec {
+        place: 3u64,
+        has_result: true,
+        result_is_u64: true,
+        is_bounded_view: true,
+        bounded_capacity: 64u64,
+        is_bounded_owned: false,
+        length_byte_offset: 0u32,
+        path_is_empty: true,
+        has_active_view: false,
+        active_view: view,
+        can_alias_length: false,
+        source_ptr_vreg: 30u32
+    };
+    assert_true(|bev|::emit_byte_sequence_length(@mutable st, @mutable insts[..], @mutable fps[..], l_const).status == |bev|::BEV_OK);
+    assert_true(st.inst_len == 8u64 && insts[7u64].kind == |bev|::BIK_MATERIALIZE_I64 && insts[7u64].imm_u64 == 64u64);
+
+    let l_alias: |bev|::ByteSequenceLengthSpec = |bev|::ByteSequenceLengthSpec {
+        place: 3u64,
+        has_result: true,
+        result_is_u64: true,
+        is_bounded_view: false,
+        bounded_capacity: 0u64,
+        is_bounded_owned: false,
+        length_byte_offset: 8u32,
+        path_is_empty: true,
+        has_active_view: true,
+        active_view: view,
+        can_alias_length: true,
+        source_ptr_vreg: 30u32
+    };
+    let la_r: |bev|::BevVregResult = |bev|::emit_byte_sequence_length(@mutable st, @mutable insts[..], @mutable fps[..], l_alias);
+    assert_true(la_r.status == |bev|::BEV_OK && la_r.vreg == 12u32 && st.inst_len == 8u64 && st.pending_alias_count == 1u64);
+
+    let l_copy: |bev|::ByteSequenceLengthSpec = |bev|::ByteSequenceLengthSpec {
+        place: 3u64,
+        has_result: true,
+        result_is_u64: true,
+        is_bounded_view: false,
+        bounded_capacity: 0u64,
+        is_bounded_owned: true,
+        length_byte_offset: 0u32,
+        path_is_empty: true,
+        has_active_view: true,
+        active_view: view,
+        can_alias_length: false,
+        source_ptr_vreg: 30u32
+    };
+    assert_true(|bev|::emit_byte_sequence_length(@mutable st, @mutable insts[..], @mutable fps[..], l_copy).status == |bev|::BEV_OK);
+    assert_true(st.inst_len == 9u64 && insts[8u64].kind == |bev|::BIK_COPY_I64);
+
+    // 5. ByteSequencePredicate (inst 9) and ByteSequenceEqual (inst 10).
+    let pred: |bev|::BytePredicateSpec = |bev|::BytePredicateSpec {
+        has_result: true,
+        result_is_bool: true,
+        count_is_u64: true,
+        predicate_tag: 2u8,
+        base_vreg: 40u32,
+        count_vreg: 41u32,
+        span_offset: 0u32
+    };
+    assert_true(|bev|::emit_byte_sequence_predicate(@mutable st, @mutable insts[..], @mutable fps[..], pred, @roots[..]).status == |bev|::BEV_OK);
+    assert_true(st.inst_len == 10u64 && insts[9u64].kind == |bev|::BIK_SCAN_BYTE_SEQUENCE && insts[9u64].op_count == 5u8);
+
+    let eq: |bev|::ByteEqualSpec = |bev|::ByteEqualSpec {
+        has_result: true,
+        result_is_bool: true,
+        left_count_is_u64: true,
+        right_count_is_u64: true,
+        left_base_vreg: 42u32,
+        left_count_vreg: 43u32,
+        left_span_offset: 0u32,
+        right_base_vreg: 44u32,
+        right_count_vreg: 45u32,
+        right_span_offset: 8u32
+    };
+    assert_true(|bev|::emit_byte_sequence_equal(@mutable st, @mutable insts[..], @mutable fps[..], eq, @roots[..], @roots[..]).status == |bev|::BEV_OK);
+    assert_true(st.inst_len == 11u64 && insts[10u64].kind == |bev|::BIK_COMPARE_BYTE_SEQUENCES && insts[10u64].op_count == 8u8);
+}
+
+public machine test_element_views_and_element_establishment()
+    satisfies StructuralViewsLiteralsAndWritesTests::run
+    crashes? Trap
+{
+    mutable st: |bev|::BevEmitState = |bev|::BevEmitState {
+        arch: |vlw|::ARCH_X86_64,
+        keys: default_bev_keys(),
+        next_vreg: 400u32,
+        inst_len: 0u64,
+        fp_len: 0u64,
+        slot_len: 0u64,
+        ptr_len: 1u64,
+        pending_alias_count: 0u64
+    };
+    mutable insts: [|bev|::BevEmittedInst; 64];
+    mutable fps: [|bev|::BevEmittedFootprint; 32];
+    mutable slots: [|vlw|::ViewLocalSlot; 8];
+    mutable ptrs: [|vlw|::ViewPlacePointer; 8];
+    ptrs[0u64] = |vlw|::ViewPlacePointer { place: 50u64, vreg: 80u32 };
+
+    let eview: |bev|::ActiveElementView = |bev|::ActiveElementView {
+        backing_pointer: 70u32,
+        has_byte_offset: true,
+        byte_offset: 71u32,
+        element_length: 72u32,
+        element_stride: 12u32,
+        root_length: 900u64
+    };
+
+    // 1. ElementViewRead (`element_views.rs`): stride=12 (non-pow2 -> Mat(12)+Mul), add offset, BVA, Load16, SignExtendI16 = insts 0..5.
+    let evr: |bev|::ElementViewReadSpec = |bev|::ElementViewReadSpec {
+        place: 50u64,
+        has_result: true,
+        index_is_u64: true,
+        path_is_empty: true,
+        runtime_indices_match: true,
+        has_active_view: true,
+        active_view: eview,
+        fallback_stride: 0u32,
+        fallback_backing_vreg: 0u32,
+        index_vreg: 73u32,
+        byte_offset: 2u32,
+        byte_count: 2u32,
+        normalization: |bev|::NORM_SIGN_EXTEND_I16,
+        index_value: 800u64,
+        length_value: 801u64,
+        obligation: 802u64,
+        accepted_fact: 803u64
+    };
+    assert_true(|bev|::emit_element_view_read(@mutable st, @mutable insts[..], @mutable fps[..], evr).status == |bev|::BEV_OK);
+    assert_true(st.inst_len == 6u64);
+    assert_true(insts[0u64].kind == |bev|::BIK_MATERIALIZE_I64 && insts[0u64].imm_u64 == 12u64);
+    assert_true(insts[1u64].kind == |bev|::BIK_MUL_I64);
+    assert_true(insts[2u64].kind == |bev|::BIK_EXACT_ADD_I64);
+    assert_true(insts[3u64].kind == |bev|::BIK_BYTE_VIEW_ADDRESS);
+    assert_true(insts[4u64].kind == |bev|::BIK_LOAD16 && insts[4u64].imm_u32 == 2u32);
+    assert_true(insts[5u64].kind == |bev|::BIK_SIGN_EXTEND_I16);
+
+    // 2. ElementViewLength (active alias = 0 insts) + ElementBackingPointer (fallback Load64(0) = inst 6).
+    let evl: |bev|::ElementViewLengthSpec = |bev|::ElementViewLengthSpec {
+        place: 50u64,
+        has_result: true,
+        result_is_u64: true,
+        length_byte_offset: 8u32,
+        path_is_empty: true,
+        has_active_view: true,
+        active_view: eview,
+        can_alias_length: true,
+        source_ptr_vreg: 80u32
+    };
+    let evl_r: |bev|::BevVregResult = |bev|::emit_element_view_length(@mutable st, @mutable insts[..], @mutable fps[..], evl);
+    assert_true(evl_r.status == |bev|::BEV_OK && evl_r.vreg == 72u32 && st.inst_len == 6u64);
+    let bp_r: |bev|::BevVregResult = |bev|::emit_element_backing_pointer(@mutable st, @mutable insts[..], @mutable fps[..], @ptrs[..], 50u64, false, 0u32);
+    assert_true(bp_r.status == |bev|::BEV_OK && st.inst_len == 7u64 && insts[6u64].kind == |bev|::BIK_LOAD64);
+
+    // 3. EstablishElementView (`element_establishment.rs`):
+    let no_idx: [|vlw|::RuntimeIndexRow; 0] = [];
+    let no_cross: [|vlw|::PointerSlotCrossRow; 0] = [];
+
+    // 3a. WholeCollection + Fixed(0) + StoredLength -> Mat(0), Mat(0), FrameAddr, Store(0), Store(8) = insts 7..11.
+    let e0: |bev|::EstablishElementViewSpec = |bev|::EstablishElementViewSpec {
+        operation: 10u64,
+        destination: 51u64,
+        source_place: 50u64,
+        has_scalar_result: false,
+        result_matches_destination: true,
+        result_multiplicity: |vlw|::MULT_UNRESTRICTED,
+        has_qualifications: false,
+        projected_quals_all_elements: true,
+        has_claims: false,
+        source_access: |sv|::ACCESS_SHARED_BORROW,
+        place_matches_op_result: true,
+        shape_matches_element: true,
+        runtime_indices_match: true,
+        descriptor_kind: |bev|::DESC_STORED_LENGTH,
+        storage_kind: |bev|::STORAGE_INLINE,
+        extent_kind: |bev|::EXTENT_FIXED,
+        fixed_length: 0u64,
+        live_length_header: 0u32,
+        field_offset: 0u32,
+        region_kind: |bev|::REGION_WHOLE_COLLECTION,
+        has_accepted_fact: false,
+        has_completed_words: false,
+        completed_backing_vreg: 0u32,
+        completed_length_vreg: 0u32,
+        source_base_vreg: 80u32,
+        length_scale: 0u64,
+        source_length_is_u64: false,
+        source_length_vreg: 0u32,
+        start_is_u64: false,
+        end_is_u64: false,
+        start_vreg: 0u32,
+        end_vreg: 0u32,
+        element_stride: 4u32
+    };
+    assert_true(|bev|::emit_establish_element_view(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        e0,
+        @no_idx[..],
+        @no_cross[..]
+    ) == |bev|::BEV_OK);
+    assert_true(st.slot_len == 1u64 && slots[0u64].byte_size == 16u32);
+    assert_true(st.ptr_len == 2u64 && ptrs[1u64].place == 51u64);
+    assert_true(st.inst_len == 12u64 && insts[7u64].kind == |bev|::BIK_MATERIALIZE_I64 && insts[11u64].kind == |bev|::BIK_STORE);
+
+    // Negative twin: duplicate destination 51 fails closed.
+    assert_true(|bev|::emit_establish_element_view(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        e0,
+        @no_idx[..],
+        @no_cross[..]
+    ) == |bev|::BEV_ERR_INVALID);
+
+    // 3b. RepresentationBytes + non-pow2 stride=12 on x86_64 -> BVA, ExactSub, Mat(12), ExactDivU64(op_count=4), FrameAddr, Store(0), Store(8) = insts 12..18.
+    let e_rep: |bev|::EstablishElementViewSpec = |bev|::EstablishElementViewSpec {
+        operation: 11u64,
+        destination: 52u64,
+        source_place: 50u64,
+        has_scalar_result: false,
+        result_matches_destination: true,
+        result_multiplicity: |vlw|::MULT_AFFINE,
+        has_qualifications: false,
+        projected_quals_all_elements: true,
+        has_claims: false,
+        source_access: |sv|::ACCESS_MUTABLE_BORROW,
+        place_matches_op_result: true,
+        shape_matches_element: true,
+        runtime_indices_match: true,
+        descriptor_kind: |bev|::DESC_STORED_LENGTH,
+        storage_kind: |bev|::STORAGE_INLINE,
+        extent_kind: |bev|::EXTENT_STORED_LENGTH,
+        fixed_length: 0u64,
+        live_length_header: 0u32,
+        field_offset: 0u32,
+        region_kind: |bev|::REGION_REPRESENTATION_BYTES,
+        has_accepted_fact: true,
+        has_completed_words: false,
+        completed_backing_vreg: 0u32,
+        completed_length_vreg: 0u32,
+        source_base_vreg: 80u32,
+        length_scale: 0u64,
+        source_length_is_u64: false,
+        source_length_vreg: 0u32,
+        start_is_u64: true,
+        end_is_u64: true,
+        start_vreg: 90u32,
+        end_vreg: 91u32,
+        element_stride: 12u32
+    };
+    assert_true(|bev|::emit_establish_element_view(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        e_rep,
+        @no_idx[..],
+        @no_cross[..]
+    ) == |bev|::BEV_OK);
+    assert_true(st.inst_len == 19u64);
+    assert_true(insts[12u64].kind == |bev|::BIK_BYTE_VIEW_ADDRESS);
+    assert_true(insts[13u64].kind == |bev|::BIK_EXACT_SUB_I64);
+    assert_true(insts[14u64].kind == |bev|::BIK_MATERIALIZE_I64 && insts[14u64].imm_u64 == 12u64);
+    assert_true(insts[15u64].kind == |bev|::BIK_EXACT_DIV_U64 && insts[15u64].op_count == 4u8);
+
+    // 3c. WholeRepresentation + length_scale=8 + DeclaredLength (8-byte slot, 1 store): ShiftLeft(3), FrameAddr, Store(0) = insts 19..21.
+    let e_wr: |bev|::EstablishElementViewSpec = |bev|::EstablishElementViewSpec {
+        operation: 12u64,
+        destination: 53u64,
+        source_place: 50u64,
+        has_scalar_result: false,
+        result_matches_destination: true,
+        result_multiplicity: |vlw|::MULT_UNRESTRICTED,
+        has_qualifications: false,
+        projected_quals_all_elements: true,
+        has_claims: false,
+        source_access: |sv|::ACCESS_SHARED_BORROW,
+        place_matches_op_result: true,
+        shape_matches_element: true,
+        runtime_indices_match: true,
+        descriptor_kind: |bev|::DESC_DECLARED_LENGTH,
+        storage_kind: |bev|::STORAGE_INLINE,
+        extent_kind: |bev|::EXTENT_FIXED,
+        fixed_length: 4u64,
+        live_length_header: 0u32,
+        field_offset: 0u32,
+        region_kind: |bev|::REGION_WHOLE_REPRESENTATION,
+        has_accepted_fact: true,
+        has_completed_words: false,
+        completed_backing_vreg: 0u32,
+        completed_length_vreg: 0u32,
+        source_base_vreg: 80u32,
+        length_scale: 8u64,
+        source_length_is_u64: true,
+        source_length_vreg: 92u32,
+        start_is_u64: false,
+        end_is_u64: false,
+        start_vreg: 0u32,
+        end_vreg: 0u32,
+        element_stride: 4u32
+    };
+    assert_true(|bev|::emit_establish_element_view(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        e_wr,
+        @no_idx[..],
+        @no_cross[..]
+    ) == |bev|::BEV_OK);
+    assert_true(st.slot_len == 3u64 && slots[2u64].byte_size == 8u32);
+    assert_true(st.inst_len == 22u64 && insts[19u64].kind == |bev|::BIK_SHIFT_LEFT_I64_IMM && insts[19u64].imm_u8 == 3u8);
 }
