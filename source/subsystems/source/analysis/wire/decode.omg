@@ -1746,68 +1746,63 @@ machine decode_findings_loop(
                                             transition frame_end <= end_limit {
                                                 false -> fail_decode(|wire|::WIRE_ERR_TRUNCATED, 0u32, 0u8),
                                                 true -> {
-                                                    transition frame_end <= input.length {
-                                                        false -> fail_decode(|wire|::WIRE_ERR_TRUNCATED, 0u32, 0u8),
-                                                        true -> {
-                                                            let decoded: DecodeFindingOutcome = decode_single_finding(
-                                                                input,
-                                                                frame_start,
-                                                                frame_end,
-                                                                strings,
-                                                                string_count,
-                                                                identities,
-                                                                identity_count,
-                                                                text_pool_out,
-                                                                text_used,
-                                                                remaining_text,
-                                                                padding_fields_out,
-                                                                padding_fields_used,
-                                                                padding_orders_out,
-                                                                padding_orders_used,
-                                                                sparse_fields_out,
-                                                                sparse_fields_used
+                                                    let decoded: DecodeFindingOutcome = decode_single_finding(
+                                                        input,
+                                                        frame_start,
+                                                        frame_end,
+                                                        strings,
+                                                        string_count,
+                                                        identities,
+                                                        identity_count,
+                                                        text_pool_out,
+                                                        text_used,
+                                                        remaining_text,
+                                                        padding_fields_out,
+                                                        padding_fields_used,
+                                                        padding_orders_out,
+                                                        padding_orders_used,
+                                                        sparse_fields_out,
+                                                        sparse_fields_used
+                                                    );
+                                                    transition decoded.status != |wire|::WIRE_OK {
+                                                        true -> fail_decode(decoded.status, 0u32, decoded.bad_tag),
+                                                        false -> {
+                                                            let valid_status: u8 = |wire|::validate_finding(
+                                                                decoded.finding,
+                                                                config,
+                                                                @padding_fields_out[..],
+                                                                @padding_orders_out[..]
                                                             );
-                                                            transition decoded.status != |wire|::WIRE_OK {
-                                                                true -> fail_decode(decoded.status, 0u32, decoded.bad_tag),
+                                                            transition valid_status != |wire|::WIRE_OK {
+                                                                true -> fail_decode(valid_status, 0u32, 0u8),
                                                                 false -> {
-                                                                    let valid_status: u8 = |wire|::validate_finding(
-                                                                        decoded.finding,
-                                                                        config,
-                                                                        @padding_fields_out[..],
-                                                                        @padding_orders_out[..]
-                                                                    );
-                                                                    transition valid_status != |wire|::WIRE_OK {
-                                                                        true -> fail_decode(valid_status, 0u32, 0u8),
+                                                                    transition decoded.next_cursor != frame_end {
+                                                                        true -> fail_decode(|wire|::WIRE_ERR_INVALID_LENGTH, 0u32, 0u8),
                                                                         false -> {
-                                                                            transition decoded.next_cursor != frame_end {
-                                                                                true -> fail_decode(|wire|::WIRE_ERR_INVALID_LENGTH, 0u32, 0u8),
-                                                                                false -> {
-                                                                                    findings_out[index] = decoded.finding;
-                                                                                    decode_findings_loop(
-                                                                                        input,
-                                                                                        frame_end,
-                                                                                        end_limit,
-                                                                                        config,
-                                                                                        strings,
-                                                                                        string_count,
-                                                                                        identities,
-                                                                                        identity_count,
-                                                                                        index + 1u64,
-                                                                                        finding_count,
-                                                                                        text_pool_out,
-                                                                                        decoded.text_used,
-                                                                                        decoded.remaining_text,
-                                                                                        findings_out,
-                                                                                        padding_fields_out,
-                                                                                        decoded.padding_fields_used,
-                                                                                        padding_orders_out,
-                                                                                        decoded.padding_orders_used,
-                                                                                        sparse_fields_out,
-                                                                                        decoded.sparse_fields_used,
-                                                                                        header_template
-                                                                                    )
-                                                                                }
-                                                                            }
+                                                                            findings_out[index] = decoded.finding;
+                                                                            decode_findings_loop(
+                                                                                input,
+                                                                                frame_end,
+                                                                                end_limit,
+                                                                                config,
+                                                                                strings,
+                                                                                string_count,
+                                                                                identities,
+                                                                                identity_count,
+                                                                                index + 1u64,
+                                                                                finding_count,
+                                                                                text_pool_out,
+                                                                                decoded.text_used,
+                                                                                decoded.remaining_text,
+                                                                                findings_out,
+                                                                                padding_fields_out,
+                                                                                decoded.padding_fields_used,
+                                                                                padding_orders_out,
+                                                                                decoded.padding_orders_used,
+                                                                                sparse_fields_out,
+                                                                                decoded.sparse_fields_used,
+                                                                                header_template
+                                                                            )
                                                                         }
                                                                     }
                                                                 }

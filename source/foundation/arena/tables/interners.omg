@@ -537,16 +537,12 @@ machine check_renumber_loop(
             match target < count {
                 false -> false,
                 true ->
-                    match target < seen.length {
-                        false -> false,
-                        true ->
-                            match seen[target] {
-                                true -> false,
-                                false -> {
-                                    seen[target] = true;
-                                    check_renumber_loop(numbers, count, seen, entry_index + 1u64)
-                                }
-                            }
+                    match seen[target] {
+                        true -> false,
+                        false -> {
+                            seen[target] = true;
+                            check_renumber_loop(numbers, count, seen, entry_index + 1u64)
+                        }
                     }
             }
         }

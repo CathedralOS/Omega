@@ -60,14 +60,7 @@ public machine line_cursor_advance_to(
         false -> {}
     };
     let start_offset: u64 = cursor.byte_offset;
-    let updated: LineCursor = match start_offset <= clamped_target && clamped_target <= source.length {
-        true -> scan_forward(source, start_offset, clamped_target, cursor.line, cursor.column),
-        false -> LineCursor {
-                byte_offset: cursor.byte_offset,
-                line: cursor.line,
-                column: cursor.column
-            }
-    };
+    let updated: LineCursor = scan_forward(source, start_offset, clamped_target, cursor.line, cursor.column);
     cursor.byte_offset = updated.byte_offset;
     cursor.line = updated.line;
     cursor.column = updated.column;
