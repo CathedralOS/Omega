@@ -67,10 +67,16 @@ public machine lower_with_source(
     let first: u64 = facts.start.arena_index as u64;
     let count: u64 = facts.count as u64;
     begin_clause(owner, count, program);
+    // Resolution admits a whole ensures clause for scalar checking.
+    // A mixed clause can contain expressions with no typed fact handle.
+    let scalar_owner: u32 = match first > 0 && first <= resolved.scalar_guarantee_owner.length {
+        true -> resolved.scalar_guarantee_owner[first - 1],
+        false -> |rside|::SYMBOL_NONE
+    };
     let supported: bool = match owner {
         Target::Machine { machine_index, postcondition } ->
-            !postcondition || (machine_index < program.machines.length && first > 0 && first <= resolved.scalar_guarantee_owner.length && resolved.scalar_guarantee_owner[first - 1] != 0
-                && resolved.scalar_guarantee_owner[first - 1] == program.machines[machine_index].sym_id),
+            !postcondition || (scalar_owner != |rside|::SYMBOL_NONE && machine_index < program.machines.length && scalar_owner == program.machines[machine_index].sym_id),
+        Target::Boundary { member,.. } -> scalar_owner == member,
         _ -> true
     };
     transition {
