@@ -1,3 +1,4 @@
+use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use codecs/layout/place_set.omg as sets;
 use codecs/layout/record_inputs.omg as inputs;
 // Parameters and local operation-result places in a native scalar body. Keep field
@@ -259,6 +260,20 @@ data BlockRoot [copy] {
     root: |sets|::PlaceSet;
 }
 
+// Preorder members retain both wire identities and the exact range of
+// scalar leaves they occupy. A record has children before its next sibling.
+// An array has several leaves but no child declarations.
+public data Member [copy] {
+    id: u64;
+    identity: u64;
+    storage: u64;
+    first: u64;
+    width: u64;
+    next: u64;
+    child: u64;
+    nested: bool;
+}
+
 public data Locals {
     arrivals: [BlockRoot; 512];
     arrival_count: u64;
@@ -274,10 +289,10 @@ public data Locals {
     plain: |sets|::PlaceSet;
     cases: [CaseFields; 64];
     case_count: u64;
-    ids: [u64; 64];
-    array_types: [u64; 64];
-    array_widths: [u64; 64];
-    identities: [u64; 64];
+    // At most one member per scalar per representable path segment.
+    members: [Member; 1024];
+    member_count: u64;
+    first_member: [u64; 64];
     scalars: [|places|::ScalarTypeWire; 64];
     count: u64;
     established: u64;
@@ -388,7 +403,7 @@ machine read_parameters(
                 // A shared view carries no cleanup even for an affine referent.
                 parameter.access == |tags|::ACCESS_SHARED_BORROW && parameter.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> false,
                 parameter.access == |tags|::ACCESS_OWNED && parameter.multiplicity != records[row].header.multiplicity -> false,
-                !read_record(bytes, records, @records[row], locals, false) -> false,
+                !read_record(bytes, records, @records[row], locals, true, false) -> false,
                 _ -> {
                     let width: u64 = locals.total -| start;
                     parameters[index].place = index + 1;
@@ -595,7 +610,11 @@ machine read_storage(
                     let total: u64 = place.extent *| width;
                     place.record_element = element;
                     place.fields_per_element = width;
-                    total <= locals.ids.length && read_record(bytes, records, @records[target], locals, false) && repeat_fields(locals, width, total -| width)
+                    total <= locals.scalars.length && read_record(bytes, records, @records[target], locals, false, false) && repeat_fields(
+                        locals,
+                        width,
+                        total -| width
+                    )
                 },
                 _ -> {
                     place.element = match anonymous {
@@ -609,7 +628,7 @@ machine read_storage(
         _ -> {
             let row: |catalog|::StructuralRow = records[index];
             place.multiplicity = row.header.multiplicity;
-            read_record(bytes, records, @row, locals, row.header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED)
+            read_record(bytes, records, @row, locals, true, row.header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED)
         }
     }
 }
@@ -619,12 +638,13 @@ machine read_record(
     records: @[|catalog|::StructuralRow],
     row: @|catalog|::StructuralRow,
     locals: @mutable Locals,
+    allow_records: bool,
     allow_arrays: bool
 ) -> bool {
     let h: |types|::DeclarationHeader = row.header;
     transition {
         h.shape.shape_tag != |types|::TAG_RECORD_PACKED || !plain_local(row) -> false,
-        row.payload_end > bytes.length || h.shape.offset > row.payload_end || row.field_count == 0 || row.field_count > locals.ids.length -> false,
+        row.payload_end > bytes.length || h.shape.offset > row.payload_end || row.field_count == 0 || row.field_count > locals.scalars.length -> false,
         _ -> {
             let input: @[u8] = @bytes[..row.payload_end];
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: h.shape.offset };
@@ -636,7 +656,7 @@ machine read_record(
                 @mutable reader,
                 locals,
                 row.field_count,
-                0,
+                allow_records,
                 allow_arrays
             ) && reader.offset == input.length
         }
@@ -712,7 +732,7 @@ machine read_cases(
                         count: n.value as u64
                     };
                     locals.case_count = index + 1;
-                    transition read_fields(module_bytes, records, input, reader, locals, n.value as u64, 0, false) {
+                    transition read_fields(module_bytes, records, input, reader, locals, n.value as u64, false, false) {
                         false -> false,
                         true -> read_cases(module_bytes, records, input, reader, locals, remaining - 1)
                     }
@@ -759,7 +779,7 @@ machine reserve_array_field(
 {
     let first: u64 = locals.total;
     transition {
-        index == records.length || first >= locals.ids.length -> false,
+        index == records.length || first >= locals.scalars.length -> false,
         records[index].header.type_id != storage -> reserve_array_field(bytes, records, locals, storage, index + 1),
         _ -> {
             let row: |catalog|::StructuralRow = records[index];
@@ -771,10 +791,8 @@ machine reserve_array_field(
             };
             transition {
                 !anonymous && row.target_type != records[0].header.type_id -> false,
-                extent == 0 || extent > locals.ids.length - first || scalar.tag == 0 -> false,
+                extent == 0 || extent > locals.scalars.length - first || scalar.tag == 0 -> false,
                 _ -> {
-                    locals.array_types[first] = storage;
-                    locals.array_widths[first] = extent;
                     reserve(locals, scalar, extent)
                 }
             }
@@ -801,6 +819,16 @@ machine reserve_array_field(
     }
 }
 
+// Suspend the enclosing declaration while reading a nested member.
+// The path limit bounds cycles even in a malformed type graph.
+data FieldCursor [copy] {
+    offset: u64;
+    end: u64;
+    remaining: u64;
+    previous: u64;
+    parent: u64;
+}
+
 machine read_fields(
     module_bytes: @[u8],
     records: @[|catalog|::StructuralRow],
@@ -808,45 +836,138 @@ machine read_fields(
     reader: @mutable |wire|::WireReader,
     locals: @mutable Locals,
     remaining: u64,
-    previous: u64,
+    allow_records: bool,
     allow_arrays: bool
-) -> bool
-    terminates by remaining
-{
-    let index: u64 = locals.total;
-    mutable field: |fields|::FieldDeclaration;
-    transition {
-        remaining == 0 -> true,
-        index >= locals.ids.length || |fields|::decode_field(bytes, reader.offset, @mutable field) != |codec|::CODEC_OK -> false,
-        field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || field.header.field_id <= previous -> false,
-        _ -> {
-            let scalar: |places|::ScalarTypeWire = match field.field_type {
-                |fields|::FieldType::Scalar { value } -> value,
-                _ -> |places|::ScalarTypeWire { .. }
-            };
-            let carrier: |places|::ScalarTypeWire = match field.header.has_inline_carrier {
-                true -> inline_scalar(module_bytes, records, field.header.inline_carrier, 0),
-                false -> scalar
-            };
-            reader.offset = field.end;
-            locals.ids[index] = field.header.field_id;
-            // The catalog checks that each relevant field has a unique
-            // identity. Rust supplies an inline carrier only if the same
-            // primitive type also occurs in the structural type table.
-            // Check any supplied carrier against the exact scalar below.
-            locals.identities[index] = field.header.identity as u64;
-            let accepted: bool = match field.field_type {
-                |fields|::FieldType::Structural { type_id } ->
-                    allow_arrays && !field.header.has_inline_carrier && reserve_array_field(module_bytes, records, locals, type_id, 0),
-                _ -> {
-                    locals.scalars[index] = scalar;
-                    locals.total = index + 1;
-                    local_scalar(scalar) && carrier.tag == scalar.tag && carrier.sub_tag == scalar.sub_tag && carrier.width_bits == scalar.width_bits
+) -> bool {
+    mutable parents: [FieldCursor; |places|::PL_MAX_SEGMENTS];
+    let root: FieldCursor = FieldCursor {
+        offset: reader.offset,
+        end: bytes.length,
+        remaining: remaining,
+        ..
+    };
+    // Each visited member costs one read and at most one return.
+    let budget: u64 = locals.members.length * 2;
+    walk(module_bytes, records, locals, reader, allow_records, allow_arrays, @mutable parents[..], 0, root, budget)
+
+    machine walk(
+        bytes: @[u8],
+        records: @[|catalog|::StructuralRow],
+        locals: @mutable Locals,
+        reader: @mutable |wire|::WireReader,
+        allow_records: bool,
+        allow_arrays: bool,
+        parents: @mutable [FieldCursor],
+        depth: u64,
+        current: FieldCursor,
+        budget: u64
+    ) -> bool
+        terminates by budget
+    {
+        let first: u64 = locals.total;
+        let slot: u64 = locals.member_count;
+        mutable field: |fields|::FieldDeclaration;
+        transition {
+            current.end > bytes.length || current.offset > current.end -> false,
+            current.remaining == 0 && depth == 0 -> {
+                reader.offset = current.offset;
+                true
+            },
+            budget == 0 || depth >= parents.length -> false,
+            current.remaining == 0 -> {
+                let parent: u64 = current.parent;
+                transition {
+                    current.offset != current.end || depth == 0 || parent >= locals.members.length || first <= locals.members[parent].first -> false,
+                    _ -> {
+                        let saved: FieldCursor = parents[depth - 1];
+                        let start: u64 = locals.members[parent].first;
+                        locals.members[parent].width = first -| start;
+                        locals.members[parent].next = slot;
+                        walk(bytes, records, locals, reader, allow_records, allow_arrays, parents, depth - 1, saved, budget - 1)
+                    }
                 }
-            };
-            transition accepted {
-                true -> read_fields(module_bytes, records, bytes, reader, locals, remaining - 1, field.header.field_id, allow_arrays),
-                false -> false
+            },
+            slot >= locals.members.length || first >= locals.scalars.length || first >= locals.first_member.length -> false,
+            |fields|::decode_field(@bytes[..current.end], current.offset, @mutable field) != |codec|::CODEC_OK -> false,
+            field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || field.header.field_id <= current.previous -> false,
+            _ -> {
+                let storage: u64 = match field.field_type {
+                    |fields|::FieldType::Structural { type_id } -> type_id,
+                    _ -> 0
+                };
+                let target: u64 = match storage != 0 && allow_records {
+                    true -> record_index(records, storage, true, 0),
+                    false -> records.length
+                };
+                let next: FieldCursor = FieldCursor {
+                    offset: field.end,
+                    end: current.end,
+                    remaining: current.remaining - 1,
+                    previous: field.header.field_id,
+                    parent: current.parent
+                };
+                match depth == 0 {
+                    true -> {
+                        locals.first_member[first] = slot;
+                    },
+                    false -> {}
+                };
+                locals.members[slot] = Member {
+                    id: field.header.field_id,
+                    identity: field.header.identity as u64,
+                    first: first,
+                    storage: storage,
+                    next: slot + 1,
+                    child: slot + 1,
+                    nested: target < records.length,
+                    ..
+                };
+                locals.member_count = slot + 1;
+                transition {
+                    storage != 0 && field.header.has_inline_carrier -> false,
+                    target < records.length -> {
+                        let row: |catalog|::StructuralRow = records[target];
+                        mutable child: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+                        transition {
+                            row.payload_end > bytes.length || child.offset > row.payload_end || row.field_count == 0 -> false,
+                            _ -> {
+                                let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable child, @bytes[..row.payload_end]);
+                                parents[depth] = next;
+                                let cursor: FieldCursor = FieldCursor {
+                                    offset: child.offset,
+                                    end: row.payload_end,
+                                    remaining: row.field_count,
+                                    parent: slot,
+                                    ..
+                                };
+                                transition count.status == |codec|::CODEC_OK && (count.value as u64) == row.field_count {
+                                    false -> false,
+                                    true -> walk(bytes, records, locals, reader, allow_records, allow_arrays, parents, depth + 1, cursor, budget - 1)
+                                }
+                            }
+                        }
+                    },
+                    _ -> {
+                        let ok: bool = match field.field_type {
+                            |fields|::FieldType::Structural { type_id } -> allow_arrays && reserve_array_field(bytes, records, locals, type_id, 0),
+                            |fields|::FieldType::Scalar { value } -> {
+                                let carrier: |places|::ScalarTypeWire = match field.header.has_inline_carrier {
+                                    true -> inline_scalar(bytes, records, field.header.inline_carrier, 0),
+                                    false -> value
+                                };
+                                locals.scalars[first] = value;
+                                locals.total = first + 1;
+                                local_scalar(value) && carrier.tag == value.tag && carrier.sub_tag == value.sub_tag && carrier.width_bits == value.width_bits
+                            },
+                            _ -> false
+                        };
+                        locals.members[slot].width = locals.total -| first;
+                        transition ok {
+                            false -> false,
+                            true -> walk(bytes, records, locals, reader, allow_records, allow_arrays, parents, depth, next, budget - 1)
+                        }
+                    }
+                }
             }
         }
     }
@@ -909,6 +1030,73 @@ public machine establish(
     }
 }
 
+// Scalar and boolean field reads encode u64 field IDs. Stores and
+// primitive projections encode u32 interned identities. Preserve the
+// namespace for the prefix independently of the terminal field.
+public data FieldPath {
+    segments: [|paths|::CanonicalStructuralSegment; |places|::PL_MAX_SEGMENTS];
+    len: u64;
+    identities: bool;
+}
+
+public machine read_field_path(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    identities: bool,
+    path: @mutable FieldPath
+) -> u8 {
+    path.identities = identities;
+    transition identities {
+        false -> {
+            let decoded: |wire|::ReadU64Result = |paths|::decode_canonical_structural_path(reader, bytes, @mutable path.segments[..]);
+            path.len = decoded.value;
+            decoded.status
+        },
+        true -> {
+            mutable operand: |places|::StructuralPathList;
+            let status: u8 = |places|::decode_structural_path(reader, bytes, @mutable operand);
+            path.len = operand.len;
+            transition status == |codec|::CODEC_OK {
+                true -> convert(@operand, path, operand.len),
+                false -> status
+            }
+        }
+    }
+
+    machine convert(
+        operand: @|places|::StructuralPathList,
+        path: @mutable FieldPath,
+        left: u64
+    ) -> u8
+        terminates by left
+    {
+        transition {
+            left == 0 -> |codec|::CODEC_OK,
+            left > operand.segments.length || left > path.segments.length -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+            _ -> {
+                let at: u64 = left - 1;
+                let tag: u8 = operand.segments[at].tag;
+                transition {
+                    tag != |places|::SEG_FIELD && tag != |places|::SEG_FIXED_INDEX -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    _ -> {
+                        path.segments[at] = match tag == |places|::SEG_FIELD {
+                            true -> |paths|::CanonicalStructuralSegment {
+                                    tag: |paths|::SEG_FIELD,
+                                    value: operand.segments[at].field_index as u64
+                                },
+                            false -> |paths|::CanonicalStructuralSegment {
+                                    tag: |paths|::SEG_FIXED_INDEX,
+                                    value: operand.segments[at].u64_a
+                                }
+                        };
+                        convert(operand, path, left - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Resolve a record or one fixed element. No write may use an element
 // projection, and a bare array cannot stand in for its first element.
 public machine record_offset(
@@ -917,17 +1105,27 @@ public machine record_offset(
     path: @|places|::StructuralPathList
 ) -> u64 {
     transition {
-        source == 0 || source > locals.count || source > locals.slots.length -> locals.ids.length,
+        source == 0 || source > locals.count || source > locals.slots.length -> locals.scalars.length,
         _ -> {
             let row: Place = locals.slots[source - 1];
             transition {
-                !row.live || row.count == 0 || row.case_count != 0 -> locals.ids.length,
+                !row.live || row.count == 0 || row.case_count != 0 -> locals.scalars.length,
                 row.extent == 0 && path.len == 0 -> 0,
-                row.record_element == 0 || path.len != 1 || path.segments[0].tag != |places|::SEG_FIXED_INDEX || path.segments[0].u64_a >= row.extent ->
-                    locals.ids.length,
-                _ -> path.segments[0].u64_a *| row.fields_per_element
+                path.len != 1 || path.segments[0].tag != |places|::SEG_FIXED_INDEX -> locals.scalars.length,
+                _ -> element_offset(row, path.segments[0].u64_a, locals.scalars.length)
             }
         }
+    }
+}
+
+machine element_offset(
+    row: Place,
+    index: u64,
+    missing: u64
+) -> u64 {
+    transition row.record_element != 0 && index < row.extent {
+        true -> index *| row.fields_per_element,
+        false -> missing
     }
 }
 
@@ -1124,20 +1322,71 @@ public machine pass_record(
     }
 }
 
+public machine member_start(
+    locals: @Locals,
+    first: u64
+) -> u64 {
+    transition first < locals.first_member.length {
+        true -> locals.first_member[first],
+        false -> locals.members.length
+    }
+}
+
+// A path must descend through the selected declaration. Do not search
+// all flattened leaves for a matching name or field ID.
+machine find_member(
+    locals: @Locals,
+    slot: u64,
+    end: u64,
+    key: u64,
+    identity: bool
+) -> Member {
+    // Every sibling has at least one leaf within the enclosing range.
+    siblings(locals, slot, end, key, identity, locals.scalars.length)
+
+    machine siblings(
+        locals: @Locals,
+        slot: u64,
+        end: u64,
+        key: u64,
+        identity: bool,
+        remaining: u64
+    ) -> Member
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || key == 0 || slot >= locals.member_count || slot >= locals.members.length -> Member { .. },
+            _ -> {
+                let row: Member = locals.members[slot];
+                transition {
+                    row.first >= end || row.width == 0 || row.width > end - row.first || row.next <= slot || row.next > locals.members.length -> Member { .. },
+                    (identity && row.identity == key) || (!identity && row.id == key) -> row,
+                    _ -> siblings(locals, row.next, end, key, identity, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
 public machine array_field_position(
     locals: @Locals,
     place: u64,
     identity: u64,
     element: u64
 ) -> u64 {
-    let position: u64 = find_field(locals, place, identity, true);
     transition {
-        place == 0 || place > locals.slots.length || !stable_record(locals, place) -> locals.ids.length,
+        place == 0 || place > locals.slots.length || !stable_record(locals, place) -> locals.scalars.length,
         _ -> {
-            let slot: u64 = locals.slots[place - 1].first +| position;
-            transition slot < locals.array_widths.length && element < locals.array_widths[slot] {
-                true -> position +| element,
-                false -> locals.ids.length
+            let home: Place = locals.slots[place - 1];
+            transition home.first < locals.first_member.length && home.case_count == 0 && home.extent == 0 {
+                false -> locals.scalars.length,
+                true -> {
+                    let row: Member = find_member(locals, member_start(locals, home.first), home.first +| home.count, identity, true);
+                    transition !row.nested && row.storage != 0 && element < row.width {
+                        true -> (row.first -| home.first) +| element,
+                        false -> locals.scalars.length
+                    }
+                }
             }
         }
     }
@@ -1146,56 +1395,61 @@ public machine array_field_position(
 public machine field_position(
     locals: @Locals,
     place: u64,
+    path: @FieldPath,
     field: u64,
     identity: bool
 ) -> u64 {
-    let position: u64 = find_field(locals, place, field, identity);
-    transition place > 0 && place <= locals.slots.length {
-        false -> locals.ids.length,
-        true -> {
-            let slot: u64 = locals.slots[place - 1].first +| position;
-            transition slot < locals.array_widths.length && locals.array_widths[slot] == 0 {
-                true -> position,
-                false -> locals.ids.length
-            }
-        }
-    }
-}
-
-machine find_field(
-    locals: @Locals,
-    place: u64,
-    field: u64,
-    identity: bool
-) -> u64 {
-    transition place > 0 && place <= locals.count && place <= locals.slots.length {
-        false -> locals.ids.length,
-        true -> {
-            let row: Place = locals.slots[place - 1];
-            transition row.live && row.case_count == 0 && row.first <= locals.ids.length && row.count <= locals.ids.length - row.first {
-                true -> find(locals, field, identity, row.first, row.count, 0),
-                false -> locals.ids.length
+    transition {
+        place == 0 || place > locals.count || place > locals.slots.length || path.len > path.segments.length -> locals.scalars.length,
+        _ -> {
+            let home: Place = locals.slots[place - 1];
+            transition {
+                !home.live || home.case_count != 0 || home.first >= locals.first_member.length || home.count == 0 -> locals.scalars.length,
+                home.extent != 0 -> {
+                    let offset: u64 = match path.len == 1 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX {
+                        true -> element_offset(home, path.segments[0].value, locals.scalars.length),
+                        false -> locals.scalars.length
+                    };
+                    let row: Member = find_member(locals, member_start(locals, home.first), home.first +| home.fields_per_element, field, identity);
+                    transition offset < locals.scalars.length && row.id != 0 && row.storage == 0 {
+                        true -> offset +| (row.first -| home.first),
+                        false -> locals.scalars.length
+                    }
+                },
+                _ -> descend(locals, path, field, identity, home.first, member_start(locals, home.first), home.first +| home.count, 0)
             }
         }
     }
 
-    machine find(
+    machine descend(
         locals: @Locals,
+        path: @FieldPath,
         field: u64,
         identity: bool,
-        first: u64,
-        count: u64,
-        index: u64
+        base: u64,
+        slot: u64,
+        end: u64,
+        depth: u64
     ) -> u64
-        requires index <= count
-        terminates by count - index
+        requires depth <= path.len
+        terminates by path.len - depth
     {
         transition {
-            index == count -> locals.ids.length,
-            first >= locals.ids.length || index >= locals.ids.length - first -> locals.ids.length,
-            !identity && field != 0 && locals.ids[first + index] == field -> index,
-            identity && field != 0 && locals.identities[first + index] == field -> index,
-            _ -> find(locals, field, identity, first, count, index + 1)
+            depth == path.len -> {
+                let row: Member = find_member(locals, slot, end, field, identity);
+                transition row.id != 0 && row.storage == 0 {
+                    true -> row.first -| base,
+                    false -> locals.scalars.length
+                }
+            },
+            depth >= path.segments.length || path.segments[depth].tag != |paths|::SEG_FIELD -> locals.scalars.length,
+            _ -> {
+                let row: Member = find_member(locals, slot, end, path.segments[depth].value, path.identities);
+                transition row.nested && row.first < locals.first_member.length {
+                    false -> locals.scalars.length,
+                    true -> descend(locals, path, field, identity, base, row.child, row.first +| row.width, depth + 1)
+                }
+            }
         }
     }
 }
