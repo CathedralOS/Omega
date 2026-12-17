@@ -36,6 +36,10 @@ public const NATIVE_EXPORTS_INVALID_WASM_UTF8: u8 = 3u8;
 public const NATIVE_EXPORTS_DUPLICATE_SYMBOL_NAME: u8 = 4u8;
 public const NATIVE_EXPORTS_DUPLICATE_PE_ORDINAL: u8 = 5u8;
 
+public const SIDE_TABLE_ADMISSION_OK: u8 = 0u8;
+public const SIDE_TABLE_ADMISSION_INVALID_RECEIVER: u8 = 1u8;
+public const SIDE_TABLE_ADMISSION_REFUSED_BY_POLICY: u8 = 2u8;
+
 public data ProductSelectionSummary [copy] {
     operation: u8;
     has_test_group: bool;
@@ -238,6 +242,25 @@ public machine validate_native_exports(
             match is_shared_library {
                 false -> NATIVE_EXPORTS_REQUIRE_SHARED_LIBRARY,
                 true -> validate_native_exports_loop(exports, export_count, 0u64)
+            }
+    }
+}
+
+// Mirrors `PreparedBuildExecution::prepare_side_table` (`preparation.rs:100-109`, #20036):
+// enforces the carried BuildPlan receiver validation verdict fail-closed before
+// starting Build invocation accounting or execution.
+public machine admit_side_table_build_preparation(
+    receiver_validation_ok: bool,
+    policy_allows_side_table: bool
+) -> u8
+    reaches none
+{
+    match !receiver_validation_ok {
+        true -> SIDE_TABLE_ADMISSION_INVALID_RECEIVER,
+        false ->
+            match !policy_allows_side_table {
+                true -> SIDE_TABLE_ADMISSION_REFUSED_BY_POLICY,
+                false -> SIDE_TABLE_ADMISSION_OK
             }
     }
 }
