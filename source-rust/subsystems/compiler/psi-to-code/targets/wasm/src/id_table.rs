@@ -37,7 +37,8 @@ impl<K: Copy + Ord, V> FlatIdMap<K, V> {
             self.entries.push((key, value));
             return None;
         }
-        match self.entries.binary_search_by_key(&key, |(k, _)| *k) {
+        let prefix_len = self.entries.len() - 1;
+        match self.entries[..prefix_len].binary_search_by_key(&key, |(k, _)| *k) {
             Ok(entry_index) => Some(std::mem::replace(&mut self.entries[entry_index].1, value)),
             Err(entry_index) => {
                 self.entries.insert(entry_index, (key, value));
@@ -79,7 +80,8 @@ impl<K: Copy + Ord, V> FlatIdMap<K, V> {
             self.entries.push((key, default));
             return &mut self.entries[0].1;
         }
-        match self.entries.binary_search_by_key(&key, |(k, _)| *k) {
+        let prefix_len = self.entries.len() - 1;
+        match self.entries[..prefix_len].binary_search_by_key(&key, |(k, _)| *k) {
             Ok(entry_index) => &mut self.entries[entry_index].1,
             Err(entry_index) => {
                 self.entries.insert(entry_index, (key, default));
@@ -190,10 +192,8 @@ impl<K: Ord, V> FlatMap<K, V> {
             self.entries.push((key, value));
             return None;
         }
-        match self
-            .entries
-            .binary_search_by(|(existing, _)| existing.cmp(&key))
-        {
+        let prefix_len = self.entries.len() - 1;
+        match self.entries[..prefix_len].binary_search_by(|(existing, _)| existing.cmp(&key)) {
             Ok(entry_index) => Some(std::mem::replace(&mut self.entries[entry_index].1, value)),
             Err(entry_index) => {
                 self.entries.insert(entry_index, (key, value));
@@ -220,10 +220,8 @@ impl<K: Ord, V> FlatMap<K, V> {
             self.entries.push((key, init()));
             return &mut self.entries[0].1;
         }
-        match self
-            .entries
-            .binary_search_by(|(existing, _)| existing.cmp(&key))
-        {
+        let prefix_len = self.entries.len() - 1;
+        match self.entries[..prefix_len].binary_search_by(|(existing, _)| existing.cmp(&key)) {
             Ok(entry_index) => &mut self.entries[entry_index].1,
             Err(entry_index) => {
                 self.entries.insert(entry_index, (key, init()));
@@ -308,7 +306,8 @@ impl<K: Ord> FlatSet<K> {
             self.items.push(value);
             return true;
         }
-        match self.items.binary_search(&value) {
+        let prefix_len = self.items.len() - 1;
+        match self.items[..prefix_len].binary_search(&value) {
             Ok(_) => false,
             Err(item_index) => {
                 self.items.insert(item_index, value);

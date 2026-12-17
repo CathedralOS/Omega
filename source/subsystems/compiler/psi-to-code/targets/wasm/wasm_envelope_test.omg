@@ -1,3 +1,5 @@
+use {backend_wasm_id_table_and_imports_exports}/id_table_and_imports_exports.omg as wasm_sub_00;
+use {backend_wasm_lower_ops}/lower_ops.omg as wasm_sub_01;
 use wasm_envelope.omg as env;
 
 public trait WasmEnvelopeTests {
@@ -26,6 +28,70 @@ public machine test_validate_wasm_envelope()
     require_ok(ok.status == |env|::WASM_SUB_ENVELOPE_OK);
     require_ok(ok.checked_subpackages == 2u64);
     let disabled: |env|::WasmEnvelopeResult = |env|::validate_wasm_envelope(false);
-    require_ok(disabled.status == 1u64);
+    require_ok(disabled.status == |env|::WASM_SUB_ENVELOPE_DISABLED);
     require_ok(disabled.checked_subpackages == 0u64);
+}
+
+public machine test_wasm_envelope_closure_positive_and_negative_twins()
+    satisfies WasmEnvelopeTests::run
+    crashes? Trap
+{
+    let valid_unstable: |env|::WasmEnvelopeResult = |env|::admit_wasm_envelope_closure(|env|::WasmEnvelopeProbe {
+        enabled: true,
+        boundary_id: 42u64,
+        module_id: |wasm_sub_00|::WASI_UNSTABLE_MODULE_ID,
+        name_id: |wasm_sub_00|::WASI_PROC_EXIT_NAME_ID,
+        wasm_value_kind: |wasm_sub_01|::WASM_VALUE_I64,
+        arithmetic_operator: |wasm_sub_01|::ARITH_OP_DIVIDE,
+        comparison_operator: |wasm_sub_01|::CMP_OP_LESS_OR_EQUAL,
+        operation_family: |wasm_sub_01|::OP_FAMILY_AFFINE_NOOP,
+        is_signed: false
+    });
+    require_ok(valid_unstable.status == |env|::WASM_SUB_ENVELOPE_OK);
+    require_ok(valid_unstable.checked_subpackages == 2u64);
+
+    // Negative twin 1: non-WASI import rejected at import-plan subpackage.
+    let bad_import: |env|::WasmEnvelopeResult = |env|::admit_wasm_envelope_closure(|env|::WasmEnvelopeProbe {
+        enabled: true,
+        boundary_id: 42u64,
+        module_id: 9999u64,
+        name_id: |wasm_sub_00|::WASI_PROC_EXIT_NAME_ID,
+        wasm_value_kind: |wasm_sub_01|::WASM_VALUE_I64,
+        arithmetic_operator: |wasm_sub_01|::ARITH_OP_DIVIDE,
+        comparison_operator: |wasm_sub_01|::CMP_OP_LESS_OR_EQUAL,
+        operation_family: |wasm_sub_01|::OP_FAMILY_ORDINARY,
+        is_signed: false
+    });
+    require_ok(bad_import.status == |env|::WASM_SUB_ENVELOPE_REJECT_IMPORT_PLAN);
+    require_ok(bad_import.checked_subpackages == 0u64);
+
+    // Negative twin 2: unsupported arithmetic operator rejected at lower_ops subpackage.
+    let bad_arith: |env|::WasmEnvelopeResult = |env|::admit_wasm_envelope_closure(|env|::WasmEnvelopeProbe {
+        enabled: true,
+        boundary_id: 42u64,
+        module_id: |wasm_sub_00|::WASI_SNAPSHOT_PREVIEW1_MODULE_ID,
+        name_id: |wasm_sub_00|::WASI_PROC_EXIT_NAME_ID,
+        wasm_value_kind: |wasm_sub_01|::WASM_VALUE_I32,
+        arithmetic_operator: 99u64,
+        comparison_operator: |wasm_sub_01|::CMP_OP_EQUAL,
+        operation_family: |wasm_sub_01|::OP_FAMILY_ORDINARY,
+        is_signed: true
+    });
+    require_ok(bad_arith.status == |env|::WASM_SUB_ENVELOPE_REJECT_LOWER_OPS);
+    require_ok(bad_arith.checked_subpackages == 1u64);
+
+    // Negative twin 3: hardware-privilege operation family rejected at lower_ops subpackage.
+    let bad_family: |env|::WasmEnvelopeResult = |env|::admit_wasm_envelope_closure(|env|::WasmEnvelopeProbe {
+        enabled: true,
+        boundary_id: 42u64,
+        module_id: |wasm_sub_00|::WASI_SNAPSHOT_PREVIEW1_MODULE_ID,
+        name_id: |wasm_sub_00|::WASI_PROC_EXIT_NAME_ID,
+        wasm_value_kind: |wasm_sub_01|::WASM_VALUE_I32,
+        arithmetic_operator: |wasm_sub_01|::ARITH_OP_ADD,
+        comparison_operator: |wasm_sub_01|::CMP_OP_EQUAL,
+        operation_family: |wasm_sub_01|::OP_FAMILY_HARDWARE_PRIVILEGE,
+        is_signed: true
+    });
+    require_ok(bad_family.status == |env|::WASM_SUB_ENVELOPE_REJECT_LOWER_OPS);
+    require_ok(bad_family.checked_subpackages == 1u64);
 }

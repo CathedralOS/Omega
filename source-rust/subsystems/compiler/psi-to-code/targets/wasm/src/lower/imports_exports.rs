@@ -30,7 +30,9 @@ pub struct WasmImportPlan {
     pub expected_imports: Vec<ExpectedWasmImport>,
     pub entries: Vec<AdmittedWasmImport>,
     by_boundary: crate::wasm::id_table::FlatIdMap<BoundaryMachineId, usize>,
-    by_module_name: Vec<((String, String), u32)>,
+    /// Indices into `imports` sorted by `(imports[idx].module, imports[idx].name)`.
+    /// Avoids cloning `(String, String)` keys a fourth time while shrinking each index entry to 4 bytes.
+    by_module_name: Vec<u32>,
 }
 
 impl WasmImportPlan {
@@ -104,12 +106,26 @@ impl WasmImportPlan {
         if self.by_boundary.contains_key(&boundary_id) {
             return;
         }
-        let func_idx = match self.by_module_name.binary_search_by(|((m, n), _)| {
-            m.as_str()
-                .cmp(module.as_str())
-                .then_with(|| n.as_str().cmp(name.as_str()))
-        }) {
-            Ok(idx) => self.by_module_name[idx].1,
+        let lookup = if let Some(&last_fidx) = self.by_module_name.last() {
+            let last = &self.imports[last_fidx as usize];
+            match (module.as_str(), name.as_str()).cmp(&(last.module.as_str(), last.name.as_str()))
+            {
+                core::cmp::Ordering::Greater => Err(self.by_module_name.len()),
+                core::cmp::Ordering::Equal => Ok(self.by_module_name.len() - 1),
+                core::cmp::Ordering::Less => {
+                    let prefix_len = self.by_module_name.len() - 1;
+                    self.by_module_name[..prefix_len].binary_search_by(|&fidx| {
+                        let existing = &self.imports[fidx as usize];
+                        (existing.module.as_str(), existing.name.as_str())
+                            .cmp(&(module.as_str(), name.as_str()))
+                    })
+                }
+            }
+        } else {
+            Err(0)
+        };
+        let func_idx = match lookup {
+            Ok(idx) => self.by_module_name[idx],
             Err(insert_at) => {
                 let type_idx = intern_type_ref(types, &sig);
                 let fidx = self.imports.len() as u32;
@@ -124,8 +140,7 @@ impl WasmImportPlan {
                     params: sig.params.clone(),
                     results: sig.results.clone(),
                 });
-                self.by_module_name
-                    .insert(insert_at, ((module.clone(), name.clone()), fidx));
+                self.by_module_name.insert(insert_at, fidx);
                 fidx
             }
         };
@@ -154,14 +169,12 @@ impl WasmImportPlan {
 
     fn find_func_by_module_name(&self, module: &str, name: &str) -> Option<u32> {
         self.by_module_name
-            .binary_search_by(|((existing_module, existing_name), _)| {
-                existing_module
-                    .as_str()
-                    .cmp(module)
-                    .then_with(|| existing_name.as_str().cmp(name))
+            .binary_search_by(|&fidx| {
+                let existing = &self.imports[fidx as usize];
+                (existing.module.as_str(), existing.name.as_str()).cmp(&(module, name))
             })
             .ok()
-            .map(|entry_index| self.by_module_name[entry_index].1)
+            .map(|entry_index| self.by_module_name[entry_index])
     }
 }
 
@@ -315,5 +328,50 @@ mod tests {
         assert_eq!(plan.get_by_boundary(b2).unwrap().func_idx, 0);
         assert_eq!(plan.proc_exit_func(), Some(1));
         assert_eq!(types.len(), 1);
+    }
+
+    #[test]
+    fn import_plan_handles_out_of_order_inserts_and_wasi_unstable_fallback() {
+        let mut plan = WasmImportPlan::default();
+        let mut types = Vec::new();
+        let sig = FuncType {
+            params: vec![ValType::I32],
+            results: vec![],
+        };
+        let b1 = BoundaryMachineId::new(10).unwrap();
+        let b2 = BoundaryMachineId::new(11).unwrap();
+        let b3 = BoundaryMachineId::new(12).unwrap();
+        let b4 = BoundaryMachineId::new(13).unwrap();
+
+        plan.push_import(
+            b1,
+            "z_mod".to_owned(),
+            "zeta".to_owned(),
+            sig.clone(),
+            &mut types,
+        );
+        plan.push_import(
+            b2,
+            "wasi_unstable".to_owned(),
+            "proc_exit".to_owned(),
+            sig.clone(),
+            &mut types,
+        );
+        plan.push_import(
+            b3,
+            "a_mod".to_owned(),
+            "alpha".to_owned(),
+            sig.clone(),
+            &mut types,
+        );
+        plan.push_import(b4, "z_mod".to_owned(), "zeta".to_owned(), sig, &mut types);
+
+        assert_eq!(plan.imports.len(), 3);
+        assert_eq!(plan.entries.len(), 4);
+        assert_eq!(plan.get_by_boundary(b1).unwrap().func_idx, 0);
+        assert_eq!(plan.get_by_boundary(b2).unwrap().func_idx, 1);
+        assert_eq!(plan.get_by_boundary(b3).unwrap().func_idx, 2);
+        assert_eq!(plan.get_by_boundary(b4).unwrap().func_idx, 0);
+        assert_eq!(plan.proc_exit_func(), Some(1));
     }
 }

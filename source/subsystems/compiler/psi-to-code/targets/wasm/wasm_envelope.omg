@@ -2,29 +2,102 @@ use {backend_wasm_id_table_and_imports_exports}/id_table_and_imports_exports.omg
 use {backend_wasm_lower_ops}/lower_ops.omg as wasm_sub_01;
 
 public const WASM_SUB_ENVELOPE_OK: u64 = 0u64;
+public const WASM_SUB_ENVELOPE_DISABLED: u64 = 1u64;
+public const WASM_SUB_ENVELOPE_REJECT_IMPORT_PLAN: u64 = 2u64;
+public const WASM_SUB_ENVELOPE_REJECT_LOWER_OPS: u64 = 3u64;
+
+public data WasmEnvelopeProbe [copy] {
+    enabled: bool;
+    boundary_id: u64;
+    module_id: u64;
+    name_id: u64;
+    wasm_value_kind: u64;
+    arithmetic_operator: u64;
+    comparison_operator: u64;
+    operation_family: u64;
+    is_signed: bool;
+}
 
 public data WasmEnvelopeResult [copy] {
     status: u64;
     checked_subpackages: u64;
 }
 
-machine touch_u64(
-    value: u64
-) -> u64 {
-    value
+machine verify_import_plan_and_signature(
+    probe: WasmEnvelopeProbe
+) -> bool {
+    transition probe.boundary_id >= 0xFFFFFFFFFFFFFFFEu64 {
+        true -> false,
+        false -> {
+            mutable plan: |wasm_sub_00|::WasmImportPlanTable;
+            |wasm_sub_00|::import_plan_reset(@mutable plan);
+            |wasm_sub_00|::import_plan_push(@mutable plan, probe.boundary_id, probe.module_id, probe.name_id);
+            |wasm_sub_00|::import_plan_push(@mutable plan, probe.boundary_id + 1u64, probe.module_id, probe.name_id);
+
+            mutable found_boundary: bool = false;
+            mutable mapped_entry: u64 = 0u64;
+            |wasm_sub_00|::flat_id_map_get(@plan.by_boundary, probe.boundary_id, @mutable found_boundary, @mutable mapped_entry);
+
+            mutable found_proc_exit: bool = false;
+            mutable proc_exit_func: u64 = 0u64;
+            |wasm_sub_00|::import_plan_proc_exit_func(@plan, @mutable found_proc_exit, @mutable proc_exit_func);
+
+            let param_spec: |wasm_sub_00|::BoundaryParamSpec = |wasm_sub_00|::BoundaryParamSpec {
+                param_kind: |wasm_sub_00|::PARAM_KIND_SCALAR,
+                scalar_val_type: probe.wasm_value_kind
+            };
+            let params: [|wasm_sub_00|::BoundaryParamSpec; 1] = [param_spec];
+            mutable lowered_sig: |wasm_sub_00|::LoweredBoundarySignature;
+            |wasm_sub_00|::plan_boundary_func_signature(@params[..], |wasm_sub_00|::RESULT_KIND_UNIT, 0u64, false, false, @mutable lowered_sig);
+
+            plan.unique_import_count == 1u64 && plan.entry_count == 2u64 && found_boundary && mapped_entry == 0u64 && found_proc_exit && proc_exit_func == 0u64
+                && lowered_sig.ok && lowered_sig.param_count == 1u64 && lowered_sig.param_types[0u64] == probe.wasm_value_kind
+        }
+    }
+}
+
+machine verify_lower_ops(
+    probe: WasmEnvelopeProbe
+) -> bool {
+    let arith_opcode: u64 = |wasm_sub_01|::select_integer_arithmetic_opcode(probe.wasm_value_kind, probe.arithmetic_operator, probe.is_signed);
+    let cmp_opcode: u64 = |wasm_sub_01|::select_integer_comparison_opcode(probe.wasm_value_kind, probe.comparison_operator, probe.is_signed);
+    let support_class: u64 = |wasm_sub_01|::classify_wasm_operation_support(probe.operation_family);
+    let support_admitted: bool = support_class == |wasm_sub_01|::OP_SUPPORT_SUPPORTED || support_class == |wasm_sub_01|::OP_SUPPORT_NOOP;
+    arith_opcode != |wasm_sub_01|::OPCODE_NONE && cmp_opcode != |wasm_sub_01|::OPCODE_NONE && support_admitted
+}
+
+public machine admit_wasm_envelope_closure(
+    probe: WasmEnvelopeProbe
+) -> WasmEnvelopeResult {
+    transition {
+        !probe.enabled -> WasmEnvelopeResult {
+                status: WASM_SUB_ENVELOPE_DISABLED,
+                checked_subpackages: 0u64
+            },
+        !verify_import_plan_and_signature(probe) -> WasmEnvelopeResult {
+                status: WASM_SUB_ENVELOPE_REJECT_IMPORT_PLAN,
+                checked_subpackages: 0u64
+            },
+        !verify_lower_ops(probe) -> WasmEnvelopeResult {
+                status: WASM_SUB_ENVELOPE_REJECT_LOWER_OPS,
+                checked_subpackages: 1u64
+            },
+        _ -> WasmEnvelopeResult { status: WASM_SUB_ENVELOPE_OK, checked_subpackages: 2u64 }
+    }
 }
 
 public machine validate_wasm_envelope(
     enabled: bool
 ) -> WasmEnvelopeResult {
-    transition !enabled {
-        true -> {
-            WasmEnvelopeResult { status: 1u64, checked_subpackages: 0u64 }
-        },
-        false -> {
-            _ = touch_u64(|wasm_sub_00|::MAX_FLAT_ENTRIES);
-            _ = touch_u64(|wasm_sub_01|::WASM_VALUE_I32);
-            WasmEnvelopeResult { status: WASM_SUB_ENVELOPE_OK, checked_subpackages: 2u64 }
-        }
-    }
+    admit_wasm_envelope_closure(WasmEnvelopeProbe {
+        enabled: enabled,
+        boundary_id: 10u64,
+        module_id: |wasm_sub_00|::WASI_SNAPSHOT_PREVIEW1_MODULE_ID,
+        name_id: |wasm_sub_00|::WASI_PROC_EXIT_NAME_ID,
+        wasm_value_kind: |wasm_sub_01|::WASM_VALUE_I32,
+        arithmetic_operator: |wasm_sub_01|::ARITH_OP_ADD,
+        comparison_operator: |wasm_sub_01|::CMP_OP_LESS_THAN,
+        operation_family: |wasm_sub_01|::OP_FAMILY_ORDINARY,
+        is_signed: true
+    })
 }
