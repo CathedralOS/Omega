@@ -380,7 +380,6 @@ fn parse_resolve_and_type(source: &str) -> TypedSyntaxProgram {
             syntax,
             sources: None,
             top_level_bindings: Vec::new(),
-            retained_base: None,
         },
     );
     type_resolved_syntax_program(resolved)
@@ -959,7 +958,6 @@ fn parse_resolve_and_type_with_bundled_core(
             syntax,
             sources: Some(std::sync::Arc::new(sources)),
             top_level_bindings: Vec::new(),
-            retained_base: None,
         },
     );
     type_resolved_syntax_program(resolved)
@@ -2174,7 +2172,6 @@ fn side_table_types_samples_build_omg_sweep() {
             syntax,
             sources: Some(Arc::new(sources.clone())),
             top_level_bindings,
-            retained_base: None,
         });
         if !resolved.is_ok() {
             continue;

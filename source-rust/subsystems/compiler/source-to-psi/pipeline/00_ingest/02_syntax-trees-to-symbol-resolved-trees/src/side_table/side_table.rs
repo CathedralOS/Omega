@@ -199,7 +199,6 @@ mod tests {
                 syntax,
                 sources: None,
                 top_level_bindings: Vec::new(),
-                retained_base: None,
             })
         };
 

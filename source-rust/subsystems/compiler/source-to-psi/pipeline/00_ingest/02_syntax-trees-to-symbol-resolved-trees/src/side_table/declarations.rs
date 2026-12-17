@@ -298,6 +298,47 @@ fn register_explicit_top_level_file_aliases(
             }
         }
 
+        // Recover designated product-file aliases (`use main.omg as app;` in Build files)
+        // when no ordinary Build-scope file alias already owns the name.
+        let product_aliases: Vec<(String, SourceId)> = probe_table
+            .product_file_aliases(importer_source)
+            .map(|(alias, target)| (alias.to_owned(), target))
+            .collect();
+        for (index, (alias, target_source)) in product_aliases.iter().enumerate() {
+            let alias_name = symbols.names.intern(alias);
+            if sink
+                .side_table
+                .file_alias(importer_source, alias_name)
+                .is_some()
+            {
+                continue;
+            }
+            let duplicate = product_aliases.iter().enumerate().any(
+                |(other_index, (other_alias, other_target))| {
+                    other_index != index && other_alias == alias && other_target != target_source
+                },
+            );
+            if !duplicate
+                && sources.is_none_or(|files| {
+                    files.source_is_selected(importer_source)
+                        && files.source_is_selected(*target_source)
+                })
+            {
+                let target_scope = symbols.ensure_source_module(*target_source);
+                let same_instance = sources.is_some_and(|source_map| {
+                    sources_share_instance(source_map, importer_source, *target_source)
+                });
+                sink.side_table.record_file_alias(FileAliasEntry {
+                    importer_source,
+                    alias_name,
+                    target_scope,
+                    same_instance,
+                });
+            } else if duplicate {
+                unresolved_bindings.push((importer_source, alias_name));
+            }
+        }
+
         // Recover `<build-prelude>` namespace module bindings (`Build`, `TestGroup`,
         // `Optimizations`, `BuildLog`, `BuildDeclarations`, `RequiredOutput`, etc.).
         let prelude_namespaces: Vec<String> = probe_table

@@ -42,6 +42,18 @@ impl SymbolTable {
             })
     }
 
+    /// Designated product-file aliases bound by the loader for Build sources.
+    pub fn product_file_aliases(&self, source: SourceId) -> impl Iterator<Item = (&str, SourceId)> {
+        self.source_scoped_bindings_for(source)
+            .iter()
+            .filter_map(|binding| match &binding.target {
+                super::BindingTarget::ProductFileAlias(alias) => {
+                    Some((alias.as_ref(), binding.declaration_source))
+                }
+                _ => None,
+            })
+    }
+
     /// Compiler-supplied namespace paths visible in a Build source.
     pub fn prelude_module_paths(&self, source: SourceId) -> impl Iterator<Item = &str> {
         self.source_scoped_bindings_for(source)

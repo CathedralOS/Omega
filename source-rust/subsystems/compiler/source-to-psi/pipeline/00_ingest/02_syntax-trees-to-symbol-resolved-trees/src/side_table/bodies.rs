@@ -2792,6 +2792,50 @@ fn resolve_expression(
     }
 }
 
+fn designated_build_operation_for_call(
+    ast: &SyntaxTrees,
+    call: &TableCallExpression,
+) -> Option<language_core::build_operations::BuildOperation> {
+    if !call.receiver.is_valid() || call.machine_arguments.is_empty() {
+        return None;
+    }
+    let operation =
+        language_core::build_operations::BuildOperation::from_call_target(call.target.as_str(ast))?;
+    if operation == language_core::build_operations::BuildOperation::TestGroupRegistration {
+        if call.target_is_static {
+            return None;
+        }
+        let is_tests_facet = match ast.expressions.expression(call.receiver) {
+            ExpressionNode::Member(member) => {
+                member.case_variant.is_none() && member.member.as_str(ast) == "tests"
+            }
+            ExpressionNode::Name {
+                members,
+                application: None,
+            } => {
+                let parts = ast.expressions.identifier_path_members(*members);
+                parts.len() >= 2 && parts.last().is_some_and(|part| part.as_str(ast) == "tests")
+            }
+            _ => false,
+        };
+        return is_tests_facet.then_some(operation);
+    }
+    if !call.target_is_static {
+        return None;
+    }
+    let ExpressionNode::Name {
+        members,
+        application: None,
+    } = ast.expressions.expression(call.receiver)
+    else {
+        return None;
+    };
+    let [owner] = ast.expressions.identifier_path_members(*members) else {
+        return None;
+    };
+    (owner.as_str(ast) == "Build").then_some(operation)
+}
+
 fn resolve_call_expression(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
@@ -2806,7 +2850,16 @@ fn resolve_call_expression(
     } else {
         None
     };
-    for static_arg in &call.machine_arguments {
+    let designated_build_operation = designated_build_operation_for_call(ast, call);
+    for (position, static_arg) in call.machine_arguments.iter().enumerate() {
+        // Designated Build product operands (e.g. `builder.tests.group::<|tests|::Suite::run>()`,
+        // `Build::select::<...>`, `Build::bind_native::<...>`) name Product declarations that are
+        // resolved against the Product stage after Build runs, not Build-stage values.
+        if designated_build_operation
+            .is_some_and(|operation| operation.product_operand_role(position).is_some())
+        {
+            continue;
+        }
         resolve_static_machine_argument(
             ast,
             sink,
@@ -2822,8 +2875,9 @@ fn resolve_call_expression(
     let is_root_binding_call = syntax_trees::root_bindings::is_root_binding_candidate(ast, call);
     for (arg_index, &arg) in arg_handles.iter().enumerate() {
         // `Build::bind(builder, <target>::<EntrySlot>, <implementation>)`: the middle
-        // argument is a target entry-slot descriptor, not an ordinary runtime value.
-        if is_root_binding_call && arg_index == 1 {
+        // argument is a target entry-slot descriptor and the final argument is a
+        // designated Product declaration reference, not ordinary Build runtime values.
+        if is_root_binding_call && matches!(arg_index, 1 | 2) {
             continue;
         }
         resolve_expression(ast, sink, symbols, scope, source_id, arg, false);

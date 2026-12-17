@@ -618,138 +618,153 @@ pub fn finish_assembled_in_project(
     } = stage;
     let inputs = original.as_ref();
     let root = root.as_path();
-    if let Some(build_source) = assembled.build_source
-        && execution.interpreter_providers.is_empty()
-        && let Ok(stage) = assembled.build_stage_source()
-    {
-        let mut scratch = if timings.is_enabled() {
-            CompileTimings::enabled()
-        } else {
-            CompileTimings::default()
+    let build_source = assembled
+        .build_source
+        .ok_or_else(|| refusal("Build stage requires a selected declaration".into()))?;
+    if !execution.interpreter_providers.is_empty() {
+        return Err(refusal(
+            "Build stage does not yet support interpreted providers on the side-table path".into(),
+        ));
+    }
+    let stage = assembled
+        .build_stage_source()
+        .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
+    let mut scratch = if timings.is_enabled() {
+        CompileTimings::enabled()
+    } else {
+        CompileTimings::default()
+    };
+    let interval = stage
+        .prepare_side_table(&mut scratch)
+        .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
+    let needs_provisional_check = execution
+        .checks_whole_subject_first(inputs, assembled.anonymous_owner.as_ref())
+        && interval.requires_provisional_subject_check(
+            &assembled.build_scope_sources,
+            Some(build_source.entry()),
+        );
+    let provisional_usage = if needs_provisional_check {
+        let check_only_stage = {
+            let mut catalogue = preparation.catalogue()?;
+            assembled.check_only_build_stage_source(&mut catalogue)?
         };
-        if let Ok(interval) = stage.prepare_side_table(&mut scratch) {
-            let needs_provisional_check = execution
-                .checks_whole_subject_first(inputs, assembled.anonymous_owner.as_ref())
-                && interval.requires_provisional_subject_check(
-                    &assembled.build_scope_sources,
-                    Some(build_source.entry()),
-                );
-            let provisional_usage = if needs_provisional_check {
-                let check_only_stage = {
-                    let mut catalogue = preparation.catalogue()?;
-                    assembled.check_only_build_stage_source(&mut catalogue)?
-                };
-                check_only_stage.and_then(|stage| {
-                    check_provisional_subject_via_side_tables(stage, &mut scratch)
-                })
-            } else {
-                Some(source_compiler::DeclarationUsageAdvisories::default())
-            };
-            if let Some(provisional_usage) = provisional_usage
-                && let Ok(entry_item) = interval.selected_machine_at(build_source.entry())
-                && let Ok(judgment) = interval.judge_and_publish_with_timings(
-                    entry_item,
-                    terminal_codec::TerminalPublication::Invocation,
-                    &mut scratch,
-                )
-            {
-                if let Err(reason) = &judgment.invocation.build_receiver_validation {
-                    return Err(locate_failure(
-                        vec![
-                            Diagnostic::error(reason.clone())
-                                .with_refusal_kind(
-                                    diagnostics::BuildRefusalKind::BuildAdmissionInvalid,
-                                )
-                                .with_source_span(judgment.invocation.entry_span),
-                        ]
-                        .into(),
-                        &assembled.parsed.files,
-                        inputs,
-                    ));
-                }
-                if judgment
-                    .invocation
-                    .evaluated_constants
-                    .iter()
-                    .all(|read| read.value.is_some())
-                    && let Some(query_authors) = judgment.invocation.accepted.source_map().cloned()
-                    && can_admit_side_table_build_without_moving_execution(
-                        &judgment.invocation,
-                        root,
-                        &execution,
-                        inputs,
-                        assembled.anonymous_owner.as_ref(),
-                    )
-                {
-                    let preceding_entries = preparations.stages
-                        [preparations.first_stage_in_package..]
-                        .iter()
-                        .map(|(_, stage)| {
-                            stage
-                                .configuration
-                                .executed_entry
-                                .as_ref()
-                                .map(|entry| &entry.declaration)
-                                .ok_or_else(|| {
-                                    refusal(
-                                        "a preparing Build lost its entered declaration".to_owned(),
-                                    )
-                                })
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    timings.extend(&scratch);
-                    let mut side_table_usage = judgment.declaration_usage;
-                    side_table_usage.extend(&provisional_usage);
-                    let evaluation = crate::build_execution::prepare_side_table_build_evaluation(
-                        crate::build_execution::SideTableBuildEvaluationRequest {
-                            preceding_entries,
-                            execution_purpose: BuildExecutionPurpose::Source,
-                            root_path: root,
-                            invocation: judgment.invocation,
-                            package_inputs: inputs,
-                            anonymous_source: assembled.anonymous_owner.as_ref(),
-                            generated_source_custody: &assembled.generated_source_custody,
-                            source_acquisition: assembled.build_source_acquisition.as_ref(),
-                            needs_owner_check: needs_provisional_check,
-                            execution,
-                            artifact_only,
-                            default_source: build_source.is_default(),
-                        },
-                        &mut timings,
-                    )
-                    .map_err(|failure| locate_failure(failure, &assembled.parsed.files, inputs))?;
-                    let file_imports = std::mem::take(&mut preparations.file_imports);
-                    let mut declaration_usage = std::mem::take(&mut preparations.declaration_usage);
-                    declaration_usage.extend(&side_table_usage);
-                    declaration_usage.extend(evaluation.declaration_usage());
-                    return Ok(PreparedPlanningStage {
-                        preparations,
-                        evaluation,
-                        source: PlanningSource {
-                            file_imports,
-                            declaration_usage,
-                            supplied_libraries,
-                            query_authors: Some(query_authors),
-                            deferred: deferred(assembled)?,
-                            preparation,
-                            timings,
-                            original,
-                            profile,
-                        },
-                    });
-                }
-            }
+        if let Some(check_stage) = check_only_stage {
+            check_provisional_subject_via_side_tables_result(check_stage, &mut scratch)
+                .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?
+        } else {
+            source_compiler::DeclarationUsageAdvisories::default()
         }
+    } else {
+        source_compiler::DeclarationUsageAdvisories::default()
+    };
+    let entry_item = interval
+        .selected_machine_at(build_source.entry())
+        .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
+    let judgment = interval
+        .judge_and_publish_with_timings(
+            entry_item,
+            terminal_codec::TerminalPublication::Invocation,
+            &mut scratch,
+        )
+        .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
+    if let Err(reason) = &judgment.invocation.build_receiver_validation {
+        return Err(locate_failure(
+            vec![
+                Diagnostic::error(reason.clone())
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)
+                    .with_source_span(judgment.invocation.entry_span),
+            ]
+            .into(),
+            &assembled.parsed.files,
+            inputs,
+        ));
     }
-    #[allow(unused_variables)]
-    let started = timings.is_enabled().then(std::time::Instant::now);
+    if !judgment
+        .invocation
+        .evaluated_constants
+        .iter()
+        .all(|read| read.value.is_some())
     {
-        let _ = (assembled, preparation, profile, inputs, timings, execution);
-        Err(refusal(
-            "Build stage did not complete on the side-table path and legacy-typed-trees is disabled"
-                .into(),
-        ))
+        return Err(refusal(
+            "Build stage has unevaluated constant reads on the side-table path".into(),
+        ));
     }
+    let query_authors = judgment
+        .invocation
+        .accepted
+        .source_map()
+        .cloned()
+        .ok_or_else(|| refusal("Build stage publication is missing a source map".into()))?;
+    validate_side_table_build_admission(
+        &judgment.invocation,
+        root,
+        &execution,
+        inputs,
+        assembled.anonymous_owner.as_ref(),
+    )
+    .map_err(refusal)?;
+    let preceding_entries = preparations.stages[preparations.first_stage_in_package..]
+        .iter()
+        .map(|(_, stage)| {
+            stage
+                .configuration
+                .executed_entry
+                .as_ref()
+                .map(|entry| &entry.declaration)
+                .ok_or_else(|| refusal("a preparing Build lost its entered declaration".to_owned()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    timings.extend(&scratch);
+    let mut side_table_usage = judgment.declaration_usage;
+    side_table_usage.extend(&provisional_usage);
+    let evaluation = crate::build_execution::prepare_side_table_build_evaluation(
+        crate::build_execution::SideTableBuildEvaluationRequest {
+            preceding_entries,
+            execution_purpose: BuildExecutionPurpose::Source,
+            root_path: root,
+            invocation: judgment.invocation,
+            package_inputs: inputs,
+            anonymous_source: assembled.anonymous_owner.as_ref(),
+            generated_source_custody: &assembled.generated_source_custody,
+            source_acquisition: assembled.build_source_acquisition.as_ref(),
+            needs_owner_check: needs_provisional_check,
+            execution,
+            artifact_only,
+            default_source: build_source.is_default(),
+        },
+        &mut timings,
+    )
+    .map_err(|failure| locate_failure(failure, &assembled.parsed.files, inputs))?;
+    let file_imports = std::mem::take(&mut preparations.file_imports);
+    let mut declaration_usage = std::mem::take(&mut preparations.declaration_usage);
+    declaration_usage.extend(&side_table_usage);
+    declaration_usage.extend(evaluation.declaration_usage());
+    Ok(PreparedPlanningStage {
+        preparations,
+        evaluation,
+        source: PlanningSource {
+            file_imports,
+            declaration_usage,
+            supplied_libraries,
+            query_authors: Some(query_authors),
+            deferred: deferred(assembled)?,
+            preparation,
+            timings,
+            original,
+            profile,
+        },
+    })
+}
+
+/// Judge every user machine and conformance in a provisional check-only stage
+/// via Stage 02–06 additive side-tables (`entry_specialization: None`).
+fn check_provisional_subject_via_side_tables_result(
+    stage: source_compiler::BuildStageSource,
+    timings: &mut CompileTimings,
+) -> Result<source_compiler::DeclarationUsageAdvisories, Vec<Diagnostic>> {
+    let interval = stage.prepare_side_table(timings)?;
+    let (_constants, usage) = interval.check_whole_subject_with_timings(timings)?;
+    Ok(usage)
 }
 
 /// Judge every user machine and conformance in a provisional check-only stage
@@ -758,9 +773,7 @@ pub(super) fn check_provisional_subject_via_side_tables(
     stage: source_compiler::BuildStageSource,
     timings: &mut CompileTimings,
 ) -> Option<source_compiler::DeclarationUsageAdvisories> {
-    let interval = stage.prepare_side_table(timings).ok()?;
-    let (_constants, usage) = interval.check_whole_subject_with_timings(timings).ok()?;
-    Some(usage)
+    check_provisional_subject_via_side_tables_result(stage, timings).ok()
 }
 
 /// Pre-check that a compiled [`source_compiler::SideTableBuildInvocation`] can
@@ -769,40 +782,47 @@ pub(super) fn check_provisional_subject_via_side_tables(
 /// boundary bindings (`Request`, `Binding`, `Filesystem`), and awaited
 /// `ProviderReadiness` boundaries while failing closed on any unbound foreign
 /// boundary import.
-fn can_admit_side_table_build_without_moving_execution(
+fn validate_side_table_build_admission(
     invocation: &source_compiler::SideTableBuildInvocation,
     root_path: &Path,
     execution: &BuildExecutionInputs,
     package_inputs: Option<&PackageCompilationInputs>,
     anonymous_source: Option<&package_compilation::AnonymousSourceCapture>,
-) -> bool {
+) -> Result<(), String> {
     use source_compiler::representations::declaration_selection::BuildSelectionRequest;
 
-    if invocation.build_receiver_validation.is_err() {
-        return false;
+    if let Err(reason) = &invocation.build_receiver_validation {
+        return Err(reason.clone());
     }
     let artifact = invocation.produced.view();
     if artifact.module().identities.invocation_scope().is_none() {
-        return false;
+        return Err("Build artifact is missing an invocation scope".into());
     }
-    let Ok(checked) = psi_provider_selections::logical_reach::admit_interpreted_providers(
+    let checked = psi_provider_selections::logical_reach::admit_interpreted_providers(
         artifact,
         Some(semantic_vocabulary::source_selections::ProductTarget::Interpreter.canonical_name()),
-    ) else {
-        return false;
-    };
-    let Some(requests) = invocation.produced.build_requests().calls_for(artifact) else {
-        return false;
-    };
-    let Some(bindings) = invocation.produced.build_bindings().calls_for(artifact) else {
-        return false;
-    };
-    let Some(queries) = invocation.produced.build_bindings().queries_for(artifact) else {
-        return false;
-    };
-    let Some(filesystem) = invocation.produced.build_filesystem().calls_for(artifact) else {
-        return false;
-    };
+    )
+    .map_err(|error| format!("interpreted provider admission failed: {error:?}"))?;
+    let requests = invocation
+        .produced
+        .build_requests()
+        .calls_for(artifact)
+        .ok_or_else(|| "Build artifact is missing build_requests table".to_owned())?;
+    let bindings = invocation
+        .produced
+        .build_bindings()
+        .calls_for(artifact)
+        .ok_or_else(|| "Build artifact is missing build_bindings calls table".to_owned())?;
+    let queries = invocation
+        .produced
+        .build_bindings()
+        .queries_for(artifact)
+        .ok_or_else(|| "Build artifact is missing build_bindings queries table".to_owned())?;
+    let filesystem = invocation
+        .produced
+        .build_filesystem()
+        .calls_for(artifact)
+        .ok_or_else(|| "Build artifact is missing build_filesystem table".to_owned())?;
 
     let mut awaited = Vec::new();
     let mut host_imports =
@@ -827,11 +847,10 @@ fn can_admit_side_table_build_without_moving_execution(
     awaited.sort_unstable();
     awaited.dedup();
 
-    let Ok(program) = terminal_interpreter::TerminalProgram::borrow(artifact) else {
-        return false;
-    };
-    let Ok(mut supplies) =
-        program.admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
+    let program = terminal_interpreter::TerminalProgram::borrow(artifact)
+        .map_err(|error| format!("TerminalProgram::borrow failed: {error:?}"))?;
+    let mut supplies = program
+        .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
             installation: Some(&checked),
             native_code_layouts: None,
             host_imports: &host_imports,
@@ -842,24 +861,32 @@ fn can_admit_side_table_build_without_moving_execution(
             target_machines: None,
             target_layouts: None,
         })
-    else {
-        return false;
-    };
+        .map_err(|error| format!("admit_runtime_supplies failed: {error:?}"))?;
     for &boundary in &awaited {
-        let Ok(next) = program.defer_component(supplies, boundary) else {
-            return false;
-        };
-        supplies = next;
+        supplies = program
+            .defer_component(supplies, boundary)
+            .map_err(|error| format!("defer_component failed: {error:?}"))?;
     }
-    let Ok(demand) = program.execution_requirements(Some(&supplies)) else {
-        return false;
-    };
+    let demand = program
+        .execution_requirements(Some(&supplies))
+        .map_err(|error| format!("execution_requirements failed: {error:?}"))?;
     if !demand.missing_providers.is_empty()
         || demand.imports.iter().any(|slot| {
             host_imports.binary_search(slot).is_err() && awaited.binary_search(slot).is_err()
         })
     {
-        return false;
+        return Err(format!(
+            "Build stage has unbound execution requirements (missing_providers={}, unbound_imports={})",
+            demand.missing_providers.len(),
+            demand
+                .imports
+                .iter()
+                .filter(|slot| {
+                    host_imports.binary_search(slot).is_err()
+                        && awaited.binary_search(slot).is_err()
+                })
+                .count()
+        ));
     }
     let fallback_sources = SourceMap::from_files(Vec::new());
     let sources = invocation
@@ -876,6 +903,25 @@ fn can_admit_side_table_build_without_moving_execution(
         execution.directory.as_deref(),
         execution.filesystem_sponsor.clone(),
         execution.snapshot.as_ref(),
+    )
+    .map(|_| ())
+    .map_err(|error| format!("prepare_filesystem_scope failed: {error:?}"))
+}
+
+#[cfg(test)]
+fn can_admit_side_table_build_without_moving_execution(
+    invocation: &source_compiler::SideTableBuildInvocation,
+    root_path: &Path,
+    execution: &BuildExecutionInputs,
+    package_inputs: Option<&PackageCompilationInputs>,
+    anonymous_source: Option<&package_compilation::AnonymousSourceCapture>,
+) -> bool {
+    validate_side_table_build_admission(
+        invocation,
+        root_path,
+        execution,
+        package_inputs,
+        anonymous_source,
     )
     .is_ok()
 }
