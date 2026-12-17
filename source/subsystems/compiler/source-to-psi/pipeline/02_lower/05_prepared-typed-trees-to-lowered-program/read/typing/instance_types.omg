@@ -66,7 +66,7 @@ machine project(
             let a: u32 = typed.pool.data_a[slot];
             let original: u32 = (slot + 1) as u32;
             let image: u32 = match {
-                kind == |tside|::TY_KIND_GENERIC_PARAM -> argument(resolved, typed, specs, spec, a),
+                kind == |tside|::TY_KIND_GENERIC_PARAM -> |pside|::argument_type(specs, argument_position(resolved, specs, spec, a), @typed.sym_types[..]),
                 kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY -> {
                     let child: u32 = lookup(bindings, a);
                     match {
@@ -83,7 +83,7 @@ machine project(
                         _ -> project_generic_instance(@typed.pool, bindings, slot, a, original, limit)
                     }
                 },
-                kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_POLICY_INTEGER || kind == |tside|::TY_KIND_FLOAT || kind == |tside|::TY_KIND_STR || kind == |tside|::TY_KIND_UNIT || kind == |tside|::TY_KIND_NEVER || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_MACHINE || kind == |tside|::TY_KIND_UNTYPED_INT ->
+                kind == |tside|::TY_KIND_CONST_INTEGER || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_POLICY_INTEGER || kind == |tside|::TY_KIND_FLOAT || kind == |tside|::TY_KIND_STR || kind == |tside|::TY_KIND_UNIT || kind == |tside|::TY_KIND_NEVER || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_MACHINE || kind == |tside|::TY_KIND_UNTYPED_INT ->
                     original,
                 _ -> |tside|::TYPE_NONE
             };
@@ -206,13 +206,12 @@ machine arguments(
     }
 }
 
-machine argument(
+public machine argument_position(
     resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
     specs: @|pside|::SpecializationTable,
     slot: u64,
     parameter: u32
-) -> u32
+) -> u64
     requires slot < |pside|::MAX_SPECS
 {
     let raw_owner: u64 = specs.template_sym[slot] as u64;
@@ -223,19 +222,16 @@ machine argument(
     };
     let id: u64 = parameter as u64;
     transition {
-        owner == 0 || owner > |rside|::MAX_SYMBOLS || id == 0 || id > |rside|::MAX_SYMBOLS || id >(resolved.symbol_count as u64) -> |tside|::TYPE_NONE,
-        resolved.symbol_kind[id - 1] != |rside|::KIND_GENERIC_PARAM || (resolved.symbol_parent[id - 1] as u64) != owner -> |tside|::TYPE_NONE,
+        owner == 0 || owner > |rside|::MAX_SYMBOLS || id == 0 || id > |rside|::MAX_SYMBOLS || id >(resolved.symbol_count as u64) -> |pside|::MAX_SPEC_ARGS,
+        resolved.symbol_kind[id - 1] != |rside|::KIND_GENERIC_PARAM || (resolved.symbol_parent[id - 1] as u64) != owner -> |pside|::MAX_SPEC_ARGS,
         _ -> {
             let first: u64 = resolved.type_parameters[owner - 1].start.arena_index as u64;
             let index: u64 = resolved.symbol_decl_index[id - 1] as u64;
             let start: u64 = specs.arg_start[slot] as u64;
             let count: u64 = specs.arg_count[slot] as u64;
             transition first > 0 && index >= first - 1 && index - (first - 1) < count && start <= |pside|::MAX_SPEC_ARGS && count <= |pside|::MAX_SPEC_ARGS - start {
-                true -> {
-                    let position: u64 = start + (index - (first - 1));
-                    |pside|::argument_type(specs, position, @typed.sym_types[..])
-                },
-                false -> |tside|::TYPE_NONE
+                true -> start + (index - (first - 1)),
+                false -> |pside|::MAX_SPEC_ARGS
             }
         }
     }

@@ -67,6 +67,9 @@ public data ConstValue [copy] {
     u64_val: u64;
     i64_val: i64;
     bool_val: bool;
+    // A folded record keeps the literal on its own syntax page.
+    record_expression: u32;
+    record_module: u32;
 }
 
 public data PrepareRefusal [copy] {
@@ -237,7 +240,8 @@ public machine const_none(
         case_symbol: 0,
         u64_val: 0u64,
         i64_val: 0i64,
-        bool_val: false
+        bool_val: false,
+        ..
     }
 }
 
@@ -249,7 +253,8 @@ public machine const_uint(
         case_symbol: 0,
         u64_val: value,
         i64_val: 0i64,
-        bool_val: false
+        bool_val: false,
+        ..
     }
 }
 
@@ -261,7 +266,8 @@ public machine const_int(
         case_symbol: 0,
         u64_val: 0u64,
         i64_val: value,
-        bool_val: false
+        bool_val: false,
+        ..
     }
 }
 
@@ -273,7 +279,8 @@ public machine const_bool(
         case_symbol: 0,
         u64_val: 0u64,
         i64_val: 0i64,
-        bool_val: value
+        bool_val: value,
+        ..
     }
 }
 
@@ -289,8 +296,15 @@ public machine const_float(
 }
 
 public machine const_struct(
+    expression: u32,
+    owner: u32
 ) -> ConstValue {
-    ConstValue { kind: CONST_STRUCT, .. }
+    ConstValue {
+        kind: CONST_STRUCT,
+        record_expression: expression,
+        record_module: owner,
+        ..
+    }
 }
 
 public machine is_ok(
