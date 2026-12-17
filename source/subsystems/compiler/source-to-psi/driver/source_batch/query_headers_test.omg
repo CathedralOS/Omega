@@ -322,5 +322,9 @@ public machine test_executable_passes_still_check_bodies_on_both_pages()
         "public data Header { length: u64; }",
         Outcome::InvalidBodyName
     );
+    // Header lookup must not read unbound body-local parameter types.
+    // An executable pass must still resolve the same nested signature.
+    compare(entry, "public data Header { length: u64; } machine outer() { machine inner(x: Header) {} }", Outcome::Complete);
+    compare(entry, "public data Header { length: u64; } machine outer() { machine inner(x: Missing) {} }", Outcome::InvalidBodyName);
     compare(entry, "public data Header { length: u64; } machine unused() -> u64 { true }", Outcome::InvalidBodyType);
 }
