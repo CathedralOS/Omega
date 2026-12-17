@@ -601,7 +601,7 @@ machine identity_entry_handle(
     slots: @mutable [u32]
 ) -> u64
     requires previous.length < 4294967295u64
-    ensures result <= previous.length + 1u64
+    ensures previous.length < 4294967295u64 && result <= previous.length + 1u64
 {
     let next_handle: u64 = previous.length + 1u64;
     match {

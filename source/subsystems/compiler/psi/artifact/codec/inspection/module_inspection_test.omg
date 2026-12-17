@@ -902,22 +902,22 @@ public machine test_module_inspection_non_scalar_populated(
         false -> require_ok(false)
     };
     match v4_dec.status == |env|::ENV_OK && sem_l > 0u64 && sem_s <= v4_len && sem_l <= v4_len - sem_s {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let sem_end: u64 = sem_s + sem_l;
             let sem_flip: u64 = sem_end - 1u64;
             match sem_flip < 8192u64 {
-                false -> {
-                    crash Trap;
-                },
                 true -> {
                     bufs.artifact[sem_flip] = bufs.artifact[sem_flip] ^ 1u8;
                     require_ok(is_record_refusal(inspect_default(bufs, v4_len), REFUSAL_INVALID_OPTIMIZATION));
                     bufs.artifact[sem_flip] = bufs.artifact[sem_flip] ^ 1u8;
+                },
+                false -> {
+                    crash Trap;
                 }
             };
+        },
+        false -> {
+            crash Trap;
         }
     };
 
@@ -947,9 +947,6 @@ public machine test_module_inspection_non_scalar_populated(
     );
 
     match sem_len > 20u64 && sem_len < 4096u64 {
-        false -> {
-            crash Trap;
-        },
         true -> {
             // Negative twin: trailing byte in re-bound semantic payload -> InvalidCatalog(CODEC_ERR_TRAILING_BYTES, SECTION_EOF).
             bufs.semantic[sem_len] = 0xAAu8;
@@ -971,6 +968,9 @@ public machine test_module_inspection_non_scalar_populated(
                     _ -> false
                 }
             );
+        },
+        false -> {
+            crash Trap;
         }
     };
 
@@ -1238,9 +1238,6 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
     ));
     // 3. Tight work_units budget (exact_work_used - 1 refused, exact_work_used admitted).
     match exact_work_used > 0u64 {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let tight_limits: |cm|::PsiLoadLimits = |cm|::PsiLoadLimits {
                 has_max_input_bytes: false,
@@ -1258,6 +1255,9 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
                 ),
                 REFUSAL_RESOURCE_LIMIT
             ));
+        },
+        false -> {
+            crash Trap;
         }
     };
     let exact_limits: |cm|::PsiLoadLimits = |cm|::PsiLoadLimits {
@@ -1283,35 +1283,35 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
     let dec: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..art_len], |cm|::default_load_limits());
     let ev_start: u64 = dec.slices.pub_evidence_start;
     match dec.status == |env|::ENV_OK && dec.slices.has_pub_evidence && dec.slices.pub_evidence_len == 130u64 && ev_start <= art_len && 130u64 <= art_len - ev_start {
-        false -> {
-            crash Trap;
-        },
         true -> {
             // Corrupted seal BLAKE3 digest -> InvalidEvidence.
             let digest_byte: u64 = ev_start + 98u64;
             match digest_byte < 8192u64 {
-                false -> {
-                    crash Trap;
-                },
                 true -> {
                     bufs.artifact[digest_byte] = bufs.artifact[digest_byte] ^ 1u8;
                     require_ok(is_record_refusal(inspect_default(bufs, art_len), REFUSAL_INVALID_EVIDENCE));
                     bufs.artifact[digest_byte] = bufs.artifact[digest_byte] ^ 1u8;
+                },
+                false -> {
+                    crash Trap;
                 }
             };
 
             // Corrupted module fingerprint in PSIOEVD\0 -> InvalidEvidence.
             let mod_fp_byte: u64 = ev_start + 12u64;
             match mod_fp_byte < 8192u64 {
-                false -> {
-                    crash Trap;
-                },
                 true -> {
                     bufs.artifact[mod_fp_byte] = bufs.artifact[mod_fp_byte] ^ 1u8;
                     require_ok(is_record_refusal(inspect_default(bufs, art_len), REFUSAL_INVALID_EVIDENCE));
                     bufs.artifact[mod_fp_byte] = bufs.artifact[mod_fp_byte] ^ 1u8;
+                },
+                false -> {
+                    crash Trap;
                 }
             };
+        },
+        false -> {
+            crash Trap;
         }
     };
 
