@@ -25,14 +25,27 @@ public data ArrayHome [copy] {
     first_value: u32;
 }
 
+// The field table describes the layout once. Stores and forwarding
+// facts are private to one home, even for identical record types.
+data FieldBytes [copy] {
+    byte_offset: u32;
+    byte_size: u32;
+}
+
+data RecordHome [copy] {
+    count: u64;
+    slot: u32;
+    written: [bool; 64];
+    tracked_count: u64;
+    tracked: [|forwarding|::TrackedLocalValue; 64];
+}
+
 public data LocalFields {
     layout: |body|::FieldLayout;
     known_zero_ext: [u8; |ir|::MAX_ABSTRACT_VREGS];
-    count: u64;
-    fields: [LocalField; 64];
+    fields: [FieldBytes; 64];
+    homes: [RecordHome; 64];
     arrays: [ArrayHome; 64];
-    tracked_count: u64;
-    tracked: [|forwarding|::TrackedLocalValue; 64];
 }
 
 public data FieldStep [copy] {
@@ -40,19 +53,29 @@ public data FieldStep [copy] {
     next_dest: u64;
 }
 
-machine field_index(
+machine field_at(
     locals: @LocalFields,
     place: u64,
-    position: u64,
-    index: u64
-) -> u64
-    requires index <= 64u64
-    terminates by 64u64 - index
-{
+    position: u64
+) -> LocalField {
     transition {
-        index >= locals.count || index >= 64u64 -> 64u64,
-        locals.fields[index].place == place && locals.fields[index].position == position -> index,
-        _ -> field_index(locals, place, position, index + 1u64)
+        place == 0 || place > locals.homes.length || place > locals.layout.first.length -> LocalField { .. },
+        position >= locals.homes[place - 1].count || position >= 64 -> LocalField { .. },
+        _ -> {
+            let index: u64 = (locals.layout.first[place - 1] as u64) +| position;
+            transition index < locals.fields.length {
+                false -> LocalField { .. },
+                true ->
+                    LocalField {
+                        place: place,
+                        position: position,
+                        slot: locals.homes[place - 1].slot,
+                        byte_offset: locals.fields[index].byte_offset,
+                        byte_size: locals.fields[index].byte_size,
+                        written: locals.homes[place - 1].written[position]
+                    }
+            }
+        }
     }
 }
 
@@ -77,15 +100,16 @@ machine establish(
     place: u64,
     count: u64
 ) -> bool {
-    let base: u64 = locals.count;
     transition {
-        count == 0u64 || count > 64u64 || base > 64u64 - count || field_index(locals, place, 0u64, 0u64) != 64u64 -> false,
+        place == 0 || place > locals.homes.length || place > locals.layout.first.length || count == 0 || count > 64 -> false,
+        locals.homes[place - 1].count != 0 -> false,
         _ -> {
+            let base: u64 = locals.layout.first[place - 1] as u64;
             mutable leaves: [|zeroed|::ZeroedLeafSpec; 64];
             mutable stores: [|zeroed|::ZeroedStoreOp; 64];
             let described: bool = describe(@locals.layout, place, @mutable leaves[..], count, 0u64, 0u64);
             let plan: |zeroed|::ZeroedStorePlan = |zeroed|::plan_zeroed_stores(@leaves[..count], @mutable stores[..]);
-            described && plan.valid && plan.store_count == count && install(locals, @stores[..], place, base, count, 0u64)
+            described && plan.valid && plan.store_count == count && base <= 64 - count && install(locals, @stores[..], place, base, count, 0u64)
         }
     }
 
@@ -130,11 +154,13 @@ machine establish(
         index: u64
     ) -> bool
         requires index <= count && count <= stores.length && count <= 64u64 && base <= 64u64 - count
+        requires place > 0 && place <= 64
         terminates by count - index
     {
         transition index < count {
             false -> {
-                locals.count = base + count;
+                locals.homes[place - 1].count = count;
+                locals.homes[place - 1].slot = place as u32;
                 true
             },
             true -> {
@@ -142,15 +168,9 @@ machine establish(
                 transition base < 64u64 && index < 64u64 - base && store.width_bytes > 0 && store.width_bytes <= 8 && store.byte_offset <= 512 - store.width_bytes {
                     false -> false,
                     true -> {
-                        // The first field's position in the local table uniquely
-                        // identifies this slot without narrowing a wire PlaceId.
-                        locals.fields[base + index] = LocalField {
-                            place: place,
-                            position: index,
-                            slot: base as u32,
+                        locals.fields[base + index] = FieldBytes {
                             byte_offset: store.byte_offset as u32,
-                            byte_size: store.width_bytes as u32,
-                            written: false
+                            byte_size: store.width_bytes as u32
                         };
                         install(locals, stores, place, base, count, index + 1u64)
                     }
@@ -162,37 +182,46 @@ machine establish(
 
 machine store_field(
     locals: @mutable LocalFields,
-    index: u64,
+    field: LocalField,
     source_id: u64
-) -> bool
-    requires index < 64u64
-{
-    let field: LocalField = locals.fields[index];
-    let count: u64 = locals.tracked_count;
-    // A narrow integer store proves only its low bytes. Keep the
-    // Boolean extension fact separate from integer normalization.
-    let boolean: bool = |body|::is_boolean(|body|::local_field_type(@locals.layout, field.place, field.position));
-    transition source_id == 0u64 || source_id >= locals.known_zero_ext.length || count > 64u64 {
-        true -> false,
-        false -> {
-            let kept: u64 = |forwarding|::invalidate_tracked_range(@mutable locals.tracked[..], count, field.slot, field.byte_offset, field.byte_size);
-            transition kept >= 64u64 || (field.written && kept + 1u64 != count) || (!field.written && kept != count) {
+) -> bool {
+    let home: u64 = field.place -| 1;
+    transition {
+        field.place == 0 || home >= locals.homes.length || field.position >= 64 -> false,
+        _ -> {
+            let count: u64 = locals.homes[home].tracked_count;
+            // A narrow integer store proves only its low bytes. Keep the
+            // Boolean extension fact separate from integer normalization.
+            let boolean: bool = |body|::is_boolean(|body|::local_field_type(@locals.layout, field.place, field.position));
+            transition source_id == 0u64 || source_id >= locals.known_zero_ext.length || count > 64u64 {
                 true -> false,
                 false -> {
-                    locals.tracked[kept] = |forwarding|::TrackedLocalValue {
-                        slot_id: field.slot,
-                        byte_offset: field.byte_offset,
-                        byte_size: field.byte_size,
-                        value_register: source_id as u32,
-                        from_exact_load: false
-                    };
-                    locals.known_zero_ext[source_id] = match boolean {
-                        true -> 1,
-                        false -> 8
-                    };
-                    locals.tracked_count = kept + 1u64;
-                    locals.fields[index].written = true;
-                    true
+                    let kept: u64 = |forwarding|::invalidate_tracked_range(
+                        @mutable locals.homes[home].tracked[..],
+                        count,
+                        field.slot,
+                        field.byte_offset,
+                        field.byte_size
+                    );
+                    transition kept >= 64u64 || (field.written && kept + 1u64 != count) || (!field.written && kept != count) {
+                        true -> false,
+                        false -> {
+                            locals.homes[home].tracked[kept] = |forwarding|::TrackedLocalValue {
+                                slot_id: field.slot,
+                                byte_offset: field.byte_offset,
+                                byte_size: field.byte_size,
+                                value_register: source_id as u32,
+                                from_exact_load: false
+                            };
+                            locals.known_zero_ext[source_id] = match boolean {
+                                true -> 1,
+                                false -> 8
+                            };
+                            locals.homes[home].tracked_count = kept + 1u64;
+                            locals.homes[home].written[field.position] = true;
+                            true
+                        }
+                    }
                 }
             }
         }
@@ -205,12 +234,21 @@ machine reaching_value(
 ) -> |forwarding|::ForwardLookupResult {
     let scalar: |body|::ScalarType = |body|::local_field_type(@locals.layout, field.place, field.position);
     let flags: [bool; 1] = [false];
-    match field.byte_size < 8 && !|body|::is_boolean(scalar) {
-        true -> |forwarding|::lookup_for_extension(@locals.tracked[..], locals.tracked_count, field.slot, field.byte_offset, field.byte_size),
-        false ->
+    let home: u64 = field.place -| 1;
+    transition {
+        field.place == 0 || home >= locals.homes.length -> |forwarding|::ForwardLookupResult { .. },
+        field.byte_size < 8 && !|body|::is_boolean(scalar) ->
+            |forwarding|::lookup_for_extension(
+                @locals.homes[home].tracked[..],
+                locals.homes[home].tracked_count,
+                field.slot,
+                field.byte_offset,
+                field.byte_size
+            ),
+        _ ->
             |forwarding|::lookup_forwardable_local_value(
-                @locals.tracked[..],
-                locals.tracked_count,
+                @locals.homes[home].tracked[..],
+                locals.homes[home].tracked_count,
                 @locals.known_zero_ext[..],
                 @flags[..0],
                 @flags[..0],
@@ -241,14 +279,13 @@ machine copy_record(
         false -> {
             let read: u64 = source_start +| position;
             let write: u64 = destination_start +| position;
-            let from: u64 = field_index(locals, source, read, 0);
-            let to: u64 = field_index(locals, destination, write, 0);
+            let field: LocalField = field_at(locals, source, read);
+            let to: LocalField = field_at(locals, destination, write);
             transition {
-                from >= 64 || to >= 64 || from == to -> false,
+                field.place == 0 || to.place == 0 || (field.slot == to.slot && read == write) -> false,
                 !|body|::same_type(|body|::local_field_type(@locals.layout, source, read), |body|::local_field_type(@locals.layout, destination, write)) ->
                     false,
                 _ -> {
-                    let field: LocalField = locals.fields[from];
                     let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, field);
                     transition {
                         field.written != hit.found -> false,
@@ -411,8 +448,8 @@ machine initialize_record(
     transition field == values.length {
         true -> true,
         false -> {
-            let index: u64 = field_index(locals, place, field, 0);
-            transition index < 64 && store_field(locals, index, values[field]) {
+            let target: LocalField = field_at(locals, place, field);
+            transition store_field(locals, target, values[field]) {
                 false -> false,
                 true -> initialize_record(locals, place, values, field + 1)
             }
@@ -445,8 +482,8 @@ public machine bind_parameter(
         transition field == count {
             true -> true,
             false -> {
-                let slot: u64 = field_index(locals, place, field, 0);
-                transition slot < 64 && store_field(locals, slot, field + 1) {
+                let target: LocalField = field_at(locals, place, field);
+                transition store_field(locals, target, field + 1) {
                     true -> bind(locals, place, count, field + 1),
                     false -> false
                 }
@@ -469,11 +506,11 @@ public machine call_arguments(
     transition index == values.length {
         true -> true,
         false -> {
-            let slot: u64 = field_index(locals, place, index, 0);
+            let field: LocalField = field_at(locals, place, index);
             transition {
-                slot >= 64 || !locals.fields[slot].written -> false,
+                !field.written -> false,
                 _ -> {
-                    let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, locals.fields[slot]);
+                    let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, field);
                     values[index] = hit.value_register as u64;
                     transition hit.found && hit.value_register != 0 {
                         true -> call_arguments(locals, place, values, index + 1),
@@ -485,29 +522,21 @@ public machine call_arguments(
     }
 }
 
-// A whole move changes the owning place, not the reaching scalar or its
-// slot. Sums have no scalar slots here. Wire admission checks the vacant
-// destination, the exact storage type and the single live owner.
+// Transfer the original slot and its reaching values together. Wire
+// admission has checked that the destination is vacant and has the same
+// storage type. Sums carry no scalar fields here.
 machine move_fields(
     locals: @mutable LocalFields,
     source: u64,
-    destination: u64,
-    remaining: u64
-) -> bool
-    terminates by remaining
-{
+    destination: u64
+) -> bool {
     transition {
-        remaining == 0 -> true,
-        remaining > locals.fields.length -> false,
+        source == 0 || source > locals.homes.length || destination == 0 || destination > locals.homes.length || source == destination -> false,
+        locals.homes[destination - 1].count != 0 -> false,
         _ -> {
-            let index: u64 = remaining - 1;
-            match locals.fields[index].place == source {
-                true -> {
-                    locals.fields[index].place = destination;
-                },
-                false -> {}
-            };
-            move_fields(locals, source, destination, index)
+            locals.homes[destination - 1] = locals.homes[source - 1];
+            locals.homes[source - 1] = RecordHome { .. };
+            true
         }
     }
 }
@@ -525,10 +554,9 @@ public machine lower(
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
     transition {
         |body|::local_move(op.kind) -> {
-            let count: u64 = locals.count;
             FieldStep {
                 ok: unit && op.left != 0 && op.right != 0 && op.argument_count == 0 && op.callee == 0 && (op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL
-                    || move_fields(locals, op.right, op.left, count)),
+                    || move_fields(locals, op.right, op.left)),
                 next_dest: dest
             }
         },
@@ -542,7 +570,7 @@ public machine lower(
             let explicit: bool = op.kind == |structural|::OP_ESTABLISH_SCALAR_ARRAY;
             let base: u64 = op.argument_start;
             transition {
-                !unit || op.constant != 0 || op.right > 4294967295u64 / 8u64 || field_index(locals, op.left, 0, 0) != 64 -> rejected,
+                !unit || op.constant != 0 || op.right > 4294967295u64 / 8u64 || field_at(locals, op.left, 0).place != 0 -> rejected,
                 explicit && (op.argument_count != op.right || base >= 4294967295 || base > arguments.length || op.right > arguments.length - base) -> rejected,
                 _ -> {
                     locals.arrays[op.left - 1] = ArrayHome {
@@ -600,15 +628,15 @@ public machine lower(
                 next_dest: dest
             },
         _ -> {
-            let index: u64 = field_index(locals, op.left, op.constant, 0u64);
+            let field: LocalField = field_at(locals, op.left, op.constant);
             transition {
-                index >= 64u64 -> rejected,
+                field.place == 0 -> rejected,
                 op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE -> FieldStep {
-                        ok: unit && store_field(locals, index, op.right),
+                        ok: unit && store_field(locals, field, op.right),
                         next_dest: dest
                     },
                 op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.right == 0u64 && op.result.id > 0u64 && op.result.id < |ir|::MAX_ABSTRACT_VREGS && |body|::same_type(op.result.scalar_type, |body|::local_field_type(@locals.layout, op.left, op.constant)) ->
-                    load_field(locals, locals.fields[index], op.result.id, result_type, dest, out_input),
+                    load_field(locals, field, op.result.id, result_type, dest, out_input),
                 _ -> rejected
             }
         }

@@ -254,6 +254,63 @@ public machine test_record_copy_keeps_the_value_before_a_later_store(
     require_ok(!admit_published(bufs, true));
 }
 
+public machine test_copy_of_a_full_width_record_preserves_written_and_zero_fields(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_record(bufs, false);
+    add_fields(@mutable bufs.publish_input, 1);
+    bufs.publish_input.structural_field_count = 64;
+    bufs.publish_input.structural_types[0].field_count = 64;
+    // Store only the last field, then read through the copy.
+    bufs.publish_input.struct_ops[1].id_b = 70;
+    bufs.publish_input.ops[4] = bufs.publish_input.ops[3];
+    bufs.publish_input.ops[4].id = 5;
+    bufs.publish_input.ops[4].constant = 3;
+    bufs.publish_input.struct_ops[3] = bufs.publish_input.struct_ops[2];
+    bufs.publish_input.struct_ops[3].id_a = 2;
+    bufs.publish_input.struct_ops[3].id_b = 70;
+    bufs.publish_input.op_count = 3;
+    bufs.publish_input.struct_op_count = 2;
+    require_ok(|canonical_publish|::push_field_copy(@mutable bufs.publish_input, 4, 1, 1, 0, 0, 1) == 2);
+    bufs.publish_input.struct_op_count = 4;
+    bufs.publish_input.op_count = 5;
+    bufs.publish_input.blocks.rows[0].op_count = 5;
+    bufs.publish_input.machines[0].structural_place_count = 2;
+    require_ok(admit_published(bufs, true));
+    require_ok(bufs.bridge_workspace.input_program.operations[1].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE);
+    require_ok(bufs.bridge_workspace.input_program.operations[1].left_value_id == 1);
+    bufs.publish_input.struct_ops[3].id_b = 7;
+    require_ok(admit_published(bufs, true));
+    require_ok(bufs.bridge_workspace.input_program.operations[1].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT);
+    require_ok(bufs.bridge_workspace.input_program.operations[1].immediate_magnitude == 0);
+    bufs.publish_input.struct_ops[3].id_b = 71;
+    require_ok(!admit_published(bufs, true));
+
+    machine add_fields(
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        i: u64
+    )
+        requires i <= 64
+        terminates by 64 - i
+    {
+        transition i < 64 {
+            false -> {},
+            true -> {
+                let name: [u8; 3] = [0x66, (48 + i / 10) as u8, (48 + i % 10) as u8];
+                let start: u64 = |canonical_publish|::push_name_bytes(input, @name[..]);
+                input.structural_fields[i] = input.structural_fields[0];
+                input.structural_fields[i].id = 7 + i;
+                input.structural_fields[i].name_start = start;
+                input.structural_fields[i].name_len = name.length;
+                add_fields(input, i + 1)
+            }
+        }
+    }
+}
+
 public machine test_narrow_record_fields_extend_the_stored_bits(
     bufs: @mutable RecordFieldTestBufs
 )

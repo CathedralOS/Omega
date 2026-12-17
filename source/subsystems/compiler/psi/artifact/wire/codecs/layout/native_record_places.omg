@@ -360,6 +360,34 @@ public machine declarations(
     }
 }
 
+// Reuse only the declaration span. Producers and lifetimes belong to
+// individual places. Arrays have per-element sources and sums carry case
+// ranges, so neither can share the plain record span.
+machine record_layout(
+    locals: @Locals,
+    storage: u64,
+    remaining: u64
+) -> Place
+    terminates by remaining
+{
+    transition {
+        remaining <= locals.first_place || remaining == 0 || remaining > locals.slots.length -> Place { .. },
+        _ -> {
+            let prior: Place = locals.slots[remaining - 1];
+            transition prior.storage == storage && prior.count != 0 && prior.case_count == 0 && prior.extent == 0 {
+                true -> Place {
+                        storage: storage,
+                        multiplicity: prior.multiplicity,
+                        first: prior.first,
+                        count: prior.count,
+                        ..
+                    },
+                false -> record_layout(locals, storage, remaining - 1)
+            }
+        }
+    }
+}
+
 machine read_places(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -378,26 +406,39 @@ machine read_places(
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let decoded: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(@mutable reader, bytes);
             let kind: |places|::StructuralPlaceWire = decoded.value;
-            mutable place: Place = Place {
-                producer: kind.id_a,
-                storage: kind.id_b,
-                first: locals.total,
-                multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
-                ..
-            };
+            mutable place: Place = record_layout(locals, kind.id_b, index);
+            place.producer = kind.id_a;
             pos.offset = reader.offset;
             transition {
                 id.status != |codec|::CODEC_OK || id.value != index + 1 || decoded.status != |codec|::CODEC_OK || kind.tag != |places|::PLACE_OPERATION_RESULT ->
                     false,
-                !read_storage(bytes, records, @mutable place, locals, 0) || locals.total < place.first -> false,
+                place.count == 0 && !describe(bytes, records, locals, kind.id_b, @mutable place) -> false,
                 _ -> {
-                    place.count = match place.record_element == 0 {
-                        true -> locals.total - place.first,
-                        false -> place.fields_per_element
-                    };
                     locals.slots[index] = place;
                     read_places(bytes, pos, records, locals, index + 1, remaining - 1)
                 }
+            }
+        }
+    }
+
+    machine describe(
+        bytes: @[u8],
+        records: @[|catalog|::StructuralRow],
+        locals: @mutable Locals,
+        storage: u64,
+        place: @mutable Place
+    ) -> bool {
+        place.storage = storage;
+        place.first = locals.total;
+        place.multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+        transition !read_storage(bytes, records, place, locals, 0) || locals.total < place.first {
+            true -> false,
+            false -> {
+                place.count = match place.record_element == 0 {
+                    true -> locals.total - place.first,
+                    false -> place.fields_per_element
+                };
+                true
             }
         }
     }
