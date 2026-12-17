@@ -8,6 +8,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "operation_evidence" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "boundary-applications" }));
     _ = builder.tests.group::<|oetest|::OperationEvidenceTests::run, |oetest|::with_evidence_bufs>();
     _ = builder.tests.group::<|fttest|::OperationFactTransportTests::run, |fttest|::with_operation_fact_transport_bufs>();
 }

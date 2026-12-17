@@ -2,7 +2,9 @@
 // Mirrors all 3 Rust tests in `value_ranges.rs` plus `encode_value_definition_site_identity`,
 // `CompletionClaimSource`, negated comparison tightening, and `ProvedValueRanges` lookup.
 
+use {boundary_applications}/realization.omg as real;
 use completion_claims.omg as cc;
+use operation_evidence_entrypoints.omg as oee;
 use provenance.omg as prov;
 use value_ranges.omg as vr;
 
@@ -563,4 +565,31 @@ public machine test_value_range_refine_word_preserves_wrapped_words(
     // a unique representative, so intersection narrows cleanly to `[0, 1]` in both orders.
     require_true(|vr|::value_range_eq(|vr|::value_range_refine_word(signed, below_wrap), zero_to_one));
     require_true(|vr|::value_range_eq(|vr|::value_range_refine_word(below_wrap, signed), zero_to_one));
+}
+
+machine test_wired_boundary_applications_entrypoints(
+    bufs: @mutable EvidenceTestBufs
+)
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    let _p: @mutable |vr|::ProvedValueRanges = @mutable bufs.proved;
+    mutable zero_digest: [u8; 32];
+    mutable nz_digest: [u8; 32];
+    nz_digest[0] = 7u8;
+
+    // Positive + fail-closed negative twin for realization digests & TerminalPsiIdentity equality.
+    require_true(!|oee|::realization_digest_is_nonzero(@zero_digest));
+    require_true(|oee|::realization_digest_is_nonzero(@nz_digest));
+
+    let id_a: |real|::TerminalPsiIdentity = |real|::TerminalPsiIdentity { vocabulary_marker: 3u16, program_fingerprint: nz_digest };
+    let id_same: |real|::TerminalPsiIdentity = |real|::TerminalPsiIdentity { vocabulary_marker: 3u16, program_fingerprint: nz_digest };
+    let id_diff_marker: |real|::TerminalPsiIdentity = |real|::TerminalPsiIdentity { vocabulary_marker: 4u16, program_fingerprint: nz_digest };
+    let id_diff_fp: |real|::TerminalPsiIdentity = |real|::TerminalPsiIdentity { vocabulary_marker: 3u16, program_fingerprint: zero_digest };
+    require_true(|oee|::terminal_psi_identities_match(@id_a, @id_same));
+    require_true(!|oee|::terminal_psi_identities_match(@id_a, @id_diff_marker));
+    require_true(!|oee|::terminal_psi_identities_match(@id_a, @id_diff_fp));
+
+    let r: |real|::BoundaryApplicationRealization = |oee|::build_nongeneric_realization(11u32, 22u32, nz_digest);
+    require_true(r.role == 0u8 && r.machine_decl == 11u32 && r.state_decl == 22u32 && |oee|::realization_digest_is_nonzero(@r.commitment_a));
 }

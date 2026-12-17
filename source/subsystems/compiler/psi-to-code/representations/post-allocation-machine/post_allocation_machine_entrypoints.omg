@@ -1,0 +1,22 @@
+// Parent facade wiring `body-facts` (`backend_body_facts`) into
+// `post_allocation_machine`.
+
+use {backend_body_facts}/body_facts.omg as bf;
+
+public machine retain_and_frame_body_facts(
+    semantic: |bf|::SemanticEmissionFacts,
+    private_refs_start: u64,
+    private_refs_len: u64,
+    installations: |bf|::PlannedInstallationResources,
+    stored_refs: @[|bf|::MachineFunctionIdentity],
+    actual_refs: @[|bf|::MachineFunctionIdentity]
+) -> |bf|::FramedBodyFactsOutcome {
+    let retained: |bf|::NativeBodyFacts = |bf|::retain_selected_body_facts(semantic, private_refs_start, private_refs_len, installations);
+    |bf|::into_framed_body_facts(retained, stored_refs, actual_refs)
+}
+
+public machine body_contracts_require_branch_checks(
+    contracts: |bf|::BoundBodyContracts
+) -> bool {
+    |bf|::needs_installed_branch_checks(contracts)
+}

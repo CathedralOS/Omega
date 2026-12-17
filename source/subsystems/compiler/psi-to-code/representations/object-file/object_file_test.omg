@@ -1,6 +1,9 @@
 use {wire}/codec_bytes.omg as cb;
+use {published_object}/publication.omg as pub_obj;
+use {published_object}/sections.omg as pub_sec;
 use target_matrix.omg as tm;
 use names.omg as nm;
+use object_file_entrypoints.omg as ofe;
 use object_plan.omg as op;
 use relocation_free_object.omg as rfo;
 
@@ -421,4 +424,48 @@ public machine test_object_plan_origins_bindings_and_relocations()
     require_true(|op|::emit_import_relocations(@bad_res_calls[..], @cbs[..], @syms[..], @fn_syms[..], @imps[..], @mutable out_recs[..]).code == |op|::IMPORT_RELOC_ERR_MISMATCH);
     let bad_cbs: [|op|::PlacedCallbackArg; 1] = [|op|::PlacedCallbackArg { callback_identity_valid: true, callback_identity_hash: 55u64, encoding_kind: 9u8, reloc_offset_a: 8u64, reloc_offset_b: 12u64 }];
     require_true(|op|::emit_import_relocations(@calls[..], @bad_cbs[..], @syms[..], @fn_syms[..], @imps[..], @mutable out_recs[..]).code == |op|::IMPORT_RELOC_ERR_MISMATCH);
+}
+
+machine test_wired_published_object_entrypoints()
+    satisfies ObjectFileTests::run
+    crashes? Trap
+{
+    // Positive + fail-closed collision check for retained entry storage symbol name.
+    let other_pool: [u8; 5] = "alpha";
+    let other_spans: [|pub_sec|::NameSpan; 1] = [|pub_sec|::NameSpan { start: 0u64, len: 5u64 }];
+    require_true(|ofe|::can_declare_retained_entry_storage(@other_spans[..], @other_pool[..]));
+    let reserved_pool: [u8; 28] = |pub_sec|::retained_entry_storage_symbol_name();
+    let reserved_spans: [|pub_sec|::NameSpan; 1] = [|pub_sec|::NameSpan { start: 0u64, len: 28u64 }];
+    require_true(!|ofe|::can_declare_retained_entry_storage(@reserved_spans[..], @reserved_pool[..]));
+
+    // Positive + fail-closed negative twin for staged container publication & placement verification.
+    let pub_view: |pub_obj|::ObjectPublicationView = |pub_obj|::ObjectPublicationView {
+        contracts_handle: 11u64,
+        object_handle: 22u64,
+        text_handle: 33u64,
+        native_layouts_ok: true,
+        native_layouts_handle: 44u64,
+        body_handle: 55u64,
+        fixed_activations_handle: 66u64,
+        needs_installed_branch_checks: false
+    };
+    let container: |pub_obj|::StagedObjectContainerView = |pub_obj|::StagedObjectContainerView {
+        sections_handle: 77u64,
+        publication: pub_view,
+        source_handle: 88u64,
+        frame_application_handle: 99u64
+    };
+    let published: |pub_obj|::PublishedFunctionObjectView = |ofe|::published_object_from_staged_container(@container);
+    require_true(published.sections_handle == 77u64 && !published.has_replay);
+
+    let placed: |pub_obj|::PlacedFunctionTextView = |pub_obj|::PlacedFunctionTextView {
+        encoding_subject_hash: 1234u64,
+        has_installed_branch_checks: false,
+        contracts_handle: 11u64,
+        text_handle: 33u64,
+        fixed_activations_handle: 66u64
+    };
+    require_true(|ofe|::verify_staged_object_placement(@container, @placed, true, 1234u64, false, false, false) == |pub_obj|::CONTAINER_OK);
+    require_true(|ofe|::verify_staged_object_placement(@container, @placed, true, 9999u64, false, false, false) == |pub_obj|::CONTAINER_ERR_PUBLICATION_MISMATCH);
+    require_true(|ofe|::verify_staged_object_placement(@container, @placed, false, 1234u64, false, false, false) == |pub_obj|::CONTAINER_ERR_PUBLICATION_MISMATCH);
 }
