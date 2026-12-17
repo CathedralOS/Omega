@@ -258,6 +258,8 @@ public data Place [copy] {
 data BlockRoot [copy] {
     block: u64;
     root: |sets|::PlaceSet;
+    copies: |sets|::PlaceSet;
+    entered: bool;
 }
 
 // Preorder members retain both wire identities and the exact range of
@@ -287,6 +289,7 @@ public data Locals {
     // one root without disturbing the rest of the live record set.
     roots: |sets|::PlaceSet;
     plain: |sets|::PlaceSet;
+    copies: |sets|::PlaceSet;
     cases: [CaseFields; 64];
     case_count: u64;
     // At most one member per scalar per representable path segment.
@@ -363,6 +366,7 @@ public machine declarations(
     locals.closed = false;
     locals.roots = |sets|::PlaceSet { .. };
     locals.plain = |sets|::PlaceSet { .. };
+    locals.copies = |sets|::PlaceSet { .. };
     transition {
         !n.ok || locals.count > locals.slots.length -> false,
         parameters.length > locals.count -> false,
@@ -426,7 +430,9 @@ machine read_parameters(
                             locals.roots = |sets|::set(locals.roots, index + 1, true);
                             locals.plain = locals.roots;
                         },
-                        _ -> {}
+                        _ -> {
+                            locals.copies = |sets|::set(locals.copies, index + 1, true);
+                        }
                     };
                     locals.established = index + 1;
                     read_parameters(bytes, pos, records, locals, parameters, index + 1)
@@ -1018,7 +1024,14 @@ public machine establish(
                                 false -> {}
                             };
                         },
-                        false -> {}
+                        false -> {
+                            match row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && row.count != 0 && row.extent == 0 && row.case_count == 0 {
+                                true -> {
+                                    locals.copies = |sets|::set(locals.copies, id, true);
+                                },
+                                false -> {}
+                            };
+                        }
                     };
                     locals.slots[id - 1].order = locals.established + 1;
                     locals.slots[id - 1].live = true;
@@ -1189,10 +1202,8 @@ public machine array_index(
     }
 }
 
-// Straight-line operations establish records before control flow splits.
-// The graph check rejects cycles whenever the machine has local places.
-// An unrestricted entry record therefore has the same fields on every
-// incoming path. Affine homes may already have been consumed.
+// A copyable record can be observed only where its establishment is
+// available on every incoming path. Shared parameters span the machine.
 public machine stable_record(
     locals: @Locals,
     place: u64
@@ -1201,14 +1212,15 @@ public machine stable_record(
         false -> false,
         true -> {
             let row: Place = locals.slots[place - 1];
-            row.live && row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && row.case_count == 0 && row.count > 0 && row.extent == 0
+            row.live && row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && row.case_count == 0 && row.count > 0 && row.extent == 0 && (!locals.closed
+                || |sets|::contains (locals.copies, place))
         }
     }
 }
 
-// After a split the record is read-only. Carry all live owners on
-// each edge, including edges that discharged it. Incoming paths must
-// agree before a block can observe the place or owe its cleanup.
+// Affine cleanup obligations must agree exactly at a join. A copyable
+// home need only be available on every path that reaches a use. Once
+// decoded, a block cannot lose an assumption to a later predecessor.
 public machine record_arrival(
     locals: @mutable Locals,
     block: u64,
@@ -1221,9 +1233,19 @@ public machine record_arrival(
             let slot: u64 = arrival_slot(locals, block, 0);
             transition {
                 slot >= locals.arrivals.length -> false,
-                slot < locals.arrival_count -> |sets|::equal(locals.arrivals[slot].root, root),
+                slot < locals.arrival_count -> {
+                    let prior: BlockRoot = locals.arrivals[slot];
+                    transition {
+                        !|sets|::equal(prior.root, root) -> false,
+                        prior.entered -> |sets|::subset(prior.copies, locals.copies),
+                        _ -> {
+                            locals.arrivals[slot].copies = |sets|::intersection(prior.copies, locals.copies);
+                            true
+                        }
+                    }
+                },
                 _ -> {
-                    locals.arrivals[slot] = BlockRoot { block: block, root: root };
+                    locals.arrivals[slot] = BlockRoot { block: block, root: root, copies: locals.copies, .. };
                     locals.arrival_count = slot + 1;
                     true
                 }
@@ -1255,12 +1277,15 @@ public machine enter_branch(
         _ -> {
             let slot: u64 = arrival_slot(locals, block, 0);
             locals.roots = |sets|::PlaceSet { .. };
+            locals.copies = |sets|::PlaceSet { .. };
             transition {
                 // A later predecessor may only confirm the state used here.
                 slot >= locals.arrival_count -> record_arrival(locals, block, |sets|::PlaceSet { .. }),
                 slot >= locals.arrivals.length -> false,
                 _ -> {
                     locals.roots = locals.arrivals[slot].root;
+                    locals.copies = locals.arrivals[slot].copies;
+                    locals.arrivals[slot].entered = true;
                     true
                 }
             }
@@ -1274,14 +1299,14 @@ public machine readable_record(
     locals: @Locals,
     place: u64
 ) -> bool {
-    stable_record(locals, place) || is_shared(locals, place) || (locals.ordered && |sets|::contains (locals.roots, place))
+    stable_record(locals, place) || is_shared(locals, place) || (locals.ordered && owns_root(locals, place))
 }
 
 machine owns_root(
     locals: @Locals,
     place: u64
 ) -> bool {
-    !locals.closed && |sets|::contains (locals.roots, place)
+    |sets|::contains (locals.roots, place)
 }
 
 // Unrestricted temporaries can have a RetireHome on the next jump.
@@ -1301,7 +1326,7 @@ public machine pass_record(
             transition {
                 !home.live || home.case_count != 0 || home.count == 0 || home.extent != 0 -> false,
                 is_shared(locals, place) -> shared,
-                home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED -> {
+                stable_record(locals, place) -> {
                     match !shared {
                         true -> {
                             locals.retire = |sets|::set(locals.retire, place, true);
@@ -1313,8 +1338,7 @@ public machine pass_record(
                 home.multiplicity != |tags|::MULTIPLICITY_AFFINE || !owns_root(locals, place) -> false,
                 shared -> true,
                 _ -> {
-                    locals.slots[place - 1].live = false;
-                    locals.roots = |sets|::set(locals.roots, place, false);
+                    consume(locals, place);
                     true
                 }
             }
@@ -1510,7 +1534,7 @@ public machine cleanup(
                             action.tag == |operands|::TAG_CLEANUP_DISCARD_ROOT && |sets|::contains (roots, dest) ->
                                 walk(bytes, pos, locals, remaining - 1, allow_retire, order, |sets|::set(roots, dest, false)),
                             action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && allow_retire && |sets|::contains (locals.retire, dest) && stable_record(locals, dest) -> {
-                                locals.slots[dest - 1].live = false;
+                                consume(locals, dest);
                                 walk(bytes, pos, locals, remaining - 1, allow_retire, order, roots)
                             },
                             _ -> invalid
@@ -1573,11 +1597,26 @@ public machine transfer(
             transition {
                 !value.live || !target.live || value.storage != target.storage || target.multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
                 _ -> {
-                    locals.slots[source - 1].live = false;
-                    locals.roots = |sets|::set(locals.roots, source, false);
+                    consume(locals, source);
                     true
                 }
             }
         }
     }
+}
+
+// A transfer kills a value on this path. Its declaration and field
+// bindings still describe the value on independent sibling paths.
+machine consume(
+    locals: @mutable Locals,
+    place: u64
+) {
+    locals.roots = |sets|::set(locals.roots, place, false);
+    locals.copies = |sets|::set(locals.copies, place, false);
+    match !locals.closed && place > 0 && place <= locals.slots.length {
+        true -> {
+            locals.slots[place - 1].live = false;
+        },
+        false -> {}
+    };
 }
