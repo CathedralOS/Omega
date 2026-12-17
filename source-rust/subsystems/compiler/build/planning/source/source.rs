@@ -659,75 +659,94 @@ pub fn finish_assembled_in_project(
                     terminal_codec::TerminalPublication::Invocation,
                     &mut scratch,
                 )
-                && judgment
+            {
+                if let Err(reason) = &judgment.invocation.build_receiver_validation {
+                    return Err(locate_failure(
+                        vec![
+                            Diagnostic::error(reason.clone())
+                                .with_refusal_kind(
+                                    diagnostics::BuildRefusalKind::BuildAdmissionInvalid,
+                                )
+                                .with_source_span(judgment.invocation.entry_span),
+                        ]
+                        .into(),
+                        &assembled.parsed.files,
+                        inputs,
+                    ));
+                }
+                if judgment
                     .invocation
                     .evaluated_constants
                     .iter()
                     .all(|read| read.value.is_some())
-                && let Some(query_authors) = judgment.invocation.accepted.source_map().cloned()
-                && can_admit_side_table_build_without_moving_execution(
-                    &judgment.invocation,
-                    root,
-                    &execution,
-                    inputs,
-                    assembled.anonymous_owner.as_ref(),
-                )
-            {
-                let preceding_entries = preparations.stages[preparations.first_stage_in_package..]
-                    .iter()
-                    .map(|(_, stage)| {
-                        stage
-                            .configuration
-                            .executed_entry
-                            .as_ref()
-                            .map(|entry| &entry.declaration)
-                            .ok_or_else(|| {
-                                refusal("a preparing Build lost its entered declaration".to_owned())
-                            })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                timings.extend(&scratch);
-                let mut side_table_usage = judgment.declaration_usage;
-                side_table_usage.extend(&provisional_usage);
-                let evaluation = crate::build_execution::prepare_side_table_build_evaluation(
-                    crate::build_execution::SideTableBuildEvaluationRequest {
-                        preceding_entries,
-                        execution_purpose: BuildExecutionPurpose::Source,
-                        root_path: root,
-                        invocation: judgment.invocation,
-                        package_inputs: inputs,
-                        anonymous_source: assembled.anonymous_owner.as_ref(),
-                        generated_source_custody: &assembled.generated_source_custody,
-                        source_acquisition: assembled.build_source_acquisition.as_ref(),
-                        needs_owner_check: needs_provisional_check,
-                        execution,
-                        artifact_only,
-                        default_source: build_source.is_default(),
-                    },
-                    &mut timings,
-                )
-                .map_err(|failure| locate_failure(failure, &assembled.parsed.files, inputs))?;
-                let file_imports = std::mem::take(&mut preparations.file_imports);
-                let mut declaration_usage = std::mem::take(&mut preparations.declaration_usage);
-                declaration_usage.extend(&side_table_usage);
-                declaration_usage.extend(evaluation.declaration_usage());
-                return Ok(PreparedPlanningStage {
-                    preparations,
-                    evaluation,
-                    source: PlanningSource {
-                        file_imports,
-                        declaration_usage,
-                        supplied_libraries,
-                        query_authors: Some(query_authors),
-                        query_inputs: Vec::new(),
-                        query_frontiers: Vec::new(),
-                        deferred: deferred(assembled)?,
-                        preparation,
-                        timings,
-                        original,
-                        profile,
-                    },
-                });
+                    && let Some(query_authors) = judgment.invocation.accepted.source_map().cloned()
+                    && can_admit_side_table_build_without_moving_execution(
+                        &judgment.invocation,
+                        root,
+                        &execution,
+                        inputs,
+                        assembled.anonymous_owner.as_ref(),
+                    )
+                {
+                    let preceding_entries = preparations.stages
+                        [preparations.first_stage_in_package..]
+                        .iter()
+                        .map(|(_, stage)| {
+                            stage
+                                .configuration
+                                .executed_entry
+                                .as_ref()
+                                .map(|entry| &entry.declaration)
+                                .ok_or_else(|| {
+                                    refusal(
+                                        "a preparing Build lost its entered declaration".to_owned(),
+                                    )
+                                })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    timings.extend(&scratch);
+                    let mut side_table_usage = judgment.declaration_usage;
+                    side_table_usage.extend(&provisional_usage);
+                    let evaluation = crate::build_execution::prepare_side_table_build_evaluation(
+                        crate::build_execution::SideTableBuildEvaluationRequest {
+                            preceding_entries,
+                            execution_purpose: BuildExecutionPurpose::Source,
+                            root_path: root,
+                            invocation: judgment.invocation,
+                            package_inputs: inputs,
+                            anonymous_source: assembled.anonymous_owner.as_ref(),
+                            generated_source_custody: &assembled.generated_source_custody,
+                            source_acquisition: assembled.build_source_acquisition.as_ref(),
+                            needs_owner_check: needs_provisional_check,
+                            execution,
+                            artifact_only,
+                            default_source: build_source.is_default(),
+                        },
+                        &mut timings,
+                    )
+                    .map_err(|failure| locate_failure(failure, &assembled.parsed.files, inputs))?;
+                    let file_imports = std::mem::take(&mut preparations.file_imports);
+                    let mut declaration_usage = std::mem::take(&mut preparations.declaration_usage);
+                    declaration_usage.extend(&side_table_usage);
+                    declaration_usage.extend(evaluation.declaration_usage());
+                    return Ok(PreparedPlanningStage {
+                        preparations,
+                        evaluation,
+                        source: PlanningSource {
+                            file_imports,
+                            declaration_usage,
+                            supplied_libraries,
+                            query_authors: Some(query_authors),
+                            query_inputs: Vec::new(),
+                            query_frontiers: Vec::new(),
+                            deferred: deferred(assembled)?,
+                            preparation,
+                            timings,
+                            original,
+                            profile,
+                        },
+                    });
+                }
             }
         }
     }
@@ -942,6 +961,9 @@ fn can_admit_side_table_build_without_moving_execution(
 ) -> bool {
     use source_compiler::representations::declaration_selection::BuildSelectionRequest;
 
+    if invocation.build_receiver_validation.is_err() {
+        return false;
+    }
     let artifact = invocation.produced.view();
     if artifact.module().identities.invocation_scope().is_none() {
         return false;
@@ -1354,6 +1376,63 @@ mod tests {
     use source_provenance::DependencyScope;
     use source_text::{SourceSpan, Span};
 
+    fn standalone_build_stage_with_prelude(
+        source_text: &str,
+        entry_name: &str,
+    ) -> BuildStageSource {
+        let prelude = r#"
+public data BuildProduct<'storage> {
+    case Unselected;
+    case Package(name: @'storage [u8]);
+}
+public data BuildPackageRoot {
+    case Current;
+}
+public data BuildDirectories {}
+public data BuildPlan<'storage> {
+    product: BuildProduct<'storage>;
+    package_root: BuildPackageRoot;
+    directories: BuildDirectories;
+}
+"#;
+        let mut files = SourceMap::default();
+        let prelude_id = files
+            .add_checked_instance(
+                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
+                prelude,
+                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
+                None,
+                SourceOrigin::Toolchain,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .source_id;
+        let build_id = files
+            .add_checked_instance(
+                Path::new("planning_source_side_table").join("build.omg"),
+                source_text,
+                "planning_source_side_table".into(),
+                None,
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .source_id;
+        let parsed =
+            ParsedStageSources::parse(Arc::new(files), vec![prelude_id, build_id], Vec::new())
+                .expect("parse standalone build.omg fixture");
+        let start = source_text
+            .find(entry_name)
+            .expect("entry machine name in fixture");
+        let entry = SourceSpan::new(build_id, Span::new(start, start + entry_name.len()));
+        BuildStageSource {
+            parsed,
+            build_sources: vec![build_id],
+            pending_imports: Vec::new(),
+            entry,
+        }
+    }
+
     fn standalone_build_stage(source_text: &str, entry_name: &str) -> BuildStageSource {
         let mut files = SourceMap::default();
         let build_id = files
@@ -1444,28 +1523,11 @@ machine build() -> u64 ensures result == 1 { 2 }
     #[test]
     fn planning_source_executes_and_settles_build_stage_without_typed_trees() {
         let source_text = r#"
-data BuildProduct<'storage> {
-    case Unselected;
-    case Package(name: @'storage [u8]);
-}
-
-data BuildPackageRoot {
-    case Current;
-}
-
-data BuildDirectories {}
-
-data BuildPlan<'storage> {
-    product: BuildProduct<'storage>;
-    package_root: BuildPackageRoot;
-    directories: BuildDirectories;
-}
-
 machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
     plan.product = BuildProduct::Package { name: "planning_side_table" };
 }
 "#;
-        let stage = standalone_build_stage(source_text, "build");
+        let stage = standalone_build_stage_with_prelude(source_text, "build");
         let mut timings = CompileTimings::enabled();
         let evaluated = evaluate_build_stage_via_side_tables(
             stage.clone(),
@@ -1508,6 +1570,28 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
     #[test]
     fn planning_source_admission_admits_invocation_and_refuses_portable_or_unbound_boundary() {
         let valid_source = r#"
+machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
+    plan.product = BuildProduct::Package { name: "admitted_pkg" };
+}
+"#;
+        let mut timings = CompileTimings::default();
+        let execution = BuildExecutionInputs::default();
+
+        // 1. Invocation publication is admitted by `can_admit_side_table_build_without_moving_execution`.
+        let valid_judgment = standalone_build_stage_with_prelude(valid_source, "build")
+            .compile_side_table_with_timings(&mut timings)
+            .expect("compile valid build");
+        assert!(can_admit_side_table_build_without_moving_execution(
+            &valid_judgment.invocation,
+            Path::new("."),
+            &execution,
+            None,
+            None,
+        ));
+        assert!(valid_judgment.invocation.accepted.source_map().is_some());
+
+        // 1b. Spoofed user BuildPlan fails closed even when structurally identical.
+        let spoof_source = r#"
 data BuildProduct<'storage> {
     case Unselected;
     case Package(name: @'storage [u8]);
@@ -1520,27 +1604,25 @@ data BuildPlan<'storage> {
     directories: BuildDirectories;
 }
 machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
-    plan.product = BuildProduct::Package { name: "admitted_pkg" };
+    plan.product = BuildProduct::Package { name: "spoof_pkg" };
 }
 "#;
-        let mut timings = CompileTimings::default();
-        let execution = BuildExecutionInputs::default();
-
-        // 1. Invocation publication is admitted by `can_admit_side_table_build_without_moving_execution`.
-        let valid_judgment = standalone_build_stage(valid_source, "build")
+        let spoof_judgment = standalone_build_stage(spoof_source, "build")
             .compile_side_table_with_timings(&mut timings)
-            .expect("compile valid build");
-        assert!(can_admit_side_table_build_without_moving_execution(
-            &valid_judgment.invocation,
-            Path::new("."),
-            &execution,
-            None,
-            None,
-        ));
-        assert!(valid_judgment.invocation.accepted.source_map().is_some());
+            .expect("compile spoof build");
+        assert!(
+            !can_admit_side_table_build_without_moving_execution(
+                &spoof_judgment.invocation,
+                Path::new("."),
+                &execution,
+                None,
+                None,
+            ),
+            "spoofed user BuildPlan must fail closed for Build execution"
+        );
 
         // 2. Portable publication fails closed (must be Invocation).
-        let interval = standalone_build_stage(valid_source, "build")
+        let interval = standalone_build_stage_with_prelude(valid_source, "build")
             .prepare_side_table(&mut timings)
             .expect("prepare side-table interval");
         let entry_item = interval

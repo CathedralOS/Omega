@@ -100,6 +100,13 @@ impl PreparedBuildExecution {
         original_sources: Option<Arc<super::OriginalBuildSources>>,
         arguments: Arc<[String]>,
     ) -> Result<Self, Vec<Diagnostic>> {
+        if let Err(reason) = &invocation.build_receiver_validation {
+            return Err(vec![
+                Diagnostic::error(reason.clone())
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)
+                    .with_source_span(invocation.entry_span),
+            ]);
+        }
         let account = begin_invocation_account(&invocation.entry_name, evaluation_sponsor)?;
         let filesystem_reachable = invocation
             .produced

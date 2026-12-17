@@ -693,6 +693,14 @@ fn admit_side_table_build_judgment(
     anonymous_source: Option<&package_compilation::AnonymousSourceCapture>,
     libraries: &[package_compilation::source_imports::SuppliedBuildLibrary],
 ) -> Result<AdmittedSideTableBuild, CompileFailure> {
+    if let Err(reason) = &judgment.invocation.build_receiver_validation {
+        return Err(vec![
+            Diagnostic::error(reason.clone())
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)
+                .with_source_span(judgment.invocation.entry_span),
+        ]
+        .into());
+    }
     let module = judgment.invocation.produced.view().module();
     if module.identities.invocation_scope().is_none() {
         return Err(vec![
@@ -1194,10 +1202,45 @@ mod tests {
     use source_provenance::DependencyScope;
     use source_text::{SourceSpan, Span};
 
+    const MOCK_BUILD_PRELUDE: &str = r#"
+public data BuildProduct<'storage> {
+    case Unselected;
+    case Package(name: @'storage [u8]);
+    case Application(name: @'storage [u8]);
+}
+
+public data BuildPackageRoot {
+    case Current;
+}
+
+public data BuildDirectories {}
+
+public data BuildPlan<'storage> {
+    product: BuildProduct<'storage>;
+    package_root: BuildPackageRoot;
+    directories: BuildDirectories;
+}
+"#;
+
+    fn add_mock_build_prelude(files: &mut SourceMap) -> source_text::SourceId {
+        files
+            .add_checked_instance(
+                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
+                MOCK_BUILD_PRELUDE,
+                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
+                None,
+                SourceOrigin::Toolchain,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .source_id
+    }
+
     fn compile_build_stage_via_side_tables(
         source: &str,
     ) -> source_compiler::SideTableBuildJudgment {
         let mut files = SourceMap::default();
+        let prelude_id = add_mock_build_prelude(&mut files);
         let source_id = files
             .add_checked_instance(
                 "build.omg".into(),
@@ -1209,8 +1252,9 @@ mod tests {
                 DependencyScope::Build,
             )
             .source_id;
-        let parsed = ParsedStageSources::parse(Arc::new(files), vec![source_id], Vec::new())
-            .expect("parse build.omg fixture");
+        let parsed =
+            ParsedStageSources::parse(Arc::new(files), vec![prelude_id, source_id], Vec::new())
+                .expect("parse build.omg fixture");
         let build_name_offset = source
             .find("machine build")
             .expect("build machine declaration")
@@ -1234,24 +1278,6 @@ mod tests {
     #[test]
     fn side_table_build_invocation_compiles_and_executes_without_typed_trees() {
         let source = r#"
-data BuildProduct<'storage> {
-    case Unselected;
-    case Package(name: @'storage [u8]);
-    case Application(name: @'storage [u8]);
-}
-
-data BuildPackageRoot {
-    case Current;
-}
-
-data BuildDirectories {}
-
-data BuildPlan<'storage> {
-    product: BuildProduct<'storage>;
-    package_root: BuildPackageRoot;
-    directories: BuildDirectories;
-}
-
 machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
     plan.product = BuildProduct::Package { name: "demo" };
 }
@@ -1302,23 +1328,6 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
     #[test]
     fn side_table_build_host_fails_closed_on_double_start_and_default_artifact_only() {
         let source = r#"
-data BuildProduct<'storage> {
-    case Unselected;
-    case Package(name: @'storage [u8]);
-}
-
-data BuildPackageRoot {
-    case Current;
-}
-
-data BuildDirectories {}
-
-data BuildPlan<'storage> {
-    product: BuildProduct<'storage>;
-    package_root: BuildPackageRoot;
-    directories: BuildDirectories;
-}
-
 machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
     plan.product = BuildProduct::Package { name: "demo" };
 }
@@ -1382,24 +1391,6 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
     #[test]
     fn side_table_build_host_admits_application_product_and_provider_closure() {
         let source = r#"
-data BuildProduct<'storage> {
-    case Unselected;
-    case Package(name: @'storage [u8]);
-    case Application(name: @'storage [u8]);
-}
-
-data BuildPackageRoot {
-    case Current;
-}
-
-data BuildDirectories {}
-
-data BuildPlan<'storage> {
-    product: BuildProduct<'storage>;
-    package_root: BuildPackageRoot;
-    directories: BuildDirectories;
-}
-
 machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
     plan.product = BuildProduct::Application { name: "demo_app" };
 }
@@ -1545,29 +1536,13 @@ machine build(builder: @mutable BuildPlan) {
     #[test]
     fn live_prepare_build_evaluation_and_stage_entrypoint_route_via_side_tables() {
         let source = r#"
-data BuildProduct<'storage> {
-    case Unselected;
-    case Package(name: @'storage [u8]);
-}
-
-data BuildPackageRoot {
-    case Current;
-}
-
-data BuildDirectories {}
-
-data BuildPlan<'storage> {
-    product: BuildProduct<'storage>;
-    package_root: BuildPackageRoot;
-    directories: BuildDirectories;
-}
-
 machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
     plan.product = BuildProduct::Package { name: "live_side_table" };
 }
 "#;
         // 1. Direct zero-TypedTrees BuildStageSource entrypoint.
         let mut files = SourceMap::default();
+        let prelude_id = add_mock_build_prelude(&mut files);
         let source_id = files
             .add_checked_instance(
                 "build.omg".into(),
@@ -1580,8 +1555,9 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
             )
             .source_id;
         let files = Arc::new(files);
-        let parsed = ParsedStageSources::parse(Arc::clone(&files), vec![source_id], Vec::new())
-            .expect("parse build.omg");
+        let parsed =
+            ParsedStageSources::parse(Arc::clone(&files), vec![prelude_id, source_id], Vec::new())
+                .expect("parse build.omg");
         let build_name_offset = source
             .find("machine build")
             .expect("build machine declaration")
@@ -1692,6 +1668,45 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
             )
             .is_err(),
             "provider-folded constants must fail closed on side-table rejoin"
+        );
+    }
+
+    #[test]
+    fn side_table_build_admission_refuses_spoofed_local_plan_receiver() {
+        let spoof_source = r#"
+data LocalPlan<'storage> {
+    product: BuildProduct<'storage>;
+}
+
+machine build<'storage>(plan: @mutable LocalPlan<'storage>) reaches none {
+    plan.product = BuildProduct::Package { name: "spoof" };
+}
+"#;
+        let judgment = compile_build_stage_via_side_tables(spoof_source);
+        let err = judgment
+            .invocation
+            .build_receiver_validation
+            .as_ref()
+            .expect_err("spoofed LocalPlan receiver must fail validation");
+        assert!(
+            err.contains("Build entry receiver must name the exact toolchain BuildPlan type"),
+            "unexpected receiver validation error: {err}"
+        );
+        let refusal = admit_side_table_build_judgment(
+            judgment,
+            Path::new("."),
+            &BuildExecutionInputs::default(),
+            None,
+            None,
+            &[],
+        )
+        .err()
+        .expect("admit_side_table_build_judgment must refuse spoofed LocalPlan receiver");
+        let refusal_debug = format!("{refusal:?}");
+        assert!(
+            refusal_debug
+                .contains("Build entry receiver must name the exact toolchain BuildPlan type"),
+            "unexpected admission refusal: {refusal_debug}"
         );
     }
 }
