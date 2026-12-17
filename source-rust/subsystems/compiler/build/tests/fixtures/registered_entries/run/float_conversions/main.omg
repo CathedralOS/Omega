@@ -1,0 +1,33 @@
+use {omega}/language/core/float/float_operations.omg as fp;
+use {omega}/language/core/numeric/numeric_policy.omg as policy;
+
+public trait Checks {
+    machine run()
+        crashes? Trap;
+}
+
+public machine check_conversions()
+    satisfies Checks::run
+    crashes? Trap
+{
+    let high: i16 in |policy|::Saturating = |fp|::I16::from_f32(40000.0f32);
+    let low: i16 in |policy|::Saturating = |fp|::I16::from_f64(-40000.0);
+    let within32: i16 in |policy|::Trapping = |fp|::I16::from_f32(23.5f32);
+    let within64: i16 in |policy|::Trapping = |fp|::I16::from_f64(-23.5);
+    let high_value: i16 = high as - |policy|::Saturating;
+    let low_value: i16 = low as - |policy|::Saturating;
+    let positive: i16 = within32 as - |policy|::Trapping;
+    let negative: i16 = within64 as - |policy|::Trapping;
+    match high_value == 32767i16 && low_value == -32768i16 && positive == 23i16 && negative == -23i16 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    check_conversions();
+}

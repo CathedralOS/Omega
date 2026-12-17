@@ -1225,11 +1225,10 @@ pub fn lower_with_mathematics_and_sources(
 }
 
 fn resolve_side_table_numeric_intrinsic(
-    module: &terminal_psi::TerminalModule,
+    result_policy: Option<crate::body::Policy>,
     name: &str,
     boundary: &terminal_psi::BoundaryMachineDeclaration,
 ) -> Option<numerics::intrinsics::NumericIntrinsic> {
-    use numerics::arithmetic::ArithmeticDomain;
     use numerics::integer_carrier::{FixedInteger, IntegerSign};
     use numerics::intrinsics::{
         FloatBuiltin, NumericIntrinsic, NumericResult, NumericType, PrimitiveFloatBinaryOperation,
@@ -1247,6 +1246,31 @@ fn resolve_side_table_numeric_intrinsic(
         }
     };
 
+    if !boundary.structural_parameters.is_empty()
+        || boundary.parameter_order.len() != boundary.scalar_parameters.len()
+    {
+        return None;
+    }
+    let validate_signature = |meaning: NumericIntrinsic| {
+        let signature = meaning.signature()?;
+        let result = match &boundary.result {
+            terminal_psi::BoundaryMachineResult::Scalar(qualified) => match qualified.scalar_type {
+                ScalarType::Boolean => Some(NumericResult::Boolean),
+                other => scalar_to_numeric(other).map(NumericResult::Primitive),
+            },
+            terminal_psi::BoundaryMachineResult::Structural(_) => Some(NumericResult::FloatClass),
+            terminal_psi::BoundaryMachineResult::Unit => None,
+        };
+        (signature.accepts(
+            boundary
+                .scalar_parameters
+                .iter()
+                .copied()
+                .map(scalar_to_numeric),
+            result,
+        ) && terminal_semantics::numeric_primitives::declaration_path(meaning).ok()? == name)
+            .then_some(meaning)
+    };
     if let Some(operation) = match name {
         "Float::add" => Some(PrimitiveFloatBinaryOperation::Add),
         "Float::subtract" => Some(PrimitiveFloatBinaryOperation::Subtract),
@@ -1269,7 +1293,7 @@ fn resolve_side_table_numeric_intrinsic(
             }
             _ => return None,
         };
-        return Some(NumericIntrinsic::FloatBinary { operation, format });
+        return validate_signature(NumericIntrinsic::FloatBinary { operation, format });
     }
 
     let (namespace, method_name) = name.rsplit_once("::")?;
@@ -1291,57 +1315,10 @@ fn resolve_side_table_numeric_intrinsic(
             "f64" => NumericType::F64,
             _ => NumericType::Integer(FixedInteger::from_decimal_spelling(source_name)?),
         };
-        let domain = if target.is_float() {
-            ArithmeticDomain::Exact
-        } else if let terminal_psi::BoundaryMachineResult::Scalar(qualified) = &boundary.result {
-            if qualified.qualifications == semantic_vocabulary::ScalarQualificationSetId::ZERO {
-                if !boundary.crash_routes.is_empty() {
-                    ArithmeticDomain::Trapping
-                } else {
-                    ArithmeticDomain::Exact
-                }
-            } else if let Some([domain_id]) =
-                terminal_semantics::scalar_qualifications::qualification_domains(
-                    module,
-                    qualified.qualifications,
-                )
-                && let Some(scalar_domain) =
-                    terminal_semantics::scalar_qualifications::scalar_domain(module, *domain_id)
-            {
-                if terminal_semantics::scalar_qualifications::matches_arithmetic_policy(
-                    module,
-                    scalar_domain,
-                    qualified.scalar_type,
-                    ArithmeticDomain::Saturating,
-                ) {
-                    ArithmeticDomain::Saturating
-                } else if terminal_semantics::scalar_qualifications::matches_arithmetic_policy(
-                    module,
-                    scalar_domain,
-                    qualified.scalar_type,
-                    ArithmeticDomain::Trapping,
-                ) {
-                    ArithmeticDomain::Trapping
-                } else if terminal_semantics::scalar_qualifications::matches_arithmetic_policy(
-                    module,
-                    scalar_domain,
-                    qualified.scalar_type,
-                    ArithmeticDomain::Wrapping,
-                ) {
-                    ArithmeticDomain::Wrapping
-                } else {
-                    return None;
-                }
-            } else {
-                return None;
-            }
-        } else {
-            return None;
-        };
         NumericIntrinsic::Conversion {
             source,
             target,
-            domain,
+            domain: crate::body::Policy::domain(result_policy),
         }
     } else {
         let format = match target {
@@ -1355,25 +1332,7 @@ fn resolve_side_table_numeric_intrinsic(
             FloatBuiltin::from_name(method_name)?.intrinsic(format)
         }
     };
-    let signature = meaning.signature()?;
-    let result = match &boundary.result {
-        terminal_psi::BoundaryMachineResult::Scalar(qualified) => match qualified.scalar_type {
-            ScalarType::Boolean => Some(NumericResult::Boolean),
-            other => scalar_to_numeric(other).map(NumericResult::Primitive),
-        },
-        terminal_psi::BoundaryMachineResult::Structural(_) => Some(NumericResult::FloatClass),
-        terminal_psi::BoundaryMachineResult::Unit => None,
-    };
-    signature
-        .accepts(
-            boundary
-                .scalar_parameters
-                .iter()
-                .copied()
-                .map(scalar_to_numeric),
-            result,
-        )
-        .then_some(meaning)
+    validate_signature(meaning)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2581,10 +2540,8 @@ fn lower_from_side_tables_internal(
         .interfaces
         .services
         .sort_unstable_by_key(|decl| decl.id);
-    // Populate canonical Core `NumericPrimitive` metadata on side-table-emitted
-    // `Float::*`, `F32::*`, and `F64::*` boundary declarations so `psi-to-code`
-    // realizes them directly as target catalog intrinsics without requiring manual
-    // Build provider selections.
+    // The callable identity includes the dispatch policy. Identify a primitive
+    // by the original, authenticated declaration and its checked scalar types.
     let mut float_boundaries: Vec<(usize, numerics::intrinsics::NumericIntrinsic)> = Vec::new();
     for (index, boundary) in elaboration
         .module
@@ -2596,16 +2553,22 @@ fn lower_from_side_tables_internal(
         if boundary.numeric_intrinsic.is_some() {
             continue;
         }
-        let Some(name) = identities
-            .text(boundary.identity)
-            .or_else(|| identities.text(boundary.owner.identity()))
+        let Some(source) = context.boundaries.row(boundary.id) else {
+            continue;
+        };
+        let Some(name) = source
+            .declaration
+            .numeric_name(&context.resolved.core_float_operation_sources)
         else {
             continue;
         };
-        if let Some(meaning) =
-            resolve_side_table_numeric_intrinsic(&elaboration.module, name, boundary)
-                .or_else(|| resolve_canonical_float_boundary_intrinsic(name, boundary))
-        {
+        // The module's domain identities are not published yet. Read the
+        // selected overload's policy from its resolved result type.
+        let result_policy = source
+            .signature
+            .result
+            .and_then(|result| result.qualification().policy);
+        if let Some(meaning) = resolve_side_table_numeric_intrinsic(result_policy, name, boundary) {
             float_boundaries.push((index, meaning));
         }
     }
@@ -2856,79 +2819,6 @@ fn machine_direct_callees(
         };
         op_callees.chain(terminator_callee)
     })
-}
-
-/// Resolves a canonical Core floating-point boundary declaration (`Float::*`,
-/// `F32::*`, `F64::*`) to its closed [`numerics::intrinsics::NumericIntrinsic`],
-/// verifying the declared scalar parameter signature before attaching metadata.
-fn resolve_canonical_float_boundary_intrinsic(
-    name: &str,
-    boundary: &terminal_psi::BoundaryMachineDeclaration,
-) -> Option<numerics::intrinsics::NumericIntrinsic> {
-    use numerics::arithmetic::ArithmeticDomain;
-    use numerics::integer_carrier::FixedInteger;
-    use numerics::intrinsics::{
-        FloatBuiltin, FloatFormat, NumericIntrinsic, NumericType, PrimitiveFloatBinaryOperation,
-    };
-
-    if let Some(operation) = match name {
-        "Float::add" => Some(PrimitiveFloatBinaryOperation::Add),
-        "Float::subtract" => Some(PrimitiveFloatBinaryOperation::Subtract),
-        "Float::multiply" => Some(PrimitiveFloatBinaryOperation::Multiply),
-        "Float::divide" => Some(PrimitiveFloatBinaryOperation::Divide),
-        "Float::equal" => Some(PrimitiveFloatBinaryOperation::Equal),
-        "Float::not_equal" => Some(PrimitiveFloatBinaryOperation::NotEqual),
-        "Float::less" => Some(PrimitiveFloatBinaryOperation::Less),
-        "Float::less_or_equal" => Some(PrimitiveFloatBinaryOperation::LessOrEqual),
-        "Float::greater" => Some(PrimitiveFloatBinaryOperation::Greater),
-        "Float::greater_or_equal" => Some(PrimitiveFloatBinaryOperation::GreaterOrEqual),
-        _ => None,
-    } {
-        let format = match boundary.scalar_parameters.first() {
-            Some(semantic_vocabulary::ScalarType::IeeeFloat(
-                semantic_vocabulary::IeeeFloatFormat::Binary32,
-            )) => FloatFormat::F32,
-            Some(semantic_vocabulary::ScalarType::IeeeFloat(
-                semantic_vocabulary::IeeeFloatFormat::Binary64,
-            )) => FloatFormat::F64,
-            _ => return None,
-        };
-        return Some(NumericIntrinsic::FloatBinary { operation, format });
-    }
-
-    let (namespace, member) = name.rsplit_once("::")?;
-    let (target, format) = match namespace {
-        "F32" => (NumericType::F32, FloatFormat::F32),
-        "F64" => (NumericType::F64, FloatFormat::F64),
-        _ => return None,
-    };
-    let meaning = if let Some(source_name) = member.strip_prefix("from_") {
-        let source = match source_name {
-            "f32" => NumericType::F32,
-            "f64" => NumericType::F64,
-            _ => NumericType::Integer(FixedInteger::from_decimal_spelling(source_name)?),
-        };
-        NumericIntrinsic::Conversion {
-            source,
-            target,
-            domain: ArithmeticDomain::Exact,
-        }
-    } else if member == "negate" {
-        NumericIntrinsic::Negation(format)
-    } else {
-        FloatBuiltin::from_name(member)?.intrinsic(format)
-    };
-    let signature = meaning.signature()?;
-    let expected_operand = semantic_vocabulary::ScalarType::from_numeric_type(signature.operand)?;
-    if boundary.scalar_parameters.len() != signature.operand_count
-        || boundary
-            .scalar_parameters
-            .iter()
-            .any(|parameter| *parameter != expected_operand)
-    {
-        return None;
-    }
-    Some(meaning)
 }
 
 /// Lowers auxiliary Stage 06 checking forms (`GenericForms`) for primary-file

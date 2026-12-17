@@ -331,7 +331,15 @@ pub(crate) fn lower_declarations_and_signatures(
                 .resolved
                 .core_exit_primitive_sources
                 .contains(&machine_decl.name.source_span().source_id);
-        let boundary_id = context.register_boundary(symbol_id, None, boundary_name, signature);
+        let boundary_id = context.register_boundary(
+            symbol_id,
+            None,
+            boundary_name,
+            signature,
+            crate::declare::boundary_sources::BoundaryOrigin::Authored(
+                machine_decl.name.source_span().source_id,
+            ),
+        );
         if is_exit_primitive && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
             boundary.completion = terminal_psi::BoundaryCompletion::External(
                 semantic_vocabulary::ExternalCompletionKind::ProcessExit,
@@ -3302,15 +3310,15 @@ pub(super) fn register_boundary_trait_method(
         )
     };
     let boundary_id = if let Some((symbol, operation)) = request {
-        let boundary = context.allocate_boundary(&qualified, signature);
+        let boundary = context.allocate_boundary(&qualified, signature, Default::default());
         context.build_requests.push((boundary, symbol, operation));
         boundary
     } else if let Some(operation) = description {
-        let boundary = context.allocate_boundary(&qualified, signature);
+        let boundary = context.allocate_boundary(&qualified, signature, Default::default());
         context.description_boundaries.push((operation, boundary));
         boundary
     } else {
-        context.register_boundary(0, None, qualified, signature)
+        context.register_boundary(0, None, qualified, signature, Default::default())
     };
     if let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
         boundary.kind = semantic_vocabulary::BoundaryRequirementKind::Trait;

@@ -8,11 +8,22 @@ use terminal_psi::{
     TerminalIdentityTableBuilder,
 };
 
+/// Overload lookup and primitive selection use the declaration's actual origin.
+/// A synthesized float operator has no authored source location.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum BoundaryOrigin {
+    Authored(source_text::SourceId),
+    FloatOperator,
+    #[default]
+    Other,
+}
+
 /// A bodyless requirement keeps the declaration identities and formal types the
 /// reader resolved. Publication only adds the lowered public contract digest.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BoundaryDeclarationSource {
     pub callable: String,
+    pub(crate) origin: BoundaryOrigin,
     pub(super) machine: String,
     pub(super) state: String,
     pub(super) semantic: String,
@@ -24,6 +35,16 @@ pub(crate) struct BoundaryDeclarationSource {
 }
 
 impl BoundaryDeclarationSource {
+    pub(crate) fn numeric_name(&self, core_sources: &[source_text::SourceId]) -> Option<&str> {
+        match self.origin {
+            BoundaryOrigin::Authored(source) if core_sources.contains(&source) => {
+                Some(&self.machine)
+            }
+            BoundaryOrigin::FloatOperator => Some(&self.machine),
+            _ => None,
+        }
+    }
+
     pub(crate) fn set_declared_types(&mut self, parameters: Vec<String>, result: String) {
         self.parameter_types = parameters;
         self.result_type = result;
@@ -66,6 +87,7 @@ impl BoundaryDeclarationSource {
         };
         Self {
             callable: name.to_owned(),
+            origin: BoundaryOrigin::Other,
             machine,
             state,
             semantic,
