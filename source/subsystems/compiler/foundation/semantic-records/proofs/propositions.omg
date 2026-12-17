@@ -1261,12 +1261,11 @@ machine prop_same_structural(
                                                             true -> step(props, left_stack, right_stack, next_sp, rem_steps - 1u64),
                                                             false -> false
                                                         },
-                                                    14u8 ->
+                                                    _ ->
                                                         match props.nodes[a].left == props.nodes[b].left && props.nodes[a].right == props.nodes[b].right {
                                                             true -> step(props, left_stack, right_stack, next_sp, rem_steps - 1u64),
                                                             false -> false
-                                                        },
-                                                    _ -> false
+                                                        }
                                                 }
                                         }
                                 }

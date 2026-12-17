@@ -65,7 +65,7 @@ machine bytes_eq(
 }
 
 // 1:1 port of `atomic/tests.rs`
-machine test_atomic_orderings_and_compare_exchange_schemas()
+public machine test_atomic_orderings_and_compare_exchange_schemas()
     satisfies LanguageCoreTests::run
     crashes? Trap
 {
@@ -138,7 +138,7 @@ machine test_atomic_orderings_and_compare_exchange_schemas()
 }
 
 // Tests for `byte_predicates.omg` and exhaustive 104-entry `float_operations.omg` + 123-entry `builtin_function.omg`
-machine test_byte_predicates_float_ops_and_builtin_functions()
+public machine test_byte_predicates_float_ops_and_builtin_functions()
     satisfies LanguageCoreTests::run
     crashes? Trap
 {
@@ -252,7 +252,7 @@ machine test_byte_predicates_float_ops_and_builtin_functions()
 }
 
 // 1:1 port of `source_semantics/` tests (`callable_contract`, `call_acknowledgement`, `place_root`, `operator_spelling`, `carry_policy`, `logical_filename`)
-machine test_source_semantics_contracts_and_places()
+public machine test_source_semantics_contracts_and_places()
     satisfies LanguageCoreTests::run
     crashes? Trap
 {
@@ -359,7 +359,7 @@ machine test_source_semantics_contracts_and_places()
 }
 
 // Tests for `build_ops.omg` and `bundled_files.omg`
-machine test_build_ops_and_bundled_files()
+public machine test_build_ops_and_bundled_files()
     satisfies LanguageCoreTests::run
     crashes? Trap
 {
@@ -458,7 +458,7 @@ machine test_build_ops_and_bundled_files()
 }
 
 // Tests for `native_arch.omg` and `scratch_registers.omg`
-machine test_native_arch_and_scratch_registers()
+public machine test_native_arch_and_scratch_registers()
     satisfies LanguageCoreTests::run
     crashes? Trap
 {
@@ -531,7 +531,7 @@ machine test_native_arch_and_scratch_registers()
 }
 
 // 1:1 port of `inline_assembly/register_operations/tests.rs` + x86-64 architectural predicates
-machine test_register_operations_and_hardware_contracts()
+public machine test_register_operations_and_hardware_contracts()
     satisfies LanguageCoreTests::run
     crashes? Trap
 {
@@ -613,7 +613,7 @@ machine test_register_operations_and_hardware_contracts()
 }
 
 // Tests for `sealed_intrinsics.omg` CPU hints, cpu_supports, slice native borrows, and wasm_is_target.
-machine test_sealed_intrinsics_cpu_hints_supports_and_slice_borrows()
+public machine test_sealed_intrinsics_cpu_hints_supports_and_slice_borrows()
     satisfies LanguageCoreTests::run
     crashes? Trap
 {
@@ -675,7 +675,7 @@ machine test_sealed_intrinsics_cpu_hints_supports_and_slice_borrows()
 }
 
 // Tests for CPU pause/prefetch/feature-probe register ops, UnsafeAtomSet, and O(1) x86 scratch-view checks.
-machine test_cpu_regops_unsafe_atom_set_and_scratch_views()
+public machine test_cpu_regops_unsafe_atom_set_and_scratch_views()
     satisfies LanguageCoreTests::run
     crashes? Trap
 {

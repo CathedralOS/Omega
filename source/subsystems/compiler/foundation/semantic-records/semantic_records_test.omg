@@ -2434,7 +2434,7 @@ machine check_scalar_address_models()
     require_true(|sc|::SCALAR_CONDITION_PREREQUISITE != |sc|::SCALAR_CONDITION_RESULT);
 }
 
-machine test_packed_selector_assignments(
+public machine test_packed_selector_assignments(
     buffers: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run
@@ -2472,7 +2472,7 @@ public machine test_packed_operations_and_scalar_address_models(
     check_scalar_address_models();
 }
 
-machine test_storage_records_atomic_cell_fail_closed(
+public machine test_storage_records_atomic_cell_fail_closed(
     bufs: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run

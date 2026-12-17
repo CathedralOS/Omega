@@ -76,7 +76,7 @@ machine row_matches(
     }
 }
 
-machine test_independent_rows_keep_input_order_and_canonicalize_each_set(
+public machine test_independent_rows_keep_input_order_and_canonicalize_each_set(
     buffers: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
@@ -99,7 +99,7 @@ machine test_independent_rows_keep_input_order_and_canonicalize_each_set(
     require_true(row_matches(@buffers.ws, 2, @zero[..]));
 }
 
-machine test_staggered_children_keep_earlier_contribution(
+public machine test_staggered_children_keep_earlier_contribution(
     bufs: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
@@ -129,7 +129,7 @@ machine test_staggered_children_keep_earlier_contribution(
     require_true(row_matches(@bufs.ws, 3, @exp2[..]));
 }
 
-machine test_shared_children_and_duplicate_edges(
+public machine test_shared_children_and_duplicate_edges(
     bufs: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
@@ -157,7 +157,7 @@ machine test_shared_children_and_duplicate_edges(
     require_true(row_matches(@bufs.ws, 0, @exp0[..]));
 }
 
-machine test_resolved_edges_leave_each_missing_dependency_outstanding(
+public machine test_resolved_edges_leave_each_missing_dependency_outstanding(
     buffers: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
@@ -189,7 +189,7 @@ machine test_resolved_edges_leave_each_missing_dependency_outstanding(
     require_true(buffers.ws.unresolved_rows[0] == 1u32 && buffers.ws.unresolved_rem[0] == 2u32);
 }
 
-machine test_cycles_missing_and_invalid_dependencies(
+public machine test_cycles_missing_and_invalid_dependencies(
     bufs: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
@@ -222,7 +222,7 @@ machine test_cycles_missing_and_invalid_dependencies(
     require_true(r_oob.status == |rch|::REACH_ERR_INVALID_DEP && r_oob.err_row == 0 && r_oob.err_dep == 1);
 }
 
-machine test_pass_through_chain_aliases_canonical_child_output(
+public machine test_pass_through_chain_aliases_canonical_child_output(
     bufs: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
