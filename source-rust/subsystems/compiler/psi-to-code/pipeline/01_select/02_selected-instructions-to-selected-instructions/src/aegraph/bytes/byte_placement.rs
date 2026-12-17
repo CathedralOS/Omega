@@ -36,28 +36,43 @@ pub(super) struct Placement {
     pub order: Vec<usize>,
 }
 
+const NO_POS: u32 = u32::MAX;
+
 struct Lifetimes {
     vectors: u128,
-    first: Vec<Option<usize>>,
-    limits: Vec<Vec<Option<usize>>>,
+    first: Vec<u32>,
+    limit_offsets: Vec<u32>,
+    limits: Vec<u32>,
 }
 
 impl Lifetimes {
     fn read(graph: &Graph, cutoffs: &str) -> Option<Self> {
-        if graph.classes.len() > u128::BITS as usize {
+        if graph.classes.len() > u128::BITS as usize || graph.roots.len() >= NO_POS as usize {
             return None;
         }
-        let mut first = vec![None; graph.classes.len()];
+        let mut first = vec![NO_POS; graph.classes.len()];
         for (position, &root) in graph.roots.iter().enumerate() {
-            first.get_mut(root)?.get_or_insert(position);
+            let slot = first.get_mut(root)?;
+            if *slot == NO_POS {
+                *slot = position as u32;
+            }
         }
         let mut fields = cutoffs.split(',');
         if !fields.next()?.is_empty() {
             return None;
         }
+        let total_choices = graph
+            .classes
+            .iter()
+            .try_fold(0usize, |acc, choices| acc.checked_add(choices.len()))?;
+        if total_choices >= NO_POS as usize {
+            return None;
+        }
         // The trace carries a cutoff for each alternative, including
         // different external homes for the same proven value.
-        let mut limits = Vec::new();
+        let mut limit_offsets = Vec::with_capacity(graph.classes.len() + 1);
+        limit_offsets.push(0u32);
+        let mut limits = Vec::with_capacity(total_choices);
         let mut vectors = 0u128;
         for (class, choices) in graph.classes.iter().enumerate() {
             let vector = choices.first().is_some_and(vector_result);
@@ -67,33 +82,54 @@ impl Lifetimes {
             if vector {
                 vectors |= 1 << class;
             }
-            let mut row = Vec::new();
             for choice in choices {
                 if choice.name.starts_with("input~") || choice.name.starts_with("vector~") {
                     let limit = fields.next()?.parse::<usize>().ok()?;
                     if limit > graph.roots.len() || !choice.children.is_empty() {
                         return None;
                     }
-                    row.push(Some(limit));
+                    limits.push(limit as u32);
                 } else {
-                    row.push(None);
+                    limits.push(NO_POS);
                 }
             }
-            limits.push(row);
+            limit_offsets.push(limits.len() as u32);
         }
         fields.next().is_none().then_some(Self {
             vectors,
             first,
+            limit_offsets,
             limits,
         })
     }
 
+    #[inline]
     fn vector(&self, class: usize) -> bool {
         self.vectors & (1 << class) != 0
     }
 
-    fn input(&self, plan: &[Option<usize>], class: usize) -> Option<usize> {
-        self.limits[class][plan[class]?]
+    #[inline]
+    fn first_pos(&self, class: usize) -> Option<u32> {
+        let pos = self.first[class];
+        (pos != NO_POS).then_some(pos)
+    }
+
+    #[inline]
+    fn class_limits(&self, class: usize) -> &[u32] {
+        let start = self.limit_offsets[class] as usize;
+        let end = self.limit_offsets[class + 1] as usize;
+        &self.limits[start..end]
+    }
+
+    #[inline]
+    fn limit(&self, class: usize, choice: usize) -> Option<u32> {
+        let value = self.class_limits(class)[choice];
+        (value != NO_POS).then_some(value)
+    }
+
+    #[inline]
+    fn input(&self, plan: &[Option<usize>], class: usize) -> Option<u32> {
+        self.limit(class, plan[class]?)
     }
 }
 
@@ -107,8 +143,8 @@ struct Actions {
     dependencies: Vec<u128>,
     readers: Vec<u128>,
     threatened: Vec<u128>,
-    literals: Vec<Option<(usize, usize)>>,
-    optional_reads: Vec<(usize, usize)>,
+    literals: Vec<(u32, u32)>,
+    optional_reads: Vec<(u8, u8)>,
 }
 
 fn members(mut mask: u128) -> impl Iterator<Item = usize> {
@@ -123,6 +159,12 @@ fn members(mut mask: u128) -> impl Iterator<Item = usize> {
 }
 
 impl Actions {
+    #[inline]
+    fn literal(&self, class: usize) -> Option<(usize, u32)> {
+        let (source, cutoff) = self.literals[class];
+        (source != NO_POS).then_some((source as usize, cutoff))
+    }
+
     fn new(graph: &Graph, plan: &[Option<usize>], times: &Lifetimes) -> Self {
         let mut actions = Self {
             pending: 0,
@@ -131,7 +173,7 @@ impl Actions {
             dependencies: vec![0; plan.len()],
             readers: vec![0; plan.len()],
             threatened: vec![0; plan.len()],
-            literals: vec![None; plan.len()],
+            literals: vec![(NO_POS, NO_POS); plan.len()],
             optional_reads: Vec::new(),
         };
         // The same value can be available from a raw input before its
@@ -140,15 +182,17 @@ impl Actions {
         for (class, &chosen) in plan.iter().enumerate() {
             let Some(index) = chosen else { continue };
             let choice = &graph.classes[class][index];
-            if times.first[class].is_some()
+            if times.first_pos(class).is_some()
                 && choice.children.is_empty()
                 && choice.name.starts_with("Const(")
-            {
-                actions.literals[class] = times.limits[class]
+                && let Some((source, cutoff)) = times
+                    .class_limits(class)
                     .iter()
                     .enumerate()
-                    .filter_map(|(source, &cutoff)| Some((source, cutoff?)))
-                    .max_by_key(|&(_, cutoff)| cutoff);
+                    .filter_map(|(source, &cutoff)| (cutoff != NO_POS).then_some((source, cutoff)))
+                    .max_by_key(|&(_, cutoff)| cutoff)
+            {
+                actions.literals[class] = (source as u32, cutoff);
             }
         }
         for (class, &chosen) in plan.iter().enumerate() {
@@ -156,7 +200,7 @@ impl Actions {
             let bit = 1u128 << class;
             if times.input(plan, class).is_some() {
                 actions.inputs |= bit;
-                if times.first[class].is_none() {
+                if times.first_pos(class).is_none() {
                     continue;
                 }
                 // Before the first copy a consumer can read the raw home.
@@ -168,22 +212,22 @@ impl Actions {
             for &child in &graph.classes[class][index].children {
                 if times.input(plan, child).is_none() {
                     actions.dependencies[class] |= 1 << child;
-                } else if times.first[child].is_none() {
+                } else if times.first_pos(child).is_none() {
                     actions.readers[child] |= bit;
                 }
             }
             for source in members(actions.dependencies[class]) {
-                if actions.literals[source].is_some() {
-                    actions.optional_reads.push((class, source));
+                if actions.literals[source].0 != NO_POS {
+                    actions.optional_reads.push((class as u8, source as u8));
                 }
             }
-            if let Some(position) = times.first[class] {
+            if let Some(position) = times.first_pos(class) {
                 actions.candidates |= bit;
                 for source in 0..plan.len() {
                     if times.vector(source) == times.vector(class)
                         && times
                             .input(plan, source)
-                            .or_else(|| actions.literals[source].map(|(_, cutoff)| cutoff))
+                            .or_else(|| actions.literal(source).map(|(_, cutoff)| cutoff))
                             .is_some_and(|limit| limit <= position)
                     {
                         actions.threatened[class] |= 1 << source;
@@ -200,6 +244,8 @@ impl Actions {
     // Carrying past the last read restores all original dependencies.
     fn next_reads(&mut self) -> bool {
         for &(consumer, source) in &self.optional_reads {
+            let consumer = usize::from(consumer);
+            let source = usize::from(source);
             self.dependencies[consumer] ^= 1 << source;
             self.readers[source] ^= 1 << consumer;
             if self.readers[source] & (1 << consumer) != 0 {
@@ -242,7 +288,13 @@ fn cheapest(
     mut ceiling: u64,
     remaining: &mut usize,
 ) -> Result<Option<(u64, Placement)>, &'static str> {
-    let candidates = members(actions.candidates).collect::<Vec<_>>();
+    let mut candidates = [0u8; 128];
+    let mut cand_len = 0usize;
+    for class in members(actions.candidates) {
+        candidates[cand_len] = class as u8;
+        cand_len += 1;
+    }
+    let mut positions = [0u8; 128];
     let mut order = Vec::with_capacity(actions.dependencies.len());
     // Equal numbers of saves can have different prices across banks.
     // Only stop when no unseen subset can beat the best legal order.
@@ -251,16 +303,18 @@ fn cheapest(
         .map(|class| copy.for_class(vectors & (1 << class) != 0).unwrap_or(1))
         .min()
         .unwrap_or(1);
-    for count in 0..=candidates.len() {
+    for count in 0..=cand_len {
         let floor = count as u64 * u64::from(cheapest_copy);
         if floor >= ceiling {
             break;
         }
-        let mut positions = (0..count).collect::<Vec<_>>();
+        for (slot, pos) in positions[..count].iter_mut().enumerate() {
+            *pos = slot as u8;
+        }
         loop {
-            let saved = positions
-                .iter()
-                .fold(0u128, |mask, &index| mask | (1 << candidates[index]));
+            let saved = positions[..count].iter().fold(0u128, |mask, &index| {
+                mask | (1u128 << candidates[usize::from(index)])
+            });
             let premium = members(saved)
                 .try_fold(0u64, |total, class| {
                     let price = copy.for_class(vectors & (1 << class) != 0)?;
@@ -273,12 +327,11 @@ fn cheapest(
                     break;
                 }
                 if actions.order(saved, &mut order) {
-                    let raw = actions
-                        .literals
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(class, &source)| {
-                            (actions.readers[class] != 0).then_some((class, source?.0))
+                    let raw = (0..actions.literals.len())
+                        .filter_map(|class| {
+                            (actions.readers[class] != 0)
+                                .then(|| actions.literal(class).map(|(source, _)| (class, source)))
+                                .flatten()
                         })
                         .collect();
                     best = Some((
@@ -296,6 +349,8 @@ fn cheapest(
                     // A witness can end the binary counter partway through.
                     // Restore literal dependencies for the next subset.
                     for &(consumer, source) in &actions.optional_reads {
+                        let consumer = usize::from(consumer);
+                        let source = usize::from(source);
                         actions.dependencies[consumer] |= 1 << source;
                         actions.readers[source] &= !(1 << consumer);
                     }
@@ -307,7 +362,7 @@ fn cheapest(
             }
             let Some(pivot) = (0..count)
                 .rev()
-                .find(|&index| positions[index] < candidates.len() - count + index)
+                .find(|&index| usize::from(positions[index]) < cand_len - count + index)
             else {
                 break;
             };
@@ -331,46 +386,52 @@ fn check(
     placement: &Placement,
 ) -> bool {
     let plan = &answer.plan;
+    if plan.len() > u128::BITS as usize {
+        return false;
+    }
     let Ok(bytes) = verify(graph, plan) else {
         return false;
     };
     let mut actual = bytes;
-    let mut written = vec![false; plan.len()];
-    let mut saved = vec![false; plan.len()];
-    let mut raw = (0..plan.len())
-        .map(|class| times.input(plan, class))
-        .collect::<Vec<_>>();
+    let mut written = 0u128;
+    let mut saved = 0u128;
+    let mut raw = [NO_POS; 128];
+    for (class, slot) in raw[..plan.len()].iter_mut().enumerate() {
+        *slot = times.input(plan, class).unwrap_or(NO_POS);
+    }
     for &(class, source) in &placement.raw {
         let Some(&Some(index)) = plan.get(class) else {
             return false;
         };
         let literal = &graph.classes[class][index];
-        if times.first[class].is_none()
+        if times.first_pos(class).is_none()
             || !literal.name.starts_with("Const(")
             || !literal.children.is_empty()
             || !graph.classes[class]
                 .get(source)
                 .is_some_and(|choice| choice.name.starts_with("input~"))
-            || raw[class].is_some()
+            || raw[class] != NO_POS
         {
             return false;
         }
-        raw[class] = times.limits[class][source];
+        raw[class] = times.class_limits(class)[source];
     }
     for &class in &placement.saved {
-        if class >= plan.len()
-            || plan[class].is_none()
-            || std::mem::replace(&mut saved[class], true)
-        {
+        if class >= plan.len() || plan[class].is_none() {
             return false;
         }
+        let bit = 1u128 << class;
+        if (saved & bit) != 0 {
+            return false;
+        }
+        saved |= bit;
         let Some(price) = copy.for_class(times.vector(class)) else {
             return false;
         };
         actual += u64::from(price);
         if times.input(plan, class).is_some() {
-            written[class] = true;
-        } else if times.first[class].is_none() {
+            written |= bit;
+        } else if times.first_pos(class).is_none() {
             return false;
         }
     }
@@ -381,37 +442,39 @@ fn check(
         let Some(&Some(index)) = plan.get(class) else {
             return false;
         };
-        if written[class] {
+        let bit = 1u128 << class;
+        if (written & bit) != 0 {
             return false;
         }
         if times.input(plan, class).is_some() {
-            if raw[class].is_none() || times.first[class].is_none() {
+            if raw[class] == NO_POS || times.first_pos(class).is_none() {
                 return false;
             }
         } else if graph.classes[class][index]
             .children
             .iter()
-            .any(|&source| !written[source] && raw[source].is_none())
+            .any(|&source| (written & (1u128 << source)) == 0 && raw[source] == NO_POS)
         {
             return false;
         }
-        written[class] = true;
-        if !saved[class]
-            && let Some(position) = times.first[class]
+        written |= bit;
+        if (saved & bit) == 0
+            && let Some(position) = times.first_pos(class)
         {
-            for (source, cutoff) in raw.iter_mut().enumerate() {
+            for (source, cutoff) in raw[..plan.len()].iter_mut().enumerate() {
                 if times.vector(source) == times.vector(class)
-                    && cutoff.is_some_and(|limit| limit <= position)
+                    && *cutoff != NO_POS
+                    && *cutoff <= position
                 {
-                    *cutoff = None;
+                    *cutoff = NO_POS;
                 }
             }
         }
     }
     plan.iter().enumerate().all(|(class, choice)| {
         choice.is_none()
-            || written[class]
-            || (times.input(plan, class).is_some() && times.first[class].is_none())
+            || (written & (1u128 << class)) != 0
+            || (times.input(plan, class).is_some() && times.first_pos(class).is_none())
     })
 }
 
