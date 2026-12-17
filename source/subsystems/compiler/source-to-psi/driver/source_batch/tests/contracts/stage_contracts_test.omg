@@ -1,0 +1,57 @@
+use {stage06_proof_arithmetic}/ranges.omg as s06_ranges;
+use {source_to_psi_driver}/source_to_psi_driver.omg as s2p_drv;
+use {stage01_assembly_and_signatures}/assembly_contracts.omg as s01_asm;
+use {stage01_destructuring_and_local_data}/destructuring_and_local_data.omg as s01_dld;
+use {source_parser_patterns}/patterns_entrypoints.omg as s01_pat;
+use {stage01_signature_clauses_and_facts}/signature_clauses_and_facts.omg as s01_sig;
+use {stage04_const_value_substitution}/const_value_substitution.omg as s04_cvs;
+use {stage05_typing_types}/type_truth.omg as s05_tt;
+
+public trait SubpackageEntrypointsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_source_to_psi_subpackage_entrypoints()
+    satisfies SubpackageEntrypointsTests::run
+    crashes? Trap
+{
+    require_true(|s2p_drv|::source_to_psi_driver_ready());
+    let good: |s2p_drv|::SourceToPsiDriverEnvelopeResult = |s2p_drv|::validate_source_to_psi_driver_envelope(1, 4);
+    require_true(good.status == |s2p_drv|::DRIVER_OK && good.paging_valid && good.checked_subpackages == 27);
+    let bad: |s2p_drv|::SourceToPsiDriverEnvelopeResult = |s2p_drv|::validate_source_to_psi_driver_envelope(0, 4);
+    require_true(bad.status == |s2p_drv|::DRIVER_ERR_PAGING && !bad.paging_valid);
+
+    require_true(|s01_asm|::classify_assembly_clause_word("requires") == |s01_asm|::ASSEMBLY_CLAUSE_REQUIRES);
+    require_true(|s01_asm|::classify_assembly_clause_word("unknown") == |s01_asm|::ASSEMBLY_CLAUSE_OTHER);
+    let empty_kinds: [u8; 2] = [0u8, 0u8];
+    require_true(!|s01_dld|::opens_proof_output_binding(@empty_kinds[..], 0));
+    require_true(!|s01_pat|::pat_opens_proof_output_binding(@empty_kinds[..], 0));
+    let clauses: |s01_sig|::SignatureClausesSummary = |s01_sig|::empty_signature_clauses(42);
+    require_true(clauses.status == |s01_sig|::SIGNATURE_STATUS_OK && clauses.end_index == 42);
+
+    let sum: |s04_cvs|::ConstIntEvalOutcome = |s04_cvs|::evaluate_exact_const_binary_u64(|s04_cvs|::BINOP_ADD, 10, 15, 255);
+    let overflow: |s04_cvs|::ConstIntEvalOutcome = |s04_cvs|::evaluate_exact_const_binary_u64(|s04_cvs|::BINOP_ADD, 250, 15, 255);
+    require_true(sum.status == |s04_cvs|::EVAL_VALUE && sum.value == 25);
+    require_true(overflow.status == |s04_cvs|::EVAL_REJECTED_RANGE);
+
+    let yes: u8 = |s05_tt|::TRUTH_KNOWN_TRUE;
+    let no: u8 = |s05_tt|::TRUTH_KNOWN_FALSE;
+    require_true(|s05_tt|::truth_and(yes, |s05_tt|::truth_not(no)) == yes);
+    require_true(|s05_tt|::truth_and(yes, |s05_tt|::truth_not(yes)) == no);
+    require_true(|s06_ranges|::varying_low_bits_mask(8, 11) == 3);
+    require_true(|s06_ranges|::varying_low_bits_mask(9, 9) == 0);
+}
