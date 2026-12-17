@@ -1,7 +1,6 @@
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
-use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
 use declaration_lookup.omg as declarations;
 use resolve_syntax.omg as resolver;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -834,7 +833,7 @@ public machine test_standard_builtins_and_conformance_member_lookup()
     require_ok(bad_sym == 0u32 && resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
 }
 
-public machine test_const_generic_call_arguments_and_builtin_nat_ranking_views()
+public machine test_const_generic_call_arguments_and_unimported_nat_rankings()
     satisfies ResolveSyntaxTests::run
     crashes? Trap
 {
@@ -914,28 +913,13 @@ public machine test_const_generic_call_arguments_and_builtin_nat_ranking_views()
             _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(2), |rside|::ROOT_SYMBOL, @mutable resolved);
             require_ok(|resolver|::is_ok(@resolved) && resolved.static_syms[1] == |rside|::SYMBOL_NONE);
 
-            // Built-in canonical Nat ranking views resolve when not shadowed; unknown views stay Unresolved.
+            // A catalog spelling alone cannot supply a natural ranking declaration.
             |declarations|::resolve_ranking_view(source, @tables, make_span(2, 2), apply_sym, @mutable resolved);
-            require_ok(
-                match resolved.ranking_views[apply_slot] {
-                    |rside|::RankingViewSelection::Builtin { view_id } -> view_id == |catalog|::RANKING_VIEW_NAT_BOUNDED_DISTANCE,
-                    _ -> false
-                }
-            );
+            require_ok(resolved.ranking_views[apply_slot] in |rside|::RankingViewSelection::Unresolved);
             |declarations|::resolve_ranking_view(source, @tables, make_span(4, 2), apply_sym, @mutable resolved);
-            require_ok(
-                match resolved.ranking_views[apply_slot] {
-                    |rside|::RankingViewSelection::Builtin { view_id } -> view_id == |catalog|::RANKING_VIEW_NAT_INCREASING_TO,
-                    _ -> false
-                }
-            );
+            require_ok(resolved.ranking_views[apply_slot] in |rside|::RankingViewSelection::Unresolved);
             |declarations|::resolve_ranking_view(source, @tables, make_span(6, 2), apply_sym, @mutable resolved);
-            require_ok(
-                match resolved.ranking_views[apply_slot] {
-                    |rside|::RankingViewSelection::Builtin { view_id } -> view_id == |catalog|::RANKING_VIEW_NAT_DESCENDING,
-                    _ -> false
-                }
-            );
+            require_ok(resolved.ranking_views[apply_slot] in |rside|::RankingViewSelection::Unresolved);
             |declarations|::resolve_ranking_view(source, @tables, make_span(8, 2), apply_sym, @mutable resolved);
             require_ok(resolved.ranking_views[apply_slot] in |rside|::RankingViewSelection::Unresolved);
         }
@@ -1851,4 +1835,42 @@ public machine test_const_generic_conformance_receiver_requirement_calls()
     resolved.refusal.kind = |resolver|::REFUSAL_NONE;
     let non_trait_sym: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(5u64), apply_sym, @mutable resolved);
     require_ok(non_trait_sym != combine_sym);
+}
+
+public machine test_fixed_array_domain_identity_uses_literal_extent()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "u8 Visible";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    tables.type_references.names[0] = make_ident(0, 2);
+    tables.type_references.used = 1;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(0, 1),.. } };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::FixedArray {
+        element_type: make_handle(0),
+        length: |types|::FixedArrayLength::Literal { value: 16 }
+    };
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::FixedArray {
+        element_type: make_handle(0),
+        length: |types|::FixedArrayLength::Literal { value: 4 }
+    };
+    tables.type_references.count = 3;
+    let member: |ids|::Identifier = make_ident(3, 10);
+    mutable domain: |decl|::DomainDefinition = |decl|::DomainDefinition {
+        target_type: make_handle(1),
+        name: |ids|::ident_new_owned(@mutable tables.type_references.generated_names, "[u8; N]::Visible", member.source_span),
+        ..
+    };
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    let long: u32 = |resolver|::index_domain_declaration(source, @tables, domain, 0, @mutable resolved);
+    domain.target_type = make_handle(2);
+    let short: u32 = |resolver|::index_domain_declaration(source, @tables, domain, 1, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved) && long != 0 && short != 0 && long != short);
+    let name: u32 = |declarations|::array_domain_name(source, @tables, make_handle(1), member, false, @mutable resolved);
+    require_ok(|rside|::find_direct_child_in_namespace(@resolved, |rside|::ROOT_SYMBOL, name, |rside|::NS_DOMAIN) == long);
+    _ = |resolver|::index_domain_declaration(source, @tables, domain, 2, @mutable resolved);
+    require_ok(resolved.refusal.kind == |rside|::REFUSAL_DUPLICATE_DECLARATION);
 }
