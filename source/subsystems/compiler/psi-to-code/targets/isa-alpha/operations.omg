@@ -1254,7 +1254,8 @@ machine calculate(
                     let shift_imm: bool = code == |selected|::SEL_OP_SHL_RI || code == |selected|::SEL_OP_SHR_U_RI || code == |selected|::SEL_OP_SHR_S_RI
                         || code == |selected|::SEL_OP_ROR_RI;
                     let immediate: bool = code == |selected|::SEL_OP_ALPHA_COMPARE_RI || code == |selected|::SEL_OP_ADD_RI || code == |selected|::SEL_OP_SUB_RI
-                        || code == |selected|::SEL_OP_MUL_RI || code == |selected|::SEL_OP_OR_RI || code == |selected|::SEL_OP_XOR_RI;
+                        || code == |selected|::SEL_OP_MUL_RI || code == |selected|::SEL_OP_AND_RI || code == |selected|::SEL_OP_AND_MASK || code == |selected|::SEL_OP_OR_RI
+                        || code == |selected|::SEL_OP_XOR_RI;
                     let ready: bool = match {
                         trap_unary -> op.source_right_preg == |bound|::PHYS_REG_NONE && op.source_right_spill_slot == |bound|::SPILL_SLOT_NONE,
                         shift_imm ->
@@ -1279,6 +1280,10 @@ machine calculate(
                         code == |selected|::SEL_OP_TRAPPING_INTEGER -> trapping_integer(t, out, op.trapping),
                         code == |selected|::SEL_OP_DIV_RR || code == |selected|::SEL_OP_REM_RR ->
                             div_rem(t, out, code == |selected|::SEL_OP_REM_RR, op.auxiliary_kind),
+                        code == |selected|::SEL_OP_AND_RR || code == |selected|::SEL_OP_AND_RI || code == |selected|::SEL_OP_AND_MASK -> {
+                            bitwise_64(t, out, 0u8);
+                            true
+                        },
                         code == |selected|::SEL_OP_OR_RR || code == |selected|::SEL_OP_OR_RI -> {
                             bitwise_64(t, out, 1u8);
                             true
