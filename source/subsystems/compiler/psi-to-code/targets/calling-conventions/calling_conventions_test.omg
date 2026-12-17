@@ -1828,9 +1828,25 @@ machine test_alpha_call_registers_and_preservation(
     assert_true(validate(bufs, ok, @args[..8]) == |cpe|::PLAN_ERR_ALPHA_CLOBBER);
     assert_true(evaluate(bufs, @args[..], word, 246).error == |cpe|::PLAN_ERR_ALPHA_ARGUMENT_COUNT);
     assert_true(evaluate(bufs, @args[..8], word, 245).error == |cpe|::PLAN_ERR_BUFFER_OVERFLOW);
-    assert_true(evaluate(bufs, @args[..1], |voc|::shape_integer(16, 8), 246).error == |cpe|::PLAN_ERR_ALPHA_WORD);
+    assert_true(evaluate(bufs, @args[..1], |voc|::shape_float(8), 246).error == |cpe|::PLAN_ERR_ALPHA_WORD);
     let floats: [|voc|::ValueShape; 1] = [|voc|::shape_float(8)];
     assert_true(evaluate(bufs, @floats[..], word, 246).error == |cpe|::PLAN_ERR_ALPHA_WORD);
+    let agg_params: [|voc|::ValueShape; 3] = [
+        |voc|::shape_integer(16, 8),
+        |voc|::shape_integer(24, 16),
+        |voc|::shape_integer(4, 4)
+    ];
+    let agg_ok: |cpe|::CallPlanSummary = evaluate(bufs, @agg_params[..], |voc|::shape_integer(24, 8), 246);
+    assert_true(agg_ok.error == |cpe|::PLAN_OK && agg_ok.param_count == 3 && agg_ok.loc_count == 4);
+    assert_true(bufs.locs_out[0].kind == |voc|::LOC_INDIRECT && bufs.locs_out[0].pointer_kind == |voc|::INDIR_PTR_REGISTER && bufs.locs_out[0].has_copy_stack_offset
+        && bufs.locs_out[0].copy_stack_byte_offset == 0 && bufs.locs_out[0].byte_size == 16 && |voc|::reg_eq(bufs.locs_out[0].register, |na|::reg_alpha(16)));
+    assert_true(bufs.locs_out[1].kind == |voc|::LOC_INDIRECT && bufs.locs_out[1].pointer_kind == |voc|::INDIR_PTR_REGISTER && bufs.locs_out[1].has_copy_stack_offset
+        && bufs.locs_out[1].copy_stack_byte_offset == 16 && bufs.locs_out[1].byte_size == 24 && |voc|::reg_eq(bufs.locs_out[1].register, |na|::reg_alpha(17)));
+    assert_true(bufs.locs_out[2].kind == |voc|::LOC_REGISTER && |voc|::reg_eq(bufs.locs_out[2].register, |na|::reg_alpha(18)));
+    assert_true(bufs.locs_out[3].kind == |voc|::LOC_INDIRECT && bufs.locs_out[3].pointer_kind == |voc|::INDIR_PTR_REGISTER && !bufs.locs_out[3].has_copy_stack_offset
+        && bufs.locs_out[3].byte_size == 24 && |voc|::reg_eq(bufs.locs_out[3].register, |na|::reg_alpha(0)));
+    bufs.locs_out[3].register = |na|::reg_alpha(16);
+    assert_true(validate_slice(bufs, agg_ok, @agg_params[..], 3, 4) == |cpe|::PLAN_ERR_ALPHA_REGISTER);
     let borrowed: [|voc|::ValueShape; 4] = [
         |voc|::shape_borrowed_reference(24, 8),
         |voc|::shape_integer(4, 4),
