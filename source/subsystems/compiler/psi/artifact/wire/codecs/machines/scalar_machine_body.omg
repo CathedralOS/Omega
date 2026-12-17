@@ -1264,7 +1264,10 @@ machine read_membership(
                 !home.live || !key.ok || key.value == 0 || item.case_id != key.value -> false,
                 _ -> {
                     op.kind = BOOLEAN_CONSTANT;
-                    op.constant = (key.value == locals.selected_case) as u64;
+                    op.constant = match key.value == locals.selected_case {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
                     locals.ordered = true;
                     true
                 }
@@ -2889,7 +2892,10 @@ public machine record_signature_matches(
             };
             let region: [u8; 30] = ",region(owner(schema),ordinal(";
             let close: [u8; 3] = ")))";
-            let digits: u64 = 1 + ((parameter.region >= 10) as u64);
+            let digits: u64 = match parameter.region >= 10 {
+                true -> 2u64,
+                false -> 1u64
+            };
             let suffix: u64 = region.length + digits + close.length;
             let ordinal: [u8; 2] = [
                 48u8 + (parameter.region / 10u8),
@@ -4386,7 +4392,7 @@ public machine read_with_records(
         !native_admission && locals.count != 0 -> body,
         !field_layout(@locals, @mutable body.layout, 0) -> body,
         !read_formations(bytes, @mutable pos, sites, machine_id, @mutable tails) || !empty_lists(bytes, @mutable pos, 3) -> body,
-        !read_blocks(@mutable locals, bytes, @mutable pos, operations, sites, arguments, table, @mutable body) || locals.established +| ((locals.result_place != 0) as u64) != locals.count || !|sets|::empty(locals.roots) ->
+        !read_blocks(@mutable locals, bytes, @mutable pos, operations, sites, arguments, table, @mutable body) || locals.established +| match locals.result_place != 0 { true -> 1u64, false -> 0u64 } != locals.count || !|sets|::empty(locals.roots) ->
             body,
         locals.ordered && !ordered_homes(table, body.first_block, body.entry_block, body.block_count) -> body,
         !signature(bytes, identities, @mutable pos, decl_start, decl_end, parameter_types, parameters, @table.records, @locals, records, @mutable body) -> body,

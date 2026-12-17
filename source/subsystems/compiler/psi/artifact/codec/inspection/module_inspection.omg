@@ -117,7 +117,8 @@ public machine read_indexed(
     tables: @mutable |catalog|::ModuleCatalogTables,
     goals: @mutable [|evidence|::GoalLink]
 ) -> ModuleInspection {
-    match |records|::read_with_declarations(bytes, limits, identities, declaration_scratch, metadata, goals) {
+    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(bytes, limits, identities, declaration_scratch, metadata, goals);
+    match inspection_records {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
             let start: u64 = layout.sections.semantic_start;
             let len: u64 = layout.sections.semantic_len;
@@ -164,7 +165,7 @@ public machine read_indexed(
                 }
             }
         },
-        reason -> ModuleInspection::RecordRefusal { reason: reason }
+        _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
     }
 }
 

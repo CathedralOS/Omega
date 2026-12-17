@@ -11409,10 +11409,19 @@ machine encode_semantic_module(
                             _ -> 0u8
                         };
                         let eval_tail: [u8; 16] = [
-                            spec.may_suspend as u8,
-                            spec.may_block as u8,
+                            match spec.may_suspend {
+                                true -> 1u8,
+                                false -> 0u8
+                            },
+                            match spec.may_block {
+                                true -> 1u8,
+                                false -> 0u8
+                            },
                             local_terminates,
-                            (spec.contract_require_count != 0) as u8,
+                            match spec.contract_require_count != 0 {
+                                true -> 1u8,
+                                false -> 0u8
+                            },
                             0u8,
                             0u8,
                             1u8,
@@ -11478,7 +11487,11 @@ machine encode_semantic_module(
     {
         let owner_flags: @[u64] = @scratch.obligation_owners[..input.machine_count];
         let owners: u64 = owner_count(owner_flags, 0, 0);
-        let flags: [u8; 2] = [(owners != 0) as u8, 0u8];
+        let has_owners: u8 = match owners != 0 {
+            true -> 1u8,
+            false -> 0u8
+        };
+        let flags: [u8; 2] = [has_owners, 0u8];
         let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], offset, @flags[..]);
         let w1: |codec_bytes|::WriteResult = match w0.ok {
             true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w0.next_pos, input.machine_count as u32),
@@ -12670,8 +12683,14 @@ machine encode_semantic_module(
                         };
                         // Suspension, blocking and termination with an empty premise list.
                         mutable tail: [u8; 7];
-                        tail[0] = spec.may_suspend as u8;
-                        tail[1] = spec.may_block as u8;
+                        tail[0] = match spec.may_suspend {
+                            true -> 1u8,
+                            false -> 0u8
+                        };
+                        tail[1] = match spec.may_block {
+                            true -> 1u8,
+                            false -> 0u8
+                        };
                         let length: u64 = match spec.promises.termination || spec.derived_termination {
                             true -> {
                                 tail[2] = 1u8;
@@ -15101,16 +15120,28 @@ machine encode_semantic_module(
                 let crashes: |codec_bytes|::WriteResult = |scalar|::write_crash_routes(out, crashes_present, promises.crash_mask);
                 // Fields 13..20: declared_suspension, declared_blocking, must_{suspend,block,crash},
                 // published_may_{suspend,block}, closed_reach_application (absent).
+                let may_suspend_byte: u8 = match spec.may_suspend {
+                    true -> 1u8,
+                    false -> 0u8
+                };
+                let may_block_byte: u8 = match spec.may_block {
+                    true -> 1u8,
+                    false -> 0u8
+                };
+                let declared_must_crash_byte: u8 = match spec.declared_must_crash {
+                    true -> 1u8,
+                    false -> 0u8
+                };
                 let effects: [u8; 10] = [
                     1u8,
-                    spec.may_suspend as u8,
+                    may_suspend_byte,
                     1u8,
-                    spec.may_block as u8,
+                    may_block_byte,
                     0u8,
                     0u8,
-                    spec.declared_must_crash as u8,
-                    spec.may_suspend as u8,
-                    spec.may_block as u8,
+                    declared_must_crash_byte,
+                    may_suspend_byte,
+                    may_block_byte,
                     0u8
                 ];
                 let fx: |codec_bytes|::WriteResult = match crashes.ok {
