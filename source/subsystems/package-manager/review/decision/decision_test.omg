@@ -6,6 +6,7 @@ use decision.omg as dec;
 use compare.omg as cmp;
 use paths.omg as pth;
 use document.omg as doc;
+use decision_entrypoints.omg as de;
 
 public data ReviewDecisionTestBufs {
     pad: u64;
@@ -520,4 +521,21 @@ public machine test_streaming_review_document_recovery(
     |doc|::verify_streaming_choice(@mutable extra_verifier, extra_line_doc, "decision row 2a ", row_subject);
     let extra_result: |doc|::DocumentRecoveryResult = |doc|::finish_streaming_recovery(@extra_verifier, extra_line_doc, fingerprint, @subject_specs[..]);
     require_true(extra_result.status == |doc|::DOC_ERR_CHANGED_FINDINGS);
+}
+
+public machine test_wired_review_decision_subpackages(
+    bufs: @mutable ReviewDecisionTestBufs
+)
+    satisfies PackageReviewDecisionTests::run
+    crashes? Trap
+{
+    bufs.pad = 0u64;
+
+    // 1. policy-decisions-and-bindings
+    require_true(|de|::dec_candidate_permission_action(true, 0u8, 1u8) == 1u8);
+    require_true(|de|::dec_candidate_permission_action(false, 0u8, 1u8) == 2u8);
+
+    // 2. policy-report-summary
+    require_true(|de|::dec_classify_native_execution(true, true) == 3u8);
+    require_true(|de|::dec_classify_native_execution(false, false) == 0u8);
 }

@@ -1,0 +1,23 @@
+// Parent facade wiring both `package-manager/review/candidate` child subpackages
+// (`candidate-errors-and-timings`, `candidate-review-and-roster`) into
+// `package_manager_review_candidate`.
+
+use {pm_candidate_errors_and_timings}/candidate_errors_and_timings.omg as cand_err;
+use {pm_candidate_review_and_roster}/candidate_review_and_roster.omg as cand_ros;
+
+public machine cand_has_non_empty_accounting(
+    receipt_count: u64
+) -> bool {
+    |cand_err|::has_non_empty_accounting(receipt_count)
+}
+
+public machine cand_build_activation_admitted_status(
+    has_execution_profile: bool,
+    masks: @[u8],
+    package_count: u64
+) -> u8
+    requires package_count <= masks.length
+{
+    let res: |cand_ros|::AdmitResult = |cand_ros|::check_build_activation_admitted(has_execution_profile, masks, package_count);
+    res.status
+}

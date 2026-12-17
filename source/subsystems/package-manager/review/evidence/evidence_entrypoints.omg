@@ -1,0 +1,36 @@
+// Parent facade wiring all 4 direct `package-manager/review/evidence` child subpackages
+// (`calling-and-signatures`, `membership-and-acceptance`, `recovery-framing`,
+// `rows-and-text`) into `review_evidence`.
+
+use {review_evidence_calling_and_signatures}/review_evidence_calling_and_signatures.omg as ev_call;
+use {pm_review_evidence_membership_and_acceptance}/review_evidence_membership_and_acceptance.omg as ev_mem;
+use {pm_review_evidence_recovery_framing}/review_evidence_recovery_framing.omg as ev_rec;
+use {pm_review_evidence_rows_and_text}/review_evidence_rows_and_text.omg as ev_rows;
+
+public machine ev_keys_unique_u64(
+    keys: @[u64]
+) -> bool {
+    let res: |ev_call|::UniqueKeyScanResult = |ev_call|::keys_are_unique_u64(keys);
+    res.unique
+}
+
+public machine ev_parse_canonical_u32_ordinal(
+    buf: @[u8]
+) -> bool {
+    |ev_mem|::parse_canonical_u32_ordinal(buf)
+}
+
+public machine ev_bound_max_depth(
+    requested_depth: u64
+) -> u64 {
+    mutable lim: |ev_rec|::RecoveryLimits = |ev_rec|::default_limits();
+    lim.maximum_depth = requested_depth;
+    let bounded: |ev_rec|::RecoveryLimits = |ev_rec|::bound_limits(lim);
+    bounded.maximum_depth
+}
+
+public machine ev_is_valid_row_kind_tag(
+    tag: u8
+) -> bool {
+    |ev_rows|::is_valid_row_kind_tag(tag)
+}
