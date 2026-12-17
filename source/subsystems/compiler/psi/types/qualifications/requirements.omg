@@ -525,3 +525,559 @@ public machine content_independent_memberships(
             }
     }
 }
+
+public const DEP_NONE: u32 = 4294967295u32;
+public const REQ_SOLVE_OK: u8 = 0u8;
+public const REQ_SOLVE_ERR_CAPACITY: u8 = 1u8;
+
+public data DomainKeyIndex [copy] {
+    carrier: u64;
+    semantic_domain: u64;
+    position: u32;
+}
+
+public data DependentEdgeNode [copy] {
+    dependent: u32;
+    next_node: u32;
+}
+
+public data RequirementsSatisfyResult [copy] {
+    status: u8;
+    row_count: u64;
+    edge_count: u64;
+}
+
+machine key_index_less(
+    a: DomainKeyIndex,
+    b: DomainKeyIndex
+) -> bool {
+    a.carrier < b.carrier || (a.carrier == b.carrier && (a.semantic_domain < b.semantic_domain || (a.semantic_domain == b.semantic_domain && a.position < b.position)))
+}
+
+machine key_pair_eq(
+    a: DomainKeyIndex,
+    carrier: u64,
+    semantic_domain: u64
+) -> bool {
+    a.carrier == carrier && a.semantic_domain == semantic_domain
+}
+
+machine key_pair_less(
+    a: DomainKeyIndex,
+    carrier: u64,
+    semantic_domain: u64
+) -> bool {
+    a.carrier < carrier || (a.carrier == carrier && a.semantic_domain < semantic_domain)
+}
+
+machine sort_key_index(
+    entries: @mutable [DomainKeyIndex],
+    count: u64
+)
+    requires count <= entries.length && count < 4294967295u64
+{
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            build_heap(entries, count, count / 2u64);
+            drain_heap(entries, count);
+        }
+    }
+
+    machine sift_down(
+        arr: @mutable [DomainKeyIndex],
+        heap_len: u64,
+        root: u64,
+        steps: u64
+    )
+        requires heap_len <= arr.length && heap_len < 4294967295u64 && root < heap_len
+        terminates by steps
+    {
+        let left: u64 = root + root + 1u64;
+        transition steps > 0u64 && left < heap_len {
+            false -> {},
+            true -> {
+                let right: u64 = left + 1u64;
+                let largest: u64 = match right < heap_len {
+                    true ->
+                        match key_index_less(arr[left], arr[right]) {
+                            true -> right,
+                            false -> left
+                        },
+                    false -> left
+                };
+                transition key_index_less(arr[root], arr[largest]) {
+                    false -> {},
+                    true -> {
+                        let tmp: DomainKeyIndex = arr[root];
+                        arr[root] = arr[largest];
+                        arr[largest] = tmp;
+                        sift_down(arr, heap_len, largest, steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_heap(
+        arr: @mutable [DomainKeyIndex],
+        len: u64,
+        remaining: u64
+    )
+        requires len <= arr.length && len < 4294967295u64 && remaining <= len
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> {},
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                sift_down(arr, len, idx, len);
+                build_heap(arr, len, idx)
+            }
+        }
+    }
+
+    machine drain_heap(
+        arr: @mutable [DomainKeyIndex],
+        heap_len: u64
+    )
+        requires heap_len <= arr.length && heap_len < 4294967295u64
+        terminates by heap_len
+    {
+        transition heap_len > 1u64 {
+            false -> {},
+            true -> {
+                let last: u64 = heap_len - 1u64;
+                let tmp: DomainKeyIndex = arr[0u64];
+                arr[0u64] = arr[last];
+                arr[last] = tmp;
+                sift_down(arr, last, 0u64, last);
+                drain_heap(arr, last)
+            }
+        }
+    }
+}
+
+machine find_unique_key(
+    entries: @[DomainKeyIndex],
+    count: u64,
+    carrier: u64,
+    semantic_domain: u64
+) -> u64
+    requires count <= entries.length
+    ensures result <= count
+{
+    let pos: u64 = bsearch_key(entries, count, carrier, semantic_domain, 0u64, count, count);
+    transition pos < count {
+        false -> count,
+        true -> {
+            let dup_prev: bool = pos > 0u64 && key_pair_eq(entries[pos - 1u64], carrier, semantic_domain);
+            let dup_next: bool = pos + 1u64 < count && key_pair_eq(entries[pos + 1u64], carrier, semantic_domain);
+            match dup_prev || dup_next {
+                true -> count,
+                false -> pos
+            }
+        }
+    }
+
+    machine bsearch_key(
+        arr: @[DomainKeyIndex],
+        limit: u64,
+        c: u64,
+        d: u64,
+        lo: u64,
+        hi: u64,
+        steps: u64
+    ) -> u64
+        requires limit <= arr.length && lo <= hi && hi <= limit
+        ensures result <= limit
+        terminates by steps
+    {
+        transition steps > 0u64 && lo < hi {
+            false -> limit,
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let cur: DomainKeyIndex = arr[mid];
+                transition key_pair_eq(cur, c, d) {
+                    true -> mid,
+                    false ->
+                        match key_pair_less(cur, c, d) {
+                            true -> bsearch_key(arr, limit, c, d, mid + 1u64, hi, steps - 1u64),
+                            false -> bsearch_key(arr, limit, c, d, lo, mid, steps - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Flat intrusive-`u32` Kahn topological solver mirroring Rust `requirements_satisfy` 1:1.
+// Unbounded by the legacy 32-node `domain_closure` limit; runs in O((V + E) log V)
+// over caller-supplied slices and fails closed with `REQ_SOLVE_ERR_CAPACITY` if any
+// scratch slice is undersized.
+public machine requirements_satisfy_u32(
+    rows: @[|q|::StructuralDomainDecl],
+    row_count: u64,
+    required_pool: @[u64],
+    local_ok: @[bool],
+    key_index: @mutable [DomainKeyIndex],
+    remaining: @mutable [u32],
+    dep_head: @mutable [u32],
+    dep_nodes: @mutable [DependentEdgeNode],
+    pending: @mutable [u32],
+    answers: @mutable [bool]
+) -> RequirementsSatisfyResult {
+    let slices_ok: bool = row_count <= rows.length && row_count < 4294967295u64 && row_count <= local_ok.length && row_count <= key_index.length
+        && row_count <= remaining.length && row_count <= dep_head.length && row_count <= pending.length && row_count <= answers.length;
+    transition slices_ok {
+        false -> RequirementsSatisfyResult {
+                status: REQ_SOLVE_ERR_CAPACITY,
+                row_count: 0u64,
+                edge_count: 0u64
+            },
+        true -> {
+            transition row_count == 0u64 {
+                true -> RequirementsSatisfyResult { status: REQ_SOLVE_OK, row_count: 0u64, edge_count: 0u64 },
+                false -> {
+                    init_rows_loop(rows, row_count, local_ok, key_index, remaining, dep_head, answers, 0u64);
+                    sort_key_index(key_index, row_count);
+                    mark_dup_keys_loop(@key_index[..], row_count, answers, 1u64);
+                    mutable edge_count: u64 = 0u64;
+                    let edges_ok: bool = build_dep_graph_loop(
+                        rows,
+                        row_count,
+                        required_pool,
+                        @key_index[..],
+                        remaining,
+                        dep_head,
+                        dep_nodes,
+                        answers,
+                        @mutable edge_count,
+                        0u64
+                    );
+                    transition edges_ok {
+                        false -> RequirementsSatisfyResult {
+                                status: REQ_SOLVE_ERR_CAPACITY,
+                                row_count: row_count,
+                                edge_count: edge_count
+                            },
+                        true -> {
+                            let seed_len: u64 = seed_pending_loop(@remaining[..], row_count, pending, 0u64, 0u64);
+                            transition edge_count <= dep_nodes.length {
+                                false -> RequirementsSatisfyResult {
+                                        status: REQ_SOLVE_ERR_CAPACITY,
+                                        row_count: row_count,
+                                        edge_count: edge_count
+                                    },
+                                true -> {
+                                    kahn_pop_loop(row_count, @dep_head[..], @dep_nodes[..], edge_count, remaining, pending, answers, seed_len, row_count);
+                                    finalize_answers_loop(@remaining[..], row_count, answers, 0u64);
+                                    RequirementsSatisfyResult {
+                                        status: REQ_SOLVE_OK,
+                                        row_count: row_count,
+                                        edge_count: edge_count
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine init_rows_loop(
+        decls: @[|q|::StructuralDomainDecl],
+        count: u64,
+        loc: @[bool],
+        keys: @mutable [DomainKeyIndex],
+        rem: @mutable [u32],
+        heads: @mutable [u32],
+        ans: @mutable [bool],
+        idx: u64
+    )
+        requires count <= decls.length
+            && count < 4294967295u64
+            && count <= loc.length
+            && count <= keys.length
+            && count <= rem.length
+            && count <= heads.length
+            && count <= ans.length
+            && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                let row: |q|::StructuralDomainDecl = decls[idx];
+                keys[idx] = DomainKeyIndex {
+                    carrier: row.carrier,
+                    semantic_domain: row.semantic_domain,
+                    position: idx as u32
+                };
+                rem[idx] = 0u32;
+                heads[idx] = DEP_NONE;
+                ans[idx] = loc[idx];
+                init_rows_loop(decls, count, loc, keys, rem, heads, ans, idx + 1u64)
+            }
+        }
+    }
+
+    machine mark_dup_keys_loop(
+        keys: @[DomainKeyIndex],
+        count: u64,
+        ans: @mutable [bool],
+        idx: u64
+    )
+        requires count <= keys.length && count <= ans.length && idx >= 1u64 && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                let prev: DomainKeyIndex = keys[idx - 1u64];
+                let cur: DomainKeyIndex = keys[idx];
+                match prev.carrier == cur.carrier && prev.semantic_domain == cur.semantic_domain {
+                    true -> {
+                        let p0: u64 = prev.position as u64;
+                        let p1: u64 = cur.position as u64;
+                        match p0 < count {
+                            true -> {
+                                ans[p0] = false;
+                            },
+                            false -> {}
+                        };
+                        match p1 < count {
+                            true -> {
+                                ans[p1] = false;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                mark_dup_keys_loop(keys, count, ans, idx + 1u64)
+            }
+        }
+    }
+
+    machine add_row_deps_loop(
+        count: u64,
+        req_pool: @[u64],
+        keys: @[DomainKeyIndex],
+        carrier: u64,
+        pos: u64,
+        r_cur: u64,
+        r_end: u64,
+        rem: @mutable [u32],
+        heads: @mutable [u32],
+        nodes: @mutable [DependentEdgeNode],
+        ans: @mutable [bool],
+        e_count: @mutable u64
+    ) -> bool
+        requires count <= keys.length
+            && count < 4294967295u64
+            && count <= rem.length
+            && count <= heads.length
+            && count <= ans.length
+            && pos < count
+            && r_cur <= r_end
+            && r_end <= req_pool.length
+        terminates by r_end - r_cur
+    {
+        transition r_cur < r_end {
+            false -> true,
+            true -> {
+                let req_dom: u64 = req_pool[r_cur];
+                let found: u64 = find_unique_key(keys, count, carrier, req_dom);
+                transition found < count {
+                    false -> {
+                        ans[pos] = false;
+                        add_row_deps_loop(count, req_pool, keys, carrier, pos, r_cur + 1u64, r_end, rem, heads, nodes, ans, e_count)
+                    },
+                    true -> {
+                        let dep_idx: u64 = keys[found].position as u64;
+                        let cur_rem: u32 = rem[pos];
+                        transition dep_idx < count && $e_count < nodes.length && $e_count < 4294967295u64 && cur_rem < 4294967295u32 {
+                            false -> false,
+                            true -> {
+                                let edge_id: u64 = $e_count;
+                                nodes[edge_id] = DependentEdgeNode { dependent: pos as u32, next_node: heads[dep_idx] };
+                                heads[dep_idx] = edge_id as u32;
+                                $e_count = edge_id + 1u64;
+                                rem[pos] = cur_rem + 1u32;
+                                add_row_deps_loop(count, req_pool, keys, carrier, pos, r_cur + 1u64, r_end, rem, heads, nodes, ans, e_count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_dep_graph_loop(
+        decls: @[|q|::StructuralDomainDecl],
+        count: u64,
+        req_pool: @[u64],
+        keys: @[DomainKeyIndex],
+        rem: @mutable [u32],
+        heads: @mutable [u32],
+        nodes: @mutable [DependentEdgeNode],
+        ans: @mutable [bool],
+        e_count: @mutable u64,
+        pos: u64
+    ) -> bool
+        requires count <= decls.length
+            && count < 4294967295u64
+            && count <= keys.length
+            && count <= rem.length
+            && count <= heads.length
+            && count <= ans.length
+            && pos <= count
+        terminates by count - pos
+    {
+        transition pos < count {
+            false -> true,
+            true -> {
+                let row: |q|::StructuralDomainDecl = decls[pos];
+                let r_start: u64 = row.required_start;
+                let r_len: u64 = row.required_len;
+                let valid_req: bool = row.has_required_memberships && r_start <= req_pool.length && r_len <= req_pool.length - r_start && required_is_strictly_ascending(
+                    req_pool,
+                    r_start,
+                    r_len
+                );
+                transition valid_req {
+                    false -> {
+                        ans[pos] = false;
+                        build_dep_graph_loop(decls, count, req_pool, keys, rem, heads, nodes, ans, e_count, pos + 1u64)
+                    },
+                    true -> {
+                        let ok: bool = add_row_deps_loop(count, req_pool, keys, row.carrier, pos, r_start, r_start + r_len, rem, heads, nodes, ans, e_count);
+                        transition ok {
+                            false -> false,
+                            true -> build_dep_graph_loop(decls, count, req_pool, keys, rem, heads, nodes, ans, e_count, pos + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine seed_pending_loop(
+        rem: @[u32],
+        count: u64,
+        pend: @mutable [u32],
+        idx: u64,
+        p_len: u64
+    ) -> u64
+        requires count <= rem.length && count < 4294967295u64 && count <= pend.length && idx <= count && p_len <= idx
+        ensures result <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> p_len,
+            true ->
+                match rem[idx] == 0u32 {
+                    true -> {
+                        pend[p_len] = idx as u32;
+                        seed_pending_loop(rem, count, pend, idx + 1u64, p_len + 1u64)
+                    },
+                    false -> seed_pending_loop(rem, count, pend, idx + 1u64, p_len)
+                }
+        }
+    }
+
+    machine walk_dependents_loop(
+        count: u64,
+        nodes: @[DependentEdgeNode],
+        e_count: u64,
+        pos_answer: bool,
+        cursor: u32,
+        rem_steps: u64,
+        rem: @mutable [u32],
+        pend: @mutable [u32],
+        ans: @mutable [bool],
+        p_len: u64
+    ) -> u64
+        requires e_count <= nodes.length && count <= rem.length && count <= pend.length && count <= ans.length && p_len <= count
+        ensures result <= count
+        terminates by rem_steps
+    {
+        transition rem_steps > 0u64 && cursor != DEP_NONE && (cursor as u64) < e_count {
+            false -> p_len,
+            true -> {
+                let node: DependentEdgeNode = nodes[cursor as u64];
+                let dep_idx: u64 = node.dependent as u64;
+                let next_p_len: u64 = match dep_idx < count {
+                    true -> {
+                        ans[dep_idx] = ans[dep_idx] && pos_answer;
+                        let cur_r: u32 = rem[dep_idx];
+                        match cur_r > 0u32 {
+                            true -> {
+                                let next_rem: u32 = cur_r - 1u32;
+                                rem[dep_idx] = next_rem;
+                                match next_rem == 0u32 && p_len < count {
+                                    true -> {
+                                        pend[p_len] = node.dependent;
+                                        p_len + 1u64
+                                    },
+                                    false -> p_len
+                                }
+                            },
+                            false -> p_len
+                        }
+                    },
+                    false -> p_len
+                };
+                walk_dependents_loop(count, nodes, e_count, pos_answer, node.next_node, rem_steps - 1u64, rem, pend, ans, next_p_len)
+            }
+        }
+    }
+
+    machine kahn_pop_loop(
+        count: u64,
+        heads: @[u32],
+        nodes: @[DependentEdgeNode],
+        e_count: u64,
+        rem: @mutable [u32],
+        pend: @mutable [u32],
+        ans: @mutable [bool],
+        p_len: u64,
+        budget: u64
+    )
+        requires e_count <= nodes.length && count <= heads.length && count <= rem.length && count <= pend.length && count <= ans.length && p_len <= count
+        terminates by budget
+    {
+        transition budget > 0u64 && p_len > 0u64 {
+            false -> {},
+            true -> {
+                let top: u64 = p_len - 1u64;
+                let pos: u64 = pend[top] as u64;
+                let next_p_len: u64 = match pos < count {
+                    true -> walk_dependents_loop(count, nodes, e_count, ans[pos], heads[pos], e_count, rem, pend, ans, top),
+                    false -> top
+                };
+                kahn_pop_loop(count, heads, nodes, e_count, rem, pend, ans, next_p_len, budget - 1u64)
+            }
+        }
+    }
+
+    machine finalize_answers_loop(
+        rem: @[u32],
+        count: u64,
+        ans: @mutable [bool],
+        idx: u64
+    )
+        requires count <= rem.length && count <= ans.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                ans[idx] = ans[idx] && rem[idx] == 0u32;
+                finalize_answers_loop(rem, count, ans, idx + 1u64)
+            }
+        }
+    }
+}
