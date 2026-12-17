@@ -475,6 +475,7 @@ pub struct LoweredBuildApplication {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoweredNativeLocator {
     ForeignBinding([u64; 3]),
+    ForeignExport([u64; 3]),
     FunctionFieldBinding,
 }
 

@@ -283,6 +283,15 @@ pub(crate) fn index_file_aliases(
         {
             let target_scope = symbols.ensure_source_module(target_source);
             let same_instance = sources_share_instance(source_map, importer_source, target_source);
+            if source_map.get(target_source).is_some_and(|file| {
+                file.dependency_scope == source_provenance::DependencyScope::Product
+            }) {
+                sink.side_table.product_aliases.push((
+                    importer_source,
+                    alias_text.to_owned(),
+                    target_source,
+                ));
+            }
             sink.side_table.record_file_alias(FileAliasEntry {
                 importer_source,
                 alias_name,
@@ -391,6 +400,13 @@ fn register_explicit_top_level_file_aliases(
                 })
             {
                 let target_scope = symbols.ensure_source_module(target_source);
+                if let Some(alias) = symbols.names.spelling(alias_name) {
+                    sink.side_table.product_aliases.push((
+                        importer_source,
+                        alias.to_owned(),
+                        target_source,
+                    ));
+                }
                 let same_instance = sources.is_some_and(|source_map| {
                     sources_share_instance(source_map, importer_source, target_source)
                 });

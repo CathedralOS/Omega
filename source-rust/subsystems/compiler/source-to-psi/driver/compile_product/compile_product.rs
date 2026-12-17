@@ -710,7 +710,12 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
     };
 
     let mut prepared_entry_contracts: Vec<PreparedSideTableEntryContract<'_>> = Vec::new();
-    let mut extra_root_symbols: Vec<u32> = Vec::new();
+    let mut extra_root_symbols: Vec<u32> = prepared_product
+        .policy
+        .native_export_machines
+        .iter()
+        .map(|export| export.symbol.raw())
+        .collect();
     for binding in &prepared_product.root_bindings {
         let Some((target_name, _)) = binding.slot.split_once("::") else {
             continue;
@@ -885,7 +890,7 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
         ),
         cpu_feature_policies: &targets.cpu_feature_policies,
     };
-    if entry_specialization.is_none() {
+    if entry_specialization.is_none() && prepared_product.policy.native_export_machines.is_empty() {
         let user_product_sources: Vec<source_text::SourceId> = source
             .parsed
             .files
@@ -1153,7 +1158,7 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
             }
         })
         .collect();
-    // Entry policies capture the callable declarations in their proof scope.
+    // Entry policies and native exports capture callable declarations in their proof scope.
     // Qualify the machines before taking that snapshot.
     crate::driver::side_table_pipeline::qualify_machine_identities_with_logical_paths(
         &mut elaboration,
@@ -1166,6 +1171,12 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
         target.address_type,
     )
     .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    if !prepared_product.policy.native_export_machines.is_empty() {
+        prepared_typed_trees_to_lowered_program::side_table_lowering::populate_side_table_proof_scope(
+            &mut elaboration,
+            semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
+        );
+    }
     if !prepared_provider_selections.is_empty() {
         let param_slices: Vec<Vec<Vec<&str>>> = prepared_provider_selections
             .iter()

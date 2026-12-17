@@ -6670,7 +6670,7 @@ impl<'input> SideTableTyper<'input> {
             .rsplit("::")
             .next()?;
         let mut widths = [0; 3];
-        let import = match (name, case) {
+        let locator = match (name, case) {
             ("ForeignBinding", "Syscall") => None,
             ("ForeignBinding", "DllImport") => {
                 let [field] = self.ast.expressions.struct_fields(literal.fields) else {
@@ -6683,16 +6683,20 @@ impl<'input> SideTableTyper<'input> {
                 };
                 Some(import)
             }
-            ("DllImport", _) => Some(literal),
+            ("DllImport" | "ForeignExport", _) => Some(literal),
             _ => return None,
         };
-        if let Some(import) = import {
-            for field in self.ast.expressions.struct_fields(import.fields) {
-                let index = match field.name.as_str(self.ast) {
-                    "library" | "object" | "install_name" | "module" => 0,
-                    "export" | "symbol" | "name" => 1,
-                    "version" => 2,
-                    "ordinal" => continue,
+        if let Some(locator) = locator {
+            for field in self.ast.expressions.struct_fields(locator.fields) {
+                let index = match (name, field.name.as_str(self.ast)) {
+                    ("ForeignExport", "export" | "symbol" | "name") => 0,
+                    ("ForeignExport", "version") => 1,
+                    ("ForeignExport", "section") => 2,
+                    (_, "ordinal") => continue,
+                    ("ForeignExport", _) => return None,
+                    (_, "library" | "object" | "install_name" | "module") => 0,
+                    (_, "export" | "symbol" | "name") => 1,
+                    (_, "version") => 2,
                     _ => return None,
                 };
                 widths[index] = match self.ast.expressions.expression(field.value) {
