@@ -13,6 +13,38 @@ use source_provenance::DependencyScope;
 use syntax_trees::item::Item;
 use target::TargetProfile;
 
+fn check_internal_helper(
+    module: &terminal_psi::TerminalModule,
+    instance: semantic_vocabulary::MachineId,
+) -> Result<(), Vec<Diagnostic>> {
+    let missing = || unavailable("the complete effects of a private indexed helper");
+    let body = module.machine(instance).ok_or_else(missing)?;
+    let original = module
+        .unoptimized_machine_behavior(instance)
+        .ok_or_else(missing)?;
+    let ([reach, entries], [suspends, blocks]) = callables::body_effects(module, body, original)?;
+    let contract = &body.contract;
+    let writes = terminal_semantics::borrowed_storage::portable_write_frame(module, contract)
+        .map_err(unavailable)?
+        .ok_or_else(missing)?;
+    if !writes.is_empty()
+        || !reach.is_empty()
+        || !entries.is_empty()
+        || suspends
+        || blocks
+        || !contract.published_service_ceiling.is_empty()
+        || !contract.published_synchronous_entries.is_empty()
+        || contract.published_may_suspend
+        || contract.published_may_block
+        || !contract.crash_routes.is_empty()
+        || contract.termination != semantic_vocabulary::Termination::Terminates
+        || body.callable_invocations().next().is_some()
+    {
+        return Err(missing());
+    }
+    Ok(())
+}
+
 pub(super) fn project(
     input: &SourceFreePolicySource<'_>,
     checked: &ReviewedProduct,
@@ -125,6 +157,19 @@ pub(super) fn project(
                     .resolved
                     .item_symbol(&syntax.dense_index, handle)
                     .ok_or_else(|| unavailable("a resolved machine symbol"))?;
+                if let Some(helper) = declarations
+                    .indexed_helpers
+                    .iter()
+                    .find(|helper| helper.symbol == symbol.raw())
+                {
+                    // A private indexed template has no single executable signature.
+                    // Check each specialization against the original effect inventory.
+                    // The module-wide instruction authority check still covers these bodies.
+                    for &instance in &helper.instances {
+                        check_internal_helper(module, instance)?;
+                    }
+                    continue;
+                }
                 let body = declarations
                     .bodies
                     .iter()

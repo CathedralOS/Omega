@@ -553,6 +553,8 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
 pub struct PackageDeclarations {
     pub syntax: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     pub bodies: Vec<(u32, semantic_vocabulary::MachineId)>,
+    pub indexed_helpers:
+        Vec<prepared_typed_trees_to_lowered_program::side_table_lowering::IndexedHelper>,
 }
 
 impl PackageDeclarations {
@@ -1231,7 +1233,7 @@ fn compile_product(
             });
         }
     }
-    let (mut elaboration, extra_root_machines, conformance_members, lowered_requirements) =
+    let (mut elaboration, mathematics, extra_root_machines, conformance_members, lowered_requirements) =
         timings.record_result(stages::LOWER, || {
             prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_and_conformances(
                 prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
@@ -1579,17 +1581,20 @@ fn compile_product(
     // Ordinary compilation releases all frontend tables after lowering.
     drop(prepared_side_table);
     if let Some(declarations) = review_declarations {
+        let (bodies, indexed_helpers) = extra_root_machines.into_review_bindings();
         *declarations = Some(PackageDeclarations {
             syntax: typed,
-            bodies: extra_root_machines.into_machines(),
+            indexed_helpers,
+            bodies,
         });
     } else {
         drop(typed);
     }
 
     let compilation =
-        crate::driver::side_table_pipeline::SideTableLoweredCompilation::from_elaboration_with_forms(
+        crate::driver::side_table_pipeline::SideTableLoweredCompilation::with_mathematics_and_forms(
             elaboration,
+            mathematics,
             declaration_forms,
         );
     let (checked, accepted_advisories) = timings.record_scope(stages::JUDGE_SOURCE, |_| {

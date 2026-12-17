@@ -589,14 +589,7 @@ impl SideTableLoweredCompilation {
         Self::with_mathematics_and_forms(elaboration, MathematicalSignature::default(), Vec::new())
     }
 
-    pub(crate) fn from_elaboration_with_forms(
-        elaboration: Elaboration,
-        forms: Vec<terminal_check_tables::compilation::GenericForms>,
-    ) -> Self {
-        Self::with_mathematics_and_forms(elaboration, MathematicalSignature::default(), forms)
-    }
-
-    fn with_mathematics_and_forms(
+    pub(crate) fn with_mathematics_and_forms(
         elaboration: Elaboration,
         mathematics: MathematicalSignature,
         forms: Vec<terminal_check_tables::compilation::GenericForms>,

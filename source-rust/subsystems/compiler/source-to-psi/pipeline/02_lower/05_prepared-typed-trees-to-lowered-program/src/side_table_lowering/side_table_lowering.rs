@@ -1051,9 +1051,81 @@ pub fn lower_from_side_tables_with_extra_roots(
 /// A plan and the helper machines it invokes may come from different packages.
 /// Keep their declaration origins until the proof scope has been published.
 pub struct SideTableLoweredRoots {
+    indexed_helpers: Vec<IndexedHelper>,
     service_owners: Vec<Option<symbol_resolved_trees::side_table::SymbolId>>,
     machines: Vec<(u32, MachineId)>,
     machine_sources: arena::IdTable<MachineId, Option<source_text::SourceId>>,
+}
+
+/// A private helper with erased indexed arguments is internal to the checked
+/// implementation. Review every closed instance, including those reached only
+/// through calls. An unused template has no executable instance.
+pub struct IndexedHelper {
+    pub symbol: u32,
+    pub instances: Vec<MachineId>,
+}
+
+fn indexed_helpers(context: &SideTableContext<'_>) -> Vec<IndexedHelper> {
+    let mut helpers = Vec::new();
+    if context.sources.is_none() || context.indexed.records.is_empty() {
+        return helpers;
+    }
+    let syntax = context.syntax;
+    for &handle in syntax.root_item_handles() {
+        let syntax_trees::item::Item::Machine(machine) = syntax.root_item(handle) else {
+            continue;
+        };
+        if machine.is_public
+            || machine.boundary
+            || machine.bodyless
+            || !machine.satisfies.is_empty()
+            || !machine.conformance_bounds.is_empty()
+            || !machine.service_reaches.is_empty()
+            || !machine.invokes.is_empty()
+            || machine.service_reach_is_installation_bound
+            || machine.suspends
+            || machine.blocks
+        {
+            continue;
+        }
+        let [state] = syntax.items.state_handles(machine.states) else {
+            continue;
+        };
+        let parameters = syntax
+            .items
+            .state_parameters(syntax.items.state(*state).parameters);
+        if !parameters.iter().any(|&parameter| {
+            let formal = syntax.items.state_parameter(parameter);
+            formal.relevance == language_core::BindingRelevance::Erased
+                && indexed::family(context, formal.type_reference).is_some()
+        }) {
+            continue;
+        }
+        let Some(symbol) = context.resolved.item_symbol(context.dense_index, handle) else {
+            continue;
+        };
+        let instances: Vec<_> = context
+            .machine_plans
+            .iter()
+            .filter(|plan| plan.source == context::MachineSource::Item(handle))
+            .map(|plan| plan.machine_id)
+            .collect();
+        // Stage 04 can register an open declaration with no arguments.
+        // Only a closed use or a monomorphic declaration requires a body.
+        if instances.is_empty()
+            && (machine.type_parameters.is_empty()
+                || context.prepared.specs.iter().any(|spec| {
+                    spec.declaration_symbol_id == symbol.raw() && !spec.type_args.is_empty()
+                }))
+        {
+            continue;
+        }
+        helpers.push(IndexedHelper {
+            symbol: symbol.raw(),
+            instances,
+        });
+    }
+    helpers
 }
 
 impl SideTableLoweredRoots {
@@ -1074,6 +1146,10 @@ impl SideTableLoweredRoots {
         self.machines
     }
 
+    pub fn into_review_bindings(self) -> (Vec<(u32, MachineId)>, Vec<IndexedHelper>) {
+        (self.machines, self.indexed_helpers)
+    }
+
     pub fn machine_for_symbol(&self, symbol: u32) -> Option<MachineId> {
         let mut targets = self
             .machines
@@ -1088,6 +1164,7 @@ impl SideTableLoweredRoots {
 /// canonical Terminal Psi ([`Elaboration`]) alongside explicitly seeded extra root
 /// symbols and Build-selected provider conformances, returning both `(symbol_id, MachineId)`
 /// extra roots and lowered conformance member machines for provider-selection publication.
+/// Keep the proof signature with its elaboration until Stage 06 judges the compilation.
 pub fn lower_from_side_tables_with_extra_roots_and_conformances(
     input: SideTableLoweringInput<'_>,
     sources: &source_symbol_table::source_inputs::SourceMap,
@@ -1096,10 +1173,12 @@ pub fn lower_from_side_tables_with_extra_roots_and_conformances(
     target: SideTableTarget<'_>,
 ) -> Checked<(
     Elaboration,
+    MathematicalSignature,
     SideTableLoweredRoots,
     Vec<SideTableLoweredConformanceMember>,
     Vec<LoweredRequirement>,
 )> {
+    let mut mathematics = MathematicalSignature::default();
     let (elaboration, _, _, extra_roots, conformance_members, requirements) =
         lower_from_side_tables_internal(
             input,
@@ -1108,10 +1187,16 @@ pub fn lower_from_side_tables_with_extra_roots_and_conformances(
             extra_root_symbols,
             provider_conformance_symbols,
             terminal_codec::TerminalPublication::Portable,
-            None,
+            Some(&mut mathematics),
             EntryScope::PrimaryFile,
         )?;
-    Ok((elaboration, extra_roots, conformance_members, requirements))
+    Ok((
+        elaboration,
+        mathematics,
+        extra_roots,
+        conformance_members,
+        requirements,
+    ))
 }
 
 /// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
@@ -1226,11 +1311,7 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
     input: SideTableLoweringInput<'_>,
     publication: terminal_codec::TerminalPublication,
 ) -> Checked<(Elaboration, Vec<SideTableCallSite>, SideTableScratchStats)> {
-    let scope = if input.entry_specialization.is_none() {
-        EntryScope::PrimaryFile
-    } else {
-        EntryScope::Specialization
-    };
+    let scope = input.entry_scope();
     let (elaboration, calls, stats, ..) = lower_from_side_tables_internal(
         input,
         None,
@@ -1249,12 +1330,31 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
 pub fn lower_with_mathematics(
     input: SideTableLoweringInput<'_>,
 ) -> Checked<(Elaboration, MathematicalSignature)> {
-    lower_with_mathematics_and_sources(input, None)
+    let scope = input.entry_scope();
+    lower_with_scoped_mathematics(input, None, scope)
 }
 
 pub fn lower_with_mathematics_and_sources(
     input: SideTableLoweringInput<'_>,
     sources: Option<&source_symbol_table::source_inputs::SourceMap>,
+) -> Checked<(Elaboration, MathematicalSignature)> {
+    lower_with_scoped_mathematics(input, sources, EntryScope::PrimaryFile)
+}
+
+impl SideTableLoweringInput<'_> {
+    fn entry_scope(&self) -> EntryScope {
+        if self.entry_specialization.is_some() {
+            EntryScope::Specialization
+        } else {
+            EntryScope::PrimaryFile
+        }
+    }
+}
+
+fn lower_with_scoped_mathematics(
+    input: SideTableLoweringInput<'_>,
+    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
+    scope: EntryScope,
 ) -> Checked<(Elaboration, MathematicalSignature)> {
     let mut mathematics = MathematicalSignature::default();
     let (elaboration, ..) = lower_from_side_tables_internal(
@@ -1265,7 +1365,7 @@ pub fn lower_with_mathematics_and_sources(
         &[],
         terminal_codec::TerminalPublication::Portable,
         Some(&mut mathematics),
-        EntryScope::PrimaryFile,
+        scope,
     )?;
     Ok((elaboration, mathematics))
 }
@@ -2801,6 +2901,7 @@ fn lower_from_side_tables_internal(
                     context::ServiceKey::Unresolved(_) | context::ServiceKey::Intrinsic(_) => None,
                 })
                 .collect(),
+            indexed_helpers: indexed_helpers(&context),
             machines: extra_root_machines,
             machine_sources,
         },
