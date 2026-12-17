@@ -117,16 +117,10 @@ public machine scalar_type_for_type_id(
     }
 }
 
-// A pointer-sized carrier can have the same value width as a fixed
-// integer but must retain its own identity in storage.
 public machine fixed_storage_scalar(
     element: u32
 ) -> u32 {
-    transition {
-        element == |typed_table|::TYPE_BOOL || element == |typed_table|::TYPE_U8 || element == |typed_table|::TYPE_U16 || element == |typed_table|::TYPE_U32 || element == |typed_table|::TYPE_U64 || element == |typed_table|::TYPE_I8 || element == |typed_table|::TYPE_I16 || element == |typed_table|::TYPE_I32 || element == |typed_table|::TYPE_I64 ->
-            element,
-        _ -> |typed_table|::TYPE_NONE
-    }
+    |applications|::fixed_storage_scalar(element)
 }
 
 // Record fields carry a scalar wire declaration directly. References
@@ -347,9 +341,10 @@ machine application_name(
     };
     let symbol: u32 = |typed_table|::type_data_a(@typed.pool, argument);
     transition {
-        argument != 0 && !|applications|::known_owner(resolved, symbol) -> Name { .. },
+        argument != 0 && fixed_storage_scalar(argument) == 0 && !|applications|::known_owner(resolved, symbol) -> Name { .. },
         !append(input, prefix) || !nominal(resolved, owner, input) -> Name { full: true, .. },
-        argument != 0 && (!append(input, "),named(name(") || !nominal(resolved, symbol, input) || !append(input, ")")) -> Name { full: true, .. },
+        argument != 0 && (!append(input, "),named(name(") || !argument_name(resolved, typed, argument, symbol, input) || !append(input, ")")) ->
+            Name { full: true, .. },
         !append(input, ")") -> Name { full: true, .. },
         integers && !|constants|::append_arguments(@typed.pool, receiver, input) -> Name { full: true, .. },
         !append(input, ")") -> Name { full: true, .. },
@@ -361,6 +356,19 @@ machine application_name(
         text: @[u8]
     ) -> bool {
         |canonical_publish|::push_name_bytes(input, text) < |canonical_publish|::CANONICAL_MAX_NAMES
+    }
+
+    machine argument_name(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_table|::TypedSyntaxSideTable,
+        argument: u32,
+        symbol: u32,
+        input: @mutable |canonical_publish|::CanonicalPublishInput
+    ) -> bool {
+        transition fixed_storage_scalar(argument) != 0 {
+            true -> |canonical_publish|::push_scalar_spelling(input, scalar_type_for_type_id(typed, argument)),
+            false -> nominal(resolved, symbol, input)
+        }
     }
 
     machine nominal(
@@ -751,7 +759,7 @@ machine aggregate(
                 _ -> 0
             };
             let linear: bool = multiplicity == |declaration|::MULTIPLICITY_LINEAR;
-            let argument: u32 = |applications|::nominal_argument(resolved, typed, receiver);
+            let argument: u32 = |applications|::type_argument(resolved, typed, receiver);
             let coordinate: bool = resolved.type_parameters[index].count != 0 || resolved.build_prelude_data[index] || resolved.symbol_parent[index] != |resolved_table|::ROOT_SYMBOL
                 || |applications|::installed_record(resolved, owner);
             let name: Name = match coordinate {

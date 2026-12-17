@@ -4152,6 +4152,20 @@ machine floating_parameters(
     }
 }
 
+public machine push_scalar_spelling(
+    input: @mutable CanonicalPublishInput,
+    scalar_type: |scalar|::ScalarType
+) -> bool {
+    mutable text: [u8; 16];
+    mutable writer: |identity|::Writer = |identity|::start();
+    scalar_spelling(@mutable text[..], @mutable writer, scalar_type);
+    let used: u64 = writer.length;
+    transition writer.ok && used > 0 && used <= text.length {
+        true -> push_name_bytes(input, @text[..used]) < CANONICAL_MAX_NAMES,
+        false -> false
+    }
+}
+
 machine scalar_spelling(
     output: @mutable [u8],
     writer: @mutable |identity|::Writer,
@@ -5765,6 +5779,58 @@ public machine collection_length_tag(
 public data ArrayIndex [copy] {
     case Fixed(offset: u64);
     case Runtime(value: u64, obligation: u64);
+}
+
+// Borrowed parameters and block places already denote their storage.
+// Only a reference value needs a Referent segment before the scalar.
+public machine primitive_carrier(
+    input: @CanonicalPublishInput,
+    storage: u64,
+    carrier: |scalar|::ScalarType
+) -> bool {
+    transition {
+        storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> false,
+        _ -> {
+            let row: PublishedStructuralTypeSpec = input.structural_types[storage - 1];
+            row.id == storage && row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && is_valid_scalar_wire(row.primitive_scalar) && same_scalar_wire(
+                row.primitive_scalar,
+                publication_type(carrier)
+            )
+        }
+    }
+}
+
+public machine push_primitive_read(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    source: u64,
+    storage: u64,
+    result: |scalar|::ScalarValue
+) -> bool {
+    let index: u64 = input.struct_op_count;
+    let target: u64 = input.op_count;
+    transition {
+        source == 0 || !primitive_carrier(input, storage, result.scalar_type) -> false,
+        index >= input.struct_ops.length || target >= input.ops.length -> false,
+        _ -> {
+            input.struct_ops[index] = PublishedStructOp {
+                op_tag: |sop_enc|::OP_PRIMITIVE_SCALAR_READ,
+                result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+                id_a: source,
+                ..
+            };
+            input.struct_op_count = index + 1;
+            input.ops[target] = |scalar|::ScalarOperation {
+                id: producer,
+                kind: OP_STRUCTURAL_DISPATCH,
+                constant: index,
+                result: result,
+                ..
+            };
+            input.op_count = target + 1;
+            true
+        }
+    }
 }
 
 public machine push_indexed_scalar_read(
@@ -10622,6 +10688,9 @@ machine publish_empty_frame(
         let tag: u8 = op.op_tag;
         match {
             tag == |sop_enc|::OP_TRAPPING_INTEGER || tag == |sop_enc|::OP_BOUNDARY_CALL || tag == |sop_enc|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL -> true,
+            // The descriptor analysis cannot derive a precise frame for
+            // IEEE operations. Omit the claim in both the digest and wire.
+            tag == |sop_enc|::OP_IEEE_FLOAT_CONSTANT || tag == |sop_enc|::OP_IEEE_FLOAT_COMPARE || tag == |sop_enc|::OP_FLOAT_RESULT_POLICY -> true,
             tag == |sop_enc|::OP_ELEMENT_VIEW_WRITE -> true,
             is_struct_direct_call_tag(tag) && op.count_a != 0 -> writable(parameters, 0, 0),
             tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED ->
