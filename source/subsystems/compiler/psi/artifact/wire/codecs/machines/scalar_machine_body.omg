@@ -223,6 +223,8 @@ public data ScalarOperation [copy] {
     id: u64;
     result: ScalarValue;
     kind: u8;
+    // Published in the call formation, separate from the operation body.
+    suspension_position: bool;
     record_arguments: |inputs|::Span;
     record_result: |inputs|::RecordResult;
     // Literal bits, the TrappingInteger primitive, or the direct call's

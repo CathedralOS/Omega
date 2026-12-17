@@ -258,6 +258,8 @@ public data OperationOrigin [copy] {
     start: u64;
     end: u64;
     initializer: u32;
+    // A property of the authored call site, independent of the callee's effects.
+    suspension_position: bool;
 }
 
 public data LoweredInst [copy] {
