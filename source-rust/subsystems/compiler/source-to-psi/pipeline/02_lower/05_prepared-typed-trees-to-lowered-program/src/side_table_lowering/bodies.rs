@@ -139,6 +139,7 @@ pub(crate) fn lower_const_initializer_body(
         scope: &mut scratch.scope,
         has_result: true,
         result_type: Some(expected_type),
+        return_type: Default::default(),
         return_reference_access: None,
         saved_subjects: &mut scratch.saved_subjects,
         collected_calls: &mut collected_calls,
@@ -355,6 +356,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     evidence: super::indexed::EvidenceScope,
     has_result: bool,
     pub(super) result_type: Option<ValueType>,
+    return_type: syntax_trees::types::TypeReferenceHandle,
     return_reference_access: Option<language_core::ReferenceAccess>,
     saved_subjects: &'a mut Vec<(Handle<MatchSubjectCapture>, Expression)>,
     pub(super) collected_calls: &'a mut Vec<SideTableCallSite>,
@@ -501,6 +503,7 @@ fn lower_single_machine(
         scope: &mut scratch.scope,
         has_result: signature.result.is_some(),
         result_type: signature.result,
+        return_type: state.return_type,
         return_reference_access,
         saved_subjects: &mut scratch.saved_subjects,
         collected_calls,
@@ -633,6 +636,7 @@ fn lower_single_machine(
         lowerer.lower_statement(statement_handle, is_tail, &mut lowered_statements)?;
     }
 
+    partition_common_transfers(lowerer.context, &mut lowered_statements);
     let body_slots = lowerer.scope.slots.clone();
     let assembly_target_requirement = lowerer.assembly_target_requirement;
     scratch.record_machine_watermarks();
@@ -647,6 +651,69 @@ fn lower_single_machine(
     ))
 }
 
+// An owned field moved on every outgoing edge consumes its enclosing record.
+// Open that record once, leaving cleanup of the remaining fields to custody.
+fn partition_common_transfers(context: &SideTableContext<'_>, statements: &mut Vec<Statement>) {
+    let Some(first) = statements
+        .iter()
+        .position(|statement| matches!(statement, Statement::Arm { .. }))
+    else {
+        return;
+    };
+    let mut common: Option<Vec<(usize, Expression)>> = None;
+    for statement in &statements[first..] {
+        let Statement::Arm {
+            target: Target::Value(value),
+            ..
+        } = statement
+        else {
+            return;
+        };
+        let mut pending = vec![value];
+        let mut moved = Vec::new();
+        while let Some(expression) = pending.pop() {
+            match &expression.kind {
+                ExpressionKind::Case { fields, .. } | ExpressionKind::Record { fields, .. } => {
+                    pending.extend(fields.iter().map(|(_, value)| value))
+                }
+                ExpressionKind::Call { arguments, .. } => pending.extend(arguments),
+                ExpressionKind::Field { base, .. } => {
+                    if let ExpressionKind::Slot(slot) = base.kind
+                        && let Some(ValueType::Record(record, ..)) = expression.result
+                        && context
+                            .records
+                            .get(record)
+                            .is_some_and(|definition| !definition.is_copyable())
+                        && let Some(ValueType::Record(owner, ..)) = base.result
+                        && context.records.get(owner).is_some_and(|definition| {
+                            matches!(definition.shape, StorageShape::Record(_))
+                                && definition.cleanup.is_none()
+                        })
+                        && !moved.iter().any(|(known, _)| *known == slot)
+                    {
+                        moved.push((slot, base.as_ref().clone()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(previous) = &mut common {
+            previous.retain(|(slot, _)| moved.iter().any(|(other, _)| slot == other));
+        } else {
+            common = Some(moved);
+        }
+    }
+    if let Some(common) = common
+        && !common.is_empty()
+    {
+        statements.splice(
+            first..first,
+            common
+                .into_iter()
+                .map(|(_, subject)| Statement::Decompose { subject }),
+        );
+    }
+}
 impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     pub(super) fn origin_for_expression(&self, handle: ExpressionHandle) -> SourceOrigin {
         if handle.is_valid() {
@@ -686,6 +753,31 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             substitute_generic_param_type(self.context, raw_type_id, self.spec_type_args);
         self.context
             .lower_type(self.machine_id, concrete_type_id, self.spec_type_args)
+    }
+
+    fn project_record(
+        &self,
+        base: Expression,
+        record_id: semantic_vocabulary::StructuralTypeId,
+    ) -> (Expression, semantic_vocabulary::StructuralTypeId) {
+        let Some(StorageShape::Reference { referent, .. }) = self
+            .context
+            .records
+            .get(record_id)
+            .map(|record| &record.shape)
+        else {
+            return (base, record_id);
+        };
+        let source = base.source;
+        (
+            Expression {
+                call_context: None,
+                kind: ExpressionKind::Referent(Box::new(base)),
+                result: Some(ValueType::record(*referent)),
+                source,
+            },
+            *referent,
+        )
     }
 
     fn coerce_reference_field_value(
@@ -1353,6 +1445,54 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .statement(statement_handle)
             .clone();
         match node {
+            StatementNode::LocalData(local)
+                if local.role == language_core::LocalBindingRole::RecordPattern =>
+            {
+                // The parser emits the field bindings separately. The marker consumes
+                // the subject in place, without moving it to an unused temporary.
+                let subject = self.lower_expression(local.initial_value)?;
+                let Some(ValueType::Record(record, ..)) = subject.result else {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("record pattern needs a record"),
+                    ));
+                };
+                let definition = self.context.records.get(record).ok_or_else(|| {
+                    refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("record pattern has no definition"),
+                    )
+                })?;
+                if !definition.is_copyable() {
+                    let roster = self
+                        .context
+                        .syntax
+                        .expressions
+                        .match_fields(local.pattern_fields);
+                    if !matches!(definition.shape, StorageShape::Record(_))
+                        || roster.len() != definition.fields().len()
+                        || !definition.fields().iter().all(|field| {
+                            roster
+                                .iter()
+                                .filter(|entry| {
+                                    entry.member.as_str(self.context.syntax) == field.identity
+                                })
+                                .count()
+                                == 1
+                        })
+                    {
+                        return Err(crate::reject(
+                            self.machine_id,
+                            subject.source,
+                            "a consuming pattern must cover each record field exactly once",
+                        ));
+                    }
+                    out.push(Statement::Decompose { subject });
+                }
+                Ok(())
+            }
             StatementNode::LocalData(local) => {
                 if super::indexed::family(self.context, local.type_reference).is_some() {
                     if local.relevance != language_core::BindingRelevance::Erased
@@ -1834,7 +1974,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if self.try_lower_reflection_field_visit(expr_handle, out)? {
                     return Ok(());
                 }
-                let expression = self.lower_expression(expr_handle)?;
+                let expression = if is_tail
+                    && matches!(
+                        self.context.syntax.expressions.expression(expr_handle),
+                        ExpressionNode::StructLiteral(_)
+                    ) {
+                    self.lower_expression_into(expr_handle, self.return_type, self.result_type)?
+                } else {
+                    self.lower_expression(expr_handle)?
+                };
                 if is_tail {
                     let source = expression.source;
                     let target = if expression.result.is_some() {
@@ -2336,7 +2484,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if !expr_handle.is_valid() {
                     return Ok(Target::Unit);
                 }
-                let mut expr = self.lower_expression(expr_handle)?;
+                let mut expr =
+                    self.lower_expression_into(expr_handle, self.return_type, self.result_type)?;
                 if let Some(expected_ret) = self
                     .signatures
                     .get(self.machine_id)
@@ -2458,7 +2607,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     ) -> Checked<Expression> {
         let source = self.origin_for_expression(handle);
         let node = self.context.syntax.expressions.expression(handle).clone();
-        let result_type = if let ExpressionNode::StructLiteral(literal) = &node
+        let result_type = if matches!(&node,ExpressionNode::Name{members,..} if members.len()>=2) && expected.is_some_and(|ty|matches!(ty,ValueType::Scalar(ScalarType::Callable(_),_)) || matches!(ty,ValueType::Record(record,..) if self.context.finite_contracts.iter().any(|(known,_)|*known==record))){expected} else if let ExpressionNode::StructLiteral(literal) = &node
             && let Some(ValueType::Record(record_id, ..)) = expected
             && self
                 .context
@@ -2788,6 +2937,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         Unserved::Expression("indexing on non-collection base"),
                     ));
                 };
+                let (base, base_record_id) = self.project_record(base, base_record_id);
                 let base_shape = self
                     .context
                     .records
@@ -3133,10 +3283,92 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         source,
                     });
                 }
+                if let Some(ValueType::Record(record, _, _)) = expected.or(result_type)
+                    && let Some((_, rows)) = self
+                        .context
+                        .finite_contracts
+                        .iter()
+                        .find(|(family, _)| *family == record)
+                    && let [alias, method] = path
+                {
+                    let mut fields = Vec::with_capacity(rows.len());
+                    let alias = alias.as_str(self.context.syntax);
+                    let method = method.as_str(self.context.syntax);
+                    for (index, (value, contract)) in rows.clone().into_iter().enumerate() {
+                        let mut targets=self.context.machine_plans.iter().filter_map(|plan|{
+                            let MachineSource::ConformanceMember{conformance_item,..}=plan.source else{return None};
+                            let syntax_trees::item::Item::Conformance(conformance)=self.context.syntax.items.item(conformance_item) else{return None};
+                            if conformance.alias.as_ref()?.as_str(self.context.syntax)!=alias || self.context.machine_decl(plan.source)?.name.as_str(self.context.syntax)!=method{return None}
+                            let [raw]=self.context.prepared.specialization_type_args(plan.spec_id?) else{return None};
+                            let argument=prepared_source::side_table::decode_spec_const_value(*raw)?;
+                            matches!(self.context.prepared.const_value(argument),Some(PreparedConstValue::Uint(actual)) if actual==value).then_some(plan.machine_id)
+                        });
+                        let Some(target) = targets.next().filter(|_| targets.next().is_none())
+                        else {
+                            return Err(refuse(
+                                self.machine_id,
+                                Construct::Machine,
+                                Unserved::Call("missing or ambiguous constant family row"),
+                            ));
+                        };
+                        let descriptor = self.context.intern_machine_descriptor(
+                            target,
+                            contract,
+                            format!("{alias}::{method}::<{value}>"),
+                            None,
+                        );
+                        fields.push((
+                            index,
+                            Expression {
+                                kind: ExpressionKind::MachineValue {
+                                    contract,
+                                    descriptor,
+                                },
+                                call_context: None,
+                                source,
+                                result: Some(ValueType::plain(ScalarType::Callable(contract))),
+                            },
+                        ));
+                    }
+                    return Ok(Expression {
+                        kind: ExpressionKind::Record {
+                            fields,
+                            mutable_omission: None,
+                            erased: Vec::new(),
+                            package_witnesses: Vec::new(),
+                        },
+                        source,
+                        call_context: None,
+                        result: Some(ValueType::record(record)),
+                    });
+                }
                 // 4. Machine value reference (`f` passed/stored as a callable value).
+                let result_type = result_type.or(expected
+                    .filter(|ty| matches!(ty, ValueType::Scalar(ScalarType::Callable(_), _))));
                 if let Some(ValueType::Scalar(ScalarType::Callable(contract_id), _)) = result_type {
-                    let target_machine = symbol
-                        .and_then(|sym| self.context.machine_for_symbol(sym.raw()))
+                    let applied_method = if let [owner] = path
+                        && let ExpressionNode::Name {
+                            application: Some(application),
+                            ..
+                        } = self.context.syntax.expressions.expression(handle)
+                        && let Some(member) = self
+                            .context
+                            .syntax
+                            .expressions
+                            .static_member(application.member)
+                            .and_then(|arg| arg.selected_members(self.context.syntax).last())
+                    {
+                        self.context.machine_for_qualified_method(
+                            owner.as_str(self.context.syntax),
+                            member.as_str(self.context.syntax),
+                        )
+                    } else {
+                        None
+                    };
+                    let target_machine = applied_method
+                        .or_else(|| {
+                            symbol.and_then(|sym| self.context.machine_for_symbol(sym.raw()))
+                        })
                         .or_else(|| {
                             if path.len() >= 2 {
                                 let qualifier = path[path.len() - 2].as_str(self.context.syntax);
@@ -4090,6 +4322,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     target_name.clone()
                 };
 
+                let mut selected_constant = false;
                 let mut receiver_consumed_by_callable_field = false;
                 let callee = if let Some(resolved_target) = self.context.resolve_call_target(
                     self.source,
@@ -4271,7 +4504,54 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                 } else if call.callee.is_valid() {
                     // Dynamic callable / closure call (`callee(args)` where callee has Callable type).
-                    let callable_expr = self.lower_expression(call.callee)?;
+                    let mut callable_expr = self.lower_expression(call.callee)?;
+                    if let Some(ValueType::Record(record, _, _)) = callable_expr.result
+                        && let Some((_, rows)) = self
+                            .context
+                            .finite_contracts
+                            .iter()
+                            .find(|(family, _)| *family == record)
+                    {
+                        let arguments = if !call.machine_arguments.is_empty() {
+                            &call.machine_arguments[..]
+                        } else if let ExpressionNode::Name {
+                            application: Some(application),
+                            ..
+                        } = self.context.syntax.expressions.expression(call.callee)
+                        {
+                            &application.arguments[..]
+                        } else {
+                            &[]
+                        };
+                        let selected = match arguments {
+                            [argument] => argument
+                                .const_literal
+                                .as_ref()
+                                .and_then(|literal| literal.value_u64()),
+                            _ => None,
+                        };
+                        let Some((field, (_, contract))) = rows
+                            .iter()
+                            .enumerate()
+                            .find(|(_, (value, _))| Some(*value) == selected)
+                        else {
+                            return Err(refuse(
+                                self.machine_id,
+                                Construct::Machine,
+                                Unserved::Call("constant family row outside declared domain"),
+                            ));
+                        };
+                        callable_expr = Expression {
+                            kind: ExpressionKind::Field {
+                                base: Box::new(callable_expr),
+                                field,
+                            },
+                            call_context: None,
+                            result: Some(ValueType::plain(ScalarType::Callable(*contract))),
+                            source,
+                        };
+                        selected_constant = true;
+                    }
                     let Some(ValueType::Scalar(ScalarType::Callable(contract), _)) =
                         callable_expr.result
                     else {
@@ -4379,7 +4659,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         });
                         continue;
                     }
-                    let arg_expr = self.lower_expression(arg_handle)?;
+                    let expected = callee_sig_info
+                        .as_ref()
+                        .and_then(|(parameters, _)| parameters.get(arg_pos))
+                        .copied();
+                    let arg_expr =
+                        self.lower_expression_into(arg_handle, Default::default(), expected)?;
+                    if selected_constant && arg_expr.result != expected {
+                        return Err(refuse(
+                            self.machine_id,
+                            Construct::Machine,
+                            Unserved::Call("argument type disagrees with specialized family row"),
+                        ));
+                    }
                     let adapted = self.adapt_call_argument(
                         arg_handle,
                         arg_expr,
@@ -4408,7 +4700,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 // `read_at::<held.count>(items)`, or `selected::<width>(source)`) matching the
                 // trailing runtime formals appended in `declarations.rs::lower_machine_signature`
                 // and `context.rs` `TypeKind::Machine`.
-                if let CallTarget::Selected { .. } = &callee {
+                if let CallTarget::Selected { .. } = &callee
+                    && !selected_constant
+                {
                     let static_args: Vec<syntax_trees::expression::StaticMachineArgument> =
                         if !call.machine_arguments.is_empty() {
                             call.machine_arguments.to_vec()
@@ -4815,6 +5109,36 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
             }
             ExpressionNode::Member(member) => {
+                if let Some(ValueType::Scalar(ScalarType::Callable(contract), _)) =
+                    result_type.or(expected)
+                    && let ExpressionNode::Name { members, .. } =
+                        self.context.syntax.expressions.expression(member.receiver)
+                    && let [qualifier] = self
+                        .context
+                        .syntax
+                        .expressions
+                        .identifier_path_members(*members)
+                    && let Some(target) = self.context.machine_for_qualified_method(
+                        qualifier.as_str(self.context.syntax),
+                        member.member.as_str(self.context.syntax),
+                    )
+                {
+                    let descriptor = self.context.intern_machine_descriptor(
+                        target,
+                        contract,
+                        member.member.as_str(self.context.syntax).to_owned(),
+                        None,
+                    );
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::MachineValue {
+                            contract,
+                            descriptor,
+                        },
+                        result: Some(ValueType::plain(ScalarType::Callable(contract))),
+                        source,
+                    });
+                }
                 if let Some(folded_query) =
                     self.try_fold_integer_query_member(&member, result_type, source)?
                 {
@@ -4857,24 +5181,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         Unserved::Expression("member access on non-record receiver"),
                     ));
                 };
-                let (base, record_id) = match self.context.records.get(raw_record_id) {
-                    Some(rec) => match rec.shape {
-                        StorageShape::Reference { referent, .. } => {
-                            let base_source = base.source;
-                            (
-                                Expression {
-                                    call_context: None,
-                                    kind: ExpressionKind::Referent(Box::new(base)),
-                                    result: Some(ValueType::record(referent)),
-                                    source: base_source,
-                                },
-                                referent,
-                            )
-                        }
-                        _ => (base, raw_record_id),
-                    },
-                    None => (base, raw_record_id),
-                };
+                let (base, record_id) = self.project_record(base, raw_record_id);
                 let member_name = member.member.as_str(self.context.syntax).to_owned();
                 if let Some(record_row) = self.context.records.get(record_id)
                     && matches!(
@@ -6462,7 +6769,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             let (id, expected) = (field.id, field.value_type);
             let handle = if field.value_index {
                 if !destination.is_valid() {
-                    return Err(invalid());
+                    return Err(refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("value index needs a destination application"),
+                    ));
                 }
                 let TypeReferenceNode::Generic { arguments, .. } =
                     syntax.type_references.type_reference(destination)

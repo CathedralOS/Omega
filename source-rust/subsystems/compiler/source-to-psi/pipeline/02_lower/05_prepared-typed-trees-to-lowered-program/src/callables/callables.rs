@@ -22,6 +22,8 @@ use crate::Signature;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CallableNamespace {
+    /// Owned structural arguments sharing the result's single named lifetime.
+    pub stored_result_sources: Vec<(CallableContractId, Vec<u32>)>,
     pub contracts: IdTable<CallableContractId, CallableContract>,
     pub descriptors: IdTable<MachineDescriptorId, MachineSelection>,
     descriptor_slots: Vec<Option<MachineDescriptorId>>,
@@ -294,6 +296,51 @@ impl CallableNamespace {
                     .ok_or_else(|| {
                         refuse("callable result lifetimes have an unresolved frontier")
                     })?
+            } else if let Some((_, lanes)) = self
+                .stored_result_sources
+                .iter()
+                .find(|(known, _)| *known == id)
+            {
+                let result = header
+                    .result
+                    .structural()
+                    .ok_or_else(|| refuse("expected a structural callable result"))?;
+                let leaves = |root, multiplicity| {
+                    terminal_semantics::borrowed_result_leaves(
+                        module.types.structural_types.iter(),
+                        root,
+                        multiplicity,
+                        usize::MAX,
+                    )
+                    .map_err(refuse)
+                };
+                let results: Vec<_> = leaves(result.structural_type, result.multiplicity)?
+                    .into_iter()
+                    .map(|leaf| leaf.path)
+                    .collect();
+                let mut inputs = Vec::new();
+                for &argument_index in lanes {
+                    let input = header
+                        .structural_parameters
+                        .get(argument_index as usize)
+                        .ok_or_else(|| refuse("callable lifetime argument out of range"))?;
+                    for leaf in leaves(input.structural_type, input.multiplicity)? {
+                        inputs.push(terminal_psi::BoundaryLifetimeDependency::Stored {
+                            argument_index,
+                            path: leaf.path,
+                            access: leaf.access,
+                        });
+                    }
+                }
+                inputs.sort_unstable();
+                inputs.dedup();
+                if results.is_empty() {
+                    Vec::new()
+                } else if inputs.is_empty() {
+                    return Err(refuse("callable borrow has no input lifetime"));
+                } else {
+                    vec![terminal_psi::DeclaredResultLifetime { inputs, results }]
+                }
             } else if contract.lifetimes.is_empty() {
                 Vec::new()
             } else {

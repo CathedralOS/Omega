@@ -4147,6 +4147,29 @@ impl<'input> SideTableTyper<'input> {
                         };
                         ty
                     };
+                    // The value expression has the carrier type, but a forwarded
+                    // const argument in a type application names its binder.
+                    let argument_type = if owner_params
+                        .get(arg_index)
+                        .is_some_and(|parameter| parameter.is_const && !parameter.is_value_param)
+                        && let TypeReferenceNode::Named(name) =
+                            self.ast.type_references.type_reference(argument_ref)
+                        && let Some(binder) =
+                            self.active_generic_params.iter().rev().find(|parameter| {
+                                parameter.is_const && parameter.param_name == name.as_str(self.ast)
+                            })
+                        && let Some(symbol) =
+                            self.resolved.type_symbol(self.dense_index, argument_ref)
+                    {
+                        self.typed.type_pool.intern(
+                            TypeKind::GenericParam,
+                            symbol.raw(),
+                            binder.param_index,
+                            0,
+                        )
+                    } else {
+                        argument_type
+                    };
                     lowered_arguments.push(argument_type.raw());
                 }
                 self.type_argument_depth -= 1;

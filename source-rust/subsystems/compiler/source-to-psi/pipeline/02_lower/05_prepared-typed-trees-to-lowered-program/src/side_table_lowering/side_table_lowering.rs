@@ -20,6 +20,7 @@ mod contracts;
 mod declarations;
 #[path = "indexed/indexed.rs"]
 mod indexed;
+mod structural_laws;
 use terminal_check_tables::mathematics::MathematicalSignature;
 
 #[cfg(test)]
@@ -1431,7 +1432,7 @@ fn lower_from_side_tables_internal(
     let (bodies, scratch_stats) =
         lower_machine_bodies(&mut context, &mut signatures, &mut collected_calls)?;
 
-    if !context.indexed.records.is_empty() {
+    if !context.indexed.records.is_empty() || !context.structural_laws.is_empty() {
         let output = mathematics.ok_or_else(|| {
             refuse(
                 entry,
@@ -1441,7 +1442,10 @@ fn lower_from_side_tables_internal(
                 ),
             )
         })?;
-        *output = context.indexed.signature(entry)?;
+        if !context.indexed.records.is_empty() {
+            *output = context.indexed.signature(entry)?;
+        }
+        structural_laws::append(&context, output)?;
     }
 
     // Translation cliff: emit canonical Terminal Psi and drop all frontend side-tables.
