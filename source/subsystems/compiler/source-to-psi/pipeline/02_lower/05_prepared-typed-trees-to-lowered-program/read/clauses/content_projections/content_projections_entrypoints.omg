@@ -1,0 +1,30 @@
+use content_projections.omg as cp;
+use naturals.omg as nat;
+
+public machine content_algebra_kind(
+    vocab: u64
+) -> u64 {
+    |cp|::content_algebra_kind(vocab)
+}
+
+public machine check_projection_header(
+    input: |cp|::ProjectionHeaderInput,
+    machine_lifetimes: @[u64],
+    owner_lifetimes: @[u64]
+) -> |cp|::ProjectionHeaderResult {
+    |cp|::check_projection_header(input, machine_lifetimes, owner_lifetimes)
+}
+
+public machine is_supported_embed_integer(
+    carrier: u64
+) -> bool {
+    |nat|::is_supported_embed_integer(carrier)
+}
+
+public machine validate_cast_value_expr(
+    exprs: @[|nat|::NatExprNode],
+    subject_symbol: u64,
+    root_expr: u64
+) -> u64 {
+    |nat|::validate_cast_value_expr(exprs, subject_symbol, root_expr)
+}

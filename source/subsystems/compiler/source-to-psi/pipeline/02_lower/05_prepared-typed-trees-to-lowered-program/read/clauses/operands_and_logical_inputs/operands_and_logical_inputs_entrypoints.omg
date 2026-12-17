@@ -1,0 +1,34 @@
+use inputs.omg as inp;
+use operands.omg as op;
+
+public machine merge_reference_access(
+    outer: u64,
+    inner: u64
+) -> u64 {
+    |inp|::merge_reference_access(outer, inner)
+}
+
+public machine is_mutable_reference(
+    access: u64
+) -> bool {
+    |inp|::is_mutable_reference(access)
+}
+
+public machine resolve_formal_operand(
+    slots: @[|op|::FormalSlot],
+    slot_count: u64,
+    symbol: u64,
+    expected_type: u64,
+    expected_is_rigid: bool,
+    expected_is_callable: bool,
+    require_borrowed: bool
+) -> |op|::FormalResolveResult {
+    |op|::resolve_formal_operand(slots, slot_count, symbol, expected_type, expected_is_rigid, expected_is_callable, require_borrowed)
+}
+
+public machine applied_op_eq(
+    a: |op|::AppliedOpRecord,
+    b: |op|::AppliedOpRecord
+) -> bool {
+    |op|::applied_op_eq(a, b)
+}

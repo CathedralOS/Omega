@@ -1,0 +1,43 @@
+use contracts.omg as ct;
+use reading.omg as rd;
+
+public machine needs_call_argument_formation(
+    term_kind: u64
+) -> bool {
+    |ct|::needs_call_argument_formation(term_kind)
+}
+
+public machine require_result_owner(
+    scope_owner: u64,
+    owner: u64,
+    has_template: bool,
+    template_owner: u64,
+    scope_owner_valid: bool
+) -> u64 {
+    |ct|::require_result_owner(scope_owner, owner, has_template, template_owner, scope_owner_valid)
+}
+
+public machine formal_place(
+    slots: @[|ct|::ClauseSlot],
+    slot_index: u64
+) -> |ct|::PlaceLookupResult
+    requires slots.length <= 1024u64
+{
+    |ct|::formal_place(slots, slot_index)
+}
+
+public machine plan_disjunctive_clause(
+    operand_count: u64,
+    flattened_total: u64
+) -> |rd|::DisjunctivePlanResult {
+    |rd|::plan_disjunctive_clause(operand_count, flattened_total)
+}
+
+public machine check_foundation_type_clause(
+    constructor: u64,
+    expected_sort: u64,
+    arg_count: u64,
+    has_const_expr: bool
+) -> |rd|::FoundationCheckResult {
+    |rd|::check_foundation_type_clause(constructor, expected_sort, arg_count, has_const_expr)
+}

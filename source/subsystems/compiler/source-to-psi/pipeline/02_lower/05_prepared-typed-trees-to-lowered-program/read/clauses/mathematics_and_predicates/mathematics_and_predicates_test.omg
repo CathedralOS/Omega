@@ -1,5 +1,6 @@
 use mathematics.omg as math;
 use predicates.omg as preds;
+use mathematics_and_predicates_entrypoints.omg as entry;
 
 public trait Stage05MathematicsAndPredicatesTests {
     machine run()
@@ -423,4 +424,16 @@ public machine test_collect_predicates_cycle_and_of_value_plan()
     assert_true(p_single.bound_allocations == 1u64 && p_single.enclosing_clones == 0u64);
     let p_empty: |preds|::OfValuePlan = |preds|::plan_of_value_reads(0u64, 0u64);
     assert_true(p_empty.bound_allocations == 0u64 && p_empty.enclosing_clones == 0u64);
+}
+
+public machine test_mathematics_and_predicates_entrypoints_wiring()
+    satisfies Stage05MathematicsAndPredicatesTests::run
+    crashes? Trap
+{
+    let kinds: [u64; 2] = [|math|::BINDER_LEVEL, |math|::BINDER_TYPE];
+    let el: |math|::ElisionResult = |entry|::elide_leading_levels(@kinds[..], 1u64);
+    assert_true((el.status == |math|::MATH_OK) && (el.elided == 1u64));
+
+    let plan: |preds|::OfValuePlan = |entry|::plan_of_value_reads(0u64, 1u64);
+    assert_true((plan.bound_allocations == 1u64) && (plan.enclosing_clones == 0u64));
 }

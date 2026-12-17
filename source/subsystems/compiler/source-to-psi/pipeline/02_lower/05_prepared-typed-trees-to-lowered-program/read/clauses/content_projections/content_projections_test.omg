@@ -1,5 +1,6 @@
 use content_projections.omg as cp;
 use naturals.omg as nat;
+use content_projections_entrypoints.omg as entry;
 
 public trait Stage05ContentProjectionsTests {
     machine run()
@@ -539,4 +540,14 @@ public machine test_nonnegative_content_term_lowering_and_refusals()
         path_len: 0u64
     };
     assert_true(|nat|::lower_nonnegative_content_term(@sub_term[..], 1u64, @steps[..], @carrier_fields[..], 1u64, 1u64).status == |cp|::CP_ERR_UNSUPPORTED);
+}
+
+public machine test_content_projections_entrypoints_wiring()
+    satisfies Stage05ContentProjectionsTests::run
+    crashes? Trap
+{
+    assert_true(|entry|::content_algebra_kind(|cp|::VOCAB_INTERVAL_SET) == |cp|::ALGEBRA_INTERVAL_SET);
+    assert_true(|entry|::content_algebra_kind(|cp|::VOCAB_NONE) == |cp|::ALGEBRA_NONE);
+    assert_true(|entry|::is_supported_embed_integer(|nat|::INT_CARRIER_U64));
+    assert_true(!|entry|::is_supported_embed_integer(|nat|::INT_CARRIER_I64));
 }

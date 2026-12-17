@@ -1,5 +1,6 @@
 use contracts.omg;
 use reading.omg;
+use contract_reading_entrypoints.omg as entry;
 
 public trait Stage05ContractReadingTests {
     machine run()
@@ -342,4 +343,15 @@ public machine test_disjunctive_conjunctive_and_foundation_sorts()
     assert_true(squash_bad_sort.status == |reading|::READ_VIOLATION);
     let box_bad_arity: |reading|::FoundationCheckResult = |reading|::check_foundation_type_clause(|reading|::FOUNDATION_BOX, |reading|::SORT_NONE, 2u64, false);
     assert_true(box_bad_arity.status == |reading|::READ_VIOLATION);
+}
+
+public machine test_contract_reading_entrypoints_wiring()
+    satisfies Stage05ContractReadingTests::run
+    crashes? Trap
+{
+    assert_true(|entry|::needs_call_argument_formation(|contracts|::TERM_ARITHMETIC));
+    assert_true(!|entry|::needs_call_argument_formation(|contracts|::TERM_INT_LITERAL));
+
+    let plan: |reading|::DisjunctivePlanResult = |entry|::plan_disjunctive_clause(2u64, 2u64);
+    assert_true((plan.status == |reading|::READ_OK) && (plan.disjunct_count == 2u64));
 }

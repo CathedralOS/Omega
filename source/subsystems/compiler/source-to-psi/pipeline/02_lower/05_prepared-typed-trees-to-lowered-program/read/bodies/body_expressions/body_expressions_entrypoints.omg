@@ -1,0 +1,38 @@
+use binary.omg as bin;
+use read.omg as rd;
+
+public machine scalar_u64(
+) -> |bin|::ScalarDesc {
+    |bin|::scalar_u64()
+}
+
+public machine same_carrier(
+    a: |bin|::ScalarDesc,
+    b: |bin|::ScalarDesc
+) -> bool {
+    |bin|::same_carrier(a, b)
+}
+
+public machine binary_expression(
+    op: u64,
+    left: |bin|::ScalarDesc,
+    right: |bin|::ScalarDesc,
+    left_anon: bool,
+    right_anon: bool,
+    suffix: u64
+) -> |bin|::BinarySelectionResult {
+    |bin|::binary_expression(op, left, right, left_anon, right_anon, suffix)
+}
+
+public machine read_unary_dispatch(
+    op: u64,
+    operand: |bin|::ScalarDesc,
+    operand_is_ref: bool
+) -> u64 {
+    |rd|::read_unary_dispatch(op, operand, operand_is_ref)
+}
+
+public machine new_full_case_table(
+) -> |rd|::FullCaseTable {
+    |rd|::new_full_case_table()
+}

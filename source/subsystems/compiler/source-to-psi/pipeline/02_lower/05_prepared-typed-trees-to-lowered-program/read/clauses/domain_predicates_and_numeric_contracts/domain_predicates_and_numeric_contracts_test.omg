@@ -1,5 +1,6 @@
 use domain_predicate_forms.omg as dpf;
 use numeric_contracts.omg as nc;
+use domain_predicates_and_numeric_contracts_entrypoints.omg as entry;
 
 public trait Stage05DomainPredicatesAndNumericContractsTests {
     machine run()
@@ -232,4 +233,20 @@ public machine test_numeric_contract_sources_validation()
         catalog_routes_hash: 0u64
     };
     require_ok(|nc|::validate_numeric_contract_sources(inferred_input, @full_contracts[..]).status == |dpf|::STATUS_FOREIGN);
+}
+
+public machine test_domain_predicates_and_numeric_contracts_entrypoints_wiring()
+    satisfies Stage05DomainPredicatesAndNumericContractsTests::run
+    crashes? Trap
+{
+    let nodes: [|dpf|::ExprNodeRow; 1] = [|dpf|::ExprNodeRow { kind: |dpf|::EXPR_OTHER, has_clause_truth: true, left_idx: 0u64, right_idx: 0u64 }];
+    mutable out_c: [u64; 2];
+    let fl: |dpf|::FlattenResult = |entry|::flatten_and_conjuncts(@nodes[..], 0u64, @mutable out_c[..]);
+    require_ok((fl.status == |dpf|::STATUS_OK) && (fl.count == 1u64));
+
+    mutable num_in: |nc|::NumericSourceInput;
+    num_in.crash_ceiling_kind = |nc|::CRASH_CEILING_INFERRED;
+    let contracts: [|nc|::NumericContractRow; 1] = [|nc|::NumericContractRow { kind: |nc|::CONTRACT_REQUIRES, has_binding: false, facts_span_valid: true, fact_count: 0u64, cause_id: 0u64, clauses_hash: 0u64 }];
+    let res: |nc|::NumericValidationResult = |entry|::validate_numeric_contract_sources(num_in, @contracts[0u64..0u64]);
+    require_ok(res.status == |dpf|::STATUS_FOREIGN);
 }

@@ -1,0 +1,41 @@
+use content_contracts.omg as cc;
+use proof_stratum.omg as ps;
+
+public machine normalize_content_equation(
+    nodes: @[|cc|::ResidualNode],
+    left_expr: u64,
+    right_expr: u64,
+    parts_out: @mutable [u64]
+) -> |cc|::ResidualUnwrapResult
+    ensures result.part_count <= parts_out.length
+{
+    |cc|::normalize_content_equation(nodes, left_expr, right_expr, parts_out)
+}
+
+public machine resolve_content_path(
+    carriers: @[|cc|::PathCarrierRow],
+    children: @[|cc|::PathChildRow],
+    steps: @[|cc|::PathStepRow],
+    carrier: u64,
+    out_segs: @mutable [|cc|::PathSegmentOut]
+) -> |cc|::ContentPathResult
+    ensures result.segment_count <= out_segs.length
+{
+    |cc|::resolve_content_path(carriers, children, steps, carrier, out_segs)
+}
+
+public machine contains_itself_directly(
+    decls: @[|ps|::DataDeclRow],
+    edges: @[|ps|::FieldEdgeRow],
+    decl_idx: u64
+) -> bool {
+    |ps|::contains_itself_directly(decls, edges, decl_idx)
+}
+
+public machine is_mathematical_data(
+    decls: @[|ps|::DataDeclRow],
+    edges: @[|ps|::FieldEdgeRow],
+    decl_idx: u64
+) -> bool {
+    |ps|::is_mathematical_data(decls, edges, decl_idx)
+}

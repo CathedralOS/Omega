@@ -1,5 +1,6 @@
 use proof_stratum.omg as ps;
 use content_contracts.omg as cc;
+use clauses_stratum_and_content_entrypoints.omg as entry;
 
 public data Trap {}
 
@@ -320,4 +321,18 @@ public machine test_content_path_resolution()
     let steps_ref: [|cc|::PathStepRow; 1] = [|cc|::PathStepRow { kind: |cc|::STEP_REFERENT, selector_id: 0u64 }];
     let r_ref: |cc|::ContentPathResult = |cc|::resolve_content_path(@carriers[..], @children[..], @steps_ref[..], 0u64, @mutable segs[..]);
     assert_true(r_ref.status == |cc|::CC_UNSUPPORTED);
+}
+
+public machine test_clauses_stratum_and_content_entrypoints_wiring()
+    satisfies Stage05ClausesStratumAndContentTests::run
+    crashes? Trap
+{
+    let nodes: [|cc|::ResidualNode; 1] = [|cc|::ResidualNode { is_residual: false, call_valid: true, arg_count: 0u64, whole_expr: 0u64, kept_expr: 0u64 }];
+    mutable parts: [u64; 2];
+    let norm: |cc|::ResidualUnwrapResult = |entry|::normalize_content_equation(@nodes[..], 0u64, 0u64, @mutable parts[..]);
+    assert_true((norm.status == |cc|::CC_OK) && (norm.part_count == 1u64));
+
+    let decls: [|ps|::DataDeclRow; 1] = [|ps|::DataDeclRow { edge_start: 0u64, edge_len: 1u64, is_checked_shape: false, has_machine_binder: false, quotient_carrier_decl: |ps|::NO_DECL }];
+    let edges: [|ps|::FieldEdgeRow; 1] = [|ps|::FieldEdgeRow { is_erased: false, is_universe: false, target_decl: 0u64 }];
+    assert_true(|entry|::contains_itself_directly(@decls[..], @edges[..], 0u64));
 }

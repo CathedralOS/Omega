@@ -1,0 +1,27 @@
+use bytes_and_comparisons.omg as bc;
+use identity_type.omg as it;
+
+public machine classify_mathematical_expr(
+    nodes: @[|bc|::ClauseExprRow],
+    arms: @[u64],
+    root_idx: u64
+) -> |bc|::ClassifyResult {
+    |bc|::classify_mathematical_expr(nodes, arms, root_idx)
+}
+
+public machine classify_rational_expr(
+    nodes: @[|bc|::ClauseExprRow],
+    arms: @[u64],
+    root_idx: u64
+) -> |bc|::ClassifyResult {
+    |bc|::classify_rational_expr(nodes, arms, root_idx)
+}
+
+public machine identity_template_should_substitute(
+    applied: bool,
+    authored_is_named: bool,
+    authored_symbol: u64,
+    bindings: @[|it|::BindingRow]
+) -> bool {
+    |it|::identity_template_should_substitute(applied, authored_is_named, authored_symbol, bindings)
+}
