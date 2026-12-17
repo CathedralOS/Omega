@@ -47,6 +47,20 @@ public const VERDICT_SIGNATURE_COMPETING: u32 = 16u32;
 public const VERDICT_SIGNATURE_DISTINCTNESS: u32 = 17u32;
 public const VERDICT_SCHEMA_CUSTODY: u32 = 18u32;
 public const VERDICT_RESULT_SHAPE: u32 = 19u32;
+public const VERDICT_ARRIVAL_TARGET_MISMATCH: u32 = 20u32;
+public const VERDICT_STORAGE_MISSING_SEMANTIC_IDENTITY: u32 = 21u32;
+public const VERDICT_STORAGE_MISSING_PHYSICAL_CONTRACT: u32 = 22u32;
+public const VERDICT_ARRIVAL_REQUIREMENT_MISMATCH: u32 = 23u32;
+public const VERDICT_CALLING_APPLICATION_INVALID: u32 = 24u32;
+public const VERDICT_ADAPTER_MISSING_OWNER: u32 = 25u32;
+public const VERDICT_ADAPTER_NON_UNIQUE_CHOICE: u32 = 26u32;
+public const VERDICT_ADAPTER_ABSENT: u32 = 27u32;
+public const VERDICT_ADAPTER_NO_CHECKED_BODY: u32 = 28u32;
+public const VERDICT_ADAPTER_LOST_REQUIREMENT_ROW: u32 = 29u32;
+public const VERDICT_ADAPTER_NON_UNIQUE_REALIZATION: u32 = 30u32;
+public const VERDICT_ADAPTER_LOST_DECLARATION: u32 = 31u32;
+public const VERDICT_ADAPTER_COMPETING: u32 = 32u32;
+public const VERDICT_PUBLISHED_IDENTITY_MISSING: u32 = 33u32;
 
 public data EntrySlotArg [copy] {
     role: u32;
@@ -800,5 +814,274 @@ public machine admit_entry_schema(
                 false -> VERDICT_SCHEMA_CUSTODY
             }
         }
+    }
+}
+
+public data CallingApplicationCheck [copy] {
+    target_id: u32;
+    requirement_identity_id: u32;
+    commitment_nonzero: bool;
+    report_fingerprint: u64;
+    commitment_matches_recomputed: bool;
+}
+
+public data EntryCallingPlansCheck [copy] {
+    expected_slot_id: u32;
+    expected_native_target_id: u32;
+    storage_slot_id: u32;
+    storage_has_semantic_identity: bool;
+    storage_semantic_identity_id: u32;
+    storage_has_physical_contract: bool;
+    physical_contract_has_requirement_identity: bool;
+    physical_contract_requirement_id: u32;
+    semantic_app: CallingApplicationCheck;
+    physical_app: CallingApplicationCheck;
+}
+
+public data PhysicalAdapterRow [copy] {
+    requirement_identity_id: u32;
+    has_selecting_owner: bool;
+    explicit_source_choice_count: u32;
+    is_checked_adapter_binding: bool;
+    header_present: bool;
+    supplies_checked_body: bool;
+    type_parameter_count: u32;
+    exact_requirement_row_found: bool;
+    canonical_realization_count: u32;
+    candidate_machine_present: bool;
+    has_nominal_declaration: bool;
+    adapter_declaration_id: u32;
+}
+
+public data PhysicalAdapterBindingOutcome [copy] {
+    verdict: u32;
+    found: bool;
+    adapter_declaration_id: u32;
+}
+
+public data PublishedEntryIdentityCheck [copy] {
+    has_machine: bool;
+    has_checked_declaration: bool;
+    has_nominal_declaration_identity: bool;
+    has_checked_callable_identity: bool;
+    has_checked_state_identity: bool;
+    has_declaring_schema_identity: bool;
+    has_physical_arrival_requirement: bool;
+    has_semantic_requirement_identity: bool;
+    has_physical_requirement_identity: bool;
+    has_root_application_identity: bool;
+}
+
+machine calling_application_valid(
+    app: CallingApplicationCheck
+) -> bool {
+    app.commitment_nonzero && app.report_fingerprint != 0u64 && app.commitment_matches_recomputed
+}
+
+// Validate attached semantic and physical calling plans against the selected target slot
+// and storage entry contract (`program_entry.rs::SelectedCompilerProgramEntry::with_calling_plans`).
+public machine validate_entry_calling_plans(
+    check: EntryCallingPlansCheck
+) -> u32 {
+    let target_ok: bool = check.storage_slot_id == check.expected_slot_id && check.semantic_app.target_id == check.expected_native_target_id && check.physical_app.target_id == check.expected_native_target_id;
+    match target_ok {
+        false -> VERDICT_ARRIVAL_TARGET_MISMATCH,
+        true -> {
+            match check.storage_has_semantic_identity {
+                false -> VERDICT_STORAGE_MISSING_SEMANTIC_IDENTITY,
+                true -> {
+                    match check.storage_has_physical_contract {
+                        false -> VERDICT_STORAGE_MISSING_PHYSICAL_CONTRACT,
+                        true -> {
+                            let req_ok: bool = check.physical_contract_has_requirement_identity && check.semantic_app.requirement_identity_id == check.storage_semantic_identity_id
+                                && check.physical_app.requirement_identity_id == check.physical_contract_requirement_id;
+                            match req_ok {
+                                false -> VERDICT_ARRIVAL_REQUIREMENT_MISMATCH,
+                                true -> {
+                                    let apps_ok: bool = calling_application_valid(check.semantic_app) && calling_application_valid(check.physical_app);
+                                    match apps_ok {
+                                        true -> VERDICT_OK,
+                                        false -> VERDICT_CALLING_APPLICATION_INVALID
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bind_physical_adapter_loop(
+    rows: @[PhysicalAdapterRow],
+    physical_requirement_id: u32,
+    idx: u64,
+    found: bool,
+    selected_id: u32
+) -> PhysicalAdapterBindingOutcome
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx < rows.length {
+        false -> PhysicalAdapterBindingOutcome {
+                verdict: VERDICT_OK,
+                found: found,
+                adapter_declaration_id: selected_id
+            },
+        true -> {
+            let row: PhysicalAdapterRow = rows[idx];
+            match row.requirement_identity_id == physical_requirement_id {
+                false -> bind_physical_adapter_loop(rows, physical_requirement_id, idx + 1u64, found, selected_id),
+                true -> {
+                    match row.has_selecting_owner {
+                        false -> PhysicalAdapterBindingOutcome {
+                                verdict: VERDICT_ADAPTER_MISSING_OWNER,
+                                found: false,
+                                adapter_declaration_id: 0u32
+                            },
+                        true -> {
+                            match row.explicit_source_choice_count == 1u32 {
+                                false ->
+                                    PhysicalAdapterBindingOutcome {
+                                        verdict: VERDICT_ADAPTER_NON_UNIQUE_CHOICE,
+                                        found: false,
+                                        adapter_declaration_id: 0u32
+                                    },
+                                true -> {
+                                    match row.is_checked_adapter_binding {
+                                        false -> PhysicalAdapterBindingOutcome {
+                                                verdict: VERDICT_ADAPTER_ABSENT,
+                                                found: false,
+                                                adapter_declaration_id: 0u32
+                                            },
+                                        true -> {
+                                            match row.header_present && row.supplies_checked_body && row.type_parameter_count == 0u32 {
+                                                false ->
+                                                    PhysicalAdapterBindingOutcome {
+                                                        verdict: VERDICT_ADAPTER_NO_CHECKED_BODY,
+                                                        found: false,
+                                                        adapter_declaration_id: 0u32
+                                                    },
+                                                true -> {
+                                                    match row.exact_requirement_row_found {
+                                                        false ->
+                                                            PhysicalAdapterBindingOutcome {
+                                                                verdict: VERDICT_ADAPTER_LOST_REQUIREMENT_ROW,
+                                                                found: false,
+                                                                adapter_declaration_id: 0u32
+                                                            },
+                                                        true -> {
+                                                            match row.canonical_realization_count == 1u32 {
+                                                                false ->
+                                                                    PhysicalAdapterBindingOutcome {
+                                                                        verdict: VERDICT_ADAPTER_NON_UNIQUE_REALIZATION,
+                                                                        found: false,
+                                                                        adapter_declaration_id: 0u32
+                                                                    },
+                                                                true -> {
+                                                                    match row.candidate_machine_present {
+                                                                        false ->
+                                                                            PhysicalAdapterBindingOutcome {
+                                                                                verdict: VERDICT_ADAPTER_ABSENT,
+                                                                                found: false,
+                                                                                adapter_declaration_id: 0u32
+                                                                            },
+                                                                        true -> {
+                                                                            match row.has_nominal_declaration {
+                                                                                false ->
+                                                                                    PhysicalAdapterBindingOutcome {
+                                                                                        verdict: VERDICT_ADAPTER_LOST_DECLARATION,
+                                                                                        found: false,
+                                                                                        adapter_declaration_id: 0u32
+                                                                                    },
+                                                                                true -> {
+                                                                                    match found {
+                                                                                        true ->
+                                                                                            PhysicalAdapterBindingOutcome {
+                                                                                                verdict: VERDICT_ADAPTER_COMPETING,
+                                                                                                found: false,
+                                                                                                adapter_declaration_id: 0u32
+                                                                                            },
+                                                                                        false ->
+                                                                                            bind_physical_adapter_loop(
+                                                                                                rows,
+                                                                                                physical_requirement_id,
+                                                                                                idx + 1u64,
+                                                                                                true,
+                                                                                                row.adapter_declaration_id
+                                                                                            )
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Resolve and validate the unique physical entry adapter from selected provider plan rows
+// (`program_entry.rs::SelectedCompilerProgramEntry::bind_physical_adapter`).
+public machine bind_physical_entry_adapter(
+    slot_schema: u32,
+    has_calling_plans: bool,
+    has_physical_contract: bool,
+    has_physical_requirement_identity: bool,
+    physical_requirement_id: u32,
+    rows: @[PhysicalAdapterRow]
+) -> PhysicalAdapterBindingOutcome {
+    match slot_schema == SCHEMA_UEFI_PHYSICAL || !has_calling_plans {
+        true -> PhysicalAdapterBindingOutcome {
+                verdict: VERDICT_OK,
+                found: false,
+                adapter_declaration_id: 0u32
+            },
+        false -> {
+            match has_physical_contract {
+                false -> PhysicalAdapterBindingOutcome {
+                        verdict: VERDICT_STORAGE_MISSING_PHYSICAL_CONTRACT,
+                        found: false,
+                        adapter_declaration_id: 0u32
+                    },
+                true -> {
+                    match has_physical_requirement_identity {
+                        false -> PhysicalAdapterBindingOutcome {
+                                verdict: VERDICT_ARRIVAL_REQUIREMENT_MISMATCH,
+                                found: false,
+                                adapter_declaration_id: 0u32
+                            },
+                        true -> bind_physical_adapter_loop(rows, physical_requirement_id, 0u64, false, 0u32)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Verify all canonical published-entry declaration and requirement identities survive admission
+// (`program_entry.rs::from_terminal` and `published.rs::plan_published_entry_calling_conventions_with_analyses`).
+public machine validate_published_entry_identities(
+    check: PublishedEntryIdentityCheck
+) -> u32 {
+    let all_present: bool = check.has_machine && check.has_checked_declaration && check.has_nominal_declaration_identity && check.has_checked_callable_identity
+        && check.has_checked_state_identity && check.has_declaring_schema_identity && check.has_physical_arrival_requirement && check.has_semantic_requirement_identity
+        && check.has_physical_requirement_identity && check.has_root_application_identity;
+    match all_present {
+        true -> VERDICT_OK,
+        false -> VERDICT_PUBLISHED_IDENTITY_MISSING
     }
 }
