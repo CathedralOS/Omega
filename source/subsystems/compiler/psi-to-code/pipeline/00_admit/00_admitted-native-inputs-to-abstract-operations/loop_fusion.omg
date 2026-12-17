@@ -1082,3 +1082,346 @@ public machine check_cross_loop_dependence_flat_map(
         }
     }
 }
+
+// =========================================================================
+// Inter-machine tail-chain loop fusion (`loop_fusion.rs:2145-2975`)
+// =========================================================================
+
+public const MACHINE_EXIT_RETURN_UNIT: u8 = 0u8;
+public const MACHINE_EXIT_TAIL_CALL: u8 = 1u8;
+public const MACHINE_EXIT_INVALID: u8 = 2u8;
+
+public const TAIL_CHAIN_FUSE_OK: u8 = 0u8;
+public const TAIL_CHAIN_ERR_ENTRY_OR_ADDR_TAKEN: u8 = 1u8;
+public const TAIL_CHAIN_ERR_SELF_OR_BAD_EXIT: u8 = 2u8;
+public const TAIL_CHAIN_ERR_IV_OR_BOUND_MISMATCH: u8 = 3u8;
+public const TAIL_CHAIN_ERR_CALLERS_NOT_ZERO: u8 = 4u8;
+public const TAIL_CHAIN_ERR_STRUCT_ALIASING: u8 = 5u8;
+
+public const MAX_EXIT_CHAIN_HOPS: u64 = 4u64;
+
+public data SingleLoopMachineCandidate [copy] {
+    result_is_unit: bool;
+    block_entry_claims_empty: bool;
+    entry_ops_pure: bool;
+    entry_cleanup_empty: bool;
+    header_distinct_from_entry: bool;
+    header_pred_count: u64;
+    header_ops_pure: bool;
+    header_cond_is_iv_lt_bound: bool;
+    header_cleanups_only_retire_home: bool;
+    body_is_header_pred: bool;
+    body_distinct_from_entry_and_header: bool;
+    body_backedge_targets_header: bool;
+    body_backedge_cleanup_only_retire_home: bool;
+    body_ops_allowed: bool;
+    iv_step_is_plus_one: bool;
+    other_scalar_params_invariant: bool;
+    structural_params_invariant: bool;
+    exit_chain_hops: u64;
+    exit_kind: u8;
+    exit_cleanup_empty: bool;
+    tail_call_unit_clean: bool;
+}
+
+public data TailChainCandidate [copy] {
+    f1_machine_id: u64;
+    f2_machine_id: u64;
+    entry_machine_id: u64;
+    f1_address_taken: bool;
+    f1_iv_type_tag: u8;
+    f1_iv_bits: u16;
+    f2_iv_type_tag: u8;
+    f2_iv_bits: u16;
+    f2_exit_kind: u8;
+    f2_tail_call_arg_count: u64;
+    f2_tail_call_struct_arg_count: u64;
+    f2_tail_callee_is_noop: bool;
+    f2_init_arg_is_zero_const: bool;
+    f2_bound_arg_equals_f1_bound_header: bool;
+    f2_struct_param_count: u64;
+}
+
+public data TailCallStructArgRow [copy] {
+    path_is_empty: bool;
+    maps_to_f1_struct_param: bool;
+    f1_struct_idx: u64;
+}
+
+public data Body2PureOpRow [copy] {
+    is_pure: bool;
+    has_def: bool;
+    def_val: u64;
+    has_use0: bool;
+    use0: u64;
+    has_use1: bool;
+    use1: u64;
+}
+
+// 1:1 with `recognize_single_loop_machine` in `loop_fusion.rs`.
+public machine recognize_single_loop_machine_candidate(
+    c: SingleLoopMachineCandidate
+) -> bool {
+    let exit_ok: bool = match c.exit_kind == MACHINE_EXIT_RETURN_UNIT {
+        true -> c.exit_cleanup_empty,
+        false ->
+            match c.exit_kind == MACHINE_EXIT_TAIL_CALL {
+                true -> c.exit_cleanup_empty && c.tail_call_unit_clean,
+                false -> false
+            }
+    };
+    c.result_is_unit && c.block_entry_claims_empty && c.entry_ops_pure && c.entry_cleanup_empty && c.header_distinct_from_entry && c.header_pred_count == 2u64
+        && c.header_ops_pure && c.header_cond_is_iv_lt_bound && c.header_cleanups_only_retire_home && c.body_is_header_pred && c.body_distinct_from_entry_and_header
+        && c.body_backedge_targets_header && c.body_backedge_cleanup_only_retire_home && c.body_ops_allowed && c.iv_step_is_plus_one && c.other_scalar_params_invariant
+        && c.structural_params_invariant && c.exit_chain_hops >= 1u64 && c.exit_chain_hops <= MAX_EXIT_CHAIN_HOPS && exit_ok
+}
+
+// 1:1 with `is_noop_return_unit_machine` in `loop_fusion.rs`.
+public machine is_noop_return_unit_machine_candidate(
+    result_is_unit: bool,
+    scalar_param_count: u64,
+    structural_param_count: u64,
+    block_entry_claim_count: u64,
+    block_count: u64,
+    entry_op_count: u64,
+    single_op_is_empty_return_unit: bool
+) -> bool {
+    result_is_unit && scalar_param_count == 0u64 && structural_param_count == 0u64 && block_entry_claim_count == 0u64 && block_count == 1u64 && entry_op_count == 1u64
+        && single_op_is_empty_return_unit
+}
+
+machine flat_set_strictly_sorted(
+    items: @[u64],
+    count: u64
+) -> bool
+    requires count <= items.length
+{
+    match count <= 1u64 {
+        true -> true,
+        false -> step(items, count, 1u64)
+    }
+
+    machine step(
+        items: @[u64],
+        count: u64,
+        idx: u64
+    ) -> bool
+        requires count <= items.length && idx >= 1u64 && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> true,
+            true ->
+                match items[idx - 1u64] < items[idx] {
+                    true -> step(items, count, idx + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+// Fail-closed O(log N) membership query for a strictly sorted `FlatSet`.
+public machine flat_set_contains(
+    items: @[u64],
+    count: u64,
+    key: u64
+) -> bool
+    requires count <= items.length
+{
+    match flat_set_strictly_sorted(items, count) {
+        false -> false,
+        true -> bsearch(items, 0u64, count, key)
+    }
+
+    machine bsearch(
+        items: @[u64],
+        lo: u64,
+        hi: u64,
+        key: u64
+    ) -> bool
+        requires lo <= hi && hi <= items.length
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            false -> false,
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let cur: u64 = items[mid];
+                match cur == key {
+                    true -> true,
+                    false ->
+                        match cur < key {
+                            true -> {
+                                let next_lo: u64 = mid + 1u64;
+                                match next_lo <= hi && hi - next_lo < hi - lo {
+                                    true -> bsearch(items, next_lo, hi, key),
+                                    false -> false
+                                }
+                            },
+                            false ->
+                                match mid - lo < hi - lo {
+                                    true -> bsearch(items, lo, mid, key),
+                                    false -> false
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `find_fusable_tail_chain` preconditions and structural aliasing check
+// in `loop_fusion.rs:2636-2730`.
+public machine check_tail_chain_fusion_legality(
+    c: TailChainCandidate,
+    f1_caller_iv_starts_zero: @[bool],
+    call_struct_args: @[TailCallStructArgRow],
+    used_f1_sidx_scratch: @mutable [u64]
+) -> u8 {
+    match c.f1_machine_id == c.entry_machine_id || c.f1_address_taken {
+        true -> TAIL_CHAIN_ERR_ENTRY_OR_ADDR_TAKEN,
+        false -> {
+            let f2_exits_cleanly: bool = match c.f2_exit_kind == MACHINE_EXIT_RETURN_UNIT {
+                true -> true,
+                false ->
+                    match c.f2_exit_kind == MACHINE_EXIT_TAIL_CALL {
+                        true -> c.f2_tail_call_arg_count == 0u64 && c.f2_tail_call_struct_arg_count == 0u64 && c.f2_tail_callee_is_noop,
+                        false -> false
+                    }
+            };
+            match c.f2_machine_id == c.f1_machine_id || !f2_exits_cleanly {
+                true -> TAIL_CHAIN_ERR_SELF_OR_BAD_EXIT,
+                false -> {
+                    let iv_and_bound_ok: bool = c.f1_iv_type_tag == c.f2_iv_type_tag && c.f1_iv_bits == c.f2_iv_bits && c.f2_init_arg_is_zero_const
+                        && c.f2_bound_arg_equals_f1_bound_header;
+                    match !iv_and_bound_ok {
+                        true -> TAIL_CHAIN_ERR_IV_OR_BOUND_MISMATCH,
+                        false ->
+                            match f1_caller_iv_starts_zero.length == 0u64 || !all_callers_zero(f1_caller_iv_starts_zero, 0u64) {
+                                true -> TAIL_CHAIN_ERR_CALLERS_NOT_ZERO,
+                                false ->
+                                    match call_struct_args.length != c.f2_struct_param_count {
+                                        true -> TAIL_CHAIN_ERR_STRUCT_ALIASING,
+                                        false ->
+                                            match check_struct_args(call_struct_args, 0u64, used_f1_sidx_scratch, 0u64) {
+                                                true -> TAIL_CHAIN_FUSE_OK,
+                                                false -> TAIL_CHAIN_ERR_STRUCT_ALIASING
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine all_callers_zero(
+        callers: @[bool],
+        idx: u64
+    ) -> bool
+        requires idx <= callers.length
+        terminates by callers.length - idx
+    {
+        transition idx < callers.length {
+            false -> true,
+            true ->
+                match callers[idx] {
+                    true -> all_callers_zero(callers, idx + 1u64),
+                    false -> false
+                }
+        }
+    }
+
+    machine check_struct_args(
+        args: @[TailCallStructArgRow],
+        idx: u64,
+        used_set: @mutable [u64],
+        used_count: u64
+    ) -> bool
+        requires idx <= args.length && used_count <= used_set.length
+        terminates by args.length - idx
+    {
+        transition idx < args.length {
+            false -> true,
+            true -> {
+                let row: TailCallStructArgRow = args[idx];
+                match !row.path_is_empty || !row.maps_to_f1_struct_param {
+                    true -> false,
+                    false -> {
+                        let ins: FlatSetInsertResult = flat_set_insert(used_set, used_count, row.f1_struct_idx);
+                        match !ins.ok || !ins.inserted {
+                            true -> false,
+                            false -> check_struct_args(args, idx + 1u64, used_set, ins.new_count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with backward dead-pure-op elimination in `find_fusable_tail_chain`
+// (`loop_fusion.rs:2894-2915`): walks `ops` in reverse, preserving already-skipped
+// ops, marking pure ops whose `def_val` is dead as skipped, and recording used
+// scalar values of retained ops in `live_scratch`. Returns `false` if `live_scratch`
+// overflows or lengths disagree (fail-closed).
+public machine mark_dead_pure_b2_ops(
+    ops: @[Body2PureOpRow],
+    skip_flags: @mutable [bool],
+    live_scratch: @mutable [u64]
+) -> bool {
+    match ops.length != skip_flags.length {
+        true -> false,
+        false -> walk_rev(ops, skip_flags, live_scratch, 0u64, ops.length)
+    }
+
+    machine walk_rev(
+        ops: @[Body2PureOpRow],
+        skip_flags: @mutable [bool],
+        live_scratch: @mutable [u64],
+        live_count: u64,
+        remaining: u64
+    ) -> bool
+        requires ops.length == skip_flags.length && remaining <= ops.length && live_count <= live_scratch.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> true,
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                match skip_flags[idx] {
+                    true -> walk_rev(ops, skip_flags, live_scratch, live_count, idx),
+                    false -> {
+                        let op: Body2PureOpRow = ops[idx];
+                        let dead_pure: bool = op.is_pure && op.has_def && !flat_set_contains(@live_scratch[..], live_count, op.def_val);
+                        match dead_pure {
+                            true -> {
+                                skip_flags[idx] = true;
+                                walk_rev(ops, skip_flags, live_scratch, live_count, idx)
+                            },
+                            false -> {
+                                let step0: FlatSetInsertResult = match op.has_use0 {
+                                    true -> flat_set_insert(live_scratch, live_count, op.use0),
+                                    false -> FlatSetInsertResult { ok: true, inserted: false, new_count: live_count }
+                                };
+                                match step0.ok {
+                                    false -> false,
+                                    true -> {
+                                        let step1: FlatSetInsertResult = match op.has_use1 {
+                                            true -> flat_set_insert(live_scratch, step0.new_count, op.use1),
+                                            false -> FlatSetInsertResult { ok: true, inserted: false, new_count: step0.new_count }
+                                        };
+                                        match step1.ok {
+                                            false -> false,
+                                            true -> walk_rev(ops, skip_flags, live_scratch, step1.new_count, idx)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
