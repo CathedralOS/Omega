@@ -5,6 +5,7 @@ use physical_calling.omg;
 use preparation_and_structural.omg;
 use provider_closure_and_lifetimes.omg as pcl;
 use reference_outputs_and_requirements.omg;
+use provider_review_entrypoints.omg as prv_entry;
 
 public trait BuildPlanningProviderReviewTests {
     machine run()
@@ -1259,4 +1260,44 @@ public machine test_multiplicity_retained_from_summary()
         true,
         77u64
     ));
+}
+
+public machine test_wired_all_provider_review_entrypoints()
+    satisfies BuildPlanningProviderReviewTests::run
+    crashes? Trap
+{
+    // 1. crash_routes_and_bindings
+    let empty_routes: [|provider_review|::CrashRouteEntry; 0] = [];
+    require_true(|prv_entry|::prv_crash_routes_within(true, @empty_routes[..], 0u64, @empty_routes[..], 0u64));
+    require_true(!|prv_entry|::prv_crash_routes_within(false, @empty_routes[..], 0u64, @empty_routes[..], 0u64));
+
+    // 2. inventory_and_calling
+    let empty_decl: [|inventory_and_calling|::DeclaredServiceInventoryEntry; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    require_true(|prv_entry|::prv_validate_service_inventory(@empty_decl[..], 0u64, @empty_u64[..], 0u64, @empty_u64[..], 0u64));
+
+    // 3. native_bindings_and_projection
+    let closure: [u64; 2] = [10u64, 20u64];
+    require_true(|prv_entry|::prv_validate_native_binding_producer(10u64, 10u64, @closure[..], 2u64));
+    require_true(!|prv_entry|::prv_validate_native_binding_producer(10u64, 20u64, @closure[..], 2u64));
+    let row_ok: u8 = |prv_entry|::prv_classify_native_binding_policy_row(true, true, true, 10u64, 10u64);
+    let row_bad: u8 = |prv_entry|::prv_classify_native_binding_policy_row(false, true, true, 10u64, 10u64);
+    require_true(row_ok != row_bad);
+
+    // 4. physical_calling
+    let mask_all: u16 = |prv_entry|::prv_project_machine_state_set_mask(0xFFFFu16);
+    require_true(mask_all == |physical_calling|::MACHINE_STATE_ALL_MASK);
+    require_true(|prv_entry|::prv_project_value_class(|physical_calling|::VALUE_CLASS_INTEGER) == |physical_calling|::POLICY_VALUE_CLASS_INTEGER);
+
+    // 5. preparation_and_structural
+    require_true(|prv_entry|::prv_may_omit_unreached_generic_method(true, true, false, false));
+    require_true(!|prv_entry|::prv_may_omit_unreached_generic_method(true, true, true, false));
+
+    // 6. provider_closure_and_lifetimes
+    let proj: |pcl|::BoundaryCallableProjection = |prv_entry|::prv_project_boundary_callable_policy(false, 0u64, false, false, 0u8);
+    require_true(proj.role == |pcl|::CALLABLE_ROLE_BOUNDARY && proj.unresolved_installation_reach_count == 0u64);
+
+    // 7. reference_outputs_and_requirements
+    require_true(|prv_entry|::prv_structural_access_from_reference_access(|reference_outputs_and_requirements|::REFERENCE_ACCESS_SHARED) == |reference_outputs_and_requirements|::STRUCTURAL_ACCESS_SHARED_BORROW);
+    require_true(|prv_entry|::prv_structural_access_from_reference_access(255u8) == |reference_outputs_and_requirements|::STRUCTURAL_ACCESS_INVALID);
 }

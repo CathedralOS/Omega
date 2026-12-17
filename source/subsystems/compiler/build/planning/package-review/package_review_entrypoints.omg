@@ -1,7 +1,22 @@
-// Parent facade wiring `provider-review`
-// (`build_planning_package_review_provider_review`) into `build_package_review`.
+// Package facade wiring all 11 `build_package_review` modules
+// (`policy_and_preparations`, 2 `authority-review/*`, 8 `declaration-review/*`)
+// and all 7 `provider-review` modules (`provider_review_entrypoints.omg`)
+// behind a single package entrypoint.
 
-use {build_planning_package_review_provider_review}/native_bindings_and_projection.omg as pr;
+use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
+use {build_planning_package_review_provider_review}/provider_closure_and_lifetimes.omg as pcl;
+use {build_planning_package_review_provider_review}/provider_review_entrypoints.omg as prv;
+use policy_and_preparations.omg as pp;
+use authority-review/authority_review.omg as ar;
+use authority-review/terminal_permissions_review.omg as tp;
+use declaration-review/contracts_review.omg as cr;
+use declaration-review/declaration_and_contract_closure.omg as dcc;
+use declaration-review/declaration_review.omg as dr;
+use declaration-review/declarations_and_callables_review.omg as dc;
+use declaration-review/domains_review.omg as dom;
+use declaration-review/numeric_review.omg as nr;
+use declaration-review/representations_review.omg as rr;
+use declaration-review/telescope_and_traits_review.omg as tt;
 
 public machine validate_reviewed_native_binding_producer(
     supplier_package_id: u64,
@@ -11,7 +26,7 @@ public machine validate_reviewed_native_binding_producer(
 ) -> bool
     requires closure_package_count <= sorted_closure_packages.length
 {
-    |pr|::validate_native_binding_producer(supplier_package_id, producer_package_id, sorted_closure_packages, closure_package_count)
+    |prv|::prv_validate_native_binding_producer(supplier_package_id, producer_package_id, sorted_closure_packages, closure_package_count)
 }
 
 public machine classify_reviewed_native_binding_row(
@@ -21,5 +36,114 @@ public machine classify_reviewed_native_binding_row(
     producer_package_id: u64,
     reviewed_package_id: u64
 ) -> u8 {
-    |pr|::classify_native_binding_policy_row(requirement_matches, abi_matches, has_producer_package, producer_package_id, reviewed_package_id)
+    |prv|::prv_classify_native_binding_policy_row(requirement_matches, abi_matches, has_producer_package, producer_package_id, reviewed_package_id)
+}
+
+public machine review_provider_boundary_callable_policy(
+    is_installation: bool,
+    declared_reach_count: u64,
+    declared_may_suspend: bool,
+    declared_may_block: bool,
+    termination_kind: u8
+) -> |pcl|::BoundaryCallableProjection {
+    |prv|::prv_project_boundary_callable_policy(is_installation, declared_reach_count, declared_may_suspend, declared_may_block, termination_kind)
+}
+
+public machine review_provider_machine_state_mask(
+    native_state_mask: u16
+) -> u16 {
+    |prv|::prv_project_machine_state_set_mask(native_state_mask)
+}
+
+public machine review_provider_structural_access(
+    reference_access: u8
+) -> u8 {
+    |prv|::prv_structural_access_from_reference_access(reference_access)
+}
+
+public machine review_validate_policy_activation_match(
+    package_matches: bool,
+    published_program_matches: bool,
+    target_profile_matches: bool,
+    native_target_matches: bool
+) -> bool {
+    |pp|::validate_policy_activation_match(package_matches, published_program_matches, target_profile_matches, native_target_matches)
+}
+
+public machine review_critical_service_class(
+    vocabulary: |cv|::CoreVocabulary
+) -> u8 {
+    |ar|::critical_class(vocabulary)
+}
+
+public machine review_validate_terminal_permissions_context(
+    has_package: bool,
+    package_matches: bool,
+    has_target: bool,
+    target_matches: bool,
+    has_nonempty_grants: bool
+) -> u8 {
+    |tp|::validate_terminal_permissions_context(has_package, package_matches, has_target, target_matches, has_nonempty_grants)
+}
+
+public machine review_validate_contract_expression_depth(
+    depth: u64,
+    handle_is_valid: bool
+) -> u8 {
+    |cr|::validate_contract_expression_depth(depth, handle_is_valid)
+}
+
+public machine review_lookup_sorted_toolchain_source(
+    sorted_sources: @[|dcc|::ToolchainSourceCoordinate],
+    package_id: u64,
+    file_id: u64
+) -> u64
+    ensures result <= sorted_sources.length
+{
+    |dcc|::lookup_sorted_toolchain_source(sorted_sources, package_id, file_id)
+}
+
+public machine review_carried_init(
+    table: @mutable |dr|::CarriedTypesTable,
+    target_profile: u8
+) {
+    |dr|::carried_init(table, target_profile);
+}
+
+public machine review_validate_contract_domain_visibility(
+    domain_is_public: bool,
+    same_owner_as_declaring: bool,
+    declaring_exposes_contract: bool
+) -> u8 {
+    |dc|::validate_contract_domain_visibility(domain_is_public, same_owner_as_declaring, declaring_exposes_contract)
+}
+
+public machine review_validate_public_domain_roles(
+    has_cleanup_selection: bool,
+    operator_count: u64,
+    has_arithmetic_policy: bool
+) -> u8 {
+    |dom|::validate_public_domain_roles(has_cleanup_selection, operator_count, has_arithmetic_policy)
+}
+
+public machine review_classify_numeric_execution(
+    source_kind: u8,
+    payload_a: u8,
+    payload_b: u8,
+    payload_c: u8
+) -> |nr|::NumericExecutionClassification {
+    |nr|::classify_numeric_execution(source_kind, payload_a, payload_b, payload_c)
+}
+
+public machine review_collect_representation_demands(
+    raw: @[|rr|::RepresentationDemandRow],
+    out: @mutable [|rr|::RepresentationDemandRow]
+) -> |rr|::CollectDemandsOutcome {
+    |rr|::collect_representation_demands(raw, out)
+}
+
+public machine review_validate_type_parameter_kind(
+    kind: u8
+) -> u8 {
+    |tt|::validate_type_parameter_kind(kind)
 }
