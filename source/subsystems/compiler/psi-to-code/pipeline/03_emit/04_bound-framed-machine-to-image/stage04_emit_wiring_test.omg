@@ -128,7 +128,6 @@ public trait Stage04EmitPipelineBridgeTests {
 public machine test_wired_stage04_emit_pipeline_positive_and_fail_closed(
     bufs: @mutable Stage04EmitPipelineBufs
 )
-    satisfies Stage04EmitPipelineBridgeTests::run
     crashes? Trap
 {
     // Seed a valid AArch64 bound program: r0 = 19; r1 = 23; r2 = r0 + r1; return r2.
@@ -222,7 +221,6 @@ public machine test_wired_stage04_emit_pipeline_positive_and_fail_closed(
 public machine test_wired_stage04_emit_verify_and_publish_executable(
     bufs: @mutable Stage04EmitPipelineBufs
 )
-    satisfies Stage04EmitPipelineBridgeTests::run
     crashes? Trap
 {
     // Seed a valid AArch64 bound program: r0 = 19; r1 = 23; r2 = r0 + r1; return r2.
@@ -456,7 +454,6 @@ public machine test_wired_stage04_emit_verify_and_publish_executable(
 public machine test_wired_stage04_emit_and_verify_all_formats(
     bufs: @mutable Stage04EmitPipelineBufs
 )
-    satisfies Stage04EmitPipelineBridgeTests::run
     crashes? Trap
 {
     // Seed a valid AArch64 bound program: r0 = 19; r1 = 23; r2 = r0 + r1; return r2.
@@ -576,7 +573,6 @@ public machine test_wired_stage04_emit_and_verify_all_formats(
 public machine test_wired_stage04_native_image_modules(
     bufs: @mutable Stage04EmitPipelineBufs
 )
-    satisfies Stage04EmitPipelineBridgeTests::run
     crashes? Trap
 {
     // 1. placed_region_inventories: executable & data region placement + replay + fail-closed tamper
@@ -746,7 +742,6 @@ public machine test_wired_stage04_native_image_modules(
 public machine test_wired_stage04_pe_elf_macho_container_modules(
     bufs: @mutable Stage04EmitPipelineBufs
 )
-    satisfies Stage04EmitPipelineBridgeTests::run
     crashes? Trap
 {
     // 1. PE (`image_pe`): export ordinals, directory layout, x64 unwind encode/decode roundtrip, Windows provider
@@ -910,7 +905,6 @@ public machine test_wired_stage04_pe_elf_macho_container_modules(
 public machine test_wired_stage04_emit_image_and_frame_code_entrypoints(
     bufs: @mutable Stage04EmitPipelineBufs
 )
-    satisfies Stage04EmitPipelineBridgeTests::run
     crashes? Trap
 {
     // 1. frame_code_emitter via facade: GPR decoding + scalar constant encoding + fail-closed model/view rejection.
@@ -1045,4 +1039,19 @@ public machine test_wired_stage04_emit_image_and_frame_code_entrypoints(
         @mutable bufs.image_output[..]
     );
     require_ok(bad_fmt_res.status == |emit_img|::EMIT_ERR_UNSUPPORTED_FORMAT);
+}
+
+// Compile the group once. Each case still starts with fresh local storage.
+public machine test_stage04_emit_pipeline_bridge_cases(
+    bufs: @mutable Stage04EmitPipelineBufs
+)
+    satisfies Stage04EmitPipelineBridgeTests::run
+    crashes? Trap
+{
+    test_wired_stage04_emit_pipeline_positive_and_fail_closed(bufs);
+    with_stage04_emit_pipeline_bufs::<test_wired_stage04_emit_verify_and_publish_executable>();
+    with_stage04_emit_pipeline_bufs::<test_wired_stage04_emit_and_verify_all_formats>();
+    with_stage04_emit_pipeline_bufs::<test_wired_stage04_native_image_modules>();
+    with_stage04_emit_pipeline_bufs::<test_wired_stage04_pe_elf_macho_container_modules>();
+    with_stage04_emit_pipeline_bufs::<test_wired_stage04_emit_image_and_frame_code_entrypoints>();
 }

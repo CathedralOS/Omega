@@ -165,7 +165,6 @@ public trait ImageMachoTests {
 public machine test_macho_isa_and_container_plan(
     bufs: @mutable MachoTestBufs
 )
-    satisfies ImageMachoTests::run
     crashes? Trap
 {
     let _unused: u64 = bufs.code.length;
@@ -270,7 +269,6 @@ public machine test_macho_isa_and_container_plan(
 public machine test_code_signature_sha256_and_identifier_roundtrip(
     bufs: @mutable MachoTestBufs
 )
-    satisfies ImageMachoTests::run
     crashes? Trap
 {
     // Verify precomputed EMPTY_REQUIREMENTS_SHA256 matches live core SHA-256!
@@ -348,7 +346,6 @@ public machine test_code_signature_sha256_and_identifier_roundtrip(
 public machine test_macho_rebase_encoding_and_pointer_validation(
     bufs: @mutable MachoTestBufs
 )
-    satisfies ImageMachoTests::run
     crashes? Trap
 {
     // Mirrors Rust `data_absolute_relocations_become_exact_dyld_pointer_sites`:
@@ -469,7 +466,6 @@ machine read_le_u32_test(
 public machine test_macho_load_commands(
     bufs: @mutable MachoTestBufs
 )
-    satisfies ImageMachoTests::run
     crashes? Trap
 {
     assert_true(|mlc|::alignment_power(1u64) == 0u32 && |mlc|::alignment_power(8u64) == 3u32 && |mlc|::alignment_power(4096u64) == 12u32);
@@ -516,7 +512,6 @@ public machine test_macho_load_commands(
 public machine test_macho_export_trie_encode_and_validate(
     bufs: @mutable MachoTestBufs
 )
-    satisfies ImageMachoTests::run
     crashes? Trap
 {
     assert_true(|mexp|::uleb128_encoded_len(0u64) == 1u64 && |mexp|::uleb128_encoded_len(127u64) == 1u64 && |mexp|::uleb128_encoded_len(128u64) == 2u64
@@ -568,7 +563,6 @@ public machine test_macho_export_trie_encode_and_validate(
 public machine test_macho_import_bind_and_thunk_pairing(
     bufs: @mutable MachoTestBufs
 )
-    satisfies ImageMachoTests::run
     crashes? Trap
 {
     // Plan deduplicated dylib roster starting with libSystem at ordinal 1.
@@ -657,7 +651,6 @@ public machine test_macho_import_bind_and_thunk_pairing(
 public machine test_macho_loader_fixups_validation(
     bufs: @mutable MachoTestBufs
 )
-    satisfies ImageMachoTests::run
     crashes? Trap
 {
     // Build a complete Mach-O load-command envelope + LINKEDIT rebase & bind streams:
@@ -755,7 +748,6 @@ public machine test_macho_loader_fixups_validation(
 public machine test_macho_end_to_end_executable_emission_and_loader_mapping(
     bufs: @mutable MachoTestBufs
 )
-    satisfies ImageMachoTests::run
     crashes? Trap
 {
     let libsys: @[u8] = "/usr/lib/libSystem.B.dylib";
@@ -1009,7 +1001,6 @@ public machine test_macho_end_to_end_executable_emission_and_loader_mapping(
 public machine test_macho_shared_component_dylib_emission_and_export_validation(
     bufs: @mutable MachoTestBufs
 )
-    satisfies ImageMachoTests::run
     crashes? Trap
 {
     let libsys: @[u8] = "/usr/lib/libSystem.B.dylib";
@@ -1327,7 +1318,6 @@ public machine test_macho_shared_component_dylib_emission_and_export_validation(
 public machine test_arm64_16k_code_signature_and_emission(
     bufs: @mutable MachoTestBufs
 )
-    satisfies ImageMachoTests::run
     crashes? Trap
 {
     zero_slice(@mutable bufs.arm64_code[..], 0u64);
@@ -1578,7 +1568,6 @@ public machine test_arm64_16k_code_signature_and_emission(
 public machine test_macho_export_trie_large_capacity_and_cap_refusal(
     bufs: @mutable MachoTestBufs
 )
-    satisfies ImageMachoTests::run
     crashes? Trap
 {
     // Build 24 distinct 14-byte symbol names "_sym_XX_export" (222 trie nodes > old 128 cap,
@@ -1644,7 +1633,6 @@ public machine test_macho_export_trie_large_capacity_and_cap_refusal(
 public machine test_macho_shared_component_and_loader_mapping_fail_closed(
     bufs: @mutable MachoTestBufs
 )
-    satisfies ImageMachoTests::run
     crashes? Trap
 {
     // 1. compute_shared_component_identity returns SC_ERR_INVALID for empty exports and NUL-containing names.
@@ -1781,7 +1769,6 @@ public machine test_macho_shared_component_and_loader_mapping_fail_closed(
 public machine test_emit_macho_and_imports_fail_closed(
     bufs: @mutable MachoTestBufs
 )
-    satisfies ImageMachoTests::run
     crashes? Trap
 {
     // 1. build_macho_symtab rejects embedded NUL bytes, OOB spans, and address overflow as INVALID_INPUT.
@@ -2081,7 +2068,6 @@ public machine test_emit_macho_and_imports_fail_closed(
 public machine test_zero_page_sha256_fast_path_and_non_zero_fallback(
     bufs: @mutable MachoTestBufs
 )
-    satisfies ImageMachoTests::run
     crashes? Trap
 {
     // 1. Precomputed 4 KiB and 16 KiB zero-page SHA-256 constants match live core SHA-256 byte-for-byte.
@@ -2108,6 +2094,15 @@ public machine test_zero_page_sha256_fast_path_and_non_zero_fallback(
     assert_true(bytes_eq(@mutated_4k_fast[..], @mutated_4k_live[..]));
     assert_true(!bytes_eq(@mutated_4k_fast[..], @|cs|::ZERO_4K_PAGE_SHA256[..]));
     bufs.code[4095u64] = 0u8;
+
+    // Adjacent nonzero blocks and a zero gap exercise schedule replacement.
+    bufs.code[0] = 0x81;
+    bufs.code[63] = 0xff;
+    bufs.code[64] = 0x42;
+    bufs.code[192] = 0xac;
+    let sparse_page: [u8; 32] = |cs|::sha256_macho_page(@mutable bufs.sha_state, @bufs.code[0..4096]);
+    let reference: [u8; 32] = |cs|::sha256_bytes(@mutable bufs.sha_state, @bufs.code[0..4096]);
+    assert_true(bytes_eq(@sparse_page[..], @reference[..]));
 
     bufs.arm64_code[16383u64] = 0x80u8;
     assert_true(!|cs|::slice_is_all_zero(@bufs.arm64_code[0..16384]));
@@ -2149,7 +2144,6 @@ public machine test_zero_page_sha256_fast_path_and_non_zero_fallback(
 public machine test_wired_all_image_macho_entrypoints(
     bufs: @mutable MachoTestBufs
 )
-    satisfies ImageMachoTests::run
     crashes? Trap
 {
     // 1. code_signature + exports + load_commands + plan + rebases
@@ -2204,4 +2198,28 @@ public machine test_wired_all_image_macho_entrypoints(
     assert_true(|m_ep|::macho_validate_executable_mapping(@bad_img[..], lay, @empty_bytes[..], @empty_bytes[..], 0u64, |misa|::MACHO_ISA_AARCH64) != |mmap|::MAP_OK);
     let empty_exports: [|msc|::MachoComponentExportInput; 0] = [];
     assert_true(|m_ep|::macho_validate_component_exports("", @empty_exports[..], 16u64) != |msc|::SC_OK);
+}
+
+// Compile the group once. Each case still starts with fresh local storage.
+public machine test_image_macho_cases(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+{
+    test_macho_isa_and_container_plan(bufs);
+    with_macho_bufs::<test_code_signature_sha256_and_identifier_roundtrip>();
+    with_macho_bufs::<test_macho_rebase_encoding_and_pointer_validation>();
+    with_macho_bufs::<test_macho_load_commands>();
+    with_macho_bufs::<test_macho_export_trie_encode_and_validate>();
+    with_macho_bufs::<test_macho_import_bind_and_thunk_pairing>();
+    with_macho_bufs::<test_macho_loader_fixups_validation>();
+    with_macho_bufs::<test_macho_end_to_end_executable_emission_and_loader_mapping>();
+    with_macho_bufs::<test_macho_shared_component_dylib_emission_and_export_validation>();
+    with_macho_bufs::<test_arm64_16k_code_signature_and_emission>();
+    with_macho_bufs::<test_macho_export_trie_large_capacity_and_cap_refusal>();
+    with_macho_bufs::<test_macho_shared_component_and_loader_mapping_fail_closed>();
+    with_macho_bufs::<test_emit_macho_and_imports_fail_closed>();
+    with_macho_bufs::<test_zero_page_sha256_fast_path_and_non_zero_fallback>();
+    with_macho_bufs::<test_wired_all_image_macho_entrypoints>();
 }

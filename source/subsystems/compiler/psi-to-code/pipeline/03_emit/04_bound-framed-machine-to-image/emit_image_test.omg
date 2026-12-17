@@ -134,7 +134,6 @@ machine sealed_bound_body(
 public machine test_stage04_emits_elf64_pe32_and_macho_images(
     test_state: @mutable EmitTestWorkspace
 )
-    satisfies EmitImageTests::run
     crashes? Trap
 {
     let model_id: [u8; 32] = sample_digest(0x11u8);
@@ -341,7 +340,6 @@ public machine test_stage04_emits_elf64_pe32_and_macho_images(
 public machine test_stage04_negative_twins_fail_closed(
     test_state: @mutable EmitTestWorkspace
 )
-    satisfies EmitImageTests::run
     crashes? Trap
 {
     let model_id: [u8; 32] = sample_digest(0x22u8);
@@ -591,7 +589,6 @@ public machine test_stage04_negative_twins_fail_closed(
 public machine test_stage04_aarch64_probed_multipage_frame(
     test_state: @mutable EmitTestWorkspace
 )
-    satisfies EmitImageTests::run
     crashes? Trap
 {
     let model_id: [u8; 32] = sample_digest(0x33u8);
@@ -695,4 +692,16 @@ public machine test_stage04_aarch64_probed_multipage_frame(
         byte_at(@test_state.output_image[..], text_off, 31u64)
     );
     require_true(epilogue_add == 0x91400bffu32);
+}
+
+// Compile the group once. Each case still starts with fresh local storage.
+public machine test_emit_image_cases(
+    test_state: @mutable EmitTestWorkspace
+)
+    satisfies EmitImageTests::run
+    crashes? Trap
+{
+    test_stage04_emits_elf64_pe32_and_macho_images(test_state);
+    with_emit_workspace::<test_stage04_negative_twins_fail_closed>();
+    with_emit_workspace::<test_stage04_aarch64_probed_multipage_frame>();
 }

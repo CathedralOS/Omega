@@ -99,7 +99,6 @@ machine seed_selected_for_rewrite(
 public machine test_call_argument_aliases_and_last_use(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
@@ -157,7 +156,6 @@ public machine test_call_argument_aliases_and_last_use(
 public machine test_strength_reduces_mul_folds_mask_and_removes_self_copy(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
@@ -175,7 +173,6 @@ public machine test_strength_reduces_mul_folds_mask_and_removes_self_copy(
 public machine test_csel_preserves_right_operand_under_dce_and_skips_flag_dependent_cse(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. CMP_RR(v0, v1) where v1 = MOV_IMM64(255) strength-reduces to CMP_RI(v0, 255),
@@ -273,7 +270,6 @@ public machine test_csel_preserves_right_operand_under_dce_and_skips_flag_depend
 public machine test_refuses_unadmitted_and_unencodable_direct_memory_offset(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
@@ -341,7 +337,6 @@ public machine test_refuses_unadmitted_and_unencodable_direct_memory_offset(
 public machine test_strength_reduces_unsigned_pow2_div_rem_constant_shifts_and_zero_identities(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
@@ -446,7 +441,6 @@ public machine test_strength_reduces_unsigned_pow2_div_rem_constant_shifts_and_z
 public machine test_constant_chain_folding_and_self_cancellation_identities(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
@@ -552,7 +546,6 @@ public machine test_constant_chain_folding_and_self_cancellation_identities(
 public machine test_folds_constant_condition_branch_and_eliminates_dead_pure_ops(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
@@ -681,7 +674,6 @@ public machine test_folds_constant_condition_branch_and_eliminates_dead_pure_ops
 public machine test_folds_rr_alu_and_cmp_with_constants_to_ri_and_cmp_zero(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
@@ -802,7 +794,6 @@ public machine test_folds_rr_alu_and_cmp_with_constants_to_ri_and_cmp_zero(
 public machine test_copy_propagation_chains_and_source_overwrite_invalidation(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. Positive case: transitive copy chain `v1 = copy(v0); v2 = copy(v1); v3 = add_ri(v2, 7); ret v3`
@@ -887,7 +878,6 @@ public machine test_copy_propagation_chains_and_source_overwrite_invalidation(
 public machine test_preserves_saturating_mul_without_strength_reduction(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. Saturating multiplication by 8 or 3 must keep its operation and carrier
@@ -954,7 +944,6 @@ public machine test_preserves_saturating_mul_without_strength_reduction(
 public machine test_local_value_numbering_cse_commutative_and_invalidation(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. Positive commutative LVN/CSE + copy propagation + DCE:
@@ -1053,7 +1042,6 @@ public machine test_local_value_numbering_cse_commutative_and_invalidation(
 public machine test_jump_threading_signed_shr_fold_and_absorbing_identities(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. Signed arithmetic right shift constant folding (`-16 >>s 2 == -4`, `64 >>s 3 == 8`)
@@ -1208,7 +1196,6 @@ public machine test_jump_threading_signed_shr_fold_and_absorbing_identities(
 public machine test_folds_constant_cmp_mat_bool_and_fused_cmp_branch(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. Constant CMP_RR(-5, 3) + MAT_BOOL(SETL, aux=1) folds to MOV_IMM64(1).
@@ -1323,7 +1310,6 @@ public machine test_folds_constant_cmp_mat_bool_and_fused_cmp_branch(
 public machine test_reassociates_imm_chains_and_cancels_inverse_pairs(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. Positive chain collapse:
@@ -1428,7 +1414,6 @@ public machine test_reassociates_imm_chains_and_cancels_inverse_pairs(
 public machine test_prunes_unreachable_blocks_and_threads_multifunc_block_ids(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. Unreachable block pruning BEFORE DCE:
@@ -1583,7 +1568,6 @@ public machine test_prunes_unreachable_blocks_and_threads_multifunc_block_ids(
 public machine test_fuses_aarch64_shifted_alu_and_folds_base_plus_offset_memory(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. AArch64 shifted-ALU fusion + dead SHL_RI sweep:
@@ -1723,7 +1707,6 @@ public machine test_fuses_aarch64_shifted_alu_and_folds_base_plus_offset_memory(
 public machine test_fuses_trailing_cmp_mat_bool_cond_branch_and_sweeps_dead_mat_bool(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. Direct fusion: CMP_RR(v0, v1) + MAT_BOOL(v2, ILT) + COND_BRANCH(v2, NE=2)
@@ -1934,7 +1917,6 @@ public machine test_fuses_trailing_cmp_mat_bool_cond_branch_and_sweeps_dead_mat_
 public machine test_fuses_aarch64_lsr_and_asr_shifted_alu_in_stage02(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // v2 = v0 >>u 4 (LSR)
@@ -1996,7 +1978,6 @@ public machine test_fuses_aarch64_lsr_and_asr_shifted_alu_in_stage02(
 public machine test_store_to_load_forward_load_cse_call_invalidation_and_self_cmp(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. Store-to-load forwarding (64-bit):
@@ -2129,7 +2110,6 @@ public machine test_store_to_load_forward_load_cse_call_invalidation_and_self_cm
 public machine test_folds_signed_div_rem_identities_and_constant_shifted_alu(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. Signed constant DIV/REM: (-7 / 2) + (-7 % 2) = -3 + -1 = -4 (1 MOV_IMM64 remains!).
@@ -2264,7 +2244,6 @@ public machine test_folds_signed_div_rem_identities_and_constant_shifted_alu(
 public machine test_folds_sext_constants(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
@@ -2331,7 +2310,6 @@ public machine test_folds_sext_constants(
 public machine test_reassociates_sext_and_mixed_zext_sext_chains(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. Redundant SEXT widening chain:
@@ -2410,7 +2388,6 @@ public machine test_reassociates_sext_and_mixed_zext_sext_chains(
 public machine test_eliminates_redundant_extensions_and_masks_via_clean_bits(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. Narrow 1-byte LOAD_MEM already zero-extends to 8 clean bits (9 signed bits):
@@ -2530,7 +2507,6 @@ public machine test_eliminates_redundant_extensions_and_masks_via_clean_bits(
 public machine test_lowers_and_folds_sel_op_neg_identities(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. 0 - v0 -> SEL_OP_NEG(v0); dead MOV_IMM64(0) is swept by DCE -> 1 instruction remains.
@@ -2630,7 +2606,6 @@ public machine test_lowers_and_folds_sel_op_neg_identities(
 public machine test_folds_and_reassociates_x86_64_sel_op_mul_ri(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. x86-64: (v0 * 7) * 11 -> SEL_OP_MUL_RI(v0, 7) -> SEL_OP_MUL_RI(v0, 77);
@@ -2682,7 +2657,6 @@ public machine test_folds_and_reassociates_x86_64_sel_op_mul_ri(
 public machine test_fuses_single_bit_and_branch_to_test_bit_branch(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. v2 = AND_RI(v0, 8) (bit 3) + COND_BRANCH(v2, NE=2, B1, B2)
@@ -2748,7 +2722,6 @@ public machine test_fuses_single_bit_and_branch_to_test_bit_branch(
 public machine test_fuses_dead_trailing_and_branch_to_test_rr_and_test_ri(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. Multi-bit mask `v2 = AND_RI(v0, 7)` + `COND_BRANCH(v2, EQ=3, B1, B2)` where v2 is dead after branch
@@ -2876,7 +2849,6 @@ public machine test_fuses_dead_trailing_and_branch_to_test_rr_and_test_ri(
 public machine test_fuses_aarch64_bic_orn_eon_bitwise_not_in_stage02(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // v2 = XOR_RI(v1, !0) (~v1)
@@ -2915,7 +2887,6 @@ public machine test_fuses_aarch64_bic_orn_eon_bitwise_not_in_stage02(
 public machine test_folds_ri_and_zero_shift_identities_and_mul_ri_neg(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. Chain of RI/shift identities on v0:
@@ -2998,7 +2969,6 @@ public machine test_folds_ri_and_zero_shift_identities_and_mul_ri_neg(
 public machine test_rewrite_add_self_mul_ri_strength_reduction_and_cmp_ri_zero(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. `(v0 << 2) + (v0 << 2)`: ADD_RR(v1, v1) -> SHL_RI(v1, 1) -> chains with SHL_RI(v0, 2) -> single SHL_RI(v0, 3)!
@@ -3102,7 +3072,6 @@ public machine test_rewrite_add_self_mul_ri_strength_reduction_and_cmp_ri_zero(
 public machine test_fuses_and_reassociates_ror_ri_and_folds_constant_rotates(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. `(v0 >> 7) | (v0 << 57)` -> single `SEL_OP_ROR_RI(v0, 7)` (dead shifts swept by DCE),
@@ -3230,7 +3199,6 @@ public machine test_fuses_and_reassociates_ror_ri_and_folds_constant_rotates(
 public machine test_folds_sel_op_csel_same_operand_const_flags_and_clean_bits(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. CSEL(cond, v0, v0) -> COPY_I64(v0) -> eliminated by copy propagation + DCE (0 instructions remain!).
@@ -3314,7 +3282,6 @@ public machine test_folds_sel_op_csel_same_operand_const_flags_and_clean_bits(
 public machine test_if_converts_fused_cmp_return_diamond_to_branchless_csel(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // Branchy `min(v0, v1)`:
@@ -3480,7 +3447,6 @@ public machine test_if_converts_fused_cmp_return_diamond_to_branchless_csel(
 public machine test_folds_x86_64_signed32_and_arm64_shifted_negated_imm12_and_not(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. AArch64: ADD_RR(v0, 4096) -> ADD_RI(v0, 4096), XOR_RR(v1, !0) -> XOR_RI(v1, !0) (MVN),
@@ -3589,7 +3555,6 @@ public machine test_folds_x86_64_signed32_and_arm64_shifted_negated_imm12_and_no
 public machine test_folds_twos_complement_neg_not_and_complement_cancellations(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. -(~v0) -> ADD_RI(v0, 1) and ~(-v0) -> SUB_RI(v0, 1).
@@ -3780,7 +3745,6 @@ public machine test_folds_twos_complement_neg_not_and_complement_cancellations(
 public machine test_cancels_rr_arithmetic_xor_and_bitwise_absorption_chains(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. NEG(SUB_RR(v0, v1)) -> SUB_RR(v1, v0), with dead inner SUB_RR swept by DCE.
@@ -3938,7 +3902,6 @@ public machine test_cancels_rr_arithmetic_xor_and_bitwise_absorption_chains(
 public machine test_fuses_and_folds_aarch64_sel_op_mneg(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. AArch64: NEG(MUL_RR(v0, v1)) -> MNEG(v0, v1) with dead MUL_RR swept.
@@ -4048,7 +4011,6 @@ public machine test_fuses_and_folds_aarch64_sel_op_mneg(
 public machine test_fuses_x86_64_scaled_index_lea_shifted_add(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. x86-64: ADD_RR(v0, SHL_RI(v1, 3)) -> SEL_OP_SHIFTED_ALU_RR(lhs=v0, rhs=v1, aux=1, shift=3).
@@ -4149,7 +4111,6 @@ public machine test_fuses_x86_64_scaled_index_lea_shifted_add(
 public machine test_if_converts_constant_arm_return_diamonds_with_flag_safe_hoisting(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. FUSED_CMP_BRANCH where taken returns MOV_IMM64(100) and fall returns MOV_IMM64(0):
@@ -4301,7 +4262,6 @@ public machine test_if_converts_constant_arm_return_diamonds_with_flag_safe_hois
 public machine test_lowers_boolean_csel_and_zero_one_diamonds_to_mat_bool(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. CSEL(0, 1, ULT=4) -> MAT_BOOL(UGE=7) with both MOV_IMM64s swept dead!
@@ -4426,7 +4386,6 @@ public machine test_lowers_boolean_csel_and_zero_one_diamonds_to_mat_bool(
 public machine test_folds_mat_bool_boolean_not_and_fuses_inverted_branch(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. CMP_RR(v0, v1) + MAT_BOOL(ILT=1) + XOR_RI(1) -> CMP_RR(v0, v1) + MAT_BOOL(IGE=6).
@@ -4607,7 +4566,6 @@ public machine test_folds_mat_bool_boolean_not_and_fuses_inverted_branch(
 public machine test_fuses_shift_pairs_to_zext_sext_and_cancels_double_not_neg(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. (v0 << 56) >>u 56 -> ZEXT_U8(v0) and (v0 << 48) >>s 48 -> SEXT_I16(v0).
@@ -4791,7 +4749,6 @@ public machine test_fuses_shift_pairs_to_zext_sext_and_cancels_double_not_neg(
 public machine test_fuses_dead_trailing_sub_xor_add_neg_into_cmp_and_direct_branch(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. Dead trailing `SUB_RR(v0, v1)` + `COND_BRANCH(Z=3)` -> `CMP_RR(v0, v1)` + `FUSED_CMP_BRANCH(3)`.
@@ -5012,7 +4969,6 @@ public machine test_fuses_dead_trailing_sub_xor_add_neg_into_cmp_and_direct_bran
 public machine test_fuses_and_folds_aarch64_ubfx_and_sbfx(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. AArch64:
@@ -5117,7 +5073,6 @@ public machine test_fuses_and_folds_aarch64_ubfx_and_sbfx(
 public machine test_fuses_aarch64_ror_shifted_logical_and_ubfx_chains(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. AArch64:
@@ -5196,7 +5151,6 @@ public machine test_fuses_aarch64_ror_shifted_logical_and_ubfx_chains(
 public machine test_fuses_shifted_bic_orn_eon_and_folds_disjoint_redundant_shift_masks(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. AArch64: `v0 & ~(v1 << 4)` -> single `BIC(v0, v1, LSL #4)` (aux=6, shift=4)
@@ -5300,7 +5254,6 @@ public machine test_fuses_shifted_bic_orn_eon_and_folds_disjoint_redundant_shift
 public machine test_fuses_aarch64_csneg_csinv_csinc_and_keeps_x64_plain(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. AArch64: fuse right-arm NEG (branchless abs), left-arm NOT (with inverted cond),
@@ -5488,7 +5441,6 @@ machine seed_add_cmp_branch_case(
 public machine test_cancels_double_not_cmp_rr_and_folds_eq_branch_imm_arith(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. AArch64: `CMP_RR(~v0, ~v1)` -> `CMP_RR(v1, v0)` (exact for signed ILT=5) and DCE removes both NOTs.
@@ -5560,7 +5512,6 @@ public machine test_cancels_double_not_cmp_rr_and_folds_eq_branch_imm_arith(
 public machine test_folds_complement_add_sub_all_ones_and_sub_cancel_neg(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. `v2 = !0 -% v0` -> `XOR_RI(v0, !0)` (`~v0`); `v3 = v0 +% v2` -> `MOV_IMM64(!0)` (all 3 collapse to 1 const!).
@@ -5638,7 +5589,6 @@ public machine test_folds_complement_add_sub_all_ones_and_sub_cancel_neg(
 public machine test_fuses_aarch64_csel_xzr_zero_one_all_ones_and_dces_consts(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // AArch64:
@@ -5727,7 +5677,6 @@ public machine test_fuses_aarch64_csel_xzr_zero_one_all_ones_and_dces_consts(
 public machine test_if_converts_aarch64_zero_one_all_ones_return_diamonds_to_xzr_csel(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // AArch64: `if v0 == 0 { return !0; } else { return v1; }`
@@ -5794,7 +5743,6 @@ public machine test_if_converts_aarch64_zero_one_all_ones_return_diamonds_to_xzr
 public machine test_fuses_aarch64_extended_reg_add_sub_and_keeps_x64_unfused(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. AArch64:
@@ -5902,7 +5850,6 @@ public machine test_fuses_aarch64_extended_reg_add_sub_and_keeps_x64_unfused(
 public machine test_fuses_aarch64_shifted_extended_add_sub(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. AArch64: ADD(v0, SHL(ZEXT_U32(v1), 3)) -> ADD(v0, v1, UXTW #3) (aux=9, shift=19);
@@ -6043,7 +5990,6 @@ public machine test_fuses_aarch64_shifted_extended_add_sub(
 public machine test_fuses_aarch64_shifted_and_extended_cmp_rr(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. AArch64: CMP_RR(v0, SHR_S_RI(v1, 4)) -> CMP_RR(v0, v1, aux=SHIFTED, shift=132) with SHR_S_RI DCE'd.
@@ -6211,7 +6157,6 @@ public machine test_fuses_aarch64_shifted_and_extended_cmp_rr(
 public machine test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csinc(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. AArch64 abs(v0): if v0 >= 0 { return v0; } else { return -v0; }
@@ -6465,7 +6410,6 @@ public machine test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csi
 public machine test_fuses_aarch64_shifted_tst_and_bics_in_stage02(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. AArch64: TEST_RR(ROR_RI(v1, 5), v0) -> TEST_RR(v0, v1, aux=SHIFTED, shift=197) with ROR_RI DCE'd!
@@ -6653,7 +6597,6 @@ machine check_unused_trapping_result(
 public machine test_preserves_flag_writing_ops_across_fold_and_strength_reduction(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     check_unused_trapping_result(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64, |arithmetic|::TRAP_OP_DIVIDE, |arithmetic|::SAT_I16, 0u64);
@@ -6775,7 +6718,6 @@ public machine test_preserves_flag_writing_ops_across_fold_and_strength_reductio
 public machine test_guards_x86_64_pow2_rem_and_aarch64_non_wrapping_shifted_alu(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. x86-64 negative: unsigned REM_RR by 2^33 must NOT rewrite to AND_RI with unencodable 33-bit mask.
@@ -6939,7 +6881,6 @@ public machine test_guards_x86_64_pow2_rem_and_aarch64_non_wrapping_shifted_alu(
 public machine test_rewrite_packs_surviving_spans_and_rejects_aliases(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // Two functions share one instruction table. The first loses two
@@ -7008,7 +6949,6 @@ public machine test_rewrite_packs_surviving_spans_and_rejects_aliases(
 public machine test_rewrites_scalar_bit_ops_fold_cse_dce_and_clean_bits(
     bufs: @mutable RewriteTestBufs
 )
-    satisfies RewritePipelineTests::run
     crashes? Trap
 {
     // 1. Constant folding: CLZ(u16, 256) == 7, CTZ(u64, 0) == 64, BSWAP(u32, 0x01020304) == 0x04030201.
@@ -7177,4 +7117,73 @@ public machine test_rewrites_scalar_bit_ops_fold_cse_dce_and_clean_bits(
     let st_bad: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
     require_ok(st_bad == |selected_ir|::REWRITE_OK && bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_BIT_OP);
+}
+
+// Compile the group once. Each case still starts with fresh local storage.
+public machine test_rewrite_pipeline_cases(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap
+{
+    test_call_argument_aliases_and_last_use(bufs);
+    with_rewrite_bufs::<test_strength_reduces_mul_folds_mask_and_removes_self_copy>();
+    with_rewrite_bufs::<test_csel_preserves_right_operand_under_dce_and_skips_flag_dependent_cse>();
+    with_rewrite_bufs::<test_refuses_unadmitted_and_unencodable_direct_memory_offset>();
+    with_rewrite_bufs::<test_strength_reduces_unsigned_pow2_div_rem_constant_shifts_and_zero_identities>();
+    with_rewrite_bufs::<test_constant_chain_folding_and_self_cancellation_identities>();
+    with_rewrite_bufs::<test_folds_constant_condition_branch_and_eliminates_dead_pure_ops>();
+    with_rewrite_bufs::<test_folds_rr_alu_and_cmp_with_constants_to_ri_and_cmp_zero>();
+    with_rewrite_bufs::<test_copy_propagation_chains_and_source_overwrite_invalidation>();
+    with_rewrite_bufs::<test_preserves_saturating_mul_without_strength_reduction>();
+    with_rewrite_bufs::<test_local_value_numbering_cse_commutative_and_invalidation>();
+    with_rewrite_bufs::<test_jump_threading_signed_shr_fold_and_absorbing_identities>();
+    with_rewrite_bufs::<test_folds_constant_cmp_mat_bool_and_fused_cmp_branch>();
+    with_rewrite_bufs::<test_reassociates_imm_chains_and_cancels_inverse_pairs>();
+    with_rewrite_bufs::<test_prunes_unreachable_blocks_and_threads_multifunc_block_ids>();
+    with_rewrite_bufs::<test_fuses_aarch64_shifted_alu_and_folds_base_plus_offset_memory>();
+    with_rewrite_bufs::<test_fuses_trailing_cmp_mat_bool_cond_branch_and_sweeps_dead_mat_bool>();
+    with_rewrite_bufs::<test_fuses_aarch64_lsr_and_asr_shifted_alu_in_stage02>();
+    with_rewrite_bufs::<test_store_to_load_forward_load_cse_call_invalidation_and_self_cmp>();
+    with_rewrite_bufs::<test_folds_signed_div_rem_identities_and_constant_shifted_alu>();
+    with_rewrite_bufs::<test_folds_sext_constants>();
+    with_rewrite_bufs::<test_reassociates_sext_and_mixed_zext_sext_chains>();
+    with_rewrite_bufs::<test_eliminates_redundant_extensions_and_masks_via_clean_bits>();
+    with_rewrite_bufs::<test_lowers_and_folds_sel_op_neg_identities>();
+    with_rewrite_bufs::<test_folds_and_reassociates_x86_64_sel_op_mul_ri>();
+    with_rewrite_bufs::<test_fuses_single_bit_and_branch_to_test_bit_branch>();
+    with_rewrite_bufs::<test_fuses_dead_trailing_and_branch_to_test_rr_and_test_ri>();
+    with_rewrite_bufs::<test_fuses_aarch64_bic_orn_eon_bitwise_not_in_stage02>();
+    with_rewrite_bufs::<test_folds_ri_and_zero_shift_identities_and_mul_ri_neg>();
+    with_rewrite_bufs::<test_rewrite_add_self_mul_ri_strength_reduction_and_cmp_ri_zero>();
+    with_rewrite_bufs::<test_fuses_and_reassociates_ror_ri_and_folds_constant_rotates>();
+    with_rewrite_bufs::<test_folds_sel_op_csel_same_operand_const_flags_and_clean_bits>();
+    with_rewrite_bufs::<test_if_converts_fused_cmp_return_diamond_to_branchless_csel>();
+    with_rewrite_bufs::<test_folds_x86_64_signed32_and_arm64_shifted_negated_imm12_and_not>();
+    with_rewrite_bufs::<test_folds_twos_complement_neg_not_and_complement_cancellations>();
+    with_rewrite_bufs::<test_cancels_rr_arithmetic_xor_and_bitwise_absorption_chains>();
+    with_rewrite_bufs::<test_fuses_and_folds_aarch64_sel_op_mneg>();
+    with_rewrite_bufs::<test_fuses_x86_64_scaled_index_lea_shifted_add>();
+    with_rewrite_bufs::<test_if_converts_constant_arm_return_diamonds_with_flag_safe_hoisting>();
+    with_rewrite_bufs::<test_lowers_boolean_csel_and_zero_one_diamonds_to_mat_bool>();
+    with_rewrite_bufs::<test_folds_mat_bool_boolean_not_and_fuses_inverted_branch>();
+    with_rewrite_bufs::<test_fuses_shift_pairs_to_zext_sext_and_cancels_double_not_neg>();
+    with_rewrite_bufs::<test_fuses_dead_trailing_sub_xor_add_neg_into_cmp_and_direct_branch>();
+    with_rewrite_bufs::<test_fuses_and_folds_aarch64_ubfx_and_sbfx>();
+    with_rewrite_bufs::<test_fuses_aarch64_ror_shifted_logical_and_ubfx_chains>();
+    with_rewrite_bufs::<test_fuses_shifted_bic_orn_eon_and_folds_disjoint_redundant_shift_masks>();
+    with_rewrite_bufs::<test_fuses_aarch64_csneg_csinv_csinc_and_keeps_x64_plain>();
+    with_rewrite_bufs::<test_cancels_double_not_cmp_rr_and_folds_eq_branch_imm_arith>();
+    with_rewrite_bufs::<test_folds_complement_add_sub_all_ones_and_sub_cancel_neg>();
+    with_rewrite_bufs::<test_fuses_aarch64_csel_xzr_zero_one_all_ones_and_dces_consts>();
+    with_rewrite_bufs::<test_if_converts_aarch64_zero_one_all_ones_return_diamonds_to_xzr_csel>();
+    with_rewrite_bufs::<test_fuses_aarch64_extended_reg_add_sub_and_keeps_x64_unfused>();
+    with_rewrite_bufs::<test_fuses_aarch64_shifted_extended_add_sub>();
+    with_rewrite_bufs::<test_fuses_aarch64_shifted_and_extended_cmp_rr>();
+    with_rewrite_bufs::<test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csinc>();
+    with_rewrite_bufs::<test_fuses_aarch64_shifted_tst_and_bics_in_stage02>();
+    with_rewrite_bufs::<test_preserves_flag_writing_ops_across_fold_and_strength_reduction>();
+    with_rewrite_bufs::<test_guards_x86_64_pow2_rem_and_aarch64_non_wrapping_shifted_alu>();
+    with_rewrite_bufs::<test_rewrite_packs_surviving_spans_and_rejects_aliases>();
+    with_rewrite_bufs::<test_rewrites_scalar_bit_ops_fold_cse_dce_and_clean_bits>();
 }

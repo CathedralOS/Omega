@@ -5,6 +5,7 @@
 use {omega}/language/core/cryptography/sha256.omg as sha;
 use {wire}/codec_bytes.omg as cb;
 use isa.omg as misa;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 public const CODE_DIRECTORY_HEADER_SIZE: u64 = 88u64;
 public const SPECIAL_SLOT_COUNT: u64 = 2u64;
@@ -402,7 +403,11 @@ public machine sha256_macho_page(
         false ->
             match page.length == 16384u64 && slice_is_all_zero(page) {
                 true -> ZERO_16K_PAGE_SHA256,
-                false -> sha256_bytes(sha_state, page)
+                false ->
+                    match page.length == 4096u64 || page.length == 16384u64 {
+                        true -> hash_full_page(sha_state, page),
+                        false -> sha256_bytes(sha_state, page)
+                    }
             }
     }
 }
@@ -786,6 +791,259 @@ public machine parse_code_signature_identifier(
                         }
                     }
                 }
+        }
+    }
+}
+
+// FIPS 180-4 section 4.2.2.
+const PAGE_ROUND_CONSTANTS: [u32; 64] = [
+    1116352408,
+    1899447441,
+    3049323471,
+    3921009573,
+    961987163,
+    1508970993,
+    2453635748,
+    2870763221,
+    3624381080,
+    310598401,
+    607225278,
+    1426881987,
+    1925078388,
+    2162078206,
+    2614888103,
+    3248222580,
+    3835390401,
+    4022224774,
+    264347078,
+    604807628,
+    770255983,
+    1249150122,
+    1555081692,
+    1996064986,
+    2554220882,
+    2821834349,
+    2952996808,
+    3210313671,
+    3336571891,
+    3584528711,
+    113926993,
+    338241895,
+    666307205,
+    773529912,
+    1294757372,
+    1396182291,
+    1695183700,
+    1986661051,
+    2177026350,
+    2456956037,
+    2730485921,
+    2820302411,
+    3259730800,
+    3345764771,
+    3516065817,
+    3600352804,
+    4094571909,
+    275423344,
+    430227734,
+    506948616,
+    659060556,
+    883997877,
+    958139571,
+    1322822218,
+    1537002063,
+    1747873779,
+    1955562222,
+    2024104815,
+    2227730452,
+    2361852424,
+    2428436474,
+    2756734187,
+    3204031479,
+    3329325298
+];
+
+// A full code page ends on a block boundary. Its padding takes exactly one
+// extra block. Zero blocks still run every round, but their schedule is zero.
+machine hash_full_page(
+    state: @mutable |sha|::Sha256,
+    page: @[u8]
+) -> [u8; 32]
+    requires page.length == 4096u64 || page.length == 16384u64
+{
+    state.bad = false;
+    state.h[0] = 1779033703u32 as + |numeric_policy|::Wrapping;
+    state.h[1] = 3144134277u32 as + |numeric_policy|::Wrapping;
+    state.h[2] = 1013904242u32 as + |numeric_policy|::Wrapping;
+    state.h[3] = 2773480762u32 as + |numeric_policy|::Wrapping;
+    state.h[4] = 1359893119u32 as + |numeric_policy|::Wrapping;
+    state.h[5] = 2600822924u32 as + |numeric_policy|::Wrapping;
+    state.h[6] = 528734635u32 as + |numeric_policy|::Wrapping;
+    state.h[7] = 1541459225u32 as + |numeric_policy|::Wrapping;
+    hash_blocks(state, page, 0u64);
+    state.out32
+    // Process complete 64-byte blocks before encoding the bit count.
+    machine hash_blocks(state: @mutable |sha|::Sha256, remaining: @[u8], consumed: u64)
+        requires remaining.length <= 16384u64 && consumed <= 16384u64 terminates by remaining.length
+    {
+        transition remaining.length >= 64u64 && consumed <= 16320u64 {
+            true -> {
+                let empty: bool = slice_is_all_zero(@remaining[0..64]);
+                match empty {
+                    false -> {
+                        load(state, @remaining[0..64], 0);
+                        expand(state, 16);
+                    },
+                    true -> {}
+                };
+                compress_page_block(state, empty);
+                hash_blocks(state, @remaining[64..], consumed + 64u64)
+            },
+            _ -> {
+                state.w[0] = 2147483648u32 as + |numeric_policy|::Wrapping;
+                state.w[1] = 0u32 as + |numeric_policy|::Wrapping;
+                state.w[2] = 0u32 as + |numeric_policy|::Wrapping;
+                state.w[3] = 0u32 as + |numeric_policy|::Wrapping;
+                state.w[4] = 0u32 as + |numeric_policy|::Wrapping;
+                state.w[5] = 0u32 as + |numeric_policy|::Wrapping;
+                state.w[6] = 0u32 as + |numeric_policy|::Wrapping;
+                state.w[7] = 0u32 as + |numeric_policy|::Wrapping;
+                state.w[8] = 0u32 as + |numeric_policy|::Wrapping;
+                state.w[9] = 0u32 as + |numeric_policy|::Wrapping;
+                state.w[10] = 0u32 as + |numeric_policy|::Wrapping;
+                state.w[11] = 0u32 as + |numeric_policy|::Wrapping;
+                state.w[12] = 0u32 as + |numeric_policy|::Wrapping;
+                state.w[13] = 0u32 as + |numeric_policy|::Wrapping;
+                state.w[14] = 0u32 as + |numeric_policy|::Wrapping;
+                state.w[15] = ((consumed * 8u64) as u32) as + |numeric_policy|::Wrapping;
+                expand(state, 16);
+                compress_page_block(state, false);
+                write_digest(state, 0)
+            }
+        }
+    }
+
+    machine load(
+        state: @mutable |sha|::Sha256,
+        block: @[u8],
+        index: u64
+    )
+        requires block.length == 64u64 && index <= 16u64
+        terminates by 16u64 - index
+    {
+        transition index < 16u64 {
+            true -> {
+                let offset: u64 = index * 4u64;
+                let word: u32 = ((block[offset] as u32) << 24) | ((block[offset + 1] as u32) << 16) | ((block[offset + 2] as u32) << 8) | (block[offset + 3] as u32);
+                state.w[index] = word as + |numeric_policy|::Wrapping;
+                load(state, block, index + 1)
+            },
+            _ -> {}
+        }
+    }
+
+    machine expand(
+        state: @mutable |sha|::Sha256,
+        index: u64
+    )
+        requires index >= 16u64 && index <= 64u64
+        terminates by 64u64 - index
+    {
+        transition index < 64u64 {
+            true -> {
+                let early: u32 in |numeric_policy|::Wrapping = state.w[index - 15];
+                let late: u32 in |numeric_policy|::Wrapping = state.w[index - 2];
+                let lower: u32 in |numeric_policy|::Wrapping = ((early >> 7) | (early << 25)) ^ ((early >> 18) | (early << 14)) ^ (early >> 3);
+                let upper: u32 in |numeric_policy|::Wrapping = ((late >> 17) | (late << 15)) ^ ((late >> 19) | (late << 13)) ^ (late >> 10);
+                state.w[index] = state.w[index - 16] + lower + state.w[index - 7] + upper;
+                expand(state, index + 1)
+            },
+            _ -> {}
+        }
+    }
+
+    machine write_digest(
+        state: @mutable |sha|::Sha256,
+        index: u64
+    )
+        requires index <= 8u64
+        terminates by 8u64 - index
+    {
+        transition index < 8u64 {
+            true -> {
+                let word: u32 = state.h[index] as - |numeric_policy|::Wrapping;
+                let offset: u64 = index * 4u64;
+                state.out32[offset + 0] = ((word >> 24) & 255u32) as u8;
+                state.out32[offset + 1] = ((word >> 16) & 255u32) as u8;
+                state.out32[offset + 2] = ((word >> 8) & 255u32) as u8;
+                state.out32[offset + 3] = ((word >> 0) & 255u32) as u8;
+                write_digest(state, index + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine compress_page_block(
+    state: @mutable |sha|::Sha256,
+    empty: bool
+) {
+    rounds(state, @PAGE_ROUND_CONSTANTS, empty, 0, state.h[0], state.h[1], state.h[2], state.h[3], state.h[4], state.h[5], state.h[6], state.h[7])
+
+    machine rounds(
+        state: @mutable |sha|::Sha256,
+        constants: @[u32; 64],
+        empty: bool,
+        index: u64,
+        leader: u32 in |numeric_policy|::Wrapping,
+        second: u32 in |numeric_policy|::Wrapping,
+        third: u32 in |numeric_policy|::Wrapping,
+        fourth: u32 in |numeric_policy|::Wrapping,
+        choice: u32 in |numeric_policy|::Wrapping,
+        sixth: u32 in |numeric_policy|::Wrapping,
+        seventh: u32 in |numeric_policy|::Wrapping,
+        last: u32 in |numeric_policy|::Wrapping
+    )
+        requires index <= 64u64
+        terminates by 64u64 - index
+    {
+        transition index < 64u64 {
+            true -> {
+                let message: u32 in |numeric_policy|::Wrapping = match empty {
+                    true -> 0u32 as + |numeric_policy|::Wrapping,
+                    false -> state.w[index]
+                };
+                let constant: u32 in |numeric_policy|::Wrapping = constants[index] as + |numeric_policy|::Wrapping;
+                let choice_sum: u32 in |numeric_policy|::Wrapping = ((choice >> 6) | (choice << 26)) ^ ((choice >> 11) | (choice << 21)) ^ ((choice >> 25) | (choice << 7));
+                let selected: u32 in |numeric_policy|::Wrapping = seventh ^ (choice & (sixth ^ seventh));
+                let contribution: u32 in |numeric_policy|::Wrapping = last + choice_sum + selected + constant + message;
+                let leader_sum: u32 in |numeric_policy|::Wrapping = ((leader >> 2) | (leader << 30)) ^ ((leader >> 13) | (leader << 19)) ^ ((leader >> 22) | (leader << 10));
+                let majority: u32 in |numeric_policy|::Wrapping = (leader & second) ^ (third & (leader ^ second));
+                rounds(
+                    state,
+                    constants,
+                    empty,
+                    index + 1,
+                    contribution + leader_sum + majority,
+                    leader,
+                    second,
+                    third,
+                    fourth + contribution,
+                    choice,
+                    sixth,
+                    seventh
+                )
+            },
+            _ -> {
+                state.h[0] = state.h[0] + leader;
+                state.h[1] = state.h[1] + second;
+                state.h[2] = state.h[2] + third;
+                state.h[3] = state.h[3] + fourth;
+                state.h[4] = state.h[4] + choice;
+                state.h[5] = state.h[5] + sixth;
+                state.h[6] = state.h[6] + seventh;
+                state.h[7] = state.h[7] + last;
+            }
         }
     }
 }

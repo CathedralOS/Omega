@@ -56,10 +56,136 @@ machine assert_true(
 public machine test_all_six_hosted_targets_full_abi_and_isa_matrix(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
-    satisfies TargetAbiDriverTests::run
     crashes? Trap
 {
-    let matrix: |driver|::SixTargetMatrixReport = |driver|::verify_all_six_hosted_targets(workspace);
+    // x86-64 port-in intrinsic + allocatable rax (unit 0) + 8192-byte probed frame.
+    mutable x64_req: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
+    x64_req.intrinsic_query = |abi_and_layout|::IntrinsicCheckRequest {
+        query_kind: |abi_and_layout|::INTRINSIC_QUERY_CHECKED_REGISTER,
+        primary_code: 6u8, // BF_ASM_PORT_IN (x86-64 only)
+        secondary_code: 0u8
+    };
+    x64_req.check_allocatable_unit = true;
+    x64_req.requested_unit_id = 0u16; // rax.0 is allocatable
+    x64_req.arch_lowering.frame_size_bytes = 8192u64;
+
+    // AArch64 EL1 SCTLR read + x18 (unit 18) is allocatable on linux_arm64 + 8192-byte probed frame.
+    mutable a64_req: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_ARM64);
+    a64_req.intrinsic_query = |abi_and_layout|::IntrinsicCheckRequest {
+        query_kind: |abi_and_layout|::INTRINSIC_QUERY_CHECKED_REGISTER,
+        primary_code: 4u8,
+        secondary_code: 0u8 // BF_ASM_READ_SCTLR_EL1 (AArch64 only)
+    };
+    a64_req.check_allocatable_unit = true;
+    a64_req.requested_unit_id = 18u16; // x18 is NOT reserved on linux_arm64
+    a64_req.arch_lowering.frame_size_bytes = 8192u64;
+
+    // Portable float binary intrinsic on windows_x86_64.
+    mutable win_req: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_WINDOWS_X64);
+    win_req.intrinsic_query = |abi_and_layout|::IntrinsicCheckRequest {
+        query_kind: |abi_and_layout|::INTRINSIC_QUERY_FLOAT_BINARY,
+        primary_code: |numeric_intrinsics|::PFLOAT_ADD,
+        secondary_code: |numeric_intrinsics|::FLOAT_FORMAT_F64
+    };
+
+    // 4. Reserved-register conflicts: rsp (28) on linux_x86_64, sp (31) on linux_arm64, x18 (18) on macos_arm64 & windows_arm64.
+    mutable bad_rsp: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
+    bad_rsp.check_allocatable_unit = true;
+    bad_rsp.requested_unit_id = 28u16; // rsp.0
+
+    mutable bad_sp: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_ARM64);
+    bad_sp.check_allocatable_unit = true;
+    bad_sp.requested_unit_id = 31u16; // sp
+
+    mutable bad_macos_x18: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_MACOS_ARM64);
+    bad_macos_x18.check_allocatable_unit = true;
+    bad_macos_x18.requested_unit_id = 18u16; // x18 platform register
+
+    mutable bad_win_x18: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_WINDOWS_ARM64);
+    bad_win_x18.check_allocatable_unit = true;
+    bad_win_x18.requested_unit_id = 18u16; // x18 TEB register
+
+    // 5. Inapplicable `darwin.aarch64.platform` reservation overlay forced on linux_arm64.
+    mutable bad_overlay: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_ARM64);
+    bad_overlay.force_darwin_platform_overlay = true;
+
+    // 6. Callback geometry violations: forbidden scratch root (r11 on x86-64, x16 on AArch64) and empty placements.
+    mutable bad_cb_x64: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
+    bad_cb_x64.arch_lowering.callback_root_index = 11u8; // r11 forbidden as callback root
+
+    mutable bad_cb_a64: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_MACOS_ARM64);
+    bad_cb_a64.arch_lowering.callback_root_index = 16u8; // x16 forbidden as callback root
+
+    mutable bad_cb_empty: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_WINDOWS_X64);
+    bad_cb_empty.arch_lowering.empty_callback_placements = true;
+
+    // 7. Frame protocol violations: misaligned slot, bad stack probe count, corrupted model identity.
+    mutable bad_x64_slot: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
+    bad_x64_slot.arch_lowering.frame_slot_offset_bytes = 3u64; // misaligned 8-byte slot
+
+    mutable bad_a64_probe: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_ARM64);
+    bad_a64_probe.arch_lowering.frame_size_bytes = 8192u64;
+    bad_a64_probe.arch_lowering.use_probe_touches_override = true;
+    bad_a64_probe.arch_lowering.frame_probe_touches_override = 0u32; // missing stack probe touches
+
+    mutable bad_model_id: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_MACOS_X64);
+    bad_model_id.arch_lowering.corrupt_model_identity = true;
+
+    // 8. Malformed generated entry bytes on x86-64 and AArch64.
+    mutable bad_entry_x64: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
+    bad_entry_x64.arch_lowering.corrupt_generated_entry = true;
+
+    mutable bad_entry_a64: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_WINDOWS_ARM64);
+    bad_entry_a64.arch_lowering.corrupt_generated_entry = true;
+
+    let requests: [|driver|::TargetAbiDriverRequest; 16] = [
+        x64_req,
+        a64_req,
+        win_req,
+        bad_rsp,
+        bad_sp,
+        bad_macos_x18,
+        bad_win_x18,
+        bad_overlay,
+        bad_cb_x64,
+        bad_cb_a64,
+        bad_cb_empty,
+        bad_x64_slot,
+        bad_a64_probe,
+        bad_model_id,
+        bad_entry_x64,
+        bad_entry_a64
+    ];
+    mutable results: [|driver|::TargetAbiDriverReport; 16];
+    let matrix: |driver|::SixTargetMatrixReport = |driver|::verify_hosted_matrix_with_requests(workspace, @requests[..], @mutable results[..]);
+    test_arch_matched_intrinsics_allocatable_regs_and_probed_frames(@results);
+    let rep_rsp: |driver|::TargetAbiDriverReport = results[3];
+    assert_true(!rep_rsp.ok && rep_rsp.refusal == |refusals|::ABI_DRIVER_ERR_RESERVED_REGISTER_CONFLICT);
+    let rep_sp: |driver|::TargetAbiDriverReport = results[4];
+    assert_true(!rep_sp.ok && rep_sp.refusal == |refusals|::ABI_DRIVER_ERR_RESERVED_REGISTER_CONFLICT);
+    let rep_macos_x18: |driver|::TargetAbiDriverReport = results[5];
+    assert_true(!rep_macos_x18.ok && rep_macos_x18.refusal == |refusals|::ABI_DRIVER_ERR_RESERVED_REGISTER_CONFLICT);
+    let rep_win_x18: |driver|::TargetAbiDriverReport = results[6];
+    assert_true(!rep_win_x18.ok && rep_win_x18.refusal == |refusals|::ABI_DRIVER_ERR_RESERVED_REGISTER_CONFLICT);
+    let rep_overlay: |driver|::TargetAbiDriverReport = results[7];
+    assert_true(!rep_overlay.ok && rep_overlay.refusal == |refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID);
+    let rep_cb_x64: |driver|::TargetAbiDriverReport = results[8];
+    assert_true(!rep_cb_x64.ok && rep_cb_x64.refusal == |refusals|::ABI_DRIVER_ERR_CALLBACK_GEOMETRY_INVALID);
+    let rep_cb_a64: |driver|::TargetAbiDriverReport = results[9];
+    assert_true(!rep_cb_a64.ok && rep_cb_a64.refusal == |refusals|::ABI_DRIVER_ERR_CALLBACK_GEOMETRY_INVALID);
+    let rep_cb_empty: |driver|::TargetAbiDriverReport = results[10];
+    assert_true(!rep_cb_empty.ok && rep_cb_empty.refusal == |refusals|::ABI_DRIVER_ERR_CALLBACK_GEOMETRY_INVALID);
+    let rep_x64_slot: |driver|::TargetAbiDriverReport = results[11];
+    assert_true(!rep_x64_slot.ok && rep_x64_slot.refusal == |refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID);
+    let rep_a64_probe: |driver|::TargetAbiDriverReport = results[12];
+    assert_true(!rep_a64_probe.ok && rep_a64_probe.refusal == |refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID);
+    let rep_model_id: |driver|::TargetAbiDriverReport = results[13];
+    assert_true(!rep_model_id.ok && rep_model_id.refusal == |refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID);
+    let rep_entry_x64: |driver|::TargetAbiDriverReport = results[14];
+    assert_true(!rep_entry_x64.ok && rep_entry_x64.refusal == |refusals|::ABI_DRIVER_ERR_GENERATED_ENTRY_INVALID);
+    let rep_entry_a64: |driver|::TargetAbiDriverReport = results[15];
+    assert_true(!rep_entry_a64.ok && rep_entry_a64.refusal == |refusals|::ABI_DRIVER_ERR_GENERATED_ENTRY_INVALID);
+
     assert_true(matrix.ok && matrix.refusal == |refusals|::ABI_DRIVER_OK && matrix.verified_count == 6u64);
 
     // 0: linux_x86_64 (System V AMD64, ELF, 6 preservation groups, Linux libc descriptor ABI)
@@ -133,48 +259,16 @@ public machine test_all_six_hosted_targets_full_abi_and_isa_matrix(
     assert_true(macos_arm64.isa_round_trip_verified);
 }
 
-// Positive twin 2: Architecture-matched intrinsics, allocatable x18 on
-// `linux_arm64`, float binary intrinsics, and large probed frames.
-public machine test_arch_matched_intrinsics_allocatable_regs_and_probed_frames(
-    workspace: @mutable |driver|::TargetAbiDriverWorkspace
+machine test_arch_matched_intrinsics_allocatable_regs_and_probed_frames(
+    results: @[|driver|::TargetAbiDriverReport; 16]
 )
-    satisfies TargetAbiDriverTests::run
     crashes? Trap
 {
-    // x86-64 port-in intrinsic + allocatable rax (unit 0) + 8192-byte probed frame.
-    mutable x64_req: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
-    x64_req.intrinsic_query = |abi_and_layout|::IntrinsicCheckRequest {
-        query_kind: |abi_and_layout|::INTRINSIC_QUERY_CHECKED_REGISTER,
-        primary_code: 6u8, // BF_ASM_PORT_IN (x86-64 only)
-        secondary_code: 0u8
-    };
-    x64_req.check_allocatable_unit = true;
-    x64_req.requested_unit_id = 0u16; // rax.0 is allocatable
-    x64_req.arch_lowering.frame_size_bytes = 8192u64;
-    let x64_rep: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, x64_req);
+    let x64_rep: |driver|::TargetAbiDriverReport = results[0];
     assert_true(x64_rep.ok && x64_rep.intrinsic_identity_length == 8u64 && x64_rep.prologue_bytes_len > 0u64);
-
-    // AArch64 EL1 SCTLR read + x18 (unit 18) is allocatable on linux_arm64 + 8192-byte probed frame.
-    mutable a64_req: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_ARM64);
-    a64_req.intrinsic_query = |abi_and_layout|::IntrinsicCheckRequest {
-        query_kind: |abi_and_layout|::INTRINSIC_QUERY_CHECKED_REGISTER,
-        primary_code: 4u8,
-        secondary_code: 0u8 // BF_ASM_READ_SCTLR_EL1 (AArch64 only)
-    };
-    a64_req.check_allocatable_unit = true;
-    a64_req.requested_unit_id = 18u16; // x18 is NOT reserved on linux_arm64
-    a64_req.arch_lowering.frame_size_bytes = 8192u64;
-    let a64_rep: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, a64_req);
+    let a64_rep: |driver|::TargetAbiDriverReport = results[1];
     assert_true(a64_rep.ok && a64_rep.intrinsic_identity_length == 8u64 && a64_rep.prologue_bytes_len > 0u64);
-
-    // Portable float binary intrinsic on windows_x86_64.
-    mutable win_req: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_WINDOWS_X64);
-    win_req.intrinsic_query = |abi_and_layout|::IntrinsicCheckRequest {
-        query_kind: |abi_and_layout|::INTRINSIC_QUERY_FLOAT_BINARY,
-        primary_code: |numeric_intrinsics|::PFLOAT_ADD,
-        secondary_code: |numeric_intrinsics|::FLOAT_FORMAT_F64
-    };
-    let win_rep: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, win_req);
+    let win_rep: |driver|::TargetAbiDriverReport = results[2];
     assert_true(win_rep.ok && win_rep.intrinsic_identity_length == 8u64);
 }
 
@@ -184,7 +278,6 @@ public machine test_arch_matched_intrinsics_allocatable_regs_and_probed_frames(
 public machine test_target_layout_and_runtime_abi_negative_twins(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
-    satisfies TargetAbiDriverTests::run
     crashes? Trap
 {
     // 1. Unknown target profile ID (99).
@@ -261,7 +354,6 @@ public machine test_target_layout_and_runtime_abi_negative_twins(
 public machine test_intrinsics_registers_callbacks_and_frames_negative_twins(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
-    satisfies TargetAbiDriverTests::run
     crashes? Trap
 {
     // 1. Retired intrinsic tag (`TAG_RETIRED_6`).
@@ -302,82 +394,6 @@ public machine test_intrinsics_registers_callbacks_and_frames_negative_twins(
     };
     let rep_a64_on_x86: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_a64_on_x86);
     assert_true(!rep_a64_on_x86.ok && rep_a64_on_x86.refusal == |refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET);
-
-    // 4. Reserved-register conflicts: rsp (28) on linux_x86_64, sp (31) on linux_arm64, x18 (18) on macos_arm64 & windows_arm64.
-    mutable bad_rsp: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
-    bad_rsp.check_allocatable_unit = true;
-    bad_rsp.requested_unit_id = 28u16; // rsp.0
-    let rep_rsp: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_rsp);
-    assert_true(!rep_rsp.ok && rep_rsp.refusal == |refusals|::ABI_DRIVER_ERR_RESERVED_REGISTER_CONFLICT);
-
-    mutable bad_sp: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_ARM64);
-    bad_sp.check_allocatable_unit = true;
-    bad_sp.requested_unit_id = 31u16; // sp
-    let rep_sp: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_sp);
-    assert_true(!rep_sp.ok && rep_sp.refusal == |refusals|::ABI_DRIVER_ERR_RESERVED_REGISTER_CONFLICT);
-
-    mutable bad_macos_x18: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_MACOS_ARM64);
-    bad_macos_x18.check_allocatable_unit = true;
-    bad_macos_x18.requested_unit_id = 18u16; // x18 platform register
-    let rep_macos_x18: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_macos_x18);
-    assert_true(!rep_macos_x18.ok && rep_macos_x18.refusal == |refusals|::ABI_DRIVER_ERR_RESERVED_REGISTER_CONFLICT);
-
-    mutable bad_win_x18: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_WINDOWS_ARM64);
-    bad_win_x18.check_allocatable_unit = true;
-    bad_win_x18.requested_unit_id = 18u16; // x18 TEB register
-    let rep_win_x18: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_win_x18);
-    assert_true(!rep_win_x18.ok && rep_win_x18.refusal == |refusals|::ABI_DRIVER_ERR_RESERVED_REGISTER_CONFLICT);
-
-    // 5. Inapplicable `darwin.aarch64.platform` reservation overlay forced on linux_arm64.
-    mutable bad_overlay: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_ARM64);
-    bad_overlay.force_darwin_platform_overlay = true;
-    let rep_overlay: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_overlay);
-    assert_true(!rep_overlay.ok && rep_overlay.refusal == |refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID);
-
-    // 6. Callback geometry violations: forbidden scratch root (r11 on x86-64, x16 on AArch64) and empty placements.
-    mutable bad_cb_x64: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
-    bad_cb_x64.arch_lowering.callback_root_index = 11u8; // r11 forbidden as callback root
-    let rep_cb_x64: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_cb_x64);
-    assert_true(!rep_cb_x64.ok && rep_cb_x64.refusal == |refusals|::ABI_DRIVER_ERR_CALLBACK_GEOMETRY_INVALID);
-
-    mutable bad_cb_a64: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_MACOS_ARM64);
-    bad_cb_a64.arch_lowering.callback_root_index = 16u8; // x16 forbidden as callback root
-    let rep_cb_a64: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_cb_a64);
-    assert_true(!rep_cb_a64.ok && rep_cb_a64.refusal == |refusals|::ABI_DRIVER_ERR_CALLBACK_GEOMETRY_INVALID);
-
-    mutable bad_cb_empty: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_WINDOWS_X64);
-    bad_cb_empty.arch_lowering.empty_callback_placements = true;
-    let rep_cb_empty: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_cb_empty);
-    assert_true(!rep_cb_empty.ok && rep_cb_empty.refusal == |refusals|::ABI_DRIVER_ERR_CALLBACK_GEOMETRY_INVALID);
-
-    // 7. Frame protocol violations: misaligned slot, bad stack probe count, corrupted model identity.
-    mutable bad_x64_slot: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
-    bad_x64_slot.arch_lowering.frame_slot_offset_bytes = 3u64; // misaligned 8-byte slot
-    let rep_x64_slot: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_x64_slot);
-    assert_true(!rep_x64_slot.ok && rep_x64_slot.refusal == |refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID);
-
-    mutable bad_a64_probe: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_ARM64);
-    bad_a64_probe.arch_lowering.frame_size_bytes = 8192u64;
-    bad_a64_probe.arch_lowering.use_probe_touches_override = true;
-    bad_a64_probe.arch_lowering.frame_probe_touches_override = 0u32; // missing stack probe touches
-    let rep_a64_probe: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_a64_probe);
-    assert_true(!rep_a64_probe.ok && rep_a64_probe.refusal == |refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID);
-
-    mutable bad_model_id: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_MACOS_X64);
-    bad_model_id.arch_lowering.corrupt_model_identity = true;
-    let rep_model_id: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_model_id);
-    assert_true(!rep_model_id.ok && rep_model_id.refusal == |refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID);
-
-    // 8. Malformed generated entry bytes on x86-64 and AArch64.
-    mutable bad_entry_x64: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
-    bad_entry_x64.arch_lowering.corrupt_generated_entry = true;
-    let rep_entry_x64: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_entry_x64);
-    assert_true(!rep_entry_x64.ok && rep_entry_x64.refusal == |refusals|::ABI_DRIVER_ERR_GENERATED_ENTRY_INVALID);
-
-    mutable bad_entry_a64: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_WINDOWS_ARM64);
-    bad_entry_a64.arch_lowering.corrupt_generated_entry = true;
-    let rep_entry_a64: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_entry_a64);
-    assert_true(!rep_entry_a64.ok && rep_entry_a64.refusal == |refusals|::ABI_DRIVER_ERR_GENERATED_ENTRY_INVALID);
 
     // 9. Pause/prefetch register intrinsics succeed on x86-64/AArch64 but fail closed on Wasm, and invalid architecture tags fail closed.
     let pause_query: |abi_and_layout|::IntrinsicCheckRequest = |abi_and_layout|::IntrinsicCheckRequest {
@@ -429,7 +445,6 @@ public machine test_intrinsics_registers_callbacks_and_frames_negative_twins(
 public machine test_wired_isa_x86_64_driver_facade(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
-    satisfies TargetAbiDriverTests::run
     crashes? Trap
 {
     // Positive twins across wired isa_x86_64 facade entrypoints.
@@ -457,7 +472,6 @@ public machine test_wired_isa_x86_64_driver_facade(
 public machine test_wired_isa_aarch64_driver_facade(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
-    satisfies TargetAbiDriverTests::run
     crashes? Trap
 {
     // Positive & negative twins for AArch64 pairable registers (X29+X30 vs X0+X1).
@@ -475,4 +489,18 @@ public machine test_wired_isa_aarch64_driver_facade(
     // Positive & negative twins for NEON table lookup (valid v0..v2 vs invalid v32).
     assert_true(|driver|::driver_aarch64_encode_table_lookup_raw_u8x16_reg(0u8, 1u8, 2u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
     assert_true(!|driver|::driver_aarch64_encode_table_lookup_raw_u8x16_reg(32u8, 1u8, 2u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
+}
+
+// The matrix and all variants share one validation of each physical model.
+public machine test_target_abi_driver_cases(
+    workspace: @mutable |driver|::TargetAbiDriverWorkspace
+)
+    satisfies TargetAbiDriverTests::run
+    crashes? Trap
+{
+    test_all_six_hosted_targets_full_abi_and_isa_matrix(workspace);
+    with_target_abi_driver_workspace::<test_target_layout_and_runtime_abi_negative_twins>();
+    with_target_abi_driver_workspace::<test_intrinsics_registers_callbacks_and_frames_negative_twins>();
+    with_target_abi_driver_workspace::<test_wired_isa_x86_64_driver_facade>();
+    with_target_abi_driver_workspace::<test_wired_isa_aarch64_driver_facade>();
 }

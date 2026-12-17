@@ -112,7 +112,6 @@ machine bytes_eq(
 public machine test_mxcsr_and_hosted_kernel(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     // IEEE float MXCSR encodings: 0, 4, 127, 128, 0x1234, and 0x8000_0000 reject.
@@ -142,7 +141,6 @@ public machine test_mxcsr_and_hosted_kernel(
 public machine test_frame_protocol_and_memory_encoders(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     let id_ok: [u8; 32] = |af|::digest32_zero();
@@ -238,7 +236,6 @@ public machine test_frame_protocol_and_memory_encoders(
 public machine test_selected_emit_and_control(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     // Base displacement: RAX+0 (1B), RBP+0 (2B disp8=0), RSP+0 (2B SIB), RSP+127 (3B), R12-129 (6B).
@@ -335,7 +332,6 @@ public machine test_selected_emit_and_control(
 public machine test_selected_system_hosted_float_calls(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     // Memory fences: LFENCE, SFENCE, MFENCE.
@@ -466,7 +462,6 @@ public machine test_selected_system_hosted_float_calls(
 public machine test_memory_forms(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     // Ordinary memory: Load8/16/32/64, Store8 (with REX for RSI=6), Store16 (0x66), LEA.
@@ -520,7 +515,6 @@ public machine test_memory_forms(
 public machine test_byte_loops(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     // zero_bytes (54B) and copy_bytes (60B).
@@ -591,7 +585,6 @@ machine check_saturating_forms(
 public machine test_saturating_forms(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     check_saturating_forms(0, @mutable bufs.sel_buf[..]);
@@ -618,7 +611,6 @@ public machine test_saturating_forms(
 public machine test_trapping_convert_forms(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     let convert: u8 = |x86_effects|::TRAP_OP_CONVERT;
@@ -649,7 +641,6 @@ public machine test_trapping_convert_forms(
 public machine test_trapping_shift_forms(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     // Scalar forms use R10, RCX, RAX, R11. Keep both conditional
@@ -675,7 +666,6 @@ public machine test_trapping_shift_forms(
 public machine test_trapping_binary_forms(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     // RAX / R9 -> RAX with RDX clobbered. Check the two independent UD2
@@ -765,7 +755,6 @@ public machine test_trapping_binary_forms(
 public machine test_scalar_integer_forms(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     // Self-clear zero (2B), u32 (5B low / 6B high), negative i32 (7B) and movabs (10B).
@@ -893,7 +882,6 @@ public machine test_scalar_integer_forms(
 public machine test_scalar_float_reg_forms(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     // CopyFloat64: identity elision (0B), low regs (4B C5 vmovaps), high rm (5B C4 vmovaps).
@@ -933,7 +921,6 @@ public machine test_scalar_float_reg_forms(
 public machine test_scalar_calls_and_ieee_float_arithmetic(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     // Direct scalar call (e8 00 00 00 00) & tail call (e9 00 00 00 00) templates + validation.
@@ -1075,7 +1062,6 @@ public machine test_scalar_calls_and_ieee_float_arithmetic(
 public machine test_system_registers_and_installed_tables(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     // Immediate port write (PIC EOI 0x20 -> 0x20, 27B) + validation.
@@ -1161,7 +1147,6 @@ public machine test_system_registers_and_installed_tables(
 public machine test_packed_simd_and_avx2(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     // 2-byte C5 VEX (vpaddw xmm0, xmm1, xmm2) & 3-byte C4 VEX (vpaddw ymm9, ymm10, ymm11) + immediate rejection.
@@ -1224,7 +1209,6 @@ public machine test_packed_simd_and_avx2(
 public machine test_packed_width_changes(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     // Saturating f32x4 -> i32x4 sequence (6 VEX instructions, 26 bytes, #19154 GNU as reference bytes).
@@ -1330,7 +1314,6 @@ public machine test_packed_width_changes(
 public machine test_packed_planar_u8(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     // Concat u8x8: 4 VEX instructions (vmovq, vmovq, vpunpcklqdq, vmovdqu).
@@ -1379,7 +1362,6 @@ public machine test_packed_planar_u8(
 public machine test_packed_avx2_vector256(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     // Load/store 256, zero materialize, self-copy elision vs copy.
@@ -1520,7 +1502,6 @@ public machine test_packed_avx2_vector256(
 public machine test_packed_register_ops(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     // ClmulXor (4 VEX insns) and BitSelect (i16x8 3 insns; f32x4 same-branch 1 insn vs {m,f}={0,1} 3 insns).
@@ -1602,7 +1583,6 @@ public machine test_packed_register_ops(
 public machine test_packed_memory_ops(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     // 1. Legacy AES-NI / SHA-NI crypto instruction golden bytes (`crypto.rs`) and memory wrappers.
@@ -1691,7 +1671,6 @@ public machine test_packed_memory_ops(
 public machine test_memory_validation_and_effects(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     // 1. Return-home & alias-partition validation (`request_validation.rs`).
@@ -2110,7 +2089,6 @@ machine check_x86_cpu_probe_all_features(
 public machine test_x86_cpu_feature_probes(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     check_x86_cpu_probe_all_features(0u64, @mutable bufs.sel_buf[..]);
@@ -2121,7 +2099,6 @@ public machine test_x86_cpu_feature_probes(
 public machine test_x86_callback_field_and_normalized_foreign_call(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     let reg_r11: |na|::MachineRegister = |na|::reg_x86_gpr(11u8);
@@ -2364,7 +2341,6 @@ public machine test_x86_callback_field_and_normalized_foreign_call(
 public machine test_x86_branch_forms_encoding(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     let nz_key: |branch_forms|::BranchAlternativeKey = |branch_forms|::BranchAlternativeKey {
@@ -2466,7 +2442,6 @@ public machine test_x86_branch_forms_encoding(
 public machine test_wired_all_isa_x86_64_entrypoints(
     bufs: @mutable IsaX86Bufs
 )
-    satisfies IsaX86Tests::run
     crashes? Trap
 {
     // 1. hosted_kernel
@@ -2568,4 +2543,38 @@ public machine test_wired_all_isa_x86_64_entrypoints(
     let wc_ok: |sfe|::AppendResult = |x86_entry|::x86_encode_saturating_f32x4_to_i32x4(0u8, @mutable bufs.sel_buf[..]);
     let wc_bad: |sfe|::AppendResult = |x86_entry|::x86_encode_saturating_f32x4_to_i32x4(16u8, @mutable bufs.sel_buf[..]);
     assert_true(wc_ok.ok && wc_ok.next_len > 0u64 && !wc_bad.ok);
+}
+
+// Compile the group once. Each case still starts with fresh local storage.
+public machine test_isa_x86_cases(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+{
+    test_mxcsr_and_hosted_kernel(bufs);
+    with_isa_x86_bufs::<test_frame_protocol_and_memory_encoders>();
+    with_isa_x86_bufs::<test_selected_emit_and_control>();
+    with_isa_x86_bufs::<test_selected_system_hosted_float_calls>();
+    with_isa_x86_bufs::<test_memory_forms>();
+    with_isa_x86_bufs::<test_byte_loops>();
+    with_isa_x86_bufs::<test_saturating_forms>();
+    with_isa_x86_bufs::<test_trapping_convert_forms>();
+    with_isa_x86_bufs::<test_trapping_shift_forms>();
+    with_isa_x86_bufs::<test_trapping_binary_forms>();
+    with_isa_x86_bufs::<test_scalar_integer_forms>();
+    with_isa_x86_bufs::<test_scalar_float_reg_forms>();
+    with_isa_x86_bufs::<test_scalar_calls_and_ieee_float_arithmetic>();
+    with_isa_x86_bufs::<test_system_registers_and_installed_tables>();
+    with_isa_x86_bufs::<test_packed_simd_and_avx2>();
+    with_isa_x86_bufs::<test_packed_width_changes>();
+    with_isa_x86_bufs::<test_packed_planar_u8>();
+    with_isa_x86_bufs::<test_packed_avx2_vector256>();
+    with_isa_x86_bufs::<test_packed_register_ops>();
+    with_isa_x86_bufs::<test_packed_memory_ops>();
+    with_isa_x86_bufs::<test_memory_validation_and_effects>();
+    with_isa_x86_bufs::<test_x86_cpu_feature_probes>();
+    with_isa_x86_bufs::<test_x86_callback_field_and_normalized_foreign_call>();
+    with_isa_x86_bufs::<test_x86_branch_forms_encoding>();
+    with_isa_x86_bufs::<test_wired_all_isa_x86_64_entrypoints>();
 }
