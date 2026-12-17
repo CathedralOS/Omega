@@ -7,6 +7,7 @@ use byte_sequence_binding.omg as bsb;
 use byte_sequence_ops.omg as bso;
 use element_views_core.omg as evc;
 use element_views_representation.omg as evr;
+use structural_storage.omg as sstor;
 
 public trait InterpreterMemoryStorageTests {
     machine run()
@@ -1292,4 +1293,220 @@ public machine test_element_view_execution_ops()
         view: mut_view
     });
     assert_true(sub_ok.status == |evc|::EVC_OK && sub_ok.view.window_start == 2u64 && sub_ok.view.window_end == 4u64 && sub_ok.view.access == |bsb|::BSB_ACCESS_SHARED_BORROW);
+}
+
+public machine test_structural_storage_subtrees_atoms_and_allocations()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap
+{
+    let z: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 0u64 };
+    let one: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 1u64 };
+    let empty_seg: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 0u32, s0: z, s1: z, s2: z };
+    let seg_0: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: z, s1: z, s2: z };
+    let seg_1: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: one, s1: z, s2: z };
+    let seg_0_1: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 2u32, s0: z, s1: one, s2: z };
+
+    // 1. Mirrors `tests.rs::selects_and_prunes_only_the_exact_subtree_at_identity_extremes` (u64::MAX).
+    let max_id: u64 = |bsb|::BSB_U64_MAX;
+    let root_max_0: |sstor|::RefHome = |sstor|::RefHome { opaque_identity: max_id, seg: seg_0 };
+    let sib_max_empty: |sstor|::RefHome = |sstor|::RefHome { opaque_identity: max_id, seg: empty_seg };
+    let other_id: |sstor|::RefHome = |sstor|::RefHome { opaque_identity: max_id - 1u64, seg: seg_0 };
+    mutable rows: [|sstor|::StorageKeyRow; 4] = [
+        |sstor|::StorageKeyRow {
+            parent: root_max_0,
+            namespace_kind: |sstor|::SS_NS_MEMBER,
+            field_id: 1u64,
+            alive: true,
+            value_tag: 1u64
+        },
+        |sstor|::StorageKeyRow {
+            parent: root_max_0,
+            namespace_kind: |sstor|::SS_NS_CASE_PAYLOAD,
+            field_id: 1u64,
+            alive: true,
+            value_tag: 2u64
+        },
+        |sstor|::StorageKeyRow {
+            parent: sib_max_empty,
+            namespace_kind: |sstor|::SS_NS_MEMBER,
+            field_id: 1u64,
+            alive: true,
+            value_tag: 3u64
+        },
+        |sstor|::StorageKeyRow {
+            parent: other_id,
+            namespace_kind: |sstor|::SS_NS_MEMBER,
+            field_id: 1u64,
+            alive: true,
+            value_tag: 4u64
+        }
+    ];
+    assert_true(|sstor|::count_subtree_cells(@rows[..], root_max_0) == 2u64);
+    assert_true(|sstor|::prune_subtree_rows(@mutable rows[..], root_max_0) == 2u64);
+    assert_true(!rows[0u64].alive && !rows[1u64].alive && rows[2u64].alive && rows[3u64].alive);
+    let span: |sstor|::IdentitySpan = |sstor|::compute_identity_span(@rows[..]);
+    assert_true(span.has_span && span.min_identity == max_id - 1u64 && span.max_identity == max_id);
+
+    // 2. Guest mutation guard, host atom provenance invalidation/export, and orphan reclamation.
+    let lent: [|sstor|::RefHome; 1] = [|sstor|::RefHome { opaque_identity: 10u64, seg: seg_0 }];
+    assert_true(|sstor|::require_guest_storage_mutation(@lent[..], |sstor|::RefHome { opaque_identity: 10u64, seg: seg_0_1 }) == |sstor|::SS_ERR_UNSUPPORTED_VARIANT);
+    assert_true(|sstor|::require_guest_storage_mutation(@lent[..], |sstor|::RefHome { opaque_identity: 10u64, seg: seg_1 }) == |sstor|::SS_OK);
+
+    mutable atoms: [|sstor|::HostAtomEntry; 2] = [
+        |sstor|::HostAtomEntry {
+            home: |sstor|::RefHome { opaque_identity: 5u64, seg: empty_seg },
+            payload_kind: |sstor|::SS_HOST_ATOM_OPAQUE,
+            exported_identity: 777u64
+        },
+        |sstor|::HostAtomEntry {
+            home: |sstor|::RefHome { opaque_identity: 6u64, seg: empty_seg },
+            payload_kind: |sstor|::SS_HOST_ATOM_MATERIALIZED,
+            exported_identity: 888u64
+        }
+    ];
+    let exp_ok: |sstor|::HostExportOutcome = |sstor|::export_host_atom_admit(@atoms[..], |sstor|::RefHome { opaque_identity: 5u64, seg: empty_seg });
+    assert_true(exp_ok.status == |sstor|::SS_OK && exp_ok.rewritten && exp_ok.exported_identity == 777u64);
+    |sstor|::invalidate_host_atom_provenance(@mutable atoms[..], |sstor|::RefHome { opaque_identity: 5u64, seg: seg_0 });
+    assert_true(atoms[0u64].payload_kind == |sstor|::SS_HOST_ATOM_MODIFIED);
+    assert_true(|sstor|::export_host_atom_admit(@atoms[..], |sstor|::RefHome { opaque_identity: 5u64, seg: seg_0 }).status == |sstor|::SS_ERR_UNSUPPORTED_VARIANT);
+
+    let defer_rec: |sstor|::ReclaimDecision = |sstor|::plan_orphan_reclamation(2000u64, 1024u64, 10u64, 1024u64, false, 500u64);
+    assert_true(!defer_rec.run_collection && defer_rec.next_scalar_identity == 3024u64);
+    let run_rec: |sstor|::ReclaimDecision = |sstor|::plan_orphan_reclamation(2000u64, 1024u64, 10u64, 1024u64, false, 4096u64);
+    assert_true(run_rec.run_collection && run_rec.collect_scalars);
+
+    // 3. Original owned allocation: shortest prefix wins, equal-length tie errors unless beaten.
+    let cands_tie: [|sstor|::AllocationCandidate; 2] = [
+        |sstor|::AllocationCandidate {
+            depth: 0u64,
+            machine_id: 1u64,
+            slot_id: 10u64,
+            home: |sstor|::RefHome { opaque_identity: 9u64, seg: seg_0 },
+            structural_type: 1u64,
+            is_owned_param: true,
+            is_op_result: false
+        },
+        |sstor|::AllocationCandidate {
+            depth: 1u64,
+            machine_id: 2u64,
+            slot_id: 20u64,
+            home: |sstor|::RefHome { opaque_identity: 9u64, seg: seg_0 },
+            structural_type: 1u64,
+            is_owned_param: false,
+            is_op_result: true
+        }
+    ];
+    let query_9: |sstor|::RefHome = |sstor|::RefHome { opaque_identity: 9u64, seg: seg_0_1 };
+    assert_true(|sstor|::find_original_owned_allocation(@cands_tie[..], query_9).status == |sstor|::SS_ERR_MALFORMED);
+    let cands_win: [|sstor|::AllocationCandidate; 3] = [
+        cands_tie[0u64],
+        cands_tie[1u64],
+        |sstor|::AllocationCandidate {
+            depth: 0u64,
+            machine_id: 1u64,
+            slot_id: 30u64,
+            home: |sstor|::RefHome { opaque_identity: 9u64, seg: empty_seg },
+            structural_type: 1u64,
+            is_owned_param: true,
+            is_op_result: false
+        }
+    ];
+    let win_out: |sstor|::OriginalAllocOutcome = |sstor|::find_original_owned_allocation(@cands_win[..], query_9);
+    assert_true(win_out.status == |sstor|::SS_OK && win_out.found && win_out.slot_id == 30u64);
+}
+
+public machine test_structural_storage_contents_and_retained_tracker()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap
+{
+    // 1. Replacement key binary search & leaf validation (`contents.rs`).
+    let keys: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
+    let k1: |sstor|::KeyLookupOutcome = |sstor|::lookup_replacement_key(@keys[..], 10u64);
+    let k3: |sstor|::KeyLookupOutcome = |sstor|::lookup_replacement_key(@keys[..], 30u64);
+    let k5: |sstor|::KeyLookupOutcome = |sstor|::lookup_replacement_key(@keys[..], 50u64);
+    assert_true(k1.found && k1.index == 0u64 && k3.found && k3.index == 2u64 && k5.found && k5.index == 4u64);
+    assert_true(!|sstor|::lookup_replacement_key(@keys[..], 35u64).found);
+    assert_true(|sstor|::validate_scalar_contents_admit(true, true, true, true, true, true) == |sstor|::SS_OK);
+    assert_true(|sstor|::validate_scalar_contents_admit(true, true, true, true, true, false) == |sstor|::SS_ERR_MALFORMED);
+    assert_true(|sstor|::validate_storage_leaf_value(true, |sstor|::SS_LEAF_CASE, |sstor|::SS_CONTENT_CASE, false, 3u64, 3u64) == |sstor|::SS_OK);
+    assert_true(!|sstor|::include_atomic_storage_leaf(true, false, |bsb|::BSB_ACCESS_SHARED_BORROW));
+    assert_true(|sstor|::include_atomic_storage_leaf(true, true, |bsb|::BSB_ACCESS_SHARED_BORROW));
+    assert_true(|sstor|::admit_capture_leaf(true, |sstor|::SS_LEAF_CASE, true, true, true, true) == |sstor|::SS_ERR_UNSUPPORTED_VARIANT);
+    assert_true(|sstor|::admit_capture_leaf(false, |sstor|::SS_LEAF_EMPTY_SCALAR_ARRAY, true, true, true, false) == |sstor|::SS_ERR_MALFORMED);
+
+    // 2. Mirrors `retirement.rs::whole_identity_subsumes_subpaths_and_projections_in_both_orders`
+    // and `whole_identity_table_handles_zero_and_growth_and_subsumption`.
+    let idx0: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 0u64 };
+    let idx1: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 1u64 };
+    let idx2: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 2u64 };
+    let empty_seg: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 0u32, s0: idx0, s1: idx0, s2: idx0 };
+    let seg_0: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: idx0, s1: idx0, s2: idx0 };
+    let seg_1: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: idx1, s1: idx0, s2: idx0 };
+    let seg_2: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: idx2, s1: idx0, s2: idx0 };
+    let step_idx1: |sstor|::OriginStep = |sstor|::OriginStep { kind: |sstor|::SS_ORIGIN_STEP_EXACT, exact: idx1 };
+    let step_elem: |sstor|::OriginStep = |sstor|::OriginStep { kind: |sstor|::SS_ORIGIN_STEP_ELEMENT, exact: idx0 };
+
+    mutable tracker: |sstor|::RetainedTracker = |sstor|::empty_retained_tracker();
+    let reg_sub0: |sstor|::RetainedRegion = |sstor|::RetainedRegion {
+        kind: |sstor|::SS_REGION_SUBTREE,
+        root: |sstor|::RefHome { opaque_identity: 7u64, seg: seg_0 },
+        window_start: 0u64,
+        window_end: 0u64,
+        step_len: 0u32,
+        step0: step_elem,
+        step1: step_elem
+    };
+    let reg_step1: |sstor|::RetainedRegion = |sstor|::RetainedRegion {
+        kind: |sstor|::SS_REGION_STEPS,
+        root: |sstor|::RefHome { opaque_identity: 7u64, seg: empty_seg },
+        window_start: 0u64,
+        window_end: 0u64,
+        step_len: 1u32,
+        step0: step_idx1,
+        step1: step_elem
+    };
+    assert_true(|sstor|::retained_insert_region(@mutable tracker, reg_sub0));
+    assert_true(!|sstor|::retained_insert_region(@mutable tracker, reg_sub0));
+    assert_true(|sstor|::retained_insert_region(@mutable tracker, reg_step1));
+    assert_true(|sstor|::retained_reference_is_retained(@tracker, |sstor|::RefHome { opaque_identity: 7u64, seg: seg_0 }));
+    assert_true(|sstor|::retained_reference_is_retained(@tracker, |sstor|::RefHome { opaque_identity: 7u64, seg: seg_1 }));
+    assert_true(!|sstor|::retained_reference_is_retained(@tracker, |sstor|::RefHome { opaque_identity: 7u64, seg: seg_2 }));
+    assert_true(|sstor|::retained_view_is_retained(@tracker, |sstor|::RefHome { opaque_identity: 7u64, seg: empty_seg }));
+    assert_true(!|sstor|::retained_reference_is_retained(@tracker, |sstor|::RefHome { opaque_identity: 8u64, seg: seg_0 }));
+
+    // Whole identity insertion subsumes all subsequent partial regions on identity 7.
+    let reg_whole7: |sstor|::RetainedRegion = |sstor|::RetainedRegion {
+        kind: |sstor|::SS_REGION_SUBTREE,
+        root: |sstor|::RefHome { opaque_identity: 7u64, seg: empty_seg },
+        window_start: 0u64,
+        window_end: 0u64,
+        step_len: 0u32,
+        step0: step_elem,
+        step1: step_elem
+    };
+    assert_true(|sstor|::retained_insert_region(@mutable tracker, reg_whole7));
+    let count_after_whole: u64 = tracker.region_count;
+    let reg_elems7: |sstor|::RetainedRegion = |sstor|::RetainedRegion {
+        kind: |sstor|::SS_REGION_ELEMENTS,
+        root: |sstor|::RefHome { opaque_identity: 7u64, seg: empty_seg },
+        window_start: 0u64,
+        window_end: 4u64,
+        step_len: 1u32,
+        step0: step_elem,
+        step1: step_elem
+    };
+    assert_true(!|sstor|::retained_insert_region(@mutable tracker, reg_elems7));
+    assert_true(tracker.region_count == count_after_whole);
+    assert_true(|sstor|::retained_reference_is_retained(@tracker, |sstor|::RefHome { opaque_identity: 7u64, seg: seg_2 }));
+    assert_true(|sstor|::retained_retains_identity(@tracker, 7u64));
+    assert_true(!|sstor|::retained_retains_identity(@tracker, 8u64));
+
+    // Identity 0 sentinel handling and frame-array tracking.
+    assert_true(|sstor|::retained_insert_whole(@mutable tracker, 0u64));
+    assert_true(|sstor|::retained_retains_identity(@tracker, 0u64));
+    assert_true(|sstor|::retained_reference_is_retained(@tracker, |sstor|::RefHome { opaque_identity: 0u64, seg: seg_2 }));
+    assert_true(|sstor|::retained_insert_frame_array(@mutable tracker, 2u64, 15u64));
+    assert_true(!|sstor|::retained_insert_frame_array(@mutable tracker, 2u64, 15u64));
+    assert_true(|sstor|::retained_contains_frame_array(@tracker, 2u64, 15u64));
+    assert_true(!|sstor|::retained_contains_frame_array(@tracker, 99u64, 15u64));
 }
