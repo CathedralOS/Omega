@@ -5196,6 +5196,7 @@ public machine test_boundary_calls_reuse_the_declared_signature(
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
     build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    resolved.module_filename[0] = |resolved_table|::intern_name(@mutable resolved.names, "main.omg");
     let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "Console");
     require_ok(owner > 0 && (owner as u64) <= resolved.symbol_is_boundary_trait.length);
     resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
@@ -5225,6 +5226,13 @@ public machine test_boundary_calls_reuse_the_declared_signature(
     require_ok(|closed_module|::closed_requires_host_trust(@publication.closed_module) && !publication.closed_module.prep_ok);
     require_ok(!local_admission(@bufs.out_bytes[..n], @publication.closed_module.identity, 1, 1));
     require_ok(bufs.workspace.input.service_count == 1 && bufs.workspace.input.boundary_machine_count == 1);
+    let first_name: u64 = bufs.workspace.input.services[0].name_start;
+    let end_name: u64 = first_name +| bufs.workspace.input.services[0].name_len;
+    require_ok(first_name < end_name && end_name <= bufs.workspace.input.name_pool.length);
+    require_ok(slices_equal(
+        @bufs.workspace.input.name_pool[first_name..end_name],
+        "trait-application(declaration(nominal\\(package-owner\\(32:0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b\\)\\,path\\(main.omg::Console\\)\\)),arguments(),lifetimes())"
+    ));
     require_ok(bufs.workspace.input.boundary_machines[0].owning_service == 1 && bufs.workspace.input.boundary_machines[0].name_len == 19);
     require_ok(bufs.workspace.input.boundary_scalar_param_count == 1 && bufs.workspace.input.boundary_param_order_count == 1);
     require_ok(bufs.workspace.input.struct_op_count == 2 && bufs.workspace.input.struct_ops[0].op_tag == |structural|::OP_BOUNDARY_CALL);

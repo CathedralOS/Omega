@@ -178,12 +178,13 @@ public data Name [copy] {
     start: u64;
     len: u64;
     full: bool;
+    product_path: bool;
 }
 
 // Nested helpers in different lexical scopes may have the same spelling.
 // Follow resolved parents, then write the path from the outer machine in.
 // The publication's machine budget bounds both depth and malformed cycles.
-public machine push_machine_name(
+public machine push_declaration_path(
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     symbol: u32,
     input: @mutable |canonical_publish|::CanonicalPublishInput
@@ -214,7 +215,7 @@ public machine push_machine_name(
                 let outer: Name = outer_name(resolved, symbol, resolved.symbol_parent[slot], input);
                 transition outer.len == 0 {
                     true -> outer,
-                    false -> append(resolved, @path[..depth], outer.start, input)
+                    false -> append(resolved, @path[..depth], outer, input)
                 }
             }
         }
@@ -238,7 +239,12 @@ public machine push_machine_name(
                         let tail: Name = push_name(resolved, symbol, "::", input);
                         transition tail.len == 0 {
                             true -> tail,
-                            false -> Name { start: file.start, len: input.name_len -| file.start, .. }
+                            false -> Name {
+                                    start: file.start,
+                                    len: input.name_len -| file.start,
+                                    product_path: true,
+                                    ..
+                                }
                         }
                     }
                 }
@@ -249,19 +255,24 @@ public machine push_machine_name(
     machine append(
         resolved: @|resolved_table|::ResolvedSyntaxSideTable,
         path: @[u32],
-        start: u64,
+        outer: Name,
         input: @mutable |canonical_publish|::CanonicalPublishInput
     ) -> Name
         terminates by path.length
     {
         transition path.length == 0 {
-            true -> Name { start: start, len: input.name_len -| start, .. },
+            true -> Name {
+                    start: outer.start,
+                    len: input.name_len -| outer.start,
+                    product_path: outer.product_path,
+                    ..
+                },
             false -> {
                 let last: u64 = path.length - 1;
                 let child: Name = push_name(resolved, path[last], "::", input);
                 transition child.len == 0 {
                     true -> child,
-                    false -> append(resolved, @path[..last], start, input)
+                    false -> append(resolved, @path[..last], outer, input)
                 }
             }
         }
