@@ -1128,6 +1128,70 @@ machine constructor_fixture(
     };
 }
 
+public machine test_const_callback_uses_the_selected_requirement()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    verify("public boundary trait Spawner { machine spawn(); }", true);
+    verify("public boundary trait Spawner { machine other(); } machine spawn() {}", false);
+    verify("boundary trait Spawner { machine spawn(); }", false);
+
+    machine verify(
+        declaration: @[u8],
+        accepted: bool
+    )
+        crashes? Trap
+    {
+        let entry: @[u8] = "machine entry() {}";
+        let caller: @[u8] = "use a.omg as api; trait Spawner { machine spawn(); } machine start<const Local: Spawner::spawn, const Remote: |api|::Spawner::spawn>() {}";
+        mutable buf: [u8; 384];
+        let start: u64 = |src|::append_bytes(@mutable buf[..], 0, entry);
+        let split: u64 = |src|::append_bytes(@mutable buf[..], start, caller);
+        let end: u64 = |src|::append_bytes(@mutable buf[..], split, declaration);
+        check(end == entry.length + caller.length + declaration.length);
+        let bytes: @[u8] = @buf[..end];
+        mutable files: [|custody|::SourceFile; 3] = [
+            file(0, 0, entry.length),
+            file(1, start, caller.length),
+            file(2, split, declaration.length)
+        ];
+        files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+        let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+        let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 1, import_ordinal: 0, declaration_source_id: 2 }];
+        mutable pages: [|batch|::ParsedSource; 3];
+        mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+        mutable first: |resolve_batch|::ResolvedPage;
+        mutable symbols: |side|::ResolvedSyntaxSideTable;
+        check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+        match |resolve_batch|::resolve_imported_with_entry(
+                entry,
+                files[0],
+                @pages[0].parsed.roots,
+                bytes,
+                @pages[1..],
+                |sources|::SourceRoots { shared_count: 1, .. },
+                @imports[..],
+                @mutable first,
+                @mutable bindings[..],
+                @mutable symbols
+            ) {
+            |resolve_batch|::ModuleResult::Complete -> {
+                check(accepted);
+                let name: u32 = |side|::lookup_name_id(@symbols.names, "spawn");
+                let local: u32 = |side|::find_child_by_name_and_kind(@symbols, bindings[0].root_syms[0], name, |side|::KIND_STATE);
+                let remote: u32 = |side|::find_child_by_name_and_kind(@symbols, bindings[1].root_syms[0], name, |side|::KIND_STATE);
+                check(local != 0 && remote != 0 && local != remote);
+                check(bindings[0].type_syms[0] == local && bindings[0].type_syms[1] == remote);
+            },
+            |resolve_batch|::ModuleResult::Refused { source_id, refusal } ->
+                check(!accepted && source_id == 1 && refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE),
+            _ -> {
+                crash Trap;
+            }
+        };
+    }
+}
+
 public machine test_private_type_and_constructor_use_importer_metadata()
     satisfies ImportedTypesTests::run
     crashes? Trap

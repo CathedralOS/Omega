@@ -1422,6 +1422,69 @@ public machine is_universe(
     symbol != 0 && symbol == fixed_member(resolved, |builtin|::CORE_TYPE)
 }
 
+// symbols.rs::member_lookup_namespace_mask. Resolve the head in its
+// lexical or selected file scope. Only the first imported declaration
+// crosses the package boundary. Each remaining name belongs to its parent.
+machine type_members(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    owner: u32,
+    at: u64,
+    remaining: u32,
+    namespace_mask: u32,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> u32
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> owner,
+        at >= tables.type_references.used || at >= tables.type_references.names.length -> {
+            |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+            0
+        },
+        _ -> {
+            let part: |ids|::Identifier = tables.type_references.names[at];
+            let id: u32 = identifier_name(source, @tables.type_references.generated_names, part, true, resolved);
+            let parent: u32 = follow(resolved, owner, |rside|::MAX_WALK_DEPTH);
+            let found: u32 = match parent > 0 && (parent as u64) <= |rside|::MAX_SYMBOLS {
+                false -> 0,
+                true -> {
+                    let kind: u8 = resolved.symbol_kind[(parent - 1) as u64];
+                    let mask: u32 = match {
+                        remaining > 1 -> |rside|::NS_TYPE | |rside|::NS_VALUE | |rside|::NS_CONFORMANCE,
+                        namespace_mask == |rside|::NS_TYPE && (kind == |rside|::KIND_TRAIT || kind == |rside|::KIND_CONFORMANCE) ->
+                            |rside|::NS_TYPE | |rside|::NS_VALUE,
+                        _ -> namespace_mask
+                    };
+                    |rside|::find_direct_child_in_namespace(resolved, parent, id, mask)
+                }
+            };
+            transition found == 0 {
+                true -> {
+                    let span: |rel|::SyntaxSpan = part.source_span.span;
+                    |rside|::record_refusal(resolved, |rside|::REFUSAL_UNDECLARED_TYPE, span.start, span.end, owner, 0);
+                    0
+                },
+                false -> type_members(source, tables, found, at + 1, remaining - 1, namespace_mask, resolved)
+            }
+        }
+    }
+
+    machine follow(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        owner: u32,
+        fuel: u64
+    ) -> u32
+        terminates by fuel
+    {
+        transition {
+            fuel == 0 || owner == 0 || (owner as u64) > |rside|::MAX_SYMBOLS -> 0,
+            resolved.symbol_kind[(owner - 1) as u64] != |rside|::KIND_TYPE_ALIAS -> owner,
+            _ -> follow(resolved, alias_declaration(resolved, owner), fuel - 1)
+        }
+    }
+}
+
 machine imported_type(
     namespace_mask: u32,
     scope: u32,
@@ -1436,7 +1499,7 @@ machine imported_type(
     let owner: u32 = file.scope;
     let span: |rel|::SyntaxSpan = name.qualifier.source_span.span;
     transition {
-        owner == |rside|::SYMBOL_NONE || name.path.count != 1 || at == 0 || at > tables.type_references.names.length -> {
+        owner == |rside|::SYMBOL_NONE || name.path.count == 0 || (name.path.count > 1 && (namespace_mask & |rside|::NS_TYPE) == 0) || at == 0 || at > tables.type_references.names.length -> {
             |rside|::record_refusal(resolved, |rside|::REFUSAL_UNDECLARED_TYPE, span.start, span.end, 0, 0);
             |rside|::SYMBOL_NONE
         },
@@ -1453,10 +1516,16 @@ machine imported_type(
                         false -> 0
                     }
                 },
-                false -> visible_symbol(resolved, file, id, namespace_mask)
+                false -> {
+                    let mask: u32 = match name.path.count > 1 {
+                        true -> |rside|::NS_TYPE | |rside|::NS_VALUE | |rside|::NS_CONFORMANCE,
+                        false -> namespace_mask
+                    };
+                    visible_symbol(resolved, file, id, mask)
+                }
             };
             transition found != |rside|::SYMBOL_NONE {
-                true -> found,
+                true -> type_members(source, tables, found, at, name.path.count - 1, namespace_mask, resolved),
                 false -> {
                     |rside|::record_refusal(resolved, |rside|::REFUSAL_UNDECLARED_TYPE, leaf.source_span.span.start, leaf.source_span.span.end, 0, 0);
                     |rside|::SYMBOL_NONE
@@ -1713,7 +1782,12 @@ public machine resolve_static_name(
                             transition !|rside|::is_ok(resolved) || (!scoped && name_id == 0u32) {
                                 true -> |rside|::SYMBOL_NONE,
                                 false -> {
-                                    let found: u32 = lexical_static(resolved, scope_symbol, name_id, namespace_mask);
+                                    let nested: bool = count > 1 && (namespace_mask & |rside|::NS_TYPE) != 0;
+                                    let mask: u32 = match nested {
+                                        true -> |rside|::NS_TYPE | |rside|::NS_VALUE | |rside|::NS_DOMAIN | |rside|::NS_CONFORMANCE,
+                                        false -> namespace_mask
+                                    };
+                                    let found: u32 = lexical_static(resolved, scope_symbol, name_id, mask);
                                     transition found == |rside|::SYMBOL_NONE {
                                         true -> {
                                             |rside|::record_refusal(
@@ -1733,7 +1807,11 @@ public machine resolve_static_name(
                                             };
                                             |rside|::SYMBOL_NONE
                                         },
-                                        false -> found
+                                        false ->
+                                            match nested {
+                                                true -> type_members(source, tables, found, start_slot + 1, path.count - 1, namespace_mask, resolved),
+                                                false -> found
+                                            }
                                     }
                                 }
                             }
