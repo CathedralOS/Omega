@@ -713,7 +713,7 @@ pub fn admit_interpreted_providers(
 struct InvokedMachineSet {
     dense_bound: usize,
     dense_words: Vec<u64>,
-    overflow_slots: Option<Box<[Option<u64>]>>,
+    overflow_slots: Option<Box<[u64]>>,
     overflow_count: usize,
 }
 
@@ -731,7 +731,7 @@ impl InvokedMachineSet {
         self.dense_words.fill(0);
         if self.overflow_count > 0 {
             if let Some(slots) = &mut self.overflow_slots {
-                slots.fill(None);
+                slots.fill(0);
             }
             self.overflow_count = 0;
         }
@@ -750,13 +750,16 @@ impl InvokedMachineSet {
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_machine_id_raw(raw) as usize) & slot_mask;
-        while let Some(existing) = slots[slot_position] {
+        loop {
+            let existing = slots[slot_position];
+            if existing == 0 {
+                return false;
+            }
             if existing == raw {
                 return true;
             }
             slot_position = (slot_position + 1) & slot_mask;
         }
-        false
     }
 
     fn mark_all(&mut self, ids: &[semantic_vocabulary::MachineId]) {
@@ -773,6 +776,7 @@ impl InvokedMachineSet {
     }
 
     fn insert_overflow(&mut self, raw: u64) {
+        debug_assert!(raw != 0);
         let capacity = self.overflow_slots.as_ref().map_or(0, |slots| slots.len());
         if capacity == 0 {
             self.grow_overflow(32);
@@ -786,28 +790,29 @@ impl InvokedMachineSet {
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_machine_id_raw(raw) as usize) & slot_mask;
         loop {
-            match slots[slot_position] {
-                None => {
-                    slots[slot_position] = Some(raw);
-                    self.overflow_count += 1;
-                    return;
-                }
-                Some(existing) if existing == raw => return,
-                Some(_) => slot_position = (slot_position + 1) & slot_mask,
+            let existing = slots[slot_position];
+            if existing == 0 {
+                slots[slot_position] = raw;
+                self.overflow_count += 1;
+                return;
             }
+            if existing == raw {
+                return;
+            }
+            slot_position = (slot_position + 1) & slot_mask;
         }
     }
 
     fn grow_overflow(&mut self, next_capacity: usize) {
-        let mut next_slots = vec![None; next_capacity].into_boxed_slice();
+        let mut next_slots = vec![0u64; next_capacity].into_boxed_slice();
         let slot_mask = next_capacity - 1;
         if let Some(previous_slots) = self.overflow_slots.take() {
-            for existing in previous_slots.iter().flatten().copied() {
+            for existing in previous_slots.iter().copied().filter(|&raw| raw != 0) {
                 let mut slot_position = (mix_machine_id_raw(existing) as usize) & slot_mask;
-                while next_slots[slot_position].is_some() {
+                while next_slots[slot_position] != 0 {
                     slot_position = (slot_position + 1) & slot_mask;
                 }
-                next_slots[slot_position] = Some(existing);
+                next_slots[slot_position] = existing;
             }
         }
         self.overflow_slots = Some(next_slots);

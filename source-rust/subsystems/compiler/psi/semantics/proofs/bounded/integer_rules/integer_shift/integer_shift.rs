@@ -14,7 +14,7 @@ enum SeenValueIds {
     },
     Dense {
         words: Vec<u64>,
-        overflow_slots: Option<Box<[Option<u64>]>>,
+        overflow_slots: Option<Box<[u64]>>,
         overflow_count: usize,
     },
 }
@@ -78,10 +78,11 @@ impl SeenValueIds {
 }
 
 fn insert_open_u64(
-    overflow_slots: &mut Option<Box<[Option<u64>]>>,
+    overflow_slots: &mut Option<Box<[u64]>>,
     overflow_count: &mut usize,
     raw: u64,
 ) -> bool {
+    debug_assert!(raw >= DENSE_VALUE_ID_BITSET_LIMIT as u64);
     let capacity = overflow_slots.as_ref().map_or(0, |slots| slots.len());
     if capacity == 0 {
         grow_open_u64(overflow_slots, 32);
@@ -94,28 +95,29 @@ fn insert_open_u64(
     let slot_mask = slots.len() - 1;
     let mut slot_position = (mix_value_id_raw(raw) as usize) & slot_mask;
     loop {
-        match slots[slot_position] {
-            None => {
-                slots[slot_position] = Some(raw);
-                *overflow_count += 1;
-                return true;
-            }
-            Some(existing) if existing == raw => return false,
-            Some(_) => slot_position = (slot_position + 1) & slot_mask,
+        let existing = slots[slot_position];
+        if existing == 0 {
+            slots[slot_position] = raw;
+            *overflow_count += 1;
+            return true;
         }
+        if existing == raw {
+            return false;
+        }
+        slot_position = (slot_position + 1) & slot_mask;
     }
 }
 
-fn grow_open_u64(overflow_slots: &mut Option<Box<[Option<u64>]>>, next_capacity: usize) {
-    let mut next_slots = vec![None; next_capacity].into_boxed_slice();
+fn grow_open_u64(overflow_slots: &mut Option<Box<[u64]>>, next_capacity: usize) {
+    let mut next_slots = vec![0u64; next_capacity].into_boxed_slice();
     let slot_mask = next_capacity - 1;
     if let Some(previous_slots) = overflow_slots.take() {
-        for existing in previous_slots.iter().flatten().copied() {
+        for existing in previous_slots.iter().copied().filter(|&raw| raw != 0) {
             let mut slot_position = (mix_value_id_raw(existing) as usize) & slot_mask;
-            while next_slots[slot_position].is_some() {
+            while next_slots[slot_position] != 0 {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            next_slots[slot_position] = Some(existing);
+            next_slots[slot_position] = existing;
         }
     }
     *overflow_slots = Some(next_slots);
