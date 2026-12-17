@@ -1,5 +1,6 @@
 use hosted_entry.omg as he;
 use windows_internet.omg as wi;
+use hosted_entrypoints.omg as ep;
 
 public data Trap {}
 
@@ -294,4 +295,21 @@ public machine test_windows_internet_exports_and_effects()
     assert_true((local_res.effects.writes_mask & |he|::reg_bit(|he|::REG_X86_RAX)) != 0u64);
     assert_true((local_res.effects.writes_mask & |he|::reg_bit(|he|::REG_X86_RDX)) != 0u64);
     assert_true((local_res.effects.used_state & |he|::STATE_STACK_POINTER) != 0u16);
+}
+
+public machine test_hosted_entrypoints_wiring()
+    satisfies EntryHostedTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::hosted_supports_unit_entry(|he|::TARGET_LINUX_X64));
+    assert_true(|ep|::hosted_target_arch(|he|::TARGET_LINUX_ARM64) == |he|::ARCH_AARCH64);
+    assert_true(|ep|::hosted_returns_to_loader(|he|::TARGET_WINDOWS_X64));
+    assert_true(!|ep|::hosted_returns_to_loader(|he|::TARGET_LINUX_X64));
+
+    mutable ok_steps: [|wi|::AuxStepRow; 24];
+    let ok_res: |wi|::AuxExportResult = |ep|::hosted_plan_windows_internet_local_address(@mutable ok_steps[..]);
+    assert_true(ok_res.status == |wi|::WI_STATUS_OK && ok_res.step_count == 17u64);
+    mutable tiny_steps: [|wi|::AuxStepRow; 2];
+    let bad_res: |wi|::AuxExportResult = |ep|::hosted_plan_windows_internet_local_address(@mutable tiny_steps[..]);
+    assert_true(bad_res.status != |wi|::WI_STATUS_OK);
 }

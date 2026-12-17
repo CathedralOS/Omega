@@ -1,5 +1,6 @@
 use protocol.omg as pr;
 use native_entry_bridge.omg as neb;
+use native_entry_bridge_entrypoints.omg as ep;
 
 public data Trap {}
 
@@ -726,4 +727,77 @@ public machine test_aligned_slot_offsets_indirect_copy_and_stack_touches()
     assert_true(ops[17u64].op_kind == |pr|::OP_FRAME_PROLOGUE && ops[17u64].size_or_val == 2u32);
     assert_true(ops[18u64].op_kind == |pr|::OP_X86_DESCRIPTOR_STORE && ops[18u64].offset == 8u32);
     assert_true(ops[19u64].op_kind == |pr|::OP_X86_DESCRIPTOR_STORE && ops[19u64].offset == 24u32);
+}
+
+public machine test_native_entry_bridge_entrypoints_wiring()
+    satisfies NativeEntryBridgeTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::native_entry_bridge_is_vector_reg(|pr|::REG_VEC_BASE));
+    assert_true(!|ep|::native_entry_bridge_is_vector_reg(|pr|::REG_X86_RAX));
+    assert_true(|ep|::native_entry_bridge_is_pow2_u16(16u16));
+    assert_true(!|ep|::native_entry_bridge_is_pow2_u16(3u16));
+
+    let empty_p: [|pr|::ValuePlacementSpec; 0] = [];
+    let empty_j: [|neb|::ParameterJoinSpec; 0] = [];
+    mutable ops: [|neb|::BridgeOpRow; 8];
+    let bad_req: |neb|::NativeEntryBridgeRequestSpec = |neb|::NativeEntryBridgeRequestSpec {
+        arch: |pr|::ARCH_X86_64,
+        internal_arch: |pr|::ARCH_AARCH64,
+        inbound_arch: |pr|::ARCH_X86_64,
+        internal_control: |pr|::CTRL_CALL_RETURN,
+        inbound_control: |pr|::CTRL_CALL_RETURN,
+        internal_stack_align: 16u16,
+        inbound_stack_align: 16u16,
+        internal_shadow_bytes: 0u16,
+        internal_has_callbacks: false,
+        inbound_has_callbacks: false,
+        internal_ordinary_clobbers: 0u64,
+        inbound_ordinary_clobbers: 0u64,
+        has_result: false,
+        internal_has_result: false,
+        inbound_has_result: false,
+        internal_result: empty_placement(),
+        inbound_result: empty_placement(),
+        inbound_state: empty_state(|pr|::ARCH_X86_64),
+        body_footprint: |pr|::BodyFootprintSpec {
+            present: false,
+            registers_mask: 0u64,
+            machine_state: 0u16,
+            clobbered_state: 0u16
+        },
+        stack_commit_granule: 0u64
+    };
+    let bad_res: |neb|::BridgePlanResult = |ep|::native_entry_bridge_plan(bad_req, @empty_p[..], @empty_p[..], @empty_j[..], 0u64, @mutable ops[..]);
+    assert_true(bad_res.status != |pr|::NEB_OK);
+
+    let ok_req: |neb|::NativeEntryBridgeRequestSpec = |neb|::NativeEntryBridgeRequestSpec {
+        arch: |pr|::ARCH_X86_64,
+        internal_arch: |pr|::ARCH_X86_64,
+        inbound_arch: |pr|::ARCH_X86_64,
+        internal_control: |pr|::CTRL_CALL_RETURN,
+        inbound_control: |pr|::CTRL_CALL_RETURN,
+        internal_stack_align: 16u16,
+        inbound_stack_align: 16u16,
+        internal_shadow_bytes: 0u16,
+        internal_has_callbacks: false,
+        inbound_has_callbacks: false,
+        internal_ordinary_clobbers: |pr|::reg_bit(|pr|::REG_X86_R10),
+        inbound_ordinary_clobbers: |pr|::reg_bit(|pr|::REG_X86_R10) | |pr|::reg_bit(|pr|::REG_X86_R11),
+        has_result: false,
+        internal_has_result: false,
+        inbound_has_result: false,
+        internal_result: empty_placement(),
+        inbound_result: empty_placement(),
+        inbound_state: empty_state(|pr|::ARCH_X86_64),
+        body_footprint: |pr|::BodyFootprintSpec {
+            present: false,
+            registers_mask: 0u64,
+            machine_state: 0u16,
+            clobbered_state: 0u16
+        },
+        stack_commit_granule: 4096u64
+    };
+    let ok_res: |neb|::BridgePlanResult = |ep|::native_entry_bridge_plan(ok_req, @empty_p[..], @empty_p[..], @empty_j[..], 0u64, @mutable ops[..]);
+    assert_true(ok_res.status == |pr|::NEB_OK);
 }

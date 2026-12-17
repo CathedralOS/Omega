@@ -2,6 +2,7 @@
 
 use physical_stack_switch.omg as sw;
 use physical_entry_plan.omg as pe;
+use physical_entry_entrypoints.omg as ep;
 
 public trait Stage03PhysicalEntryTests {
     machine run()
@@ -406,4 +407,49 @@ public machine test_physical_entry_rejections()
         @mutable scopes[..]
     );
     assert_true(r_overflow.status == |pe|::ERR_STACK_OVERFLOW);
+}
+
+public machine test_physical_entry_entrypoints_wiring()
+    satisfies Stage03PhysicalEntryTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::physical_entry_is_power_of_two(16u64));
+    assert_true(!|ep|::physical_entry_is_power_of_two(12u64));
+
+    let locs: [|sw|::ValueLocSpec; 0] = [];
+    mutable transfers: [|sw|::StackTransfer; 4] = [
+        empty_transfer(),
+        empty_transfer(),
+        empty_transfer(),
+        empty_transfer()
+    ];
+    let sw_ok: |sw|::StackSwitchResult = |ep|::physical_entry_plan_stack_switch(
+        |sw|::ARCH_X86_64,
+        |sw|::ENTRY_CALL_RETURN,
+        16u64,
+        32u64,
+        @locs[..],
+        @mutable transfers[..]
+    );
+    assert_true(sw_ok.status == |sw|::SWITCH_OK);
+    let sw_bad: |sw|::StackSwitchResult = |ep|::physical_entry_plan_stack_switch(
+        |sw|::ARCH_X86_64,
+        |sw|::ENTRY_CALL_RETURN,
+        12u64,
+        32u64,
+        @locs[..],
+        @mutable transfers[..]
+    );
+    assert_true(sw_bad.status != |sw|::SWITCH_OK);
+
+    let reqs: [|pe|::StackRequirementRow; 0] = [];
+    let privs: [|pe|::PrivateInterruptEntry; 0] = [];
+    mutable scopes: [|pe|::ScopeKey; 4] = [
+        |pe|::ScopeKey { machine: 0u64, operation: 0u64 },
+        |pe|::ScopeKey { machine: 0u64, operation: 0u64 },
+        |pe|::ScopeKey { machine: 0u64, operation: 0u64 },
+        |pe|::ScopeKey { machine: 0u64, operation: 0u64 }
+    ];
+    let pe_ok: |pe|::PhysicalEntryPlanResult = |ep|::physical_entry_plan(base_contract(), sw_ok.incoming, @reqs[..], @privs[..], @mutable scopes[..]);
+    assert_true(pe_ok.status == |pe|::PLAN_OK);
 }

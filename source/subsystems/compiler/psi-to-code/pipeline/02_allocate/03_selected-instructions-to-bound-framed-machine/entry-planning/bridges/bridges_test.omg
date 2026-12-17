@@ -1,5 +1,6 @@
 use bridge_values.omg as bv;
 use native_foreign_bridge.omg as nf;
+use bridges_entrypoints.omg as ep;
 
 public trait EntryBridgesTests {
     machine run()
@@ -418,4 +419,16 @@ public machine test_foreign_call_frame_fail_closed_alignment_result_pieces_and_s
         |nf|::plan_foreign_call_frame(base_req, @ok_args[..], @pieces[..], @mutable homes[..], @mutable snapshots[..], @mutable ops[0u64..2u64]).status,
         |nf|::NF_STATUS_CAPACITY_EXCEEDED
     );
+}
+
+public machine test_bridges_entrypoints_wiring()
+    satisfies EntryBridgesTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::bridges_widest_word(8u32) == 8u8);
+    assert_true(|ep|::bridges_widest_word(3u32) == 2u8);
+    assert_true(|ep|::bridges_is_pow2_u16(16u16));
+    assert_true(!|ep|::bridges_is_pow2_u16(12u16));
+    assert_true(|ep|::bridges_extent_u32(true, 32u32) == 8u32);
+    assert_true(|ep|::bridges_extent_u32(false, 32u32) == 32u32);
 }

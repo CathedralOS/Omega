@@ -1,0 +1,29 @@
+// Unified package entrypoints for Stage 03 entry-planning installation binding
+// and installed handler fault-exclusion measurement.
+
+use installation_binding.omg as ib;
+use installed_handlers.omg as ih;
+
+public machine installation_binding_is_power_of_two(
+    v: u64
+) -> bool {
+    |ib|::is_power_of_two(v)
+}
+
+public machine installation_binding_checked_add_u64(
+    a: u64,
+    b: u64
+) -> |ib|::CheckedSum {
+    |ib|::checked_add_u64(a, b)
+}
+
+public machine installation_binding_plan_fault_exclusion(
+    spec: |ih|::FaultClosureSpec,
+    selected_machines: @[u64],
+    physical_machines: @[u64],
+    correlated_insts: @[|ih|::CorrelatedInstRow],
+    scratch_selected: @mutable [u64],
+    scratch_physical: @mutable [u64]
+) -> |ih|::FaultExclusionResult {
+    |ih|::plan_fault_exclusion(spec, selected_machines, physical_machines, correlated_insts, scratch_selected, scratch_physical)
+}
