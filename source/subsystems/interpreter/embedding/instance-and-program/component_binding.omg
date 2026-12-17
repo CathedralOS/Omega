@@ -1,0 +1,340 @@
+// Omega port of `source-rust/subsystems/interpreter/embedding/instance/component_binding.rs`.
+// Mirrors component provider construction admission, O(1) dense-probe + O(log N) binary-search
+// sorted boundary-ID membership, storage-resolver / host-import / nested-component binding,
+// readiness checks, invocation preparation, and pending-snapshot invoke classification.
+
+public const CBIND_OK: u32 = 0u32;
+public const CBIND_ERR_IDENTITY_OR_ENTRY: u32 = 1u32;
+public const CBIND_ERR_SYNCHRONIZATION_ROWS: u32 = 2u32;
+public const CBIND_ERR_CLOSURE: u32 = 3u32;
+public const CBIND_ERR_SCALAR_ADMISSION: u32 = 4u32;
+public const CBIND_ERR_MISSING_AUTHORITY: u32 = 5u32;
+public const CBIND_ERR_SLOT_NOT_DEMANDED: u32 = 6u32;
+public const CBIND_ERR_ACTIVE_OR_BOUND: u32 = 7u32;
+public const CBIND_ERR_CANNOT_REPLACE_PROVIDER: u32 = 8u32;
+public const CBIND_ERR_SIGNATURE_MISMATCH: u32 = 9u32;
+public const CBIND_ERR_NESTED_SLOT_MISMATCH: u32 = 10u32;
+public const CBIND_ERR_NOT_READY: u32 = 11u32;
+public const CBIND_ERR_LENDING_REQUIRES_CALLER: u32 = 12u32;
+public const CBIND_ERR_INSTANTIATION: u32 = 13u32;
+public const CBIND_ERR_IMPORT_CLOSURE_CHANGED: u32 = 14u32;
+public const CBIND_ERR_LOST_EXECUTION: u32 = 15u32;
+public const CBIND_ERR_LENT_CUSTODY: u32 = 16u32;
+public const CBIND_ERR_NOT_PREPARED: u32 = 17u32;
+public const CBIND_ERR_SNAPSHOT_MISMATCH: u32 = 18u32;
+public const CBIND_ERR_LOST_INSTANCE: u32 = 19u32;
+
+public const CBIND_SUPPLY_NONE: u32 = 0u32;
+public const CBIND_SUPPLY_HOST_IMPORT: u32 = 1u32;
+public const CBIND_SUPPLY_COMPONENT_PROVIDER: u32 = 2u32;
+
+public const CBIND_EXEC_COMPLETE: u32 = 0u32;
+public const CBIND_EXEC_SUSPENDED: u32 = 1u32;
+public const CBIND_EXEC_FAILED: u32 = 2u32;
+public const CBIND_EXEC_SPONSOR_EXHAUSTED: u32 = 3u32;
+
+public const CBIND_INVOKE_COMPLETE: u32 = 0u32;
+public const CBIND_INVOKE_SUSPENDED: u32 = 1u32;
+public const CBIND_INVOKE_SPONSOR_EXHAUSTED: u32 = 2u32;
+public const CBIND_INVOKE_RETURN_CUSTODY_ERR: u32 = 3u32;
+public const CBIND_INVOKE_REJECTED: u32 = 4u32;
+
+public data ComponentBindingNewSpec [copy] {
+    program_identity_matches_provider: bool;
+    supplies_identity_matches_provider: bool;
+    resolved_entry_matches_candidate: bool;
+    synchronization_rows_ok: bool;
+    closure_requirements_ok: bool;
+    has_scalar_admission: bool;
+    scalar_admission_ok: bool;
+    missing_provider_count: u64;
+    external_completion_count: u64;
+}
+
+public data ComponentPrepareSpec [copy] {
+    binding_ready: bool;
+    caller_has_namespace: bool;
+    has_non_owned_structural_operand: bool;
+    instantiation_ok: bool;
+    required_imports_match_preflight: bool;
+    has_live_execution: bool;
+    lent_inputs_established: bool;
+}
+
+public data ComponentInvokeSpec [copy] {
+    has_pending: bool;
+    caller_matches: bool;
+    operation_matches: bool;
+    arguments_match: bool;
+    structural_operands_match: bool;
+    structural_operand_count: u64;
+    input_values_count: u64;
+    has_input_source: bool;
+    input_source_values_count: u64;
+    already_completed: bool;
+    has_live_instance: bool;
+    execution_status_kind: u32;
+    into_component_return_ok: bool;
+}
+
+public data ComponentInvokeOutcome [copy] {
+    outcome_kind: u32;
+    status: u32;
+    retain_instance_on_error: bool;
+}
+
+// Mirrors `TerminalComponentBinding::new`.
+public machine validate_component_binding_new(
+    spec: ComponentBindingNewSpec
+) -> u32 {
+    transition {
+        !spec.program_identity_matches_provider || !spec.supplies_identity_matches_provider || !spec.resolved_entry_matches_candidate ->
+            CBIND_ERR_IDENTITY_OR_ENTRY,
+        !spec.synchronization_rows_ok -> CBIND_ERR_SYNCHRONIZATION_ROWS,
+        !spec.closure_requirements_ok -> CBIND_ERR_CLOSURE,
+        spec.has_scalar_admission && !spec.scalar_admission_ok -> CBIND_ERR_SCALAR_ADMISSION,
+        spec.missing_provider_count != 0u64 || spec.external_completion_count != 0u64 -> CBIND_ERR_MISSING_AUTHORITY,
+        _ -> CBIND_OK
+    }
+}
+
+machine bsearch_boundary_id_interior(
+    ids: @[u64],
+    target: u64,
+    limit_index: u64,
+    low_index: u64,
+    span: u64
+) -> bool
+    requires limit_index <= ids.length && low_index <= limit_index && span <= limit_index - low_index
+    terminates by span
+{
+    match span == 0u64 {
+        true -> false,
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < limit_index - low_index {
+                true -> {
+                    let mid: u64 = low_index + half;
+                    let candidate: u64 = ids[mid];
+                    transition {
+                        candidate == target -> true,
+                        candidate < target -> bsearch_boundary_id_interior(ids, target, limit_index, mid + 1u64, span_minus_one - half),
+                        _ -> bsearch_boundary_id_interior(ids, target, limit_index, low_index, half)
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalComponentBinding::contains_sorted_boundary_id`:
+// O(1) endpoint checks + O(1) dense-offset direct probe + O(log N) interior binary search.
+public machine contains_sorted_boundary_id(
+    ids: @[u64],
+    target: u64
+) -> bool {
+    match ids.length == 0u64 {
+        true -> false,
+        false -> {
+            let first: u64 = ids[0u64];
+            transition {
+                target < first -> false,
+                target == first -> true,
+                ids.length == 1u64 -> false,
+                _ -> {
+                    let last_index: u64 = ids.length - 1u64;
+                    let last: u64 = ids[last_index];
+                    transition {
+                        target > last -> false,
+                        target == last -> true,
+                        last_index <= 1u64 -> false,
+                        _ -> {
+                            let offset: u64 = target -first;
+                            match offset < ids.length && ids[offset] == target {
+                                true -> true,
+                                false -> bsearch_boundary_id_interior(ids, target, last_index, 1u64, last_index - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_unbound_loop(
+    required_imports: @[u64],
+    bound_imports: @[u64],
+    bound_components: @[u64],
+    index: u64,
+    acc: u64
+) -> u64
+    requires index <= required_imports.length && acc <= index
+    terminates by required_imports.length - index
+{
+    match index < required_imports.length {
+        false -> acc,
+        true -> {
+            let boundary: u64 = required_imports[index];
+            let is_bound: bool = contains_sorted_boundary_id(bound_imports, boundary) || contains_sorted_boundary_id(bound_components, boundary);
+            let next_acc: u64 = match is_bound {
+                true -> acc,
+                false -> acc + 1u64
+            };
+            count_unbound_loop(required_imports, bound_imports, bound_components, index + 1u64, next_acc)
+        }
+    }
+}
+
+// Mirrors `TerminalComponentBinding::unbound_imports` count over sorted slot tables.
+public machine count_unbound_imports(
+    required_imports: @[u64],
+    bound_imports: @[u64],
+    bound_components: @[u64]
+) -> u64 {
+    count_unbound_loop(required_imports, bound_imports, bound_components, 0u64, 0u64)
+}
+
+// Mirrors `TerminalComponentBinding::require_ready`.
+public machine validate_component_ready(
+    has_pending: bool,
+    required_imports: @[u64],
+    bound_imports: @[u64],
+    bound_components: @[u64],
+    all_nested_components_ready: bool
+) -> u32 {
+    match has_pending || count_unbound_imports(required_imports, bound_imports, bound_components) != 0u64 || !all_nested_components_ready {
+        true -> CBIND_ERR_NOT_READY,
+        false -> CBIND_OK
+    }
+}
+
+// Mirrors `TerminalComponentBinding::bind_storage_resolver`.
+public machine validate_bind_storage_resolver(
+    has_pending: bool,
+    has_storage_resolver: bool
+) -> u32 {
+    match has_pending || has_storage_resolver {
+        true -> CBIND_ERR_ACTIVE_OR_BOUND,
+        false -> CBIND_OK
+    }
+}
+
+// Mirrors `TerminalComponentBinding::bind_import`.
+public machine validate_bind_import(
+    required_imports: @[u64],
+    bound_imports: @[u64],
+    bound_components: @[u64],
+    boundary_id: u64,
+    declaration_exists: bool,
+    has_pending: bool,
+    supply_kind: u32,
+    signature_matches: bool
+) -> u32 {
+    transition {
+        !contains_sorted_boundary_id(required_imports, boundary_id) || !declaration_exists -> CBIND_ERR_SLOT_NOT_DEMANDED,
+        has_pending || contains_sorted_boundary_id(bound_imports, boundary_id) || contains_sorted_boundary_id(bound_components, boundary_id) ->
+            CBIND_ERR_ACTIVE_OR_BOUND,
+        supply_kind != CBIND_SUPPLY_NONE && supply_kind != CBIND_SUPPLY_HOST_IMPORT -> CBIND_ERR_CANNOT_REPLACE_PROVIDER,
+        !signature_matches -> CBIND_ERR_SIGNATURE_MISMATCH,
+        _ -> CBIND_OK
+    }
+}
+
+// Mirrors `TerminalComponentBinding::bind_component`.
+public machine validate_bind_component(
+    required_imports: @[u64],
+    bound_imports: @[u64],
+    bound_components: @[u64],
+    receiving_boundary_id: u64,
+    has_pending: bool,
+    receiver_matches_program: bool,
+    supply_matches_child: bool,
+    child_is_ready: bool
+) -> u32 {
+    transition {
+        has_pending || !contains_sorted_boundary_id(required_imports, receiving_boundary_id) || contains_sorted_boundary_id(bound_imports, receiving_boundary_id) || contains_sorted_boundary_id(bound_components, receiving_boundary_id) || !receiver_matches_program || !supply_matches_child ->
+            CBIND_ERR_NESTED_SLOT_MISMATCH,
+        !child_is_ready -> CBIND_ERR_NOT_READY,
+        _ -> CBIND_OK
+    }
+}
+
+// Mirrors `TerminalComponentBinding::prepare`.
+public machine validate_component_prepare(
+    spec: ComponentPrepareSpec
+) -> u32 {
+    transition {
+        !spec.binding_ready -> CBIND_ERR_NOT_READY,
+        !spec.caller_has_namespace && spec.has_non_owned_structural_operand -> CBIND_ERR_LENDING_REQUIRES_CALLER,
+        !spec.instantiation_ok -> CBIND_ERR_INSTANTIATION,
+        !spec.required_imports_match_preflight -> CBIND_ERR_IMPORT_CLOSURE_CHANGED,
+        !spec.has_live_execution -> CBIND_ERR_LOST_EXECUTION,
+        !spec.lent_inputs_established -> CBIND_ERR_LENT_CUSTODY,
+        _ -> CBIND_OK
+    }
+}
+
+// Mirrors `TerminalComponentBinding::invoke`.
+public machine classify_component_invoke(
+    spec: ComponentInvokeSpec
+) -> ComponentInvokeOutcome {
+    let snapshot_matches: bool = spec.caller_matches && spec.operation_matches && spec.arguments_match && spec.structural_operands_match && spec.input_values_count == spec.structural_operand_count
+        && (!spec.has_input_source || spec.input_source_values_count == spec.structural_operand_count);
+    transition {
+        !spec.has_pending -> ComponentInvokeOutcome {
+                outcome_kind: CBIND_INVOKE_REJECTED,
+                status: CBIND_ERR_NOT_PREPARED,
+                retain_instance_on_error: false
+            },
+        !snapshot_matches ->
+            ComponentInvokeOutcome {
+                outcome_kind: CBIND_INVOKE_REJECTED,
+                status: CBIND_ERR_SNAPSHOT_MISMATCH,
+                retain_instance_on_error: false
+            },
+        spec.already_completed -> ComponentInvokeOutcome {
+                outcome_kind: CBIND_INVOKE_COMPLETE,
+                status: CBIND_OK,
+                retain_instance_on_error: false
+            },
+        !spec.has_live_instance ->
+            ComponentInvokeOutcome {
+                outcome_kind: CBIND_INVOKE_REJECTED,
+                status: CBIND_ERR_LOST_INSTANCE,
+                retain_instance_on_error: false
+            },
+        spec.execution_status_kind == CBIND_EXEC_SPONSOR_EXHAUSTED ->
+            ComponentInvokeOutcome {
+                outcome_kind: CBIND_INVOKE_SPONSOR_EXHAUSTED,
+                status: CBIND_OK,
+                retain_instance_on_error: false
+            },
+        spec.execution_status_kind == CBIND_EXEC_FAILED ->
+            ComponentInvokeOutcome {
+                outcome_kind: CBIND_INVOKE_REJECTED,
+                status: CBIND_OK,
+                retain_instance_on_error: false
+            },
+        spec.execution_status_kind == CBIND_EXEC_COMPLETE ->
+            match spec.into_component_return_ok {
+                true -> ComponentInvokeOutcome {
+                        outcome_kind: CBIND_INVOKE_COMPLETE,
+                        status: CBIND_OK,
+                        retain_instance_on_error: false
+                    },
+                false -> ComponentInvokeOutcome {
+                        outcome_kind: CBIND_INVOKE_RETURN_CUSTODY_ERR,
+                        status: CBIND_OK,
+                        retain_instance_on_error: true
+                    }
+            },
+        _ -> ComponentInvokeOutcome {
+                outcome_kind: CBIND_INVOKE_SUSPENDED,
+                status: CBIND_OK,
+                retain_instance_on_error: false
+            }
+    }
+}

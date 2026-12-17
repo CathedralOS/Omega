@@ -4,6 +4,7 @@ use storage_observation.omg as sobs;
 use program_execution.omg as pexec;
 use instance_errors.omg as ierr;
 use program_facade.omg as pfac;
+use component_binding.omg as cbind;
 
 public trait InterpreterEmbeddingInstanceAndProgramTests {
     machine run()
@@ -1257,4 +1258,208 @@ public machine test_storage_observation_walker_cursor_host_atom_and_leaf_dispatc
         has_byte_storage_entry: false
     });
     require_true(byte_view_ok.status == |sobs|::OBS_OK && byte_view_ok.value_kind == |sobs|::OBS_VALUE_BYTES && byte_view_ok.pass_returned_root_to_byte_view);
+}
+
+public machine test_component_binding_admission_lookup_prepare_and_invoke()
+    satisfies InterpreterEmbeddingInstanceAndProgramTests::run
+    crashes? Trap
+{
+    // 1. TerminalComponentBinding::new admission checks.
+    let new_ok: |cbind|::ComponentBindingNewSpec = |cbind|::ComponentBindingNewSpec {
+        program_identity_matches_provider: true,
+        supplies_identity_matches_provider: true,
+        resolved_entry_matches_candidate: true,
+        synchronization_rows_ok: true,
+        closure_requirements_ok: true,
+        has_scalar_admission: true,
+        scalar_admission_ok: true,
+        missing_provider_count: 0u64,
+        external_completion_count: 0u64
+    };
+    require_true(|cbind|::validate_component_binding_new(new_ok) == |cbind|::CBIND_OK);
+    require_true(|cbind|::validate_component_binding_new(|cbind|::ComponentBindingNewSpec {
+        program_identity_matches_provider: false,
+        supplies_identity_matches_provider: true,
+        resolved_entry_matches_candidate: true,
+        synchronization_rows_ok: true,
+        closure_requirements_ok: true,
+        has_scalar_admission: false,
+        scalar_admission_ok: false,
+        missing_provider_count: 0u64,
+        external_completion_count: 0u64
+    }) == |cbind|::CBIND_ERR_IDENTITY_OR_ENTRY);
+    require_true(|cbind|::validate_component_binding_new(|cbind|::ComponentBindingNewSpec {
+        program_identity_matches_provider: true,
+        supplies_identity_matches_provider: true,
+        resolved_entry_matches_candidate: true,
+        synchronization_rows_ok: false,
+        closure_requirements_ok: true,
+        has_scalar_admission: false,
+        scalar_admission_ok: false,
+        missing_provider_count: 0u64,
+        external_completion_count: 0u64
+    }) == |cbind|::CBIND_ERR_SYNCHRONIZATION_ROWS);
+    require_true(|cbind|::validate_component_binding_new(|cbind|::ComponentBindingNewSpec {
+        program_identity_matches_provider: true,
+        supplies_identity_matches_provider: true,
+        resolved_entry_matches_candidate: true,
+        synchronization_rows_ok: true,
+        closure_requirements_ok: true,
+        has_scalar_admission: true,
+        scalar_admission_ok: false,
+        missing_provider_count: 0u64,
+        external_completion_count: 0u64
+    }) == |cbind|::CBIND_ERR_SCALAR_ADMISSION);
+    require_true(|cbind|::validate_component_binding_new(|cbind|::ComponentBindingNewSpec {
+        program_identity_matches_provider: true,
+        supplies_identity_matches_provider: true,
+        resolved_entry_matches_candidate: true,
+        synchronization_rows_ok: true,
+        closure_requirements_ok: true,
+        has_scalar_admission: false,
+        scalar_admission_ok: false,
+        missing_provider_count: 1u64,
+        external_completion_count: 0u64
+    }) == |cbind|::CBIND_ERR_MISSING_AUTHORITY);
+
+    // 2. Sorted boundary-ID membership: empty, single, dense-probe hit, and sparse binary search.
+    let empty_ids: [u64; 0] = [];
+    require_true(!|cbind|::contains_sorted_boundary_id(@empty_ids[..], 1u64));
+    let single_id: [u64; 1] = [5u64];
+    require_true(|cbind|::contains_sorted_boundary_id(@single_id[..], 5u64));
+    require_true(!|cbind|::contains_sorted_boundary_id(@single_id[..], 4u64));
+    require_true(!|cbind|::contains_sorted_boundary_id(@single_id[..], 6u64));
+    let dense_ids: [u64; 4] = [10u64, 11u64, 12u64, 13u64];
+    require_true(|cbind|::contains_sorted_boundary_id(@dense_ids[..], 10u64));
+    require_true(|cbind|::contains_sorted_boundary_id(@dense_ids[..], 12u64));
+    require_true(|cbind|::contains_sorted_boundary_id(@dense_ids[..], 13u64));
+    let sparse_ids: [u64; 5] = [2u64, 7u64, 15u64, 30u64, 99u64];
+    require_true(|cbind|::contains_sorted_boundary_id(@sparse_ids[..], 15u64));
+    require_true(|cbind|::contains_sorted_boundary_id(@sparse_ids[..], 30u64));
+    require_true(!|cbind|::contains_sorted_boundary_id(@sparse_ids[..], 14u64));
+    require_true(!|cbind|::contains_sorted_boundary_id(@sparse_ids[..], 100u64));
+
+    // 3. Unbound imports, require_ready, storage resolver, bind_import, and bind_component.
+    let req: [u64; 3] = [1u64, 4u64, 9u64];
+    let bound_imp: [u64; 1] = [1u64];
+    let bound_comp: [u64; 1] = [9u64];
+    require_true(|cbind|::count_unbound_imports(@req[..], @bound_imp[..], @bound_comp[..]) == 1u64);
+    require_true(|cbind|::validate_component_ready(false, @req[..], @bound_imp[..], @bound_comp[..], true) == |cbind|::CBIND_ERR_NOT_READY);
+
+    let all_imp: [u64; 2] = [1u64, 4u64];
+    require_true(|cbind|::validate_component_ready(false, @req[..], @all_imp[..], @bound_comp[..], true) == |cbind|::CBIND_OK);
+    require_true(|cbind|::validate_component_ready(true, @req[..], @all_imp[..], @bound_comp[..], true) == |cbind|::CBIND_ERR_NOT_READY);
+    require_true(|cbind|::validate_component_ready(false, @req[..], @all_imp[..], @bound_comp[..], false) == |cbind|::CBIND_ERR_NOT_READY);
+
+    require_true(|cbind|::validate_bind_storage_resolver(false, false) == |cbind|::CBIND_OK);
+    require_true(|cbind|::validate_bind_storage_resolver(true, false) == |cbind|::CBIND_ERR_ACTIVE_OR_BOUND);
+    require_true(|cbind|::validate_bind_storage_resolver(false, true) == |cbind|::CBIND_ERR_ACTIVE_OR_BOUND);
+
+    require_true(|cbind|::validate_bind_import(@req[..], @bound_imp[..], @bound_comp[..], 4u64, true, false, |cbind|::CBIND_SUPPLY_HOST_IMPORT, true) == |cbind|::CBIND_OK);
+    require_true(|cbind|::validate_bind_import(@req[..], @bound_imp[..], @bound_comp[..], 2u64, true, false, |cbind|::CBIND_SUPPLY_NONE, true) == |cbind|::CBIND_ERR_SLOT_NOT_DEMANDED);
+    require_true(|cbind|::validate_bind_import(@req[..], @bound_imp[..], @bound_comp[..], 1u64, true, false, |cbind|::CBIND_SUPPLY_NONE, true) == |cbind|::CBIND_ERR_ACTIVE_OR_BOUND);
+    require_true(|cbind|::validate_bind_import(@req[..], @bound_imp[..], @bound_comp[..], 4u64, true, false, |cbind|::CBIND_SUPPLY_COMPONENT_PROVIDER, true) == |cbind|::CBIND_ERR_CANNOT_REPLACE_PROVIDER);
+    require_true(|cbind|::validate_bind_import(@req[..], @bound_imp[..], @bound_comp[..], 4u64, true, false, |cbind|::CBIND_SUPPLY_NONE, false) == |cbind|::CBIND_ERR_SIGNATURE_MISMATCH);
+
+    require_true(|cbind|::validate_bind_component(@req[..], @bound_imp[..], @bound_comp[..], 4u64, false, true, true, true) == |cbind|::CBIND_OK);
+    require_true(|cbind|::validate_bind_component(@req[..], @bound_imp[..], @bound_comp[..], 4u64, false, false, true, true) == |cbind|::CBIND_ERR_NESTED_SLOT_MISMATCH);
+    require_true(|cbind|::validate_bind_component(@req[..], @bound_imp[..], @bound_comp[..], 9u64, false, true, true, true) == |cbind|::CBIND_ERR_NESTED_SLOT_MISMATCH);
+    require_true(|cbind|::validate_bind_component(@req[..], @bound_imp[..], @bound_comp[..], 4u64, false, true, true, false) == |cbind|::CBIND_ERR_NOT_READY);
+
+    // 4. Component prepare & invoke classification.
+    require_true(|cbind|::validate_component_prepare(|cbind|::ComponentPrepareSpec {
+        binding_ready: true,
+        caller_has_namespace: true,
+        has_non_owned_structural_operand: true,
+        instantiation_ok: true,
+        required_imports_match_preflight: true,
+        has_live_execution: true,
+        lent_inputs_established: true
+    }) == |cbind|::CBIND_OK);
+    require_true(|cbind|::validate_component_prepare(|cbind|::ComponentPrepareSpec {
+        binding_ready: true,
+        caller_has_namespace: false,
+        has_non_owned_structural_operand: true,
+        instantiation_ok: true,
+        required_imports_match_preflight: true,
+        has_live_execution: true,
+        lent_inputs_established: true
+    }) == |cbind|::CBIND_ERR_LENDING_REQUIRES_CALLER);
+    require_true(|cbind|::validate_component_prepare(|cbind|::ComponentPrepareSpec {
+        binding_ready: true,
+        caller_has_namespace: false,
+        has_non_owned_structural_operand: false,
+        instantiation_ok: true,
+        required_imports_match_preflight: false,
+        has_live_execution: true,
+        lent_inputs_established: true
+    }) == |cbind|::CBIND_ERR_IMPORT_CLOSURE_CHANGED);
+
+    let invoke_ok: |cbind|::ComponentInvokeOutcome = |cbind|::classify_component_invoke(|cbind|::ComponentInvokeSpec {
+        has_pending: true,
+        caller_matches: true,
+        operation_matches: true,
+        arguments_match: true,
+        structural_operands_match: true,
+        structural_operand_count: 2u64,
+        input_values_count: 2u64,
+        has_input_source: true,
+        input_source_values_count: 2u64,
+        already_completed: false,
+        has_live_instance: true,
+        execution_status_kind: |cbind|::CBIND_EXEC_COMPLETE,
+        into_component_return_ok: true
+    });
+    require_true(invoke_ok.outcome_kind == |cbind|::CBIND_INVOKE_COMPLETE && invoke_ok.status == |cbind|::CBIND_OK && !invoke_ok.retain_instance_on_error);
+
+    let invoke_custody_err: |cbind|::ComponentInvokeOutcome = |cbind|::classify_component_invoke(|cbind|::ComponentInvokeSpec {
+        has_pending: true,
+        caller_matches: true,
+        operation_matches: true,
+        arguments_match: true,
+        structural_operands_match: true,
+        structural_operand_count: 2u64,
+        input_values_count: 2u64,
+        has_input_source: true,
+        input_source_values_count: 2u64,
+        already_completed: false,
+        has_live_instance: true,
+        execution_status_kind: |cbind|::CBIND_EXEC_COMPLETE,
+        into_component_return_ok: false
+    });
+    require_true(invoke_custody_err.outcome_kind == |cbind|::CBIND_INVOKE_RETURN_CUSTODY_ERR && invoke_custody_err.retain_instance_on_error);
+
+    let invoke_sponsor: |cbind|::ComponentInvokeOutcome = |cbind|::classify_component_invoke(|cbind|::ComponentInvokeSpec {
+        has_pending: true,
+        caller_matches: true,
+        operation_matches: true,
+        arguments_match: true,
+        structural_operands_match: true,
+        structural_operand_count: 0u64,
+        input_values_count: 0u64,
+        has_input_source: false,
+        input_source_values_count: 99u64,
+        already_completed: false,
+        has_live_instance: true,
+        execution_status_kind: |cbind|::CBIND_EXEC_SPONSOR_EXHAUSTED,
+        into_component_return_ok: false
+    });
+    require_true(invoke_sponsor.outcome_kind == |cbind|::CBIND_INVOKE_SPONSOR_EXHAUSTED);
+
+    let invoke_mismatch: |cbind|::ComponentInvokeOutcome = |cbind|::classify_component_invoke(|cbind|::ComponentInvokeSpec {
+        has_pending: true,
+        caller_matches: true,
+        operation_matches: true,
+        arguments_match: true,
+        structural_operands_match: true,
+        structural_operand_count: 2u64,
+        input_values_count: 2u64,
+        has_input_source: true,
+        input_source_values_count: 1u64,
+        already_completed: false,
+        has_live_instance: true,
+        execution_status_kind: |cbind|::CBIND_EXEC_COMPLETE,
+        into_component_return_ok: true
+    });
+    require_true(invoke_mismatch.status == |cbind|::CBIND_ERR_SNAPSHOT_MISMATCH);
 }
