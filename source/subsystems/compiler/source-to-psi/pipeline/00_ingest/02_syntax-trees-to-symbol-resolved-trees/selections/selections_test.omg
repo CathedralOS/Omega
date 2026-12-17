@@ -1,6 +1,7 @@
 use sorted_handles.omg as seh;
 use member_index.omg as mi;
 use conformance_retention.omg as cr;
+use selections_entrypoints.omg as se;
 
 public data Stage02SelectionsBufs [copy] {
     handles: |seh|::SortedExpressionHandles;
@@ -222,4 +223,36 @@ public machine test_conformance_retention_discards_unselected_subtrees(
         && bufs.retention.ordinals[1u64] == |cr|::ORDINAL_DISCARDED && bufs.retention.ordinals[2u64] == |cr|::ORDINAL_DISCARDED && bufs.retention.ordinals[3u64] == 1u32;
 
     require_true(fast_ok && discard_ok);
+}
+
+public machine test_wired_stage02_selections_subpackages(
+    bufs: @mutable Stage02SelectionsBufs
+)
+    satisfies Stage02SelectionsTests::run
+    crashes? Trap
+{
+    |seh|::seh_reset(@mutable bufs.handles);
+
+    // 1. authored_selection_ledger
+    require_true(|se|::sel_validate_conformance_reference_selection(true, true));
+    require_true(!|se|::sel_validate_conformance_reference_selection(true, false));
+
+    // 2. call_selection_and_inference
+    require_true(|se|::sel_lookup_single_conformance_member_machine(10u32, 100u64, 77u32, 100u64) == 77u32);
+    require_true(|se|::sel_lookup_single_conformance_member_machine(10u32, 100u64, 77u32, 999u64) == 4294967295u32);
+
+    // 3. conformance_blocks
+    require_true(|se|::sel_conformance_symbol_handle_valid(3u32, 1u32));
+    require_true(!|se|::sel_conformance_symbol_handle_valid(3u32, 0u32));
+
+    // 4. domain_and_token_selections
+    let has_type: [bool; 2] = [false, true];
+    let no_type: [bool; 2] = [false, false];
+    require_true(|se|::sel_data_needs_carrier_binder_scan(@has_type[..]));
+    require_true(!|se|::sel_data_needs_carrier_binder_scan(@no_type[..]));
+
+    // 5. service_reaches_and_requirements
+    require_true(|se|::sel_validate_service_application(true, true, false) == 0u32);
+    require_true(|se|::sel_validate_service_application(true, false, false) != 0u32);
+    require_true(|se|::sel_validate_service_application(false, true, false) != 0u32);
 }
