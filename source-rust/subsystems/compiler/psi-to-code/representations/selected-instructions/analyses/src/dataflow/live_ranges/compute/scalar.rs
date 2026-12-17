@@ -41,20 +41,29 @@ pub fn compute_scalar_ranges(
     blocks: &[ScalarBlock],
     class: RegisterClassId,
 ) -> Result<ScalarRanges, String> {
-    let mut definitions = Vec::new();
-    let mut reads = Vec::new();
+    if blocks.len() >= u32::MAX as usize {
+        return Err("too many scalar blocks".to_string());
+    }
+    let mut definitions: Vec<(ValueId, u32, u32)> = Vec::new();
+    let mut reads: Vec<(ValueId, u32, u32)> = Vec::new();
     let mut block_domains = Vec::with_capacity(blocks.len());
-    let mut predecessors = vec![Vec::new(); blocks.len()];
-    let mut calls = vec![Vec::new(); blocks.len()];
+    let mut pred_head = vec![u32::MAX; blocks.len()];
+    let mut pred_nodes: Vec<(u32, u32)> = Vec::new();
+    let mut call_offsets = Vec::with_capacity(blocks.len() + 1);
+    call_offsets.push(0u32);
+    let mut call_points: Vec<LiveRangePoint> = Vec::new();
     for (index, block) in blocks.iter().enumerate() {
+        let block_u32 = index as u32;
         for target in &block.successors {
             let successor = blocks
                 .binary_search_by_key(target, |block| block.source)
                 .map_err(|_| format!("missing scalar successor {target:?}"))?;
-            predecessors[successor].push(index);
+            let node = u32::try_from(pred_nodes.len()).map_err(|_| "too many scalar edges")?;
+            pred_nodes.push((block_u32, pred_head[successor]));
+            pred_head[successor] = node;
         }
         for &parameter in &block.parameters {
-            definitions.push((parameter, index, 0));
+            definitions.push((parameter, block_u32, 0));
         }
         let mut end = 1u32;
         for instruction in &block.instructions {
@@ -62,17 +71,18 @@ pub fn compute_scalar_ranges(
                 .checked_add(2)
                 .ok_or("scalar instruction point overflow")?;
             if instruction.call {
-                calls[index].push(LiveRangePoint(end - 1));
+                call_points.push(LiveRangePoint(end - 1));
             }
             for &value in &instruction.reads {
-                reads.push((value, index, end - 1));
+                reads.push((value, block_u32, end - 1));
             }
             if let Some(result) = instruction.write {
-                definitions.push((result, index, end - 1));
+                definitions.push((result, block_u32, end - 1));
             }
         }
+        call_offsets.push(u32::try_from(call_points.len()).map_err(|_| "too many scalar calls")?);
         block_domains.push(BlockPointDomain {
-            block: SelectedBlockId(u32::try_from(index).map_err(|_| "too many scalar blocks")?),
+            block: SelectedBlockId(block_u32),
             source_block: block.source,
             start: LiveRangePoint(0),
             end: LiveRangePoint(end),
@@ -84,8 +94,8 @@ pub fn compute_scalar_ranges(
     let mut values = Vec::with_capacity(definitions.len());
     let mut virtual_registers = Vec::with_capacity(definitions.len());
     let mut crosses_call = Vec::with_capacity(definitions.len());
-    let mut ends = vec![0; blocks.len()];
-    let mut touched = Vec::new();
+    let mut ends = vec![0u32; blocks.len()];
+    let mut touched: Vec<u32> = Vec::new();
     for (value, definition, start) in definitions {
         if values.last() == Some(&value) {
             return Err(format!("multiple definitions of scalar {value:?}"));
@@ -93,39 +103,50 @@ pub fn compute_scalar_ranges(
         // A value is live from entry through its last local read in each use
         // block. Propagate that demand back through intermediate blocks and
         // backedges, stopping at the unique defining block.
-        ends[definition] = start + 1;
+        ends[definition as usize] = start + 1;
         touched.push(definition);
         while let Some((_, block, end)) = reads.next_if(|read| read.0 == value) {
-            if ends[block] == 0 {
+            let slot = &mut ends[block as usize];
+            if *slot == 0 {
                 touched.push(block);
             }
-            ends[block] = ends[block].max(end);
+            *slot = (*slot).max(end);
         }
         let mut pending = 1;
         while pending < touched.len() {
-            for &block in &predecessors[touched[pending]] {
-                if ends[block] == 0 {
+            let mut pred_cursor = pred_head[touched[pending] as usize];
+            while pred_cursor != u32::MAX {
+                let (block, next) = pred_nodes[pred_cursor as usize];
+                let slot = &mut ends[block as usize];
+                if *slot == 0 {
                     touched.push(block);
                 }
-                ends[block] = block_domains[block].end.0;
+                *slot = block_domains[block as usize].end.0;
+                pred_cursor = next;
             }
             pending += 1;
         }
         touched.sort_unstable();
         let fragments: Vec<_> = touched
             .drain(..)
-            .map(|block| LiveRangeFragment {
-                block: block_domains[block].block,
-                start: LiveRangePoint(if block == definition { start } else { 0 }),
-                end: LiveRangePoint(std::mem::take(&mut ends[block])),
+            .map(|block| {
+                let idx = block as usize;
+                LiveRangeFragment {
+                    block: block_domains[idx].block,
+                    start: LiveRangePoint(if block == definition { start } else { 0 }),
+                    end: LiveRangePoint(std::mem::take(&mut ends[idx])),
+                }
             })
             .collect();
         // The call boundary separates operand reads from result writes.
         // A dying argument and a newly defined result can use volatile homes.
         crosses_call.push(fragments.iter().any(|fragment| {
-            let calls = &calls[fragment.block.0 as usize];
-            let next = calls.partition_point(|point| *point <= fragment.start);
-            calls.get(next).is_some_and(|point| *point < fragment.end)
+            let b = fragment.block.0 as usize;
+            let block_calls = &call_points[call_offsets[b] as usize..call_offsets[b + 1] as usize];
+            let next = block_calls.partition_point(|point| *point <= fragment.start);
+            block_calls
+                .get(next)
+                .is_some_and(|point| *point < fragment.end)
         }));
         let register = u32::try_from(values.len()).map_err(|_| "too many scalar values")?;
         values.push(value);
@@ -158,4 +179,149 @@ pub fn compute_scalar_ranges(
             interference,
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bid(id: u64) -> BlockId {
+        BlockId::new(id).expect("nonzero block id")
+    }
+
+    fn vid(id: u64) -> ValueId {
+        ValueId::new(id).expect("nonzero value id")
+    }
+
+    fn mid(id: u64) -> MachineId {
+        MachineId::new(id).expect("nonzero machine id")
+    }
+
+    #[test]
+    fn diamond_backedge_and_call_boundary_crossing() {
+        // Block 1 (entry): param v1; inst0 def v2; inst1 call reads [v2], writes v3 -> [2, 3]
+        // Block 2 (left):  inst0 reads [v1] -> [4]
+        // Block 3 (right): inst0 reads [v3] -> [4]
+        // Block 4 (join):  inst0 reads [v1], backedge -> [2]
+        let blocks = vec![
+            ScalarBlock {
+                source: bid(1),
+                parameters: vec![vid(1)],
+                instructions: vec![
+                    ScalarInstruction {
+                        reads: vec![],
+                        write: Some(vid(2)),
+                        call: false,
+                    },
+                    ScalarInstruction {
+                        reads: vec![vid(2)],
+                        write: Some(vid(3)),
+                        call: true,
+                    },
+                ],
+                successors: vec![bid(2), bid(3)],
+            },
+            ScalarBlock {
+                source: bid(2),
+                parameters: vec![],
+                instructions: vec![ScalarInstruction {
+                    reads: vec![vid(1)],
+                    write: None,
+                    call: false,
+                }],
+                successors: vec![bid(4)],
+            },
+            ScalarBlock {
+                source: bid(3),
+                parameters: vec![],
+                instructions: vec![ScalarInstruction {
+                    reads: vec![vid(3)],
+                    write: None,
+                    call: false,
+                }],
+                successors: vec![bid(4)],
+            },
+            ScalarBlock {
+                source: bid(4),
+                parameters: vec![],
+                instructions: vec![ScalarInstruction {
+                    reads: vec![vid(1)],
+                    write: None,
+                    call: false,
+                }],
+                successors: vec![bid(2)],
+            },
+        ];
+
+        let out =
+            compute_scalar_ranges(mid(1), &blocks, RegisterClassId(0)).expect("valid scalar CFG");
+        assert_eq!(out.values, vec![vid(1), vid(2), vid(3)]);
+        // v1 crosses the call in block 0 (live 0..5, call at 4);
+        // v2 dies as argument to the call (live 2..4, call at 4 -> NOT crossing);
+        // v3 is defined by the call (live 4..5, call at 4 -> NOT crossing).
+        assert_eq!(out.crosses_call, vec![true, false, false]);
+        // v1 is live across blocks 0, 1, 2 (via backedge 3->1 and join 2->3->1), and 3.
+        let v1_blocks: Vec<u32> = out.ranges.virtual_registers[0]
+            .fragments
+            .iter()
+            .map(|f| f.block.0)
+            .collect();
+        assert_eq!(v1_blocks, vec![0, 1, 2, 3]);
+        // v2 is only in block 0 [2, 4).
+        assert_eq!(
+            out.ranges.virtual_registers[1].fragments,
+            vec![LiveRangeFragment {
+                block: SelectedBlockId(0),
+                start: LiveRangePoint(2),
+                end: LiveRangePoint(4),
+            }]
+        );
+        // v3 is in blocks 0 [4, 5) and 2 [0, 2).
+        assert_eq!(
+            out.ranges.virtual_registers[2].fragments,
+            vec![
+                LiveRangeFragment {
+                    block: SelectedBlockId(0),
+                    start: LiveRangePoint(4),
+                    end: LiveRangePoint(5),
+                },
+                LiveRangeFragment {
+                    block: SelectedBlockId(2),
+                    start: LiveRangePoint(0),
+                    end: LiveRangePoint(2),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn scalar_ranges_fail_closed_on_missing_successor_dup_def_and_undef_read() {
+        let missing_succ = vec![ScalarBlock {
+            source: bid(1),
+            parameters: vec![],
+            instructions: vec![],
+            successors: vec![bid(99)],
+        }];
+        assert!(compute_scalar_ranges(mid(1), &missing_succ, RegisterClassId(0)).is_err());
+
+        let dup_def = vec![ScalarBlock {
+            source: bid(1),
+            parameters: vec![vid(5), vid(5)],
+            instructions: vec![],
+            successors: vec![],
+        }];
+        assert!(compute_scalar_ranges(mid(1), &dup_def, RegisterClassId(0)).is_err());
+
+        let undef_read = vec![ScalarBlock {
+            source: bid(1),
+            parameters: vec![],
+            instructions: vec![ScalarInstruction {
+                reads: vec![vid(7)],
+                write: None,
+                call: false,
+            }],
+            successors: vec![],
+        }];
+        assert!(compute_scalar_ranges(mid(1), &undef_read, RegisterClassId(0)).is_err());
+    }
 }

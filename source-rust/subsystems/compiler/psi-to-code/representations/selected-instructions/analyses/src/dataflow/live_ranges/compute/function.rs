@@ -64,13 +64,10 @@ pub(crate) fn compute_function(
         .max()
         .unwrap_or(0);
     let mut register_index = vec![u32::MAX; max_reg_id + 1];
-    let mut has_duplicate_register_ids = false;
     for (idx, register) in selected.virtual_registers.iter().enumerate() {
         let slot = &mut register_index[register.id.0 as usize];
         if *slot == u32::MAX {
             *slot = idx as u32;
-        } else {
-            has_duplicate_register_ids = true;
         }
     }
     let mut fragment_rows =
@@ -99,15 +96,15 @@ pub(crate) fn compute_function(
             *cursor += 1;
         }
     }
-    let has_edges = liveness.blocks.iter().any(|b| !b.successors.is_empty());
-    let mut edge_rows = if has_edges {
-        vec![Vec::new(); register_count]
-    } else {
-        Vec::new()
-    };
-    if has_edges {
+    let total_cfg_edges: usize = liveness.blocks.iter().map(|b| b.successors.len()).sum();
+    let mut edge_connectors_catalog = Vec::with_capacity(total_cfg_edges);
+    let mut edge_offsets = Vec::new();
+    let mut edge_connector_indices = Vec::new();
+    if total_cfg_edges > 0 {
+        let mut edge_counts = vec![0u32; register_count];
         for block in &liveness.blocks {
             for edge in &block.successors {
+                edge_connectors_catalog.push(connector(block.block, edge));
                 let mut prev = None;
                 for &register in &edge.virtual_live {
                     if prev == Some(register) {
@@ -117,8 +114,37 @@ pub(crate) fn compute_function(
                     if let Some(&idx) = register_index.get(register.0 as usize)
                         && idx != u32::MAX
                     {
-                        edge_rows[idx as usize].push(connector(block.block, edge));
+                        edge_counts[idx as usize] += 1;
                     }
+                }
+            }
+        }
+        edge_offsets = vec![0u32; register_count + 1];
+        for i in 0..register_count {
+            edge_offsets[i + 1] = edge_offsets[i] + edge_counts[i];
+        }
+        let total_edge_entries = edge_offsets[register_count] as usize;
+        if total_edge_entries > 0 {
+            let mut edge_cursors = edge_offsets[..register_count].to_vec();
+            edge_connector_indices = vec![0u32; total_edge_entries];
+            let mut edge_catalog_idx = 0u32;
+            for block in &liveness.blocks {
+                for edge in &block.successors {
+                    let mut prev = None;
+                    for &register in &edge.virtual_live {
+                        if prev == Some(register) {
+                            continue;
+                        }
+                        prev = Some(register);
+                        if let Some(&idx) = register_index.get(register.0 as usize)
+                            && idx != u32::MAX
+                        {
+                            let cursor = &mut edge_cursors[idx as usize];
+                            edge_connector_indices[*cursor as usize] = edge_catalog_idx;
+                            *cursor += 1;
+                        }
+                    }
+                    edge_catalog_idx += 1;
                 }
             }
         }
@@ -204,14 +230,16 @@ pub(crate) fn compute_function(
         } else {
             Vec::new()
         };
-        let edge_connectors = if has_edges {
-            if !has_duplicate_register_ids {
-                std::mem::take(&mut edge_rows[canonical_idx])
-            } else {
-                edge_rows[canonical_idx].clone()
-            }
-        } else {
+        let edge_connectors = if edge_connector_indices.is_empty() {
             Vec::new()
+        } else {
+            let e_start = edge_offsets[canonical_idx] as usize;
+            let e_end = edge_offsets[canonical_idx + 1] as usize;
+            let mut connectors = Vec::with_capacity(e_end - e_start);
+            for &edge_idx in &edge_connector_indices[e_start..e_end] {
+                connectors.push(edge_connectors_catalog[edge_idx as usize]);
+            }
+            connectors
         };
         virtual_rows.push(VirtualLiveRange {
             virtual_register: register.id,
