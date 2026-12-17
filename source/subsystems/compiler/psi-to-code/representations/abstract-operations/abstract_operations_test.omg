@@ -1,5 +1,18 @@
-use {native_optimization_unit_semantics}/unit_flow_operations_and_calls.omg as ous;
+use {backend_verified_optimization_input}/borrowed_storage.omg as vbs;
+use {backend_verified_optimization_input}/emission_admission.omg as vea;
+use {backend_verified_optimization_input}/private_entries.omg as vpe;
 use {backend_verified_optimization_input}/verified_optimization_input.omg as voi;
+use {function_identity}/function_identity.omg as fi;
+use {native_optimization_unit}/dominance.omg as odom;
+use {native_optimization_unit}/graph_queries.omg as ogq;
+use {native_optimization_unit}/identity_and_unoptimized.omg as oiu;
+use {native_optimization_unit}/operation_and_unit_identity.omg as ooui;
+use {native_optimization_unit}/proof_and_graph.omg as opg;
+use {native_optimization_unit}/proposition_identity.omg as opi;
+use {native_optimization_unit}/seed_construction.omg as oseed;
+use {native_optimization_unit_semantics}/results_and_case_conditions.omg as ores;
+use {native_optimization_unit_semantics}/storage_and_access.omg as osto;
+use {native_optimization_unit_semantics}/unit_flow_operations_and_calls.omg as ous;
 use abstract_operation_program.omg as ir;
 use abstract_operations_entrypoints.omg as aoe;
 use atomic_coherence.omg as ac;
@@ -11,6 +24,8 @@ use storage_mutations.omg as sm;
 
 public data AoTestBufs {
     ws: |ac|::AtomicWorkspace;
+    dom_scratch: |odom|::DomScratch;
+    dom_sets: |odom|::DominatorSets;
 }
 
 public data AoTestFn = machine(bufs: @mutable AoTestBufs) crashes? Trap;
@@ -1376,4 +1391,199 @@ public machine test_wired_semantics_and_verified_input_entrypoints(
     require_ok(|aoe|::verified_input_lowering_context_status(state, 112u64, 7u64, 111u64, 42u64) == |voi|::VOI_ERR_LOWERING_CONTEXT_MISMATCH);
     require_ok(|aoe|::verified_input_exclusions_scope_status(state, true, 999u64, 42u64) == |voi|::VOI_OK);
     require_ok(|aoe|::verified_input_exclusions_scope_status(state, true, 998u64, 42u64) == |voi|::VOI_ERR_EXCLUSION_SCOPE_MISMATCH);
+}
+
+public machine test_wired_all_abstract_operations_subpackage_entrypoints(
+    bufs: @mutable AoTestBufs
+)
+    satisfies AbstractOperationsTests::run
+    crashes? Trap
+{
+    // 1. optimization_unit/dominance: diamond 1 -> {2,3} -> 4 (1 dominates 4; 2 does not dominate 4)
+    let dom_blocks: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    let inc_offsets: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 4u64];
+    let inc_sources: [u64; 4] = [0u64, 0u64, 1u64, 2u64];
+    require_ok(|aoe|::solve_optimization_unit_dominance(
+        @dom_blocks[..],
+        1u64,
+        @inc_offsets[..],
+        @inc_sources[..],
+        @mutable bufs.dom_scratch,
+        @mutable bufs.dom_sets,
+        4u64,
+        1u64
+    ));
+    require_ok(!|aoe|::solve_optimization_unit_dominance(
+        @dom_blocks[..],
+        1u64,
+        @inc_offsets[..],
+        @inc_sources[..],
+        @mutable bufs.dom_scratch,
+        @mutable bufs.dom_sets,
+        4u64,
+        2u64
+    ));
+
+    // 2. optimization_unit/{graph_queries, seed_construction}
+    let fn_rows: [|ogq|::FunctionIndexRow; 2] = [
+        |ogq|::FunctionIndexRow { machine_id: 1u64, entry_block_id: 10u64 },
+        |ogq|::FunctionIndexRow { machine_id: 2u64, entry_block_id: 20u64 }
+    ];
+    let sorted_mids: [u64; 2] = [1u64, 2u64];
+    let bad_mids: [u64; 2] = [2u64, 1u64];
+    let fs_ok: |aoe|::UnitFunctionAndSeedSummary = |aoe|::lookup_unit_function_and_seed_order(@fn_rows[..], @sorted_mids[..], 2u64);
+    require_ok(fs_ok.function_found && fs_ok.function_index == 1u64 && fs_ok.seed_order_status == |oseed|::SEED_OK);
+    let fs_bad: |aoe|::UnitFunctionAndSeedSummary = |aoe|::lookup_unit_function_and_seed_order(@fn_rows[..], @bad_mids[..], 9u64);
+    require_ok(!fs_bad.function_found && fs_bad.seed_order_status == |oseed|::SEED_ERR_UNORDERED_MACHINE);
+
+    // 3. optimization_unit/{identity_and_unoptimized, proposition_identity, operation_and_unit_identity}
+    let domain: [u8; 4] = [97u8, 111u8, 101u8, 0u8];
+    let int_u64: |opi|::WireIntType = |opi|::WireIntType { carrier: |oiu|::CARRIER_FIXED, is_signed: false, bits: 64u16 };
+    let sc_u64: |opi|::WireScalarType = |opi|::WireScalarType {
+        kind: |opi|::SCALAR_INTEGER,
+        int_type: int_u64,
+        float_fmt: 0u8,
+        callable_contract: 0u64
+    };
+    let res1: |ooui|::WireAbstractResult = |ooui|::WireAbstractResult { value_id: 11u64, scalar_type: sc_u64 };
+    let res2: |ooui|::WireAbstractResult = |ooui|::WireAbstractResult { value_id: 12u64, scalar_type: sc_u64 };
+    let dig1: |aoe|::UnitIdentityDigestResult = |aoe|::digest_optimization_unit_identity_envelope(
+        @domain[..],
+        |oiu|::CARRIER_FIXED,
+        false,
+        int_u64,
+        |ooui|::MEM_ORD_NONE,
+        res1
+    );
+    let dig2: |aoe|::UnitIdentityDigestResult = |aoe|::digest_optimization_unit_identity_envelope(
+        @domain[..],
+        |oiu|::CARRIER_FIXED,
+        false,
+        int_u64,
+        |ooui|::MEM_ORD_NONE,
+        res1
+    );
+    let dig3: |aoe|::UnitIdentityDigestResult = |aoe|::digest_optimization_unit_identity_envelope(
+        @domain[..],
+        |oiu|::CARRIER_FIXED,
+        false,
+        int_u64,
+        |ooui|::MEM_ORD_NONE,
+        res2
+    );
+    require_ok(dig1.ok && dig2.ok && dig3.ok && |opg|::bytes32_eq(dig1.digest, dig2.digest) && !|opg|::bytes32_eq(dig1.digest, dig3.digest));
+
+    // 4. optimization_unit/proof_and_graph
+    let zero_fp: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let psi_id: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity { vocabulary_marker: 1u16, program_fingerprint: zero_fp };
+    require_ok(|aoe|::verify_retained_obligation_fact(psi_id, zero_fp, 1u64, 10u64, 5u64, 5u64));
+    require_ok(!|aoe|::verify_retained_obligation_fact(psi_id, zero_fp, 1u64, 10u64, 5u64, 6u64));
+
+    // 5. optimization_unit_semantics/{cleanup_and_callable_contracts, results_and_case_conditions, storage_and_access, unit_flow_adapter}
+    let alts_agree: [|ores|::OptU64; 2] = [
+        |ores|::OptU64 { some: true, value: 42u64 },
+        |ores|::OptU64 { some: true, value: 42u64 }
+    ];
+    let alts_conflict: [|ores|::OptU64; 2] = [
+        |ores|::OptU64 { some: true, value: 42u64 },
+        |ores|::OptU64 { some: true, value: 99u64 }
+    ];
+    let no_nodes: [|ous|::UnitNodeInputRow; 0] = [];
+    let sem_ok: |aoe|::UnitSemanticsContractsSummary = |aoe|::verify_unit_semantics_contracts(
+        true,
+        false,
+        @alts_agree[..],
+        |osto|::ACCESS_OWNED,
+        |osto|::ACCESS_SHARED_BORROW,
+        @no_nodes[..]
+    );
+    require_ok(sem_ok.agreed_interp_some && sem_ok.agreed_interp_value == 42u64 && sem_ok.access_supplies && !sem_ok.tracks_native_addr_effects);
+    let sem_bad: |aoe|::UnitSemanticsContractsSummary = |aoe|::verify_unit_semantics_contracts(
+        false,
+        false,
+        @alts_conflict[..],
+        |osto|::ACCESS_SHARED_BORROW,
+        |osto|::ACCESS_OWNED,
+        @no_nodes[..]
+    );
+    require_ok(!sem_bad.agreed_interp_some && !sem_bad.access_supplies);
+
+    // 6. verified_optimization_input/{borrowed_storage, emission_admission, private_entries}
+    let bs_types: [|vbs|::StructuralTypeEntry; 1] = [|vbs|::StructuralTypeEntry { id: 1u64, shape_kind: |vbs|::SHAPE_NON_REF, referent_type_id: 0u64, has_native_layout: true, layout_digest: 777u64 }];
+    let bs_roots: [u64; 1] = [1u64];
+    let owner: |vea|::EmissionOwnerInput = |vea|::EmissionOwnerInput {
+        terminal_digest: 11u64,
+        entry_machine_id: 1u64,
+        original_entry_id: 1u64,
+        identities_digest: 22u64,
+        entry_has_body: true,
+        has_entry_declaration: true,
+        entry_declaration_id: 3u64,
+        has_target_context: false,
+        target_context_terminal_digest: 0u64,
+        target_context_target_id: 0u64,
+        target_context_entry_ok: false,
+        has_native_scope: false,
+        native_scope_owner_tag: 0u64,
+        has_provider_closure: false,
+        provider_closure_digest: 0u64,
+        native_callbacks_digest: 0u64,
+        installed_interrupts_digest: 0u64
+    };
+    let bse: |aoe|::BorrowedStorageAndEmissionSummary = |aoe|::verify_borrowed_storage_and_emission_admission(@bs_types[..], @bs_roots[..], owner);
+    require_ok(bse.borrowed_status == |vbs|::BS_OK && bse.borrowed_root_count == 1u64 && bse.sealed_layout_count == 1u64 && bse.owner_matches_admission);
+
+    let mods: [|vpe|::ModuleMachineEntry; 2] = [
+        |vpe|::ModuleMachineEntry {
+            machine_id: 10u64,
+            boundary_calls_start: 0u64,
+            boundary_calls_len: 0u64
+        },
+        |vpe|::ModuleMachineEntry {
+            machine_id: 20u64,
+            boundary_calls_start: 0u64,
+            boundary_calls_len: 0u64
+        }
+    ];
+    let req_ok: [u64; 1] = [20u64];
+    let req_miss: [u64; 1] = [99u64];
+    mutable out_ids: [u64; 2] = [0u64, 0u64];
+    mutable out_indices: [u64; 2] = [0u64, 0u64];
+    mutable out_count: u64 = 0u64;
+    require_ok(|aoe|::select_verified_private_entry_roots(@mods[..], @req_ok[..], @mutable out_ids[..], @mutable out_indices[..], @mutable out_count) == |vpe|::PE_OK);
+    require_ok(out_count == 1u64 && out_ids[0u64] == 20u64 && out_indices[0u64] == 1u64);
+    require_ok(|aoe|::select_verified_private_entry_roots(@mods[..], @req_miss[..], @mutable out_ids[..], @mutable out_indices[..], @mutable out_count) == |vpe|::PE_ERR_ABSENT_CALLER);
 }

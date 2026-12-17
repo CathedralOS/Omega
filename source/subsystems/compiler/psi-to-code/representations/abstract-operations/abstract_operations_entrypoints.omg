@@ -1,8 +1,57 @@
-// Parent facade wiring `optimization-unit-semantics` and
-// `verified-optimization-input` into `native_abstract_operations`.
+// Parent facade wiring all 16 canonical subpackage modules into `native_abstract_operations`:
+// - `optimization-unit` (7): `dominance`, `graph_queries`, `identity_and_unoptimized`,
+//   `operation_and_unit_identity`, `proof_and_graph`, `proposition_identity`, `seed_construction`
+// - `optimization-unit-semantics` (5): `cleanup_and_callable_contracts`,
+//   `results_and_case_conditions`, `storage_and_access`, `unit_flow_adapter`,
+//   `unit_flow_operations_and_calls`
+// - `verified-optimization-input` (4): `borrowed_storage`, `emission_admission`,
+//   `private_entries`, `verified_optimization_input`
 
-use {native_optimization_unit_semantics}/unit_flow_operations_and_calls.omg as ous;
+use {backend_verified_optimization_input}/borrowed_storage.omg as vbs;
+use {backend_verified_optimization_input}/emission_admission.omg as vea;
+use {backend_verified_optimization_input}/private_entries.omg as vpe;
 use {backend_verified_optimization_input}/verified_optimization_input.omg as voi;
+use {function_identity}/function_identity.omg as fi;
+use {native_optimization_unit}/dominance.omg as odom;
+use {native_optimization_unit}/graph_queries.omg as ogq;
+use {native_optimization_unit}/identity_and_unoptimized.omg as oiu;
+use {native_optimization_unit}/operation_and_unit_identity.omg as ooui;
+use {native_optimization_unit}/proof_and_graph.omg as opg;
+use {native_optimization_unit}/proposition_identity.omg as opi;
+use {native_optimization_unit}/seed_construction.omg as oseed;
+use {native_optimization_unit_semantics}/cleanup_and_callable_contracts.omg as ocln;
+use {native_optimization_unit_semantics}/results_and_case_conditions.omg as ores;
+use {native_optimization_unit_semantics}/storage_and_access.omg as osto;
+use {native_optimization_unit_semantics}/unit_flow_adapter.omg as oadp;
+use {native_optimization_unit_semantics}/unit_flow_operations_and_calls.omg as ous;
+use {wire}/hashes/digest_encoder.omg as de;
+
+public data UnitFunctionAndSeedSummary [copy] {
+    function_found: bool;
+    function_index: u64;
+    seed_order_status: u8;
+}
+
+public data UnitIdentityDigestResult [copy] {
+    ok: bool;
+    carrier_tag: u8;
+    digest: [u8; 32];
+}
+
+public data UnitSemanticsContractsSummary [copy] {
+    callable_def_kind: u64;
+    agreed_interp_some: bool;
+    agreed_interp_value: u64;
+    access_supplies: bool;
+    tracks_native_addr_effects: bool;
+}
+
+public data BorrowedStorageAndEmissionSummary [copy] {
+    borrowed_status: u8;
+    borrowed_root_count: u64;
+    sealed_layout_count: u64;
+    owner_matches_admission: bool;
+}
 
 public machine slot_kind_tracks_views_or_references(
     slot_kind: u8
@@ -34,4 +83,125 @@ public machine verified_input_exclusions_scope_status(
     profile_target_id: u64
 ) -> u8 {
     |voi|::validate_behavior_exclusions_scope(state, has_semantic_exclusions, providers_digest, profile_target_id)
+}
+
+// Wires `optimization_unit/dominance`.
+public machine solve_optimization_unit_dominance(
+    blocks: @[u64],
+    entry_block: u64,
+    inc_offsets: @[u64],
+    inc_sources: @[u64],
+    scratch: @mutable |odom|::DomScratch,
+    out: @mutable |odom|::DominatorSets,
+    target_block: u64,
+    candidate_dom: u64
+) -> bool {
+    let solved: bool = |odom|::dom_solve(blocks, true, entry_block, inc_offsets, inc_sources, scratch, out);
+    solved && |odom|::dom_contains($out, target_block, candidate_dom)
+}
+
+// Wires `optimization_unit/{graph_queries, seed_construction}`.
+public machine lookup_unit_function_and_seed_order(
+    functions: @[|ogq|::FunctionIndexRow],
+    machine_ids: @[u64],
+    target_machine_id: u64
+) -> UnitFunctionAndSeedSummary {
+    let found: |ogq|::OptIndex = |ogq|::function_index(functions, target_machine_id);
+    let order: |oseed|::SeedOrderCheck = |oseed|::validate_unit_machine_order(machine_ids);
+    UnitFunctionAndSeedSummary {
+        function_found: found.found,
+        function_index: found.index,
+        seed_order_status: order.status
+    }
+}
+
+// Wires `optimization_unit/{identity_and_unoptimized, proposition_identity, operation_and_unit_identity}`:
+// computes a deterministic domain-separated BLAKE3 digest across carrier tag, integer/scalar type,
+// memory ordering, and abstract result wire encodings.
+public machine digest_optimization_unit_identity_envelope(
+    domain: @[u8],
+    carrier_kind: u8,
+    is_signed: bool,
+    int_type: |opi|::WireIntType,
+    memory_ordering: u8,
+    abstract_result: |ooui|::WireAbstractResult
+) -> UnitIdentityDigestResult {
+    let tag: u8 = |oiu|::encode_integer_carrier_tag(carrier_kind, is_signed);
+    mutable enc: |de|::DomainDigestEncoder;
+    |de|::dde_init(@mutable enc, domain);
+    let ok_int: bool = |opi|::encode_integer_type(@mutable enc, int_type);
+    let ok_ord: bool = |ooui|::encode_memory_ordering(@mutable enc, memory_ordering);
+    let ok_res: bool = |ooui|::encode_abstract_result(@mutable enc, abstract_result);
+    let dig: [u8; 32] = |de|::dde_finish(@enc);
+    UnitIdentityDigestResult {
+        ok: ok_int && ok_ord && ok_res,
+        carrier_tag: tag,
+        digest: dig
+    }
+}
+
+// Wires `optimization_unit/proof_and_graph`.
+public machine verify_retained_obligation_fact(
+    psi: |fi|::TerminalPsiIdentity,
+    proof_bundle_fp: [u8; 32],
+    machine_id: u64,
+    operation: u64,
+    obligation: u64,
+    query_obligation: u64
+) -> bool {
+    let fact: |opg|::AcceptedObligationFactRecord = |opg|::checked_integer_fact(psi, proof_bundle_fp, machine_id, operation, obligation);
+    let facts: [|opg|::AcceptedObligationFactRecord; 1] = [fact];
+    let lookup: |opg|::ObligationLookup = |opg|::retained_fact(@facts[..], machine_id, fact.owner_kind, operation, query_obligation);
+    lookup.found && |opg|::bytes32_eq(fact.proof_bundle_fp, proof_bundle_fp)
+}
+
+// Wires `optimization_unit_semantics/{cleanup_and_callable_contracts, results_and_case_conditions,
+// storage_and_access, unit_flow_adapter}`.
+public machine verify_unit_semantics_contracts(
+    is_select_machine: bool,
+    is_opened_primitive_read: bool,
+    alts: @[|ores|::OptU64],
+    source_access: u8,
+    presented_access: u8,
+    cohort_nodes: @[|ous|::UnitNodeInputRow]
+) -> UnitSemanticsContractsSummary {
+    let def_kind: u64 = |ocln|::classify_callable_definition_kind(is_select_machine, is_opened_primitive_read, false, false);
+    let agreed: |ores|::OptU64 = |ores|::agree_interpretations(alts);
+    let supplies: bool = |osto|::structural_access_can_supply(source_access, presented_access);
+    let tracks_addr: bool = |oadp|::cohort_tracks_native_address_effects(cohort_nodes);
+    UnitSemanticsContractsSummary {
+        callable_def_kind: def_kind,
+        agreed_interp_some: agreed.some,
+        agreed_interp_value: agreed.value,
+        access_supplies: supplies,
+        tracks_native_addr_effects: tracks_addr
+    }
+}
+
+// Wires `verified_optimization_input/{borrowed_storage, emission_admission}`.
+public machine verify_borrowed_storage_and_emission_admission(
+    types: @[|vbs|::StructuralTypeEntry],
+    roots: @[u64],
+    owner: |vea|::EmissionOwnerInput
+) -> BorrowedStorageAndEmissionSummary {
+    let bs: |vbs|::AdmittedBorrowedStorageSummary = |vbs|::resolve_borrowed_storage(types, roots, roots.length);
+    let facts: |vea|::EmissionAdmissionFacts = |vea|::build_emission_admission(owner);
+    let matches: bool = |vea|::owns_emission_admission(owner, facts);
+    BorrowedStorageAndEmissionSummary {
+        borrowed_status: bs.status,
+        borrowed_root_count: bs.root_count,
+        sealed_layout_count: bs.sealed_layout_count,
+        owner_matches_admission: matches
+    }
+}
+
+// Wires `verified_optimization_input/private_entries`.
+public machine select_verified_private_entry_roots(
+    machines: @[|vpe|::ModuleMachineEntry],
+    requested_ids: @[u64],
+    out_ids: @mutable [u64],
+    out_indices: @mutable [u64],
+    out_count: @mutable u64
+) -> u8 {
+    |vpe|::select_root_machines(machines, requested_ids, out_ids, out_indices, out_count)
 }
