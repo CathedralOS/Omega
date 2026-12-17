@@ -1561,7 +1561,7 @@ fn compile_product(
     if let Some(declarations) = review_declarations {
         *declarations = Some(PackageDeclarations {
             syntax: typed,
-            bodies: extra_root_machines,
+            bodies: extra_root_machines.into_machines(),
         });
     } else {
         drop(typed);

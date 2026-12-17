@@ -1080,7 +1080,7 @@ pub fn lower_from_side_tables_with_extra_roots(
         None,
         EntryScope::PrimaryFile,
     )?;
-    Ok((elaboration, extra_roots.machines))
+    Ok((elaboration, extra_roots.into_machines()))
 }
 
 /// A plan and the helper machines it invokes may come from different packages.
@@ -1091,6 +1091,12 @@ pub struct SideTableLoweredRoots {
 }
 
 impl SideTableLoweredRoots {
+    /// Once proof scopes have their source identities, consumers that only
+    /// need declaration-to-body bindings can release the source table.
+    pub fn into_machines(self) -> Vec<(u32, MachineId)> {
+        self.machines
+    }
+
     pub fn machine_for_symbol(&self, symbol: u32) -> Option<MachineId> {
         self.machines
             .iter()
