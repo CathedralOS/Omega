@@ -12,6 +12,16 @@ use conformance_specialization.omg as cspec;
 use domains_and_math_defs.omg as dmd;
 use default_arguments.omg as darg;
 use installed_interrupts.omg as irq;
+use passes_entrypoints.omg as entrypoints;
+use {stage04_applied_implementation_args}/applied_implementation_args.omg as applied_impl_args;
+use {stage04_call_sites}/call_sites.omg;
+use {stage04_requirement_applications}/requirement_applications.omg as req_apps;
+use {stage04_const_value_substitution}/const_value_substitution.omg as const_subst;
+use {stage04_defaults_interrupts_and_math}/interrupts_and_math_definitions.omg as irq_math;
+use {stage04_finite_families_core}/finite_families.omg;
+use {stage04_quotients_and_integer_families}/quotients_and_integer_families.omg as quot_int;
+use {stage04_reflection_targets}/reflection_targets.omg as refl_targets;
+use {stage04_specialization_index}/specialization_index.omg as spec_index;
 
 public trait Stage04PreparationPassesTests {
     machine run()
@@ -2462,4 +2472,100 @@ public machine test_domain_apply_empty_facts_and_cleanup_arg_gating()
     let full: |dom|::DomainApplyWorkPlan = |dom|::classify_domain_apply_work(false, true, 2u32, true, 1u32, 2u32);
     require_true(full.needs_subject_generation && full.needs_facts_substitution);
     require_true(full.needs_cleanup_arg_substitution && full.needs_cleanup_lifetime_copy);
+}
+
+public machine test_wired_stage04_passes_subpackages()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    // 1. applications/applied_conformances
+    require_true(|entrypoints|::applied_conformance_is_eligible(0u64, 2u64, 2u64, 0u64));
+    require_true(!|entrypoints|::applied_conformance_is_eligible(1u64, 2u64, 2u64, 0u64));
+
+    // 2. applications/applied_implementation_args
+    require_true(|entrypoints|::applied_implementation_argument_is_target(
+        |applied_impl_args|::PARAMETER_KIND_IMPLEMENTATION,
+        false,
+        |applied_impl_args|::TYPE_REF_GENERIC,
+        0u64,
+        true,
+        true
+    ));
+    require_true(!|entrypoints|::applied_implementation_argument_is_target(
+        |applied_impl_args|::PARAMETER_KIND_CONST,
+        false,
+        |applied_impl_args|::TYPE_REF_GENERIC,
+        0u64,
+        true,
+        true
+    ));
+
+    // 3. applications/call_sites
+    require_true(|entrypoints|::call_site_selects_elsewhere(|call_sites|::SITE_KIND_EXPRESSION, 5u64, true, 9u64));
+    require_true(!|entrypoints|::call_site_selects_elsewhere(|call_sites|::SITE_KIND_MACHINE_VALUE, 5u64, true, 9u64));
+
+    // 4. applications/callable_binder
+    require_true(|entrypoints|::callable_binder_verdict_is_ok(true, 2u64, 2u64, false));
+    require_true(!|entrypoints|::callable_binder_verdict_is_ok(true, 2u64, 3u64, false));
+
+    // 5. applications/domain_applications
+    require_true(|entrypoints|::domain_schema_needs_preparation(1u64, true, true, true));
+    require_true(!|entrypoints|::domain_schema_needs_preparation(1u64, true, false, true));
+
+    // 6. applications/provider_methods
+    let hash_a: u64 = |entrypoints|::provider_prepared_pair_hash(11u32, 1u32, 22u32, 1u32);
+    let hash_b: u64 = |entrypoints|::provider_prepared_pair_hash(11u32, 1u32, 22u32, 1u32);
+    let hash_c: u64 = |entrypoints|::provider_prepared_pair_hash(11u32, 1u32, 23u32, 1u32);
+    require_true(hash_a == hash_b && hash_a != hash_c);
+
+    // 7. applications/requirement_applications
+    let kinds: [u8; 2] = [
+        |req_apps|::PARAMETER_KIND_TYPE,
+        |req_apps|::PARAMETER_KIND_VALUE
+    ];
+    require_true(|entrypoints|::requirement_callable_binding_status(@kinds[..], 2u64) == |req_apps|::BIND_CALLABLE_OK);
+    require_true(|entrypoints|::requirement_callable_binding_status(@kinds[..], 1u64) == |req_apps|::BIND_CALLABLE_ARITY_MISMATCH);
+
+    // 8. applications/specialization_applications
+    let sorted_params: [u32; 3] = [4u32, 9u32, 15u32];
+    require_true(|entrypoints|::declaration_copy_symbol_is_bound(@sorted_params[..], 9u32));
+    require_true(!|entrypoints|::declaration_copy_symbol_is_bound(@sorted_params[..], 10u32));
+
+    // 9. applications/type_expression_sites
+    require_true(|entrypoints|::type_expression_collects_generic_call_count(true) == 1u64);
+    require_true(|entrypoints|::type_expression_collects_generic_call_count(false) == 0u64);
+
+    // 10. specialization/const_value_substitution
+    let eval_ok: |const_subst|::ConstIntEvalOutcome = |entrypoints|::evaluate_exact_const_add_u64(12u64, 30u64, 100u64);
+    require_true(eval_ok.status == |const_subst|::EVAL_VALUE && eval_ok.value == 42u64);
+    let eval_overflow: |const_subst|::ConstIntEvalOutcome = |entrypoints|::evaluate_exact_const_add_u64(90u64, 20u64, 100u64);
+    require_true(eval_overflow.status == |const_subst|::EVAL_REJECTED_RANGE);
+
+    // 11. specialization/defaults_interrupts_and_math
+    require_true(|entrypoints|::interrupt_registrar_preflight_status(true, true, true, true, 0u32) == |irq_math|::REGISTRAR_PREFLIGHT_OK_NO_TRAIT_ARGS);
+    require_true(|entrypoints|::interrupt_registrar_preflight_status(true, false, true, true, 0u32) == |irq_math|::REGISTRAR_PREFLIGHT_ERR_INSTALLER);
+
+    // 12. specialization/finite-families
+    require_true(|entrypoints|::finite_family_callable_contract_index(|finite_families|::TY_NODE_CALLABLE, 7u32, 1u32) == 7u32);
+    require_true(|entrypoints|::finite_family_callable_contract_index(|finite_families|::TY_NODE_OTHER, 7u32, 1u32) == 0u32);
+
+    // 13. specialization/mathematical_definitions
+    require_true(|entrypoints|::mathematical_definition_keys_equal(5u64, 2u64, 5u64, 2u64));
+    require_true(!|entrypoints|::mathematical_definition_keys_equal(5u64, 2u64, 5u64, 3u64));
+
+    // 14. specialization/quotients_and_integer_families
+    require_true(|entrypoints|::integer_family_site_matches(|quot_int|::TYPE_REF_GENERIC, 1u64, 0u64, |quot_int|::INTEGER_SIGN_UNSIGNED));
+    require_true(!|entrypoints|::integer_family_site_matches(|quot_int|::TYPE_REF_GENERIC, 2u64, 0u64, |quot_int|::INTEGER_SIGN_UNSIGNED));
+
+    // 15. specialization/reflection_targets
+    require_true(|entrypoints|::reflection_target_lookup_operation(10u32, 1u32) == |refl_targets|::OPERATION_INSPECT_RECORD_FIELDS);
+    require_true(|entrypoints|::reflection_target_lookup_operation(15u32, 1u32) == |refl_targets|::OPERATION_NONE);
+
+    // 16. specialization/specialization_index
+    require_true(|entrypoints|::specialization_index_records_flag(2u32, 4u32, 4u32, |spec_index|::FLAG_CLOSED_REQUIREMENT));
+    require_true(!|entrypoints|::specialization_index_records_flag(2u32, 4u32, 5u32, |spec_index|::FLAG_CLOSED_REQUIREMENT));
+
+    // 17. specialization/template_copy_validation
+    require_true(|entrypoints|::template_copy_ranking_custody_valid(true, true, 2u64, 2u64));
+    require_true(!|entrypoints|::template_copy_ranking_custody_valid(true, false, 2u64, 2u64));
 }
