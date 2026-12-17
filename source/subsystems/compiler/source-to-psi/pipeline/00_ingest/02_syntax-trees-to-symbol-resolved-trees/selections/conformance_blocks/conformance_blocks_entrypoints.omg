@@ -1,0 +1,45 @@
+// Unified package entrypoints for stage02 conformance blocks.
+use conformance_normalization.omg;
+use conformance_routing.omg;
+use flat_symbol_map.omg;
+
+public machine realizations_are_complete_for_shape_filter(
+    has_provisional_ordinal: bool,
+    has_valid_machine_symbol: bool,
+    has_authored_source_span: bool,
+    realization_count: u64
+) -> bool {
+    |conformance_normalization|::realizations_are_complete_for_shape_filter(
+        has_provisional_ordinal,
+        has_valid_machine_symbol,
+        has_authored_source_span,
+        realization_count
+    )
+}
+
+public machine lookup_requirement_parameter_count(
+    parameter_entries: @[|flat_symbol_map|::FlatSymbolEntry],
+    parameter_entry_count: u64,
+    parameter_buckets: @[u32],
+    requirement_symbol: |flat_symbol_map|::SymbolHandle
+) -> u64
+    requires parameter_entry_count <= parameter_entries.length
+    reaches none
+{
+    |conformance_routing|::lookup_requirement_parameter_count(parameter_entries, parameter_entry_count, parameter_buckets, requirement_symbol)
+}
+
+public machine invalid_symbol_handle(
+) -> |flat_symbol_map|::SymbolHandle
+    reaches none
+{
+    |flat_symbol_map|::invalid_symbol_handle()
+}
+
+public machine symbol_handle_is_valid(
+    symbol_handle: |flat_symbol_map|::SymbolHandle
+) -> bool
+    reaches none
+{
+    |flat_symbol_map|::symbol_handle_is_valid(symbol_handle)
+}

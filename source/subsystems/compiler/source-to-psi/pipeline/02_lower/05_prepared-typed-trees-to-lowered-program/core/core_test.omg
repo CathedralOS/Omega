@@ -1,6 +1,7 @@
+use canonical_forms.omg as canon;
+use lowering_core_entrypoints.omg as entrypoints;
 use policy.omg as pol;
 use unserved.omg as uns;
-use canonical_forms.omg as canon;
 
 public trait Stage05LoweringCoreTests {
     machine run()
@@ -366,4 +367,20 @@ public machine test_canonical_clauses_and_float_sources()
     require_true(|canon|::check_float_meaning_source(|canon|::FLOAT_SOURCE_VALUE, 4u64, 64u32, @rows[..]) == |canon|::CANON_ERR_TYPE_OR_RIGID);
     require_true(|canon|::check_float_meaning_source(|canon|::FLOAT_SOURCE_VALUE, 3u64, 64u32, @rows[..]) == |canon|::CANON_ERR_NON_EXECUTABLE_ORIGIN);
     require_true(|canon|::check_float_meaning_source(|canon|::FLOAT_SOURCE_OTHER, 1u64, 64u32, @rows[..]) == |canon|::CANON_ERR_INVALID_SOURCE_KIND);
+}
+
+public machine test_wired_lowering_core_entrypoints()
+    satisfies Stage05LoweringCoreTests::run
+    crashes? Trap
+{
+    let ordered: |canon|::OrderedPair = |entrypoints|::canonicalize_equality_pair(9u64, 3u64);
+    let already: |canon|::OrderedPair = |entrypoints|::canonicalize_equality_pair(2u64, 8u64);
+    require_true(ordered.left == 3u64 && ordered.right == 9u64);
+    require_true(already.left == 2u64 && already.right == 8u64);
+
+    require_true(|entrypoints|::bitwise_not_admitted(true, false, 0u32));
+    require_true(!|entrypoints|::bitwise_not_admitted(true, false, 1u32));
+
+    require_true(|entrypoints|::is_valid_family(|uns|::FAMILY_MACHINE));
+    require_true(!|entrypoints|::is_valid_family(255u8));
 }

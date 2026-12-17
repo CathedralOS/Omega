@@ -1,7 +1,8 @@
-use inhabitation.omg as inh;
-use places.omg as plc;
 use byte_observations.omg as bobs;
 use calls.omg as cal;
+use inhabitation.omg as inh;
+use inhabitation_places_and_observations_entrypoints.omg as entrypoints;
+use places.omg as plc;
 
 public trait Stage05InhabitationPlacesAndObservationsTests {
     machine run()
@@ -281,4 +282,49 @@ public machine test_call_dispatch_priority_and_argument_source()
         target_conforms_req_matches: false
     });
     assert_true((fence.kind == 2u64) && (fence.resolved_target == 30u64));
+}
+
+public machine test_wired_inhabitation_places_and_observations_entrypoints()
+    satisfies Stage05InhabitationPlacesAndObservationsTests::run
+    crashes? Trap
+{
+    let obs_ok: |bobs|::ByteObsOutcome = |entrypoints|::byte_observation(|bobs|::ByteObservationCall {
+        is_byte_observation: true,
+        predicate_id: 7u64,
+        signature_ok: true,
+        arg_count: 1u64,
+        lent_ok: true,
+        is_borrow_expr: true,
+        unify_regions_ok: true,
+        unify_type_ok: true,
+        arg_agrees: true,
+        has_fixed_array_slice_rejection: false
+    });
+    let obs_skip: |bobs|::ByteObsOutcome = |entrypoints|::byte_observation(|bobs|::ByteObservationCall {
+        is_byte_observation: false,
+        predicate_id: 7u64,
+        signature_ok: true,
+        arg_count: 1u64,
+        lent_ok: true,
+        is_borrow_expr: true,
+        unify_regions_ok: true,
+        unify_type_ok: true,
+        arg_agrees: true,
+        has_fixed_array_slice_rejection: false
+    });
+    assert_true(obs_ok.status != obs_skip.status);
+
+    assert_true(|entrypoints|::argument_source(true, 0u64, 22u64) == 22u64);
+    assert_true(|entrypoints|::argument_source(false, 11u64, 22u64) == 11u64);
+
+    let ct: |inh|::ContractType = |entrypoints|::empty_contract_type();
+    assert_true(ct.case_count == 0u64);
+
+    mutable tbl: |inh|::ContractTable = |inh|::empty_contract_table();
+    let inh_res: |inh|::InhabitationResult = |inh|::compute_inhabitation(@tbl);
+    assert_true(!|entrypoints|::excludes_result(@inh_res, false, 0u64));
+
+    let root_a: u64 = |entrypoints|::observed_root(|plc|::ObservedLocation { is_record: true, root: 5u64, place: 9u64, path_len: 1u64 });
+    let root_b: u64 = |entrypoints|::observed_root(|plc|::ObservedLocation { is_record: false, root: 12u64, place: 9u64, path_len: 0u64 });
+    assert_true(root_a == 5u64 && root_b == 12u64);
 }

@@ -1,6 +1,7 @@
 use boundaries.omg as bnd;
-use suspension.omg as susp;
+use boundaries_and_suspension_entrypoints.omg as entrypoints;
 use external_providers.omg as ext;
+use suspension.omg as susp;
 
 public trait Stage05LowerBoundariesAndSuspensionTests {
     machine run()
@@ -221,4 +222,39 @@ public machine test_publish_crossings_skips_sort_when_already_sorted()
     let res: |susp|::PublishCrossingsResult = |susp|::publish_crossings(@mutable machines[..], 2u64);
     assert_true((res.crossing_count == 3u64) && (res.frontier_builds == 2u64) && (!res.sorted_plans));
     assert_true((res.plan_ops[0u64] == 10u64) && (res.plan_ops[1u64] == 20u64) && (res.plan_ops[2u64] == 30u64));
+}
+
+public machine test_wired_boundaries_and_suspension_entrypoints()
+    satisfies Stage05LowerBoundariesAndSuspensionTests::run
+    crashes? Trap
+{
+    let rows: [|bnd|::BoundaryContractRow; 1] = [|bnd|::BoundaryContractRow { present: true, completion_kind: 1u64, external_kind: 2u64, requires_len: 1u64, crash_route_count: 0u64 }];
+    let args: |bnd|::BoundaryCallArgs = |bnd|::BoundaryCallArgs {
+        erased_count: 0u64,
+        loan_count: 1u64,
+        scalar_count: 2u64,
+        structural_count: 0u64
+    };
+    let emit_ok: |bnd|::ExternalCompletionEmit = |entrypoints|::invoke_boundary_no_normal(@rows[..], 1u64, args, 10u64);
+    let emit_miss: |bnd|::ExternalCompletionEmit = |entrypoints|::invoke_boundary_no_normal(@rows[..], 9u64, args, 10u64);
+    assert_true(emit_ok.error_code == 0u64 && emit_miss.error_code != 0u64);
+
+    let provs: [|ext|::ExternalProviderSpec; 1] = [|ext|::ExternalProviderSpec { requirement_id: 1u64, has_required_row: true, has_boundary_header: true, has_checked_declaration: true, has_provider_owner: true, provider_identity: 10u64 }];
+    let pub_ok: |ext|::PublishProvidersResult = |entrypoints|::publish_external_providers(0u64, @provs[..], 1u64, true, true);
+    let pub_empty: |ext|::PublishProvidersResult = |entrypoints|::publish_external_providers(0u64, @provs[..], 0u64, true, true);
+    assert_true(pub_ok.error_code == 0u64 && pub_ok.candidate_count == 1u64 && pub_empty.candidate_count == 0u64);
+
+    mutable machines: [|susp|::MachineOps; 1];
+    mutable ops: [|susp|::OpSpec; 4];
+    ops[0u64] = |susp|::OpSpec {
+        operation_id: 5u64,
+        is_callable_invocation: false,
+        direct_may_suspend: true,
+        callable_may_suspend: false,
+        assigned_crossing: 0u64
+    };
+    machines[0u64] = |susp|::MachineOps { machine_id: 1u64, op_count: 1u64, ops: ops };
+    let cross_some: |susp|::PublishCrossingsResult = |entrypoints|::publish_crossings(@mutable machines[..], 1u64);
+    let cross_none: |susp|::PublishCrossingsResult = |entrypoints|::publish_crossings(@mutable machines[..], 0u64);
+    assert_true(cross_some.crossing_count == 1u64 && cross_none.crossing_count == 0u64);
 }

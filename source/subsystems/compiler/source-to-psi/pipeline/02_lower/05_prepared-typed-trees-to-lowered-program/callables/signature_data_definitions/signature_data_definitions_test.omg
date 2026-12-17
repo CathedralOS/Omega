@@ -1,5 +1,6 @@
 use data_types.omg as dt;
 use named_data.omg as nd;
+use signature_data_definitions_entrypoints.omg as entrypoints;
 use value_types.omg as vt;
 
 public trait Stage05SignatureDataDefsTests {
@@ -281,4 +282,79 @@ public machine test_product_records_formals_and_machine_states()
     assert_true(|vt|::begin_machine_state(@mutable slot) == |vt|::begin_err_cycle());
     slot = |vt|::read_done();
     assert_true(|vt|::begin_machine_state(@mutable slot) == |vt|::begin_cached());
+}
+
+public machine test_wired_signature_data_definitions_entrypoints()
+    satisfies Stage05SignatureDataDefsTests::run
+    crashes? Trap
+{
+    let records: [u64; 1] = [10u64];
+    let payload_in: |dt|::DataFieldInput = |dt|::DataFieldInput {
+        is_record: false,
+        record_id: 0u64,
+        is_callable: false,
+        callable_mentions_block: false,
+        callable_param_mentions_block: false,
+        callable_result_is_record: false,
+        callable_result_record: 0u64,
+        callable_param_count: 0u64,
+        callable_has_erased_or_borrowed: false
+    };
+    let rec_bad_in: |dt|::DataFieldInput = |dt|::DataFieldInput {
+        is_record: true,
+        record_id: 10u64,
+        is_callable: false,
+        callable_mentions_block: false,
+        callable_param_mentions_block: false,
+        callable_result_is_record: false,
+        callable_result_record: 0u64,
+        callable_param_count: 0u64,
+        callable_has_erased_or_borrowed: false
+    };
+    let res_ok: |dt|::DataFieldResult = |entrypoints|::classify_data_field(@payload_in, @records[..], 1u64, 0u64);
+    let res_bad: |dt|::DataFieldResult = |entrypoints|::classify_data_field(@rec_bad_in, @records[..], 1u64, 0u64);
+    assert_true(res_ok.status == |dt|::dt_ok() && res_ok.field_kind == |dt|::field_payload());
+    assert_true(res_bad.status == |dt|::dt_ok() && res_bad.field_kind == |dt|::field_recursive());
+
+    let nd_ok: |nd|::NamedDataInput = |nd|::NamedDataInput {
+        supply_checked_shape: true,
+        has_predicate_subject: false,
+        zero_gated: false,
+        is_generic_instance: false,
+        has_requires_facts: false,
+        has_quotient: false,
+        has_cleanup: false,
+        has_conformance_bounds: false,
+        has_lifetimes: false,
+        has_package_params: false,
+        param_count: 0u64,
+        ref_count: 0u64,
+        all_params_are_type: true,
+        member_count: 1u64,
+        all_members_are_fields: true,
+        default_data_properties: true,
+        all_param_bounds_default: true,
+        all_variants_unconstrained: true
+    };
+    mutable nd_bad: |nd|::NamedDataInput = nd_ok;
+    nd_bad.has_quotient = true;
+    assert_true(|entrypoints|::check_named_data_type(@nd_ok) == |nd|::nd_ok_record());
+    assert_true(|entrypoints|::check_named_data_type(@nd_bad) == |nd|::nd_err_unconstrained_data());
+
+    let d_lifted: |vt|::DeclareInput = |vt|::DeclareInput {
+        is_lifted: true,
+        is_family_theorem: false,
+        has_result: true,
+        states_law: false,
+        is_helper: false
+    };
+    let d_fn: |vt|::DeclareInput = |vt|::DeclareInput {
+        is_lifted: false,
+        is_family_theorem: false,
+        has_result: true,
+        states_law: false,
+        is_helper: false
+    };
+    assert_true(|entrypoints|::declare_route(@d_lifted) == |vt|::decl_lifted());
+    assert_true(|entrypoints|::declare_route(@d_fn) == |vt|::decl_function());
 }

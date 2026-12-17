@@ -1,0 +1,25 @@
+// Unified package entrypoints for stage05 signature and data definitions.
+use data_types.omg;
+use named_data.omg;
+use value_types.omg;
+
+public machine classify_data_field(
+    input: @|data_types|::DataFieldInput,
+    records: @[u64],
+    record_count: u64,
+    own: u64
+) -> |data_types|::DataFieldResult {
+    |data_types|::classify_data_field(input, records, record_count, own)
+}
+
+public machine check_named_data_type(
+    input: @|named_data|::NamedDataInput
+) -> u64 {
+    |named_data|::check_named_data_type(input)
+}
+
+public machine declare_route(
+    input: @|value_types|::DeclareInput
+) -> u64 {
+    |value_types|::declare_route(input)
+}

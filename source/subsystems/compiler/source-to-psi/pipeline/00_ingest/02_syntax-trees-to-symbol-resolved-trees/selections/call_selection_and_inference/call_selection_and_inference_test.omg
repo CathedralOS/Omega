@@ -1,4 +1,5 @@
 use call_identity_and_retarget.omg;
+use call_selection_and_inference_entrypoints.omg as entrypoints;
 use callable_inference_fast_paths.omg;
 use static_arguments_and_inference.omg;
 use structural_signature_combine.omg;
@@ -875,4 +876,42 @@ public machine test_rejects_static_bind_overflow_and_pending_contract_truncation
         @mutable empty_stack[..]
     );
     assert_equal_u32(empty_stack_res.outcome_kind, |static_arguments_and_inference|::INFERENCE_UNRESOLVED_CYCLE_OR_MISSING_ORIGIN);
+}
+
+public machine test_wired_call_selection_and_inference_entrypoints()
+    satisfies Stage02CallSelectionAndInferenceTests::run
+    crashes? Trap
+{
+    let syms: [|call_identity_and_retarget|::CallIdentitySymbolRow; 1] = [|call_identity_and_retarget|::CallIdentitySymbolRow { symbol_kind: |call_identity_and_retarget|::SYMBOL_KIND_MACHINE, parent_symbol: 0u32, has_direct_source: true, direct_source_id: 42u32, has_provenance_source: false, provenance_source_id: 0u32, has_evidence_requirement: false, evidence_requirement_symbol: 0u32, is_owning_machine_entry: true }];
+    let src_ok: |call_identity_and_retarget|::DeclarationSourceResult = |entrypoints|::call_declaration_source(@syms[..], 0u32);
+    let src_miss: |call_identity_and_retarget|::DeclarationSourceResult = |entrypoints|::call_declaration_source(@syms[..], 9u32);
+    assert_equal_u32(src_ok.outcome_kind, |call_identity_and_retarget|::CALL_SOURCE_OK);
+    assert_equal_u32(src_ok.source_id, 42u32);
+    assert_equal_u32(src_miss.outcome_kind, |call_identity_and_retarget|::CALL_SOURCE_NOT_OWNING_ENTRY);
+
+    let sel_simple: u8 = |entrypoints|::classify_static_selection_operand(true, false, false, false);
+    let sel_applied: u8 = |entrypoints|::classify_static_selection_operand(true, true, false, false);
+
+    let catalog: [|static_arguments_and_inference|::ConformanceMemberCatalogRow; 1] = [|static_arguments_and_inference|::ConformanceMemberCatalogRow { owner_symbol: 10u32, member_name_hash: 99u64, realization_machine_symbol: 11u32, realization_entry_symbol: 12u32, is_complete: true, is_ambiguous: false, is_visible_from_use: true }];
+    let hit: |static_arguments_and_inference|::ConformanceMemberLookupResult = |entrypoints|::lookup_conformance_member(@catalog[..], 10u32, 99u64);
+    let miss: |static_arguments_and_inference|::ConformanceMemberLookupResult = |entrypoints|::lookup_conformance_member(@catalog[..], 10u32, 77u64);
+    assert_equal_u32(hit.status, |static_arguments_and_inference|::MEMBER_LOOKUP_UNIQUE_COMPLETE);
+    assert_equal_u32(miss.status, |static_arguments_and_inference|::MEMBER_LOOKUP_NOT_FOUND);
+
+    let meet_ok: |structural_signature_combine|::ModalityMeetResult = |entrypoints|::meet_operational_modality(
+        |structural_signature_combine|::OperationalModality::May,
+        |structural_signature_combine|::OperationalModality::Must
+    );
+    let meet_bad: |structural_signature_combine|::ModalityMeetResult = |entrypoints|::meet_operational_modality(
+        |structural_signature_combine|::OperationalModality::Never,
+        |structural_signature_combine|::OperationalModality::Must
+    );
+    let ok: bool = sel_simple == |callable_inference_fast_paths|::SEL_OPERAND_SIMPLE_SYMBOL && sel_applied == |callable_inference_fast_paths|::SEL_OPERAND_UNSUPPORTED_APPLIED
+        && meet_ok.compatible && !meet_bad.compatible;
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
 }

@@ -1,0 +1,30 @@
+// Unified package entrypoints for stage05 boundaries and suspension lowering.
+use boundaries.omg;
+use external_providers.omg;
+use suspension.omg;
+
+public machine invoke_boundary_no_normal(
+    rows: @[|boundaries|::BoundaryContractRow],
+    boundary_id: u64,
+    args: |boundaries|::BoundaryCallArgs,
+    next_edge_id: u64
+) -> |boundaries|::ExternalCompletionEmit {
+    |boundaries|::invoke_boundary_no_normal(rows, boundary_id, args, next_edge_id)
+}
+
+public machine publish_external_providers(
+    existing_external_providers: u64,
+    rows: @[|external_providers|::ExternalProviderSpec],
+    row_count: u64,
+    has_typed_source: bool,
+    has_toolchain_sources: bool
+) -> |external_providers|::PublishProvidersResult {
+    |external_providers|::publish_external_providers(existing_external_providers, rows, row_count, has_typed_source, has_toolchain_sources)
+}
+
+public machine publish_crossings(
+    machines: @mutable [|suspension|::MachineOps],
+    machine_count: u64
+) -> |suspension|::PublishCrossingsResult {
+    |suspension|::publish_crossings(machines, machine_count)
+}
