@@ -1,5 +1,6 @@
 use production_verification.omg;
 use build_custody.omg;
+use production_and_build_entrypoints.omg as ep;
 
 public trait Stage07ProductionAndBuildTests {
     machine run()
@@ -644,4 +645,31 @@ public machine test_build_receiver_and_companion_validation()
     assert_true(|build_custody|::build_query_requires_named_source(|build_custody|::QUERY_OP_ENTRY) == false);
     assert_true(|build_custody|::build_request_configures_test_group(|build_custody|::REQUEST_OP_CONFIGURE_TEST_ENGINE));
     assert_true(|build_custody|::protocol_calls_match_execution_identity(77u64, 77u64));
+}
+
+public machine test_wired_all_production_and_build_entrypoints()
+    satisfies Stage07ProductionAndBuildTests::run
+    crashes? Trap
+{
+    // build_custody.omg through facade
+    assert_equal_u32(|ep|::build_query_declaration_operation(|build_custody|::QUERY_OP_PARAMETER), |build_custody|::DECLARATION_OP_PARAMETER_DESCRIPTION);
+    assert_equal_u32(|ep|::build_query_declaration_operation(|build_custody|::QUERY_OP_ENTRY), |build_custody|::DECLARATION_OP_NONE);
+    assert_true(|ep|::protocol_calls_match_execution_identity(7u64, 7u64));
+    assert_true(|ep|::protocol_calls_match_execution_identity(7u64, 8u64) == false);
+
+    // production_verification.omg through facade
+    let ok_custody: |production_verification|::ProducedProgramCustody = |production_verification|::ProducedProgramCustody {
+        artifact_custody_identity: 10u64,
+        has_source_selections: true,
+        selections_custody_identity: 10u64,
+        has_evidence_seals: true
+    };
+    let bad_custody: |production_verification|::ProducedProgramCustody = |production_verification|::ProducedProgramCustody {
+        artifact_custody_identity: 10u64,
+        has_source_selections: true,
+        selections_custody_identity: 99u64,
+        has_evidence_seals: true
+    };
+    assert_equal_u32(|ep|::verify_portable_publication_custody(ok_custody), |production_verification|::PRODUCTION_OK);
+    assert_equal_u32(|ep|::verify_portable_publication_custody(bad_custody), |production_verification|::PRODUCTION_ERR_CUSTODY_MISMATCH);
 }

@@ -1,0 +1,157 @@
+// Unified package entrypoints for `07_checked-program-to-psi/source/selection_publication/publication_questions`.
+// Wires `declarations.omg` and `questions.omg` behind a single package facade.
+
+use declarations.omg as decl;
+use questions.omg as q;
+
+// --- declarations.omg ---
+
+public machine resolve_selection_purpose(
+    source_is_build_scope: bool,
+    has_build_entry: bool,
+    build_entry_package_identity: u64,
+    has_declaring_package: bool,
+    declaring_package_identity: u64
+) -> u32 {
+    |decl|::resolve_selection_purpose(source_is_build_scope, has_build_entry, build_entry_package_identity, has_declaring_package, declaring_package_identity)
+}
+
+public machine follow_written_declaration(
+    nodes: @[|decl|::SymbolNodeRow],
+    start_slot: u32,
+    expected_kind: u32
+) -> |decl|::SymbolResolutionResult {
+    |decl|::follow_written_declaration(nodes, start_slot, expected_kind)
+}
+
+public machine resolve_dictionary_symbol(
+    nodes: @[|decl|::SymbolNodeRow],
+    symbol_slot: u32
+) -> |decl|::SymbolResolutionResult {
+    |decl|::resolve_dictionary_symbol(nodes, symbol_slot)
+}
+
+public machine verify_local_binding_visibility(
+    nodes: @[|decl|::SymbolNodeRow],
+    machine_state_slots: @[u32],
+    sorted_witness_scopes: @[|decl|::PackageWitnessScopeRow],
+    package_bindings: @[|decl|::PackageBindingPair],
+    lexical_owner_slot: u32,
+    symbol_slot: u32,
+    declared_owner_slot: u32,
+    scope_scratch: @mutable [u32]
+) -> |decl|::LocalBindingResult {
+    |decl|::verify_local_binding_visibility(
+        nodes,
+        machine_state_slots,
+        sorted_witness_scopes,
+        package_bindings,
+        lexical_owner_slot,
+        symbol_slot,
+        declared_owner_slot,
+        scope_scratch
+    )
+}
+
+public machine classify_symbol_reference(
+    is_valid_symbol: bool,
+    is_builtin_intrinsic: bool,
+    has_fixed_core_ordinal: bool,
+    fixed_core_ordinal: u32,
+    symbol_node: |decl|::SymbolNodeRow,
+    static_argument_role: u32
+) -> |decl|::SymbolReferenceClassification {
+    |decl|::classify_symbol_reference(is_valid_symbol, is_builtin_intrinsic, has_fixed_core_ordinal, fixed_core_ordinal, symbol_node, static_argument_role)
+}
+
+public machine dedup_callable_declaration(
+    sorted_callables: @[|decl|::CallableDeclarationEntry],
+    purpose: u32,
+    identity_hash: u64,
+    source_span_hash: u64,
+    declaration_digest: u64
+) -> |decl|::CallableDedupResult {
+    |decl|::dedup_callable_declaration(sorted_callables, purpose, identity_hash, source_span_hash, declaration_digest)
+}
+
+// --- questions.omg ---
+
+public machine build_requirement_selections(
+    entries: @mutable [|q|::RequirementSelectionEntry],
+    entry_count: u64
+) -> |q|::RequirementTableBuildResult {
+    |q|::build_requirement_selections(entries, entry_count)
+}
+
+public machine lookup_requirement_selection(
+    sorted_entries: @[|q|::RequirementSelectionEntry],
+    entry_count: u64,
+    caller_machine_id: u32,
+    required_contract_id: u32,
+    implementation_machine_id: u32
+) -> u64 {
+    |q|::lookup_requirement_selection(sorted_entries, entry_count, caller_machine_id, required_contract_id, implementation_machine_id)
+}
+
+public machine lookup_call_origin(
+    sorted_calls: @[|q|::CallOriginRow],
+    machine_id: u32,
+    site_id: u32
+) -> |q|::CallOriginLookupResult {
+    |q|::lookup_call_origin(sorted_calls, machine_id, site_id)
+}
+
+public machine collect_invocation_consent(
+    has_consent_policy: bool,
+    has_invocation_scope: bool,
+    questions: @[|q|::ConsentQuestionRow],
+    admitted_question_ids_out: @mutable [u32]
+) -> |q|::ConsentCollectionResult {
+    |q|::collect_invocation_consent(has_consent_policy, has_invocation_scope, questions, admitted_question_ids_out)
+}
+
+public machine build_cleanup_bindings(
+    sorted_questions: @[|q|::PublishedQuestionKeyRow],
+    cleanup_requests: @[|q|::CleanupCarrierRequest],
+    bindings_out: @mutable [|q|::CleanupBindingRow]
+) -> |q|::CleanupBindingsResult {
+    |q|::build_cleanup_bindings(sorted_questions, cleanup_requests, bindings_out)
+}
+
+public machine verify_cleanup_action(
+    sorted_bindings: @[|q|::CleanupBindingRow],
+    binding_count: u64,
+    carrier_structural_type_id: u32,
+    cleanup_machine_id: u32
+) -> u32 {
+    |q|::verify_cleanup_action(sorted_bindings, binding_count, carrier_structural_type_id, cleanup_machine_id)
+}
+
+public machine verify_build_sites_unique(
+    sites: @mutable [|q|::BuildSiteKeyRow],
+    site_count: u64
+) -> u32 {
+    |q|::verify_build_sites_unique(sites, site_count)
+}
+
+public machine verify_heads_in_block_order(
+    heads: @[|q|::MachineHeadRow]
+) -> u32 {
+    |q|::verify_heads_in_block_order(heads)
+}
+
+public machine lookup_unique_construction(
+    sorted_constructions: @[|q|::ConstructionOccurrenceRow],
+    machine_id: u32,
+    operation_id: u32
+) -> |q|::ConstructionLookupResult {
+    |q|::lookup_unique_construction(sorted_constructions, machine_id, operation_id)
+}
+
+public machine match_folded_call_head(
+    sorted_successors: @[|q|::SuccessorEdgeRow],
+    sorted_heads: @[|q|::MachineHeadRow],
+    folded_edge_id: u32
+) -> |q|::FoldedCallMatchResult {
+    |q|::match_folded_call_head(sorted_successors, sorted_heads, folded_edge_id)
+}

@@ -1,0 +1,113 @@
+// Unified package entrypoints for `07_checked-program-to-psi/build/custody`.
+// Wires `custody.omg` and `receiver.omg` behind a single package facade.
+
+use custody.omg as c;
+use receiver.omg as r;
+
+// --- custody.omg ---
+
+public machine with_exported_data(
+    meta: |c|::ProducedProgramMeta,
+    exported_data_count: u64
+) -> |c|::ProducedProgramMeta {
+    |c|::with_exported_data(meta, exported_data_count)
+}
+
+public machine into_portable_publication(
+    meta: |c|::ProducedProgramMeta
+) -> |c|::PortablePublicationResult {
+    |c|::into_portable_publication(meta)
+}
+
+public machine check_invocation_source_consent(
+    requires_anonymous_source: bool,
+    custody: |c|::TerminalProductionCustody
+) -> u64 {
+    |c|::check_invocation_source_consent(requires_anonymous_source, custody)
+}
+
+// --- receiver.omg ---
+
+public machine empty_checked_receiver(
+) -> |r|::CheckedBuildReceiver {
+    |r|::empty_checked_receiver()
+}
+
+public machine source_receiver(
+    machine_entry: |r|::SourceMachineEntry,
+    type_refs: @[|r|::TypeRefEntry]
+) -> |r|::SourceReceiverOutcome {
+    |r|::source_receiver(machine_entry, type_refs)
+}
+
+public machine find_structural_type_idx(
+    types: @[|r|::StructuralTypeRow],
+    target_id: u64
+) -> |r|::FoundIndex
+    ensures result.found == false || result.index < types.length
+{
+    |r|::find_structural_type_idx(types, target_id)
+}
+
+public machine find_published_machine_idx(
+    machines: @[|r|::PublishedMachineEntry],
+    target_id: u64
+) -> |r|::FoundIndex
+    ensures result.found == false || result.index < machines.length
+{
+    |r|::find_published_machine_idx(machines, target_id)
+}
+
+public machine build_receiver(
+    is_invocation: bool,
+    has_entry_id: bool,
+    entry_id: u64,
+    entry_symbol_matches_selected: bool,
+    has_source_machine: bool,
+    source_machine: |r|::SourceMachineEntry,
+    type_refs: @[|r|::TypeRefEntry],
+    published_machines: @[|r|::PublishedMachineEntry],
+    source_records: @[|r|::SourceRecordRow],
+    structural_types: @[|r|::StructuralTypeRow],
+    identity_hashes: @[u64],
+    has_invocation_owner: bool,
+    invocation_scope_id: u64
+) -> |r|::BuildReceiverOutcome {
+    |r|::build_receiver(
+        is_invocation,
+        has_entry_id,
+        entry_id,
+        entry_symbol_matches_selected,
+        has_source_machine,
+        source_machine,
+        type_refs,
+        published_machines,
+        source_records,
+        structural_types,
+        identity_hashes,
+        has_invocation_owner,
+        invocation_scope_id
+    )
+}
+
+public machine parameter_for(
+    checked: |r|::CheckedBuildReceiver,
+    module_has_invocation_scope: bool,
+    module_invocation_scope_id: u64,
+    module_entry_is_machine: bool,
+    module_entry_machine_id: u64,
+    published_machines: @[|r|::PublishedMachineEntry],
+    structural_types: @[|r|::StructuralTypeRow],
+    identity_hashes: @[u64]
+) -> |r|::ParameterForOutcome {
+    |r|::parameter_for(
+        checked,
+        module_has_invocation_scope,
+        module_invocation_scope_id,
+        module_entry_is_machine,
+        module_entry_machine_id,
+        published_machines,
+        structural_types,
+        identity_hashes
+    )
+}

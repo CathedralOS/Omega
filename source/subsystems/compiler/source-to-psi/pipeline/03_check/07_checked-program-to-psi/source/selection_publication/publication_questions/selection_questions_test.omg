@@ -1,5 +1,6 @@
 use declarations.omg;
 use questions.omg;
+use selection_questions_entrypoints.omg as ep;
 
 public trait Stage07PublicationSelectionQuestionsTests {
     machine run()
@@ -513,4 +514,21 @@ public machine test_cleanup_bindings_build_sites_and_physical_joins()
     let construction_ok: |questions|::ConstructionLookupResult = |questions|::lookup_unique_construction(@constructions[..], 1u32, 7u32);
     assert_equal_u32(construction_ok.status, |questions|::QUESTIONS_OK);
     assert_equal_u32(construction_ok.expression_id, 88u32);
+}
+
+public machine test_wired_all_selection_questions_entrypoints()
+    satisfies Stage07PublicationSelectionQuestionsTests::run
+    crashes? Trap
+{
+    // declarations.omg through facade
+    assert_equal_u32(|ep|::resolve_selection_purpose(true, true, 10u64, true, 10u64), |declarations|::PURPOSE_BUILD);
+    assert_equal_u32(|ep|::resolve_selection_purpose(false, true, 10u64, true, 20u64), |declarations|::PURPOSE_PRODUCT);
+
+    // questions.omg through facade
+    let empty_qs: [|questions|::ConsentQuestionRow; 0] = [];
+    mutable out_ids: [u32; 2] = [0u32, 0u32];
+    let ok_cons: |questions|::ConsentCollectionResult = |ep|::collect_invocation_consent(false, false, @empty_qs[..], @mutable out_ids[..]);
+    let bad_cons: |questions|::ConsentCollectionResult = |ep|::collect_invocation_consent(true, false, @empty_qs[..], @mutable out_ids[..]);
+    assert_equal_u32(ok_cons.status, |questions|::QUESTIONS_OK);
+    assert_equal_u32(bad_cons.status, |questions|::QUESTIONS_ERR_CONSENT_REQUIRES_INVOCATION);
 }

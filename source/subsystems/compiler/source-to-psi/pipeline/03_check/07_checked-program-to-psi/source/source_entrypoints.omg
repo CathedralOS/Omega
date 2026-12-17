@@ -1,0 +1,124 @@
+// Unified package entrypoints for `07_checked-program-to-psi/source`.
+// Wires `entry.omg` and `selections.omg` behind a single package facade.
+
+use {psi_artifact_authorization}/authorization.omg;
+use {psi_artifact_authorization}/selection_questions.omg as selections;
+use {psi_publication_records}/published_entry.omg as publication;
+use entry.omg as ent;
+use selections.omg as sel;
+
+// --- entry.omg ---
+
+public machine issue_entry_metadata(
+    artifact: @|authorization|::TerminalArtifactIdentity,
+    module_view: @|selections|::SelectionModuleView,
+    owners: @|selections|::ProductSchemaCustody,
+    owners_state: u8,
+    owner_error: @[u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata
+) -> bool {
+    |ent|::issue_entry_metadata(artifact, module_view, owners, owners_state, owner_error, metadata)
+}
+
+// --- selections.omg ---
+
+public machine custody_matches(
+    selections_meta: |sel|::SelectionMetadata,
+    artifact_custody_lo: u64,
+    artifact_custody_hi: u64
+) -> bool {
+    |sel|::custody_matches(selections_meta, artifact_custody_lo, artifact_custody_hi)
+}
+
+public machine allows_question(
+    selections_meta: |sel|::SelectionMetadata,
+    artifact_custody_lo: u64,
+    artifact_custody_hi: u64,
+    sorted_consent: @[u64],
+    consent_count: u64,
+    question: u64
+) -> bool
+    requires consent_count <= sorted_consent.length
+{
+    |sel|::allows_question(selections_meta, artifact_custody_lo, artifact_custody_hi, sorted_consent, consent_count, question)
+}
+
+public machine allows_supplied_library(
+    selections_meta: |sel|::SelectionMetadata,
+    artifact_custody_lo: u64,
+    artifact_custody_hi: u64,
+    same_packet: bool,
+    sorted_consent: @[u64],
+    consent_count: u64,
+    questions: @[|sel|::QuestionRow],
+    question_count: u64,
+    declarations: @[|sel|::DeclarationRow],
+    declaration_count: u64,
+    question: u64
+) -> bool
+    requires consent_count <= sorted_consent.length
+    requires question_count <= questions.length
+    requires declaration_count <= declarations.length
+{
+    |sel|::allows_supplied_library(
+        selections_meta,
+        artifact_custody_lo,
+        artifact_custody_hi,
+        same_packet,
+        sorted_consent,
+        consent_count,
+        questions,
+        question_count,
+        declarations,
+        declaration_count,
+        question
+    )
+}
+
+public machine admit_captured_execution(
+    selections_meta: |sel|::SelectionMetadata,
+    artifact_custody_lo: u64,
+    artifact_custody_hi: u64,
+    has_module_entry: bool,
+    module_entry: u64,
+    has_requested_entry: bool,
+    requested_entry: u64,
+    joins: @[|sel|::SelectionJoinRow],
+    join_count: u64,
+    descriptors: @[|sel|::DescriptorEntry],
+    descriptor_count: u64,
+    questions: @[|sel|::QuestionRow],
+    question_count: u64,
+    sorted_consent: @[u64],
+    consent_count: u64,
+    calls: @[|sel|::CapturedCall],
+    call_count: u64,
+    scratch_admitted: @mutable [|sel|::CapturedCall]
+) -> u64
+    requires join_count <= joins.length
+    requires descriptor_count <= descriptors.length
+    requires question_count <= questions.length
+    requires consent_count <= sorted_consent.length
+    requires call_count <= calls.length
+{
+    |sel|::admit_captured_execution(
+        selections_meta,
+        artifact_custody_lo,
+        artifact_custody_hi,
+        has_module_entry,
+        module_entry,
+        has_requested_entry,
+        requested_entry,
+        joins,
+        join_count,
+        descriptors,
+        descriptor_count,
+        questions,
+        question_count,
+        sorted_consent,
+        consent_count,
+        calls,
+        call_count,
+        scratch_admitted
+    )
+}

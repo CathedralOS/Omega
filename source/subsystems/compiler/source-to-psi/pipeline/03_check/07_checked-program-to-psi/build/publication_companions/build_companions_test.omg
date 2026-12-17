@@ -1,5 +1,6 @@
 use protocol_classification.omg;
 use locator_shapes.omg;
+use build_companions_entrypoints.omg as ep;
 
 public trait Stage07PublicationBuildCompanionsTests {
     machine run()
@@ -364,4 +365,50 @@ public machine test_native_formation_ownership_deduplication()
         @mutable retained[..]
     );
     assert_equal_u32(conflict_result.status, |locator_shapes|::SHAPE_ERR_AMBIGUOUS_FORMATION_OWNERSHIP);
+}
+
+public machine test_wired_all_build_companions_entrypoints()
+    satisfies Stage07PublicationBuildCompanionsTests::run
+    crashes? Trap
+{
+    // locator_shapes.omg through facade
+    let unique_types: [|locator_shapes|::StructuralTypeDescriptor; 2] = [
+        |locator_shapes|::StructuralTypeDescriptor {
+            structural_type_id: 1u32,
+            owns_linear_claim: false,
+            has_quotient_carrier: false,
+            shape_kind: |locator_shapes|::STRUCTURAL_KIND_SCALAR,
+            array_element_type_id: 0u32,
+            array_has_literal_extent: false,
+            field_start: 0u32,
+            field_count: 0u32,
+            case_start: 0u32,
+            case_count: 0u32
+        },
+        |locator_shapes|::StructuralTypeDescriptor {
+            structural_type_id: 2u32,
+            owns_linear_claim: false,
+            has_quotient_carrier: false,
+            shape_kind: |locator_shapes|::STRUCTURAL_KIND_SCALAR,
+            array_element_type_id: 0u32,
+            array_has_literal_extent: false,
+            field_start: 0u32,
+            field_count: 0u32,
+            case_start: 0u32,
+            case_count: 0u32
+        }
+    ];
+    let dup_types: [|locator_shapes|::StructuralTypeDescriptor; 2] = [unique_types[0u64], unique_types[0u64]];
+    assert_equal_u32(|ep|::verify_structural_type_table_unique(@unique_types[..]), |locator_shapes|::SHAPE_OK);
+    assert_equal_u32(|ep|::verify_structural_type_table_unique(@dup_types[..]), |locator_shapes|::SHAPE_ERR_DUPLICATE_TYPE_ID);
+
+    // protocol_classification.omg through facade
+    assert_equal_u32(
+        |ep|::verify_native_action_agreement(|protocol_classification|::BINDING_ACTION_BIND_NATIVE, |protocol_classification|::BUILD_OP_NATIVE_BINDING),
+        |protocol_classification|::COMPANION_OK
+    );
+    assert_equal_u32(
+        |ep|::verify_native_action_agreement(|protocol_classification|::BINDING_ACTION_BIND_NATIVE, |protocol_classification|::BUILD_OP_NATIVE_EXPORT),
+        |protocol_classification|::COMPANION_ERR_NATIVE_OPERATION_DISAGREEMENT
+    );
 }

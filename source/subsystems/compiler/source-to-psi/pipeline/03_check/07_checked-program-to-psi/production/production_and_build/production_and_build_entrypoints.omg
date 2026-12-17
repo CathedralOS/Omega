@@ -1,0 +1,132 @@
+// Unified package entrypoints for `07_checked-program-to-psi/production/production_and_build`.
+// Wires `build_custody.omg` and `production_verification.omg` behind a single package facade.
+
+use build_custody.omg as bc;
+use production_verification.omg as pv;
+
+// --- build_custody.omg ---
+
+public machine verify_build_receiver_from_source(
+    source_entry: |bc|::SourceBuildEntrySummary,
+    accepted_entry: |bc|::AcceptedBuildEntrySummary,
+    source_records: @[|bc|::SourceRecordRow]
+) -> |bc|::BuildReceiverAdmissionResult {
+    |bc|::verify_build_receiver_from_source(source_entry, accepted_entry, source_records)
+}
+
+public machine verify_build_receiver_for_module(
+    receiver: |bc|::CheckedBuildReceiver,
+    published_entry: |bc|::PublishedBuildEntryView
+) -> u32 {
+    |bc|::verify_build_receiver_for_module(receiver, published_entry)
+}
+
+public machine validate_build_companions(
+    emitted_calls: @[|bc|::EmittedBoundaryCallSite],
+    companion_sites: @[|bc|::BuildCompanionSite],
+    emitted_scratch: @mutable [|bc|::BuildCompanionSite],
+    companion_scratch: @mutable [|bc|::BuildCompanionSite]
+) -> u32 {
+    |bc|::validate_build_companions(emitted_calls, companion_sites, emitted_scratch, companion_scratch)
+}
+
+public machine build_provider_declaration_matches(
+    declaration: |bc|::BuildProviderDeclaration,
+    provider: |bc|::ProducedBuildProvider
+) -> bool {
+    |bc|::build_provider_declaration_matches(declaration, provider)
+}
+
+public machine verify_provider_from_distribution(
+    candidate_declaration_identities: @[u64],
+    selected_declaration_identity: u64
+) -> u32 {
+    |bc|::verify_provider_from_distribution(candidate_declaration_identities, selected_declaration_identity)
+}
+
+public machine build_query_declaration_operation(
+    query_operation: u32
+) -> u32 {
+    |bc|::build_query_declaration_operation(query_operation)
+}
+
+public machine build_query_requires_named_source(
+    query_operation: u32
+) -> bool {
+    |bc|::build_query_requires_named_source(query_operation)
+}
+
+public machine build_request_configures_test_group(
+    request_operation: u32
+) -> bool {
+    |bc|::build_request_configures_test_group(request_operation)
+}
+
+public machine protocol_calls_match_execution_identity(
+    owned_identity: u64,
+    artifact_custody_identity: u64
+) -> bool {
+    |bc|::protocol_calls_match_execution_identity(owned_identity, artifact_custody_identity)
+}
+
+// --- production_verification.omg ---
+
+public machine verify_portable_publication_custody(
+    custody: |pv|::ProducedProgramCustody
+) -> u32 {
+    |pv|::verify_portable_publication_custody(custody)
+}
+
+public machine authenticate_source_invocation(
+    request: |pv|::SourceInvocationRequest,
+    context: |pv|::AcceptedInvocationContext,
+    source_call_sites: @[|pv|::SourceCallSiteRow],
+    emitted_invocations: @[|pv|::EmittedModuleInvocationRow]
+) -> |pv|::InvocationAuthenticationResult {
+    |pv|::authenticate_source_invocation(request, context, source_call_sites, emitted_invocations)
+}
+
+public machine resolve_generic_service_reach(
+    entry_machine_id: u32,
+    required_machines: @[u32],
+    reach_parameters: @[|pv|::StaticReachParameterRow],
+    member_instances: @[|pv|::StaticSchemaMemberInstanceRow],
+    direct_parameters_out: @mutable [u32],
+    members_out: @mutable [|pv|::GenericReachMemberResult]
+) -> |pv|::GenericReachResolutionResult {
+    |pv|::resolve_generic_service_reach(entry_machine_id, required_machines, reach_parameters, member_instances, direct_parameters_out, members_out)
+}
+
+public machine collect_declared_boundary_requirements(
+    module_boundary_count: u64,
+    boundary_rows: @[|pv|::BoundaryDeclarationRow],
+    generated_accessor_bitmap: @[u64],
+    declared_out: @mutable [|pv|::DeclaredBoundaryRequirementRow]
+) -> |pv|::BoundaryRequirementCollectionResult {
+    |pv|::collect_declared_boundary_requirements(module_boundary_count, boundary_rows, generated_accessor_bitmap, declared_out)
+}
+
+public machine verify_requirement_review(
+    is_known_trait_signature: bool,
+    declaration_arena_index: u32,
+    declaration_generation: u32,
+    sorted_reviews: @[|pv|::RequirementReviewRow]
+) -> |pv|::RequirementReviewResult {
+    |pv|::verify_requirement_review(is_known_trait_signature, declaration_arena_index, declaration_generation, sorted_reviews)
+}
+
+public machine classify_unsafe_services(
+    sorted_unsafe_identities: @[|pv|::UnsafeServiceIdentityRow],
+    published_services: @[|pv|::PublishedServiceRow],
+    service_unsafe_atoms_out: @mutable [u32]
+) -> |pv|::UnsafeServicesResult {
+    |pv|::classify_unsafe_services(sorted_unsafe_identities, published_services, service_unsafe_atoms_out)
+}
+
+public machine resolve_build_backing(
+    conformances: @[|pv|::ConformanceBackingRow],
+    package_identity: u64,
+    declaration_path_hash: u64
+) -> |pv|::BuildBackingResolutionResult {
+    |pv|::resolve_build_backing(conformances, package_identity, declaration_path_hash)
+}
