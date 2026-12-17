@@ -1,11 +1,13 @@
 // Canonical Stage 00 `00_admitted-native-inputs-to-abstract-operations`
-// orchestration module composing all 16 modular Stage 00 sub-packages.
+// orchestration module composing all 17 modular Stage 00 sub-packages.
 
 use {admit_abstract_lowering}/establishment_and_atomics.omg as s0_al;
 use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg as s0_css;
 use {admit_calling_policy_plans}/calling_policies.omg as s0_cpp;
 use {admit_calling_policy_selection}/calling_policy_selection.omg as s0_cps;
 use {native_execution_scope}/execution_scope.omg as s0_es;
+use {admit_folded_entry_and_execution}/folded_entry.omg as s0_fe;
+use {admit_folded_entry_and_execution}/execution_planning.omg as s0_ep;
 use {admit_folded_entry_and_settlements}/folded_entry_and_settlements.omg as s0_fes;
 use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg as s0_msl;
 use {admit_native_bindings}/plans.omg as s0_nb;
@@ -91,6 +93,8 @@ public machine validate_stage00_admit_envelope(
                             let abi_ok: bool = |s0_cpp|::default_abi_eligible(true, @empty_formals[..], @empty_operands[..]);
                             let empty_reqs: [|s0_cps|::CallingPolicyRequestSummary; 0] = [];
                             let roster_s: u64 = |s0_cps|::validate_calling_policy_roster(@empty_reqs[..]);
+                            _ = |s0_fe|::classify_folded_entry_capture(true, false, 0u64);
+                            _ = |s0_ep|::validate_selected_execution_realization(false, 0u64, false, 0u64);
                             let empty_bodies: [|s0_fes|::BoundaryImplementationRecord; 0] = [];
                             _ = |s0_fes|::verify_selected_logical_body_agreement(@empty_bodies[..], @empty_bodies[..]);
                             _ = |s0_nb|::target_supports_linux_syscall(|s0_nb|::TARGET_LINUX_X86_64);

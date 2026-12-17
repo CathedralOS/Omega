@@ -1,0 +1,327 @@
+// 1:1 Omega port of:
+// - source-rust/.../00_admitted-native-inputs-to-abstract-operations/src/folded_entry.rs
+//
+// Folded target-program closure custody, scalar entry reach capture,
+// canonical body-binding normalization, and folded dependency admission.
+
+public const FOLD_OK: u64 = 0u64;
+public const FOLD_ERR_NOT_UNBOUND_PORTABLE: u64 = 1u64;
+public const FOLD_ERR_INVALID_CLOSURE: u64 = 2u64;
+public const FOLD_ERR_EVIDENCE_MISMATCH: u64 = 3u64;
+public const FOLD_ERR_EVIDENCE_WRONG_MODULE: u64 = 4u64;
+public const FOLD_ERR_NO_EXECUTABLE_ENTRY: u64 = 5u64;
+public const FOLD_ERR_PROGRAM_OR_TARGET_MISMATCH: u64 = 6u64;
+public const FOLD_ERR_LOGICAL_BODIES_MISMATCH: u64 = 7u64;
+public const FOLD_ERR_MISSING_PLAN_TARGET: u64 = 8u64;
+public const FOLD_ERR_WRONG_PLAN_TARGET: u64 = 9u64;
+
+public const CAPTURE_OK_ENTRY_CONTRACT: u64 = 0u64;
+public const CAPTURE_OK_SHARED_EXECUTABLE_BODIES: u64 = 1u64;
+public const CAPTURE_ERR_NO_ENTRY: u64 = 2u64;
+
+public data FoldedCloseInput [copy] {
+    already_has_folded_target: bool;
+    has_optimizations: bool;
+    folded_closure_valid: bool;
+    has_publication_metadata: bool;
+    has_accepted_evidence: bool;
+    accepted_matches_published: bool;
+    evidence_module_matches: bool;
+}
+
+public data BodyBindingPair [copy] {
+    boundary_id: u64;
+    machine_id: u64;
+}
+
+public data FoldedCandidateRow [copy] {
+    plan_target_hash: u64;
+    boundary_id: u64;
+    machine_id: u64;
+    is_independent: bool;
+}
+
+public data FoldedBindOutcome [copy] {
+    status: u64;
+    matched_dependencies: u64;
+    has_folded_target: bool;
+}
+
+public machine empty_body_binding(
+) -> BodyBindingPair {
+    BodyBindingPair { boundary_id: 0u64, machine_id: 0u64 }
+}
+
+public machine body_binding_eq(
+    left: BodyBindingPair,
+    right: BodyBindingPair
+) -> bool {
+    left.boundary_id == right.boundary_id && left.machine_id == right.machine_id
+}
+
+public machine body_binding_lt(
+    left: BodyBindingPair,
+    right: BodyBindingPair
+) -> bool {
+    match left.boundary_id != right.boundary_id {
+        true -> left.boundary_id < right.boundary_id,
+        false -> left.machine_id < right.machine_id
+    }
+}
+
+// 1:1 with `FoldedTargetProgram::close` custody checks.
+public machine validate_folded_target_close(
+    input: FoldedCloseInput
+) -> u64 {
+    match input.already_has_folded_target || input.has_optimizations {
+        true -> FOLD_ERR_NOT_UNBOUND_PORTABLE,
+        false ->
+            match !input.folded_closure_valid {
+                true -> FOLD_ERR_INVALID_CLOSURE,
+                false ->
+                    match input.has_publication_metadata && input.has_accepted_evidence && !input.accepted_matches_published {
+                        true -> FOLD_ERR_EVIDENCE_MISMATCH,
+                        false ->
+                            match input.has_accepted_evidence && !input.evidence_module_matches {
+                                true -> FOLD_ERR_EVIDENCE_WRONG_MODULE,
+                                false -> FOLD_OK
+                            }
+                    }
+            }
+    }
+}
+
+// 1:1 with `FoldedEntryReach::capture` entry/shared-library root gate:
+// accepts an explicit target entry contract, or (when no entry contracts exist)
+// at least one executable machine body; refuses declaration-only modules.
+public machine classify_folded_entry_capture(
+    has_target_entry_contract: bool,
+    entry_contracts_empty: bool,
+    executable_machine_count: u64
+) -> u64 {
+    match has_target_entry_contract {
+        true -> CAPTURE_OK_ENTRY_CONTRACT,
+        false ->
+            match entry_contracts_empty && executable_machine_count > 0u64 {
+                true -> CAPTURE_OK_SHARED_EXECUTABLE_BODIES,
+                false -> CAPTURE_ERR_NO_ENTRY
+            }
+    }
+}
+
+// Sort and deduplicate `(boundary_id, machine_id)` pairs into `out`.
+public machine normalize_body_bindings(
+    input: @[BodyBindingPair],
+    count: u64,
+    out: @mutable [BodyBindingPair]
+) -> u64
+    requires count <= input.length && count <= out.length
+    ensures result <= count
+{
+    insert_all(input, count, 0u64, 0u64, out)
+
+    machine find_insert_pos(
+        out: @[BodyBindingPair],
+        len: u64,
+        item: BodyBindingPair,
+        idx: u64
+    ) -> u64
+        requires len <= out.length && idx <= len
+        ensures result <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> len,
+            true ->
+                match body_binding_lt(out[idx], item) {
+                    true -> find_insert_pos(out, len, item, idx + 1u64),
+                    false -> idx
+                }
+        }
+    }
+
+    machine shift_right(
+        out: @mutable [BodyBindingPair],
+        pos: u64,
+        cursor: u64
+    )
+        requires pos <= cursor && cursor < out.length
+        terminates by cursor - pos
+    {
+        transition cursor > pos {
+            false -> {},
+            true -> {
+                out[cursor] = out[cursor - 1u64];
+                shift_right(out, pos, cursor - 1u64)
+            }
+        }
+    }
+
+    machine insert_all(
+        input: @[BodyBindingPair],
+        count: u64,
+        idx: u64,
+        out_len: u64,
+        out: @mutable [BodyBindingPair]
+    ) -> u64
+        requires count <= input.length && count <= out.length && idx <= count && out_len <= idx
+        ensures result <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> out_len,
+            true -> {
+                let item: BodyBindingPair = input[idx];
+                let pos: u64 = find_insert_pos(out, out_len, item, 0u64);
+                let is_dup: bool = pos < out_len && body_binding_eq(out[pos], item);
+                match is_dup {
+                    true -> insert_all(input, count, idx + 1u64, out_len, out),
+                    false -> {
+                        shift_right(out, pos, out_len);
+                        out[pos] = item;
+                        insert_all(input, count, idx + 1u64, out_len + 1u64, out)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine body_bindings_equal(
+    left: @[BodyBindingPair],
+    left_len: u64,
+    right: @[BodyBindingPair],
+    right_len: u64
+) -> bool
+    requires left_len <= left.length && right_len <= right.length
+{
+    match left_len != right_len {
+        true -> false,
+        false -> cmp_loop(left, right, left_len, 0u64)
+    }
+
+    machine cmp_loop(
+        left: @[BodyBindingPair],
+        right: @[BodyBindingPair],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= left.length && len <= right.length && idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> true,
+            true ->
+                match body_binding_eq(left[idx], right[idx]) {
+                    false -> false,
+                    true -> cmp_loop(left, right, len, idx + 1u64)
+                }
+        }
+    }
+}
+
+// 1:1 with `FoldedEntryReach::bind` + `folded_dependencies_for_rows`.
+public machine validate_folded_dependencies(
+    program_matches: bool,
+    target_matches: bool,
+    expected_target_hash: u64,
+    has_scalar_applications: bool,
+    has_applications: bool,
+    rows: @[FoldedCandidateRow],
+    row_count: u64,
+    reached_boundaries: @[u64],
+    reached_count: u64
+) -> FoldedBindOutcome
+    requires row_count <= rows.length && reached_count <= reached_boundaries.length
+{
+    match !program_matches || !target_matches {
+        true -> FoldedBindOutcome {
+                status: FOLD_ERR_PROGRAM_OR_TARGET_MISMATCH,
+                matched_dependencies: 0u64,
+                has_folded_target: false
+            },
+        false ->
+            match !has_scalar_applications {
+                true -> FoldedBindOutcome {
+                        status: FOLD_OK,
+                        matched_dependencies: 0u64,
+                        has_folded_target: false
+                    },
+                false -> scan_rows(expected_target_hash, has_applications, rows, row_count, reached_boundaries, reached_count, 0u64, 0u64)
+            }
+    }
+
+    machine contains_boundary(
+        reached: @[u64],
+        count: u64,
+        boundary_id: u64,
+        idx: u64
+    ) -> bool
+        requires count <= reached.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> false,
+            true ->
+                match reached[idx] == boundary_id {
+                    true -> true,
+                    false -> contains_boundary(reached, count, boundary_id, idx + 1u64)
+                }
+        }
+    }
+
+    machine scan_rows(
+        expected_target_hash: u64,
+        has_applications: bool,
+        rows: @[FoldedCandidateRow],
+        row_count: u64,
+        reached: @[u64],
+        reached_count: u64,
+        idx: u64,
+        matched: u64
+    ) -> FoldedBindOutcome
+        requires row_count <= rows.length && reached_count <= reached.length && idx <= row_count && matched <= idx
+        terminates by row_count - idx
+    {
+        transition idx < row_count {
+            false ->
+                match has_applications && matched > 0u64 {
+                    true -> FoldedBindOutcome {
+                            status: FOLD_ERR_NOT_UNBOUND_PORTABLE,
+                            matched_dependencies: matched,
+                            has_folded_target: false
+                        },
+                    false -> FoldedBindOutcome {
+                            status: FOLD_OK,
+                            matched_dependencies: matched,
+                            has_folded_target: matched > 0u64
+                        }
+                },
+            true -> {
+                let row: FoldedCandidateRow = rows[idx];
+                match row.plan_target_hash == 0u64 {
+                    true -> FoldedBindOutcome {
+                            status: FOLD_ERR_MISSING_PLAN_TARGET,
+                            matched_dependencies: matched,
+                            has_folded_target: false
+                        },
+                    false ->
+                        match row.plan_target_hash != expected_target_hash {
+                            true -> FoldedBindOutcome {
+                                    status: FOLD_ERR_WRONG_PLAN_TARGET,
+                                    matched_dependencies: matched,
+                                    has_folded_target: false
+                                },
+                            false -> {
+                                let inc: u64 = match reached_count > 0u64 && contains_boundary(reached, reached_count, row.boundary_id, 0u64) {
+                                    true -> 1u64,
+                                    false -> 0u64
+                                };
+                                scan_rows(expected_target_hash, has_applications, rows, row_count, reached, reached_count, idx + 1u64, matched + inc)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
