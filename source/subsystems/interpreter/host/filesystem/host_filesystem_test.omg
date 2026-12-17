@@ -713,3 +713,162 @@ public machine test_windows_contracts_handles_and_mapped()
     );
     require_true(close_fail_outcome.status == |win_mapped|::WIN_CALL_ERR_HANDLE_EXHAUSTED);
 }
+
+public machine test_confined_mapped_posix_admission_and_errno_cell()
+    satisfies InterpreterHostFilesystemTests::run
+    crashes? Trap
+{
+    let priv_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_PRIVATE, false);
+    let mapped_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_MAPPED, false);
+    let unprovided_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_UNPROVIDED, false);
+    let streams_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_STANDARD_STREAMS_ONLY, false);
+    let host_ns_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_HOST_NAMESPACE, false);
+    let host_dir_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_HOST_DIRECTORY, true);
+
+    // Invocation-scoped posix_errno cell availability across policies and host profiles.
+    require_true(|fs_core|::has_posix_errno_cell(priv_policy, |fs_core|::TARGET_LINUX_X64));
+    require_true(|fs_core|::has_posix_errno_cell(priv_policy, |fs_core|::TARGET_WINDOWS_X64));
+    require_true(|fs_core|::has_posix_errno_cell(mapped_policy, |fs_core|::TARGET_LINUX_X64));
+    require_true(|fs_core|::has_posix_errno_cell(mapped_policy, |fs_core|::TARGET_LINUX_ARM64));
+    require_true(|fs_core|::has_posix_errno_cell(mapped_policy, |fs_core|::TARGET_MACOS_ARM64));
+    require_true(|fs_core|::has_posix_errno_cell(mapped_policy, |fs_core|::TARGET_MACOS_X64));
+    require_true(!|fs_core|::has_posix_errno_cell(mapped_policy, |fs_core|::TARGET_WINDOWS_X64));
+    require_true(!|fs_core|::has_posix_errno_cell(mapped_policy, |fs_core|::TARGET_OTHER));
+    require_true(!|fs_core|::has_posix_errno_cell(unprovided_policy, |fs_core|::TARGET_LINUX_X64));
+    require_true(!|fs_core|::has_posix_errno_cell(streams_policy, |fs_core|::TARGET_LINUX_X64));
+    require_true(!|fs_core|::has_posix_errno_cell(host_ns_policy, |fs_core|::TARGET_LINUX_X64));
+    require_true(!|fs_core|::has_posix_errno_cell(host_dir_policy, |fs_core|::TARGET_LINUX_X64));
+
+    let libc_name: [u8; 9] = "libc.so.6";
+    let sym_realpath: [u8; 8] = "realpath";
+    let sym_errno_loc: [u8; 16] = "__errno_location";
+    let ver_23: [u8; 9] = "GLIBC_2.3";
+    let ver_225: [u8; 11] = "GLIBC_2.2.5";
+    let ver_217: [u8; 10] = "GLIBC_2.17";
+    let libsys: [u8; 26] = "/usr/lib/libSystem.B.dylib";
+    let sym_darwin_err: [u8; 8] = "___error";
+    let sym_darwin_rp: [u8; 9] = "_realpath";
+    let empty_ver: [u8; 0] = [];
+
+    // Positive twins: matching-host mapped Linux x64 and arm64 admit versioned realpath and __errno_location.
+    let mapped_x64_rp: |fs_priv|::PrivatePosixSelection = |fs_priv|::select_confined_posix_import(
+        mapped_policy,
+        |fs_core|::TARGET_LINUX_X64,
+        |fs_core|::TARGET_LINUX_X64,
+        @libc_name[..],
+        @sym_realpath[..],
+        @ver_23[..]
+    );
+    require_true(mapped_x64_rp.matched && mapped_x64_rp.operation == |fs_priv|::PRIVATE_POSIX_OP_REALPATH_LINUX && !mapped_x64_rp.is_darwin);
+
+    let mapped_x64_err: |fs_priv|::PrivatePosixSelection = |fs_priv|::select_confined_posix_import(
+        mapped_policy,
+        |fs_core|::TARGET_LINUX_X64,
+        |fs_core|::TARGET_LINUX_X64,
+        @libc_name[..],
+        @sym_errno_loc[..],
+        @ver_225[..]
+    );
+    require_true(mapped_x64_err.matched && mapped_x64_err.operation == |fs_priv|::PRIVATE_POSIX_OP_ERRNO && mapped_x64_err.is_errno_reference);
+
+    let mapped_arm_rp: |fs_priv|::PrivatePosixSelection = |fs_priv|::select_confined_posix_import(
+        mapped_policy,
+        |fs_core|::TARGET_LINUX_ARM64,
+        |fs_core|::TARGET_LINUX_ARM64,
+        @libc_name[..],
+        @sym_realpath[..],
+        @ver_217[..]
+    );
+    require_true(mapped_arm_rp.matched && mapped_arm_rp.operation == |fs_priv|::PRIVATE_POSIX_OP_REALPATH_LINUX);
+
+    let mapped_arm_err: |fs_priv|::PrivatePosixSelection = |fs_priv|::select_confined_posix_import(
+        mapped_policy,
+        |fs_core|::TARGET_LINUX_ARM64,
+        |fs_core|::TARGET_LINUX_ARM64,
+        @libc_name[..],
+        @sym_errno_loc[..],
+        @ver_217[..]
+    );
+    require_true(mapped_arm_err.matched && mapped_arm_err.operation == |fs_priv|::PRIVATE_POSIX_OP_ERRNO);
+
+    let mapped_rp_admit: |fs_priv|::PrivatePosixAdmissionResult = |fs_priv|::admit_private_posix_import(
+        mapped_x64_rp,
+        0u64,
+        2u64,
+        false,
+        true,
+        true,
+        |fs_core|::NAMESPACE_STATUS_OK
+    );
+    require_true(mapped_rp_admit.status == |fs_priv|::PRIVATE_POSIX_ADMIT_OK && mapped_rp_admit.confined && mapped_rp_admit.captured_count == 2u64);
+
+    // Negative twins: cross-arch/cross-OS mapped Linux, mapped Darwin, unmapped/host-namespace, and wrong glibc version are refused.
+    require_true(!|fs_priv|::select_confined_posix_import(
+        mapped_policy,
+        |fs_core|::TARGET_LINUX_X64,
+        |fs_core|::TARGET_LINUX_ARM64,
+        @libc_name[..],
+        @sym_realpath[..],
+        @ver_23[..]
+    ).matched);
+    require_true(!|fs_priv|::select_confined_posix_import(
+        mapped_policy,
+        |fs_core|::TARGET_LINUX_X64,
+        |fs_core|::TARGET_MACOS_ARM64,
+        @libc_name[..],
+        @sym_errno_loc[..],
+        @ver_225[..]
+    ).matched);
+    require_true(!|fs_priv|::select_confined_posix_import(
+        mapped_policy,
+        |fs_core|::TARGET_MACOS_ARM64,
+        |fs_core|::TARGET_MACOS_ARM64,
+        @libsys[..],
+        @sym_darwin_err[..],
+        @empty_ver[..]
+    ).matched);
+    require_true(!|fs_priv|::select_confined_posix_import(
+        mapped_policy,
+        |fs_core|::TARGET_MACOS_ARM64,
+        |fs_core|::TARGET_MACOS_ARM64,
+        @libsys[..],
+        @sym_darwin_rp[..],
+        @empty_ver[..]
+    ).matched);
+    require_true(!|fs_priv|::select_confined_posix_import(
+        host_ns_policy,
+        |fs_core|::TARGET_LINUX_X64,
+        |fs_core|::TARGET_LINUX_X64,
+        @libc_name[..],
+        @sym_realpath[..],
+        @ver_23[..]
+    ).matched);
+    require_true(!|fs_priv|::select_confined_posix_import(
+        mapped_policy,
+        |fs_core|::TARGET_LINUX_X64,
+        |fs_core|::TARGET_LINUX_X64,
+        @libc_name[..],
+        @sym_realpath[..],
+        @ver_217[..]
+    ).matched);
+
+    // Private namespace still admits Darwin symbols regardless of host profile.
+    let priv_darwin_rp: |fs_priv|::PrivatePosixSelection = |fs_priv|::select_confined_posix_import(
+        priv_policy,
+        |fs_core|::TARGET_MACOS_ARM64,
+        |fs_core|::TARGET_LINUX_X64,
+        @libsys[..],
+        @sym_darwin_rp[..],
+        @empty_ver[..]
+    );
+    require_true(priv_darwin_rp.matched && priv_darwin_rp.operation == |fs_priv|::PRIVATE_POSIX_OP_REALPATH_DARWIN);
+
+    // Dispatch gating mirrors `ConfinedPosixLibcImport::handle_effect_with_buffers`.
+    require_true(|fs_priv|::can_dispatch_confined_posix_op(mapped_policy, |fs_core|::TARGET_LINUX_X64, |fs_priv|::PRIVATE_POSIX_OP_ERRNO));
+    require_true(|fs_priv|::can_dispatch_confined_posix_op(mapped_policy, |fs_core|::TARGET_LINUX_ARM64, |fs_priv|::PRIVATE_POSIX_OP_REALPATH_LINUX));
+    require_true(!|fs_priv|::can_dispatch_confined_posix_op(mapped_policy, |fs_core|::TARGET_MACOS_ARM64, |fs_priv|::PRIVATE_POSIX_OP_REALPATH_LINUX));
+    require_true(!|fs_priv|::can_dispatch_confined_posix_op(mapped_policy, |fs_core|::TARGET_LINUX_X64, |fs_priv|::PRIVATE_POSIX_OP_REALPATH_DARWIN));
+    require_true(!|fs_priv|::can_dispatch_confined_posix_op(mapped_policy, |fs_core|::TARGET_LINUX_X64, |fs_priv|::PRIVATE_POSIX_OP_DARWIN_OPEN));
+    require_true(|fs_priv|::can_dispatch_confined_posix_op(priv_policy, |fs_core|::TARGET_LINUX_X64, |fs_priv|::PRIVATE_POSIX_OP_DARWIN_OPEN));
+    require_true(!|fs_priv|::can_dispatch_confined_posix_op(priv_policy, |fs_core|::TARGET_LINUX_X64, |fs_priv|::PRIVATE_POSIX_OP_NONE));
+}
