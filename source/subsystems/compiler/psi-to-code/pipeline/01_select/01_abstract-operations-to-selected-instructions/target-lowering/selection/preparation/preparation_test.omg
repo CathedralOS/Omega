@@ -3877,3 +3877,248 @@ public machine test_unbounded_csr_shared_borrow_escape_analysis(
         }
     }
 }
+
+public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
+    test_buffers: @mutable PreparationTestBuffers
+)
+    satisfies PreparationTests::run
+    crashes? Trap
+{
+    // 1. Unbounded Kahn aggregate worklist past the 256-candidate ceiling:
+    //    300-candidate chain 0 -> 1 -> ... -> 299 where candidate 150 is ineligible
+    //    (blocks 150..299, resolves 0..149 = 150 candidates). Then make 150 eligible -> all 300 resolve.
+    mutable dep_edges: [|source_publication|::AggregateDependencyEdge; 299];
+    mutable eligible: [bool; 300];
+    fill_kahn_chain(@mutable dep_edges[..], @mutable eligible[..], 0u64);
+    eligible[150u64] = false;
+
+    mutable w_offsets: [u32; 301];
+    mutable w_cands: [u32; 299];
+    mutable rem_deps: [u32; 300];
+    mutable r_queue: [u32; 300];
+    mutable resolved: [bool; 300];
+
+    let partial_count: u64 = |source_publication|::resolve_constant_aggregate_kahn_worklist_csr(
+        300u64,
+        @dep_edges[..],
+        299u64,
+        @eligible[..],
+        @mutable w_offsets[..],
+        @mutable w_cands[..],
+        @mutable rem_deps[..],
+        @mutable r_queue[..],
+        @mutable resolved[..]
+    );
+    require_true(partial_count == 150u64 && resolved[0u64] && resolved[149u64] && !resolved[150u64] && !resolved[299u64]);
+
+    eligible[150u64] = true;
+    let full_count: u64 = |source_publication|::resolve_constant_aggregate_kahn_worklist_csr(
+        300u64,
+        @dep_edges[..],
+        299u64,
+        @eligible[..],
+        @mutable w_offsets[..],
+        @mutable w_cands[..],
+        @mutable rem_deps[..],
+        @mutable r_queue[..],
+        @mutable resolved[..]
+    );
+    require_true(full_count == 300u64 && resolved[0u64] && resolved[150u64] && resolved[299u64]);
+
+    // Fail-closed negative twin: OOB edge endpoint returns 0.
+    dep_edges[10u64].waiter_candidate = 300u64;
+    require_true(|source_publication|::resolve_constant_aggregate_kahn_worklist_csr(
+        300u64,
+        @dep_edges[..],
+        299u64,
+        @eligible[..],
+        @mutable w_offsets[..],
+        @mutable w_cands[..],
+        @mutable rem_deps[..],
+        @mutable r_queue[..],
+        @mutable resolved[..]
+    ) == 0u64);
+
+    // 2. Unbounded read-only alias closure past the 256-place & 64-machine ceilings:
+    //    280 places chained via shared-borrow alias transfers 0 -> 1 -> ... -> 279,
+    //    plus a call event on place 279 passing to machine 75 (an 80-machine escape table!).
+    mutable events: [|source_publication|::PlaceUseEvent; 280];
+    fill_alias_chain(@mutable events[..], 0u64);
+    events[279u64] = |source_publication|::PlaceUseEvent {
+        event_kind: 6u8,
+        operation_index: 500u64,
+        place_identifier: 279u32,
+        has_target_place: false,
+        target_place: 0u32,
+        access_is_shared: true,
+        access_is_mutable_borrow: false,
+        target_is_shared_borrow: false,
+        target_is_arrival_parameter: false,
+        store_is_vacant_whole_owned_transfer: false,
+        callee_is_known_machine: true,
+        callee_index: 75u64
+    };
+
+    mutable esc_machines: [bool; 80];
+    mutable ret_machines: [bool; 80];
+    mutable pe_offsets: [u32; 281];
+    mutable pe_indices: [u32; 560];
+    mutable al_offsets: [u32; 281];
+    mutable al_targets: [u32; 280];
+    mutable is_alias: [bool; 280];
+    mutable ev_touched: [bool; 280];
+    mutable touched_ev: [u32; 280];
+    mutable bfs_q: [u32; 280];
+
+    // Positive: callee machine 75 does not escape -> entire 280-place alias closure is read-only.
+    require_true(|source_publication|::verify_read_only_alias_closure_csr(
+        0u32,
+        false,
+        1u64,
+        70u64,
+        false,
+        280u64,
+        @events[..],
+        280u64,
+        80u64,
+        @esc_machines[..],
+        @ret_machines[..],
+        @mutable pe_offsets[..],
+        @mutable pe_indices[..],
+        @mutable al_offsets[..],
+        @mutable al_targets[..],
+        @mutable is_alias[..],
+        @mutable ev_touched[..],
+        @mutable touched_ev[..],
+        @mutable bfs_q[..]
+    ));
+    require_true(is_alias[0u64] && is_alias[140u64] && is_alias[279u64]);
+
+    // Negative twin 1: marking machine 75 escaping rejects read-only pooling via 280-hop alias chain.
+    esc_machines[75u64] = true;
+    require_true(!|source_publication|::verify_read_only_alias_closure_csr(
+        0u32,
+        false,
+        1u64,
+        70u64,
+        false,
+        280u64,
+        @events[..],
+        280u64,
+        80u64,
+        @esc_machines[..],
+        @ret_machines[..],
+        @mutable pe_offsets[..],
+        @mutable pe_indices[..],
+        @mutable al_offsets[..],
+        @mutable al_targets[..],
+        @mutable is_alias[..],
+        @mutable ev_touched[..],
+        @mutable touched_ev[..],
+        @mutable bfs_q[..]
+    ));
+    esc_machines[75u64] = false;
+
+    // Negative twin 2: callee_index >= machine_count (80) fails closed.
+    events[279u64].callee_index = 80u64;
+    require_true(!|source_publication|::verify_read_only_alias_closure_csr(
+        0u32,
+        false,
+        1u64,
+        70u64,
+        false,
+        280u64,
+        @events[..],
+        280u64,
+        80u64,
+        @esc_machines[..],
+        @ret_machines[..],
+        @mutable pe_offsets[..],
+        @mutable pe_indices[..],
+        @mutable al_offsets[..],
+        @mutable al_targets[..],
+        @mutable is_alias[..],
+        @mutable ev_touched[..],
+        @mutable touched_ev[..],
+        @mutable bfs_q[..]
+    ));
+
+    // Negative twin 3: returning a shared borrow from machine 70 when ret_machines[70] is true fails closed.
+    events[279u64].event_kind = 9u8;
+    ret_machines[70u64] = true;
+    require_true(!|source_publication|::verify_read_only_alias_closure_csr(
+        0u32,
+        false,
+        1u64,
+        70u64,
+        true,
+        280u64,
+        @events[..],
+        280u64,
+        80u64,
+        @esc_machines[..],
+        @ret_machines[..],
+        @mutable pe_offsets[..],
+        @mutable pe_indices[..],
+        @mutable al_offsets[..],
+        @mutable al_targets[..],
+        @mutable is_alias[..],
+        @mutable ev_touched[..],
+        @mutable touched_ev[..],
+        @mutable bfs_q[..]
+    ));
+
+    test_buffers.dominator_masks[0u64] = 300u64;
+
+    machine fill_kahn_chain(
+        edges: @mutable [|source_publication|::AggregateDependencyEdge],
+        elig: @mutable [bool],
+        idx: u64
+    )
+        requires edges.length == 299u64 && elig.length == 300u64 && idx <= 300u64
+        terminates by 300u64 - idx
+    {
+        transition idx < 300u64 {
+            false -> {},
+            true -> {
+                elig[idx] = true;
+                match idx < 299u64 {
+                    true -> {
+                        edges[idx] = |source_publication|::AggregateDependencyEdge { producer_candidate: idx, waiter_candidate: idx + 1u64 };
+                    },
+                    false -> {}
+                };
+                fill_kahn_chain(edges, elig, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_alias_chain(
+        buf: @mutable [|source_publication|::PlaceUseEvent],
+        idx: u64
+    )
+        requires buf.length == 280u64 && idx <= 279u64
+        terminates by 279u64 - idx
+    {
+        transition idx < 279u64 {
+            false -> {},
+            true -> {
+                buf[idx] = |source_publication|::PlaceUseEvent {
+                    event_kind: 1u8,
+                    operation_index: 10u64 + idx,
+                    place_identifier: idx as u32,
+                    has_target_place: true,
+                    target_place: (idx + 1u64) as u32,
+                    access_is_shared: true,
+                    access_is_mutable_borrow: false,
+                    target_is_shared_borrow: true,
+                    target_is_arrival_parameter: false,
+                    store_is_vacant_whole_owned_transfer: false,
+                    callee_is_known_machine: false,
+                    callee_index: 0u64
+                };
+                fill_alias_chain(buf, idx + 1u64)
+            }
+        }
+    }
+}

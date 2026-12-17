@@ -2935,3 +2935,934 @@ public machine analyze_shared_borrow_escapes_csr(
         }
     }
 }
+
+// =========================================================================
+// Unbounded flat-u32 CSR `resolve_constant_aggregate_kahn_worklist_csr`
+// (1:1 mirror of `publication.rs::constant_aggregate_literals`, removing the
+// 256-candidate ceiling and compacting CSR/worklist arrays from u64 to u32).
+// =========================================================================
+
+machine kahn_u32_zero_slice(
+    items: @mutable [u32],
+    limit_count: u64,
+    idx: u64
+)
+    requires limit_count <= items.length && idx <= limit_count
+    terminates by limit_count - idx
+{
+    transition idx < limit_count {
+        false -> {},
+        true -> {
+            items[idx] = 0u32;
+            kahn_u32_zero_slice(items, limit_count, idx + 1u64)
+        }
+    }
+}
+
+machine kahn_u32_prefix_sum(
+    offsets: @mutable [u32],
+    count: u64,
+    max_total: u64,
+    idx: u64,
+    running_sum: u64
+) -> bool
+    requires count < offsets.length && count <= 4294967294u64 && max_total <= 4294967294u64
+    requires idx <= count && running_sum <= max_total
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {
+            offsets[count] = running_sum as u32;
+            true
+        },
+        true -> {
+            let delta: u64 = offsets[idx + 1u64] as u64;
+            transition delta <= max_total - running_sum {
+                false -> false,
+                true -> {
+                    let next_sum: u64 = running_sum + delta;
+                    offsets[idx] = running_sum as u32;
+                    kahn_u32_prefix_sum(offsets, count, max_total, idx + 1u64, next_sum)
+                }
+            }
+        }
+    }
+}
+
+machine kahn_u32_restore_offsets(
+    offsets: @mutable [u32],
+    cursor: u64
+)
+    requires cursor < offsets.length
+    terminates by cursor
+{
+    transition cursor > 0u64 {
+        false -> {
+            offsets[0u64] = 0u32;
+        },
+        true -> {
+            offsets[cursor] = offsets[cursor - 1u64];
+            kahn_u32_restore_offsets(offsets, cursor - 1u64)
+        }
+    }
+}
+
+public machine resolve_constant_aggregate_kahn_worklist_csr(
+    candidate_count: u64,
+    dep_edges: @[AggregateDependencyEdge],
+    dep_edge_count: u64,
+    candidate_eligible: @[bool],
+    waiter_offsets: @mutable [u32],
+    waiter_candidates: @mutable [u32],
+    remaining_deps: @mutable [u32],
+    ready_queue: @mutable [u32],
+    resolved_flags: @mutable [bool]
+) -> u64
+    ensures result <= candidate_count
+{
+    transition candidate_count <= 4294967294u64 && dep_edge_count <= 4294967294u64 && dep_edge_count <= dep_edges.length && candidate_count <= candidate_eligible.length
+            && candidate_count < waiter_offsets.length && dep_edge_count <= waiter_candidates.length && candidate_count <= remaining_deps.length
+            && candidate_count <= ready_queue.length && candidate_count <= resolved_flags.length {
+        false -> 0u64,
+        true -> {
+            kahn_u32_zero_slice(waiter_offsets, candidate_count + 1u64, 0u64);
+            kahn_u32_zero_slice(remaining_deps, candidate_count, 0u64);
+            escape_fill_bool_loop(resolved_flags, candidate_count, false, 0u64);
+            transition count_dep_edges_u32(candidate_count, dep_edges, dep_edge_count, waiter_offsets, remaining_deps, 0u64) {
+                false -> 0u64,
+                true -> {
+                    transition kahn_u32_prefix_sum(waiter_offsets, candidate_count, dep_edge_count, 0u64, 0u64) {
+                        false -> 0u64,
+                        true -> {
+                            transition fill_waiter_csr_u32(candidate_count, dep_edges, dep_edge_count, waiter_offsets, waiter_candidates, 0u64) {
+                                false -> 0u64,
+                                true -> {
+                                    kahn_u32_restore_offsets(waiter_offsets, candidate_count);
+                                    let initial_tail: u64 = seed_ready_u32(candidate_count, @remaining_deps[..], ready_queue, 0u64, 0u64);
+                                    let drained: CsrScanStep = drain_ready_u32(
+                                        candidate_count,
+                                        candidate_eligible,
+                                        @waiter_offsets[..],
+                                        @waiter_candidates[..],
+                                        remaining_deps,
+                                        ready_queue,
+                                        resolved_flags,
+                                        0u64,
+                                        initial_tail,
+                                        0u64,
+                                        candidate_count + 1u64
+                                    );
+                                    transition drained.ok && drained.count <= candidate_count {
+                                        true -> drained.count,
+                                        false -> {
+                                            escape_fill_bool_loop(resolved_flags, candidate_count, false, 0u64);
+                                            0u64
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_dep_edges_u32(
+        c_count: u64,
+        edges: @[AggregateDependencyEdge],
+        e_count: u64,
+        offsets: @mutable [u32],
+        rem_deps: @mutable [u32],
+        cursor: u64
+    ) -> bool
+        requires c_count <= 4294967294u64 && e_count <= 4294967294u64 && e_count <= edges.length && cursor <= e_count
+        requires c_count < offsets.length && c_count <= rem_deps.length
+        terminates by e_count - cursor
+    {
+        transition cursor < e_count {
+            false -> true,
+            true -> {
+                let edge: AggregateDependencyEdge = edges[cursor];
+                transition edge.producer_candidate < c_count && edge.waiter_candidate < c_count {
+                    false -> false,
+                    true -> {
+                        let count_slot: u64 = edge.producer_candidate + 1u64;
+                        let cur_off: u64 = offsets[count_slot] as u64;
+                        let cur_dep: u64 = rem_deps[edge.waiter_candidate] as u64;
+                        transition cur_off < e_count && cur_dep < e_count {
+                            false -> false,
+                            true -> {
+                                offsets[count_slot] = (cur_off + 1u64) as u32;
+                                rem_deps[edge.waiter_candidate] = (cur_dep + 1u64) as u32;
+                                count_dep_edges_u32(c_count, edges, e_count, offsets, rem_deps, cursor + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_waiter_csr_u32(
+        c_count: u64,
+        edges: @[AggregateDependencyEdge],
+        e_count: u64,
+        cursors: @mutable [u32],
+        waiters: @mutable [u32],
+        cursor: u64
+    ) -> bool
+        requires c_count <= 4294967294u64 && e_count <= 4294967294u64 && e_count <= edges.length && cursor <= e_count
+        requires c_count < cursors.length && e_count <= waiters.length
+        terminates by e_count - cursor
+    {
+        transition cursor < e_count {
+            false -> true,
+            true -> {
+                let edge: AggregateDependencyEdge = edges[cursor];
+                transition edge.producer_candidate < c_count && edge.waiter_candidate < c_count {
+                    false -> false,
+                    true -> {
+                        let write_pos: u64 = cursors[edge.producer_candidate] as u64;
+                        transition write_pos < e_count {
+                            false -> false,
+                            true -> {
+                                waiters[write_pos] = edge.waiter_candidate as u32;
+                                cursors[edge.producer_candidate] = (write_pos + 1u64) as u32;
+                                fill_waiter_csr_u32(c_count, edges, e_count, cursors, waiters, cursor + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine seed_ready_u32(
+        c_count: u64,
+        rem_deps: @[u32],
+        queue: @mutable [u32],
+        cand_index: u64,
+        tail: u64
+    ) -> u64
+        requires c_count <= 4294967294u64 && c_count <= rem_deps.length && c_count <= queue.length
+        requires cand_index <= c_count && tail <= cand_index
+        ensures result <= c_count
+        terminates by c_count - cand_index
+    {
+        transition cand_index < c_count {
+            false -> tail,
+            true ->
+                match rem_deps[cand_index] == 0u32 {
+                    true -> {
+                        queue[tail] = cand_index as u32;
+                        seed_ready_u32(c_count, rem_deps, queue, cand_index + 1u64, tail + 1u64)
+                    },
+                    false -> seed_ready_u32(c_count, rem_deps, queue, cand_index + 1u64, tail)
+                }
+        }
+    }
+
+    machine notify_waiters_u32(
+        c_count: u64,
+        waiters: @[u32],
+        pos: u64,
+        end_pos: u64,
+        rem_deps: @mutable [u32],
+        queue: @mutable [u32],
+        tail: u64
+    ) -> CsrScanStep
+        requires c_count <= 4294967294u64 && c_count <= rem_deps.length && c_count <= queue.length
+        requires end_pos <= waiters.length && pos <= end_pos && tail <= queue.length
+        terminates by end_pos - pos
+    {
+        transition pos < end_pos {
+            false -> CsrScanStep { ok: true, count: tail },
+            true -> {
+                let waiter_u32: u32 = waiters[pos];
+                let waiter_idx: u64 = waiter_u32 as u64;
+                transition waiter_idx < c_count {
+                    false -> CsrScanStep { ok: false, count: 0u64 },
+                    true -> {
+                        let cur_dep: u32 = rem_deps[waiter_idx];
+                        transition cur_dep > 0u32 {
+                            false -> CsrScanStep { ok: false, count: 0u64 },
+                            true -> {
+                                let decremented: u32 = cur_dep - 1u32;
+                                rem_deps[waiter_idx] = decremented;
+                                transition decremented == 0u32 {
+                                    false -> notify_waiters_u32(c_count, waiters, pos + 1u64, end_pos, rem_deps, queue, tail),
+                                    true -> {
+                                        transition tail < queue.length {
+                                            false -> CsrScanStep { ok: false, count: 0u64 },
+                                            true -> {
+                                                queue[tail] = waiter_u32;
+                                                notify_waiters_u32(c_count, waiters, pos + 1u64, end_pos, rem_deps, queue, tail + 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine drain_ready_u32(
+        c_count: u64,
+        eligible: @[bool],
+        offsets: @[u32],
+        waiters: @[u32],
+        rem_deps: @mutable [u32],
+        queue: @mutable [u32],
+        resolved: @mutable [bool],
+        head: u64,
+        tail: u64,
+        resolved_count: u64,
+        budget: u64
+    ) -> CsrScanStep
+        requires c_count <= 4294967294u64 && c_count <= eligible.length && c_count < offsets.length
+        requires c_count <= rem_deps.length && c_count <= queue.length && c_count <= resolved.length
+        requires head <= tail && tail <= queue.length && resolved_count <= c_count
+        terminates by budget
+    {
+        transition head >= tail {
+            true -> CsrScanStep { ok: true, count: resolved_count },
+            false -> {
+                transition budget == 0u64 {
+                    true -> CsrScanStep { ok: false, count: 0u64 },
+                    false -> {
+                        let cand_idx: u64 = queue[head] as u64;
+                        transition cand_idx < c_count {
+                            false -> CsrScanStep { ok: false, count: 0u64 },
+                            true -> {
+                                transition eligible[cand_idx] && !resolved[cand_idx] {
+                                    false ->
+                                        drain_ready_u32(
+                                            c_count,
+                                            eligible,
+                                            offsets,
+                                            waiters,
+                                            rem_deps,
+                                            queue,
+                                            resolved,
+                                            head + 1u64,
+                                            tail,
+                                            resolved_count,
+                                            budget - 1u64
+                                        ),
+                                    true -> {
+                                        transition resolved_count < c_count {
+                                            false -> CsrScanStep { ok: false, count: 0u64 },
+                                            true -> {
+                                                resolved[cand_idx] = true;
+                                                let w_start: u64 = offsets[cand_idx] as u64;
+                                                let w_end: u64 = offsets[cand_idx + 1u64] as u64;
+                                                transition w_start <= w_end && w_end <= waiters.length {
+                                                    false -> CsrScanStep { ok: false, count: 0u64 },
+                                                    true -> {
+                                                        let step: CsrScanStep = notify_waiters_u32(c_count, waiters, w_start, w_end, rem_deps, queue, tail);
+                                                        transition step.ok && head + 1u64 <= step.count && step.count <= queue.length {
+                                                            false -> CsrScanStep { ok: false, count: 0u64 },
+                                                            true ->
+                                                                drain_ready_u32(
+                                                                    c_count,
+                                                                    eligible,
+                                                                    offsets,
+                                                                    waiters,
+                                                                    rem_deps,
+                                                                    queue,
+                                                                    resolved,
+                                                                    head + 1u64,
+                                                                    step.count,
+                                                                    resolved_count + 1u64,
+                                                                    budget - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Unbounded flat-u32 CSR `verify_read_only_alias_closure_csr`
+// (1:1 mirror of `publication.rs::ReadOnlyAliasIndex`, removing the
+// 256-place / 512-event / 64-machine bitmask ceilings and directly consuming
+// `escaping_machines` / `returned_borrow_machines` from `analyze_shared_borrow_escapes_csr`).
+// =========================================================================
+
+public machine verify_read_only_alias_closure_csr(
+    root_place: u32,
+    is_arrival_parameter: bool,
+    owner_operation_index: u64,
+    current_machine_index: u64,
+    returns_shared_borrow: bool,
+    place_count: u64,
+    events: @[PlaceUseEvent],
+    event_count: u64,
+    machine_count: u64,
+    escaping_machines: @[bool],
+    returned_borrow_machines: @[bool],
+    place_event_offsets: @mutable [u32],
+    place_event_indices: @mutable [u32],
+    alias_edge_offsets: @mutable [u32],
+    alias_edge_targets: @mutable [u32],
+    is_alias: @mutable [bool],
+    event_touched: @mutable [bool],
+    touched_events: @mutable [u32],
+    bfs_queue: @mutable [u32]
+) -> bool {
+    let root_index: u64 = root_place as u64;
+    let max_ev_deg: u64 = match event_count <= 2147483647u64 {
+        true -> event_count + event_count,
+        false -> 0u64
+    };
+    transition !is_arrival_parameter && place_count > 0u64 && root_index < place_count && place_count <= 4294967294u64 && event_count <= 2147483647u64
+            && max_ev_deg <= 4294967294u64 && event_count <= events.length && machine_count <= escaping_machines.length && machine_count <= returned_borrow_machines.length
+            && place_count < place_event_offsets.length && place_count < alias_edge_offsets.length && max_ev_deg <= place_event_indices.length
+            && event_count <= alias_edge_targets.length && place_count <= is_alias.length && event_count <= event_touched.length && event_count <= touched_events.length
+            && place_count <= bfs_queue.length {
+        false -> false,
+        true -> {
+            kahn_u32_zero_slice(place_event_offsets, place_count + 1u64, 0u64);
+            kahn_u32_zero_slice(alias_edge_offsets, place_count + 1u64, 0u64);
+            escape_fill_bool_loop(is_alias, place_count, false, 0u64);
+            escape_fill_bool_loop(event_touched, event_count, false, 0u64);
+            transition count_alias_csr_u32(events, event_count, max_ev_deg, place_count, place_event_offsets, alias_edge_offsets, 0u64) {
+                false -> false,
+                true -> {
+                    transition kahn_u32_prefix_sum(place_event_offsets, place_count, max_ev_deg, 0u64, 0u64) {
+                        false -> false,
+                        true -> {
+                            transition kahn_u32_prefix_sum(alias_edge_offsets, place_count, event_count, 0u64, 0u64) {
+                                false -> false,
+                                true -> {
+                                    transition fill_alias_csr_u32(
+                                            events,
+                                            event_count,
+                                            max_ev_deg,
+                                            place_count,
+                                            place_event_offsets,
+                                            place_event_indices,
+                                            alias_edge_offsets,
+                                            alias_edge_targets,
+                                            0u64
+                                        ) {
+                                        false -> false,
+                                        true -> {
+                                            kahn_u32_restore_offsets(place_event_offsets, place_count);
+                                            kahn_u32_restore_offsets(alias_edge_offsets, place_count);
+                                            is_alias[root_index] = true;
+                                            bfs_queue[0u64] = root_place;
+                                            let bfs: CsrScanStep = run_alias_bfs_u32(
+                                                place_count,
+                                                event_count,
+                                                @place_event_offsets[..],
+                                                @place_event_indices[..],
+                                                @alias_edge_offsets[..],
+                                                @alias_edge_targets[..],
+                                                is_alias,
+                                                event_touched,
+                                                touched_events,
+                                                bfs_queue,
+                                                0u64,
+                                                1u64,
+                                                0u64,
+                                                place_count + 1u64
+                                            );
+                                            transition bfs.ok && bfs.count <= touched_events.length {
+                                                false -> false,
+                                                true ->
+                                                    verify_touched_events_u32(
+                                                        owner_operation_index,
+                                                        current_machine_index,
+                                                        returns_shared_borrow,
+                                                        place_count,
+                                                        events,
+                                                        event_count,
+                                                        machine_count,
+                                                        escaping_machines,
+                                                        returned_borrow_machines,
+                                                        @is_alias[..],
+                                                        @touched_events[..],
+                                                        bfs.count,
+                                                        0u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_valid_alias_transfer_u32(
+        event: PlaceUseEvent
+    ) -> bool {
+        match event.event_kind {
+            1u8 -> event.has_target_place && event.access_is_shared && event.target_is_shared_borrow,
+            2u8 -> event.has_target_place && event.access_is_shared && event.target_is_shared_borrow && event.target_is_arrival_parameter,
+            10u8 -> event.has_target_place && event.store_is_vacant_whole_owned_transfer,
+            _ -> false
+        }
+    }
+
+    machine count_alias_csr_u32(
+        use_events: @[PlaceUseEvent],
+        e_count: u64,
+        max_ev_deg: u64,
+        p_count: u64,
+        ev_offsets: @mutable [u32],
+        al_offsets: @mutable [u32],
+        cursor: u64
+    ) -> bool
+        requires p_count <= 4294967294u64 && e_count <= 2147483647u64 && max_ev_deg <= 4294967294u64
+        requires e_count <= use_events.length && cursor <= e_count
+        requires p_count < ev_offsets.length && p_count < al_offsets.length
+        terminates by e_count - cursor
+    {
+        transition cursor < e_count {
+            false -> true,
+            true -> {
+                let ev: PlaceUseEvent = use_events[cursor];
+                let src_idx: u64 = ev.place_identifier as u64;
+                let dst_idx: u64 = ev.target_place as u64;
+                let src_ok: bool = match src_idx < p_count {
+                    false -> true,
+                    true -> {
+                        let count_slot: u64 = src_idx + 1u64;
+                        let cur: u64 = ev_offsets[count_slot] as u64;
+                        match cur < max_ev_deg {
+                            false -> false,
+                            true -> {
+                                ev_offsets[count_slot] = (cur + 1u64) as u32;
+                                true
+                            }
+                        }
+                    }
+                };
+                let dst_ok: bool = match src_ok {
+                    false -> false,
+                    true ->
+                        match ev.has_target_place && dst_idx < p_count && dst_idx != src_idx {
+                            false -> true,
+                            true -> {
+                                let count_slot: u64 = dst_idx + 1u64;
+                                let cur: u64 = ev_offsets[count_slot] as u64;
+                                match cur < max_ev_deg {
+                                    false -> false,
+                                    true -> {
+                                        ev_offsets[count_slot] = (cur + 1u64) as u32;
+                                        true
+                                    }
+                                }
+                            }
+                        }
+                };
+                let al_ok: bool = match dst_ok {
+                    false -> false,
+                    true ->
+                        match src_idx < p_count && dst_idx < p_count && is_valid_alias_transfer_u32(ev) {
+                            false -> true,
+                            true -> {
+                                let count_slot: u64 = src_idx + 1u64;
+                                let cur: u64 = al_offsets[count_slot] as u64;
+                                match cur < e_count {
+                                    false -> false,
+                                    true -> {
+                                        al_offsets[count_slot] = (cur + 1u64) as u32;
+                                        true
+                                    }
+                                }
+                            }
+                        }
+                };
+                match al_ok {
+                    false -> false,
+                    true -> count_alias_csr_u32(use_events, e_count, max_ev_deg, p_count, ev_offsets, al_offsets, cursor + 1u64)
+                }
+            }
+        }
+    }
+
+    machine fill_alias_csr_u32(
+        use_events: @[PlaceUseEvent],
+        e_count: u64,
+        max_ev_deg: u64,
+        p_count: u64,
+        ev_cursors: @mutable [u32],
+        ev_indices: @mutable [u32],
+        al_cursors: @mutable [u32],
+        al_targets: @mutable [u32],
+        cursor: u64
+    ) -> bool
+        requires p_count <= 4294967294u64 && e_count <= 2147483647u64 && max_ev_deg <= 4294967294u64
+        requires e_count <= use_events.length && cursor <= e_count
+        requires p_count < ev_cursors.length && p_count < al_cursors.length
+        requires max_ev_deg <= ev_indices.length && e_count <= al_targets.length
+        terminates by e_count - cursor
+    {
+        transition cursor < e_count {
+            false -> true,
+            true -> {
+                let ev: PlaceUseEvent = use_events[cursor];
+                let src_idx: u64 = ev.place_identifier as u64;
+                let dst_idx: u64 = ev.target_place as u64;
+                let src_ok: bool = match src_idx < p_count {
+                    false -> true,
+                    true -> {
+                        let write_pos: u64 = ev_cursors[src_idx] as u64;
+                        match write_pos < max_ev_deg {
+                            false -> false,
+                            true -> {
+                                ev_indices[write_pos] = cursor as u32;
+                                ev_cursors[src_idx] = (write_pos + 1u64) as u32;
+                                true
+                            }
+                        }
+                    }
+                };
+                let dst_ok: bool = match src_ok {
+                    false -> false,
+                    true ->
+                        match ev.has_target_place && dst_idx < p_count && dst_idx != src_idx {
+                            false -> true,
+                            true -> {
+                                let write_pos: u64 = ev_cursors[dst_idx] as u64;
+                                match write_pos < max_ev_deg {
+                                    false -> false,
+                                    true -> {
+                                        ev_indices[write_pos] = cursor as u32;
+                                        ev_cursors[dst_idx] = (write_pos + 1u64) as u32;
+                                        true
+                                    }
+                                }
+                            }
+                        }
+                };
+                let al_ok: bool = match dst_ok {
+                    false -> false,
+                    true ->
+                        match src_idx < p_count && dst_idx < p_count && is_valid_alias_transfer_u32(ev) {
+                            false -> true,
+                            true -> {
+                                let write_pos: u64 = al_cursors[src_idx] as u64;
+                                match write_pos < e_count {
+                                    false -> false,
+                                    true -> {
+                                        al_targets[write_pos] = dst_idx as u32;
+                                        al_cursors[src_idx] = (write_pos + 1u64) as u32;
+                                        true
+                                    }
+                                }
+                            }
+                        }
+                };
+                match al_ok {
+                    false -> false,
+                    true -> fill_alias_csr_u32(use_events, e_count, max_ev_deg, p_count, ev_cursors, ev_indices, al_cursors, al_targets, cursor + 1u64)
+                }
+            }
+        }
+    }
+
+    machine collect_incident_events_u32(
+        e_count: u64,
+        ev_indices: @[u32],
+        pos: u64,
+        end_pos: u64,
+        ev_touched: @mutable [bool],
+        touched_out: @mutable [u32],
+        touched_len: u64
+    ) -> CsrScanStep
+        requires e_count <= ev_touched.length && e_count <= touched_out.length
+        requires end_pos <= ev_indices.length && pos <= end_pos && touched_len <= touched_out.length
+        terminates by end_pos - pos
+    {
+        transition pos < end_pos {
+            false -> CsrScanStep { ok: true, count: touched_len },
+            true -> {
+                let ev_u32: u32 = ev_indices[pos];
+                let ev_idx: u64 = ev_u32 as u64;
+                transition ev_idx < e_count {
+                    false -> CsrScanStep { ok: false, count: 0u64 },
+                    true -> {
+                        transition ev_touched[ev_idx] {
+                            true -> collect_incident_events_u32(e_count, ev_indices, pos + 1u64, end_pos, ev_touched, touched_out, touched_len),
+                            false -> {
+                                transition touched_len < touched_out.length {
+                                    false -> CsrScanStep { ok: false, count: 0u64 },
+                                    true -> {
+                                        ev_touched[ev_idx] = true;
+                                        touched_out[touched_len] = ev_u32;
+                                        collect_incident_events_u32(e_count, ev_indices, pos + 1u64, end_pos, ev_touched, touched_out, touched_len + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine enqueue_alias_neighbors_u32(
+        p_count: u64,
+        al_targets: @[u32],
+        pos: u64,
+        end_pos: u64,
+        alias_flags: @mutable [bool],
+        queue: @mutable [u32],
+        tail: u64
+    ) -> CsrScanStep
+        requires p_count <= alias_flags.length && p_count <= queue.length
+        requires end_pos <= al_targets.length && pos <= end_pos && tail <= queue.length
+        terminates by end_pos - pos
+    {
+        transition pos < end_pos {
+            false -> CsrScanStep { ok: true, count: tail },
+            true -> {
+                let target_u32: u32 = al_targets[pos];
+                let target_idx: u64 = target_u32 as u64;
+                transition target_idx < p_count {
+                    false -> CsrScanStep { ok: false, count: 0u64 },
+                    true -> {
+                        transition alias_flags[target_idx] {
+                            true -> enqueue_alias_neighbors_u32(p_count, al_targets, pos + 1u64, end_pos, alias_flags, queue, tail),
+                            false -> {
+                                transition tail < queue.length {
+                                    false -> CsrScanStep { ok: false, count: 0u64 },
+                                    true -> {
+                                        alias_flags[target_idx] = true;
+                                        queue[tail] = target_u32;
+                                        enqueue_alias_neighbors_u32(p_count, al_targets, pos + 1u64, end_pos, alias_flags, queue, tail + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_alias_bfs_u32(
+        p_count: u64,
+        e_count: u64,
+        ev_offsets: @[u32],
+        ev_indices: @[u32],
+        al_offsets: @[u32],
+        al_targets: @[u32],
+        alias_flags: @mutable [bool],
+        ev_touched: @mutable [bool],
+        touched_out: @mutable [u32],
+        queue: @mutable [u32],
+        head: u64,
+        tail: u64,
+        touched_len: u64,
+        budget: u64
+    ) -> CsrScanStep
+        requires p_count <= 4294967294u64 && p_count < ev_offsets.length && p_count < al_offsets.length
+        requires p_count <= alias_flags.length && p_count <= queue.length
+        requires e_count <= ev_touched.length && e_count <= touched_out.length
+        requires head <= tail && tail <= queue.length && touched_len <= touched_out.length
+        terminates by budget
+    {
+        transition head >= tail {
+            true -> CsrScanStep { ok: true, count: touched_len },
+            false -> {
+                transition budget == 0u64 {
+                    true -> CsrScanStep { ok: false, count: 0u64 },
+                    false -> {
+                        let place_idx: u64 = queue[head] as u64;
+                        transition place_idx < p_count {
+                            false -> CsrScanStep { ok: false, count: 0u64 },
+                            true -> {
+                                let ev_start: u64 = ev_offsets[place_idx] as u64;
+                                let ev_end: u64 = ev_offsets[place_idx + 1u64] as u64;
+                                transition ev_start <= ev_end && ev_end <= ev_indices.length {
+                                    false -> CsrScanStep { ok: false, count: 0u64 },
+                                    true -> {
+                                        let ev_step: CsrScanStep = collect_incident_events_u32(
+                                            e_count,
+                                            ev_indices,
+                                            ev_start,
+                                            ev_end,
+                                            ev_touched,
+                                            touched_out,
+                                            touched_len
+                                        );
+                                        let al_start: u64 = al_offsets[place_idx] as u64;
+                                        let al_end: u64 = al_offsets[place_idx + 1u64] as u64;
+                                        transition ev_step.ok && al_start <= al_end && al_end <= al_targets.length {
+                                            false -> CsrScanStep { ok: false, count: 0u64 },
+                                            true -> {
+                                                let al_step: CsrScanStep = enqueue_alias_neighbors_u32(
+                                                    p_count,
+                                                    al_targets,
+                                                    al_start,
+                                                    al_end,
+                                                    alias_flags,
+                                                    queue,
+                                                    tail
+                                                );
+                                                transition al_step.ok && ev_step.count <= touched_out.length && head + 1u64 <= al_step.count && al_step.count <= queue.length {
+                                                    false -> CsrScanStep { ok: false, count: 0u64 },
+                                                    true ->
+                                                        run_alias_bfs_u32(
+                                                            p_count,
+                                                            e_count,
+                                                            ev_offsets,
+                                                            ev_indices,
+                                                            al_offsets,
+                                                            al_targets,
+                                                            alias_flags,
+                                                            ev_touched,
+                                                            touched_out,
+                                                            queue,
+                                                            head + 1u64,
+                                                            al_step.count,
+                                                            ev_step.count,
+                                                            budget - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_single_event_unbounded(
+        owner_op: u64,
+        cur_machine: u64,
+        ret_shared_borrow: bool,
+        p_count: u64,
+        ev: PlaceUseEvent,
+        m_count: u64,
+        esc_machines: @[bool],
+        ret_machines: @[bool],
+        alias_flags: @[bool]
+    ) -> bool
+        requires p_count <= alias_flags.length && m_count <= esc_machines.length && m_count <= ret_machines.length
+    {
+        let src_idx: u64 = ev.place_identifier as u64;
+        let dst_idx: u64 = ev.target_place as u64;
+        let src_is_alias: bool = src_idx < p_count && alias_flags[src_idx];
+        let dst_is_alias: bool = ev.has_target_place && dst_idx < p_count && alias_flags[dst_idx];
+        match ev.event_kind {
+            0u8 -> !(src_is_alias && !ev.access_is_shared),
+            1u8 ->
+                match src_is_alias {
+                    true -> ev.has_target_place && dst_idx < p_count && ev.access_is_shared && ev.target_is_shared_borrow,
+                    false -> !dst_is_alias
+                },
+            2u8 ->
+                match src_is_alias {
+                    true -> ev.has_target_place && dst_idx < p_count && ev.access_is_shared && ev.target_is_shared_borrow && ev.target_is_arrival_parameter,
+                    false -> !dst_is_alias
+                },
+            3u8 -> !src_is_alias,
+            4u8 -> !(src_is_alias || dst_is_alias),
+            5u8 -> !(ev.operation_index != owner_op && src_is_alias),
+            6u8 -> {
+                let callee_escapes: bool = !ev.callee_is_known_machine || ev.callee_index >= m_count || esc_machines[ev.callee_index];
+                !(dst_is_alias || (src_is_alias && (!ev.access_is_shared || callee_escapes)))
+            },
+            7u8 -> !(src_is_alias || dst_is_alias),
+            8u8 -> !src_is_alias,
+            9u8 -> {
+                let return_escapes: bool = cur_machine >= m_count || ret_machines[cur_machine];
+                !(src_is_alias && ret_shared_borrow && return_escapes)
+            },
+            10u8 ->
+                match src_is_alias && ev.store_is_vacant_whole_owned_transfer {
+                    true -> ev.has_target_place && dst_idx < p_count,
+                    false -> !(dst_is_alias || (src_is_alias && ev.access_is_mutable_borrow))
+                },
+            _ -> !(src_is_alias || dst_is_alias)
+        }
+    }
+
+    machine verify_touched_events_u32(
+        owner_op: u64,
+        cur_machine: u64,
+        ret_shared_borrow: bool,
+        p_count: u64,
+        use_events: @[PlaceUseEvent],
+        e_count: u64,
+        m_count: u64,
+        esc_machines: @[bool],
+        ret_machines: @[bool],
+        alias_flags: @[bool],
+        touched_list: @[u32],
+        touched_count: u64,
+        cursor: u64
+    ) -> bool
+        requires p_count <= alias_flags.length && e_count <= use_events.length
+        requires m_count <= esc_machines.length && m_count <= ret_machines.length
+        requires touched_count <= touched_list.length && cursor <= touched_count
+        terminates by touched_count - cursor
+    {
+        transition cursor < touched_count {
+            false -> true,
+            true -> {
+                let ev_idx: u64 = touched_list[cursor] as u64;
+                match ev_idx < e_count && ev_idx < use_events.length {
+                    false -> false,
+                    true ->
+                        match verify_single_event_unbounded(
+                                owner_op,
+                                cur_machine,
+                                ret_shared_borrow,
+                                p_count,
+                                use_events[ev_idx],
+                                m_count,
+                                esc_machines,
+                                ret_machines,
+                                alias_flags
+                            ) {
+                            false -> false,
+                            true ->
+                                verify_touched_events_u32(
+                                    owner_op,
+                                    cur_machine,
+                                    ret_shared_borrow,
+                                    p_count,
+                                    use_events,
+                                    e_count,
+                                    m_count,
+                                    esc_machines,
+                                    ret_machines,
+                                    alias_flags,
+                                    touched_list,
+                                    touched_count,
+                                    cursor + 1u64
+                                )
+                        }
+                }
+            }
+        }
+    }
+}
