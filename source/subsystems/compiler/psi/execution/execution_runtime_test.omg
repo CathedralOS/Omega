@@ -2,6 +2,11 @@ use contracts.omg as ct;
 use packages.omg as pkg;
 use suspension.omg as susp;
 use unoptimized_behavior.omg as unob;
+use callable_reach.omg as cr;
+use callable_values.omg as cv;
+use roots.omg as rt;
+use static_reach_and_activation.omg as sra;
+use psi_execution_entrypoints.omg as exec_ep;
 
 public trait PsiExecutionRuntimeTests {
     machine run()
@@ -359,4 +364,62 @@ public machine unoptimized_behavior_and_task_activation_test()
     expect(|unob|::activation_origin_storage(origin_ok) == |unob|::ACTIVATION_STORAGE_SPLIT);
     expect(|unob|::prepared_activation_matches_binding(origin_ok, binding_ok));
     expect(!|unob|::prepared_activation_matches_binding(origin_ok, binding_wrong_storage));
+}
+
+public machine test_wired_all_psi_execution_entrypoints()
+    satisfies PsiExecutionRuntimeTests::run
+    crashes? Trap
+{
+    let emp: |cr|::CallableValuePossibilities = |exec_ep|::exec_possibilities_empty();
+    expect(|cr|::possibilities_is_bottom(emp));
+    let empty_cv: [|cv|::TerminalCallableContract; 0] = [];
+    expect(|exec_ep|::exec_catalog_contract_index(@empty_cv[..], 0u64, 1u32) == |cv|::CATALOG_NOT_FOUND);
+    let empty_ct: [|ct|::DeclarationContractRow; 0] = [];
+    expect(|exec_ep|::exec_find_declaration_contract(@empty_ct[..], 0u64, 1u64) == 0u64);
+    let empty_sc: [|pkg|::TerminalPackageSchema; 0] = [];
+    let empty_op: [|pkg|::TerminalPackageOpening; 0] = [];
+    let empty_wp: [u64; 0] = [];
+    mutable out_w: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    expect(|exec_ep|::exec_collect_abstract_witnesses(@empty_sc[..], 0u64, @empty_op[..], 0u64, @empty_wp[..], @mutable out_w[..]) == 0u64);
+    let empty_m: [|rt|::ModuleMachineEntry; 0] = [];
+    let nres: |rt|::NominalResolveResult = |exec_ep|::exec_nominal_root_resolve(@empty_m[..], 0u64, 0u64);
+    expect(nres.status == |rt|::NOMINAL_MISSING_DECL);
+    let nres_mult: |rt|::NominalResolveResult = |exec_ep|::exec_nominal_root_resolve(@empty_m[..], 0u64, 99u64);
+    expect(nres_mult.status == |rt|::NOMINAL_MULTIPLICITY && nres_mult.multiplicity == 0u64);
+    let hdr_ok: |sra|::ExecutionDeclarationsHeader = |sra|::ExecutionDeclarationsHeader {
+        callable_count: 1u32,
+        package_count: 0u32,
+        unoptimized_behavior_count: 0u32,
+        declaration_contract_count: 0u32,
+        suspension_call_plan_count: 0u32,
+        suspension_call_site_count: 0u32,
+        suspension_call_plans_len: 0u32,
+        task_activation_demand_count: 0u32
+    };
+    expect(|exec_ep|::exec_declarations_consistent(hdr_ok));
+    let plan: |susp|::SuspensionCallPlan = |susp|::SuspensionCallPlan {
+        operation: 0u64,
+        crossing: 0u64,
+        target_kind: |susp|::TARGET_KIND_MACHINE,
+        target_a: 1u64,
+        target_b: 0u64,
+        live_value_count: 0u32,
+        live_start: 0u64,
+        live_len: 0u64,
+        loan_paths_start: 0u64,
+        loan_paths_len: 0u64,
+        loans_start: 0u64,
+        loans_len: 0u64
+    };
+    let empty_lv: [|susp|::SuspensionLiveValue; 0] = [];
+    let empty_ln: [|susp|::SuspensionLoanRow; 0] = [];
+    let empty_sg: [|susp|::SuspensionPathSegment; 0] = [];
+    expect(|exec_ep|::exec_collect_plan_value_ids(plan, @empty_lv[..], @empty_ln[..], @empty_sg[..], @mutable out_w[..]) == 0u64);
+    let orig: |unob|::ActivationOriginSummary = |unob|::ActivationOriginSummary {
+        origin_kind: |unob|::ACTIVATION_ORIGIN_CALLER,
+        storage: |unob|::ACTIVATION_STORAGE_FIXED,
+        preparation_boundary: 0u64,
+        entry_machine: 1u64
+    };
+    expect(|exec_ep|::exec_activation_origin_storage(orig) == |unob|::ACTIVATION_STORAGE_FIXED);
 }

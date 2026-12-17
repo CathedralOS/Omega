@@ -7,6 +7,7 @@ use scalar_applications.omg as sa;
 use entry_checks.omg as ec;
 use observations.omg as obs;
 use completion.omg as comp;
+use scalar_applications_entrypoints.omg as sa_ep;
 
 public trait PsiScalarApplicationsTests {
     machine run()
@@ -672,4 +673,53 @@ machine push_unique_sequence(
             push_unique_sequence(state, items, overflow_slots, source, source_index + 1u64)
         }
     }
+}
+
+public machine test_wired_all_scalar_applications_entrypoints()
+    satisfies PsiScalarApplicationsTests::run
+    crashes? Trap
+{
+    let empty_sigs: [|abi|::CallingAbiSignatureRow; 0] = [];
+    let empty_ext: [u64; 0] = [];
+    mutable demand: |abi|::CallingAbiStorageDemand;
+    require_true(|sa_ep|::sa_new_calling_abi_storage_demand(1u64, 2u64, 3u64, 4u64, @empty_sigs[..], @empty_ext[..], @mutable demand) == |abi|::ABI_ERR_NO_CANONICAL_DECLARATION);
+    mutable closure: |comp|::ScalarClosureState;
+    require_true(|sa_ep|::sa_init_closure(10u64, 20u64, |comp|::CLOSURE_KIND_SOURCE, false, 0u64, 0u64, 0u64, 0u64, @mutable closure) == |comp|::COMP_OK);
+    let s_ok: [u64; 3] = [1u64, 3u64, 9u64];
+    let s_bad: [u64; 3] = [1u64, 9u64, 3u64];
+    require_true(|sa_ep|::sa_is_sorted_u64(@s_ok[..]));
+    require_true(!|sa_ep|::sa_is_sorted_u64(@s_bad[..]));
+    let r1: |ec|::ObservationRef = |ec|::ObservationRef {
+        kind: |ec|::OBS_APPLICATION,
+        application_id: 1u64,
+        machine_id: 0u64,
+        result_value_id: 0u64,
+        scalar_type_tag: 0u8
+    };
+    let r2: |ec|::ObservationRef = |ec|::ObservationRef {
+        kind: |ec|::OBS_APPLICATION,
+        application_id: 2u64,
+        machine_id: 0u64,
+        result_value_id: 0u64,
+        scalar_type_tag: 0u8
+    };
+    require_true(|sa_ep|::sa_obs_eq(r1, r1));
+    require_true(!|sa_ep|::sa_obs_eq(r1, r2));
+    mutable ibuf: [u8; 16];
+    let ienc: |idb|::EncodeIdentityResult = |sa_ep|::sa_encode_integer_type_key(
+        @mutable ibuf[..],
+        0u64,
+        |idb|::IntegerTypeKey {
+            sign: |idb|::INT_SIGN_UNSIGNED,
+            width_kind: |idb|::INT_WIDTH_FIXED,
+            width_bits: 64u16,
+            param_id: 0u32
+        }
+    );
+    require_true(ienc.ok && ienc.next_offset > 0u64);
+    mutable ostate: |obs|::ScalarObservationsState;
+    require_true(|sa_ep|::sa_init_observations(10u64, 20u64, false, 0u64, 0u64, 20u64, false, 0u64, false, 0u64, false, 0u64, @mutable ostate) == |obs|::OBS_OK);
+    mutable completed: |sa|::CompletedScalarConditions;
+    require_true(|sa_ep|::sa_build_completed_scalar_conditions(@s_ok[..], @empty_ext[..], @empty_ext[..], @mutable completed));
+    require_true(completed.range_count == 3u64);
 }

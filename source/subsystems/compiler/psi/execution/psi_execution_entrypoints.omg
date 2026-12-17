@@ -1,0 +1,88 @@
+// Package facade wiring all 8 canonical `psi_execution` modules:
+// `callable_reach`, `callable_values`, `contracts`, `packages`, `roots`,
+// `static_reach_and_activation`, `suspension`, and `unoptimized_behavior`.
+
+use callable_reach.omg as cr;
+use callable_values.omg as cv;
+use contracts.omg as ct;
+use packages.omg as pkg;
+use roots.omg as rt;
+use static_reach_and_activation.omg as sra;
+use suspension.omg as susp;
+use unoptimized_behavior.omg as unob;
+
+public machine exec_possibilities_empty(
+) -> |cr|::CallableValuePossibilities {
+    |cr|::possibilities_empty()
+}
+
+public machine exec_catalog_contract_index(
+    contracts: @[|cv|::TerminalCallableContract],
+    len: u64,
+    id: u32
+) -> u64
+    requires len <= contracts.length
+{
+    |cv|::catalog_contract_index(contracts, len, id)
+}
+
+public machine exec_find_declaration_contract(
+    contracts: @[|ct|::DeclarationContractRow],
+    len: u64,
+    target_id: u64
+) -> u64
+    requires len <= contracts.length
+{
+    |ct|::find_declaration_contract(contracts, len, target_id)
+}
+
+public machine exec_collect_abstract_witnesses(
+    schemas: @[|pkg|::TerminalPackageSchema],
+    schemas_len: u64,
+    openings: @[|pkg|::TerminalPackageOpening],
+    openings_len: u64,
+    witness_pool: @[u64],
+    out: @mutable [u64]
+) -> u64
+    requires schemas_len <= schemas.length
+    requires openings_len <= openings.length
+{
+    |pkg|::collect_abstract_witnesses(schemas, schemas_len, openings, openings_len, witness_pool, out)
+}
+
+public machine exec_nominal_root_resolve(
+    machines: @[|rt|::ModuleMachineEntry],
+    machines_count: u64,
+    target_hash: u64
+) -> |rt|::NominalResolveResult
+    requires machines_count <= machines.length
+{
+    |rt|::nominal_root_resolve(machines, machines_count, target_hash)
+}
+
+public machine exec_declarations_consistent(
+    h: |sra|::ExecutionDeclarationsHeader
+) -> bool {
+    |sra|::execution_declarations_consistent(h)
+}
+
+public machine exec_collect_plan_value_ids(
+    plan: |susp|::SuspensionCallPlan,
+    lives: @[|susp|::SuspensionLiveValue],
+    loans: @[|susp|::SuspensionLoanRow],
+    segments: @[|susp|::SuspensionPathSegment],
+    out: @mutable [u64]
+) -> u64
+    requires plan.live_start <= lives.length
+    requires plan.live_len <= lives.length - plan.live_start
+    requires plan.loans_start <= loans.length
+    requires plan.loans_len <= loans.length - plan.loans_start
+{
+    |susp|::collect_plan_value_ids(plan, lives, loans, segments, out)
+}
+
+public machine exec_activation_origin_storage(
+    origin: |unob|::ActivationOriginSummary
+) -> u8 {
+    |unob|::activation_origin_storage(origin)
+}
