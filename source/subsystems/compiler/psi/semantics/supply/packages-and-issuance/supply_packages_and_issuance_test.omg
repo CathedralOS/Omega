@@ -1,5 +1,6 @@
 use domain_issuance_and_conservation.omg as dic;
 use package_requirements_and_owned.omg as pro;
+use supply_packages_and_issuance_entrypoints.omg as entrypoints;
 
 public trait SupplyPackagesAndIssuanceTests {
     machine run()
@@ -213,4 +214,18 @@ public machine test_owned_origin_chain_and_cycle()
             }
         }
     }
+}
+
+public machine test_wired_all_supply_packages_and_issuance_entrypoints()
+    satisfies SupplyPackagesAndIssuanceTests::run
+    crashes? Trap
+{
+    let empty_routes: [|dic|::IssuerRouteCheck; 0] = [];
+    assert_true(|entrypoints|::supply_packages_excludes_machine(true, @empty_routes[..], 0u64));
+    assert_true(!|entrypoints|::supply_packages_excludes_machine(false, @empty_routes[..], 0u64));
+
+    let f1: [u64; 2] = [10u64, 20u64];
+    let f2: [u64; 2] = [10u64, 21u64];
+    assert_true(|entrypoints|::supply_packages_fields_are_identical(@f1[..], 2u64, @f1[..], 2u64));
+    assert_true(!|entrypoints|::supply_packages_fields_are_identical(@f1[..], 2u64, @f2[..], 2u64));
 }

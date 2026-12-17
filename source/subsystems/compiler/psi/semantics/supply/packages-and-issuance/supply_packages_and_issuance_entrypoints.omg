@@ -1,0 +1,53 @@
+// Canonical package entrypoint facade for supply/packages-and-issuance.
+// Wires domain_issuance_and_conservation and package_requirements_and_owned through one package boundary.
+
+use domain_issuance_and_conservation.omg as issuance;
+use package_requirements_and_owned.omg as requirements;
+
+public machine supply_packages_excludes_machine(
+    has_checked_declaration: bool,
+    routes: @[|issuance|::IssuerRouteCheck],
+    len: u64
+) -> bool
+    requires len <= routes.length
+{
+    |issuance|::excludes_machine(has_checked_declaration, routes, len)
+}
+
+public machine supply_packages_validate_formal_places_mapping(
+    rows: @[|issuance|::FormalParamRow],
+    len: u64,
+    result_place: u64,
+    boundary_result_type: u64,
+    actual_result_type: u64
+) -> u64
+    requires len <= rows.length
+{
+    |issuance|::validate_formal_places_mapping(rows, len, result_place, boundary_result_type, actual_result_type)
+}
+
+public machine supply_packages_fields_are_identical(
+    public_fields: @[u64],
+    pub_len: u64,
+    supplied_fields: @[u64],
+    sup_len: u64
+) -> bool
+    requires pub_len <= public_fields.length
+    requires sup_len <= supplied_fields.length
+{
+    |requirements|::fields_are_identical(public_fields, pub_len, supplied_fields, sup_len)
+}
+
+public machine supply_packages_remap_self_field_id(
+    root_place: u64,
+    field_id: u64,
+    public_fields: @[u64],
+    pub_len: u64,
+    supplied_fields: @[u64],
+    sup_len: u64
+) -> u64
+    requires pub_len <= public_fields.length
+    requires sup_len <= supplied_fields.length
+{
+    |requirements|::remap_self_field_id(root_place, field_id, public_fields, pub_len, supplied_fields, sup_len)
+}

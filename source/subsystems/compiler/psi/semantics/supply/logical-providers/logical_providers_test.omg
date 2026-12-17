@@ -1,5 +1,6 @@
 use logical_providers.omg as lp;
 use conservation.omg as cons;
+use logical_providers_entrypoints.omg as entrypoints;
 
 public trait PsiSemanticsLogicalProvidersTests {
     machine run()
@@ -473,4 +474,20 @@ public machine fail_closed_unsorted_ranges_and_atomic_conservation_test()
     let g: [|cons|::ConservationClause; 1] = [|cons|::ConservationClause { left_place: 20u32, right_place: 30u32 }];
     let e: [|cons|::ConservationClause; 1] = [|cons|::ConservationClause { left_place: 200u32, right_place: 300u32 }];
     expect(|cons|::match_declared_guarantees(@g[..], 1u64, @unsorted_maps[..], 2u64, @e[..]) == |cons|::CONS_MISSING_ENSURE);
+}
+
+public machine test_wired_all_logical_providers_entrypoints()
+    satisfies PsiSemanticsLogicalProvidersTests::run
+    crashes? Trap
+{
+    let empty_clauses: [|cons|::ConservationClause; 0] = [];
+    let empty_maps: [|cons|::FormalMapping; 0] = [];
+    expect(|entrypoints|::logical_providers_match_declared_guarantees(@empty_clauses[..], 0u64, @empty_maps[..], 0u64, @empty_clauses[..]) == |cons|::CONS_NO_GUARANTEES);
+
+    let empty_rows: [|lp|::CandidateRow; 0] = [];
+    let rng: |lp|::SliceRange = |entrypoints|::logical_providers_chosen_candidates_range(@empty_rows[..], 1u32, 2u32);
+    expect(rng.begin == 0u64 && rng.end == 0u64);
+
+    let empty_supplies: [|lp|::ExternalSupplyEntry; 0] = [];
+    expect(!|entrypoints|::logical_providers_has_sealed_external_for_choice(@empty_supplies[..], 1u32, 2u32, 3u32));
 }
