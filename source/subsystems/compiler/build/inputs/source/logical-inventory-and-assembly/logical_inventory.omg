@@ -793,16 +793,19 @@ public data SharedInventoryInsertResult [copy] {
     entry_count: u64;
 }
 
-// Mirrors `SourceFileSystem::exclusive_captured_mount` (`#19565`):
+// Mirrors `SourceFileSystem::exclusive_captured_mount_excluding` (`#19965`):
 // routes `directory` to the deepest covering captured mount and returns it iff
-// no distinct nested captured mount exists beneath `directory`.
-public machine find_exclusive_captured_mount(
+// no distinct nested captured mount exists beneath `directory` outside
+// `excluded_paths`.
+public machine find_exclusive_captured_mount_excluding(
     pool: @[u8],
     captures: @[CapturedMountEntry],
     capture_count: u64,
-    directory: TextSpan
+    directory: TextSpan,
+    excluded_paths: @[TextSpan],
+    excluded_count: u64
 ) -> ExclusiveMountResult
-    requires capture_count <= captures.length
+    requires capture_count <= captures.length && excluded_count <= excluded_paths.length
 {
     let empty: ExclusiveMountResult = ExclusiveMountResult {
         found: false,
@@ -817,7 +820,7 @@ public machine find_exclusive_captured_mount(
             transition !best.found {
                 true -> empty,
                 false ->
-                    match has_nested_override(pool, captures, capture_count, directory, best.mount_root, 0u64) {
+                    match has_nested_override(pool, captures, capture_count, directory, best.mount_root, excluded_paths, excluded_count, 0u64) {
                         true -> empty,
                         false -> best
                     }
@@ -856,15 +859,39 @@ public machine find_exclusive_captured_mount(
         }
     }
 
+    machine is_excluded_mount(
+        pool: @[u8],
+        mount_root: TextSpan,
+        excluded: @[TextSpan],
+        excl_count: u64,
+        excl_idx: u64
+    ) -> bool
+        requires excl_count <= excluded.length && excl_idx <= excl_count
+        terminates by excl_count - excl_idx
+    {
+        transition excl_idx == excl_count {
+            true -> false,
+            false -> {
+                let excl: TextSpan = excluded[excl_idx];
+                match span_in_bounds(pool, excl) && span_has_dir_prefix(pool, mount_root, excl) {
+                    true -> true,
+                    false -> is_excluded_mount(pool, mount_root, excluded, excl_count, excl_idx + 1u64)
+                }
+            }
+        }
+    }
+
     machine has_nested_override(
         pool: @[u8],
         caps: @[CapturedMountEntry],
         count: u64,
         dir: TextSpan,
         owner_mount: TextSpan,
+        excluded: @[TextSpan],
+        excl_count: u64,
         idx: u64
     ) -> bool
-        requires count <= caps.length && idx <= count
+        requires count <= caps.length && excl_count <= excluded.length && idx <= count
         terminates by count - idx
     {
         transition idx == count {
@@ -873,13 +900,27 @@ public machine find_exclusive_captured_mount(
                 let cap: CapturedMountEntry = caps[idx];
                 let is_distinct: bool = !spans_equal(pool, cap.mount_root, owner_mount);
                 let nested: bool = is_distinct && span_in_bounds(pool, cap.mount_root) && span_has_dir_prefix(pool, cap.mount_root, dir);
-                match nested {
+                let active_nested: bool = nested && !is_excluded_mount(pool, cap.mount_root, excluded, excl_count, 0u64);
+                match active_nested {
                     true -> true,
-                    false -> has_nested_override(pool, caps, count, dir, owner_mount, idx + 1u64)
+                    false -> has_nested_override(pool, caps, count, dir, owner_mount, excluded, excl_count, idx + 1u64)
                 }
             }
         }
     }
+}
+
+// Mirrors `SourceFileSystem::exclusive_captured_mount` (`#19565` & `#19965`).
+public machine find_exclusive_captured_mount(
+    pool: @[u8],
+    captures: @[CapturedMountEntry],
+    capture_count: u64,
+    directory: TextSpan
+) -> ExclusiveMountResult
+    requires capture_count <= captures.length
+{
+    let no_excluded: [TextSpan; 0] = [];
+    find_exclusive_captured_mount_excluding(pool, captures, capture_count, directory, @no_excluded[..], 0u64)
 }
 
 machine span_slices_equal(

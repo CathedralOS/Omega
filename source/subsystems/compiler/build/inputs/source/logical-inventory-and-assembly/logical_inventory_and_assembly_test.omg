@@ -396,6 +396,57 @@ public machine test_exclusive_captured_mount_and_shared_logical_inventory()
     require_true(!|inv|::can_defer_retained_parse(true, true, false));
 }
 
+// Mirrors Rust `#19965`: `exclusive_captured_mount_excluding` ignores nested
+// sub-mounts covered by `excluded_paths` and refuses unexcluded or partial-name
+// sibling mounts.
+public machine test_exclusive_captured_mount_excluding_nested_submounts()
+    satisfies LogicalInventoryAndAssemblyTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 512];
+    let w_root: PoolWrite = push_str(@mutable pool[..], 0u64, "/workspace");
+    let w_nested: PoolWrite = push_str(@mutable pool[..], w_root.next_offset, "/workspace/nested");
+    let w_deep: PoolWrite = push_str(@mutable pool[..], w_nested.next_offset, "/workspace/sub/child");
+    let w_sub: PoolWrite = push_str(@mutable pool[..], w_deep.next_offset, "/workspace/sub");
+    let w_other: PoolWrite = push_str(@mutable pool[..], w_sub.next_offset, "/workspace/other");
+    let w_partial: PoolWrite = push_str(@mutable pool[..], w_other.next_offset, "/workspace/nest");
+
+    let caps: [|inv|::CapturedMountEntry; 2] = [
+        |inv|::CapturedMountEntry { mount_root: w_root.span, tree_id: 10u64 },
+        |inv|::CapturedMountEntry { mount_root: w_nested.span, tree_id: 20u64 }
+    ];
+
+    // Negative twins: empty exclusion, unrelated path, or non-boundary prefix do not exclude `/workspace/nested`.
+    require_true(!|inv|::find_exclusive_captured_mount(@pool[..], @caps[..], 2u64, w_root.span).found);
+    let excl_other: [|inv|::TextSpan; 1] = [w_other.span];
+    require_true(!|inv|::find_exclusive_captured_mount_excluding(@pool[..], @caps[..], 2u64, w_root.span, @excl_other[..], 1u64).found);
+    let excl_partial: [|inv|::TextSpan; 1] = [w_partial.span];
+    require_true(!|inv|::find_exclusive_captured_mount_excluding(@pool[..], @caps[..], 2u64, w_root.span, @excl_partial[..], 1u64).found);
+
+    // Positive twin: excluding `/workspace/nested` yields the parent's sole captured mount.
+    let excl_nested: [|inv|::TextSpan; 1] = [w_nested.span];
+    let ok_exact: |inv|::ExclusiveMountResult = |inv|::find_exclusive_captured_mount_excluding(@pool[..], @caps[..], 2u64, w_root.span, @excl_nested[..], 1u64);
+    require_true(ok_exact.found && ok_exact.tree_id == 10u64 && |inv|::spans_equal(@pool[..], ok_exact.mount_root, w_root.span));
+
+    // Two nested sub-mounts: excluding only one still refuses; excluding an ancestor directory covers deep child.
+    let three_caps: [|inv|::CapturedMountEntry; 3] = [
+        |inv|::CapturedMountEntry { mount_root: w_root.span, tree_id: 10u64 },
+        |inv|::CapturedMountEntry { mount_root: w_nested.span, tree_id: 20u64 },
+        |inv|::CapturedMountEntry { mount_root: w_deep.span, tree_id: 30u64 }
+    ];
+    require_true(!|inv|::find_exclusive_captured_mount_excluding(@pool[..], @three_caps[..], 3u64, w_root.span, @excl_nested[..], 1u64).found);
+    let excl_both: [|inv|::TextSpan; 2] = [w_nested.span, w_sub.span];
+    let ok_both: |inv|::ExclusiveMountResult = |inv|::find_exclusive_captured_mount_excluding(
+        @pool[..],
+        @three_caps[..],
+        3u64,
+        w_root.span,
+        @excl_both[..],
+        2u64
+    );
+    require_true(ok_both.found && ok_both.tree_id == 10u64 && |inv|::spans_equal(@pool[..], ok_both.mount_root, w_root.span));
+}
+
 data PoolWrite [copy] {
     span: |inv|::TextSpan;
     next_offset: u64;
