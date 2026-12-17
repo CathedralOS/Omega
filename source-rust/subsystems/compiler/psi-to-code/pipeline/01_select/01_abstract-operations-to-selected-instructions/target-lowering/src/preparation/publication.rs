@@ -308,17 +308,17 @@ fn analyze_shared_borrow_escapes(plan: &AbstractOperationPlan) -> SharedBorrowEs
             returned_borrow_escapes: DenseIdSet::new(),
         };
     }
-    let mut machine_to_index: DenseIdMap<MachineId, usize> = DenseIdMap::new();
+    let mut machine_to_index: DenseIdMap<MachineId, u32> = DenseIdMap::new();
     for (function_index, function) in plan.functions.iter().enumerate() {
-        machine_to_index.insert(function.machine, function_index);
+        machine_to_index.insert(function.machine, function_index as u32);
     }
     // Single pass over all operations in the plan to seed directly-escaping
     // machines and extract compact inter-procedural call edges.
     let mut escape_worklist: Vec<MachineId> = Vec::new();
-    let mut reverse_edges: Vec<(usize, MachineId)> = Vec::new();
-    let mut forward_offsets = Vec::with_capacity(function_count + 1);
+    let mut reverse_edges: Vec<(u32, MachineId)> = Vec::new();
+    let mut forward_offsets: Vec<u32> = Vec::with_capacity(function_count + 1);
     let mut forward_targets: Vec<MachineId> = Vec::new();
-    forward_offsets.push(0);
+    forward_offsets.push(0u32);
     for function in &plan.functions {
         let mut directly_escapes = false;
         for operation in function.operations() {
@@ -348,7 +348,7 @@ fn analyze_shared_borrow_escapes(plan: &AbstractOperationPlan) -> SharedBorrowEs
                 _ => {}
             }
         }
-        forward_offsets.push(forward_targets.len());
+        forward_offsets.push(forward_targets.len() as u32);
         if directly_escapes && escaping_machines.insert(function.machine) {
             escape_worklist.push(function.machine);
         }
@@ -360,33 +360,36 @@ fn analyze_shared_borrow_escapes(plan: &AbstractOperationPlan) -> SharedBorrowEs
         };
     }
 
-    // Build flat CSR over reverse edges for O(V + E) backward propagation.
-    let mut rev_counts = vec![0usize; function_count];
+    // Build flat u32 CSR over reverse edges for O(V + E) backward propagation,
+    // reusing `rev_counts` in place as the write cursor.
+    let mut rev_counts = vec![0u32; function_count];
     for &(callee_index, _) in &reverse_edges {
-        rev_counts[callee_index] += 1;
+        rev_counts[callee_index as usize] += 1;
     }
-    let mut rev_offsets = Vec::with_capacity(function_count + 1);
-    let mut rev_cursor = Vec::with_capacity(function_count);
-    let mut running = 0usize;
-    rev_offsets.push(0);
-    for &count in &rev_counts {
-        rev_cursor.push(running);
+    let mut rev_offsets: Vec<u32> = Vec::with_capacity(function_count + 1);
+    let mut running = 0u32;
+    rev_offsets.push(0u32);
+    for slot in &mut rev_counts {
+        let count = *slot;
+        *slot = running;
         running += count;
         rev_offsets.push(running);
     }
     let mut rev_callers = vec![plan.functions[0].machine; reverse_edges.len()];
     for &(callee_index, caller_machine) in &reverse_edges {
-        let slot = rev_cursor[callee_index];
+        let idx = callee_index as usize;
+        let slot = rev_counts[idx] as usize;
         rev_callers[slot] = caller_machine;
-        rev_cursor[callee_index] = slot + 1;
+        rev_counts[idx] = (slot + 1) as u32;
     }
     while let Some(machine) = escape_worklist.pop() {
-        let Some(&callee_index) = machine_to_index.get(&machine) else {
+        let Some(&callee_u32) = machine_to_index.get(&machine) else {
             continue;
         };
-        for &caller_machine in
-            &rev_callers[rev_offsets[callee_index]..rev_offsets[callee_index + 1]]
-        {
+        let callee_index = callee_u32 as usize;
+        let start = rev_offsets[callee_index] as usize;
+        let end = rev_offsets[callee_index + 1] as usize;
+        for &caller_machine in &rev_callers[start..end] {
             if escaping_machines.insert(caller_machine) {
                 escape_worklist.push(caller_machine);
             }
@@ -395,16 +398,17 @@ fn analyze_shared_borrow_escapes(plan: &AbstractOperationPlan) -> SharedBorrowEs
 
     // O(V + E) forward propagation over `CallStructural` edges.
     let mut returned_borrow_escapes = escaping_machines.clone();
-    let mut forward_worklist: Vec<usize> = Vec::new();
+    let mut forward_worklist: Vec<u32> = Vec::new();
     for (function_index, function) in plan.functions.iter().enumerate() {
         if returned_borrow_escapes.contains(&function.machine) {
-            forward_worklist.push(function_index);
+            forward_worklist.push(function_index as u32);
         }
     }
-    while let Some(caller_index) = forward_worklist.pop() {
-        for &target in
-            &forward_targets[forward_offsets[caller_index]..forward_offsets[caller_index + 1]]
-        {
+    while let Some(caller_u32) = forward_worklist.pop() {
+        let caller_index = caller_u32 as usize;
+        let start = forward_offsets[caller_index] as usize;
+        let end = forward_offsets[caller_index + 1] as usize;
+        for &target in &forward_targets[start..end] {
             if returned_borrow_escapes.insert(target)
                 && let Some(&target_index) = machine_to_index.get(&target)
             {
@@ -481,7 +485,7 @@ fn constant_aggregate_literals(
     // so each constant aggregate candidate is evaluated at most once when all of
     // its nested structural dependencies have joined `constant_places`.
     let candidate_count = candidates.len();
-    let mut producer_by_slot: DenseIdMap<PlaceId, usize> = DenseIdMap::new();
+    let mut producer_by_slot: DenseIdMap<PlaceId, u32> = DenseIdMap::new();
     for (candidate_index, &(_, operation)) in candidates.iter().enumerate() {
         let result_place = match operation {
             Operation::EstablishScalarArray { result, .. }
@@ -489,17 +493,18 @@ fn constant_aggregate_literals(
             | Operation::EstablishStructuralArray { result, .. } => result.place,
             _ => continue,
         };
-        producer_by_slot.insert(result_place, candidate_index);
+        producer_by_slot.insert(result_place, candidate_index as u32);
     }
 
-    let mut remaining_deps = vec![0usize; candidate_count];
-    let mut dep_edges: Vec<(usize, usize)> = Vec::new();
-    let mut ready_queue: VecDeque<usize> = VecDeque::new();
-    let mut seen_producers: Vec<usize> = Vec::new();
-    let mut seen_producer_stamp = vec![0usize; candidate_count];
+    let mut remaining_deps = vec![0u32; candidate_count];
+    let mut dep_edges: Vec<(u32, u32)> = Vec::new();
+    let mut ready_queue: VecDeque<u32> = VecDeque::new();
+    let mut seen_producers: Vec<u32> = Vec::new();
+    let mut seen_producer_stamp = vec![0u32; candidate_count];
     for (candidate_index, &(_, operation)) in candidates.iter().enumerate() {
+        let candidate_u32 = candidate_index as u32;
         seen_producers.clear();
-        let producer_stamp = candidate_index + 1;
+        let producer_stamp = candidate_u32 + 1;
         let mut resolvable = true;
         match operation {
             Operation::EstablishScalarArray { .. } => {}
@@ -514,12 +519,12 @@ fn constant_aggregate_literals(
                             resolvable = false;
                             break;
                         };
-                        if producer_index == candidate_index {
+                        if producer_index == candidate_u32 {
                             resolvable = false;
                             break;
                         }
-                        if seen_producer_stamp[producer_index] != producer_stamp {
-                            seen_producer_stamp[producer_index] = producer_stamp;
+                        if seen_producer_stamp[producer_index as usize] != producer_stamp {
+                            seen_producer_stamp[producer_index as usize] = producer_stamp;
                             seen_producers.push(producer_index);
                         }
                     }
@@ -535,12 +540,12 @@ fn constant_aggregate_literals(
                         resolvable = false;
                         break;
                     };
-                    if producer_index == candidate_index {
+                    if producer_index == candidate_u32 {
                         resolvable = false;
                         break;
                     }
-                    if seen_producer_stamp[producer_index] != producer_stamp {
-                        seen_producer_stamp[producer_index] = producer_stamp;
+                    if seen_producer_stamp[producer_index as usize] != producer_stamp {
+                        seen_producer_stamp[producer_index as usize] = producer_stamp;
                         seen_producers.push(producer_index);
                     }
                 }
@@ -552,39 +557,22 @@ fn constant_aggregate_literals(
         if !resolvable {
             continue;
         }
-        remaining_deps[candidate_index] = seen_producers.len();
+        remaining_deps[candidate_index] = seen_producers.len() as u32;
         if seen_producers.is_empty() {
-            ready_queue.push_back(candidate_index);
+            ready_queue.push_back(candidate_u32);
         } else {
             for &producer_index in &seen_producers {
-                dep_edges.push((producer_index, candidate_index));
+                dep_edges.push((producer_index, candidate_u32));
             }
         }
     }
 
-    let mut waiter_counts = vec![0usize; candidate_count];
-    for &(producer_index, _) in &dep_edges {
-        waiter_counts[producer_index] += 1;
-    }
-    let mut waiter_offsets = Vec::with_capacity(candidate_count + 1);
-    let mut waiter_cursors = Vec::with_capacity(candidate_count);
-    let mut running_waiters = 0usize;
-    waiter_offsets.push(0);
-    for &count in &waiter_counts {
-        waiter_cursors.push(running_waiters);
-        running_waiters += count;
-        waiter_offsets.push(running_waiters);
-    }
-    let mut waiter_candidates = vec![0usize; dep_edges.len()];
-    for &(producer_index, waiter_index) in &dep_edges {
-        let write_pos = waiter_cursors[producer_index];
-        waiter_candidates[write_pos] = waiter_index;
-        waiter_cursors[producer_index] = write_pos + 1;
-    }
+    let (waiter_offsets, waiter_candidates) = build_u32_csr(candidate_count, &dep_edges);
 
     let mut constant_places: DenseIdMap<PlaceId, Arc<[u8]>> = DenseIdMap::new();
     let mut read_only_index: Option<ReadOnlyAliasIndex<'_>> = None;
-    while let Some(candidate_index) = ready_queue.pop_front() {
+    while let Some(candidate_u32) = ready_queue.pop_front() {
+        let candidate_index = candidate_u32 as usize;
         let (psi_operation, operation) = candidates[candidate_index];
         if literals.contains_key(&psi_operation) {
             continue;
@@ -660,13 +648,14 @@ fn constant_aggregate_literals(
                 bytes,
             },
         );
-        for &waiter_index in
-            &waiter_candidates[waiter_offsets[candidate_index]..waiter_offsets[candidate_index + 1]]
-        {
+        let w_start = waiter_offsets[candidate_index] as usize;
+        let w_end = waiter_offsets[candidate_index + 1] as usize;
+        for &waiter_u32 in &waiter_candidates[w_start..w_end] {
+            let waiter_index = waiter_u32 as usize;
             if remaining_deps[waiter_index] > 0 {
                 remaining_deps[waiter_index] -= 1;
                 if remaining_deps[waiter_index] == 0 {
-                    ready_queue.push_back(waiter_index);
+                    ready_queue.push_back(waiter_u32);
                 }
             }
         }
@@ -981,16 +970,16 @@ struct ReadOnlyAliasIndex<'a> {
     function: &'a AbstractFunction,
     escape_facts: &'a SharedBorrowEscapeFacts,
     operations: Vec<&'a Operation>,
-    slot_by_id: DenseIdMap<PlaceId, usize>,
-    slot_op_offsets: Vec<usize>,
-    slot_op_indices: Vec<usize>,
-    alias_edge_offsets: Vec<usize>,
-    alias_edge_targets: Vec<usize>,
+    slot_by_id: DenseIdMap<PlaceId, u32>,
+    slot_op_offsets: Vec<u32>,
+    slot_op_indices: Vec<u32>,
+    alias_edge_offsets: Vec<u32>,
+    alias_edge_targets: Vec<u32>,
     query_generation: u32,
     slot_alias_gen: Vec<u32>,
     op_touched_gen: Vec<u32>,
-    bfs_queue: VecDeque<usize>,
-    touched_ops: Vec<usize>,
+    bfs_queue: VecDeque<u32>,
+    touched_ops: Vec<u32>,
 }
 
 impl<'a> ReadOnlyAliasIndex<'a> {
@@ -1000,37 +989,37 @@ impl<'a> ReadOnlyAliasIndex<'a> {
         escape_facts: &'a SharedBorrowEscapeFacts,
     ) -> Self {
         let operations: Vec<&'a Operation> = function.operations().collect();
-        let mut slot_by_id: DenseIdMap<PlaceId, usize> = DenseIdMap::new();
-        let mut last_touched_op: Vec<usize> = Vec::new();
-        let mut touch_pairs: Vec<(usize, usize)> = Vec::new();
-        let mut alias_edges: Vec<(usize, usize)> = Vec::new();
+        let mut slot_by_id: DenseIdMap<PlaceId, u32> = DenseIdMap::new();
+        let mut last_touched_op: Vec<u32> = Vec::new();
+        let mut touch_pairs: Vec<(u32, u32)> = Vec::new();
+        let mut alias_edges: Vec<(u32, u32)> = Vec::new();
 
-        let intern_and_touch = |slot_by_id: &mut DenseIdMap<PlaceId, usize>,
-                                last_touched_op: &mut Vec<usize>,
-                                touch_pairs: &mut Vec<(usize, usize)>,
+        let intern_and_touch = |slot_by_id: &mut DenseIdMap<PlaceId, u32>,
+                                last_touched_op: &mut Vec<u32>,
+                                touch_pairs: &mut Vec<(u32, u32)>,
                                 id: PlaceId,
-                                op_index: usize|
-         -> usize {
+                                op_index: u32|
+         -> u32 {
             let slot = if let Some(&existing) = slot_by_id.get(&id) {
                 existing
             } else {
-                let next_slot = last_touched_op.len();
+                let next_slot = last_touched_op.len() as u32;
                 slot_by_id.insert(id, next_slot);
-                last_touched_op.push(usize::MAX);
+                last_touched_op.push(u32::MAX);
                 next_slot
             };
-            if last_touched_op[slot] != op_index {
-                last_touched_op[slot] = op_index;
+            if last_touched_op[slot as usize] != op_index {
+                last_touched_op[slot as usize] = op_index;
                 touch_pairs.push((slot, op_index));
             }
             slot
         };
 
-        let touch_cleanup = |slot_by_id: &mut DenseIdMap<PlaceId, usize>,
-                             last_touched_op: &mut Vec<usize>,
-                             touch_pairs: &mut Vec<(usize, usize)>,
+        let touch_cleanup = |slot_by_id: &mut DenseIdMap<PlaceId, u32>,
+                             last_touched_op: &mut Vec<u32>,
+                             touch_pairs: &mut Vec<(u32, u32)>,
                              actions: &[CleanupAction],
-                             op_index: usize| {
+                             op_index: u32| {
             for action in actions {
                 match action {
                     CleanupAction::DiscardRoot(_) | CleanupAction::RetireHome(_) => {}
@@ -1056,12 +1045,12 @@ impl<'a> ReadOnlyAliasIndex<'a> {
             }
         };
 
-        let record_binding = |slot_by_id: &mut DenseIdMap<PlaceId, usize>,
-                              last_touched_op: &mut Vec<usize>,
-                              touch_pairs: &mut Vec<(usize, usize)>,
-                              alias_edges: &mut Vec<(usize, usize)>,
+        let record_binding = |slot_by_id: &mut DenseIdMap<PlaceId, u32>,
+                              last_touched_op: &mut Vec<u32>,
+                              touch_pairs: &mut Vec<(u32, u32)>,
+                              alias_edges: &mut Vec<(u32, u32)>,
                               binding: &abstract_operations::AbstractStructuralBinding,
-                              op_index: usize| {
+                              op_index: u32| {
             let arg_slot = intern_and_touch(
                 slot_by_id,
                 last_touched_op,
@@ -1085,7 +1074,8 @@ impl<'a> ReadOnlyAliasIndex<'a> {
             }
         };
 
-        for (op_index, &operation) in operations.iter().enumerate() {
+        for (op_index_usize, &operation) in operations.iter().enumerate() {
+            let op_index = op_index_usize as u32;
             match operation {
                 Operation::EstablishScalarArray { result, .. } => {
                     intern_and_touch(
@@ -1805,8 +1795,8 @@ impl<'a> ReadOnlyAliasIndex<'a> {
         }
 
         let slot_count = last_touched_op.len();
-        let (slot_op_offsets, slot_op_indices) = build_usize_csr(slot_count, &touch_pairs);
-        let (alias_edge_offsets, alias_edge_targets) = build_usize_csr(slot_count, &alias_edges);
+        let (slot_op_offsets, slot_op_indices) = build_u32_csr(slot_count, &touch_pairs);
+        let (alias_edge_offsets, alias_edge_targets) = build_u32_csr(slot_count, &alias_edges);
         let op_count = operations.len();
         Self {
             plan,
@@ -1843,24 +1833,27 @@ impl<'a> ReadOnlyAliasIndex<'a> {
 
         self.bfs_queue.clear();
         self.touched_ops.clear();
-        self.slot_alias_gen[root_slot] = active_generation;
+        self.slot_alias_gen[root_slot as usize] = active_generation;
         self.bfs_queue.push_back(root_slot);
 
-        while let Some(slot) = self.bfs_queue.pop_front() {
-            for &op_index in
-                &self.slot_op_indices[self.slot_op_offsets[slot]..self.slot_op_offsets[slot + 1]]
-            {
+        while let Some(slot_u32) = self.bfs_queue.pop_front() {
+            let slot = slot_u32 as usize;
+            let op_start = self.slot_op_offsets[slot] as usize;
+            let op_end = self.slot_op_offsets[slot + 1] as usize;
+            for &op_index_u32 in &self.slot_op_indices[op_start..op_end] {
+                let op_index = op_index_u32 as usize;
                 if self.op_touched_gen[op_index] != active_generation {
                     self.op_touched_gen[op_index] = active_generation;
-                    self.touched_ops.push(op_index);
+                    self.touched_ops.push(op_index_u32);
                 }
             }
-            for &target_slot in &self.alias_edge_targets
-                [self.alias_edge_offsets[slot]..self.alias_edge_offsets[slot + 1]]
-            {
+            let edge_start = self.alias_edge_offsets[slot] as usize;
+            let edge_end = self.alias_edge_offsets[slot + 1] as usize;
+            for &target_slot_u32 in &self.alias_edge_targets[edge_start..edge_end] {
+                let target_slot = target_slot_u32 as usize;
                 if self.slot_alias_gen[target_slot] != active_generation {
                     self.slot_alias_gen[target_slot] = active_generation;
-                    self.bfs_queue.push_back(target_slot);
+                    self.bfs_queue.push_back(target_slot_u32);
                 }
             }
         }
@@ -1868,7 +1861,7 @@ impl<'a> ReadOnlyAliasIndex<'a> {
         let is_alias = |place: &PlaceId| -> bool {
             self.slot_by_id
                 .get(place)
-                .is_some_and(|&slot| self.slot_alias_gen[slot] == active_generation)
+                .is_some_and(|&slot| self.slot_alias_gen[slot as usize] == active_generation)
         };
         let check_shared = |arg: &terminal_psi::StructuralArgument| {
             !is_alias(&arg.place) || arg.access == StructuralAccess::SharedBorrow
@@ -1894,8 +1887,8 @@ impl<'a> ReadOnlyAliasIndex<'a> {
                 && is_shared_borrow_type(self.plan, param.structural_type)
         };
 
-        for &op_index in &self.touched_ops {
-            let operation = self.operations[op_index];
+        for &op_index_u32 in &self.touched_ops {
+            let operation = self.operations[op_index_u32 as usize];
             match operation {
                 Operation::EstablishScalarArray {
                     psi_operation,
@@ -2389,25 +2382,26 @@ impl<'a> ReadOnlyAliasIndex<'a> {
     }
 }
 
-fn build_usize_csr(node_count: usize, edges: &[(usize, usize)]) -> (Vec<usize>, Vec<usize>) {
-    let mut counts = vec![0usize; node_count];
+fn build_u32_csr(node_count: usize, edges: &[(u32, u32)]) -> (Vec<u32>, Vec<u32>) {
+    let mut counts = vec![0u32; node_count];
     for &(from, _) in edges {
-        counts[from] += 1;
+        counts[from as usize] += 1;
     }
     let mut offsets = Vec::with_capacity(node_count + 1);
-    let mut cursors = Vec::with_capacity(node_count);
-    let mut running = 0usize;
-    offsets.push(0);
-    for &count in &counts {
-        cursors.push(running);
+    let mut running = 0u32;
+    offsets.push(0u32);
+    for slot in &mut counts {
+        let count = *slot;
+        *slot = running;
         running += count;
         offsets.push(running);
     }
-    let mut targets = vec![0usize; edges.len()];
+    let mut targets = vec![0u32; edges.len()];
     for &(from, to) in edges {
-        let write_pos = cursors[from];
+        let idx = from as usize;
+        let write_pos = counts[idx] as usize;
         targets[write_pos] = to;
-        cursors[from] = write_pos + 1;
+        counts[idx] = (write_pos + 1) as u32;
     }
     (offsets, targets)
 }

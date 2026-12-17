@@ -3720,3 +3720,160 @@ public machine test_dominator_euler_into_above_cap_dirty_scratch_and_fail_closed
         }
     }
 }
+
+public machine test_unbounded_csr_shared_borrow_escape_analysis(
+    test_buffers: @mutable PreparationTestBuffers
+)
+    satisfies PreparationTests::run
+    crashes? Trap
+{
+    // 1. 80-machine call graph (> old 64-machine bitmask ceiling):
+    //    - Chain 0 -> 1 -> ... -> 70 via CallStructural (is_invoke_no_normal = false)
+    //    - Machine 70 directly escapes -> backward CSR marks 0..=70 as escaping & returned_borrow
+    //    - 70 -> 71 via CallStructural -> 71 is NOT escaping, IS returned_borrow (forward CSR)
+    //    - 70 -> 72 via InvokeNoNormal -> 72 is NOT escaping, NOT returned_borrow
+    //    - 73 -> 70 via InvokeNoNormal -> 73 IS escaping (backward CSR) and IS returned_borrow
+    //    - 74..80 isolated -> neither escaping nor returned_borrow
+    mutable direct_esc: [bool; 80];
+    direct_esc[70u64] = true;
+    mutable edges: [|source_publication|::MachineCallEdge; 73];
+    fill_chain_edges(@mutable edges[..], 0u64);
+    edges[70u64] = |source_publication|::MachineCallEdge {
+        caller_index: 70u64,
+        callee_index: 71u64,
+        is_invoke_no_normal: false
+    };
+    edges[71u64] = |source_publication|::MachineCallEdge {
+        caller_index: 70u64,
+        callee_index: 72u64,
+        is_invoke_no_normal: true
+    };
+    edges[72u64] = |source_publication|::MachineCallEdge {
+        caller_index: 73u64,
+        callee_index: 70u64,
+        is_invoke_no_normal: true
+    };
+
+    mutable escaping_out: [bool; 80];
+    mutable returned_out: [bool; 80];
+    mutable counts: [u32; 80];
+    mutable offsets: [u32; 81];
+    mutable targets: [u32; 73];
+    mutable worklist: [u32; 80];
+    require_true(|source_publication|::analyze_shared_borrow_escapes_csr(
+        80u64,
+        @direct_esc[..],
+        @edges[..],
+        73u64,
+        @mutable escaping_out[..],
+        @mutable returned_out[..],
+        @mutable counts[..],
+        @mutable offsets[..],
+        @mutable targets[..],
+        @mutable worklist[..]
+    ));
+    require_true(check_bool_range(@escaping_out[..], 0u64, 71u64, true));
+    require_true(check_bool_range(@returned_out[..], 0u64, 71u64, true));
+    require_true(!escaping_out[71u64] && returned_out[71u64]);
+    require_true(!escaping_out[72u64] && !returned_out[72u64]);
+    require_true(escaping_out[73u64] && returned_out[73u64]);
+    require_true(check_bool_range(@escaping_out[..], 74u64, 80u64, false));
+    require_true(check_bool_range(@returned_out[..], 74u64, 80u64, false));
+
+    // 2. Fast-exit path: zero directly-escaping machines returns true with all false even with tiny targets scratch.
+    mutable no_esc: [bool; 80];
+    mutable tiny_targets: [u32; 1];
+    require_true(|source_publication|::analyze_shared_borrow_escapes_csr(
+        80u64,
+        @no_esc[..],
+        @edges[..],
+        73u64,
+        @mutable escaping_out[..],
+        @mutable returned_out[..],
+        @mutable counts[..],
+        @mutable offsets[..],
+        @mutable tiny_targets[..],
+        @mutable worklist[..]
+    ));
+    require_true(check_bool_range(@escaping_out[..], 0u64, 80u64, false));
+    require_true(check_bool_range(@returned_out[..], 0u64, 80u64, false));
+
+    // 3. Fail-closed negative twin: undersized targets scratch sets both outputs all true and returns false.
+    require_true(!|source_publication|::analyze_shared_borrow_escapes_csr(
+        80u64,
+        @direct_esc[..],
+        @edges[..],
+        73u64,
+        @mutable escaping_out[..],
+        @mutable returned_out[..],
+        @mutable counts[..],
+        @mutable offsets[..],
+        @mutable tiny_targets[..],
+        @mutable worklist[..]
+    ));
+    require_true(check_bool_range(@escaping_out[..], 0u64, 80u64, true));
+    require_true(check_bool_range(@returned_out[..], 0u64, 80u64, true));
+
+    // 4. Fail-closed negative twin: out-of-range edge endpoint fails closed (all true).
+    mutable bad_edges: [|source_publication|::MachineCallEdge; 1];
+    bad_edges[0u64] = |source_publication|::MachineCallEdge {
+        caller_index: 0u64,
+        callee_index: 99u64,
+        is_invoke_no_normal: false
+    };
+    require_true(!|source_publication|::analyze_shared_borrow_escapes_csr(
+        80u64,
+        @direct_esc[..],
+        @bad_edges[..],
+        1u64,
+        @mutable escaping_out[..],
+        @mutable returned_out[..],
+        @mutable counts[..],
+        @mutable offsets[..],
+        @mutable targets[..],
+        @mutable worklist[..]
+    ));
+    require_true(check_bool_range(@escaping_out[..], 0u64, 80u64, true));
+    require_true(check_bool_range(@returned_out[..], 0u64, 80u64, true));
+
+    test_buffers.dominator_masks[0u64] = 80u64;
+
+    machine fill_chain_edges(
+        buf: @mutable [|source_publication|::MachineCallEdge],
+        idx: u64
+    )
+        requires buf.length == 73u64 && idx <= 70u64
+        terminates by 70u64 - idx
+    {
+        transition idx < 70u64 {
+            false -> {},
+            true -> {
+                buf[idx] = |source_publication|::MachineCallEdge {
+                    caller_index: idx,
+                    callee_index: idx + 1u64,
+                    is_invoke_no_normal: false
+                };
+                fill_chain_edges(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine check_bool_range(
+        buf: @[bool],
+        idx: u64,
+        end: u64,
+        expected: bool
+    ) -> bool
+        requires idx <= end && end <= buf.length
+        terminates by end - idx
+    {
+        transition idx < end {
+            false -> true,
+            true ->
+                match buf[idx] == expected {
+                    false -> false,
+                    true -> check_bool_range(buf, idx + 1u64, end, expected)
+                }
+        }
+    }
+}
