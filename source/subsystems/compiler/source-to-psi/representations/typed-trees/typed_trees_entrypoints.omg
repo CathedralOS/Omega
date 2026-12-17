@@ -1,0 +1,135 @@
+// Unified entrypoints for all 12 direct `typed-trees` modules across
+// callables, definitions, expressions, package openings, proofs, selection,
+// services, storage, and type records.
+
+use callables/calling_vocabulary.omg as cv;
+use definitions/domains/domain_aliases.omg as da;
+use definitions/machine_parameter_scope.omg as mps;
+use expressions/pattern_components.omg as pc;
+use package_openings.omg as po;
+use proofs/refinement_ceilings.omg as rc;
+use selection/deferred_refusals.omg as dr;
+use selection/live_application_retention.omg as lr;
+use selection/selection_exclusions.omg as se;
+use services/service_reach.omg as sr;
+use storage/symbol_rebinding.omg as srb;
+use type_records/type_occurrences.omg as to;
+
+// 1. callables/calling_vocabulary.omg
+public machine tte_has_calling_interface(
+    calling: |cv|::CallingTraitRow,
+    policy: |cv|::CallingTraitRow
+) -> bool {
+    |cv|::cv_has_calling_interface(calling, policy)
+}
+
+// 2. definitions/domains/domain_aliases.omg
+public machine tte_resolve_domain_alias_leaves(
+    graph: @|da|::DomainAliasGraph,
+    scratch: @mutable |da|::DomainAliasScratch,
+    root_symbol: u32
+) -> u8 {
+    |da|::da_resolve_leaves(graph, scratch, root_symbol)
+}
+
+// 3. definitions/machine_parameter_scope.omg
+public machine tte_lookup_machine_parameter_contract(
+    graph: @|mps|::MachineScopeGraph,
+    scratch: @mutable |mps|::MachineScopeScratch,
+    machine_scope_sym: u32,
+    target_sym: u32
+) -> |mps|::MachineContractLookup {
+    |mps|::mps_lookup_machine_parameter_contract(graph, scratch, machine_scope_sym, target_sym)
+}
+
+// 4. expressions/pattern_components.omg
+public machine tte_pattern_coordinate_slot_hash(
+    arena_index: u32,
+    generation: u32
+) -> u64 {
+    |pc|::pattern_coordinate_slot_hash(arena_index, generation)
+}
+
+// 5. package_openings.omg
+public machine tte_handle_key_cmp(
+    a: |po|::HandleKey,
+    b: |po|::HandleKey
+) -> u8 {
+    |po|::handle_key_cmp(a, b)
+}
+
+// 6. proofs/refinement_ceilings.omg
+public machine tte_rc_set_insert(
+    set: @mutable |rc|::SortedIdentitySet,
+    key: u32
+) -> u8 {
+    |rc|::rc_set_insert(set, key)
+}
+
+// 7. selection/deferred_refusals.omg
+public machine tte_deferred_request_is_violation(
+    request: u8
+) -> bool {
+    |dr|::deferred_request_is_violation(request)
+}
+
+// 8. selection/live_application_retention.omg
+public machine tte_has_captured_supply(
+    res: @|lr|::RetentionResult,
+    supply_app: u32,
+    app_sig: u64
+) -> bool {
+    |lr|::lr_has_captured_supply(res, supply_app, app_sig)
+}
+
+// 9. selection/selection_exclusions.omg
+public machine tte_exclusions_init(
+    ex: @mutable |se|::AuthoredSelectionExclusions
+)
+    ensures ex.len == 0u64
+{
+    |se|::exclusions_init(ex);
+}
+
+public machine tte_exclusions_insert(
+    ex: @mutable |se|::AuthoredSelectionExclusions,
+    occurrence: u64
+) -> bool {
+    |se|::exclusions_insert(ex, occurrence)
+}
+
+// 10. services/service_reach.omg
+public machine tte_canonical_service_table_empty(
+) -> |sr|::CanonicalServiceTable {
+    |sr|::canonical_service_table_empty()
+}
+
+// 11. storage/symbol_rebinding.omg
+public machine tte_rebinding_init(
+    rb: @mutable |srb|::PreparedSymbolRebinding
+) {
+    |srb|::rebinding_init(rb);
+}
+
+public machine tte_rebinding_insert_execution(
+    rb: @mutable |srb|::PreparedSymbolRebinding,
+    source: u64,
+    target: u64
+) -> u64 {
+    |srb|::rebinding_insert_execution(rb, source, target)
+}
+
+// 12. type_records/type_occurrences.omg
+public machine tte_to_set_insert(
+    set: @mutable |to|::SortedSymbolSet,
+    key: u32
+) -> u8 {
+    |to|::to_set_insert(set, key)
+}
+
+public machine tte_to_set_contains(
+    set: @|to|::SortedSymbolSet,
+    target: u32
+) -> bool {
+    |to|::to_set_contains(set, target)
+}

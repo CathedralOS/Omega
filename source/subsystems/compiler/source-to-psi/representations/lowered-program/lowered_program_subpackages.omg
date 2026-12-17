@@ -5,6 +5,16 @@
 use {lowered_program_call_closure_and_providers}/call_closure_and_providers.omg as lp_cc;
 use {lowered_program_contracts_and_math}/contracts_and_math.omg as lp_cm;
 use {lowered_program_width_inventory}/width_inventory.omg as lp_wi;
+use control_flow/edges.omg as lp_edges;
+use control_flow/refusals.omg as lp_ref;
+use proofs/knowledge.omg as lp_know;
+use proofs/obligations.omg as lp_obl;
+use proofs/propositions.omg as lp_prop;
+use proofs/propositions_arena.omg as lp_pa;
+use values/bindings.omg as lp_bind;
+use values/machine_values.omg as lp_mv;
+use values/names.omg as lp_names;
+use values/values.omg as lp_val;
 
 public machine lp_call_closure_is_analyzable(
     has_callbacks: bool,
@@ -60,4 +70,85 @@ public machine lp_select_unique_static_record_instance(
     arg_hash: u64
 ) -> |lp_cm|::RecordInstanceSelection {
     |lp_cm|::select_unique_static_record_instance(rows, declaring_trait, requirement, signature, arg_hash)
+}
+
+// Direct module entrypoints across control_flow, proofs, and values:
+
+public machine lp_edge_row_init(
+    row: @mutable |lp_edges|::EdgeRow,
+    source: u64,
+    destination: |lp_edges|::Destination
+) {
+    |lp_edges|::edge_row_init(row, source, destination);
+}
+
+public machine lp_unproved_cause_is_incomplete(
+    cause: u8
+) -> bool {
+    |lp_ref|::unproved_cause_is_incomplete(cause)
+}
+
+public machine lp_knowledge_init(
+    mk: @mutable |lp_know|::MachineKnowledge
+)
+    ensures !mk.has_shared_body && mk.body_len == 0u64 && mk.phase_len == 0u64
+{
+    |lp_know|::mk_init(mk);
+}
+
+public machine lp_knowledge_len(
+    mk: @|lp_know|::MachineKnowledge
+) -> u64
+    ensures result <= 64u64
+{
+    |lp_know|::mk_len(mk)
+}
+
+public machine lp_obligation_kind_is_conserved(
+    kind: u8
+) -> bool {
+    |lp_obl|::obligation_kind_is_conserved(kind)
+}
+
+public machine lp_prop_span_empty(
+) -> |lp_prop|::PropSpan {
+    |lp_prop|::prop_span_empty()
+}
+
+public machine lp_prop_arena_hash_u64(
+    v: u64
+) -> u64 {
+    |lp_pa|::pa_hash_u64(v)
+}
+
+public machine lp_place_segment_cmp(
+    a: |lp_bind|::PlaceSegment,
+    b: |lp_bind|::PlaceSegment
+) -> u8 {
+    |lp_bind|::segment_cmp(a, b)
+}
+
+public machine lp_machine_value_is_storage_observation(
+    row: |lp_mv|::ValueRow
+) -> bool {
+    |lp_mv|::value_row_is_storage_observation(row)
+}
+
+public machine lp_names_init(
+    names: @mutable |lp_names|::MachineNames
+) {
+    |lp_names|::names_init(names);
+}
+
+public machine lp_names_intern_text(
+    names: @mutable |lp_names|::MachineNames,
+    value: @[u8]
+) -> |lp_names|::NameSpan {
+    |lp_names|::names_intern_text(names, value)
+}
+
+public machine lp_value_origin_is_storage_observation(
+    origin: |lp_val|::ValueOrigin
+) -> bool {
+    |lp_val|::value_origin_is_storage_observation(origin)
 }
