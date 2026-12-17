@@ -14,6 +14,7 @@ use hashes/blake3.omg as b3;
 use record_views.omg as rv;
 use tagged_vocabulary.omg as tv;
 use error_display.omg as ed;
+use wire_entrypoints.omg as we;
 
 public data WireTestBufs {
     buf: [u8; 640];
@@ -1057,4 +1058,68 @@ public machine test_error_display_fixed_and_invalid_formatting(
     let hex_0a: |ed|::DisplayResult = |ed|::format_invalid_error_with_hex_u8(@opcode_subject[..], @tag_prefix[..], 0x0Au8, @mutable bufs.scratch[..], 0u64);
     require_true(hex_0a.ok && hex_0a.written_length == 32u64);
     require_true(bytes_eq(@bufs.scratch[..], 32u64, @expected_hex_0a[..]));
+}
+
+public machine test_wired_all_wire_entrypoints(
+    bufs: @mutable WireTestBufs
+)
+    satisfies WireTests::run
+    crashes? Trap
+{
+    // 1. codec.omg & 2. codec_bytes.omg
+    require_true(|we|::wire_legacy_u32_from_le_bytes(1u8, 0u8, 0u8, 0u8) == 1u32);
+    require_true(|we|::wire_u16_from_le_bytes(2u8, 1u8) == 258u16);
+
+    // 3. cursor.omg
+    let c: |cur|::Cursor = |we|::wire_cursor_new();
+    let sample: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    require_true(|we|::wire_cursor_remaining(@sample[..], @c) == 4u64);
+
+    // 4. error_display.omg
+    require_true(|we|::wire_fixed_error_formatted_length(5u64) >= 5u64);
+
+    // 5. record_views.omg (positive + fail-closed negative)
+    require_true(|we|::wire_accessor_kind_is_valid(1u8));
+    require_true(!|we|::wire_accessor_kind_is_valid(255u8));
+
+    // 6. tagged_vocabulary.omg
+    let v: |tv|::TaggedVariant = |we|::wire_tagged_variant_unnamed(7u8, 3u16);
+    require_true(v.wire_tag == 7u8 && v.ordinal == 3u16 && v.name_length == 0u64);
+
+    // 7. hashes/blake3.omg
+    let cv_zero: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let blk_zero: [u32; 16] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    let b3_out: [u32; 8] = |we|::wire_blake3_compress(@cv_zero, @blk_zero, 0u64, 0u32, 0u32);
+    require_true(b3_out[0u64] != 0u32 || b3_out[1u64] != 0u32);
+
+    // 8. hashes/digest_encoder.omg
+    |we|::wire_dde_init(@mutable bufs.dde_a, "wire-test");
+    let dde_out: [u8; 32] = |we|::wire_dde_finish(@bufs.dde_a);
+    require_true(dde_out[0u64] != 0u8 || dde_out[1u64] != 0u8);
+
+    // 9. hashes/fnv1a.omg
+    let f: |fnv|::Fnv1a = |we|::wire_fnv1a_new();
+    require_true(f.state != 0u64);
+
+    // 10. hashes/sha1_checked.omg & 11. hashes/sha256.omg
+    |we|::wire_sha1_init(@mutable bufs.sha);
+    |we|::wire_sha256_init(@mutable bufs.sha256);
+    require_true(bufs.sha.block_count == 0u64 && !bufs.sha.found_collision);
 }

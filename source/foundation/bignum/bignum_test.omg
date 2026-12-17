@@ -7,6 +7,8 @@ use bignum.omg as bn;
 use bignum_ops.omg as bo;
 use bignum_text.omg as bt;
 use float_bits.omg as fb;
+use bignum_spill.omg as bs;
+use bignum_entrypoints.omg as be;
 
 public data BignumTestBufs {
     out: [u8; 512];
@@ -486,4 +488,39 @@ public machine test_shifted_magnitude_comparison(
     let p36_12: |bn|::BigInt = |bn|::bi_mul(p36_6, p36_6);
     let p36_24: |bn|::BigInt = |bn|::bi_mul(p36_12, p36_12);
     require_true(b36_multi.overflow == 0u8 && |bn|::bi_eq(b36_multi, |bn|::bi_sub(p36_24, one)));
+}
+
+public machine test_wired_all_bignum_entrypoints(
+    bufs: @mutable BignumTestBufs
+)
+    satisfies BignumTests::run
+    crashes? Trap
+{
+    // 1. bignum.omg
+    require_true(|be|::bignum_clz64(0u64) == 64u64 && |be|::bignum_clz64(1u64) == 63u64);
+    let zero_bi: |bn|::BigInt = |be|::bignum_zero();
+    require_true(|bn|::bi_is_zero(zero_bi));
+
+    // 2. bignum_ops.omg
+    let shifted: |bn|::BigInt = |be|::bignum_shr_bits(|bn|::bi_from_u64(16u64), 2u64);
+    require_true(|bn|::bi_eq(shifted, |bn|::bi_from_u64(4u64)));
+
+    // 3. bignum_spill.omg
+    mutable pool: |bs|::BigIntSpillPool = |bs|::BigIntSpillPool { used_limbs: 4u64, .. };
+    |be|::bignum_spill_pool_reset(@mutable pool);
+    require_true(pool.used_limbs == 0u64 && !pool.capacity_exceeded);
+
+    // 4. bignum_text.omg (positive + fail-closed invalid decimal)
+    let parsed_ok: |bn|::BigInt = |be|::bignum_from_decimal("123");
+    require_true(parsed_ok.overflow == 0u8 && |bn|::bi_eq(parsed_ok, |bn|::bi_from_u64(123u64)));
+    let parsed_bad: |bn|::BigInt = |be|::bignum_from_decimal("12x");
+    require_true(parsed_bad.overflow != 0u8);
+
+    // 5. float_bits.omg (positive NaN + negative finite)
+    require_true(|be|::bignum_f32_is_nan_bits(0x7FC00000u32));
+    require_true(!|be|::bignum_f32_is_nan_bits(0x3F800000u32));
+    require_true(|be|::bignum_f64_is_nan_bits(0x7FF8000000000000u64));
+    require_true(!|be|::bignum_f64_is_nan_bits(0x3FF0000000000000u64));
+
+    bufs.out[0u64] = 0u8;
 }

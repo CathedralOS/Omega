@@ -1,0 +1,57 @@
+// Unified entrypoints for `bignum` across arbitrary-precision integers,
+// bitwise/shift operations, spill pool storage, text parsing, and float bits.
+
+use bignum.omg as bn;
+use bignum_ops.omg as bo;
+use bignum_spill.omg as bs;
+use bignum_text.omg as bt;
+use float_bits.omg as fb;
+
+// 1. bignum.omg
+public machine bignum_clz64(
+    x: u64
+) -> u64
+    ensures result <= 64u64
+{
+    |bn|::clz64(x)
+}
+
+public machine bignum_zero(
+) -> |bn|::BigInt {
+    |bn|::bi_zero()
+}
+
+// 2. bignum_ops.omg
+public machine bignum_shr_bits(
+    a: |bn|::BigInt,
+    bits: u64
+) -> |bn|::BigInt {
+    |bo|::bi_shr_bits(a, bits)
+}
+
+// 3. bignum_spill.omg
+public machine bignum_spill_pool_reset(
+    pool: @mutable |bs|::BigIntSpillPool
+) {
+    |bs|::spill_pool_reset(pool);
+}
+
+// 4. bignum_text.omg
+public machine bignum_from_decimal(
+    text: @[u8]
+) -> |bn|::BigInt {
+    |bt|::bi_from_decimal(text)
+}
+
+// 5. float_bits.omg
+public machine bignum_f32_is_nan_bits(
+    bits: u32
+) -> bool {
+    |fb|::f32_is_nan_bits(bits)
+}
+
+public machine bignum_f64_is_nan_bits(
+    bits: u64
+) -> bool {
+    |fb|::f64_is_nan_bits(bits)
+}

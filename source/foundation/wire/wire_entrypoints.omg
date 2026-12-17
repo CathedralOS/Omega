@@ -1,0 +1,112 @@
+// Unified entrypoints for `wire` across codecs, cursor, error display,
+// record views, tagged vocabulary, and cryptographic/non-cryptographic hashes.
+
+use codec.omg as legacy_codec;
+use codec_bytes.omg as cb;
+use cursor.omg as cur;
+use error_display.omg as ed;
+use record_views.omg as rv;
+use tagged_vocabulary.omg as tv;
+use hashes/blake3.omg as b3;
+use hashes/digest_encoder.omg as dde;
+use hashes/fnv1a.omg as fnv;
+use hashes/sha1_checked.omg as sha1;
+use hashes/sha256.omg;
+
+// 1. codec.omg
+public machine wire_legacy_u32_from_le_bytes(
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8
+) -> u32 {
+    |legacy_codec|::u32_from_le_bytes(b0, b1, b2, b3)
+}
+
+// 2. codec_bytes.omg
+public machine wire_u16_from_le_bytes(
+    b0: u8,
+    b1: u8
+) -> u16 {
+    |cb|::u16_from_le_bytes(b0, b1)
+}
+
+// 3. cursor.omg
+public machine wire_cursor_new(
+) -> |cur|::Cursor {
+    |cur|::cursor_new()
+}
+
+public machine wire_cursor_remaining(
+    encoded: @[u8],
+    cursor: @|cur|::Cursor
+) -> u64 {
+    |cur|::cursor_remaining(encoded, cursor)
+}
+
+// 4. error_display.omg
+public machine wire_fixed_error_formatted_length(
+    message_length: u64
+) -> u64 {
+    |ed|::fixed_error_formatted_length(message_length)
+}
+
+// 5. record_views.omg
+public machine wire_accessor_kind_is_valid(
+    accessor_kind: u8
+) -> bool {
+    |rv|::accessor_kind_is_valid(accessor_kind)
+}
+
+// 6. tagged_vocabulary.omg
+public machine wire_tagged_variant_unnamed(
+    wire_tag: u8,
+    ordinal: u16
+) -> |tv|::TaggedVariant {
+    |tv|::tagged_variant_unnamed(wire_tag, ordinal)
+}
+
+// 7. hashes/blake3.omg
+public machine wire_blake3_compress(
+    chaining_value: @[u32; 8],
+    block_words: @[u32; 16],
+    counter: u64,
+    block_len: u32,
+    flags: u32
+) -> [u32; 8] {
+    |b3|::compress(chaining_value, block_words, counter, block_len, flags)
+}
+
+// 8. hashes/digest_encoder.omg
+public machine wire_dde_init(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    domain: @[u8]
+) {
+    |dde|::dde_init(enc, domain);
+}
+
+public machine wire_dde_finish(
+    enc: @|dde|::DomainDigestEncoder
+) -> [u8; 32] {
+    |dde|::dde_finish(enc)
+}
+
+// 9. hashes/fnv1a.omg
+public machine wire_fnv1a_new(
+) -> |fnv|::Fnv1a {
+    |fnv|::fnv1a_new()
+}
+
+// 10. hashes/sha1_checked.omg
+public machine wire_sha1_init(
+    sha: @mutable |sha1|::Sha1
+) {
+    |sha1|::sha1_init(sha);
+}
+
+// 11. hashes/sha256.omg
+public machine wire_sha256_init(
+    h: @mutable |sha256|::Sha256
+) {
+    |sha256|::sha256_init(h);
+}
