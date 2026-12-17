@@ -348,7 +348,13 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             }
             let method_name = state_sig.name.as_str(context.syntax).to_owned();
+            let is_intrinsic_build_binding_protocol = trait_name == "BuildBindingOperations"
+                && matches!(
+                    method_name.as_str(),
+                    "prepare" | "bind" | "bind_description" | "describe_service"
+                );
             if is_imported_trait
+                && !is_intrinsic_build_binding_protocol
                 && let Some(ref info) = reachable_info
                 && !info.references_boundary_trait_method(&trait_name, &method_name)
             {

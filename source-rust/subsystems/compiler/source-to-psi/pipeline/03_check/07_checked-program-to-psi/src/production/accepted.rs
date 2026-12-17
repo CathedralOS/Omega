@@ -25,10 +25,233 @@ fn canonicalize_unsafe_service_identities<Atom: Copy>(identities: &mut Vec<(Stri
 
 /// The checked module and the owned declarations, source locations and Build
 /// operations needed to publish it. Dropping the source producer is safe here.
+#[derive(Default)]
+struct ExtractedBuildCompanions {
+    bindings: Vec<crate::TerminalBuildBindingCall>,
+    declarations: Vec<Arc<crate::declaration_selection::ProductDeclarationRequest>>,
+    queries: Vec<crate::TerminalBuildQueryCall>,
+    filesystem: Vec<crate::TerminalBuildFilesystemCall>,
+}
+
+fn split_build_protocol(identity: &str) -> Option<(&str, &str)> {
+    for protocol in [
+        "BuildBindingOperations",
+        "BuildFilesystemOperations",
+        "BuildProductOperations",
+    ] {
+        let prefix = format!("{protocol}::");
+        if let Some(rest) = identity.strip_prefix(&prefix) {
+            return Some((protocol, rest));
+        }
+        let qualified = format!("::{protocol}::");
+        if let Some((_, rest)) = identity.rsplit_once(&qualified) {
+            return Some((protocol, rest));
+        }
+    }
+    None
+}
+
+fn map_build_filesystem_operation(name: &str) -> Option<crate::TerminalBuildFilesystemOperation> {
+    use crate::TerminalBuildFilesystemOperation as Operation;
+    Some(match name {
+        "forward_directory" => Operation::ForwardDirectory,
+        "map_directory" => Operation::MapDirectory,
+        "resolve_source" => Operation::ResolveSource,
+        "resolve_output" => Operation::ResolveOutput,
+        "require" => Operation::Require,
+        "can_complete" => Operation::CanComplete,
+        "complete" => Operation::Complete,
+        "fail" => Operation::Fail,
+        "required_path" => Operation::RequiredPath,
+        _ => return None,
+    })
+}
+
+fn map_build_query_operation(name: &str) -> Option<crate::TerminalBuildQueryOperation> {
+    use crate::TerminalBuildQueryOperation as Query;
+    Some(match name {
+        "entry" => Query::Entry,
+        "schema" => Query::Schema,
+        "provider" => Query::Provider,
+        "schema_path" => Query::SchemaPath,
+        "provider_path" => Query::ProviderPath,
+        _ => return None,
+    })
+}
+
+fn map_build_binding_operation(name: &str) -> Option<crate::TerminalBuildBindingOperation> {
+    use crate::TerminalBuildBindingOperation as Action;
+    Some(match name {
+        "await_provider" => Action::AwaitProvider,
+        "describe_service" => Action::DescribeService,
+        "enable_unsafe" => Action::EnableUnsafe,
+        "prepare" => Action::Prepare,
+        "prepare_tests" => Action::PrepareTests,
+        "bind" | "bind_description" => Action::Bind,
+        "bind_native" => Action::BindNative,
+        "export_native" => Action::ExportNative,
+        "select" => Action::Select,
+        "register_test_group" => Action::RegisterTestGroup,
+        "select_provider" => Action::SelectProvider,
+        "select_provider_option" => Action::SelectProviderOption,
+        "exclude" => Action::Exclude,
+        _ => return None,
+    })
+}
+
+fn extract_build_companions(
+    elaboration: &Elaboration,
+) -> Result<ExtractedBuildCompanions, Vec<Diagnostic>> {
+    use semantic_vocabulary::InvocationSite;
+    use terminal_check_tables::program::LoweredBuildSelection;
+
+    let mut companions = ExtractedBuildCompanions::default();
+    let refuse = |detail: String| {
+        vec![
+            Diagnostic::error(detail)
+                .with_refusal_kind(diagnostics::PublicationRefusalKind::BuildCompanionRefused),
+        ]
+    };
+
+    for machine in &elaboration.module.machines {
+        for invocation in machine.boundary_invocations() {
+            let boundary = invocation.boundary;
+            let Some(decl) = elaboration.module.boundary_machine(boundary) else {
+                continue;
+            };
+            let Some(identity) = elaboration.module.identities.text(decl.identity) else {
+                continue;
+            };
+            let Some((protocol, raw_method)) = split_build_protocol(identity) else {
+                continue;
+            };
+            let method = raw_method.split('#').next().unwrap_or(raw_method);
+            let InvocationSite::Operation(operation) = invocation.site else {
+                return Err(refuse(
+                    "a Build host request has no ordinary boundary operation".into(),
+                ));
+            };
+            let site = crate::BuildCallSite {
+                machine: machine.id,
+                operation,
+                boundary,
+            };
+            match protocol {
+                "BuildFilesystemOperations" => {
+                    let action = map_build_filesystem_operation(method).ok_or_else(|| {
+                        refuse(format!(
+                            "unknown toolchain BuildFilesystemOperations operation `{method}`"
+                        ))
+                    })?;
+                    companions
+                        .filesystem
+                        .push(crate::TerminalBuildFilesystemCall { site, action });
+                }
+                "BuildProductOperations" => {
+                    let action = map_build_query_operation(method).ok_or_else(|| {
+                        refuse(format!(
+                            "unknown toolchain BuildProductOperations operation `{method}`"
+                        ))
+                    })?;
+                    let occurrence = elaboration
+                        .sources
+                        .get(site.machine)
+                        .and_then(|sources| sources.operations.get(site.operation))
+                        .and_then(|origin| origin.span())
+                        .unwrap_or_default();
+                    companions.queries.push(crate::TerminalBuildQueryCall {
+                        site,
+                        action,
+                        occurrence,
+                        request: None,
+                        selecting_machine: None,
+                        static_environment: None,
+                        result_shape: None,
+                    });
+                }
+                "BuildBindingOperations" => {
+                    let action = map_build_binding_operation(method).ok_or_else(|| {
+                        refuse(format!(
+                            "unknown toolchain BuildBindingOperations operation `{method}`"
+                        ))
+                    })?;
+                    let lowered = elaboration
+                        .build_selection_calls
+                        .iter()
+                        .find(|row| row.machine == site.machine && row.operation == site.operation)
+                        .ok_or_else(|| {
+                            refuse("a Build selection call carries no designated operands".into())
+                        })?;
+                    let request = match &lowered.selection {
+                        LoweredBuildSelection::Entry {
+                            source_span,
+                            slot,
+                            implementation,
+                            delegated,
+                        } => crate::declaration_selection::BuildSelectionRequest::Entry(
+                            crate::declaration_selection::RootBindingRequest {
+                                source_span: *source_span,
+                                slot: slot.clone(),
+                                implementation: if *delegated {
+                                    crate::declaration_selection::RootBindingOperand::Description
+                                } else {
+                                    crate::declaration_selection::RootBindingOperand::AuthoredPath(
+                                        implementation.clone(),
+                                    )
+                                },
+                            },
+                        ),
+                        LoweredBuildSelection::DescribeService {
+                            source_span,
+                            service_path,
+                        } => {
+                            let decl_req = Arc::new(
+                                crate::declaration_selection::ProductDeclarationRequest {
+                                    source_span: *source_span,
+                                    operation:
+                                        crate::declaration_selection::BuildOperation::ServiceDescription,
+                                    operands: Box::new([
+                                        crate::declaration_selection::ProductDeclarationOperand {
+                                            path: service_path.clone(),
+                                            source_span: *source_span,
+                                            application: None,
+                                        },
+                                    ]),
+                                },
+                            );
+                            if !companions
+                                .declarations
+                                .iter()
+                                .any(|existing| existing == &decl_req)
+                            {
+                                companions.declarations.push(Arc::clone(&decl_req));
+                            }
+                            crate::declaration_selection::BuildSelectionRequest::Declaration(
+                                decl_req,
+                            )
+                        }
+                    };
+                    companions.bindings.push(crate::TerminalBuildBindingCall {
+                        site,
+                        action,
+                        request,
+                        selecting_machine: None,
+                        operand: None,
+                        static_environment: None,
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(companions)
+}
+
 pub struct PreparedTerminalPublication {
     kind: terminal_codec::TerminalPublication,
     module: checked_program::CheckedPublicationModule,
     build_requests: Vec<crate::TerminalBuildRequestCall>,
+    companions: ExtractedBuildCompanions,
     selections: Option<semantic_vocabulary::source_selections::SelectionQuestions>,
     provenance: psi_publication_records::TerminalMachineProvenance,
     calling_locations: Vec<(
@@ -183,10 +406,12 @@ impl PreparedTerminalPublication {
             _ => None,
         };
         let provenance = build_machine_provenance(elaboration, entry)?;
+        let companions = extract_build_companions(elaboration)?;
         Ok(Self {
             kind,
             module,
             build_requests,
+            companions,
             selections: None,
             provenance,
             calling_locations: Vec::new(),
@@ -194,7 +419,7 @@ impl PreparedTerminalPublication {
     }
 
     pub fn uses_build_filesystem(&self) -> bool {
-        false
+        !self.companions.filesystem.is_empty()
     }
 
     /// Attach authenticated source selection questions to this prepared
@@ -281,16 +506,17 @@ impl PreparedTerminalPublication {
             ))
         });
         let provenance = self.provenance;
+        let companions = self.companions;
         let (build_bindings, build_requests, build_filesystem) = (
             crate::TerminalBuildBindings::new(
                 program.view(),
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
+                companions.bindings,
+                companions.declarations,
+                companions.queries,
                 Vec::new(),
             ),
             crate::TerminalBuildRequests::new(program.view(), self.build_requests),
-            crate::TerminalBuildFilesystem::new(program.view(), Vec::new()),
+            crate::TerminalBuildFilesystem::new(program.view(), companions.filesystem),
         );
         Ok(crate::ProducedTerminalProgram {
             program,

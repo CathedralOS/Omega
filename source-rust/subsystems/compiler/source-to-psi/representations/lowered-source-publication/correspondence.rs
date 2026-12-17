@@ -101,6 +101,9 @@ pub struct DesignatedOperands {
     /// service row: the exact application of the boundary trait the
     /// selection names (provider_selection.md, "Build provider readiness").
     pub readiness: Option<semantic_vocabulary::ServiceId>,
+    /// Dense index into Stage 05's side-table `build_selections` table when
+    /// this boundary call belongs to a lowered `Build::*` selection.
+    pub selection_index: Option<u32>,
 }
 
 /// Pre-extracted source call metadata emitted by Stage 05 so Stage 07 can

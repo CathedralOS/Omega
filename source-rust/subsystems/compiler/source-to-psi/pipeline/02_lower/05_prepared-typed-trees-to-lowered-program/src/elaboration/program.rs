@@ -65,6 +65,7 @@ pub(crate) fn lower_side_table_program(
     schemas: &[terminal_psi::TerminalPackageSchema],
     nominal: &[qualifications::NominalApplication],
     issued_domains: &[crate::side_table_lowering::access::IssuedDomain],
+    build_selections: &[terminal_check_tables::program::LoweredBuildSelection],
     publication: terminal_codec::TerminalPublication,
 ) -> Checked<Elaboration> {
     let mut machine_signatures = signatures.clone();
@@ -102,6 +103,7 @@ pub(crate) fn lower_side_table_program(
         nominal,
         domains,
         issued_domains,
+        build_selections,
         worker_budget::current_workers() > 1,
     )
 }
@@ -155,6 +157,7 @@ pub(super) fn lower_program_with_parallel(
     nominal: &[qualifications::NominalApplication],
     domains: &[qualifications::ScalarApplication],
     issued_domains: &[crate::side_table_lowering::access::IssuedDomain],
+    build_selections: &[terminal_check_tables::program::LoweredBuildSelection],
     parallel: bool,
 ) -> Checked<Elaboration> {
     let diagnostic = entry.unwrap_or_else(|| MachineId::new(1).expect("1 is nonzero"));
@@ -559,6 +562,7 @@ pub(super) fn lower_program_with_parallel(
                 .sort_unstable_by_key(|schema| schema.record);
         }
     }
+    let mut build_selection_calls = Vec::new();
     for lowered in lowered_machines {
         let mut lowered = lowered?;
         let catalog = &mut module.execution.packages;
@@ -605,6 +609,19 @@ pub(super) fn lower_program_with_parallel(
         static_reach_applications.extend(lowered.static_reach_applications);
         for (operation, site) in lowered.installed_interrupts {
             installed_interrupt_sites.push((lowered_id, operation, site));
+        }
+        for (operation, designated) in lowered.designated {
+            if let Some(index) = designated.selection_index
+                && let Some(selection) = build_selections.get(index as usize)
+            {
+                build_selection_calls.push(
+                    terminal_check_tables::program::LoweredBuildSelectionCall {
+                        machine: lowered_id,
+                        operation,
+                        selection: selection.clone(),
+                    },
+                );
+            }
         }
     }
     {}
@@ -755,6 +772,7 @@ pub(super) fn lower_program_with_parallel(
         static_conformances,
         predicate_sources: Vec::new(),
         clause_applications,
+        build_selection_calls,
     };
     let carried = references::results::publish(&mut program, &[], parallel)?;
     finish_storage(diagnostic, &mut program, &mut Vec::new(), carried, parallel)?;

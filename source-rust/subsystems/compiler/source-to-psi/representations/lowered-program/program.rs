@@ -419,6 +419,33 @@ pub struct Elaboration {
     /// Source calls unfolded while reading a declaration; their preconditions
     /// are checked even when the result is discarded.
     pub clause_applications: Vec<ClauseApplications>,
+    /// Build selection operands lowered alongside `BuildBindingOperations`
+    /// boundary calls so Stage 07 populates `TerminalBuildBindings` without
+    /// retaining frontend AST tables.
+    pub build_selection_calls: Vec<LoweredBuildSelectionCall>,
+}
+
+/// Source-free Build selection payload carried from Stage 05 lowering to Stage 07 publication.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoweredBuildSelection {
+    Entry {
+        source_span: source_text::SourceSpan,
+        slot: String,
+        implementation: String,
+        delegated: bool,
+    },
+    DescribeService {
+        source_span: source_text::SourceSpan,
+        service_path: String,
+    },
+}
+
+/// Exact lowered boundary operation site paired with its Build selection payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoweredBuildSelectionCall {
+    pub machine: MachineId,
+    pub operation: semantic_vocabulary::OperationId,
+    pub selection: LoweredBuildSelection,
 }
 
 /// The formal observations shared by the applications in one authored signature.

@@ -2873,11 +2873,36 @@ fn resolve_call_expression(
     let arg_handles = ast.expressions.expression_handles(call.arguments);
     let argument_count = arg_handles.len();
     let is_root_binding_call = syntax_trees::root_bindings::is_root_binding_candidate(ast, call);
+    let is_reflect_declaration_query = argument_count == 1
+        && call.callee.is_valid()
+        && matches!(
+            ast.expressions.expression(call.callee),
+            ExpressionNode::Name { members, .. }
+                if {
+                    let idents = ast.expressions.identifier_path_members(*members);
+                    idents.last().is_some_and(|last| {
+                        let text = last.as_str(ast);
+                        let leaf = text.rsplit("::").next().unwrap_or(text);
+                        matches!(leaf, "parameter" | "field" | "case" | "callable")
+                            && (text.contains("|reflect|::")
+                                || text.contains("reflect::")
+                                || idents.iter().rev().nth(1).is_some_and(|prev| {
+                                    let prev_text = prev.as_str(ast);
+                                    prev_text == "reflect" || prev_text == "|reflect|"
+                                }))
+                    })
+                }
+        );
     for (arg_index, &arg) in arg_handles.iter().enumerate() {
         // `Build::bind(builder, <target>::<EntrySlot>, <implementation>)`: the middle
         // argument is a target entry-slot descriptor and the final argument is a
         // designated Product declaration reference, not ordinary Build runtime values.
         if is_root_binding_call && matches!(arg_index, 1 | 2) {
+            continue;
+        }
+        // `|reflect|::{parameter,field,case,callable}(<declaration-path>)`: the single
+        // argument is a designated declaration path, not a runtime value expression.
+        if is_reflect_declaration_query && arg_index == 0 {
             continue;
         }
         resolve_expression(ast, sink, symbols, scope, source_id, arg, false);

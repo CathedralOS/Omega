@@ -11,8 +11,11 @@ use syntax_trees::expression::{ExpressionHandle, ExpressionNode, TableCallExpres
 use terminal_check_tables::program::BuildRequestOperation;
 use terminal_check_tables::{Checked, Construct};
 
-use crate::body::{ArmGuard, Expression, ExpressionKind, Statement, Target};
-use crate::{Unserved, refuse};
+use crate::body::{
+    ArmGuard, CallTarget, DesignatedOperands, Expression, ExpressionKind, Statement, Target,
+    ValueType,
+};
+use crate::{SourceOrigin, Unserved, refuse};
 
 use super::bodies::{BodyLowerer, SideTableCallSite};
 use super::context::SideTableRootBinding;
@@ -272,8 +275,6 @@ pub(super) fn try_lower_designated_build_statement(
                     Unserved::Call("Build::bind requires exactly 3 arguments"),
                 ));
             }
-            // Validate that the builder receiver resolves cleanly in the active scope.
-            let _ = lowerer.lower_expression(arguments[0])?;
             let Some(slot_path) = extract_build_operand_path(lowerer.context.syntax, arguments[1])
             else {
                 return Err(refuse(
@@ -293,12 +294,16 @@ pub(super) fn try_lower_designated_build_statement(
                     ),
                 ));
             };
-            lowerer.context.root_bindings.push(SideTableRootBinding {
-                machine: lowerer.machine_id,
+            emit_root_binding(
+                lowerer,
+                arguments[0],
                 slot_path,
                 implementation_path,
-                span: call_span,
-            });
+                ExpressionHandle::default(),
+                call_span,
+                call_origin,
+                out,
+            )?;
             lowerer.collected_calls.push(SideTableCallSite {
                 machine: lowerer.machine_id,
                 path: format!("Build::{operation_name}"),
@@ -399,4 +404,286 @@ pub(super) fn try_lower_designated_build_statement(
         });
     }
     Ok(true)
+}
+
+fn make_boundary_call(
+    boundary: semantic_vocabulary::BoundaryMachineId,
+    arguments: Vec<Expression>,
+    result: Option<ValueType>,
+    designated: Option<DesignatedOperands>,
+    source: SourceOrigin,
+) -> Expression {
+    Expression {
+        call_context: None,
+        kind: ExpressionKind::Call {
+            callee: CallTarget::Boundary {
+                boundary,
+                installed_interrupt: None,
+            },
+            required_contract: None,
+            static_reach_binding: None,
+            static_reach_arguments: Vec::new(),
+            forwarded_binders: Vec::new(),
+            proof_arguments: Vec::new(),
+            arguments,
+            designated,
+        },
+        result,
+        source,
+    }
+}
+
+/// Lowers a `Build::bind(builder, slot, implementation)` (from either
+/// `StatementNode::RootBinding` or an expression statement) into the two-step
+/// `BuildBindingOperations::prepare` -> `BuildBindingOperations::bind`
+/// boundary protocol when the Build prelude is present.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_root_binding(
+    lowerer: &mut BodyLowerer<'_, '_>,
+    receiver_handle: ExpressionHandle,
+    slot_path: String,
+    implementation_path: String,
+    implementation_operand: ExpressionHandle,
+    call_span: source_text::SourceSpan,
+    call_origin: SourceOrigin,
+    out: &mut Vec<Statement>,
+) -> Checked<()> {
+    let delegated = implementation_operand.is_valid();
+    lowerer.context.root_bindings.push(SideTableRootBinding {
+        machine: lowerer.machine_id,
+        slot_path: slot_path.clone(),
+        implementation_path: implementation_path.clone(),
+        span: call_span,
+    });
+    let builder_expr = if receiver_handle.is_valid() {
+        Some(lowerer.lower_expression(receiver_handle)?)
+    } else {
+        None
+    };
+    let operand_expr = if delegated {
+        Some(lowerer.lower_expression(implementation_operand)?)
+    } else {
+        None
+    };
+
+    let prepare_boundary = lowerer
+        .context
+        .boundary_for_name("BuildBindingOperations::prepare");
+    let commit_name = if delegated {
+        "BuildBindingOperations::bind_description"
+    } else {
+        "BuildBindingOperations::bind"
+    };
+    let commit_boundary = lowerer.context.boundary_for_name(commit_name);
+
+    if let (Some(builder_expr), Some(prepare_boundary), Some(commit_boundary)) =
+        (builder_expr, prepare_boundary, commit_boundary)
+    {
+        let selection_index =
+            u32::try_from(lowerer.context.build_selections.len()).map_err(|_| {
+                refuse(
+                    lowerer.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("too many lowered Build selections"),
+                )
+            })?;
+        lowerer.context.build_selections.push(
+            terminal_check_tables::program::LoweredBuildSelection::Entry {
+                source_span: call_span,
+                slot: slot_path,
+                implementation: implementation_path,
+                delegated,
+            },
+        );
+        let designated = Some(DesignatedOperands {
+            selecting: lowerer.machine_id,
+            readiness: None,
+            selection_index: Some(selection_index),
+        });
+        let prepare_sig_info = lowerer.context.boundaries.row(prepare_boundary).map(|row| {
+            (
+                row.signature.parameters.clone(),
+                row.signature
+                    .borrowed
+                    .iter()
+                    .map(|item| (item.position, item.access))
+                    .collect::<Vec<_>>(),
+            )
+        });
+        let adapted_builder = lowerer.adapt_call_argument(
+            receiver_handle,
+            builder_expr,
+            0,
+            prepare_sig_info.as_ref(),
+        );
+        let ticket_type = lowerer
+            .context
+            .boundaries
+            .rows
+            .get(prepare_boundary)
+            .and_then(|boundary| boundary.signature.result);
+        let prepare_call = make_boundary_call(
+            prepare_boundary,
+            vec![adapted_builder],
+            ticket_type,
+            designated,
+            call_origin,
+        );
+        let mut commit_args = vec![prepare_call];
+        if let Some(operand_expr) = operand_expr {
+            commit_args.push(operand_expr);
+        }
+        let commit_call =
+            make_boundary_call(commit_boundary, commit_args, None, designated, call_origin);
+        out.push(Statement::Evaluate {
+            expression: commit_call,
+            discards_result: true,
+        });
+    } else if let Some(operand_expr) = operand_expr {
+        out.push(Statement::Evaluate {
+            expression: operand_expr,
+            discards_result: true,
+        });
+    }
+    Ok(())
+}
+
+fn extract_service_argument_path(
+    syntax: &SyntaxTrees,
+    call: &TableCallExpression,
+) -> Option<String> {
+    let arg = call.machine_arguments.first()?;
+    if !arg.path.is_empty() {
+        return Some(
+            arg.path
+                .iter()
+                .map(|ident| ident.as_str(syntax))
+                .collect::<Vec<_>>()
+                .join("::"),
+        );
+    }
+    if arg.type_reference.is_valid() {
+        match syntax.type_references.type_reference(arg.type_reference) {
+            syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                return Some(ident.as_str(syntax).to_owned());
+            }
+            syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
+                return Some(base_name.as_str(syntax).to_owned());
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Lowers expression-position `Build::service::<Service>(builder)` into
+/// `BuildBindingOperations::describe_service(BuildBindingOperations::prepare(builder))`
+/// carrying `LoweredBuildSelection::DescribeService` when the Build prelude is present.
+pub(super) fn try_lower_designated_build_expression(
+    lowerer: &mut BodyLowerer<'_, '_>,
+    expr_handle: ExpressionHandle,
+    call: &TableCallExpression,
+    result_type: Option<ValueType>,
+    source: SourceOrigin,
+) -> Checked<Option<Expression>> {
+    let syntax = lowerer.context.syntax;
+    if extract_build_operation_name(syntax, call) != Some("service") {
+        return Ok(None);
+    }
+    let Some(prepare_boundary) = lowerer
+        .context
+        .boundary_for_name("BuildBindingOperations::prepare")
+    else {
+        return Ok(None);
+    };
+    let Some(describe_boundary) = lowerer
+        .context
+        .boundary_for_name("BuildBindingOperations::describe_service")
+    else {
+        return Ok(None);
+    };
+    let arguments: Vec<ExpressionHandle> = syntax
+        .expressions
+        .expression_handles(call.arguments)
+        .to_vec();
+    let Some(&builder_arg) = arguments.first() else {
+        return Err(refuse(
+            lowerer.machine_id,
+            Construct::Machine,
+            Unserved::Call("Build::service requires a builder argument"),
+        ));
+    };
+    let Some(service_path) = extract_service_argument_path(syntax, call) else {
+        return Err(refuse(
+            lowerer.machine_id,
+            Construct::Machine,
+            Unserved::Call("Build::service requires a service declaration type argument"),
+        ));
+    };
+    let call_span = syntax.expressions.source_span(expr_handle);
+    let builder_expr = lowerer.lower_expression(builder_arg)?;
+    let selection_index = u32::try_from(lowerer.context.build_selections.len()).map_err(|_| {
+        refuse(
+            lowerer.machine_id,
+            Construct::Machine,
+            Unserved::Call("too many lowered Build selections"),
+        )
+    })?;
+    lowerer.context.build_selections.push(
+        terminal_check_tables::program::LoweredBuildSelection::DescribeService {
+            source_span: call_span,
+            service_path,
+        },
+    );
+    let designated = Some(DesignatedOperands {
+        selecting: lowerer.machine_id,
+        readiness: None,
+        selection_index: Some(selection_index),
+    });
+    let ticket_type = lowerer
+        .context
+        .boundaries
+        .rows
+        .get(prepare_boundary)
+        .and_then(|boundary| boundary.signature.result);
+    let describe_result = result_type.or_else(|| {
+        lowerer
+            .context
+            .boundaries
+            .rows
+            .get(describe_boundary)
+            .and_then(|boundary| boundary.signature.result)
+    });
+    let prepare_sig_info = lowerer.context.boundaries.row(prepare_boundary).map(|row| {
+        (
+            row.signature.parameters.clone(),
+            row.signature
+                .borrowed
+                .iter()
+                .map(|item| (item.position, item.access))
+                .collect::<Vec<_>>(),
+        )
+    });
+    let adapted_builder =
+        lowerer.adapt_call_argument(builder_arg, builder_expr, 0, prepare_sig_info.as_ref());
+    let prepare_call = make_boundary_call(
+        prepare_boundary,
+        vec![adapted_builder],
+        ticket_type,
+        designated,
+        source,
+    );
+    let describe_call = make_boundary_call(
+        describe_boundary,
+        vec![prepare_call],
+        describe_result,
+        designated,
+        source,
+    );
+    lowerer.collected_calls.push(SideTableCallSite {
+        machine: lowerer.machine_id,
+        path: "Build::service".to_owned(),
+        span: call_span,
+    });
+    Ok(Some(describe_call))
 }
