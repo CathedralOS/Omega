@@ -1,0 +1,1254 @@
+// 1:1 Omega port of `source-rust/subsystems/source/complexity/complexity.rs`:
+// helper selection, single-control-cycle SCC detection, entry + partial-helper
+// fuel-metered complexity analysis, structured evidence comparison, and
+// Rust-parity text rendering over `{source_complexity}` path tables.
+
+use work_algebra.omg;
+use lengths_and_summaries.omg;
+use inputs_and_estimate.omg;
+use paths.omg;
+
+public const CURRENT_SCHEDULE_MARKER: u64 = 1u64;
+public const MAX_PARTIAL_HELPERS: u64 = 64u64;
+public const MAX_CYCLE_BLOCKS: u64 = 16u64;
+
+public const HELPER_SELECT_OK: u8 = 0u8;
+public const HELPER_SELECT_NOT_FOUND: u8 = 1u8;
+public const HELPER_SELECT_AMBIGUOUS: u8 = 2u8;
+
+public const CYCLE_OK: u8 = 0u8;
+public const CYCLE_MULTIPLE_CYCLES: u8 = 1u8;
+public const CYCLE_CAPACITY: u8 = 2u8;
+
+public const PARTIAL_OUTCOME_NUMERIC: u8 = 0u8;
+public const PARTIAL_OUTCOME_SYMBOLIC: u8 = 1u8;
+public const PARTIAL_OUTCOME_FAILED: u8 = 2u8;
+
+public data HelperSelection [copy] {
+    status: u8;
+    machine_index: u64;
+    machine_id: u64;
+}
+
+public data CycleDetectOutcome [copy] {
+    status: u8;
+    cycle_count: u64;
+}
+
+public data PartialHelperEntry [copy] {
+    machine_index: u64;
+    machine_id: u64;
+    outcome_kind: u8;
+    failure_status: u8;
+    bound: |work_algebra|::WorkBound;
+}
+
+public data ComplexityReport [copy] {
+    schedule_marker: u64;
+    has_entry: bool;
+    entry_machine_index: u64;
+    entry_machine_id: u64;
+    has_budget: bool;
+    budget: u64;
+    status: u8;
+    bound: |work_algebra|::WorkBound;
+    conclusion: |work_algebra|::ReportConclusion;
+    steps_used: u64;
+    step_limit: u64;
+    cleanup_call_notes: u64;
+    partial_helper_count: u64;
+    partial_helpers_truncated: bool;
+}
+
+public data RenderOutcome [copy] {
+    ok: bool;
+    written_length: u64;
+}
+
+machine bytes_slice_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length != right.length {
+        true -> false,
+        false -> bytes_slice_equal_loop(left, right, 0u64)
+    }
+}
+
+machine bytes_slice_equal_loop(
+    left: @[u8],
+    right: @[u8],
+    byte_index: u64
+) -> bool
+    requires left.length == right.length
+    requires byte_index <= left.length
+    terminates by left.length - byte_index
+{
+    transition byte_index == left.length {
+        true -> true,
+        false -> {
+            transition left[byte_index] != right[byte_index] {
+                true -> false,
+                false -> bytes_slice_equal_loop(left, right, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+// Finds the byte offset immediately after the last `::` separator, or returns
+// `0` if no `::` separator is present.
+machine last_path_segment_start(
+    qualified_path: @[u8]
+) -> u64
+    ensures result <= qualified_path.length
+{
+    last_path_segment_loop(qualified_path, 0u64, 0u64)
+}
+
+machine last_path_segment_loop(
+    qualified_path: @[u8],
+    cursor: u64,
+    segment_start: u64
+) -> u64
+    requires cursor <= qualified_path.length
+    requires segment_start <= qualified_path.length
+    ensures result <= qualified_path.length
+    terminates by qualified_path.length - cursor
+{
+    let next_cursor: u64 = cursor +| 1u64;
+    transition cursor < qualified_path.length && next_cursor < qualified_path.length {
+        false -> segment_start,
+        true -> {
+            let is_separator: bool = qualified_path[cursor] == 58u8 && qualified_path[next_cursor] == 58u8;
+            let after_sep: u64 = next_cursor +| 1u64;
+            transition is_separator && after_sep <= qualified_path.length {
+                true -> last_path_segment_loop(qualified_path, cursor + 1u64, after_sep),
+                false -> last_path_segment_loop(qualified_path, cursor + 1u64, segment_start)
+            }
+        }
+    }
+}
+
+machine path_matches_helper_name(
+    qualified_path: @[u8],
+    target_name: @[u8]
+) -> bool {
+    transition qualified_path.length == 0u64 || target_name.length == 0u64 {
+        true -> false,
+        false -> {
+            transition bytes_slice_equal(qualified_path, target_name) {
+                true -> true,
+                false -> {
+                    let short_start: u64 = last_path_segment_start(qualified_path);
+                    transition short_start > 0u64 && short_start <= qualified_path.length {
+                        true -> bytes_slice_equal(@qualified_path[short_start..qualified_path.length], target_name),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `complexity.rs::analyze_helper` selection: matches either the full
+// qualified callable path or the short trailing segment after `::`, refusing
+// missing or ambiguous matches fail-closed.
+public machine select_helper_machine(
+    name_bytes: @[u8],
+    machine_ids: @[u64],
+    name_starts: @[u64],
+    name_lengths: @[u64],
+    machine_count: u64,
+    target_name: @[u8]
+) -> HelperSelection
+    requires machine_count <= machine_ids.length
+    requires machine_count <= name_starts.length
+    requires machine_count <= name_lengths.length
+{
+    select_helper_loop(name_bytes, machine_ids, name_starts, name_lengths, machine_count, target_name, 0u64, 0u64, 0u64, 0u64)
+}
+
+machine select_helper_loop(
+    name_bytes: @[u8],
+    machine_ids: @[u64],
+    name_starts: @[u64],
+    name_lengths: @[u64],
+    machine_count: u64,
+    target_name: @[u8],
+    machine_index: u64,
+    match_count: u64,
+    matched_index: u64,
+    matched_machine_id: u64
+) -> HelperSelection
+    requires machine_count <= machine_ids.length
+    requires machine_count <= name_starts.length
+    requires machine_count <= name_lengths.length
+    requires machine_index <= machine_count
+    requires match_count <= machine_index
+    terminates by machine_count - machine_index
+{
+    transition machine_index == machine_count {
+        true -> {
+            transition match_count {
+                0u64 -> HelperSelection {
+                        status: HELPER_SELECT_NOT_FOUND,
+                        machine_index: 0u64,
+                        machine_id: 0u64
+                    },
+                1u64 -> HelperSelection {
+                        status: HELPER_SELECT_OK,
+                        machine_index: matched_index,
+                        machine_id: matched_machine_id
+                    },
+                _ -> HelperSelection {
+                        status: HELPER_SELECT_AMBIGUOUS,
+                        machine_index: 0u64,
+                        machine_id: 0u64
+                    }
+            }
+        },
+        false -> {
+            let start_offset: u64 = name_starts[machine_index];
+            let byte_length: u64 = name_lengths[machine_index];
+            let end_offset: u64 = start_offset +| byte_length;
+            let matched: bool = match start_offset <= end_offset && end_offset <= name_bytes.length && end_offset - start_offset == byte_length {
+                true -> path_matches_helper_name(@name_bytes[start_offset..end_offset], target_name),
+                false -> false
+            };
+            transition matched {
+                false ->
+                    select_helper_loop(
+                        name_bytes,
+                        machine_ids,
+                        name_starts,
+                        name_lengths,
+                        machine_count,
+                        target_name,
+                        machine_index + 1u64,
+                        match_count,
+                        matched_index,
+                        matched_machine_id
+                    ),
+                true -> {
+                    transition match_count >= 1u64 {
+                        true -> HelperSelection {
+                                status: HELPER_SELECT_AMBIGUOUS,
+                                machine_index: 0u64,
+                                machine_id: 0u64
+                            },
+                        false ->
+                            select_helper_loop(
+                                name_bytes,
+                                machine_ids,
+                                name_starts,
+                                name_lengths,
+                                machine_count,
+                                target_name,
+                                machine_index + 1u64,
+                                match_count + 1u64,
+                                machine_index,
+                                machine_ids[machine_index]
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_local_block_slot(
+    blocks: @[|paths|::PathBlock],
+    blocks_start: u64,
+    blocks_count: u64,
+    target_block_id: u64,
+    slot_cursor: u64
+) -> u64
+    requires blocks_start <=
+    blocks.length
+    requires blocks_count <=
+    blocks.length - blocks_start
+    requires slot_cursor <= blocks_count
+    ensures result <= blocks_count
+    terminates by blocks_count - slot_cursor
+{
+    transition slot_cursor == blocks_count {
+        true -> blocks_count,
+        false -> {
+            transition blocks[blocks_start + slot_cursor].block_id == target_block_id {
+                true -> slot_cursor,
+                false -> find_local_block_slot(blocks, blocks_start, blocks_count, target_block_id, slot_cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine bit_for_block_slot(
+    slot_index: u64
+) -> u16
+    requires slot_index < MAX_CYCLE_BLOCKS
+{
+    (1u64 << slot_index) as u16
+}
+
+machine seed_block_edges_mask(
+    blocks: @[|paths|::PathBlock],
+    blocks_start: u64,
+    blocks_count: u64,
+    edges: @[|paths|::PathEdge],
+    edge_cursor: u64,
+    edge_end: u64,
+    mask: u16
+) -> u16
+    requires blocks_start <=
+    blocks.length
+    requires blocks_count <=
+    blocks.length - blocks_start
+    requires blocks_count <= MAX_CYCLE_BLOCKS
+    requires edge_cursor <= edge_end
+    requires edge_end <= edges.length
+    terminates by edge_end - edge_cursor
+{
+    transition edge_cursor == edge_end {
+        true -> mask,
+        false -> {
+            let target_slot: u64 = find_local_block_slot(blocks, blocks_start, blocks_count, edges[edge_cursor].target_block_id, 0u64);
+            let updated_mask: u16 = match target_slot < blocks_count {
+                true -> mask | bit_for_block_slot(target_slot),
+                false -> mask
+            };
+            seed_block_edges_mask(blocks, blocks_start, blocks_count, edges, edge_cursor + 1u64, edge_end, updated_mask)
+        }
+    }
+}
+
+machine seed_adjacency_loop(
+    blocks: @[|paths|::PathBlock],
+    blocks_start: u64,
+    blocks_count: u64,
+    edges: @[|paths|::PathEdge],
+    slot_index: u64,
+    reach: @mutable [u16; 16]
+)
+    requires blocks_start <=
+    blocks.length
+    requires blocks_count <=
+    blocks.length - blocks_start
+    requires blocks_count <= MAX_CYCLE_BLOCKS
+    requires slot_index <= blocks_count
+    terminates by blocks_count - slot_index
+{
+    transition slot_index == blocks_count {
+        true -> {},
+        false -> {
+            let block: |paths|::PathBlock = blocks[blocks_start + slot_index];
+            let edge_end: u64 = block.edges_start +| block.edges_count;
+            let row_mask: u16 = match block.edges_start <= edge_end && edge_end <= edges.length && edge_end - block.edges_start == block.edges_count {
+                true -> seed_block_edges_mask(blocks, blocks_start, blocks_count, edges, block.edges_start, edge_end, 0u16),
+                false -> 0u16
+            };
+            reach[slot_index] = row_mask;
+            seed_adjacency_loop(blocks, blocks_start, blocks_count, edges, slot_index + 1u64, reach)
+        }
+    }
+}
+
+machine warshall_inner_loop(
+    blocks_count: u64,
+    pivot_index: u64,
+    pivot_bit: u16,
+    pivot_row: u16,
+    row_index: u64,
+    reach: @mutable [u16; 16]
+)
+    requires blocks_count <= MAX_CYCLE_BLOCKS
+    requires pivot_index < blocks_count
+    requires row_index <= blocks_count
+    terminates by blocks_count - row_index
+{
+    transition row_index == blocks_count {
+        true -> {},
+        false -> {
+            match (reach[row_index] & pivot_bit) != 0u16 {
+                true -> {
+                    reach[row_index] = reach[row_index] | pivot_row;
+                },
+                false -> {}
+            };
+            warshall_inner_loop(blocks_count, pivot_index, pivot_bit, pivot_row, row_index + 1u64, reach)
+        }
+    }
+}
+
+machine warshall_outer_loop(
+    blocks_count: u64,
+    pivot_index: u64,
+    reach: @mutable [u16; 16]
+)
+    requires blocks_count <= MAX_CYCLE_BLOCKS
+    requires pivot_index <= blocks_count
+    terminates by blocks_count - pivot_index
+{
+    transition pivot_index == blocks_count {
+        true -> {},
+        false -> {
+            let pivot_bit: u16 = bit_for_block_slot(pivot_index);
+            let pivot_row: u16 = reach[pivot_index];
+            warshall_inner_loop(blocks_count, pivot_index, pivot_bit, pivot_row, 0u64, reach);
+            warshall_outer_loop(blocks_count, pivot_index + 1u64, reach)
+        }
+    }
+}
+
+machine collect_single_cycle_loop(
+    blocks: @[|paths|::PathBlock],
+    blocks_start: u64,
+    blocks_count: u64,
+    reach: @[u16; 16],
+    slot_index: u64,
+    has_representative: bool,
+    representative_slot: u64,
+    out_cycle_blocks: @mutable [u64],
+    out_start: u64,
+    out_written: u64
+) -> CycleDetectOutcome
+    requires blocks_start <=
+    blocks.length
+    requires blocks_count <=
+    blocks.length - blocks_start
+    requires blocks_count <= MAX_CYCLE_BLOCKS
+    requires slot_index <= blocks_count
+    requires representative_slot <= blocks_count
+    requires out_start <= out_cycle_blocks.length
+    requires out_written <= slot_index
+    terminates by blocks_count - slot_index
+{
+    transition slot_index == blocks_count {
+        true -> CycleDetectOutcome { status: CYCLE_OK, cycle_count: out_written },
+        false -> {
+            let slot_bit: u16 = bit_for_block_slot(slot_index);
+            let in_cycle: bool = (reach[slot_index] & slot_bit) != 0u16;
+            transition !in_cycle {
+                true ->
+                    collect_single_cycle_loop(
+                        blocks,
+                        blocks_start,
+                        blocks_count,
+                        reach,
+                        slot_index + 1u64,
+                        has_representative,
+                        representative_slot,
+                        out_cycle_blocks,
+                        out_start,
+                        out_written
+                    ),
+                false -> {
+                    let same_scc: bool = match has_representative && representative_slot < blocks_count {
+                        false -> true,
+                        true -> {
+                            let rep_bit: u16 = bit_for_block_slot(representative_slot);
+                            ((reach[representative_slot] & slot_bit) != 0u16) && ((reach[slot_index] & rep_bit) != 0u16)
+                        }
+                    };
+                    transition !same_scc {
+                        true -> CycleDetectOutcome { status: CYCLE_MULTIPLE_CYCLES, cycle_count: 0u64 },
+                        false -> {
+                            let out_slot: u64 = out_start +| out_written;
+                            transition out_slot < out_cycle_blocks.length && out_slot >= out_start {
+                                false -> CycleDetectOutcome { status: CYCLE_CAPACITY, cycle_count: 0u64 },
+                                true -> {
+                                    let block_slot: u64 = blocks_start +| slot_index;
+                                    transition block_slot < blocks.length {
+                                        false -> CycleDetectOutcome { status: CYCLE_CAPACITY, cycle_count: 0u64 },
+                                        true -> {
+                                            out_cycle_blocks[out_slot] = blocks[block_slot].block_id;
+                                            transition has_representative {
+                                                true ->
+                                                    collect_single_cycle_loop(
+                                                        blocks,
+                                                        blocks_start,
+                                                        blocks_count,
+                                                        reach,
+                                                        slot_index + 1u64,
+                                                        true,
+                                                        representative_slot,
+                                                        out_cycle_blocks,
+                                                        out_start,
+                                                        out_written + 1u64
+                                                    ),
+                                                false ->
+                                                    collect_single_cycle_loop(
+                                                        blocks,
+                                                        blocks_start,
+                                                        blocks_count,
+                                                        reach,
+                                                        slot_index + 1u64,
+                                                        true,
+                                                        slot_index,
+                                                        out_cycle_blocks,
+                                                        out_start,
+                                                        out_written + 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `control_cycle_members` + `complexity.rs:479`: detects the blocks in
+// a machine's unique control cycle and fails closed (`CYCLE_MULTIPLE_CYCLES`)
+// when more than one distinct control cycle exists in the machine.
+public machine detect_machine_control_cycle(
+    blocks: @[|paths|::PathBlock],
+    blocks_start: u64,
+    blocks_count: u64,
+    edges: @[|paths|::PathEdge],
+    out_cycle_blocks: @mutable [u64],
+    out_start: u64
+) -> CycleDetectOutcome
+    requires blocks_start <=
+    blocks.length
+    requires blocks_count <=
+    blocks.length - blocks_start
+    requires out_start <= out_cycle_blocks.length
+{
+    transition blocks_count > MAX_CYCLE_BLOCKS {
+        true -> CycleDetectOutcome { status: CYCLE_CAPACITY, cycle_count: 0u64 },
+        false -> {
+            mutable reach: [u16; 16];
+            seed_adjacency_loop(blocks, blocks_start, blocks_count, edges, 0u64, @mutable reach);
+            warshall_outer_loop(blocks_count, 0u64, @mutable reach);
+            collect_single_cycle_loop(blocks, blocks_start, blocks_count, @reach, 0u64, false, 0u64, out_cycle_blocks, out_start, 0u64)
+        }
+    }
+}
+
+machine clear_summary_table_loop(
+    summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
+    slot_index: u64
+)
+    requires slot_index <= summary_table.length
+    terminates by summary_table.length - slot_index
+{
+    transition slot_index == summary_table.length {
+        true -> {},
+        false -> {
+            summary_table[slot_index].occupied = false;
+            clear_summary_table_loop(summary_table, slot_index + 1u64)
+        }
+    }
+}
+
+data PartialHelpersResult [copy] {
+    count: u64;
+    truncated: bool;
+    remaining_fuel: u64;
+}
+
+machine run_partial_helpers_loop(
+    machines: @[|paths|::PathMachine],
+    machine_count: u64,
+    blocks: @[|paths|::PathBlock],
+    header_params: @[|inputs_and_estimate|::HeaderParam],
+    structural_params: @[|paths|::StructuralParam],
+    operations: @[|paths|::PathOperation],
+    edges: @[|paths|::PathEdge],
+    scalar_args: @[u64],
+    view_args: @[|paths|::StructuralViewArg],
+    cleanup_actions: @[|paths|::CleanupAction],
+    cycle_blocks: @[u64],
+    entry_machine_id: u64,
+    summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
+    config: |paths|::WalkConfig,
+    machine_index: u64,
+    remaining_helpers: u64,
+    remaining_fuel: u64,
+    out_helpers: @mutable [PartialHelperEntry],
+    out_count: u64
+) -> PartialHelpersResult
+    requires machine_count <= machines.length
+    requires machine_index <= machine_count
+    requires out_count <= out_helpers.length
+    terminates by machine_count - machine_index
+{
+    transition machine_index == machine_count {
+        true -> PartialHelpersResult {
+                count: out_count,
+                truncated: false,
+                remaining_fuel: remaining_fuel
+            },
+        false -> {
+            let candidate_id: u64 = machines[machine_index].machine_id;
+            transition candidate_id == entry_machine_id {
+                true ->
+                    run_partial_helpers_loop(
+                        machines,
+                        machine_count,
+                        blocks,
+                        header_params,
+                        structural_params,
+                        operations,
+                        edges,
+                        scalar_args,
+                        view_args,
+                        cleanup_actions,
+                        cycle_blocks,
+                        entry_machine_id,
+                        summary_table,
+                        config,
+                        machine_index + 1u64,
+                        remaining_helpers,
+                        remaining_fuel,
+                        out_helpers,
+                        out_count
+                    ),
+                false -> {
+                    transition remaining_fuel == 0u64 || out_count >= out_helpers.length || out_count >= MAX_PARTIAL_HELPERS {
+                        true -> PartialHelpersResult {
+                                count: out_count,
+                                truncated: true,
+                                remaining_fuel: remaining_fuel
+                            },
+                        false -> {
+                            let fuel_after_fee: u64 = remaining_fuel - 1u64;
+                            let divisor: u64 = match remaining_helpers > 0u64 {
+                                true -> remaining_helpers,
+                                false -> 1u64
+                            };
+                            let share: u64 = fuel_after_fee / divisor;
+                            let next_remaining_helpers: u64 = match remaining_helpers > 0u64 {
+                                true -> remaining_helpers - 1u64,
+                                false -> 0u64
+                            };
+                            clear_summary_table_loop(summary_table, 0u64);
+                            mutable empty_args: [|lengths_and_summaries|::SummaryArg; 1];
+                            mutable empty_lengths: [|lengths_and_summaries|::SummaryLength; 1];
+                            let helper_walk: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+                                machines,
+                                machine_count,
+                                blocks,
+                                header_params,
+                                structural_params,
+                                operations,
+                                edges,
+                                scalar_args,
+                                view_args,
+                                cleanup_actions,
+                                cycle_blocks,
+                                candidate_id,
+                                @empty_args[..],
+                                0u64,
+                                @empty_lengths[..],
+                                0u64,
+                                summary_table,
+                                config,
+                                |work_algebra|::FuelState { remaining: share }
+                            );
+                            let spent_by_helper: u64 = match helper_walk.fuel.remaining <= share {
+                                true -> share - helper_walk.fuel.remaining,
+                                false -> share
+                            };
+                            let next_fuel: u64 = match spent_by_helper <= fuel_after_fee {
+                                true -> fuel_after_fee - spent_by_helper,
+                                false -> 0u64
+                            };
+                            let helper_entry: PartialHelperEntry = match helper_walk.status == |work_algebra|::STATUS_OK {
+                                false ->
+                                    PartialHelperEntry {
+                                        machine_index: machine_index,
+                                        machine_id: candidate_id,
+                                        outcome_kind: PARTIAL_OUTCOME_FAILED,
+                                        failure_status: helper_walk.status,
+                                        bound: |work_algebra|::bound_units(0u64)
+                                    },
+                                true -> {
+                                    let total: |work_algebra|::BoundOutcome = |work_algebra|::channels_total(helper_walk.channels);
+                                    match total.status == |work_algebra|::STATUS_OK {
+                                        false ->
+                                            PartialHelperEntry {
+                                                machine_index: machine_index,
+                                                machine_id: candidate_id,
+                                                outcome_kind: PARTIAL_OUTCOME_FAILED,
+                                                failure_status: total.status,
+                                                bound: |work_algebra|::bound_units(0u64)
+                                            },
+                                        true -> {
+                                            let kind: u8 = match total.bound.has_maximum {
+                                                true -> PARTIAL_OUTCOME_NUMERIC,
+                                                false -> PARTIAL_OUTCOME_SYMBOLIC
+                                            };
+                                            PartialHelperEntry {
+                                                machine_index: machine_index,
+                                                machine_id: candidate_id,
+                                                outcome_kind: kind,
+                                                failure_status: |work_algebra|::STATUS_OK,
+                                                bound: total.bound
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            out_helpers[out_count] = helper_entry;
+                            run_partial_helpers_loop(
+                                machines,
+                                machine_count,
+                                blocks,
+                                header_params,
+                                structural_params,
+                                operations,
+                                edges,
+                                scalar_args,
+                                view_args,
+                                cleanup_actions,
+                                cycle_blocks,
+                                entry_machine_id,
+                                summary_table,
+                                config,
+                                machine_index + 1u64,
+                                next_remaining_helpers,
+                                next_fuel,
+                                out_helpers,
+                                out_count + 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `complexity.rs::analyze_entry`: evaluates the selected entry machine
+// under the bounded analysis step limit and, when entry analysis fails,
+// computes independent per-helper partial evidence with fair fuel splitting.
+public machine analyze_complexity_program(
+    machines: @[|paths|::PathMachine],
+    machine_count: u64,
+    blocks: @[|paths|::PathBlock],
+    header_params: @[|inputs_and_estimate|::HeaderParam],
+    structural_params: @[|paths|::StructuralParam],
+    operations: @[|paths|::PathOperation],
+    edges: @[|paths|::PathEdge],
+    scalar_args: @[u64],
+    view_args: @[|paths|::StructuralViewArg],
+    cleanup_actions: @[|paths|::CleanupAction],
+    cycle_blocks: @[u64],
+    has_entry: bool,
+    entry_machine_index: u64,
+    entry_machine_id: u64,
+    has_budget: bool,
+    budget: u64,
+    has_analysis_limit: bool,
+    analysis_limit: u64,
+    config: |paths|::WalkConfig,
+    summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
+    partial_helpers_out: @mutable [PartialHelperEntry]
+) -> ComplexityReport
+    requires machine_count <= machines.length
+{
+    let zero_bound: |work_algebra|::WorkBound = |work_algebra|::bound_units(0u64);
+    transition !has_entry {
+        true ->
+            ComplexityReport {
+                schedule_marker: CURRENT_SCHEDULE_MARKER,
+                has_entry: false,
+                entry_machine_index: 0u64,
+                entry_machine_id: 0u64,
+                has_budget: has_budget,
+                budget: budget,
+                status: |work_algebra|::STATUS_UNSUPPORTED,
+                bound: zero_bound,
+                conclusion: |work_algebra|::ReportConclusion { kind: |work_algebra|::CONCLUSION_INCOMPLETE, maximum: 0u64 },
+                steps_used: 0u64,
+                step_limit: 0u64,
+                cleanup_call_notes: 0u64,
+                partial_helper_count: 0u64,
+                partial_helpers_truncated: false
+            },
+        false -> {
+            let step_limit: u64 = |work_algebra|::effective_analysis_limit(has_analysis_limit, analysis_limit);
+            clear_summary_table_loop(summary_table, 0u64);
+            mutable empty_args: [|lengths_and_summaries|::SummaryArg; 1];
+            mutable empty_lengths: [|lengths_and_summaries|::SummaryLength; 1];
+            let walk: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+                machines,
+                machine_count,
+                blocks,
+                header_params,
+                structural_params,
+                operations,
+                edges,
+                scalar_args,
+                view_args,
+                cleanup_actions,
+                cycle_blocks,
+                entry_machine_id,
+                @empty_args[..],
+                0u64,
+                @empty_lengths[..],
+                0u64,
+                summary_table,
+                config,
+                |work_algebra|::FuelState { remaining: step_limit }
+            );
+            let total_outcome: |work_algebra|::BoundOutcome = match walk.status == |work_algebra|::STATUS_OK {
+                true -> |work_algebra|::channels_total(walk.channels),
+                false -> |work_algebra|::BoundOutcome { status: walk.status, bound: zero_bound }
+            };
+            transition total_outcome.status == |work_algebra|::STATUS_OK {
+                true -> {
+                    let used: u64 = match walk.fuel.remaining <= step_limit {
+                        true -> step_limit - walk.fuel.remaining,
+                        false -> step_limit
+                    };
+                    let conclusion_kind: u8 = match total_outcome.bound.has_maximum {
+                        true -> |work_algebra|::CONCLUSION_NUMERIC,
+                        false -> |work_algebra|::CONCLUSION_SYMBOLIC
+                    };
+                    ComplexityReport {
+                        schedule_marker: CURRENT_SCHEDULE_MARKER,
+                        has_entry: true,
+                        entry_machine_index: entry_machine_index,
+                        entry_machine_id: entry_machine_id,
+                        has_budget: has_budget,
+                        budget: budget,
+                        status: |work_algebra|::STATUS_OK,
+                        bound: total_outcome.bound,
+                        conclusion: |work_algebra|::ReportConclusion { kind: conclusion_kind, maximum: total_outcome.bound.maximum },
+                        steps_used: used,
+                        step_limit: step_limit,
+                        cleanup_call_notes: walk.cleanup_call_notes,
+                        partial_helper_count: 0u64,
+                        partial_helpers_truncated: false
+                    }
+                },
+                false -> {
+                    let helper_target_count: u64 = match machine_count > 0u64 {
+                        true -> machine_count - 1u64,
+                        false -> 0u64
+                    };
+                    let partials: PartialHelpersResult = run_partial_helpers_loop(
+                        machines,
+                        machine_count,
+                        blocks,
+                        header_params,
+                        structural_params,
+                        operations,
+                        edges,
+                        scalar_args,
+                        view_args,
+                        cleanup_actions,
+                        cycle_blocks,
+                        entry_machine_id,
+                        summary_table,
+                        config,
+                        0u64,
+                        helper_target_count,
+                        walk.fuel.remaining,
+                        partial_helpers_out,
+                        0u64
+                    );
+                    let used: u64 = match partials.remaining_fuel <= step_limit {
+                        true -> step_limit - partials.remaining_fuel,
+                        false -> step_limit
+                    };
+                    ComplexityReport {
+                        schedule_marker: CURRENT_SCHEDULE_MARKER,
+                        has_entry: true,
+                        entry_machine_index: entry_machine_index,
+                        entry_machine_id: entry_machine_id,
+                        has_budget: has_budget,
+                        budget: budget,
+                        status: total_outcome.status,
+                        bound: zero_bound,
+                        conclusion: |work_algebra|::ReportConclusion { kind: |work_algebra|::CONCLUSION_INCOMPLETE, maximum: 0u64 },
+                        steps_used: used,
+                        step_limit: step_limit,
+                        cleanup_call_notes: walk.cleanup_call_notes,
+                        partial_helper_count: partials.count,
+                        partial_helpers_truncated: partials.truncated
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `complexity.rs::Report::review_against` over structured evidence
+// (ignoring exploration step counts and rendered prose).
+public machine review_complexity_reports(
+    current: @ComplexityReport,
+    baseline: @ComplexityReport
+) -> u8 {
+    let budget_equal: bool = current.has_budget == baseline.has_budget && (!current.has_budget || current.budget == baseline.budget);
+    let evidence_equal: bool = current.schedule_marker == baseline.schedule_marker && current.has_entry == baseline.has_entry && current.entry_machine_id == baseline.entry_machine_id
+        && budget_equal && current.cleanup_call_notes == baseline.cleanup_call_notes && |work_algebra|::bound_equal(current.bound, baseline.bound);
+    |work_algebra|::review_against(current.conclusion, baseline.conclusion, evidence_equal)
+}
+
+public machine failure_status_message(
+    status: u8
+) -> @[u8] {
+    transition {
+        status == |paths|::STATUS_DEPTH -> "Unknown: analysis nesting limit exhausted",
+        status == |work_algebra|::STATUS_LIMIT -> "Unknown: analysis limit exhausted",
+        status == |work_algebra|::STATUS_OVERFLOW -> "Unknown: logical work overflow",
+        status == |work_algebra|::STATUS_EXTERNAL -> "No finite response guarantee: possible wait. Logical work unknown without a completion summary",
+        status == |work_algebra|::STATUS_MISSING_SUMMARY -> "Unknown: missing foreign summary",
+        _ -> "Unknown: unsupported control flow"
+    }
+}
+
+public machine review_reason_text(
+    review_code: u8
+) -> @[u8] {
+    transition {
+        review_code == |work_algebra|::REVIEW_INCOMPLETE -> "incomplete analysis",
+        review_code == |work_algebra|::REVIEW_CEILING_INCREASED -> "work ceiling increased",
+        review_code == |work_algebra|::REVIEW_CEILING_DECREASED -> "work ceiling decreased",
+        review_code == |work_algebra|::REVIEW_COVERAGE_CHANGED -> "numeric coverage changed",
+        review_code == |work_algebra|::REVIEW_EVIDENCE_CHANGED -> "entry, attribution or expression changed",
+        _ -> "unchanged"
+    }
+}
+
+data WriteCursor [copy] {
+    ok: bool;
+    written: u64;
+}
+
+machine append_bytes_loop(
+    out: @mutable [u8],
+    written: u64,
+    text: @[u8],
+    text_index: u64
+) -> WriteCursor
+    requires written <= out.length
+    requires text_index <= text.length
+    ensures result.written <= out.length
+    terminates by text.length - text_index
+{
+    transition text_index == text.length {
+        true -> WriteCursor { ok: true, written: written },
+        false -> {
+            transition written < out.length {
+                false -> WriteCursor { ok: false, written: written },
+                true -> {
+                    out[written] = text[text_index];
+                    append_bytes_loop(out, written + 1u64, text, text_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine append_bytes(
+    out: @mutable [u8],
+    cursor: WriteCursor,
+    text: @[u8]
+) -> WriteCursor
+    requires cursor.written <= out.length
+    ensures result.written <= out.length
+{
+    transition !cursor.ok || text.length > out.length - cursor.written {
+        true -> WriteCursor { ok: false, written: cursor.written },
+        false -> append_bytes_loop(out, cursor.written, text, 0u64)
+    }
+}
+
+machine format_u64_digits_loop(
+    remaining: u64,
+    digits: @mutable [u8; 20],
+    count: u64
+) -> u64
+    requires count <= 20u64
+    ensures result <= 20u64
+    terminates by remaining
+{
+    transition remaining == 0u64 || count >= 20u64 {
+        true -> count,
+        false -> {
+            digits[count] = (48u64 + (remaining % 10u64)) as u8;
+            format_u64_digits_loop(remaining / 10u64, digits, count + 1u64)
+        }
+    }
+}
+
+machine write_reversed_digits_loop(
+    out: @mutable [u8],
+    written: u64,
+    digits: @[u8; 20],
+    remaining_digits: u64
+) -> WriteCursor
+    requires written <= out.length
+    requires remaining_digits <= 20u64
+    ensures result.written <= out.length
+    terminates by remaining_digits
+{
+    transition remaining_digits == 0u64 {
+        true -> WriteCursor { ok: true, written: written },
+        false -> {
+            transition written < out.length {
+                false -> WriteCursor { ok: false, written: written },
+                true -> {
+                    out[written] = digits[remaining_digits - 1u64];
+                    write_reversed_digits_loop(out, written + 1u64, digits, remaining_digits - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine append_u64(
+    out: @mutable [u8],
+    cursor: WriteCursor,
+    value: u64
+) -> WriteCursor
+    requires cursor.written <= out.length
+    ensures result.written <= out.length
+{
+    transition !cursor.ok {
+        true -> cursor,
+        false -> {
+            transition value == 0u64 {
+                true -> append_bytes(out, cursor, "0"),
+                false -> {
+                    mutable digits: [u8; 20];
+                    let count: u64 = format_u64_digits_loop(value, @mutable digits, 0u64);
+                    transition count > out.length - cursor.written {
+                        true -> WriteCursor { ok: false, written: cursor.written },
+                        false -> write_reversed_digits_loop(out, cursor.written, @digits, count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_entry_identity(
+    out: @mutable [u8],
+    cursor: WriteCursor,
+    machine_index: u64,
+    machine_id: u64,
+    name_bytes: @[u8],
+    name_starts: @[u64],
+    name_lengths: @[u64]
+) -> WriteCursor
+    requires cursor.written <= out.length
+    ensures result.written <= out.length
+{
+    let after_name: WriteCursor = match machine_index < name_starts.length && machine_index < name_lengths.length {
+        true -> {
+            let start_offset: u64 = name_starts[machine_index];
+            let byte_length: u64 = name_lengths[machine_index];
+            let end_offset: u64 = start_offset +| byte_length;
+            match start_offset <= end_offset && end_offset <= name_bytes.length && end_offset - start_offset == byte_length {
+                true -> append_bytes(out, cursor, @name_bytes[start_offset..end_offset]),
+                false -> cursor
+            }
+        },
+        false -> cursor
+    };
+    let after_bracket: WriteCursor = append_bytes(out, after_name, "[m");
+    let after_id: WriteCursor = append_u64(out, after_bracket, machine_id);
+    append_bytes(out, after_id, "]")
+}
+
+machine append_bound_expression(
+    out: @mutable [u8],
+    cursor: WriteCursor,
+    bound: |work_algebra|::WorkBound
+) -> WriteCursor
+    requires cursor.written <= out.length
+    ensures result.written <= out.length
+{
+    transition |work_algebra|::bound_is_constant(bound) {
+        true -> append_u64(out, cursor, bound.offset),
+        false -> {
+            let after_sym: WriteCursor = append_bytes(out, cursor, "symbolic");
+            transition bound.offset > 0u64 {
+                true -> {
+                    let after_plus: WriteCursor = append_bytes(out, after_sym, " + ");
+                    append_u64(out, after_plus, bound.offset)
+                },
+                false -> after_sym
+            }
+        }
+    }
+}
+
+machine append_partial_helpers_loop(
+    out: @mutable [u8],
+    cursor: WriteCursor,
+    partial_helpers: @[PartialHelperEntry],
+    helper_count: u64,
+    helper_index: u64,
+    name_bytes: @[u8],
+    name_starts: @[u64],
+    name_lengths: @[u64]
+) -> WriteCursor
+    requires cursor.written <= out.length
+    requires helper_count <= partial_helpers.length
+    requires helper_index <= helper_count
+    ensures result.written <= out.length
+    terminates by helper_count - helper_index
+{
+    transition helper_index == helper_count || !cursor.ok {
+        true -> cursor,
+        false -> {
+            let entry: PartialHelperEntry = partial_helpers[helper_index];
+            let c1: WriteCursor = append_bytes(out, cursor, "  ");
+            let c2: WriteCursor = append_entry_identity(out, c1, entry.machine_index, entry.machine_id, name_bytes, name_starts, name_lengths);
+            let c_done: WriteCursor = match entry.outcome_kind == PARTIAL_OUTCOME_NUMERIC {
+                true -> {
+                    let c3: WriteCursor = append_bytes(out, c2, " \xE2\x89\xA4 ");
+                    let c4: WriteCursor = append_u64(out, c3, entry.bound.maximum);
+                    append_bytes(out, c4, " units\n")
+                },
+                false ->
+                    match entry.outcome_kind == PARTIAL_OUTCOME_SYMBOLIC {
+                        true -> {
+                            let c3: WriteCursor = append_bytes(out, c2, " symbolic \xE2\x89\xA4 ");
+                            let c4: WriteCursor = append_bound_expression(out, c3, entry.bound);
+                            append_bytes(out, c4, " units (missing input bound)\n")
+                        },
+                        false -> {
+                            let c3: WriteCursor = append_bytes(out, c2, " \xC2\xB7 ");
+                            let c4: WriteCursor = append_bytes(out, c3, failure_status_message(entry.failure_status));
+                            append_bytes(out, c4, "\n")
+                        }
+                    }
+            };
+            append_partial_helpers_loop(out, c_done, partial_helpers, helper_count, helper_index + 1u64, name_bytes, name_starts, name_lengths)
+        }
+    }
+}
+
+// Mirrors `complexity.rs::render` formatting byte-for-byte.
+public machine render_complexity_report(
+    report: @ComplexityReport,
+    name_bytes: @[u8],
+    name_starts: @[u64],
+    name_lengths: @[u64],
+    partial_helpers: @[PartialHelperEntry],
+    out: @mutable [u8]
+) -> RenderOutcome
+    ensures result.written_length <= out.length
+{
+    let bounded_helper_count: u64 = match report.partial_helper_count <= partial_helpers.length {
+        true -> report.partial_helper_count,
+        false -> partial_helpers.length
+    };
+    let start_cursor: WriteCursor = WriteCursor { ok: true, written: 0u64 };
+    let c1: WriteCursor = append_bytes(out, start_cursor, "Advisory Psi logical work \xC2\xB7 schedule ");
+    let c2: WriteCursor = append_u64(out, c1, report.schedule_marker);
+    let c3: WriteCursor = append_bytes(out, c2, " \xC2\xB7 units per invocation under checked entry requirements\n");
+    transition !report.has_entry {
+        true -> {
+            let final_cursor: WriteCursor = append_bytes(out, c3, "Unknown: no executable entry. Select --machine.\n");
+            RenderOutcome { ok: final_cursor.ok, written_length: final_cursor.written }
+        },
+        false -> {
+            let c4: WriteCursor = append_bytes(out, c3, "Entry ");
+            let c5: WriteCursor = append_entry_identity(out, c4, report.entry_machine_index, report.entry_machine_id, name_bytes, name_starts, name_lengths);
+            let c6: WriteCursor = append_bytes(out, c5, "\n");
+            let c_body: WriteCursor = match report.conclusion.kind == |work_algebra|::CONCLUSION_NUMERIC {
+                true -> {
+                    let cb1: WriteCursor = append_bytes(out, c6, "Work ceiling \xE2\x89\xA4 ");
+                    let cb2: WriteCursor = append_bound_expression(out, cb1, report.bound);
+                    let cb3: WriteCursor = append_bytes(out, cb2, " units (at maxima: ");
+                    let cb4: WriteCursor = append_u64(out, cb3, report.bound.maximum);
+                    let cb5: WriteCursor = append_bytes(out, cb4, ")\n");
+                    match report.has_budget {
+                        false -> cb5,
+                        true -> {
+                            let cb6: WriteCursor = append_bytes(out, cb5, "Budget ");
+                            let cb7: WriteCursor = append_u64(out, cb6, report.budget);
+                            let verdict_text: @[u8] = match |work_algebra|::compare_budget(report.bound.maximum, report.budget) == |work_algebra|::BUDGET_COVERED {
+                                true -> " units \xC2\xB7 covered by ceiling\n",
+                                false -> " units \xC2\xB7 ceiling above budget, overrun not established\n"
+                            };
+                            append_bytes(out, cb7, verdict_text)
+                        }
+                    }
+                },
+                false ->
+                    match report.conclusion.kind == |work_algebra|::CONCLUSION_SYMBOLIC {
+                        true -> {
+                            let cb1: WriteCursor = append_bytes(out, c6, "Unknown maximum: missing input bound or capacity. Symbolic work \xE2\x89\xA4 ");
+                            let cb2: WriteCursor = append_bound_expression(out, cb1, report.bound);
+                            append_bytes(out, cb2, " units\n")
+                        },
+                        false -> {
+                            let cf1: WriteCursor = append_bytes(out, c6, failure_status_message(report.status));
+                            let cf2: WriteCursor = append_bytes(out, cf1, " at ");
+                            let cf3: WriteCursor = append_entry_identity(
+                                out,
+                                cf2,
+                                report.entry_machine_index,
+                                report.entry_machine_id,
+                                name_bytes,
+                                name_starts,
+                                name_lengths
+                            );
+                            let cf4: WriteCursor = append_bytes(out, cf3, "\n");
+                            match bounded_helper_count > 0u64 || report.partial_helpers_truncated {
+                                false -> cf4,
+                                true -> {
+                                    let cf5: WriteCursor = append_bytes(
+                                        out,
+                                        cf4,
+                                        "Partial evidence \xC2\xB7 published helpers per independent invocation \xC2\xB7 reachability and call counts unknown\n"
+                                    );
+                                    let cf6: WriteCursor = append_partial_helpers_loop(
+                                        out,
+                                        cf5,
+                                        partial_helpers,
+                                        bounded_helper_count,
+                                        0u64,
+                                        name_bytes,
+                                        name_starts,
+                                        name_lengths
+                                    );
+                                    match report.partial_helpers_truncated || bounded_helper_count < report.partial_helper_count {
+                                        true -> append_bytes(out, cf6, "  further helpers omitted\n"),
+                                        false -> cf6
+                                    }
+                                }
+                            }
+                        }
+                    }
+            };
+            let cs1: WriteCursor = append_bytes(out, c_body, "Analysis steps ");
+            let cs2: WriteCursor = append_u64(out, cs1, report.steps_used);
+            let cs3: WriteCursor = append_bytes(out, cs2, " of ");
+            let cs4: WriteCursor = append_u64(out, cs3, report.step_limit);
+            let cs5: WriteCursor = append_bytes(out, cs4, "\n");
+            RenderOutcome { ok: cs5.ok, written_length: cs5.written }
+        }
+    }
+}
+
+public machine render_complexity_review_line(
+    review_code: u8,
+    out: @mutable [u8]
+) -> RenderOutcome
+    ensures result.written_length <= out.length
+{
+    let start_cursor: WriteCursor = WriteCursor { ok: true, written: 0u64 };
+    let final_cursor: WriteCursor = match review_code == |work_algebra|::REVIEW_UNCHANGED {
+        true -> append_bytes(out, start_cursor, "Unchanged advisory evidence\n"),
+        false -> {
+            let c1: WriteCursor = append_bytes(out, start_cursor, "Review required \xC2\xB7 ");
+            let c2: WriteCursor = append_bytes(out, c1, review_reason_text(review_code));
+            append_bytes(out, c2, "\n")
+        }
+    };
+    RenderOutcome { ok: final_cursor.ok, written_length: final_cursor.written }
+}

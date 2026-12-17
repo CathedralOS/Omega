@@ -11,6 +11,7 @@ use {source_rewrite}/transaction.omg as rewrite_transaction;
 use {source_complexity}/inputs_and_estimate.omg as complexity_estimate;
 use {source_complexity}/lengths_and_summaries.omg as complexity_summaries;
 use {source_complexity}/paths.omg as complexity_paths;
+use {source_complexity}/report.omg as complexity_report;
 use {source_complexity}/work_algebra.omg as complexity_work;
 use {source_analysis}/access/access.omg as analysis_access;
 use {source_analysis}/access/induction.omg as analysis_induction;
@@ -672,6 +673,117 @@ public machine analyze_complexity_paths(
                 initial_fuel
             )
     }
+}
+
+public machine select_complexity_helper(
+    name_bytes: @[u8],
+    machine_ids: @[u64],
+    name_starts: @[u64],
+    name_lengths: @[u64],
+    machine_count: u64,
+    target_name: @[u8]
+) -> |complexity_report|::HelperSelection
+    requires machine_count <= machine_ids.length
+    requires machine_count <= name_starts.length
+    requires machine_count <= name_lengths.length
+{
+    |complexity_report|::select_helper_machine(name_bytes, machine_ids, name_starts, name_lengths, machine_count, target_name)
+}
+
+public machine detect_complexity_control_cycle(
+    blocks: @[|complexity_paths|::PathBlock],
+    blocks_start: u64,
+    blocks_count: u64,
+    edges: @[|complexity_paths|::PathEdge],
+    out_cycle_blocks: @mutable [u64],
+    out_start: u64
+) -> |complexity_report|::CycleDetectOutcome
+    requires blocks_start <=
+    blocks.length
+    requires blocks_count <=
+    blocks.length - blocks_start
+    requires out_start <= out_cycle_blocks.length
+{
+    |complexity_report|::detect_machine_control_cycle(blocks, blocks_start, blocks_count, edges, out_cycle_blocks, out_start)
+}
+
+public machine analyze_complexity_report(
+    machines: @[|complexity_paths|::PathMachine],
+    machine_count: u64,
+    blocks: @[|complexity_paths|::PathBlock],
+    header_params: @[|complexity_estimate|::HeaderParam],
+    structural_params: @[|complexity_paths|::StructuralParam],
+    operations: @[|complexity_paths|::PathOperation],
+    edges: @[|complexity_paths|::PathEdge],
+    scalar_args: @[u64],
+    view_args: @[|complexity_paths|::StructuralViewArg],
+    cleanup_actions: @[|complexity_paths|::CleanupAction],
+    cycle_blocks: @[u64],
+    has_entry: bool,
+    entry_machine_index: u64,
+    entry_machine_id: u64,
+    has_budget: bool,
+    budget: u64,
+    has_analysis_limit: bool,
+    analysis_limit: u64,
+    config: |complexity_paths|::WalkConfig,
+    summary_table: @mutable [|complexity_summaries|::SummaryRecord],
+    partial_helpers_out: @mutable [|complexity_report|::PartialHelperEntry]
+) -> |complexity_report|::ComplexityReport
+    requires machine_count <= machines.length
+{
+    |complexity_report|::analyze_complexity_program(
+        machines,
+        machine_count,
+        blocks,
+        header_params,
+        structural_params,
+        operations,
+        edges,
+        scalar_args,
+        view_args,
+        cleanup_actions,
+        cycle_blocks,
+        has_entry,
+        entry_machine_index,
+        entry_machine_id,
+        has_budget,
+        budget,
+        has_analysis_limit,
+        analysis_limit,
+        config,
+        summary_table,
+        partial_helpers_out
+    )
+}
+
+public machine review_complexity_reports(
+    current: @|complexity_report|::ComplexityReport,
+    baseline: @|complexity_report|::ComplexityReport
+) -> u8 {
+    |complexity_report|::review_complexity_reports(current, baseline)
+}
+
+public machine render_complexity_report_text(
+    report: @|complexity_report|::ComplexityReport,
+    name_bytes: @[u8],
+    name_starts: @[u64],
+    name_lengths: @[u64],
+    partial_helpers: @[|complexity_report|::PartialHelperEntry],
+    out: @mutable [u8]
+) -> |complexity_report|::RenderOutcome
+    ensures result.written_length <= out.length
+{
+    |complexity_report|::render_complexity_report(report, name_bytes, name_starts, name_lengths, partial_helpers, out)
+}
+
+public machine render_complexity_review_line(
+    review_code: u8,
+    out: @mutable [u8]
+) -> |complexity_report|::RenderOutcome
+    ensures result.written_length <= out.length
+{
+    |complexity_report|::render_complexity_review_line(review_code, out)
 }
 
 // ---------------------------------------------------------------------------
