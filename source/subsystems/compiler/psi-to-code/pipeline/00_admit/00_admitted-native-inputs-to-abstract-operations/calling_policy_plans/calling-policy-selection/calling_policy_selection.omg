@@ -29,6 +29,11 @@ public const POLICY_ROSTER_ACCEPTED: u64 = 0u64;
 public const POLICY_ROSTER_MISSING_DECLARATION: u64 = 1u64;
 public const POLICY_ROSTER_EMPTY_APPLICATIONS: u64 = 2u64;
 
+// Calling policy custody admission outcomes matching `selected_policies.rs` (`#19436`).
+public const CALLING_CUSTODY_OK: u64 = 0u64;
+public const CALLING_CUSTODY_ERR_MISSING_METADATA: u64 = 1u64;
+public const CALLING_CUSTODY_ERR_INVALID_CUSTODY: u64 = 2u64;
+
 // Component/callback ABI selection outcomes matching `selected_application.rs`.
 public const CALLING_SELECT_SETTLED: u64 = 0u64;
 public const CALLING_SELECT_DEFAULT_FALLBACK: u64 = 1u64;
@@ -607,6 +612,58 @@ public machine validate_calling_policy_roster(
     requests: @[CallingPolicyRequestSummary]
 ) -> u64 {
     validate_policy_roster_loop(requests, 0u64)
+}
+
+public data CallingPolicyAdmissionSummary [copy] {
+    admitted: bool;
+    custody_status: u64;
+    roster_status: u64;
+}
+
+// 1:1 port of `#19436` `selected_policies.rs`: artifacts with zero calling
+// policy requests do not fail closed on absent calling-policy custody, while
+// non-empty calling policy requests strictly require publication metadata and
+// valid calling-declaration custody.
+public machine validate_calling_policy_custody(
+    calling_policy_request_count: u64,
+    has_publication_metadata: bool,
+    calling_custody_valid: bool
+) -> u64 {
+    match calling_policy_request_count == 0u64 {
+        true -> CALLING_CUSTODY_OK,
+        false ->
+            match !has_publication_metadata {
+                true -> CALLING_CUSTODY_ERR_MISSING_METADATA,
+                false ->
+                    match calling_custody_valid {
+                        true -> CALLING_CUSTODY_OK,
+                        false -> CALLING_CUSTODY_ERR_INVALID_CUSTODY
+                    }
+            }
+    }
+}
+
+public machine validate_calling_policy_roster_with_custody(
+    requests: @[CallingPolicyRequestSummary],
+    has_publication_metadata: bool,
+    calling_custody_valid: bool
+) -> CallingPolicyAdmissionSummary {
+    let custody_status: u64 = validate_calling_policy_custody(requests.length, has_publication_metadata, calling_custody_valid);
+    match custody_status != CALLING_CUSTODY_OK {
+        true -> CallingPolicyAdmissionSummary {
+                admitted: false,
+                custody_status: custody_status,
+                roster_status: POLICY_ROSTER_ACCEPTED
+            },
+        false -> {
+            let roster_status: u64 = validate_calling_policy_roster(requests);
+            CallingPolicyAdmissionSummary {
+                admitted: roster_status == POLICY_ROSTER_ACCEPTED,
+                custody_status: CALLING_CUSTODY_OK,
+                roster_status: roster_status
+            }
+        }
+    }
 }
 
 machine has_policy_for_declaring_or_owner_loop(

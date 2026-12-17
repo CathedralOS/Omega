@@ -278,3 +278,88 @@ public machine test_scalars_description_mode_and_shared_library_anchors()
     |inputs_mod|::select_data_only_anchor_machine(candidates[0u64..1u64], @mutable has_anchor, @mutable anchor_id);
     require_true(has_anchor && anchor_id == 10u64);
 }
+
+public machine test_side_table_provider_demand_and_review_twins()
+    satisfies NativeDriverInputsAndSuppliersTests::run
+    crashes? Trap
+{
+    // 1. Entry root preference: target contract overrides module entry; fallback to module entry; else none.
+    let target_root: |inputs_mod|::SideTableEntryRootSummary = |inputs_mod|::select_side_table_entry_root(true, 42u64, true, 7u64);
+    require_true(target_root.has_root && target_root.entry_machine_id == 42u64);
+    let module_root: |inputs_mod|::SideTableEntryRootSummary = |inputs_mod|::select_side_table_entry_root(false, 42u64, true, 7u64);
+    require_true(module_root.has_root && module_root.entry_machine_id == 7u64);
+    let empty_root: |inputs_mod|::SideTableEntryRootSummary = |inputs_mod|::select_side_table_entry_root(false, 0u64, false, 0u64);
+    require_true(!empty_root.has_root);
+
+    // 2. Provider demand filters independent choices, sorts ascending, and deduplicates.
+    let provider_rows: [|inputs_mod|::SideTableProviderChoiceRow; 4] = [
+        |inputs_mod|::SideTableProviderChoiceRow {
+            is_independent_composition: true,
+            has_provider_package: true,
+            provider_package_id: 30u64
+        },
+        |inputs_mod|::SideTableProviderChoiceRow {
+            is_independent_composition: false,
+            has_provider_package: false,
+            provider_package_id: 0u64
+        },
+        |inputs_mod|::SideTableProviderChoiceRow {
+            is_independent_composition: true,
+            has_provider_package: true,
+            provider_package_id: 10u64
+        },
+        |inputs_mod|::SideTableProviderChoiceRow {
+            is_independent_composition: true,
+            has_provider_package: true,
+            provider_package_id: 30u64
+        }
+    ];
+    mutable demand: |inputs_mod|::SideTableDemandResult;
+    |inputs_mod|::evaluate_side_table_provider_demand(true, true, 42u64, true, 7u64, true, @provider_rows[..], @mutable demand);
+    require_true(demand.ok && demand.status == |inputs_mod|::SIDE_TABLE_DEMAND_OK);
+    require_true(demand.entry_root.has_root && demand.entry_root.entry_machine_id == 42u64);
+    require_true(demand.has_bound_applications);
+    require_true(demand.independent_package_count == 2u64);
+    require_true(demand.independent_packages[0u64] == 10u64 && demand.independent_packages[1u64] == 30u64);
+
+    // Negative twin: independent provider without package owner fails closed.
+    let unowned_rows: [|inputs_mod|::SideTableProviderChoiceRow; 1] = [|inputs_mod|::SideTableProviderChoiceRow { is_independent_composition: true, has_provider_package: false, provider_package_id: 0u64 }];
+    |inputs_mod|::evaluate_side_table_provider_demand(true, true, 42u64, false, 0u64, false, @unowned_rows[..], @mutable demand);
+    require_true(!demand.ok && demand.status == |inputs_mod|::SIDE_TABLE_DEMAND_ERR_MISSING_PACKAGE_OWNER);
+
+    // Negative twin: failed logical reach fails closed.
+    |inputs_mod|::evaluate_side_table_provider_demand(false, true, 42u64, false, 0u64, false, @provider_rows[..], @mutable demand);
+    require_true(!demand.ok && demand.status == |inputs_mod|::SIDE_TABLE_DEMAND_ERR_REACH_FAILED);
+
+    // 3. review_side_table_providers_plan: positive with portable description vs negative twins.
+    let valid_spec: |inputs_mod|::SideTableProviderReviewSpec = |inputs_mod|::SideTableProviderReviewSpec {
+        reach_succeeded: true,
+        has_target_entry_contract: true,
+        target_entry_machine_id: 42u64,
+        has_module_entry_machine: false,
+        module_entry_machine_id: 0u64,
+        has_bound_applications: false,
+        binding_succeeded: true,
+        provider_export_count: 1u64,
+        has_package_candidate: false,
+        portable_description_succeeded: true
+    };
+    mutable review_result: |inputs_mod|::SideTableProviderReviewResult;
+    |inputs_mod|::review_side_table_providers_plan(valid_spec, @provider_rows[..], @mutable review_result);
+    require_true(review_result.ok && review_result.status == |inputs_mod|::SIDE_TABLE_REVIEW_OK);
+    require_true(review_result.emits_portable_description && review_result.portable_description_mode == |inputs_mod|::DESCRIPTION_MODE_REQUIRED);
+    require_true(review_result.independent_package_count == 2u64);
+
+    // Negative twin: portable description failure fails closed when exports require a description.
+    mutable failing_description_spec: |inputs_mod|::SideTableProviderReviewSpec = valid_spec;
+    failing_description_spec.portable_description_succeeded = false;
+    |inputs_mod|::review_side_table_providers_plan(failing_description_spec, @provider_rows[..], @mutable review_result);
+    require_true(!review_result.ok && review_result.status == |inputs_mod|::SIDE_TABLE_REVIEW_ERR_PORTABLE_DESCRIPTION);
+
+    // Positive twin: when no exports and no package candidate exist, portable description is skipped cleanly.
+    mutable no_description_spec: |inputs_mod|::SideTableProviderReviewSpec = failing_description_spec;
+    no_description_spec.provider_export_count = 0u64;
+    no_description_spec.has_package_candidate = false;
+    |inputs_mod|::review_side_table_providers_plan(no_description_spec, @provider_rows[..], @mutable review_result);
+    require_true(review_result.ok && !review_result.emits_portable_description);
+}

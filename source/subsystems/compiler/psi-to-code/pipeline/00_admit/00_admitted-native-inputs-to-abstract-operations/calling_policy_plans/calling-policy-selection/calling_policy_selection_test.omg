@@ -349,3 +349,59 @@ machine test_sorted_calling_abi_index_dedup_and_lookup()
     );
     assert_true(!bad_ins.ok && !|calling_policy_selection|::contains_calling_abi_index(@unsorted_entries[..], 2u64, 300u64));
 }
+
+machine test_calling_policy_custody_gate_matches_selected_policies()
+    satisfies AdmitCallingPolicySelectionTests::run
+    crashes? Trap
+{
+    // Zero calling policy requests do not fail closed when publication metadata
+    // or calling custody is absent (`#19436`).
+    let empty_requests: [|calling_policy_selection|::CallingPolicyRequestSummary; 0] = [];
+    let empty_admission: |calling_policy_selection|::CallingPolicyAdmissionSummary = |calling_policy_selection|::validate_calling_policy_roster_with_custody(
+        @empty_requests[..],
+        false,
+        false
+    );
+    assert_true(empty_admission.admitted);
+    assert_true(empty_admission.custody_status == |calling_policy_selection|::CALLING_CUSTODY_OK);
+    assert_true(empty_admission.roster_status == |calling_policy_selection|::POLICY_ROSTER_ACCEPTED);
+
+    // Non-empty calling policy requests strictly require publication metadata and custody.
+    let valid_requests: [|calling_policy_selection|::CallingPolicyRequestSummary; 1] = [|calling_policy_selection|::CallingPolicyRequestSummary { has_declaration: true, declaration_identifier: 42u64, instance_count: 1u64 }];
+    let admitted_with_custody: |calling_policy_selection|::CallingPolicyAdmissionSummary = |calling_policy_selection|::validate_calling_policy_roster_with_custody(
+        @valid_requests[..],
+        true,
+        true
+    );
+    assert_true(admitted_with_custody.admitted);
+    assert_true(admitted_with_custody.custody_status == |calling_policy_selection|::CALLING_CUSTODY_OK);
+
+    // Negative twin 1: non-empty requests without publication metadata fail closed.
+    let missing_metadata: |calling_policy_selection|::CallingPolicyAdmissionSummary = |calling_policy_selection|::validate_calling_policy_roster_with_custody(
+        @valid_requests[..],
+        false,
+        true
+    );
+    assert_true(!missing_metadata.admitted);
+    assert_true(missing_metadata.custody_status == |calling_policy_selection|::CALLING_CUSTODY_ERR_MISSING_METADATA);
+
+    // Negative twin 2: non-empty requests with invalid calling custody fail closed.
+    let invalid_custody: |calling_policy_selection|::CallingPolicyAdmissionSummary = |calling_policy_selection|::validate_calling_policy_roster_with_custody(
+        @valid_requests[..],
+        true,
+        false
+    );
+    assert_true(!invalid_custody.admitted);
+    assert_true(invalid_custody.custody_status == |calling_policy_selection|::CALLING_CUSTODY_ERR_INVALID_CUSTODY);
+
+    // Negative twin 3: valid custody still enforces roster declaration validity.
+    let missing_declaration_requests: [|calling_policy_selection|::CallingPolicyRequestSummary; 1] = [|calling_policy_selection|::CallingPolicyRequestSummary { has_declaration: false, declaration_identifier: 0u64, instance_count: 1u64 }];
+    let bad_roster: |calling_policy_selection|::CallingPolicyAdmissionSummary = |calling_policy_selection|::validate_calling_policy_roster_with_custody(
+        @missing_declaration_requests[..],
+        true,
+        true
+    );
+    assert_true(!bad_roster.admitted);
+    assert_true(bad_roster.custody_status == |calling_policy_selection|::CALLING_CUSTODY_OK);
+    assert_true(bad_roster.roster_status == |calling_policy_selection|::POLICY_ROSTER_MISSING_DECLARATION);
+}

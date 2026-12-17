@@ -1110,3 +1110,106 @@ public machine test_canonical_driver_dispatch_callbacks_body_and_image_negative_
     let bad_val_out: |facade|::CanonicalDriverOutcome = run_baseline_driver(base_program, bad_val_cfg);
     require_true(!bad_val_out.ok && bad_val_out.status == |facade|::ORCH_ERR_IMAGE_EMISSION && bad_val_out.sub_stage_status == |facade|::FACADE_ERR_STAGE_VALIDATION);
 }
+
+public machine test_side_table_provider_bridge_and_cohort_prepare_twins()
+    satisfies PsiToNativeFacadeTests::run
+    crashes? Trap
+{
+    let provider_rows: [|inputs_and_suppliers|::SideTableProviderChoiceRow; 3] = [
+        |inputs_and_suppliers|::SideTableProviderChoiceRow {
+            is_independent_composition: true,
+            has_provider_package: true,
+            provider_package_id: 20u64
+        },
+        |inputs_and_suppliers|::SideTableProviderChoiceRow {
+            is_independent_composition: false,
+            has_provider_package: false,
+            provider_package_id: 0u64
+        },
+        |inputs_and_suppliers|::SideTableProviderChoiceRow {
+            is_independent_composition: true,
+            has_provider_package: true,
+            provider_package_id: 10u64
+        }
+    ];
+    let supplier_catalog: [|inputs_and_suppliers|::SupplierNodeSpec; 2] = [
+        |inputs_and_suppliers|::SupplierNodeSpec {
+            package_id: 10u64,
+            published_owner_id: 10u64,
+            dependency_count: 0u64,
+            dependency_ids: [0u64, 0u64, 0u64, 0u64]
+        },
+        |inputs_and_suppliers|::SupplierNodeSpec {
+            package_id: 20u64,
+            published_owner_id: 20u64,
+            dependency_count: 1u64,
+            dependency_ids: [10u64, 0u64, 0u64, 0u64]
+        }
+    ];
+
+    // 1. review_side_table_providers facade re-export
+    let review_spec: |inputs_and_suppliers|::SideTableProviderReviewSpec = |inputs_and_suppliers|::SideTableProviderReviewSpec {
+        reach_succeeded: true,
+        has_target_entry_contract: true,
+        target_entry_machine_id: 77u64,
+        has_module_entry_machine: false,
+        module_entry_machine_id: 0u64,
+        has_bound_applications: true,
+        binding_succeeded: true,
+        provider_export_count: 1u64,
+        has_package_candidate: false,
+        portable_description_succeeded: true
+    };
+    mutable review_output: |inputs_and_suppliers|::SideTableProviderReviewResult;
+    |facade|::review_side_table_providers(review_spec, @provider_rows[..], @mutable review_output);
+    require_true(review_output.ok && review_output.emits_portable_description && review_output.independent_package_count == 2u64);
+
+    // 2. prepare_side_table_source_cohort_program: positive cohort preparation
+    let base_prepare_config: |facade|::SideTableCohortPrepareConfig = |facade|::SideTableCohortPrepareConfig {
+        terminal_artifact_id: 501u64,
+        semantic_module_id: 502u64,
+        realization_proposal_id: 503u64,
+        target_profile_id: 1u64,
+        reach_succeeded: true,
+        has_target_entry_contract: true,
+        target_entry_machine_id: 77u64,
+        has_module_entry_machine: false,
+        module_entry_machine_id: 0u64,
+        has_bound_applications: true,
+        cohort_extra_root_count: 2u64,
+        binding_succeeded: true,
+        target_inputs_valid: true,
+        image_request_valid: true,
+        accepted_permissions_policy_id: 900u64,
+        has_isolated_execution_grant: true,
+        isolated_execution_grant_id: 901u64,
+        installation_assumption_count: 3u64,
+        receive_consent_ok: true
+    };
+    mutable prepared: |facade|::SideTableCohortPrepareResult;
+    |facade|::prepare_side_table_source_cohort_program(base_prepare_config, @provider_rows[..], @supplier_catalog[..], @mutable prepared);
+    require_true(prepared.ok && prepared.status == |facade|::SIDE_TABLE_PREP_OK);
+    require_true(prepared.uses_cohort_binding && prepared.verified_supplier_count == 2u64);
+    require_true(prepared.program.policy_source == |facade|::POLICY_SOURCE_SOURCE_PRODUCT);
+    require_true(prepared.program.supplier_count == 2u64);
+    require_true(prepared.program.has_isolated_execution_grant && prepared.program.isolated_execution_grant_id == 901u64);
+    require_true(prepared.program.installation_assumption_count == 3u64);
+    require_true(|facade|::check_target(prepared.program) == |facade|::FACADE_OK);
+
+    // Negative twin 1: missing supplier node in DAG fails closed with SIDE_TABLE_PREP_ERR_SUPPLIER_DAG.
+    |facade|::prepare_side_table_source_cohort_program(base_prepare_config, @provider_rows[..], @supplier_catalog[0u64..1u64], @mutable prepared);
+    require_true(!prepared.ok && prepared.status == |facade|::SIDE_TABLE_PREP_ERR_SUPPLIER_DAG);
+    require_true(prepared.detail_code == |inputs_and_suppliers|::SUPPLIER_VERIFY_ERR_MISSING_NODE);
+
+    // Negative twin 2: receiver consent refusal fails closed with SIDE_TABLE_PREP_ERR_CONSENT_REFUSED.
+    mutable refused_consent_config: |facade|::SideTableCohortPrepareConfig = base_prepare_config;
+    refused_consent_config.receive_consent_ok = false;
+    |facade|::prepare_side_table_source_cohort_program(refused_consent_config, @provider_rows[..], @supplier_catalog[..], @mutable prepared);
+    require_true(!prepared.ok && prepared.status == |facade|::SIDE_TABLE_PREP_ERR_CONSENT_REFUSED);
+
+    // Negative twin 3: unowned independent provider fails closed at demand stage.
+    let bad_provider_rows: [|inputs_and_suppliers|::SideTableProviderChoiceRow; 1] = [|inputs_and_suppliers|::SideTableProviderChoiceRow { is_independent_composition: true, has_provider_package: false, provider_package_id: 0u64 }];
+    |facade|::prepare_side_table_source_cohort_program(base_prepare_config, @bad_provider_rows[..], @supplier_catalog[..], @mutable prepared);
+    require_true(!prepared.ok && prepared.status == |facade|::SIDE_TABLE_PREP_ERR_DEMAND);
+    require_true(prepared.detail_code == |inputs_and_suppliers|::SIDE_TABLE_DEMAND_ERR_MISSING_PACKAGE_OWNER);
+}

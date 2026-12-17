@@ -1382,3 +1382,163 @@ public machine orchestrate_native_driver(
         }
     }
 }
+
+// ============================================================================
+// Side-table provider review & cohort program preparation (`#19436` `psi_to_code.rs`)
+// ============================================================================
+
+public const SIDE_TABLE_PREP_OK: u64 = 0u64;
+public const SIDE_TABLE_PREP_ERR_DEMAND: u64 = 1u64;
+public const SIDE_TABLE_PREP_ERR_SUPPLIER_DAG: u64 = 2u64;
+public const SIDE_TABLE_PREP_ERR_BINDING: u64 = 3u64;
+public const SIDE_TABLE_PREP_ERR_CONSENT_REFUSED: u64 = 4u64;
+
+public data SideTableCohortPrepareConfig [copy] {
+    terminal_artifact_id: u64;
+    semantic_module_id: u64;
+    realization_proposal_id: u64;
+    target_profile_id: u64;
+    reach_succeeded: bool;
+    has_target_entry_contract: bool;
+    target_entry_machine_id: u64;
+    has_module_entry_machine: bool;
+    module_entry_machine_id: u64;
+    has_bound_applications: bool;
+    cohort_extra_root_count: u64;
+    binding_succeeded: bool;
+    target_inputs_valid: bool;
+    image_request_valid: bool;
+    accepted_permissions_policy_id: u64;
+    has_isolated_execution_grant: bool;
+    isolated_execution_grant_id: u64;
+    installation_assumption_count: u64;
+    receive_consent_ok: bool;
+}
+
+public data SideTableCohortPrepareResult [copy] {
+    ok: bool;
+    status: u64;
+    detail_code: u64;
+    uses_cohort_binding: bool;
+    verified_supplier_count: u64;
+    program: NativeProgram;
+}
+
+// 1:1 re-export facade for `psi_to_code::review_side_table_providers` (`#19436`).
+public machine review_side_table_providers(
+    spec: |inputs_and_suppliers|::SideTableProviderReviewSpec,
+    closed_providers: @[|inputs_and_suppliers|::SideTableProviderChoiceRow],
+    output: @mutable |inputs_and_suppliers|::SideTableProviderReviewResult
+)
+    reaches none
+{
+    |inputs_and_suppliers|::review_side_table_providers_plan(spec, closed_providers, output);
+}
+
+// 1:1 facade for `psi_to_code::prepare_side_table_source_cohort_program_with_timings` (`#19436`):
+// evaluates side-table provider demand, verifies the independent supplier DAG
+// closure, routes single-root vs multi-root cohort binding under `SourceBuild`
+// policy custody, and enforces receiver runtime consent before returning `NativeProgram`.
+public machine prepare_side_table_source_cohort_program(
+    config: SideTableCohortPrepareConfig,
+    closed_providers: @[|inputs_and_suppliers|::SideTableProviderChoiceRow],
+    supplier_catalog: @[|inputs_and_suppliers|::SupplierNodeSpec],
+    output: @mutable SideTableCohortPrepareResult
+)
+    reaches none
+{
+    output.ok = false;
+    output.status = SIDE_TABLE_PREP_OK;
+    output.detail_code = 0u64;
+    output.uses_cohort_binding = config.cohort_extra_root_count > 0u64;
+    output.verified_supplier_count = 0u64;
+    output.program.policy_source = POLICY_SOURCE_SOURCE_PRODUCT;
+    output.program.terminal_artifact_id = 0u64;
+    output.program.semantic_module_id = 0u64;
+    output.program.realization_proposal_id = 0u64;
+    output.program.target_profile_id = config.target_profile_id;
+    output.program.target_inputs_valid = false;
+    output.program.image_request_valid = false;
+    output.program.supplier_count = 0u64;
+    output.program.accepted_permissions_policy_id = 0u64;
+    output.program.has_terminal_authority_policy = false;
+    output.program.terminal_authority_policy_id = 0u64;
+    output.program.has_terminal_authority_permission_policy = false;
+    output.program.terminal_authority_permission_policy_id = 0u64;
+    output.program.has_isolated_execution_grant = false;
+    output.program.isolated_execution_grant_id = 0u64;
+    output.program.installation_assumption_count = 0u64;
+
+    mutable demand: |inputs_and_suppliers|::SideTableDemandResult;
+    |inputs_and_suppliers|::evaluate_side_table_provider_demand(
+        config.reach_succeeded,
+        config.has_target_entry_contract,
+        config.target_entry_machine_id,
+        config.has_module_entry_machine,
+        config.module_entry_machine_id,
+        config.has_bound_applications,
+        closed_providers,
+        @mutable demand
+    );
+    match !demand.ok {
+        true -> {
+            output.status = SIDE_TABLE_PREP_ERR_DEMAND;
+            output.detail_code = demand.status;
+        },
+        false ->
+            match demand.independent_package_count > |inputs_and_suppliers|::MAX_SUPPLIERS {
+                true -> {
+                    output.status = SIDE_TABLE_PREP_ERR_DEMAND;
+                    output.detail_code = |inputs_and_suppliers|::SIDE_TABLE_DEMAND_ERR_CAPACITY;
+                },
+                false -> {
+                    mutable verified_suppliers: |inputs_and_suppliers|::SupplierVerificationResult;
+                    |inputs_and_suppliers|::verify_supplier_dag_closure(
+                        @demand.independent_packages[0u64..demand.independent_package_count],
+                        supplier_catalog,
+                        @mutable verified_suppliers
+                    );
+                    match verified_suppliers.status != |inputs_and_suppliers|::SUPPLIER_VERIFY_OK {
+                        true -> {
+                            output.status = SIDE_TABLE_PREP_ERR_SUPPLIER_DAG;
+                            output.detail_code = verified_suppliers.status;
+                        },
+                        false ->
+                            match !config.binding_succeeded {
+                                true -> {
+                                    output.status = SIDE_TABLE_PREP_ERR_BINDING;
+                                    output.detail_code = 1u64;
+                                },
+                                false ->
+                                    match !config.receive_consent_ok {
+                                        true -> {
+                                            output.status = SIDE_TABLE_PREP_ERR_CONSENT_REFUSED;
+                                            output.detail_code = 1u64;
+                                        },
+                                        false -> {
+                                            output.ok = true;
+                                            output.status = SIDE_TABLE_PREP_OK;
+                                            output.detail_code = 0u64;
+                                            output.verified_supplier_count = verified_suppliers.verified_count;
+                                            output.program.policy_source = POLICY_SOURCE_SOURCE_PRODUCT;
+                                            output.program.terminal_artifact_id = config.terminal_artifact_id;
+                                            output.program.semantic_module_id = config.semantic_module_id;
+                                            output.program.realization_proposal_id = config.realization_proposal_id;
+                                            output.program.target_profile_id = config.target_profile_id;
+                                            output.program.target_inputs_valid = config.target_inputs_valid;
+                                            output.program.image_request_valid = config.image_request_valid;
+                                            output.program.supplier_count = verified_suppliers.verified_count;
+                                            output.program.supplier_package_ids = verified_suppliers.verified_packages;
+                                            output.program.supplier_component_ids = verified_suppliers.verified_packages;
+                                            output.program.accepted_permissions_policy_id = config.accepted_permissions_policy_id;
+                                            output.program.has_isolated_execution_grant = config.has_isolated_execution_grant;
+                                            output.program.isolated_execution_grant_id = config.isolated_execution_grant_id;
+                                            output.program.installation_assumption_count = config.installation_assumption_count;
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
