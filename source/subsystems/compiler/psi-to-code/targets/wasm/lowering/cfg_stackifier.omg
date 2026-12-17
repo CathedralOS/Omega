@@ -31,39 +31,58 @@ public machine emit_parallel_edge_copies(
     pairs: @[CopyPair],
     out: @mutable [|am|::WasmOp]
 ) -> ParallelCopyResult {
-    let reads: ParallelCopyResult = transfer(pairs, out, 0, true);
+    let reads: ParallelCopyResult = emit_reads(pairs, 0u64, out, 0u64);
     transition {
         !reads.ok || reads.op_count > out.length -> ParallelCopyResult { .. },
-        _ -> transfer(pairs, out, reads.op_count, false)
+        _ -> emit_writes(pairs, pairs.length, out, reads.op_count)
     }
 
-    machine transfer(
+    machine emit_reads(
         pairs: @[CopyPair],
+        idx: u64,
         output: @mutable [|am|::WasmOp],
-        cursor: u64,
-        read: bool
+        cursor: u64
     ) -> ParallelCopyResult
+        requires idx <= pairs.length
         requires cursor <= output.length
-        terminates by pairs.length
+        terminates by pairs.length - idx
     {
-        transition pairs.length == 0 {
+        transition idx == pairs.length {
             true -> ParallelCopyResult { ok: true, op_count: cursor },
             false -> {
-                let pair: CopyPair = match read {
-                    true -> pairs[0],
-                    false -> pairs[pairs.length - 1]
-                };
+                let pair: CopyPair = pairs[idx];
                 transition {
-                    pair.dst_local == pair.src_local && read -> transfer(@pairs[1..], output, cursor, read),
-                    pair.dst_local == pair.src_local -> transfer(@pairs[..pairs.length - 1], output, cursor, read),
+                    pair.dst_local == pair.src_local -> emit_reads(pairs, idx + 1u64, output, cursor),
                     cursor >= output.length -> ParallelCopyResult { .. },
-                    read -> {
+                    _ -> {
                         output[cursor] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, pair.src_local);
-                        transfer(@pairs[1..], output, cursor + 1, read)
-                    },
+                        emit_reads(pairs, idx + 1u64, output, cursor + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_writes(
+        pairs: @[CopyPair],
+        remaining: u64,
+        output: @mutable [|am|::WasmOp],
+        cursor: u64
+    ) -> ParallelCopyResult
+        requires remaining <= pairs.length
+        requires cursor <= output.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> ParallelCopyResult { ok: true, op_count: cursor },
+            false -> {
+                let pair: CopyPair = pairs[remaining - 1u64];
+                transition {
+                    pair.dst_local == pair.src_local -> emit_writes(pairs, remaining - 1u64, output, cursor),
+                    cursor >= output.length -> ParallelCopyResult { .. },
                     _ -> {
                         output[cursor] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, pair.dst_local);
-                        transfer(@pairs[..pairs.length - 1], output, cursor + 1, read)
+                        emit_writes(pairs, remaining - 1u64, output, cursor + 1u64)
                     }
                 }
             }
@@ -256,7 +275,7 @@ public machine compute_natural_loop_max_pos(
                         transition start > end || end > rows.length {
                             true -> NO_ENTRY_NODE,
                             false -> {
-                                let next: Frontier = push(@rows[start..end], head, mark, visited, pending, count - 1, last);
+                                let next: Frontier = push(rows, start, end, head, mark, visited, pending, count - 1, last);
                                 transition next.last == NO_ENTRY_NODE || next.count > pending.length {
                                     true -> NO_ENTRY_NODE,
                                     false -> walk(starts, rows, head, mark, visited, pending, next.count, next.last, remaining - 1)
@@ -271,6 +290,8 @@ public machine compute_natural_loop_max_pos(
 
     machine push(
         rows: @[u64],
+        idx: u64,
+        end: u64,
         head: u64,
         mark: u64,
         visited: @mutable [u64],
@@ -278,15 +299,17 @@ public machine compute_natural_loop_max_pos(
         count: u64,
         last: u64
     ) -> Frontier
-        terminates by rows.length
+        requires end <= rows.length
+        requires idx <= end
+        terminates by end - idx
     {
-        transition rows.length == 0 {
+        transition idx == end {
             true -> Frontier { count: count, last: last },
             false -> {
-                let pred: u64 = rows[0];
+                let pred: u64 = rows[idx];
                 transition {
                     pred < head || pred >= visited.length -> Frontier { last: NO_ENTRY_NODE, .. },
-                    visited[pred] == mark -> push(@rows[1..], head, mark, visited, pending, count, last),
+                    visited[pred] == mark -> push(rows, idx + 1u64, end, head, mark, visited, pending, count, last),
                     count >= pending.length -> Frontier { last: NO_ENTRY_NODE, .. },
                     _ -> {
                         visited[pred] = mark;
@@ -295,7 +318,7 @@ public machine compute_natural_loop_max_pos(
                             true -> pred,
                             false -> last
                         };
-                        push(@rows[1..], head, mark, visited, pending, count + 1, extent)
+                        push(rows, idx + 1u64, end, head, mark, visited, pending, count + 1, extent)
                     }
                 }
             }
