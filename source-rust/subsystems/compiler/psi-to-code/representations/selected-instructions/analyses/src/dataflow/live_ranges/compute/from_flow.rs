@@ -226,8 +226,29 @@ pub(crate) fn compute_function_from_flow(
         .iter()
         .map(|&count| Vec::with_capacity(count as usize))
         .collect();
-    let mut fixed_rows: Vec<Vec<VirtualFixedConstraint>> =
-        (0..register_count).map(|_| Vec::new()).collect();
+    const EMPTY_FIXED_NODE: u32 = u32::MAX;
+    let mut fixed_head: Vec<u32> = Vec::new();
+    let mut fixed_tail: Vec<u32> = Vec::new();
+    let mut fixed_nodes: Vec<(VirtualFixedConstraint, u32)> = Vec::new();
+    let mut push_fixed = |idx: usize, constraint: VirtualFixedConstraint| {
+        if fixed_head.is_empty() {
+            fixed_head.resize(register_count, EMPTY_FIXED_NODE);
+            fixed_tail.resize(register_count, EMPTY_FIXED_NODE);
+        }
+        let node_id = u32::try_from(fixed_nodes.len()).expect("fixed constraint count fits in u32");
+        assert!(
+            node_id != EMPTY_FIXED_NODE,
+            "fixed constraint sentinel overflow"
+        );
+        fixed_nodes.push((constraint, EMPTY_FIXED_NODE));
+        let prev_tail = fixed_tail[idx];
+        if prev_tail == EMPTY_FIXED_NODE {
+            fixed_head[idx] = node_id;
+        } else {
+            fixed_nodes[prev_tail as usize].1 = node_id;
+        }
+        fixed_tail[idx] = node_id;
+    };
 
     for (pos, register) in selected.virtual_registers.iter().enumerate() {
         let canonical_idx = if regs_identity {
@@ -239,10 +260,13 @@ pub(crate) fn compute_function_from_flow(
             && let Some(view) = register.entry_fixed_view
             && flow.virtual_entry_contains(entry_block_idx, register.id)
         {
-            fixed_rows[canonical_idx].push(VirtualFixedConstraint {
-                site: VirtualFixedConstraintSite::Entry,
-                view,
-            });
+            push_fixed(
+                canonical_idx,
+                VirtualFixedConstraint {
+                    site: VirtualFixedConstraintSite::Entry,
+                    view,
+                },
+            );
         }
     }
 
@@ -281,16 +305,19 @@ pub(crate) fn compute_function_from_flow(
                     });
                 }
                 if let Some(view) = authored.or(operand.fixed_view) {
-                    fixed_rows[idx].push(VirtualFixedConstraint {
-                        site: VirtualFixedConstraintSite::Operand {
-                            position,
-                            point,
-                            instruction: instruction.id,
-                            operand: operand.operand,
-                            access: operand.access,
+                    push_fixed(
+                        idx,
+                        VirtualFixedConstraint {
+                            site: VirtualFixedConstraintSite::Operand {
+                                position,
+                                point,
+                                instruction: instruction.id,
+                                operand: operand.operand,
+                                access: operand.access,
+                            },
+                            view,
                         },
-                        view,
-                    });
+                    );
                 }
             }
         }
@@ -363,6 +390,26 @@ pub(crate) fn compute_function_from_flow(
         }
     }
 
+    let materialize_fixed =
+        |canonical_idx: usize, skip_entry: bool| -> Vec<VirtualFixedConstraint> {
+            if fixed_head.is_empty() {
+                return Vec::new();
+            }
+            let mut cursor = fixed_head[canonical_idx];
+            if cursor == EMPTY_FIXED_NODE {
+                return Vec::new();
+            }
+            let mut out = Vec::new();
+            while cursor != EMPTY_FIXED_NODE {
+                let (item, next) = fixed_nodes[cursor as usize];
+                if !skip_entry || !matches!(item.site, VirtualFixedConstraintSite::Entry) {
+                    out.push(item);
+                }
+                cursor = next;
+            }
+            out
+        };
+
     let mut virtual_rows = Vec::with_capacity(register_count);
     for (pos, register) in selected.virtual_registers.iter().enumerate() {
         let canonical_idx = if regs_identity {
@@ -376,11 +423,7 @@ pub(crate) fn compute_function_from_flow(
             } else {
                 occurrence_rows[canonical_idx].clone()
             };
-            let fix = if !has_duplicate_register_ids {
-                std::mem::take(&mut fixed_rows[canonical_idx])
-            } else {
-                fixed_rows[canonical_idx].clone()
-            };
+            let fix = materialize_fixed(canonical_idx, false);
             let frags = std::mem::take(&mut fragment_rows[canonical_idx]);
             let edges = if has_edges {
                 if !has_duplicate_register_ids {
@@ -403,11 +446,7 @@ pub(crate) fn compute_function_from_flow(
                     view,
                 });
             }
-            for item in &fixed_rows[canonical_idx] {
-                if !matches!(item.site, VirtualFixedConstraintSite::Entry) {
-                    fix.push(*item);
-                }
-            }
+            fix.extend(materialize_fixed(canonical_idx, true));
             let edges = if has_edges {
                 edge_rows[canonical_idx].clone()
             } else {
