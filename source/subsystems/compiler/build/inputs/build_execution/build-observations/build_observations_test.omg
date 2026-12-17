@@ -1,5 +1,6 @@
 use {wire}/hashes/digest_encoder.omg as dde;
 use {backend_target}/target_profile.omg as tp;
+use build_observations_entrypoints.omg as entrypoints;
 use observations.omg as obs;
 use completed_outputs.omg as co;
 use restricted_requests.omg as rr;
@@ -480,4 +481,60 @@ public machine test_restricted_request_and_snapshot_projection()
         @mutable w_out[..]
     );
     require_true(!p_unknown.has_request && !p_unknown.overflow && p_unknown.operation == |rr|::RESTRICTED_OP_NONE);
+}
+
+public machine test_wired_build_observations_entrypoints()
+    satisfies BuildObservationsTests::run
+    crashes? Trap
+{
+    mutable zero_digest: [u8; 32];
+    let file_pool: [u8; 1] = [97u8];
+    let one_file: [|co|::CompletedOutputFileRow; 1] = [|co|::CompletedOutputFileRow { rel_start: 0u64, rel_len: 1u64, bytes_start: 0u64, bytes_len: 1u64 }];
+    let empty_pool: [u8; 0] = [];
+    let empty_files: [|co|::CompletedOutputFileRow; 0] = [];
+    mutable big_buf: [u8; 256];
+    let man_ok: |co|::CompletedManifestResult = |entrypoints|::encode_completed_outputs_manifest(
+        zero_digest,
+        zero_digest,
+        @file_pool[..],
+        @one_file[..],
+        @mutable big_buf[..]
+    );
+    let man_empty: |co|::CompletedManifestResult = |entrypoints|::encode_completed_outputs_manifest(
+        zero_digest,
+        zero_digest,
+        @empty_pool[..],
+        @empty_files[..],
+        @mutable big_buf[..]
+    );
+    require_true(man_ok.status == |co|::COMPLETED_STATUS_OK && man_ok.manifest_len > 0u64);
+    require_true(man_empty.status == |co|::COMPLETED_STATUS_EMPTY);
+
+    mutable enc: |dde|::DomainDigestEncoder;
+    mutable hdr: |obs|::BuildObservationHeader;
+    hdr.activation.root_role = 99u8;
+    let empty_gen: [|obs|::GeneratedSourceRow; 0] = [];
+    let empty_set: [|obs|::RequiredOutputSettlementRow; 0] = [];
+    let empty_att: [|obs|::FilesystemOperationAttemptRow; 0] = [];
+    let empty_auth: [|obs|::AuthorizedGrantEntryRow; 0] = [];
+    let empty_h: [|obs|::LogicalHandleInputRow; 0] = [];
+    let empty_ret: [u64; 0] = [];
+    let empty_ref: [|obs|::GrantRefusalRow; 0] = [];
+    let obs_bad: |obs|::ObservationIdentityResult = |entrypoints|::compute_build_observation_identity(
+        @mutable enc,
+        hdr,
+        @empty_pool[..],
+        @empty_gen[..],
+        @empty_set[..],
+        @empty_pool[..],
+        @empty_att[..],
+        @empty_auth[..],
+        @empty_h[..],
+        @empty_ret[..],
+        @empty_ref[..]
+    );
+    require_true(!obs_bad.ok);
+
+    require_true(|entrypoints|::snapshot_capture_for_activation(true) == |rr|::SNAPSHOT_CAPTURE_PACKAGE_INVENTORY);
+    require_true(|entrypoints|::snapshot_capture_for_activation(false) == |rr|::SNAPSHOT_CAPTURE_REQUIRED_SOURCES);
 }

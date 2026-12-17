@@ -6,6 +6,7 @@ use {compiler_foundation}/optimization-selections/catalog.omg as cat;
 use {compiler_foundation}/optimization-selections/selections.omg as osel;
 use {compiler_build_settings}/normalized_settings.omg as ns;
 use {compiler_build_settings}/optimization_requests.omg as oreq;
+use build_value_entrypoints.omg as entrypoints;
 use cpu_features.omg as cf;
 use optimization.omg as opt;
 use configuration.omg as cfg;
@@ -341,4 +342,23 @@ public machine test_admit_build_value_from_summary_validates_plan_and_refuses_fo
     // Negative twin 7: out-of-bounds facet span fails closed.
     let bad_facets: [|cfg|::BuildActivationTextSpan; 1] = [|cfg|::BuildActivationTextSpan { start: 170u64, len: 20u64 }];
     require_true(|cfg|::admit_build_value_from_summary(valid_summary, @fields[..], @bad_facets[..], pool).status == |cfg|::ACTIVATION_ERR_INVALID_SPAN);
+}
+
+public machine test_wired_build_value_entrypoints()
+    satisfies BuildValueTests::run
+    crashes? Trap
+{
+    let unknown_claim: [u8; 2] = [120u8, 121u8];
+    let dec_payload: |cfg|::X86ClaimDecodeResult = |entrypoints|::decode_x86_deployment_claim(@unknown_claim[..], true);
+    let dec_unknown: |cfg|::X86ClaimDecodeResult = |entrypoints|::decode_x86_deployment_claim(@unknown_claim[..], false);
+    require_true(dec_payload.status == |cfg|::CONFIG_ERR_X86_CLAIM_PAYLOAD);
+    require_true(dec_unknown.status == |cfg|::CONFIG_ERR_UNKNOWN_X86_CLAIM);
+
+    let qualified: [u8; 4] = [65u8, 58u8, 58u8, 66u8];
+    let bare: [u8; 2] = [65u8, 66u8];
+    require_true(|entrypoints|::strip_case_qualifier(@qualified[..]) == 3u64);
+    require_true(|entrypoints|::strip_case_qualifier(@bare[..]) == 0u64);
+
+    let counters: |opt|::OptimizationCounters = |entrypoints|::initial_optimization_counters();
+    require_true(counters.human_report == 0i64 && counters.selected[0u64] == 0i64);
 }

@@ -1,0 +1,24 @@
+// Unified package entrypoints for compiler build value configuration.
+use configuration.omg;
+use cpu_features.omg;
+use optimization.omg;
+
+public machine decode_x86_deployment_claim(
+    variant: @[u8],
+    has_payload: bool
+) -> |configuration|::X86ClaimDecodeResult {
+    |configuration|::decode_x86_deployment_claim(variant, has_payload)
+}
+
+public machine strip_case_qualifier(
+    variant: @[u8]
+) -> u64
+    ensures result <= variant.length
+{
+    |cpu_features|::strip_case_qualifier(variant)
+}
+
+public machine initial_optimization_counters(
+) -> |optimization|::OptimizationCounters {
+    |optimization|::initial_optimization_counters()
+}

@@ -1,0 +1,17 @@
+// Unified package entrypoints for compiler build completed outputs.
+use completed_manifest.omg;
+use completed_verification.omg;
+
+public machine content_identity(
+    bytes: @[u8]
+) -> [u8; 32] {
+    |completed_manifest|::content_identity(bytes)
+}
+
+public machine cmp_byte_refs(
+    pool: @[u8],
+    a: |completed_manifest|::ByteSliceRef,
+    b: |completed_manifest|::ByteSliceRef
+) -> i8 {
+    |completed_verification|::cmp_byte_refs(pool, a, b)
+}

@@ -1,5 +1,6 @@
-use output_custody.omg as oc;
 use obligations_runtime.omg as obr;
+use output_custody.omg as oc;
+use output_custody_and_obligations_entrypoints.omg as entrypoints;
 
 public trait OutputCustodyAndObligationsTests {
     machine run()
@@ -294,4 +295,34 @@ public machine test_flat_expected_entry_table_verification()
     require_true(t30.found && t30.kind == 2u8 && t30.expected_len == 128u64);
     let m_done: |oc|::ExpectedMissingResult = |oc|::first_missing_expected_entry(@entries[..], 4u64);
     require_true(!m_done.has_missing);
+}
+
+public machine test_wired_output_custody_and_obligations_entrypoints()
+    satisfies OutputCustodyAndObligationsTests::run
+    crashes? Trap
+{
+    let child: [u8; 3] = [97u8, 47u8, 98u8];
+    let parent: [u8; 1] = [97u8];
+    let other: [u8; 1] = [99u8];
+    require_true(|entrypoints|::is_descendant_path(@child[..], @parent[..]));
+    require_true(!|entrypoints|::is_descendant_path(@child[..], @other[..]));
+
+    let meta_a: |oc|::EntryMetadata = |oc|::EntryMetadata {
+        dev: 1u64,
+        ino: 2u64,
+        ctime_sec: 10i64,
+        ctime_nsec: 0u32,
+        mtime_sec: 10i64,
+        mtime_nsec: 0u32,
+        len: 64u64,
+        mode: 420u32,
+        nlink: 1u64,
+        is_symlink: false,
+        is_file: true,
+        is_dir: false
+    };
+    mutable meta_b: |oc|::EntryMetadata = meta_a;
+    meta_b.len = 128u64;
+    require_true(|entrypoints|::metadata_unchanged(meta_a, meta_a));
+    require_true(!|entrypoints|::metadata_unchanged(meta_a, meta_b));
 }

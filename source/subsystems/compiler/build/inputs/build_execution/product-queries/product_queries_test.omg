@@ -1,5 +1,6 @@
 use checked_sources.omg as cs;
 use product_queries.omg as pq;
+use product_queries_entrypoints.omg as entrypoints;
 
 public trait ProductQueriesTests {
     machine run()
@@ -310,4 +311,45 @@ public machine test_fail_closed_tags_spans_duplicates_and_same_graph_conflicts()
     };
     let bad_purpose_seal: |cs|::CheckedSourceCustody = |cs|::seal_source_custody(build, 1u64, true, 9u8, 42u64, 1u64, 2u64, 0u64);
     require_true(|cs|::custody_build_handoff(bad_purpose_seal, true, 5u64).status == |cs|::CUSTODY_ERR_NO_CHECKED_PURPOSE);
+}
+
+public machine test_wired_product_queries_entrypoints()
+    satisfies ProductQueriesTests::run
+    crashes? Trap
+{
+    let build: |cs|::BuildSourceCustody = |cs|::BuildSourceCustody {
+        source_file_count: 1u64,
+        build_execution_profile: 0u64,
+        base_commitment_digest: 0u64,
+        has_build_execution_profile: false,
+        has_base_commitment: false
+    };
+    let sealed: |cs|::CheckedSourceCustody = |entrypoints|::seal_source_custody(build, 7u64, false, 0u8, 0u64, 1u64, 2u64, 0u64);
+    require_true(|entrypoints|::custody_require_owner(sealed, 7u64) == |cs|::CUSTODY_OK);
+    require_true(|entrypoints|::custody_require_owner(sealed, 8u64) == |cs|::CUSTODY_ERR_WRONG_OWNER);
+
+    let empty_rows: [|pq|::GraphPackageCustodyRow; 0] = [];
+    require_true(|entrypoints|::check_shared_source_consistency(@empty_rows[..]) == |pq|::QUERY_OK);
+
+    let conflict_rows: [|pq|::GraphPackageCustodyRow; 2] = [
+        |pq|::GraphPackageCustodyRow {
+            graph_id: 1u64,
+            package_id: 10u64,
+            root_dir_id: 20u64,
+            content_digest: 100u64,
+            has_resolution: false,
+            resolution_commit: 0u64,
+            resolution_tree: 0u64
+        },
+        |pq|::GraphPackageCustodyRow {
+            graph_id: 2u64,
+            package_id: 10u64,
+            root_dir_id: 20u64,
+            content_digest: 200u64,
+            has_resolution: false,
+            resolution_commit: 0u64,
+            resolution_tree: 0u64
+        }
+    ];
+    require_true(|entrypoints|::check_shared_source_consistency(@conflict_rows[..]) == |pq|::QUERY_ERR_SHARED_SOURCE_DISAGREE);
 }

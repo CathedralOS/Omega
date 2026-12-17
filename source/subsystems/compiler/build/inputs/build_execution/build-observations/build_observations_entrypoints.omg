@@ -1,0 +1,49 @@
+// Unified package entrypoints for compiler build execution observations.
+use {wire}/hashes/digest_encoder.omg as dde;
+use completed_outputs.omg;
+use observations.omg;
+use restricted_requests.omg;
+
+public machine encode_completed_outputs_manifest(
+    observation_digest: [u8; 32],
+    tree_digest: [u8; 32],
+    bytes_pool: @[u8],
+    files: @[|completed_outputs|::CompletedOutputFileRow],
+    manifest_out: @mutable [u8]
+) -> |completed_outputs|::CompletedManifestResult {
+    |completed_outputs|::encode_completed_outputs_manifest(observation_digest, tree_digest, bytes_pool, files, manifest_out)
+}
+
+public machine compute_build_observation_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    header: |observations|::BuildObservationHeader,
+    bytes_pool: @[u8],
+    generated_sources: @[|observations|::GeneratedSourceRow],
+    settlements: @[|observations|::RequiredOutputSettlementRow],
+    build_log: @[u8],
+    attempts: @[|observations|::FilesystemOperationAttemptRow],
+    authorized_entries: @[|observations|::AuthorizedGrantEntryRow],
+    handle_inputs: @[|observations|::LogicalHandleInputRow],
+    retired_handles: @[u64],
+    grant_refusals: @[|observations|::GrantRefusalRow]
+) -> |observations|::ObservationIdentityResult {
+    |observations|::compute_build_observation_identity(
+        enc,
+        header,
+        bytes_pool,
+        generated_sources,
+        settlements,
+        build_log,
+        attempts,
+        authorized_entries,
+        handle_inputs,
+        retired_handles,
+        grant_refusals
+    )
+}
+
+public machine snapshot_capture_for_activation(
+    dependency_activation: bool
+) -> u8 {
+    |restricted_requests|::snapshot_capture_for_activation(dependency_activation)
+}

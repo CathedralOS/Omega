@@ -1,0 +1,38 @@
+// Unified package entrypoints for compiler build execution product queries.
+use checked_sources.omg;
+use product_queries.omg;
+
+public machine seal_source_custody(
+    build: |checked_sources|::BuildSourceCustody,
+    owner_identity: u64,
+    has_package_inputs: bool,
+    package_purpose: u8,
+    package_root: u64,
+    closure_digest: u64,
+    consumption_commitment_digest: u64,
+    toolchain_source_count: u64
+) -> |checked_sources|::CheckedSourceCustody {
+    |checked_sources|::seal_source_custody(
+        build,
+        owner_identity,
+        has_package_inputs,
+        package_purpose,
+        package_root,
+        closure_digest,
+        consumption_commitment_digest,
+        toolchain_source_count
+    )
+}
+
+public machine custody_require_owner(
+    custody: |checked_sources|::CheckedSourceCustody,
+    program_owner_identity: u64
+) -> u8 {
+    |checked_sources|::custody_require_owner(custody, program_owner_identity)
+}
+
+public machine check_shared_source_consistency(
+    rows: @[|product_queries|::GraphPackageCustodyRow]
+) -> u8 {
+    |product_queries|::check_shared_source_consistency(rows)
+}

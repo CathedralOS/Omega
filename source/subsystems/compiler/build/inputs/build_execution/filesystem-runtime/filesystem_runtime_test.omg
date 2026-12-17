@@ -1,5 +1,6 @@
-use obligations_and_custody.omg as obl;
 use descriptors_mapped_and_staging.omg as dms;
+use filesystem_runtime_entrypoints.omg as entrypoints;
+use obligations_and_custody.omg as obl;
 use runtime_ledger_and_attempts.omg as rla;
 
 public trait FilesystemRuntimeTests {
@@ -528,4 +529,24 @@ public machine test_fail_closed_spans_flags_tags_and_attempt_lifecycle()
     require_true(|rla|::complete_attempt(a1.state, @mutable attempts[..], 0u64, 0i64, 0i32).status == |rla|::LEDGER_ERR_INVALID_ORDINAL);
     require_true(|rla|::complete_logical_handle(a1.state, @mutable attempts[..], 0u64, 3i32).status == |rla|::LEDGER_ERR_INVALID_ORDINAL);
     require_true(|rla|::refuse_access(a1.state, @mutable attempts[..], 1u64, 9u8).status == |rla|::LEDGER_ERR_INVALID_ORDINAL);
+}
+
+public machine test_wired_filesystem_runtime_entrypoints()
+    satisfies FilesystemRuntimeTests::run
+    crashes? Trap
+{
+    require_true(|entrypoints|::classify_open_flags(0i32, false) == |dms|::OPEN_FLAGS_READ_OK);
+    require_true(|entrypoints|::classify_open_flags(0i32, true) == |dms|::OPEN_FLAGS_REFUSE_WRITE);
+
+    let pool: [u8; 4] = [97u8, 98u8, 97u8, 98u8];
+    let s1: |obl|::TextSpan = |obl|::TextSpan { offset: 0u64, len: 2u64 };
+    let s2: |obl|::TextSpan = |obl|::TextSpan { offset: 2u64, len: 2u64 };
+    let s3: |obl|::TextSpan = |obl|::TextSpan { offset: 1u64, len: 2u64 };
+    require_true(|entrypoints|::spans_equal(@pool[..], s1, s2));
+    require_true(!|entrypoints|::spans_equal(@pool[..], s1, s3));
+
+    let g_ok: |rla|::GrantRootOutcome = |entrypoints|::grant_root(|obl|::BUILD_SOURCE_ROOT_IDENTITY);
+    let g_bad: |rla|::GrantRootOutcome = |entrypoints|::grant_root(999u64);
+    require_true(g_ok.status == |rla|::LEDGER_OK);
+    require_true(g_bad.status == |rla|::LEDGER_ERR_UNKNOWN_ROOT);
 }

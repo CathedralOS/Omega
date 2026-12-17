@@ -1,0 +1,21 @@
+// Unified package entrypoints for compiler build filesystem scope.
+use delegated_and_successor.omg;
+use filesystem_scope_core.omg;
+
+public machine memory_contains_dir(
+    pool: @[u8],
+    dirs: @[|filesystem_scope_core|::TextSpan],
+    dir_count: u64,
+    target: |filesystem_scope_core|::TextSpan
+) -> bool
+    requires dir_count <= dirs.length
+{
+    |delegated_and_successor|::memory_contains_dir(pool, dirs, dir_count, target)
+}
+
+public machine span_valid(
+    span: |filesystem_scope_core|::TextSpan,
+    pool_len: u64
+) -> bool {
+    |filesystem_scope_core|::span_valid(span, pool_len)
+}
