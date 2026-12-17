@@ -122,7 +122,10 @@ pub(super) fn compare(
 
 enum OrderedBindings<'source> {
     Borrowed(&'source [CanonicalDependencySourceSelection]),
-    Sorted(Vec<&'source CanonicalDependencySourceSelection>),
+    Sorted {
+        selections: &'source [CanonicalDependencySourceSelection],
+        indices: Vec<u32>,
+    },
 }
 
 impl<'source> OrderedBindings<'source> {
@@ -130,7 +133,7 @@ impl<'source> OrderedBindings<'source> {
     fn len(&self) -> usize {
         match self {
             Self::Borrowed(slice) => slice.len(),
-            Self::Sorted(vec) => vec.len(),
+            Self::Sorted { indices, .. } => indices.len(),
         }
     }
 
@@ -138,7 +141,10 @@ impl<'source> OrderedBindings<'source> {
     fn get_unchecked_bounds(&self, index: usize) -> &'source CanonicalDependencySourceSelection {
         match self {
             Self::Borrowed(slice) => &slice[index],
-            Self::Sorted(vec) => vec[index],
+            Self::Sorted {
+                selections,
+                indices,
+            } => &selections[indices[index] as usize],
         }
     }
 }
@@ -192,12 +198,18 @@ fn ordered_bindings<'source>(
     {
         return Ok(OrderedBindings::Borrowed(selections));
     }
-    budget.slots::<&CanonicalDependencySourceSelection>(selections.len())?;
-    let mut ordered = Vec::new();
-    super::limits::reserve(&mut ordered, selections.len())?;
-    ordered.extend(selections);
-    ordered.sort_unstable_by(|left, right| binding(left).cmp(&binding(right)));
-    Ok(OrderedBindings::Sorted(ordered))
+    let count = u32::try_from(selections.len()).map_err(|_| Error::AllocationFailed)?;
+    budget.slots::<u32>(selections.len())?;
+    let mut indices = Vec::new();
+    super::limits::reserve(&mut indices, selections.len())?;
+    indices.extend(0..count);
+    indices.sort_unstable_by(|&left, &right| {
+        binding(&selections[left as usize]).cmp(&binding(&selections[right as usize]))
+    });
+    Ok(OrderedBindings::Sorted {
+        selections,
+        indices,
+    })
 }
 
 fn push(

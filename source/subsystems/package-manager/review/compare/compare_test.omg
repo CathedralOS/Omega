@@ -1144,3 +1144,146 @@ public machine test_wired_compare_sibling_entrypoints(
     assert_true(ok == |asm|::BROKEN_CONTRACT_NONE);
     assert_true(bufs.pkg_summaries.length > 0u64);
 }
+
+machine init_eighty_dep_selections_step(
+    idx: u64,
+    reverse_order: bool,
+    deps: @mutable [|rep|::DependencySelectionRecord]
+)
+    requires 80u64 <= deps.length && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx == 80u64 {
+        true -> {},
+        false -> {
+            let logical_id: u64 = match reverse_order {
+                true -> 79u64 - idx,
+                false -> idx
+            };
+            deps[idx] = |rep|::DependencySelectionRecord {
+                requester_digest: make_digest((logical_id + 1u64) as u8),
+                purpose: 0u8,
+                alias_len: 1u64,
+                alias: make_digest(97u8),
+                selected_digest: make_digest((logical_id + 100u64) as u8)
+            };
+            init_eighty_dep_selections_step(idx + 1u64, reverse_order, deps)
+        }
+    }
+}
+
+public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
+    _bufs: @mutable ReviewCompareBufs
+)
+    satisfies ReviewCompareTests::run
+    crashes? Trap
+{
+    // 1. 80 dependency selections (> MAX_DEPS=64): old_deps reverse-sorted (charges 80*4=320 context bytes),
+    // new_deps already sorted (zero context charge). Root + req 10 + req 75 replaced => 3 canonical records.
+    mutable old_deps: [|rep|::DependencySelectionRecord; 80];
+    mutable new_deps: [|rep|::DependencySelectionRecord; 80];
+    init_eighty_dep_selections_step(0u64, true, @mutable old_deps[..]);
+    init_eighty_dep_selections_step(0u64, false, @mutable new_deps[..]);
+    new_deps[10u64].selected_digest = make_digest(240u8);
+    new_deps[75u64].selected_digest = make_digest(241u8);
+
+    mutable old_ord: [u32; 80];
+    mutable new_ord: [u32; 80];
+    mutable out: [|rep|::SourceReplacementRecord; 8];
+    mutable enc: |dde|::DomainDigestEncoder;
+    mutable budget: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
+    let comp_fp: [u8; 32] = make_digest(250u8);
+    let old_root: [u8; 32] = make_digest(251u8);
+    let new_root: [u8; 32] = make_digest(252u8);
+
+    let res: |rep|::ReplacementsResult = |rep|::compare_replacements_unbounded(
+        true,
+        old_root,
+        new_root,
+        @old_deps[..],
+        @new_deps[..],
+        @comp_fp,
+        @mutable budget,
+        @mutable enc,
+        @mutable old_ord[..],
+        @mutable new_ord[..],
+        @mutable out[..]
+    );
+    assert_true(res.status == |lim|::CMP_OK && res.count == 3u64);
+    assert_true(budget.context == 320u64);
+    assert_true(out[0u64].site_kind == |fp|::SITE_ROOT);
+    assert_true(out[1u64].site_kind == |fp|::SITE_DEPENDENCY && out[1u64].requester_digest[0u64] == 11u8 && out[1u64].candidate_digest[0u64] == 240u8);
+    assert_true(out[2u64].site_kind == |fp|::SITE_DEPENDENCY && out[2u64].requester_digest[0u64] == 76u8 && out[2u64].candidate_digest[0u64] == 241u8);
+
+    // 2. Sorted-input fast path: both sides already sorted => zero sort context charge.
+    init_eighty_dep_selections_step(0u64, false, @mutable old_deps[..]);
+    mutable sorted_budget: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
+    let sorted_res: |rep|::ReplacementsResult = |rep|::compare_replacements_unbounded(
+        true,
+        old_root,
+        old_root,
+        @old_deps[..],
+        @new_deps[..],
+        @comp_fp,
+        @mutable sorted_budget,
+        @mutable enc,
+        @mutable old_ord[..],
+        @mutable new_ord[..],
+        @mutable out[..]
+    );
+    assert_true(sorted_res.status == |lim|::CMP_OK && sorted_res.count == 2u64 && sorted_budget.context == 0u64);
+
+    // 3. Negative twin 1: undersized u32 scratch fails closed with CMP_ERR_CAPACITY.
+    mutable tiny_ord: [u32; 8];
+    let bad_cap: |rep|::ReplacementsResult = |rep|::compare_replacements_unbounded(
+        true,
+        old_root,
+        new_root,
+        @old_deps[..],
+        @new_deps[..],
+        @comp_fp,
+        @mutable sorted_budget,
+        @mutable enc,
+        @mutable tiny_ord[..],
+        @mutable new_ord[..],
+        @mutable out[..]
+    );
+    assert_true(bad_cap.status == |lim|::CMP_ERR_CAPACITY);
+
+    // 4. Negative twin 2: tight context limit rejects unsorted 80-dep sort scratch (320 > 100).
+    init_eighty_dep_selections_step(0u64, true, @mutable old_deps[..]);
+    mutable tight_limits: |lim|::PackagePolicyChangeLimits = |lim|::default_limits();
+    tight_limits.maximum_context_bytes = 100u64;
+    mutable tight_budget: |lim|::Budget = |lim|::budget_new(tight_limits);
+    let bad_ctx: |rep|::ReplacementsResult = |rep|::compare_replacements_unbounded(
+        true,
+        old_root,
+        new_root,
+        @old_deps[..],
+        @new_deps[..],
+        @comp_fp,
+        @mutable tight_budget,
+        @mutable enc,
+        @mutable old_ord[..],
+        @mutable new_ord[..],
+        @mutable out[..]
+    );
+    assert_true(bad_ctx.status == |lim|::CMP_ERR_LIMIT_CONTEXT);
+
+    // 5. Negative twin 3: invalid alias_len > MAX_ALIAS_LEN fails closed with CMP_ERR_INVALID_INPUT.
+    old_deps[5u64].alias_len = 64u64;
+    let bad_alias: |rep|::ReplacementsResult = |rep|::compare_replacements_unbounded(
+        true,
+        old_root,
+        new_root,
+        @old_deps[..],
+        @new_deps[..],
+        @comp_fp,
+        @mutable sorted_budget,
+        @mutable enc,
+        @mutable old_ord[..],
+        @mutable new_ord[..],
+        @mutable out[..]
+    );
+    assert_true(bad_alias.status == |lim|::CMP_ERR_INVALID_INPUT);
+}
