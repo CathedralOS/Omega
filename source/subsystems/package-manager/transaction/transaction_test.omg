@@ -1,6 +1,9 @@
 use planning_selection.omg as ps;
+use proposal_encode.omg as pe;
 use proposal_validation.omg as pv;
 use transaction_entrypoints.omg as txe;
+use {package_manager_review_inspect}/rendering.omg as review_render;
+use {wire}/record_views.omg as views;
 
 public trait TransactionPrimitivesTests {
     machine run()
@@ -213,4 +216,351 @@ public machine test_wired_transaction_subpackages()
     require_true(ok_budget.status == 0u64 && ok_budget.document_bytes == 30u64 && ok_budget.appended_patches == 1u64);
     let bad_budget: |txe|::TxBudgetSummary = |txe|::tx_budget_single_source_diff(10u64, true, 20u64, 5u64, 9u64, 100u64);
     require_true(bad_budget.status == 6u64);
+}
+
+machine fill_digest_32(
+    out: @mutable [u8; 32],
+    byte_value: u8,
+    byte_index: u64
+)
+    requires byte_index <= 32u64
+    terminates by 32u64 - byte_index
+{
+    transition byte_index < 32u64 {
+        false -> {},
+        true -> {
+            out[byte_index] = byte_value;
+            fill_digest_32(out, byte_value, byte_index + 1u64)
+        }
+    }
+}
+
+machine make_digest_32(
+    byte_value: u8
+) -> [u8; 32] {
+    mutable digest: [u8; 32];
+    fill_digest_32(@mutable digest, byte_value, 0u64);
+    digest
+}
+
+machine minimal_resolved_source_closure_linux_x86_64(
+) -> @[u8] {
+    "omega-source-closure 8\ntarget \"omega.target-profile.v1:linux_x86_64\"\nroot\nrole application\nrequest external-local \"/work/app\" \"0101010101010101010101010101010101010101010101010101010101010101\"\nselected\nsource\nname \"app\"\nlineage external-local \"0101010101010101010101010101010101010101010101010101010101010101\" \"/work/app\"\nresolution external-local \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\npackages 1\npackage\nsource\nname \"app\"\nlineage external-local \"0101010101010101010101010101010101010101010101010101010101010101\" \"/work/app\"\nresolution external-local \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\nnavigation root\nauthored 0\nauthored-build 0\nedges 0\ncatalog-dependencies 0\nend\n"
+}
+
+machine check_encode_error(
+    header: @|pe|::ProposalEncodeHeader,
+    target_ids: @[u64],
+    refresh_keys: @[[u8; 32]],
+    build_inputs: @[|pe|::ProposalBuildInput],
+    build_input_pool: @[u8],
+    proposed_build: @[u8],
+    build_requests: @[|pe|::ProposalBuildRequest],
+    build_request_pool: @[u8],
+    source_text: @[u8],
+    out_buf: @mutable [u8]
+) -> |pe|::ProposalEncodeError {
+    let outcome: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal(
+        header,
+        target_ids,
+        refresh_keys,
+        build_inputs,
+        build_input_pool,
+        proposed_build,
+        build_requests,
+        build_request_pool,
+        source_text,
+        out_buf
+    );
+    match outcome.ok {
+        true -> |pe|::ProposalEncodeError::None,
+        false -> outcome.error
+    }
+}
+
+public machine test_proposal_encode_golden_and_positive_cases()
+    satisfies TransactionPrimitivesTests::run
+    crashes? Trap
+{
+    // 1. Bit-exact golden vector matching Rust `proposal.rs::tests::a_proposal_keeps_its_canonical_bytes_and_framing_refusals`.
+    let header: |pe|::ProposalEncodeHeader = |pe|::ProposalEncodeHeader {
+        command_kind: |pe|::COMMAND_UPDATE,
+        before_build: make_digest_32(1u8),
+        has_before_lock: true,
+        before_lock: make_digest_32(4u8),
+        original_content: make_digest_32(2u8),
+        has_refresh_selection: true,
+        has_build_inputs: false,
+        has_source: false
+    };
+    let targets: [u64; 1] = [|pe|::TARGET_ID_CROSS_PLATFORM_CLI];
+    let refresh_keys: [[u8; 32]; 1] = [make_digest_32(7u8)];
+    let empty_inputs: [|pe|::ProposalBuildInput; 1] = [|pe|::ProposalBuildInput { is_required: true, path: |views|::FieldSpan { offset: 0u64, length: 0u64 } }];
+    let req_desc_pool: @[u8] = "one restricted Build action";
+    let build_reqs: [|pe|::ProposalBuildRequest; 1] = [|pe|::ProposalBuildRequest { key: make_digest_32(3u8), description: |views|::FieldSpan { offset: 0u64, length: req_desc_pool.length } }];
+    mutable encoded: [u8; 2048];
+    let out1: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal(
+        @header,
+        @targets[..],
+        @refresh_keys[..],
+        @empty_inputs[0u64..0u64],
+        "",
+        "machine build(builder: @mutable Build) {}",
+        @build_reqs[..],
+        req_desc_pool,
+        "",
+        @mutable encoded[..]
+    );
+    let expected_golden: @[u8] = "omega-package-proposal 3\nkind update\nbefore-build 0101010101010101010101010101010101010101010101010101010101010101\nbefore-lock 0404040404040404040404040404040404040404040404040404040404040404\noriginal-content 0202020202020202020202020202020202020202020202020202020202020202\ntargets 1\ntarget omega.target-profile.v1:cross_platform_cli\nrefresh selected\nrefresh-count 1\nrefresh-key 0707070707070707070707070707070707070707070707070707070707070707\nbuild-inputs absent\nproposed-build 41\nmachine build(builder: @mutable Build) {}\nbuild-requests 1\nbuild-request 0303030303030303030303030303030303030303030303030303030303030303\ndescription 27\none restricted Build action\nsource 0\n\nend\n";
+    require_true(out1.ok && out1.error in |pe|::ProposalEncodeError::None);
+    require_true(out1.written == expected_golden.length && out1.written <= encoded.length);
+    require_true(|review_render|::bytes_eq(@encoded[0u64..out1.written], expected_golden));
+
+    // 2. Install proposal with `before-lock absent`, `refresh all`, multi-target, and `build-inputs present`.
+    let install_header: |pe|::ProposalEncodeHeader = |pe|::ProposalEncodeHeader {
+        command_kind: |pe|::COMMAND_INSTALL,
+        before_build: make_digest_32(10u8),
+        has_before_lock: false,
+        before_lock: make_digest_32(0u8),
+        original_content: make_digest_32(11u8),
+        has_refresh_selection: false,
+        has_build_inputs: true,
+        has_source: false
+    };
+    let multi_targets: [u64; 2] = [|pe|::TARGET_ID_LINUX_ARM64, |pe|::TARGET_ID_LINUX_X86_64];
+    let inputs_pool: @[u8] = "assets/logo.pngconfig/settings.txt";
+    let build_inputs: [|pe|::ProposalBuildInput; 2] = [
+        |pe|::ProposalBuildInput {
+            is_required: true,
+            path: |views|::FieldSpan { offset: 0u64, length: 15u64 }
+        },
+        |pe|::ProposalBuildInput {
+            is_required: false,
+            path: |views|::FieldSpan { offset: 15u64, length: 19u64 }
+        }
+    ];
+    let out2: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal(
+        @install_header,
+        @multi_targets[..],
+        @refresh_keys[0u64..0u64],
+        @build_inputs[..],
+        inputs_pool,
+        "machine build(plan: @mutable BuildPlan) {}\n",
+        @build_reqs[..],
+        req_desc_pool,
+        "",
+        @mutable encoded[..]
+    );
+    require_true(out2.ok && out2.written > 0u64 && out2.written <= encoded.length);
+
+    // 3. Resolved proposal carrying `omega-source-closure 8` with empty selected refresh and matching first target.
+    let resolved_header: |pe|::ProposalEncodeHeader = |pe|::ProposalEncodeHeader {
+        command_kind: |pe|::COMMAND_INSTALL,
+        before_build: make_digest_32(12u8),
+        has_before_lock: false,
+        before_lock: make_digest_32(0u8),
+        original_content: make_digest_32(13u8),
+        has_refresh_selection: true,
+        has_build_inputs: false,
+        has_source: true
+    };
+    let linux_targets: [u64; 1] = [|pe|::TARGET_ID_LINUX_X86_64];
+    let closure_text: @[u8] = minimal_resolved_source_closure_linux_x86_64();
+    let out3: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal(
+        @resolved_header,
+        @linux_targets[..],
+        @refresh_keys[0u64..0u64],
+        @empty_inputs[0u64..0u64],
+        "",
+        "machine build(plan: @mutable BuildPlan) {}\n",
+        @build_reqs[0u64..0u64],
+        "",
+        closure_text,
+        @mutable encoded[..]
+    );
+    require_true(out3.ok && out3.written > closure_text.length && out3.written <= encoded.length);
+}
+
+public machine test_proposal_encode_negative_twins()
+    satisfies TransactionPrimitivesTests::run
+    crashes? Trap
+{
+    let base_header: |pe|::ProposalEncodeHeader = |pe|::ProposalEncodeHeader {
+        command_kind: |pe|::COMMAND_UPDATE,
+        before_build: make_digest_32(1u8),
+        has_before_lock: false,
+        before_lock: make_digest_32(0u8),
+        original_content: make_digest_32(2u8),
+        has_refresh_selection: false,
+        has_build_inputs: false,
+        has_source: false
+    };
+    let valid_targets: [u64; 1] = [|pe|::TARGET_ID_LINUX_X86_64];
+    let bad_order_targets: [u64; 2] = [|pe|::TARGET_ID_LINUX_X86_64, |pe|::TARGET_ID_LINUX_ARM64];
+    let unknown_targets: [u64; 1] = [99u64];
+    let arm_targets: [u64; 1] = [|pe|::TARGET_ID_LINUX_ARM64];
+    let bad_refresh_keys: [[u8; 32]; 2] = [make_digest_32(8u8), make_digest_32(7u8)];
+    let empty_inputs: [|pe|::ProposalBuildInput; 1] = [|pe|::ProposalBuildInput { is_required: true, path: |views|::FieldSpan { offset: 0u64, length: 0u64 } }];
+    let req_desc_pool: @[u8] = "action";
+    let one_req: [|pe|::ProposalBuildRequest; 1] = [|pe|::ProposalBuildRequest { key: make_digest_32(5u8), description: |views|::FieldSpan { offset: 0u64, length: req_desc_pool.length } }];
+    let bad_order_reqs: [|pe|::ProposalBuildRequest; 2] = [
+        |pe|::ProposalBuildRequest {
+            key: make_digest_32(5u8),
+            description: |views|::FieldSpan { offset: 0u64, length: req_desc_pool.length }
+        },
+        |pe|::ProposalBuildRequest {
+            key: make_digest_32(5u8),
+            description: |views|::FieldSpan { offset: 0u64, length: req_desc_pool.length }
+        }
+    ];
+    mutable encoded: [u8; 2048];
+
+    require_true(check_encode_error(
+        @base_header,
+        @valid_targets[0u64..0u64],
+        @bad_refresh_keys[0u64..0u64],
+        @empty_inputs[0u64..0u64],
+        "",
+        "build",
+        @one_req[..],
+        req_desc_pool,
+        "",
+        @mutable encoded[..]
+    ) in |pe|::ProposalEncodeError::EmptyTargets);
+    require_true(check_encode_error(
+        @base_header,
+        @bad_order_targets[..],
+        @bad_refresh_keys[0u64..0u64],
+        @empty_inputs[0u64..0u64],
+        "",
+        "build",
+        @one_req[..],
+        req_desc_pool,
+        "",
+        @mutable encoded[..]
+    ) in |pe|::ProposalEncodeError::TargetOrder);
+    require_true(check_encode_error(
+        @base_header,
+        @unknown_targets[..],
+        @bad_refresh_keys[0u64..0u64],
+        @empty_inputs[0u64..0u64],
+        "",
+        "build",
+        @one_req[..],
+        req_desc_pool,
+        "",
+        @mutable encoded[..]
+    ) in |pe|::ProposalEncodeError::UnknownTarget);
+    require_true(check_encode_error(
+        @base_header,
+        @valid_targets[..],
+        @bad_refresh_keys[0u64..0u64],
+        @empty_inputs[0u64..0u64],
+        "",
+        "build",
+        @one_req[0u64..0u64],
+        "",
+        "",
+        @mutable encoded[..]
+    ) in |pe|::ProposalEncodeError::EmptyProposal);
+
+    mutable resolved_bad_refresh: |pe|::ProposalEncodeHeader = base_header;
+    resolved_bad_refresh.has_source = true;
+    require_true(check_encode_error(
+        @resolved_bad_refresh,
+        @valid_targets[..],
+        @bad_refresh_keys[0u64..0u64],
+        @empty_inputs[0u64..0u64],
+        "",
+        "build",
+        @one_req[0u64..0u64],
+        "",
+        minimal_resolved_source_closure_linux_x86_64(),
+        @mutable encoded[..]
+    ) in |pe|::ProposalEncodeError::ResolvedRefreshMismatch);
+
+    mutable resolved_wrong_target: |pe|::ProposalEncodeHeader = base_header;
+    resolved_wrong_target.has_source = true;
+    resolved_wrong_target.has_refresh_selection = true;
+    require_true(check_encode_error(
+        @resolved_wrong_target,
+        @arm_targets[..],
+        @bad_refresh_keys[0u64..0u64],
+        @empty_inputs[0u64..0u64],
+        "",
+        "build",
+        @one_req[0u64..0u64],
+        "",
+        minimal_resolved_source_closure_linux_x86_64(),
+        @mutable encoded[..]
+    ) in |pe|::ProposalEncodeError::SourceTargetMismatch);
+
+    mutable sel_refresh_header: |pe|::ProposalEncodeHeader = base_header;
+    sel_refresh_header.has_refresh_selection = true;
+    require_true(check_encode_error(
+        @sel_refresh_header,
+        @valid_targets[..],
+        @bad_refresh_keys[..],
+        @empty_inputs[0u64..0u64],
+        "",
+        "build",
+        @one_req[..],
+        req_desc_pool,
+        "",
+        @mutable encoded[..]
+    ) in |pe|::ProposalEncodeError::RefreshOrder);
+
+    require_true(check_encode_error(
+        @base_header,
+        @valid_targets[..],
+        @bad_refresh_keys[0u64..0u64],
+        @empty_inputs[0u64..0u64],
+        "",
+        "build",
+        @bad_order_reqs[..],
+        req_desc_pool,
+        "",
+        @mutable encoded[..]
+    ) in |pe|::ProposalEncodeError::BuildRequestOrder);
+
+    mutable with_inputs_header: |pe|::ProposalEncodeHeader = base_header;
+    with_inputs_header.has_build_inputs = true;
+    let nested_pool: @[u8] = "assetsassets/logo.png";
+    let nested_inputs: [|pe|::ProposalBuildInput; 2] = [
+        |pe|::ProposalBuildInput {
+            is_required: true,
+            path: |views|::FieldSpan { offset: 0u64, length: 6u64 }
+        },
+        |pe|::ProposalBuildInput {
+            is_required: true,
+            path: |views|::FieldSpan { offset: 6u64, length: 15u64 }
+        }
+    ];
+    require_true(check_encode_error(
+        @with_inputs_header,
+        @valid_targets[..],
+        @bad_refresh_keys[0u64..0u64],
+        @nested_inputs[..],
+        nested_pool,
+        "build",
+        @one_req[..],
+        req_desc_pool,
+        "",
+        @mutable encoded[..]
+    ) in |pe|::ProposalEncodeError::NestedBuildInputPath);
+
+    mutable tiny_buf: [u8; 32];
+    require_true(check_encode_error(
+        @base_header,
+        @valid_targets[..],
+        @bad_refresh_keys[0u64..0u64],
+        @empty_inputs[0u64..0u64],
+        "",
+        "build",
+        @one_req[..],
+        req_desc_pool,
+        "",
+        @mutable tiny_buf[..]
+    ) in |pe|::ProposalEncodeError::BufferTooSmall);
+    require_true(|pe|::encode_error_message(|pe|::ProposalEncodeError::EmptyTargets).length > 0u64);
 }
