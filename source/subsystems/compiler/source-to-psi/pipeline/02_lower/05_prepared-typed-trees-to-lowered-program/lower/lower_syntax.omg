@@ -2276,7 +2276,7 @@ machine specialized_result(
     transition valid {
         true -> {
             mutable bindings: |instance_types|::Substitution;
-            |instance_types|::bind(resolved, typed, @prepared.specs, spec, @mutable bindings);
+            |instance_types|::bind_into(resolved, typed, @prepared.specs, spec, owner, @mutable bindings);
             instance_type(@bindings, declared, program)
         },
         false -> {

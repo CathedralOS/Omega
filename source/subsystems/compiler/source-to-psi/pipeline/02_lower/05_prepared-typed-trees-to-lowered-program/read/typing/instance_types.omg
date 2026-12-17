@@ -30,16 +30,28 @@ public machine bind(
     spec_id: u32,
     bindings: @mutable Substitution
 ) {
+    bind_into(resolved, typed, specs, spec_id, spec_id, bindings)
+}
+
+public machine bind_into(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    specs: @|pside|::SpecializationTable,
+    spec_id: u32,
+    destination_id: u32,
+    bindings: @mutable Substitution
+) {
+    let destination: u64 = destination_id as u64;
     let id: u64 = spec_id as u64;
     let count: u64 = typed.pool.count as u64;
     bindings.active = true;
     bindings.limit = 0;
     transition {
-        id == 0 || id >(specs.count as u64) || id > |pside|::MAX_SPECS || count > |tside|::MAX_TYPES -> {},
+        destination == 0 || destination > specs.count as u64 || destination > |pside|::MAX_SPECS || id == 0 || id >(specs.count as u64) || id > |pside|::MAX_SPECS || count > |tside|::MAX_TYPES -> {},
         specs.arg_count[id - 1] == 0 -> {
             bindings.active = false;
         },
-        _ -> project(resolved, typed, specs, id - 1, 0, count, bindings)
+        _ -> project(resolved, typed, specs, id - 1, destination - 1, 0, count, bindings)
     }
 }
 
@@ -52,11 +64,12 @@ machine project(
     typed: @|tside|::TypedSyntaxSideTable,
     specs: @|pside|::SpecializationTable,
     spec: u64,
+    destination: u64,
     slot: u64,
     limit: u64,
     bindings: @mutable Substitution
 )
-    requires slot <= limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS
+    requires slot <= limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
     terminates by limit - slot
 {
     transition slot < limit {
@@ -80,15 +93,21 @@ machine project(
                     match {
                         owner == 0 || owner > |rside|::MAX_SYMBOLS || owner >(resolved.symbol_count as u64) -> |tside|::TYPE_NONE,
                         resolved.symbol_kind[owner - 1] == |rside|::KIND_CONFORMANCE ->
-                            match resolved.type_parameters[owner - 1].count == typed.pool.data_c[slot] && bound_implementation(
-                                    resolved,
-                                    @typed.pool,
-                                    specs,
-                                    spec,
-                                    typed.pool.data_b[slot] as u64,
-                                    typed.pool.data_c[slot] as u64
-                                ) {
-                                true -> original,
+                            match resolved.type_parameters[owner - 1].count == typed.pool.data_c[slot] {
+                                true ->
+                                    implementation_image(
+                                        resolved,
+                                        @typed.pool,
+                                        specs,
+                                        spec,
+                                        destination,
+                                        slot,
+                                        match spec == destination {
+                                            true -> slot,
+                                            false -> 0
+                                        },
+                                        limit
+                                    ),
                                 false -> |tside|::TYPE_NONE
                             },
                         resolved.symbol_kind[owner - 1] != |rside|::KIND_DATA -> |tside|::TYPE_NONE,
@@ -101,40 +120,73 @@ machine project(
             };
             bindings.ids[slot] = image;
             bindings.limit = slot + 1;
-            project(resolved, typed, specs, spec, slot + 1, limit, bindings)
+            project(resolved, typed, specs, spec, destination, slot + 1, limit, bindings)
         }
     }
 }
 
-// A provider application is static evidence, not a data layout. Keep
-// its own identity and the enclosing specialization's value bindings.
-// A value without a binding must not become an arbitrary runtime type.
-machine bound_implementation(
+// A provider application has no runtime layout. In a call result its
+// binders belong to the callee. Use a caller row only when the provider
+// and every closed index agree. No result annotation is consulted.
+machine implementation_image(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     pool: @|tside|::TypePool,
     specs: @|pside|::SpecializationTable,
     spec: u64,
-    offset: u64,
+    destination: u64,
+    source: u64,
+    candidate: u64,
+    limit: u64
+) -> u32
+    requires source < limit && candidate <= limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
+    terminates by limit - candidate
+{
+    transition candidate < limit {
+        false -> |tside|::TYPE_NONE,
+        true -> {
+            let same: bool = pool.kind[candidate] == pool.kind[source] && pool.data_a[candidate] == pool.data_a[source] && pool.data_c[candidate] == pool.data_c[source];
+            transition {
+                same && matching_indices(resolved, pool, specs, spec, destination, pool.data_b[source] as u64, pool.data_b[candidate] as u64, pool.data_c[source] as u64) ->
+                    (candidate + 1) as u32,
+                spec == destination -> |tside|::TYPE_NONE,
+                _ -> implementation_image(resolved, pool, specs, spec, destination, source, candidate + 1, limit)
+            }
+        }
+    }
+}
+
+machine matching_indices(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    pool: @|tside|::TypePool,
+    specs: @|pside|::SpecializationTable,
+    spec: u64,
+    destination: u64,
+    left: u64,
+    right: u64,
     remaining: u64
 ) -> bool
-    requires spec < |pside|::MAX_SPECS
+    requires spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
     terminates by remaining
 {
     transition {
         remaining == 0 -> true,
-        offset >= pool.args.length || offset >= pool.args_count as u64 -> false,
+        left >= pool.args.length || left >= pool.args_count as u64 || right >= pool.args.length || right >= pool.args_count as u64 -> false,
         _ -> {
-            let argument: u32 = pool.args[offset];
-            let binder: u32 = |tside|::type_data_a(pool, argument);
-            let position: u64 = argument_position(resolved, specs, spec, binder);
-            let bound: bool = match {
-                |tside|::type_kind(pool, argument) == |tside|::TY_KIND_CONST_INTEGER -> true,
-                |tside|::type_kind(pool, argument) == |tside|::TY_KIND_GENERIC_PARAM ->
-                    position < specs.type_args_count as u64 && position < specs.has_const_value.length && specs.has_const_value[position],
+            let argument: u32 = pool.args[left];
+            let candidate: u32 = pool.args[right];
+            let same: bool = match {
+                |tside|::type_kind(pool, argument) == |tside|::TY_KIND_CONST_INTEGER -> argument == candidate,
+                |tside|::type_kind(pool, argument) == |tside|::TY_KIND_GENERIC_PARAM && |tside|::type_kind(pool, candidate) == |tside|::TY_KIND_GENERIC_PARAM -> {
+                    let from_index: u64 = argument_position(resolved, specs, spec, |tside|::type_data_a(pool, argument));
+                    let to_index: u64 = argument_position(resolved, specs, destination, |tside|::type_data_a(pool, candidate));
+                    let original: |pside|::ConstValue = |pside|::argument_const_value(specs, from_index);
+                    let image: |pside|::ConstValue = |pside|::argument_const_value(specs, to_index);
+                    original.kind == |pside|::CONST_UINT && image.kind == |pside|::CONST_UINT && original.u64_val == image.u64_val
+                },
                 _ -> false
             };
-            transition bound {
-                true -> bound_implementation(resolved, pool, specs, spec, offset + 1, remaining - 1),
+            transition same {
+                true -> matching_indices(resolved, pool, specs, spec, destination, left + 1, right + 1, remaining - 1),
                 false -> false
             }
         }
