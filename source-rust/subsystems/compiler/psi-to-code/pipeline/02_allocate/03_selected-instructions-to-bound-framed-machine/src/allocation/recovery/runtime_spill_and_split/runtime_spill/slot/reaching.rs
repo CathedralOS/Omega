@@ -1,5 +1,7 @@
 use std::collections::VecDeque;
 
+pub(crate) const NO_LAST_DEFINITION: u32 = u32::MAX;
+
 pub(crate) struct DefinitionEntries {
     words: usize,
     entries: Vec<u64>,
@@ -7,12 +9,27 @@ pub(crate) struct DefinitionEntries {
 impl DefinitionEntries {
     #[cfg(test)]
     pub(crate) fn compute(count: usize, last: &[Option<usize>], successors: &[Vec<usize>]) -> Self {
-        Self::compute_with(count, last, |block| successors[block].iter().copied())
+        let packed_last: Vec<u32> = last
+            .iter()
+            .map(|&entry| {
+                entry
+                    .map(|def| {
+                        u32::try_from(def)
+                            .ok()
+                            .filter(|&id| id != NO_LAST_DEFINITION)
+                            .expect("definition index fits in u32")
+                    })
+                    .unwrap_or(NO_LAST_DEFINITION)
+            })
+            .collect();
+        Self::compute_with(count, &packed_last, |block| {
+            successors[block].iter().copied()
+        })
     }
 
     pub(crate) fn compute_with<I: IntoIterator<Item = usize>>(
         count: usize,
-        last: &[Option<usize>],
+        last: &[u32],
         mut successors_of: impl FnMut(usize) -> I,
     ) -> Self {
         let words = count.div_ceil(64);
@@ -26,19 +43,21 @@ impl DefinitionEntries {
             words,
             entries: vec![0; words * last.len()],
         };
-        let mut pending = VecDeque::with_capacity(last.len().min(64));
+        let mut pending: VecDeque<u32> = VecDeque::with_capacity(last.len().min(64));
         let mut queued = vec![false; last.len()];
-        for (block, value) in last.iter().enumerate() {
-            if value.is_some() {
+        for (block, &value) in last.iter().enumerate() {
+            if value != NO_LAST_DEFINITION {
                 queued[block] = true;
-                pending.push_back(block);
+                pending.push_back(block as u32);
             }
         }
         if words == 1 {
-            while let Some(block) = pending.pop_front() {
+            while let Some(block_u32) = pending.pop_front() {
+                let block = block_u32 as usize;
                 queued[block] = false;
-                let outgoing = if let Some(definition) = last[block] {
-                    1u64 << definition
+                let last_def = last[block];
+                let outgoing = if last_def != NO_LAST_DEFINITION {
+                    1u64 << last_def
                 } else {
                     result.entries[block]
                 };
@@ -50,9 +69,9 @@ impl DefinitionEntries {
                     let merged = before | outgoing;
                     if merged != before {
                         result.entries[destination] = merged;
-                        if last[destination].is_none() && !queued[destination] {
+                        if last[destination] == NO_LAST_DEFINITION && !queued[destination] {
                             queued[destination] = true;
-                            pending.push_back(destination);
+                            pending.push_back(destination as u32);
                         }
                     }
                 }
@@ -60,10 +79,12 @@ impl DefinitionEntries {
             return result;
         }
         let mut state = result.scratch();
-        while let Some(block) = pending.pop_front() {
+        while let Some(block_u32) = pending.pop_front() {
+            let block = block_u32 as usize;
             queued[block] = false;
-            if let Some(definition) = last[block] {
-                replace(&mut state, definition);
+            let last_def = last[block];
+            if last_def != NO_LAST_DEFINITION {
+                replace(&mut state, last_def as usize);
             } else {
                 result.copy_into(block, &mut state);
             }
@@ -75,9 +96,9 @@ impl DefinitionEntries {
                     changed |= merged != *word;
                     *word = merged;
                 }
-                if changed && last[destination].is_none() && !queued[destination] {
+                if changed && last[destination] == NO_LAST_DEFINITION && !queued[destination] {
                     queued[destination] = true;
-                    pending.push_back(destination);
+                    pending.push_back(destination as u32);
                 }
             }
         }

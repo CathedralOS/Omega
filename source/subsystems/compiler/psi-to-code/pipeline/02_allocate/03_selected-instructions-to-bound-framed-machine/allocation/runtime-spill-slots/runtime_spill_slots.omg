@@ -1152,3 +1152,516 @@ public machine can_elide_same_slot_store(
         }
     }
 }
+
+// Multi-word reaching-definition helpers mirroring `slot/reaching.rs` (`DefinitionEntries`
+// when `definitions.len() > 64`) and `slot/slot.rs::merge` over multi-word bitsets.
+
+machine zero_u64_prefix_loop(
+    buf: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires idx <= count && count <= buf.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = 0u64;
+            zero_u64_prefix_loop(buf, count, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors `slot/reaching.rs::replace`: clears `state[0..words]` and sets bit `definition`.
+// Fails closed (returns false) when `words == 0`, `words > state.length`, or `definition / 64 >= words`.
+public machine replace_reaching_words(
+    state: @mutable [u64],
+    words: u64,
+    definition: u64
+) -> bool {
+    let word_idx: u64 = definition / 64u64;
+    let bit_idx: u64 = definition % 64u64;
+    transition words > 0u64 && words <= state.length && word_idx < words {
+        false -> false,
+        true -> {
+            zero_u64_prefix_loop(state, words, 0u64);
+            state [word_idx] = 1u64 << bit_idx;
+            true
+        }
+    }
+}
+
+machine copy_block_words_loop(
+    entry_words: @[u64],
+    src_base: u64,
+    words: u64,
+    dst: @mutable [u64],
+    idx: u64
+)
+    requires idx <= words && words <= dst.length && src_base <= entry_words.length && words <= entry_words.length - src_base
+    terminates by words - idx
+{
+    transition idx < words {
+        false -> {},
+        true -> {
+            dst[idx] = entry_words[src_base + idx];
+            copy_block_words_loop(entry_words, src_base, words, dst, idx + 1u64)
+        }
+    }
+}
+
+machine or_block_words_loop(
+    entry_words: @mutable [u64],
+    dst_base: u64,
+    state: @[u64],
+    words: u64,
+    idx: u64,
+    changed: bool
+) -> bool
+    requires idx <= words && words <= state.length && dst_base <= entry_words.length && words <= entry_words.length - dst_base
+    terminates by words - idx
+{
+    transition idx < words {
+        false -> changed,
+        true -> {
+            let pos: u64 = dst_base + idx;
+            let prev: u64 = entry_words[pos];
+            let merged: u64 = prev | state [idx];
+            entry_words[pos] = merged;
+            or_block_words_loop(entry_words, dst_base, state, words, idx + 1u64, changed || merged != prev)
+        }
+    }
+}
+
+machine seed_multiword_queue_loop(
+    last_def: @[u32],
+    words_per_block: u64,
+    queued: @mutable [bool],
+    queue: @mutable [u64],
+    blk: u64,
+    q_count: u64
+) -> QueuePushResult
+    requires words_per_block > 0u64 && queued.length == last_def.length && blk <= last_def.length && q_count <= queue.length
+    ensures result.count <= queue.length
+    terminates by last_def.length - blk
+{
+    transition blk < last_def.length {
+        false -> QueuePushResult { ok: true, count: q_count },
+        true -> {
+            let def_id: u32 = last_def[blk];
+            match def_id != NO_DEF {
+                true -> {
+                    let word_idx: u64 = (def_id as u64) / 64u64;
+                    transition word_idx >= words_per_block || q_count >= queue.length {
+                        true -> QueuePushResult { ok: false, count: q_count },
+                        false -> {
+                            queued[blk] = true;
+                            queue[q_count] = blk;
+                            seed_multiword_queue_loop(last_def, words_per_block, queued, queue, blk + 1u64, q_count + 1u64)
+                        }
+                    }
+                },
+                false -> {
+                    queued[blk] = false;
+                    seed_multiword_queue_loop(last_def, words_per_block, queued, queue, blk + 1u64, q_count)
+                }
+            }
+        }
+    }
+}
+
+machine propagate_multiword_succs_loop(
+    succ_targets: @[u64],
+    edge_idx: u64,
+    edge_end: u64,
+    words_per_block: u64,
+    state: @[u64],
+    last_def: @[u32],
+    entry_words: @mutable [u64],
+    queued: @mutable [bool],
+    queue: @mutable [u64],
+    q_head: u64,
+    q_count: u64
+) -> QueuePushResult
+    requires edge_idx <= edge_end
+        && edge_end <= succ_targets.length
+        && words_per_block > 0u64
+        && words_per_block <= 4294967295u64
+        && words_per_block <= state.length
+        && last_def.length <= 4294967295u64
+        && queued.length == last_def.length
+        && queue.length > 0u64
+        && q_head < queue.length
+        && q_count <= queue.length
+    ensures result.count <= queue.length
+    terminates by edge_end - edge_idx
+{
+    transition edge_idx < edge_end {
+        false -> QueuePushResult { ok: true, count: q_count },
+        true -> {
+            let dst: u64 = succ_targets[edge_idx];
+            transition dst < last_def.length {
+                false -> QueuePushResult { ok: false, count: q_count },
+                true -> {
+                    let dst_base: u64 = dst * words_per_block;
+                    transition dst_base <= entry_words.length && words_per_block <= entry_words.length - dst_base {
+                        false -> QueuePushResult { ok: false, count: q_count },
+                        true -> {
+                            let changed: bool = or_block_words_loop(entry_words, dst_base, state, words_per_block, 0u64, false);
+                            match changed && last_def[dst] == NO_DEF && !queued[dst] {
+                                true -> {
+                                    transition q_count < queue.length {
+                                        true -> {
+                                            let slot: u64 = ring_tail_index(q_head, q_count, queue.length);
+                                            queued[dst] = true;
+                                            queue[slot] = dst;
+                                            propagate_multiword_succs_loop(
+                                                succ_targets,
+                                                edge_idx + 1u64,
+                                                edge_end,
+                                                words_per_block,
+                                                state,
+                                                last_def,
+                                                entry_words,
+                                                queued,
+                                                queue,
+                                                q_head,
+                                                q_count + 1u64
+                                            )
+                                        },
+                                        false -> QueuePushResult { ok: false, count: q_count }
+                                    }
+                                },
+                                false ->
+                                    propagate_multiword_succs_loop(
+                                        succ_targets,
+                                        edge_idx + 1u64,
+                                        edge_end,
+                                        words_per_block,
+                                        state,
+                                        last_def,
+                                        entry_words,
+                                        queued,
+                                        queue,
+                                        q_head,
+                                        q_count
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_block_words_checked(
+    entry_words: @[u64],
+    src_base: u64,
+    words: u64,
+    dst: @mutable [u64]
+) -> bool {
+    transition words <= dst.length && src_base <= entry_words.length && words <= entry_words.length - src_base {
+        false -> false,
+        true -> {
+            copy_block_words_loop(entry_words, src_base, words, dst, 0u64);
+            true
+        }
+    }
+}
+
+machine multiword_worklist_loop(
+    last_def: @[u32],
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    words_per_block: u64,
+    entry_words: @mutable [u64],
+    state_scratch: @mutable [u64],
+    queued: @mutable [bool],
+    queue: @mutable [u64],
+    q_head: u64,
+    q_count: u64,
+    steps_left: u64
+) -> bool
+    requires words_per_block > 0u64
+        && words_per_block <= 4294967295u64
+        && words_per_block <= state_scratch.length
+        && last_def.length <= 4294967295u64
+        && queued.length == last_def.length
+        && succ_offsets.length > last_def.length
+        && queue.length > 0u64
+        && q_head < queue.length
+        && q_count <= queue.length
+    terminates by steps_left
+{
+    transition {
+        q_count == 0u64 -> true,
+        steps_left == 0u64 -> false,
+        _ -> {
+            let blk: u64 = queue[q_head];
+            let next_head: u64 = match q_head + 1u64 < queue.length {
+                true -> q_head + 1u64,
+                false -> 0u64
+            };
+            let rem_count: u64 = q_count - 1u64;
+            transition blk < last_def.length {
+                false -> false,
+                true -> {
+                    queued[blk] = false;
+                    let def_id: u32 = last_def[blk];
+                    let prepared_ok: bool = match def_id != NO_DEF {
+                        true -> replace_reaching_words(state_scratch, words_per_block, def_id as u64),
+                        false -> copy_block_words_checked(entry_words, blk * words_per_block, words_per_block, state_scratch)
+                    };
+                    match prepared_ok {
+                        false -> false,
+                        true -> {
+                            let start: u64 = succ_offsets[blk];
+                            let end: u64 = succ_offsets[blk + 1u64];
+                            let pushed: QueuePushResult = match start <= end && end <= succ_targets.length {
+                                false -> QueuePushResult { ok: false, count: rem_count },
+                                true ->
+                                    match start < end {
+                                        true ->
+                                            propagate_multiword_succs_loop(
+                                                succ_targets,
+                                                start,
+                                                end,
+                                                words_per_block,
+                                                @state_scratch[..],
+                                                last_def,
+                                                entry_words,
+                                                queued,
+                                                queue,
+                                                next_head,
+                                                rem_count
+                                            ),
+                                        false -> QueuePushResult { ok: true, count: rem_count }
+                                    }
+                            };
+                            transition pushed.ok {
+                                true ->
+                                    multiword_worklist_loop(
+                                        last_def,
+                                        succ_offsets,
+                                        succ_targets,
+                                        words_per_block,
+                                        entry_words,
+                                        state_scratch,
+                                        queued,
+                                        queue,
+                                        next_head,
+                                        pushed.count,
+                                        steps_left - 1u64
+                                    ),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Computes arbitrary-width reaching-definition entry bitsets (`slot/reaching.rs::DefinitionEntries`).
+// Uses the single-word fast path when `words_per_block == 1` and `entry_words.length == last_def.length`,
+// and propagates `words_per_block` u64 words per block otherwise. Fails closed when dimensions overflow,
+// scratch is undersized, a definition exceeds `words_per_block * 64`, a CFG edge is invalid, or budget expires.
+public machine compute_reaching_entries_multiword(
+    last_def: @[u32],
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    words_per_block: u64,
+    entry_words: @mutable [u64],
+    state_scratch: @mutable [u64],
+    queued: @mutable [bool],
+    queue: @mutable [u64],
+    budget: u64
+) -> bool {
+    transition words_per_block == 0u64 || words_per_block > 4294967295u64 || last_def.length > 4294967295u64 || queued.length != last_def.length
+            || succ_offsets.length <= last_def.length || state_scratch.length < words_per_block {
+        true -> false,
+        false -> {
+            let total_words: u64 = last_def.length * words_per_block;
+            transition total_words > entry_words.length {
+                true -> false,
+                false -> {
+                    transition words_per_block == 1u64 && entry_words.length == last_def.length {
+                        true -> compute_reaching_entries(last_def, succ_offsets, succ_targets, entry_words, queued, queue, budget),
+                        false -> {
+                            zero_u64_prefix_loop(entry_words, total_words, 0u64);
+                            let seeded: QueuePushResult = seed_multiword_queue_loop(last_def, words_per_block, queued, queue, 0u64, 0u64);
+                            transition {
+                                !seeded.ok -> false,
+                                seeded.count == 0u64 -> true,
+                                _ ->
+                                    multiword_worklist_loop(
+                                        last_def,
+                                        succ_offsets,
+                                        succ_targets,
+                                        words_per_block,
+                                        entry_words,
+                                        state_scratch,
+                                        queued,
+                                        queue,
+                                        0u64,
+                                        seeded.count,
+                                        budget
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates that every set bit across `state_words` indexes strictly `< limit`.
+machine words_bits_in_range_loop(
+    state_words: @[u64],
+    word_idx: u64,
+    limit: u64
+) -> bool
+    requires word_idx <= state_words.length
+    terminates by state_words.length - word_idx
+{
+    transition word_idx < state_words.length {
+        false -> true,
+        true -> {
+            let word: u64 = state_words[word_idx];
+            match word == 0u64 {
+                true -> words_bits_in_range_loop(state_words, word_idx + 1u64, limit),
+                false -> {
+                    transition word_idx > 18446744073709551615u64 / 64u64 {
+                        true -> false,
+                        false -> {
+                            let base_bit: u64 = word_idx * 64u64;
+                            transition base_bit >= limit {
+                                true -> false,
+                                false -> {
+                                    let rem_bits: u64 = limit - base_bit;
+                                    let oob: bool = match rem_bits < 64u64 {
+                                        true -> (word >> rem_bits) != 0u64,
+                                        false -> false
+                                    };
+                                    match oob {
+                                        true -> false,
+                                        false -> words_bits_in_range_loop(state_words, word_idx + 1u64, limit)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data MergeWordState [copy] {
+    has_rep: bool;
+    rep: u64;
+}
+
+machine merge_word_bits_loop(
+    parent: @mutable [u64],
+    base_bit: u64,
+    rem_mask: u64,
+    bit: u64,
+    has_rep: bool,
+    rep: u64
+) -> MergeWordState
+    requires bit <= 64u64 && rep <= parent.length && base_bit <= parent.length
+    ensures result.rep <= parent.length
+    terminates by 64u64 - bit
+{
+    transition rem_mask == 0u64 || bit >= 64u64 || bit >= parent.length - base_bit {
+        true -> MergeWordState { has_rep: has_rep, rep: rep },
+        false -> {
+            let next_mask: u64 = rem_mask >> 1u64;
+            match (rem_mask & 1u64) == 0u64 {
+                true -> merge_word_bits_loop(parent, base_bit, next_mask, bit + 1u64, has_rep, rep),
+                false -> {
+                    let def_idx: u64 = base_bit + bit;
+                    let r: u64 = uf_find(parent, def_idx);
+                    transition has_rep && rep < parent.length {
+                        false -> merge_word_bits_loop(parent, base_bit, next_mask, bit + 1u64, true, r),
+                        true -> {
+                            let rep_root: u64 = match parent[rep] == rep {
+                                true -> rep,
+                                false -> uf_find(parent, rep)
+                            };
+                            match r != rep_root {
+                                true -> {
+                                    parent[r] = rep_root;
+                                    merge_word_bits_loop(parent, base_bit, next_mask, bit + 1u64, true, rep_root)
+                                },
+                                false -> merge_word_bits_loop(parent, base_bit, next_mask, bit + 1u64, true, rep_root)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine merge_words_loop(
+    parent: @mutable [u64],
+    state_words: @[u64],
+    word_idx: u64,
+    has_rep: bool,
+    rep: u64
+) -> u64
+    requires word_idx <= state_words.length && rep <= parent.length
+    ensures result <= parent.length
+    terminates by state_words.length - word_idx
+{
+    transition word_idx < state_words.length {
+        false ->
+            match has_rep {
+                true -> rep,
+                false -> parent.length
+            },
+        true -> {
+            let word: u64 = state_words[word_idx];
+            match word == 0u64 {
+                true -> merge_words_loop(parent, state_words, word_idx + 1u64, has_rep, rep),
+                false -> {
+                    transition word_idx <= 18446744073709551615u64 / 64u64 {
+                        false -> parent.length,
+                        true -> {
+                            let base_bit: u64 = word_idx * 64u64;
+                            transition base_bit < parent.length {
+                                false -> parent.length,
+                                true -> {
+                                    let st: MergeWordState = merge_word_bits_loop(parent, base_bit, word, 0u64, has_rep, rep);
+                                    merge_words_loop(parent, state_words, word_idx + 1u64, st.has_rep, st.rep)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unions all definition bits set across `state_words` into a single equivalence class
+// (`slot/slot.rs::merge`). Fails closed without mutating `parent` (returning `parent.length`)
+// if any set bit lies at or beyond `parent.length`, or if `state_words` has no set bits.
+public machine merge_reaching_words(
+    parent: @mutable [u64],
+    state_words: @[u64]
+) -> u64
+    ensures result <= parent.length
+{
+    let n: u64 = parent.length;
+    match !words_bits_in_range_loop(state_words, 0u64, n) {
+        true -> n,
+        false -> merge_words_loop(parent, state_words, 0u64, false, n)
+    }
+}
