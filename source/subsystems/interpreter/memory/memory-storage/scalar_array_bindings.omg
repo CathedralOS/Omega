@@ -1,0 +1,704 @@
+// Omega port of `source-rust/subsystems/interpreter/memory/records_and_arrays/scalar_array/`
+// (`initialization.rs`, `loans.rs`, `bindings.rs`, `storage.rs`).
+// Mirrors ScalarArrayBindings logical retirement & funding retention, ScalarArrayStorage
+// collection checks, ArrayInitialization ancestor/vacancy/bitmask coverage tracking, and
+// scalar-array loan & borrowed membership matching rules.
+
+use byte_sequence_binding.omg as bsb;
+use element_views_core.omg as evc;
+use structural_storage.omg as sstor;
+
+public const SAB_OK: u32 = 0u32;
+public const SAB_ERR_MALFORMED: u32 = 1u32;
+public const SAB_ERR_STORAGE_LIMIT: u32 = 2u32;
+public const SAB_ERR_NOT_COVERED: u32 = 3u32;
+
+public const SAB_INIT_EMPTY_ARRAY: u32 = 0u32;
+public const SAB_INIT_ZEROED_ELEMENTS: u32 = 1u32;
+
+public const SAB_BINDING_CAP: u64 = 32u64;
+
+public data PackedBindingRow [copy] {
+    occupied: bool;
+    live: bool;
+    slot_id: u64;
+    payload_token: u64;
+    cell_count: u64;
+}
+
+public data ScalarArrayBindingTable [copy] {
+    row_count: u64;
+    live_count: u64;
+    cell_budget_limit: u64;
+    live_cells: u64;
+    peak_live_cells: u64;
+    rows: [PackedBindingRow; 32];
+}
+
+public data BindingLookupOutcome [copy] {
+    found: bool;
+    live: bool;
+    payload_token: u64;
+    cell_count: u64;
+}
+
+public data ArrayInitRow [copy] {
+    alive: bool;
+    home: |sstor|::RefHome;
+    structural_type: u64;
+    initialized: bool;
+    init_kind: u32;
+}
+
+public data ContainingOutcome [copy] {
+    found: bool;
+    row_index: u64;
+    prefix_len: u32;
+}
+
+public data ScalarArrayLoanSpec [copy] {
+    parameter_access: u32;
+    argument_access: u32;
+    source_access: u32;
+    parameter_multiplicity: u32;
+    fixed_array_formal: bool;
+    has_literal_length: bool;
+    literal_length: u64;
+    observed_view_length: u64;
+    param_qualifications_empty: bool;
+    param_projected_empty: bool;
+    value_qualifications_empty: bool;
+    value_projected_empty: bool;
+    descriptor_home_matches: bool;
+    collection_type_matches: bool;
+    memberships_match: bool;
+}
+
+// =========================================================================
+// 1. ScalarArrayBindings (`bindings.rs`)
+// =========================================================================
+
+public machine new_binding_table(
+    cell_budget_limit: u64
+) -> ScalarArrayBindingTable {
+    mutable empty_rows: [PackedBindingRow; 32];
+    ScalarArrayBindingTable {
+        row_count: 0u64,
+        live_count: 0u64,
+        cell_budget_limit: cell_budget_limit,
+        live_cells: 0u64,
+        peak_live_cells: 0u64,
+        rows: empty_rows
+    }
+}
+
+machine find_binding_slot_step(
+    rows: @[PackedBindingRow],
+    count: u64,
+    slot_id: u64,
+    idx: u64
+) -> u64
+    requires count <= rows.length && idx <= count
+    ensures result <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> count,
+        false ->
+            match rows[idx].occupied && rows[idx].slot_id == slot_id {
+                true -> idx,
+                false -> find_binding_slot_step(rows, count, slot_id, idx + 1u64)
+            }
+    }
+}
+
+public machine sab_get_live(
+    table: @ScalarArrayBindingTable,
+    slot_id: u64
+) -> BindingLookupOutcome {
+    let miss: BindingLookupOutcome = BindingLookupOutcome {
+        found: false,
+        live: false,
+        payload_token: 0u64,
+        cell_count: 0u64
+    };
+    match table.row_count <= SAB_BINDING_CAP {
+        false -> miss,
+        true -> {
+            let idx: u64 = find_binding_slot_step(@table.rows[..], table.row_count, slot_id, 0u64);
+            match idx < table.row_count && table.rows[idx].live {
+                true -> {
+                    let r: PackedBindingRow = table.rows[idx];
+                    BindingLookupOutcome {
+                        found: true,
+                        live: true,
+                        payload_token: r.payload_token,
+                        cell_count: r.cell_count
+                    }
+                },
+                false -> miss
+            }
+        }
+    }
+}
+
+public machine sab_get_backing(
+    table: @ScalarArrayBindingTable,
+    slot_id: u64
+) -> BindingLookupOutcome {
+    let miss: BindingLookupOutcome = BindingLookupOutcome {
+        found: false,
+        live: false,
+        payload_token: 0u64,
+        cell_count: 0u64
+    };
+    match table.row_count <= SAB_BINDING_CAP {
+        false -> miss,
+        true -> {
+            let idx: u64 = find_binding_slot_step(@table.rows[..], table.row_count, slot_id, 0u64);
+            match idx < table.row_count {
+                true -> {
+                    let r: PackedBindingRow = table.rows[idx];
+                    BindingLookupOutcome {
+                        found: true,
+                        live: r.live,
+                        payload_token: r.payload_token,
+                        cell_count: r.cell_count
+                    }
+                },
+                false -> miss
+            }
+        }
+    }
+}
+
+data CheckedSumOutcome [copy] {
+    ok: bool;
+    total: u64;
+}
+
+machine checked_add_within(
+    base: u64,
+    delta: u64,
+    limit: u64
+) -> CheckedSumOutcome
+    ensures !result.ok || result.total <= limit
+{
+    match delta <= limit && base <= limit - delta {
+        true -> CheckedSumOutcome { ok: true, total: base + delta },
+        false -> CheckedSumOutcome { ok: false, total: base }
+    }
+}
+
+// Mirrors `ScalarArrayBindings::publish_packed`: refuses if slot is occupied (even if retired)
+// and reserves `cell_count + 1` (payload cells + 1 home row) against `cell_budget_limit`.
+public machine sab_publish_packed(
+    table: @mutable ScalarArrayBindingTable,
+    slot_id: u64,
+    payload_token: u64,
+    cell_count: u64
+) -> u32 {
+    match table.row_count < SAB_BINDING_CAP && table.live_count < SAB_BINDING_CAP {
+        false -> SAB_ERR_STORAGE_LIMIT,
+        true -> {
+            let existing: u64 = find_binding_slot_step(@table.rows[..], table.row_count, slot_id, 0u64);
+            match existing < table.row_count {
+                true -> SAB_ERR_MALFORMED,
+                false -> {
+                    let lim: u64 = table.cell_budget_limit;
+                    let cur_live: u64 = table.live_cells;
+                    match cell_count < lim {
+                        false -> SAB_ERR_STORAGE_LIMIT,
+                        true -> {
+                            let added: u64 = cell_count + 1u64;
+                            let sum_out: CheckedSumOutcome = checked_add_within(cur_live, added, lim);
+                            match sum_out.ok {
+                                false -> SAB_ERR_STORAGE_LIMIT,
+                                true -> {
+                                    let next_live_cells: u64 = sum_out.total;
+                                    let pos: u64 = table.row_count;
+                                    table.rows[pos] = PackedBindingRow {
+                                        occupied: true,
+                                        live: true,
+                                        slot_id: slot_id,
+                                        payload_token: payload_token,
+                                        cell_count: cell_count
+                                    };
+                                    table.row_count = pos + 1u64;
+                                    table.live_count = table.live_count + 1u64;
+                                    table.live_cells = next_live_cells;
+                                    match next_live_cells > table.peak_live_cells {
+                                        true -> {
+                                            table.peak_live_cells = next_live_cells;
+                                            SAB_OK
+                                        },
+                                        false -> SAB_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ScalarArrayBindings::remove`: retires logically without releasing row or cells.
+public machine sab_remove(
+    table: @mutable ScalarArrayBindingTable,
+    slot_id: u64
+) -> bool {
+    match table.row_count <= SAB_BINDING_CAP {
+        false -> false,
+        true -> {
+            let idx: u64 = find_binding_slot_step(@table.rows[..], table.row_count, slot_id, 0u64);
+            match idx < table.row_count && table.rows[idx].live && table.live_count > 0u64 {
+                false -> false,
+                true -> {
+                    let r: PackedBindingRow = table.rows[idx];
+                    table.rows[idx] = PackedBindingRow {
+                        occupied: true,
+                        live: false,
+                        slot_id: r.slot_id,
+                        payload_token: r.payload_token,
+                        cell_count: r.cell_count
+                    };
+                    table.live_count = table.live_count - 1u64;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine sab_has_retired(
+    table: @ScalarArrayBindingTable
+) -> bool {
+    table.row_count != table.live_count
+}
+
+public machine sab_retains_retired(
+    table: @ScalarArrayBindingTable,
+    slot_id: u64
+) -> bool {
+    let info: BindingLookupOutcome = sab_get_backing(table, slot_id);
+    info.found && !info.live
+}
+
+machine u64_slice_contains_step(
+    items: @[u64],
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    match idx == items.length {
+        true -> false,
+        false ->
+            match items[idx] == target {
+                true -> true,
+                false -> u64_slice_contains_step(items, target, idx + 1u64)
+            }
+    }
+}
+
+machine sab_collect_compact_step(
+    rows: @mutable [PackedBindingRow],
+    old_count: u64,
+    retained_slots: @[u64],
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires old_count <= rows.length && read_idx <= old_count && write_idx <= read_idx
+    ensures result <= old_count
+    terminates by old_count - read_idx
+{
+    match read_idx == old_count {
+        true -> write_idx,
+        false -> {
+            let r: PackedBindingRow = rows[read_idx];
+            let keep: bool = r.occupied && (r.live || u64_slice_contains_step(retained_slots, r.slot_id, 0u64));
+            match keep && write_idx < rows.length {
+                true -> {
+                    rows[write_idx] = r;
+                    sab_collect_compact_step(rows, old_count, retained_slots, read_idx + 1u64, write_idx + 1u64)
+                },
+                false -> sab_collect_compact_step(rows, old_count, retained_slots, read_idx + 1u64, write_idx)
+            }
+        }
+    }
+}
+
+machine sab_sum_live_cells_step(
+    rows: @[PackedBindingRow],
+    count: u64,
+    idx: u64,
+    acc: u64,
+    limit: u64
+) -> u64
+    requires count <= rows.length && idx <= count && acc <= limit
+    terminates by count - idx
+{
+    match idx == count {
+        true -> acc,
+        false -> {
+            let r: PackedBindingRow = rows[idx];
+            match r.occupied && r.cell_count < limit {
+                false -> sab_sum_live_cells_step(rows, count, idx + 1u64, acc, limit),
+                true -> {
+                    let item: u64 = r.cell_count + 1u64;
+                    let sum_out: CheckedSumOutcome = checked_add_within(acc, item, limit);
+                    match sum_out.ok {
+                        true -> sab_sum_live_cells_step(rows, count, idx + 1u64, sum_out.total, limit),
+                        false -> sab_sum_live_cells_step(rows, count, idx + 1u64, acc, limit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ScalarArrayBindings::collect_retired`: drops non-retained retired rows & releases cells.
+public machine sab_collect_retired(
+    table: @mutable ScalarArrayBindingTable,
+    retained_slots: @[u64]
+) -> u64 {
+    match sab_has_retired(table) && table.row_count <= SAB_BINDING_CAP {
+        false -> 0u64,
+        true -> {
+            let old_count: u64 = table.row_count;
+            let new_count: u64 = sab_collect_compact_step(@mutable table.rows[..], old_count, retained_slots, 0u64, 0u64);
+            table.row_count = new_count;
+            table.live_cells = sab_sum_live_cells_step(@table.rows[..], new_count, 0u64, 0u64, table.cell_budget_limit);
+            old_count - new_count
+        }
+    }
+}
+
+// =========================================================================
+// 2. ScalarArrayStorage Collect Admission (`storage.rs`)
+// =========================================================================
+
+public machine admit_scalar_array_collect(
+    declared_count: u64,
+    actual_count: u64,
+    elem_size_bytes: u64,
+    max_bytes: u64,
+    remaining_cell_budget: u64
+) -> u32 {
+    let bytes_fit: bool = elem_size_bytes == 0u64 || declared_count <= max_bytes / elem_size_bytes;
+    transition {
+        declared_count > remaining_cell_budget -> SAB_ERR_STORAGE_LIMIT,
+        !bytes_fit || actual_count != declared_count -> SAB_ERR_MALFORMED,
+        _ -> SAB_OK
+    }
+}
+
+// =========================================================================
+// 3. ArrayInitialization (`initialization.rs`)
+// =========================================================================
+
+machine prefix_chain(
+    seg: |sstor|::SegChain3,
+    keep_len: u32
+) -> |sstor|::SegChain3 {
+    |sstor|::SegChain3 { len: keep_len, s0: seg.s0, s1: seg.s1, s2: seg.s2 }
+}
+
+machine find_exact_init_row_step(
+    rows: @[ArrayInitRow],
+    target: |sstor|::RefHome,
+    idx: u64
+) -> u64
+    requires idx <= rows.length
+    ensures result <= rows.length
+    terminates by rows.length - idx
+{
+    match idx == rows.length {
+        true -> rows.length,
+        false -> {
+            let r: ArrayInitRow = rows[idx];
+            match r.alive && r.home.opaque_identity == target.opaque_identity && |sstor|::seg_chain_eq(r.home.seg, target.seg) {
+                true -> idx,
+                false -> find_exact_init_row_step(rows, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine walk_containing_prefix(
+    rows: @[ArrayInitRow],
+    home: |sstor|::RefHome,
+    cur_len: u32
+) -> ContainingOutcome
+    requires cur_len <= home.seg.len
+    terminates by cur_len
+{
+    let probe: |sstor|::RefHome = |sstor|::RefHome {
+        opaque_identity: home.opaque_identity,
+        seg: prefix_chain(home.seg, cur_len)
+    };
+    let hit: u64 = find_exact_init_row_step(rows, probe, 0u64);
+    transition {
+        hit < rows.length -> ContainingOutcome { found: true, row_index: hit, prefix_len: cur_len },
+        cur_len == 0u32 -> ContainingOutcome { found: false, row_index: 0u64, prefix_len: 0u32 },
+        _ -> walk_containing_prefix(rows, home, cur_len - 1u32)
+    }
+}
+
+// Mirrors `ArrayInitialization::containing(home, strict)`.
+public machine array_init_containing(
+    rows: @[ArrayInitRow],
+    home: |sstor|::RefHome,
+    strict: bool
+) -> ContainingOutcome {
+    let miss: ContainingOutcome = ContainingOutcome { found: false, row_index: 0u64, prefix_len: 0u32 };
+    match !strict {
+        true -> walk_containing_prefix(rows, home, home.seg.len),
+        false ->
+            match home.seg.len == 0u32 {
+                true -> miss,
+                false -> walk_containing_prefix(rows, home, home.seg.len - 1u32)
+            }
+    }
+}
+
+machine prune_init_rows_step(
+    rows: @mutable [ArrayInitRow],
+    root: |sstor|::RefHome,
+    idx: u64
+)
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx == rows.length {
+        true -> {},
+        false -> {
+            let r: ArrayInitRow = rows[idx];
+            match r.alive && |sstor|::subtree_contains_home(root, r.home) {
+                true -> {
+                    rows[idx] = ArrayInitRow {
+                        alive: false,
+                        home: r.home,
+                        structural_type: r.structural_type,
+                        initialized: false,
+                        init_kind: r.init_kind
+                    };
+                    prune_init_rows_step(rows, root, idx + 1u64)
+                },
+                false -> prune_init_rows_step(rows, root, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_dead_init_slot_step(
+    rows: @[ArrayInitRow],
+    idx: u64
+) -> u64
+    requires idx <= rows.length
+    ensures result <= rows.length
+    terminates by rows.length - idx
+{
+    match idx == rows.length {
+        true -> rows.length,
+        false ->
+            match !rows[idx].alive {
+                true -> idx,
+                false -> find_dead_init_slot_step(rows, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `ArrayInitialization::establish` & `establish_zeroed_elements`.
+public machine array_init_establish(
+    rows: @mutable [ArrayInitRow],
+    home: |sstor|::RefHome,
+    structural_type: u64,
+    is_zero_leaf_scalar_array: bool,
+    init_kind: u32
+) -> u32 {
+    let kind_ok: bool = init_kind == SAB_INIT_ZEROED_ELEMENTS || (init_kind == SAB_INIT_EMPTY_ARRAY && is_zero_leaf_scalar_array);
+    match kind_ok {
+        false -> SAB_ERR_MALFORMED,
+        true -> {
+            prune_init_rows_step(rows, home, 0u64);
+            let slot: u64 = find_dead_init_slot_step(rows, 0u64);
+            match slot < rows.length {
+                false -> SAB_ERR_STORAGE_LIMIT,
+                true -> {
+                    rows[slot] = ArrayInitRow {
+                        alive: true,
+                        home: home,
+                        structural_type: structural_type,
+                        initialized: true,
+                        init_kind: init_kind
+                    };
+                    SAB_OK
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ArrayInitialization::prepare_retirement` + `retire`.
+public machine array_init_retire(
+    rows: @mutable [ArrayInitRow],
+    root: |sstor|::RefHome,
+    vacancy_type_resolved: bool,
+    vacancy_structural_type: u64
+) -> u32 {
+    let anc: ContainingOutcome = array_init_containing(rows, root, true);
+    let need_vacancy: bool = anc.found && anc.row_index < rows.length && rows[anc.row_index].initialized && vacancy_type_resolved;
+    let anc_kind: u32 = match anc.found && anc.row_index < rows.length {
+        true -> rows[anc.row_index].init_kind,
+        false -> SAB_INIT_EMPTY_ARRAY
+    };
+    prune_init_rows_step(rows, root, 0u64);
+    match need_vacancy {
+        false -> SAB_OK,
+        true -> {
+            let slot: u64 = find_dead_init_slot_step(rows, 0u64);
+            match slot < rows.length {
+                false -> SAB_ERR_STORAGE_LIMIT,
+                true -> {
+                    rows[slot] = ArrayInitRow {
+                        alive: true,
+                        home: root,
+                        structural_type: vacancy_structural_type,
+                        initialized: false,
+                        init_kind: anc_kind
+                    };
+                    SAB_OK
+                }
+            }
+        }
+    }
+}
+
+machine expected_u64_mask(
+    literal_length: u64
+) -> u64
+    requires literal_length <= 64u64
+{
+    transition {
+        literal_length == 0u64 -> 0u64,
+        literal_length == 64u64 -> |bsb|::BSB_U64_MAX,
+        _ -> (1u64 << literal_length) - 1u64
+    }
+}
+
+machine build_u64_coverage_mask_step(
+    child_indices: @[u64],
+    literal_length: u64,
+    idx: u64,
+    mask: u64
+) -> u32
+    requires literal_length <= 64u64 && idx <= child_indices.length
+    terminates by child_indices.length - idx
+{
+    match idx == child_indices.length {
+        true ->
+            match mask == expected_u64_mask(literal_length) {
+                true -> SAB_OK,
+                false -> SAB_ERR_NOT_COVERED
+            },
+        false -> {
+            let elem_idx: u64 = child_indices[idx];
+            match elem_idx < literal_length && elem_idx < 64u64 {
+                false -> SAB_ERR_MALFORMED,
+                true -> build_u64_coverage_mask_step(child_indices, literal_length, idx + 1u64, mask | (1u64 << elem_idx))
+            }
+        }
+    }
+}
+
+// Mirrors `initialization.rs:350-364` fast u64 bitmask coverage check for `length <= 64`.
+public machine array_init_children_covered_u64(
+    child_indices: @[u64],
+    literal_length: u64
+) -> u32 {
+    transition {
+        literal_length == 0u64 -> SAB_ERR_NOT_COVERED,
+        literal_length > 64u64 -> SAB_ERR_MALFORMED,
+        _ -> build_u64_coverage_mask_step(child_indices, literal_length, 0u64, 0u64)
+    }
+}
+
+// Mirrors `ArrayInitialization::zero_element_field` Member vs CasePayload admission.
+public machine array_init_zero_field_admit(
+    namespace_kind: u32,
+    has_direct_scalar_member: bool,
+    has_zero_case: bool,
+    zero_case_id: u64,
+    has_written_case: bool,
+    written_owner_matches: bool,
+    written_case_id: u64,
+    zero_case_has_non_erased_scalar_field: bool
+) -> bool {
+    transition {
+        namespace_kind == |sstor|::SS_NS_MEMBER -> has_direct_scalar_member,
+        namespace_kind == |sstor|::SS_NS_CASE_PAYLOAD ->
+            has_zero_case && (!has_written_case || (written_owner_matches && written_case_id == zero_case_id)) && zero_case_has_non_erased_scalar_field,
+        _ -> false
+    }
+}
+
+// =========================================================================
+// 4. Scalar Array Loans & Borrowed Memberships (`loans.rs`)
+// =========================================================================
+
+machine all_in_slice_step(
+    needles: @[u64],
+    haystack: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= needles.length
+    terminates by needles.length - idx
+{
+    match idx == needles.length {
+        true -> true,
+        false ->
+            match u64_slice_contains_step(haystack, needles[idx], 0u64) {
+                true -> all_in_slice_step(needles, haystack, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+// Mirrors `loans.rs::borrowed_array_memberships_match`: SharedBorrow allows subset;
+// non-SharedBorrow requires exact bidirectional membership equality.
+public machine borrowed_array_memberships_match(
+    parameter_access: u32,
+    value_qualifications: @[u64],
+    parameter_qualifications: @[u64],
+    value_projected: @[u64],
+    parameter_projected: @[u64]
+) -> bool {
+    let param_in_value: bool = all_in_slice_step(parameter_qualifications, value_qualifications, 0u64) && all_in_slice_step(
+        parameter_projected,
+        value_projected,
+        0u64
+    );
+    let value_in_param: bool = parameter_access == |bsb|::BSB_ACCESS_SHARED_BORROW || (all_in_slice_step(value_qualifications, parameter_qualifications, 0u64)
+        && all_in_slice_step(value_projected, parameter_projected, 0u64));
+    param_in_value && value_in_param
+}
+
+// Mirrors `prepare_scalar_array_loan` + `capture_scalar_array_loan` admission rules.
+public machine admit_scalar_array_loan(
+    spec: ScalarArrayLoanSpec
+) -> u32 {
+    let supported_memberships: bool = spec.fixed_array_formal || (spec.param_qualifications_empty && spec.param_projected_empty);
+    let preserves_carrier: bool = spec.fixed_array_formal || (spec.value_qualifications_empty && spec.value_projected_empty);
+    let ok: bool = spec.parameter_access != |bsb|::BSB_ACCESS_OWNED && spec.argument_access == spec.parameter_access && spec.parameter_multiplicity == |bsb|::BSB_MULT_UNRESTRICTED
+        && spec.has_literal_length && |evc|::evc_admits_referent(spec.argument_access, spec.source_access) && spec.collection_type_matches && preserves_carrier
+        && spec.descriptor_home_matches && spec.observed_view_length == spec.literal_length && supported_memberships && (!spec.fixed_array_formal
+        || spec.memberships_match);
+    match ok {
+        true -> SAB_OK,
+        false -> SAB_ERR_MALFORMED
+    }
+}

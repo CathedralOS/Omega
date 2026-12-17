@@ -7,6 +7,7 @@ use byte_sequence_binding.omg as bsb;
 use byte_sequence_ops.omg as bso;
 use element_views_core.omg as evc;
 use element_views_representation.omg as evr;
+use scalar_array_bindings.omg as sab;
 use structural_storage.omg as sstor;
 
 public trait InterpreterMemoryStorageTests {
@@ -1509,4 +1510,104 @@ public machine test_structural_storage_contents_and_retained_tracker()
     assert_true(!|sstor|::retained_insert_frame_array(@mutable tracker, 2u64, 15u64));
     assert_true(|sstor|::retained_contains_frame_array(@tracker, 2u64, 15u64));
     assert_true(!|sstor|::retained_contains_frame_array(@tracker, 99u64, 15u64));
+}
+
+public machine test_scalar_array_bindings_retirement_and_funding()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap
+{
+    // Mirrors `bindings.rs` unit tests: logical retirement preserves payload token & refuses
+    // rebinding, funding stays live until GC releases retired rows, and peak tracks 2 cells.
+    mutable table: |sab|::ScalarArrayBindingTable = |sab|::new_binding_table(2u64);
+    assert_true(|sab|::sab_publish_packed(@mutable table, 1u64, 7001u64, 1u64) == |sab|::SAB_OK);
+    assert_true(table.live_cells == 2u64 && table.peak_live_cells == 2u64);
+    let live1: |sab|::BindingLookupOutcome = |sab|::sab_get_live(@table, 1u64);
+    assert_true(live1.found && live1.live && live1.payload_token == 7001u64);
+
+    // Logical remove keeps backing & funding live, prevents rebind on slot 1.
+    assert_true(|sab|::sab_remove(@mutable table, 1u64));
+    assert_true(table.live_count == 0u64 && table.live_cells == 2u64);
+    assert_true(!|sab|::sab_get_live(@table, 1u64).found);
+    let back1: |sab|::BindingLookupOutcome = |sab|::sab_get_backing(@table, 1u64);
+    assert_true(back1.found && !back1.live && back1.payload_token == 7001u64);
+    assert_true(|sab|::sab_has_retired(@table) && |sab|::sab_retains_retired(@table, 1u64));
+    assert_true(|sab|::sab_publish_packed(@mutable table, 1u64, 7002u64, 1u64) == |sab|::SAB_ERR_MALFORMED);
+    assert_true(|sab|::sab_publish_packed(@mutable table, 2u64, 7003u64, 1u64) == |sab|::SAB_ERR_STORAGE_LIMIT);
+
+    // Retaining slot 1 during GC preserves payload and funding.
+    let keep_one: [u64; 1] = [1u64];
+    assert_true(|sab|::sab_collect_retired(@mutable table, @keep_one[..]) == 0u64);
+    assert_true(|sab|::sab_get_backing(@table, 1u64).found && table.live_cells == 2u64);
+
+    // Releasing slot 1 frees both row and payload cells, allowing clean re-publish.
+    let keep_none: [u64; 1] = [999u64];
+    assert_true(|sab|::sab_collect_retired(@mutable table, @keep_none[..]) == 1u64);
+    assert_true(!|sab|::sab_get_backing(@table, 1u64).found && table.live_cells == 0u64 && table.peak_live_cells == 2u64);
+    assert_true(|sab|::sab_publish_packed(@mutable table, 1u64, 7004u64, 1u64) == |sab|::SAB_OK);
+    assert_true(|sab|::admit_scalar_array_collect(4u64, 4u64, 16u64, 1024u64, 8u64) == |sab|::SAB_OK);
+    assert_true(|sab|::admit_scalar_array_collect(4u64, 3u64, 16u64, 1024u64, 8u64) == |sab|::SAB_ERR_MALFORMED);
+    assert_true(|sab|::admit_scalar_array_collect(9u64, 9u64, 16u64, 1024u64, 8u64) == |sab|::SAB_ERR_STORAGE_LIMIT);
+}
+
+public machine test_scalar_array_initialization_and_loans()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap
+{
+    let idx0: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 0u64 };
+    let idx1: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 1u64 };
+    let empty_seg: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 0u32, s0: idx0, s1: idx0, s2: idx0 };
+    let seg_0: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: idx0, s1: idx0, s2: idx0 };
+    let seg_0_1: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 2u32, s0: idx0, s1: idx1, s2: idx0 };
+
+    // 1. ArrayInitialization establish, strict/non-strict ancestor walk, and vacancy retirement.
+    let root_home: |sstor|::RefHome = |sstor|::RefHome { opaque_identity: 12u64, seg: empty_seg };
+    let child_home: |sstor|::RefHome = |sstor|::RefHome { opaque_identity: 12u64, seg: seg_0 };
+    let grand_home: |sstor|::RefHome = |sstor|::RefHome { opaque_identity: 12u64, seg: seg_0_1 };
+    mutable init_rows: [|sab|::ArrayInitRow; 4];
+    assert_true(|sab|::array_init_establish(@mutable init_rows[..], root_home, 100u64, false, |sab|::SAB_INIT_EMPTY_ARRAY) == |sab|::SAB_ERR_MALFORMED);
+    assert_true(|sab|::array_init_establish(@mutable init_rows[..], root_home, 100u64, true, |sab|::SAB_INIT_ZEROED_ELEMENTS) == |sab|::SAB_OK);
+    let hit_anc: |sab|::ContainingOutcome = |sab|::array_init_containing(@init_rows[..], grand_home, true);
+    assert_true(hit_anc.found && hit_anc.prefix_len == 0u32);
+    // Retiring `child_home` under initialized `root_home` installs an uninitialized vacancy marker.
+    assert_true(|sab|::array_init_retire(@mutable init_rows[..], child_home, true, 101u64) == |sab|::SAB_OK);
+    let hit_vac: |sab|::ContainingOutcome = |sab|::array_init_containing(@init_rows[..], grand_home, false);
+    assert_true(hit_vac.found && hit_vac.prefix_len == 1u32 && hit_vac.row_index < 4u64 && !init_rows[hit_vac.row_index].initialized);
+
+    // 2. Fast u64 bitmask coverage check (`initialization.rs:350-364`) & zero_element_field.
+    let cov_ok: [u64; 4] = [2u64, 0u64, 3u64, 1u64];
+    let cov_miss: [u64; 3] = [0u64, 1u64, 3u64];
+    let cov_oob: [u64; 2] = [0u64, 4u64];
+    assert_true(|sab|::array_init_children_covered_u64(@cov_ok[..], 4u64) == |sab|::SAB_OK);
+    assert_true(|sab|::array_init_children_covered_u64(@cov_miss[..], 4u64) == |sab|::SAB_ERR_NOT_COVERED);
+    assert_true(|sab|::array_init_children_covered_u64(@cov_oob[..], 4u64) == |sab|::SAB_ERR_MALFORMED);
+    assert_true(|sab|::array_init_zero_field_admit(|sstor|::SS_NS_CASE_PAYLOAD, false, true, 1u64, true, true, 1u64, true));
+    assert_true(!|sab|::array_init_zero_field_admit(|sstor|::SS_NS_CASE_PAYLOAD, false, true, 1u64, true, true, 2u64, true));
+
+    // 3. Borrowed array membership matching (`loans.rs`) & loan admission.
+    let val_q: [u64; 2] = [10u64, 20u64];
+    let param_q_sub: [u64; 1] = [10u64];
+    let proj_empty: [u64; 1] = [0u64];
+    // SharedBorrow allows value to carry extra qualifications; MutableBorrow requires exact match.
+    assert_true(|sab|::borrowed_array_memberships_match(|bsb|::BSB_ACCESS_SHARED_BORROW, @val_q[..], @param_q_sub[..], @proj_empty[..], @proj_empty[..]));
+    assert_true(!|sab|::borrowed_array_memberships_match(|bsb|::BSB_ACCESS_MUTABLE_BORROW, @val_q[..], @param_q_sub[..], @proj_empty[..], @proj_empty[..]));
+    assert_true(|sab|::borrowed_array_memberships_match(|bsb|::BSB_ACCESS_MUTABLE_BORROW, @val_q[..], @val_q[..], @proj_empty[..], @proj_empty[..]));
+
+    let loan_spec: |sab|::ScalarArrayLoanSpec = |sab|::ScalarArrayLoanSpec {
+        parameter_access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
+        argument_access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
+        source_access: |bsb|::BSB_ACCESS_OWNED,
+        parameter_multiplicity: |bsb|::BSB_MULT_UNRESTRICTED,
+        fixed_array_formal: true,
+        has_literal_length: true,
+        literal_length: 8u64,
+        observed_view_length: 8u64,
+        param_qualifications_empty: false,
+        param_projected_empty: true,
+        value_qualifications_empty: false,
+        value_projected_empty: true,
+        descriptor_home_matches: true,
+        collection_type_matches: true,
+        memberships_match: true
+    };
+    assert_true(|sab|::admit_scalar_array_loan(loan_spec) == |sab|::SAB_OK);
 }
