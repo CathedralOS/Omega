@@ -178,3 +178,386 @@ public machine test_published_entry_callbacks_component_and_auth()
     require_ok(|pa|::classify_artifact_authorization(false, true) == |pa|::AUTH_CONTAINED_FOLDED);
     require_ok(|pa|::classify_artifact_authorization(false, false) == |pa|::AUTH_HOST_FOLDED);
 }
+
+public machine test_collect_shared_library_exports_and_relocations()
+    satisfies PublishedApplicationTests::run
+    crashes? Trap
+{
+    let data_rows: [|pa|::ExportedDataCandidate; 2] = [
+        |pa|::ExportedDataCandidate {
+            target_hash: 1u64,
+            declaration_path_hash: 100u64,
+            leaf_name_hash: 10u64,
+            data_id: 500u64
+        },
+        |pa|::ExportedDataCandidate {
+            target_hash: 1u64,
+            declaration_path_hash: 101u64,
+            leaf_name_hash: 11u64,
+            data_id: 501u64
+        }
+    ];
+    let reloc_ranges: [|pa|::DataExportRelocationRange; 1] = [|pa|::DataExportRelocationRange { data_id: 500u64, relocation_start: 0u64, relocation_count: 2u64 }];
+    let reloc_targets: [u64; 2] = [12u64, 11u64];
+    let machines: [|pa|::MachineExportCandidate; 3] = [
+        |pa|::MachineExportCandidate {
+            machine_id: 11u64,
+            has_exact_name: true,
+            exact_name_hash: 200u64,
+            leaf_name_hash: 20u64,
+            is_explicit_data_anchor: false,
+            is_unit_zero_param: false
+        },
+        |pa|::MachineExportCandidate {
+            machine_id: 12u64,
+            has_exact_name: true,
+            exact_name_hash: 300u64,
+            leaf_name_hash: 21u64,
+            is_explicit_data_anchor: false,
+            is_unit_zero_param: true
+        },
+        |pa|::MachineExportCandidate {
+            machine_id: 13u64,
+            has_exact_name: true,
+            exact_name_hash: 400u64,
+            leaf_name_hash: 40u64,
+            is_explicit_data_anchor: true,
+            is_unit_zero_param: false
+        }
+    ];
+    let decls: [|pa|::MachineDeclarationBinding; 3] = [
+        |pa|::MachineDeclarationBinding { machine_id: 11u64, proof_declaration_id: 900u64 },
+        |pa|::MachineDeclarationBinding { machine_id: 12u64, proof_declaration_id: 700u64 },
+        |pa|::MachineDeclarationBinding { machine_id: 13u64, proof_declaration_id: 800u64 }
+    ];
+
+    // 1. Mixed data (with relocations to 12, 11) + function (11, already registered):
+    // entry is first registered machine (12), export_machines=[12, 11], roots sorted & deduped=[700, 900].
+    let reqs_mixed: [|pa|::SharedLibraryExportRequest; 2] = [
+        |pa|::SharedLibraryExportRequest {
+            path_hash: 100u64,
+            lookup_path_hash: 100u64,
+            leaf_hash: 10u64,
+            path_is_unqualified: false,
+            lookup_is_unqualified: false
+        },
+        |pa|::SharedLibraryExportRequest {
+            path_hash: 200u64,
+            lookup_path_hash: 200u64,
+            leaf_hash: 20u64,
+            path_is_unqualified: false,
+            lookup_is_unqualified: false
+        }
+    ];
+    let zero_res: |pa|::ExportResolution = |pa|::ExportResolution { status: 0u64, resolved_id: 0u64 };
+    mutable out_res: [|pa|::ExportResolution; 4] = [zero_res, zero_res, zero_res, zero_res];
+    mutable out_machines: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable out_roots: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let c1: |pa|::SharedLibraryExportCollection = |pa|::collect_shared_library_exports(
+        1u64,
+        @reqs_mixed[..],
+        2u64,
+        @data_rows[..],
+        2u64,
+        @reloc_ranges[..],
+        1u64,
+        @reloc_targets[..],
+        2u64,
+        @machines[..],
+        3u64,
+        @decls[..],
+        3u64,
+        @mutable out_res[..],
+        @mutable out_machines[..],
+        @mutable out_roots[..]
+    );
+    require_ok(c1.status == |pa|::EXPORT_COLLECTION_OK);
+    require_ok(c1.entry_machine_id == 12u64);
+    require_ok(c1.export_machine_count == 2u64 && out_machines[0u64] == 12u64 && out_machines[1u64] == 11u64);
+    require_ok(c1.root_count == 2u64 && out_roots[0u64] == 700u64 && out_roots[1u64] == 900u64);
+    require_ok(out_res[0u64].status == |pa|::EXPORT_OK_DATA && out_res[1u64].status == |pa|::EXPORT_OK_FUNCTION);
+
+    // 2. Data-only export (data_id 501 has no relocations) falls back to explicit anchor machine 13 (root 800).
+    let reqs_data_only: [|pa|::SharedLibraryExportRequest; 1] = [|pa|::SharedLibraryExportRequest { path_hash: 101u64, lookup_path_hash: 101u64, leaf_hash: 11u64, path_is_unqualified: false, lookup_is_unqualified: false }];
+    let c2: |pa|::SharedLibraryExportCollection = |pa|::collect_shared_library_exports(
+        1u64,
+        @reqs_data_only[..],
+        1u64,
+        @data_rows[..],
+        2u64,
+        @reloc_ranges[..],
+        1u64,
+        @reloc_targets[..],
+        2u64,
+        @machines[..],
+        3u64,
+        @decls[..],
+        3u64,
+        @mutable out_res[..],
+        @mutable out_machines[..],
+        @mutable out_roots[..]
+    );
+    require_ok(c2.status == |pa|::EXPORT_COLLECTION_OK && c2.entry_machine_id == 13u64);
+    require_ok(c2.export_machine_count == 1u64 && c2.root_count == 1u64 && out_roots[0u64] == 800u64);
+
+    // 3. Empty export list refuses with EXPORT_ERR_NO_EXPORTS.
+    let c3: |pa|::SharedLibraryExportCollection = |pa|::collect_shared_library_exports(
+        1u64,
+        @reqs_data_only[..],
+        0u64,
+        @data_rows[..],
+        2u64,
+        @reloc_ranges[..],
+        1u64,
+        @reloc_targets[..],
+        2u64,
+        @machines[..],
+        3u64,
+        @decls[..],
+        3u64,
+        @mutable out_res[..],
+        @mutable out_machines[..],
+        @mutable out_roots[..]
+    );
+    require_ok(c3.status == |pa|::EXPORT_ERR_NO_EXPORTS);
+
+    // 4. Missing checked declaration fails closed with EXPORT_ERR_MISSING_DECLARATION.
+    let c4: |pa|::SharedLibraryExportCollection = |pa|::collect_shared_library_exports(
+        1u64,
+        @reqs_data_only[..],
+        1u64,
+        @data_rows[..],
+        2u64,
+        @reloc_ranges[..],
+        1u64,
+        @reloc_targets[..],
+        2u64,
+        @machines[..],
+        3u64,
+        @decls[..],
+        2u64,
+        @mutable out_res[..],
+        @mutable out_machines[..],
+        @mutable out_roots[..]
+    );
+    require_ok(c4.status == |pa|::EXPORT_ERR_MISSING_DECLARATION);
+}
+
+public machine test_active_callbacks_calling_merge_and_provenance_schemas()
+    satisfies PublishedApplicationTests::run
+    crashes? Trap
+{
+    // 1. Active callback and interrupt root collection.
+    let reached: [|pa|::OperationSiteKey; 3] = [
+        |pa|::OperationSiteKey { machine_id: 1u64, operation_id: 10u64 },
+        |pa|::OperationSiteKey { machine_id: 2u64, operation_id: 20u64 },
+        |pa|::OperationSiteKey { machine_id: 3u64, operation_id: 30u64 }
+    ];
+    let interrupt_sites: [|pa|::OperationSiteKey; 1] = [|pa|::OperationSiteKey { machine_id: 1u64, operation_id: 10u64 }];
+    let callbacks: [|pa|::CallbackApplicationEntry; 3] = [
+        |pa|::CallbackApplicationEntry {
+            registrar_machine: 1u64,
+            registrar_operation: 10u64,
+            body_id: 1001u64,
+            entry_admitted: false,
+            has_boundary: false
+        },
+        |pa|::CallbackApplicationEntry {
+            registrar_machine: 9u64,
+            registrar_operation: 99u64,
+            body_id: 1002u64,
+            entry_admitted: false,
+            has_boundary: false
+        },
+        |pa|::CallbackApplicationEntry {
+            registrar_machine: 2u64,
+            registrar_operation: 20u64,
+            body_id: 1003u64,
+            entry_admitted: true,
+            has_boundary: true
+        }
+    ];
+    let interrupt_cbs: [|pa|::InterruptRegistrationCallbackEntry; 2] = [
+        |pa|::InterruptRegistrationCallbackEntry {
+            machine_id: 3u64,
+            operation_id: 30u64,
+            body_id: 2001u64,
+            entry_admitted: true,
+            has_boundary: true
+        },
+        |pa|::InterruptRegistrationCallbackEntry {
+            machine_id: 8u64,
+            operation_id: 80u64,
+            body_id: 2002u64,
+            entry_admitted: false,
+            has_boundary: false
+        }
+    ];
+    mutable active_bodies: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let cb_ok: |pa|::ActiveCallbackCollection = |pa|::collect_active_callback_roots(
+        @reached[..],
+        3u64,
+        @interrupt_sites[..],
+        1u64,
+        @callbacks[..],
+        3u64,
+        @interrupt_cbs[..],
+        2u64,
+        @mutable active_bodies[..]
+    );
+    require_ok(cb_ok.status == |pa|::CALLBACK_COLLECTION_OK && cb_ok.active_count == 3u64);
+    require_ok(active_bodies[0u64] == 1001u64 && active_bodies[1u64] == 1003u64 && active_bodies[2u64] == 2001u64);
+
+    // Reached interrupt callback without boundary fails closed.
+    let bad_interrupt_cbs: [|pa|::InterruptRegistrationCallbackEntry; 1] = [|pa|::InterruptRegistrationCallbackEntry { machine_id: 3u64, operation_id: 30u64, body_id: 2003u64, entry_admitted: true, has_boundary: false }];
+    let cb_err: |pa|::ActiveCallbackCollection = |pa|::collect_active_callback_roots(
+        @reached[..],
+        3u64,
+        @interrupt_sites[..],
+        1u64,
+        @callbacks[..],
+        3u64,
+        @bad_interrupt_cbs[..],
+        1u64,
+        @mutable active_bodies[..]
+    );
+    require_ok(cb_err.status == |pa|::CALLBACK_ERR_MISSING_COMPOSITION_ROOT);
+
+    // 2. Commitment-indexed inbound callback calling application merge (unsorted initial + bucket collision + dedup).
+    let initial_calling: [|pa|::CallingApplicationEntry; 2] = [
+        |pa|::CallingApplicationEntry {
+            commitment_lo: 20u64,
+            commitment_hi: 2u64,
+            application_identity_hash: 500u64
+        },
+        |pa|::CallingApplicationEntry {
+            commitment_lo: 10u64,
+            commitment_hi: 1u64,
+            application_identity_hash: 400u64
+        }
+    ];
+    let inbound: [|pa|::InboundCallbackCallingEntry; 4] = [
+        // Duplicate commitment + identity -> skipped.
+        |pa|::InboundCallbackCallingEntry {
+            entry_admitted: true,
+            has_boundary: true,
+            commitment_lo: 10u64,
+            commitment_hi: 1u64,
+            application_identity_hash: 400u64
+        },
+        // Same commitment bucket, distinct application identity -> appended.
+        |pa|::InboundCallbackCallingEntry {
+            entry_admitted: true,
+            has_boundary: true,
+            commitment_lo: 10u64,
+            commitment_hi: 1u64,
+            application_identity_hash: 401u64
+        },
+        // Not admitted -> skipped.
+        |pa|::InboundCallbackCallingEntry {
+            entry_admitted: false,
+            has_boundary: true,
+            commitment_lo: 30u64,
+            commitment_hi: 3u64,
+            application_identity_hash: 600u64
+        },
+        // Fresh commitment -> appended.
+        |pa|::InboundCallbackCallingEntry {
+            entry_admitted: true,
+            has_boundary: true,
+            commitment_lo: 15u64,
+            commitment_hi: 1u64,
+            application_identity_hash: 450u64
+        }
+    ];
+    let zero_calling: |pa|::CallingApplicationEntry = |pa|::CallingApplicationEntry {
+        commitment_lo: 0u64,
+        commitment_hi: 0u64,
+        application_identity_hash: 0u64
+    };
+    let zero_pos: |pa|::CommitmentPosition = |pa|::CommitmentPosition { commitment_lo: 0u64, commitment_hi: 0u64, position: 0u64 };
+    mutable out_calling: [|pa|::CallingApplicationEntry; 6] = [
+        zero_calling,
+        zero_calling,
+        zero_calling,
+        zero_calling,
+        zero_calling,
+        zero_calling
+    ];
+    mutable scratch_pos: [|pa|::CommitmentPosition; 6] = [zero_pos, zero_pos, zero_pos, zero_pos, zero_pos, zero_pos];
+    let merged: |pa|::CallingMergeResult = |pa|::merge_inbound_calling_applications(
+        @initial_calling[..],
+        2u64,
+        @inbound[..],
+        4u64,
+        @mutable out_calling[..],
+        @mutable scratch_pos[..]
+    );
+    require_ok(merged.status == |pa|::CALLING_MERGE_OK && merged.calling_count == 4u64);
+    require_ok(out_calling[2u64].application_identity_hash == 401u64);
+    require_ok(out_calling[3u64].application_identity_hash == 450u64);
+
+    // Undersized output buffer fails closed.
+    mutable tiny_calling: [|pa|::CallingApplicationEntry; 2] = [zero_calling, zero_calling];
+    mutable tiny_pos: [|pa|::CommitmentPosition; 2] = [zero_pos, zero_pos];
+    let merged_overflow: |pa|::CallingMergeResult = |pa|::merge_inbound_calling_applications(
+        @initial_calling[..],
+        2u64,
+        @inbound[..],
+        4u64,
+        @mutable tiny_calling[..],
+        @mutable tiny_pos[..]
+    );
+    require_ok(merged_overflow.status == |pa|::CALLING_MERGE_ERR_CAPACITY_EXCEEDED);
+
+    // 3. Direct-leaf provenance schema resolution (unsorted leaves, same-name distinct plans, fallback).
+    let leaves: [|pa|::DirectBoundaryLeafEntry; 3] = [
+        |pa|::DirectBoundaryLeafEntry {
+            name_hash: 200u64,
+            plan_identity_hash: 22u64,
+            satisfied_schema_hash: 9200u64
+        },
+        |pa|::DirectBoundaryLeafEntry {
+            name_hash: 100u64,
+            plan_identity_hash: 11u64,
+            satisfied_schema_hash: 9101u64
+        },
+        |pa|::DirectBoundaryLeafEntry {
+            name_hash: 100u64,
+            plan_identity_hash: 12u64,
+            satisfied_schema_hash: 9102u64
+        }
+    ];
+    let declarations: [|pa|::ProviderDeclarationEntry; 3] = [
+        |pa|::ProviderDeclarationEntry {
+            name_hash: 100u64,
+            plan_identity_hash: 12u64,
+            default_schema_hash: 5001u64
+        },
+        |pa|::ProviderDeclarationEntry {
+            name_hash: 100u64,
+            plan_identity_hash: 99u64,
+            default_schema_hash: 5002u64
+        },
+        |pa|::ProviderDeclarationEntry {
+            name_hash: 200u64,
+            plan_identity_hash: 22u64,
+            default_schema_hash: 5003u64
+        }
+    ];
+    let zero_name_pos: |pa|::NamePosition = |pa|::NamePosition { name_hash: 0u64, position: 0u64 };
+    mutable leaf_order: [|pa|::NamePosition; 3] = [zero_name_pos, zero_name_pos, zero_name_pos];
+    mutable resolved_schemas: [u64; 3] = [0u64, 0u64, 0u64];
+    let prov_status: u64 = |pa|::resolve_provider_provenance_schemas(
+        @declarations[..],
+        3u64,
+        @leaves[..],
+        3u64,
+        @mutable leaf_order[..],
+        @mutable resolved_schemas[..]
+    );
+    require_ok(prov_status == |pa|::PROVENANCE_OK);
+    require_ok(resolved_schemas[0u64] == 9102u64);
+    require_ok(resolved_schemas[1u64] == 5002u64);
+    require_ok(resolved_schemas[2u64] == 9200u64);
+}
