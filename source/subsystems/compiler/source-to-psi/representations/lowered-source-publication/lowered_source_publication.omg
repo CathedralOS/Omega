@@ -46,3 +46,219 @@ public machine into_program_and_source(
         source: pub_val.source
     }
 }
+
+// Mathematical signature body-owner collection (`#19941`, `lowered_source_publication.rs::mathematical_bodies`).
+public const LAW_PROOF_ASSUMED: u8 = 0u8;
+public const LAW_PROOF_INTEGERS: u8 = 1u8;
+public const LAW_PROOF_PROVED: u8 = 2u8;
+
+public const MATH_BODIES_OK: u8 = 0u8;
+public const MATH_BODIES_ERR_CAPACITY: u8 = 1u8;
+
+public data MathSignatureFunctionRow [copy] {
+    is_function: bool;
+    has_body: bool;
+    machine: |corr|::SymbolOwnerKey;
+}
+
+public data MathSignatureLawRow [copy] {
+    proof_kind: u8;
+    machine: |corr|::SymbolOwnerKey;
+}
+
+public data MathBodiesOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
+machine owner_key_less(
+    left: |corr|::SymbolOwnerKey,
+    right: |corr|::SymbolOwnerKey
+) -> bool {
+    match left.arena_index < right.arena_index {
+        true -> true,
+        false -> left.arena_index == right.arena_index && left.generation < right.generation
+    }
+}
+
+machine owner_key_eq(
+    left: |corr|::SymbolOwnerKey,
+    right: |corr|::SymbolOwnerKey
+) -> bool {
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+machine find_owner_insert_pos(
+    rows: @[|corr|::SymbolOwnerKey],
+    len: u64,
+    target: |corr|::SymbolOwnerKey,
+    idx: u64
+) -> u64
+    requires len <= rows.length
+    requires idx <= len
+    ensures result <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> len,
+        true ->
+            match owner_key_less(rows[idx], target) {
+                true -> find_owner_insert_pos(rows, len, target, idx + 1u64),
+                false -> idx
+            }
+    }
+}
+
+machine shift_owners_right(
+    rows: @mutable [|corr|::SymbolOwnerKey],
+    pos: u64,
+    cursor: u64
+)
+    requires pos <= cursor
+    requires cursor < rows.length
+    terminates by cursor - pos
+{
+    match cursor > pos {
+        false -> {},
+        true -> {
+            rows[cursor] = rows[cursor - 1u64];
+            shift_owners_right(rows, pos, cursor - 1u64)
+        }
+    }
+}
+
+machine insert_unique_owner_sorted(
+    out: @mutable [|corr|::SymbolOwnerKey],
+    len: u64,
+    key: |corr|::SymbolOwnerKey
+) -> MathBodiesOutcome
+    requires len <= out.length
+    ensures result.count <= out.length
+{
+    let pos: u64 = find_owner_insert_pos(@out[..], len, key, 0u64);
+    match pos < len && owner_key_eq(out[pos], key) {
+        true -> MathBodiesOutcome { status: MATH_BODIES_OK, count: len },
+        false ->
+            match len < out.length {
+                false -> MathBodiesOutcome { status: MATH_BODIES_ERR_CAPACITY, count: 0u64 },
+                true -> {
+                    shift_owners_right(out, pos, len);
+                    out[pos] = key;
+                    MathBodiesOutcome { status: MATH_BODIES_OK, count: len + 1u64 }
+                }
+            }
+    }
+}
+
+machine collect_math_functions_loop(
+    functions: @[MathSignatureFunctionRow],
+    idx: u64,
+    out: @mutable [|corr|::SymbolOwnerKey],
+    len: u64
+) -> MathBodiesOutcome
+    requires idx <= functions.length
+    requires len <= out.length
+    ensures result.count <= out.length
+    terminates by functions.length - idx
+{
+    transition idx < functions.length {
+        false -> MathBodiesOutcome { status: MATH_BODIES_OK, count: len },
+        true -> {
+            let row: MathSignatureFunctionRow = functions[idx];
+            match row.is_function && row.has_body {
+                false -> collect_math_functions_loop(functions, idx + 1u64, out, len),
+                true -> {
+                    let ins: MathBodiesOutcome = insert_unique_owner_sorted(out, len, row.machine);
+                    match ins.status != MATH_BODIES_OK {
+                        true -> ins,
+                        false -> collect_math_functions_loop(functions, idx + 1u64, out, ins.count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_math_laws_loop(
+    laws: @[MathSignatureLawRow],
+    idx: u64,
+    out: @mutable [|corr|::SymbolOwnerKey],
+    len: u64
+) -> MathBodiesOutcome
+    requires idx <= laws.length
+    requires len <= out.length
+    ensures result.count <= out.length
+    terminates by laws.length - idx
+{
+    transition idx < laws.length {
+        false -> MathBodiesOutcome { status: MATH_BODIES_OK, count: len },
+        true -> {
+            let law: MathSignatureLawRow = laws[idx];
+            match law.proof_kind == LAW_PROOF_ASSUMED {
+                true -> collect_math_laws_loop(laws, idx + 1u64, out, len),
+                false -> {
+                    let ins: MathBodiesOutcome = insert_unique_owner_sorted(out, len, law.machine);
+                    match ins.status != MATH_BODIES_OK {
+                        true -> ins,
+                        false -> collect_math_laws_loop(laws, idx + 1u64, out, ins.count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `lowered_source_publication.rs::mathematical_bodies` (`#19941`):
+// collects exact `(arena_index, generation)` owners of mathematical definitions
+// with bodies and non-assumed laws, sorted and deduplicated.
+public machine collect_mathematical_bodies(
+    functions: @[MathSignatureFunctionRow],
+    laws: @[MathSignatureLawRow],
+    out: @mutable [|corr|::SymbolOwnerKey]
+) -> MathBodiesOutcome
+    ensures result.count <= out.length
+{
+    let fn_res: MathBodiesOutcome = collect_math_functions_loop(functions, 0u64, out, 0u64);
+    match fn_res.status != MATH_BODIES_OK {
+        true -> fn_res,
+        false -> collect_math_laws_loop(laws, 0u64, out, fn_res.count)
+    }
+}
+
+// Source-free publication metadata emitted by side-table Stage 05 lowering
+// without retaining `PreparedTypedTrees` or `FrozenTypedTrees` (`lowered_source_publication.rs`).
+public data SourceFreePublicationSource [copy] {
+    owner_identity: u64;
+    publication_digest: u64;
+    declaration_custody_code: u32;
+    has_roster: bool;
+    roster: |sr|::SourceCompilationRoster;
+}
+
+public data LoweredSourceFreePublication [copy] {
+    program_digest: u64;
+    source: SourceFreePublicationSource;
+}
+
+public data SourceFreeProgramAndSource [copy] {
+    program_digest: u64;
+    source: SourceFreePublicationSource;
+}
+
+public machine lowered_source_free_publication_from_lowering(
+    issuer: LoweringIssuer,
+    program_digest: u64,
+    source: SourceFreePublicationSource
+) -> LoweredSourceFreePublication {
+    let _t: u32 = issuer.token;
+    LoweredSourceFreePublication { program_digest: program_digest, source: source }
+}
+
+public machine into_source_free_program_and_source(
+    pub_val: LoweredSourceFreePublication
+) -> SourceFreeProgramAndSource {
+    SourceFreeProgramAndSource {
+        program_digest: pub_val.program_digest,
+        source: pub_val.source
+    }
+}
