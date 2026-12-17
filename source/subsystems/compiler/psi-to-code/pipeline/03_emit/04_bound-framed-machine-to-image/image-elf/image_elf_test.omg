@@ -1131,9 +1131,27 @@ public machine test_shared_component_custody_layout_and_dynamic_table(
     ];
     require_ok(|sc|::validate_component_exports_custody(@dup_exports[..], export_names, 32u64) == |sc|::SHARED_ERR_DUPLICATE_EXPORT);
 
-    // 2. Data relative relocation custody & relocation type codes.
+    // 2. Data relative relocation custody, 8-byte alignment, slot disjointness & relocation type codes.
     require_ok(|sc|::validate_data_relative_relocation(true, 8u8, 24u64, 32u64, true, false) == |sc|::SHARED_OK);
+    require_ok(|sc|::validate_data_relative_relocation(true, 8u8, 4u64, 32u64, true, false) == |sc|::SHARED_ERR_INVALID);
+    require_ok(|sc|::validate_data_relative_relocation(true, 8u8, 1u64, 32u64, true, false) == |sc|::SHARED_ERR_INVALID);
     require_ok(|sc|::validate_data_relative_relocation(false, 8u8, 0u64, 32u64, true, false) == |sc|::SHARED_ERR_INVALID);
+    let empty_reloc_slots: [u64; 0] = [];
+    require_ok(|sc|::validate_data_relative_relocation_slots(@empty_reloc_slots[..]) == |sc|::SHARED_OK);
+    let single_reloc_slot: [u64; 1] = [8u64];
+    require_ok(|sc|::validate_data_relative_relocation_slots(@single_reloc_slot[..]) == |sc|::SHARED_OK);
+    let sorted_disjoint_slots: [u64; 3] = [0u64, 8u64, 24u64];
+    require_ok(|sc|::validate_data_relative_relocation_slots(@sorted_disjoint_slots[..]) == |sc|::SHARED_OK);
+    let unsorted_disjoint_slots: [u64; 3] = [24u64, 0u64, 8u64];
+    require_ok(|sc|::validate_data_relative_relocation_slots(@unsorted_disjoint_slots[..]) == |sc|::SHARED_OK);
+    let duplicate_adjacent_slots: [u64; 2] = [8u64, 8u64];
+    require_ok(|sc|::validate_data_relative_relocation_slots(@duplicate_adjacent_slots[..]) == |sc|::SHARED_ERR_INVALID);
+    let duplicate_unsorted_slots: [u64; 3] = [16u64, 0u64, 16u64];
+    require_ok(|sc|::validate_data_relative_relocation_slots(@duplicate_unsorted_slots[..]) == |sc|::SHARED_ERR_INVALID);
+    let unaligned_reloc_slots: [u64; 2] = [0u64, 12u64];
+    require_ok(|sc|::validate_data_relative_relocation_slots(@unaligned_reloc_slots[..]) == |sc|::SHARED_ERR_INVALID);
+    let unsorted_unaligned_slots: [u64; 3] = [16u64, 0u64, 10u64];
+    require_ok(|sc|::validate_data_relative_relocation_slots(@unsorted_unaligned_slots[..]) == |sc|::SHARED_ERR_INVALID);
     require_ok(|sc|::shared_relative_reloc_kind(|tp|::ARCH_X86_64) == 8u64);
     require_ok(|sc|::shared_relative_reloc_kind(|tp|::ARCH_AARCH64) == 1027u64);
     require_ok(|sc|::shared_jump_slot_reloc_kind(|tp|::ARCH_X86_64) == 7u64);
