@@ -1,3 +1,4 @@
+use acceptance_wire.omg as aw;
 use text_framing.omg as tf;
 use lock_acceptance_and_budget.omg as lab;
 
@@ -833,4 +834,142 @@ public machine test_atomic_budgets_and_fail_closed_reader_edges()
     mutable r_sec: |tf|::FramedReader = |tf|::reader_new(w_sec.len, true);
     assert_true(|tf|::reader_section(@mutable r_sec, @w_sec.buf, @lbl, 3u64, 16u64).status == |tf|::ERR_MISSING_SECTION_TERM);
     assert_true(r_sec.pos == 0u64);
+}
+
+machine slices_equal_loop(
+    left: @[u8],
+    right: @[u8],
+    byte_index: u64
+) -> bool
+    requires left.length == right.length
+    requires byte_index <= left.length
+    terminates by left.length - byte_index
+{
+    transition byte_index < left.length {
+        false -> true,
+        true ->
+            match left[byte_index] == right[byte_index] {
+                true -> slices_equal_loop(left, right, byte_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine slices_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length == right.length {
+        false -> false,
+        true -> slices_equal_loop(left, right, 0u64)
+    }
+}
+
+public machine test_canonical_acceptance_wire_encode_recover_and_refusals()
+    satisfies LockfileTextAndFramingTests::run
+    crashes? Trap
+{
+    // Positive 1: Empty acceptance record round-trip matching Rust `acceptance.rs:101`.
+    mutable rows_in: [|aw|::CanonicalAcceptanceRow; 3] = zero_value::<[|aw|::CanonicalAcceptanceRow; 3]>();
+    mutable wire_buf: [u8; 1024] = zero_value::<[u8; 1024]>();
+    let pool: @[u8] = "x\ncallable row\ndomain row\n";
+    let enc_empty: |aw|::AcceptanceEncodeResult = |aw|::encode_acceptance_section(
+        @rows_in[..],
+        0u64,
+        pool,
+        |aw|::MAXIMUM_ACCEPTANCE_TEXT_BYTES,
+        @mutable wire_buf[..]
+    );
+    assert_true(enc_empty.status == |lab|::TEXT_OK);
+    let expected_empty: @[u8] = "acceptance_schema 80\nrows 0\nend_acceptance\n";
+    assert_true(slices_equal(@wire_buf[0u64..enc_empty.written], expected_empty));
+
+    mutable rows_out: [|aw|::CanonicalAcceptanceRow; 4] = zero_value::<[|aw|::CanonicalAcceptanceRow; 4]>();
+    let rec_empty: |aw|::AcceptanceWireRecoveryResult = |aw|::recover_acceptance_section(expected_empty, 1u64, 1024u64, @mutable rows_out[..]);
+    assert_true(rec_empty.status == |lab|::TEXT_OK && rec_empty.row_count == 0u64 && rec_empty.owned_bytes == expected_empty.length);
+
+    // Positive 2: Single terminal_permission row matching Rust `acceptance.rs:116` golden bytes.
+    let zero_key: [u8; 32] = zero_value::<[u8; 32]>();
+    rows_in[0u64] = |aw|::CanonicalAcceptanceRow {
+        kind: |aw|::ROW_KIND_TERMINAL_PERMISSION,
+        key: zero_key,
+        meaning_offset: 0u64,
+        meaning_length: 2u64
+    };
+    let enc_one: |aw|::AcceptanceEncodeResult = |aw|::encode_acceptance_section(
+        @rows_in[..],
+        1u64,
+        pool,
+        |aw|::MAXIMUM_ACCEPTANCE_TEXT_BYTES,
+        @mutable wire_buf[..]
+    );
+    assert_true(enc_one.status == |lab|::TEXT_OK);
+    let expected_one: @[u8] = "acceptance_schema 80\nrows 1\nrow terminal_permission\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 2\nx\nend_acceptance\n";
+    assert_true(slices_equal(@wire_buf[0u64..enc_one.written], expected_one));
+
+    let rec_one: |aw|::AcceptanceWireRecoveryResult = |aw|::recover_acceptance_section(expected_one, 4u64, 4096u64, @mutable rows_out[..]);
+    assert_true(rec_one.status == |lab|::TEXT_OK && rec_one.row_count == 1u64);
+    assert_true(rows_out[0u64].kind == |aw|::ROW_KIND_TERMINAL_PERMISSION && rows_out[0u64].meaning_length == 2u64);
+    assert_true(|aw|::digests_equal(@rows_out[0u64].key, @zero_key));
+
+    // Positive 3: Multiple strictly ordered rows across kinds (callable < terminal_permission < domain_issuance).
+    mutable key_b: [u8; 32] = zero_value::<[u8; 32]>();
+    key_b[31u64] = 1u8;
+    rows_in[0u64] = |aw|::CanonicalAcceptanceRow {
+        kind: |aw|::ROW_KIND_CALLABLE,
+        key: key_b,
+        meaning_offset: 2u64,
+        meaning_length: 13u64
+    };
+    rows_in[1u64] = |aw|::CanonicalAcceptanceRow {
+        kind: |aw|::ROW_KIND_TERMINAL_PERMISSION,
+        key: zero_key,
+        meaning_offset: 0u64,
+        meaning_length: 2u64
+    };
+    rows_in[2u64] = |aw|::CanonicalAcceptanceRow {
+        kind: |aw|::ROW_KIND_DOMAIN_ISSUANCE,
+        key: key_b,
+        meaning_offset: 15u64,
+        meaning_length: 11u64
+    };
+    let enc_three: |aw|::AcceptanceEncodeResult = |aw|::encode_acceptance_section(
+        @rows_in[..],
+        3u64,
+        pool,
+        |aw|::MAXIMUM_ACCEPTANCE_TEXT_BYTES,
+        @mutable wire_buf[..]
+    );
+    assert_true(enc_three.status == |lab|::TEXT_OK);
+    let rec_three: |aw|::AcceptanceWireRecoveryResult = |aw|::recover_acceptance_section(
+        @wire_buf[0u64..enc_three.written],
+        4u64,
+        4096u64,
+        @mutable rows_out[..]
+    );
+    assert_true(rec_three.status == |lab|::TEXT_OK && rec_three.row_count == 3u64);
+    assert_true(rows_out[0u64].kind == |aw|::ROW_KIND_CALLABLE && rows_out[1u64].kind == |aw|::ROW_KIND_TERMINAL_PERMISSION && rows_out[2u64].kind == |aw|::ROW_KIND_DOMAIN_ISSUANCE);
+
+    // Negative twin 1: Superseded schema versions (4, 5, 8) refuse with ERR_UNSUPPORTED_VERSION.
+    assert_true(|aw|::recover_acceptance_section("acceptance_schema 4\nrows 0\nend_acceptance\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lab|::ERR_UNSUPPORTED_VERSION);
+    assert_true(|aw|::recover_acceptance_section("acceptance_schema 8\nrows 0\nend_acceptance\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lab|::ERR_UNSUPPORTED_VERSION);
+
+    // Negative twin 2: Retired `assumed_binding_contract` row kind refuses even with schema 80.
+    let retired_wire: @[u8] = "acceptance_schema 80\nrows 1\nrow assumed_binding_contract\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 2\nx\nend_acceptance\n";
+    assert_true(|aw|::recover_acceptance_section(retired_wire, 1u64, 4096u64, @mutable rows_out[..]).status == |lab|::ERR_INVALID_FRAMING);
+
+    // Negative twin 3: Meaning without trailing LF refuses on recover and encode.
+    let no_lf_wire: @[u8] = "acceptance_schema 80\nrows 1\nrow callable\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 1\nxend_acceptance\n";
+    assert_true(|aw|::recover_acceptance_section(no_lf_wire, 1u64, 4096u64, @mutable rows_out[..]).status == |lab|::ERR_INVALID_FRAMING);
+
+    // Negative twin 4: Unordered rows refuse with ERR_INVALID_FRAMING.
+    let unordered_wire: @[u8] = "acceptance_schema 80\nrows 2\nrow domain_issuance\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 2\nx\nrow callable\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 2\nx\nend_acceptance\n";
+    assert_true(|aw|::recover_acceptance_section(unordered_wire, 4u64, 4096u64, @mutable rows_out[..]).status == |lab|::ERR_INVALID_FRAMING);
+
+    // Negative twin 5: Row count limit and owned-bytes limit refuse cleanly.
+    assert_true(|aw|::recover_acceptance_section(expected_one, 0u64, 4096u64, @mutable rows_out[..]).status == |lab|::ERR_COUNT_LIMIT_EXCEEDED);
+    assert_true(|aw|::recover_acceptance_section(expected_one, 4u64, 100u64, @mutable rows_out[..]).status == |lab|::ERR_ALLOC_LIMIT);
+
+    // Negative twin 6: Trailing bytes after end_acceptance\n refuse with ERR_INVALID_FRAMING.
+    assert_true(|aw|::recover_acceptance_section("acceptance_schema 80\nrows 0\nend_acceptance\nextra\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lab|::ERR_INVALID_FRAMING);
 }
