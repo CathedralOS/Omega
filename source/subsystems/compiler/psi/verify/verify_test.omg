@@ -23,6 +23,9 @@ use {psi_semantics_access_lifecycles}/access_lifecycles.omg;
 use {access_referent}/access_referent.omg as referent_semantics;
 use {psi_proof_evidence}/proof_evidence.omg;
 use {psi_proofs_evidence}/declarations.omg as proof_declarations;
+use {psi_publication_records}/checked_program_entry.omg;
+use {psi_publication_records}/published_entry.omg;
+use {psi_publication_records}/machine_provenance.omg;
 use {control_graph}/control_graph.omg;
 use refusals.omg;
 use aspects.omg;
@@ -34,6 +37,8 @@ public data VerifyTestBuffers {
     artifact_bytes: [u8; 16384];
     tampered_bytes: [u8; 16384];
     workspace: |verify|::PsiVerifyWorkspace;
+    publication_metadata: |published_entry|::PublishedEntryMetadata;
+    publication_receipt: |checked_program_entry|::CheckedProgramEntryTerminalReceipt;
 }
 
 public data VerifyTestFn = machine(buffers: @mutable VerifyTestBuffers) crashes? Trap;
@@ -1550,4 +1555,112 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
             }
         }
     }
+}
+
+public machine test_wired_publication_records_aspect_twins(
+    buffers: @mutable VerifyTestBuffers
+)
+    satisfies PsiVerifyTests::run
+    crashes? Trap
+{
+    let signature_id: [u8; 32] = sample_package_key(0x21u8);
+    let fingerprint: [u8; 32] = sample_package_key(0x42u8);
+    let package_digest: [u8; 32] = sample_package_key(0x77u8);
+    let zero_key: [u8; 32] = |published_entry|::zero_digest();
+    let entry_name: [u8; 4] = [109u8, 97u8, 105u8, 110u8];
+    let expected_entries: [u32; 1] = [11u32];
+    let expected_callings: [u32; 1] = [0u32];
+    let known_machines: [u64; 2] = [101u64, 202u64];
+
+    |published_entry|::pub_init(@mutable buffers.publication_metadata, false);
+    require_true(|published_entry|::pub_push_entry_custody(
+        @mutable buffers.publication_metadata,
+        |published_entry|::DeclarationOwnerRow {
+            declaration: 11u32,
+            is_ok: true,
+            custody: |published_entry|::custody_package(package_digest),
+            err_msg: |machine_provenance|::text_span_empty()
+        }
+    ));
+    let missing_span: |machine_provenance|::SourceSpanLookup = |machine_provenance|::prov_source_span(@buffers.publication_metadata.provenance, 0u64);
+    require_true(|machine_provenance|::prov_name(@mutable buffers.publication_metadata.provenance, 101u64, @entry_name[..], false, missing_span.span));
+    require_true(|machine_provenance|::prov_record_caller(@mutable buffers.publication_metadata.provenance, 202u64, 101u64));
+    |published_entry|::pub_canonicalize(@mutable buffers.publication_metadata);
+
+    // Positive publication records twin: receipt, custody, and provenance all admit.
+    require_true(aspect_refusal_code(|aspects|::verify_publication_records_aspect(
+        signature_id,
+        @entry_name[..],
+        11u32,
+        fingerprint,
+        101u64,
+        @mutable buffers.publication_receipt,
+        @buffers.publication_metadata,
+        @expected_entries[..],
+        @expected_callings[0u64..0u64],
+        @known_machines[..],
+        202u64
+    )) == 0u8);
+    require_true(buffers.publication_receipt.terminal_entry == 101u64 && buffers.publication_receipt.declaration == 11u32 && buffers.publication_receipt.source_machine_name_len == 4u64);
+
+    // Negative twin 1: zero terminal entry refuses checked receipt construction.
+    require_true(aspect_refusal_code(|aspects|::verify_publication_records_aspect(
+        signature_id,
+        @entry_name[..],
+        11u32,
+        fingerprint,
+        0u64,
+        @mutable buffers.publication_receipt,
+        @buffers.publication_metadata,
+        @expected_entries[..],
+        @expected_callings[0u64..0u64],
+        @known_machines[..],
+        202u64
+    )) == |refusals|::REFUSAL_PUBLICATION_RECEIPT);
+
+    // Negative twin 2: zero program fingerprint refuses checked receipt.
+    require_true(aspect_refusal_code(|aspects|::verify_publication_records_aspect(
+        signature_id,
+        @entry_name[..],
+        11u32,
+        zero_key,
+        101u64,
+        @mutable buffers.publication_receipt,
+        @buffers.publication_metadata,
+        @expected_entries[..],
+        @expected_callings[0u64..0u64],
+        @known_machines[..],
+        202u64
+    )) == |refusals|::REFUSAL_PUBLICATION_RECEIPT);
+
+    // Negative twin 3: unowned or mismatched entry declaration custody refuses metadata.
+    let mismatched_entries: [u32; 1] = [12u32];
+    require_true(aspect_refusal_code(|aspects|::verify_publication_records_aspect(
+        signature_id,
+        @entry_name[..],
+        11u32,
+        fingerprint,
+        101u64,
+        @mutable buffers.publication_receipt,
+        @buffers.publication_metadata,
+        @mismatched_entries[..],
+        @expected_callings[0u64..0u64],
+        @known_machines[..],
+        202u64
+    )) == |refusals|::REFUSAL_PUBLICATION_METADATA);
+
+    // Negative twin 4: unattributed machine without caller path back to terminal entry refuses provenance.
+    require_true(aspect_refusal_code(|aspects|::verify_publication_records_aspect(
+        signature_id,
+        @entry_name[..],
+        11u32,
+        fingerprint,
+        101u64,
+        @mutable buffers.publication_receipt,
+        @buffers.publication_metadata,
+        @expected_entries[..],
+        @expected_callings[0u64..0u64],
+        @known_machines[..],
+        303u64
+    )) == |refusals|::REFUSAL_MACHINE_PROVENANCE);
 }

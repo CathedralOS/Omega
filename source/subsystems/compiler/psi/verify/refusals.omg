@@ -42,6 +42,9 @@ public data VerifyRefusal [copy] {
     case ProofSystemMarkerUnsupported(marker: u16);
     case ProofPredicateClauseInvalid;
     case ProofNodeVerificationFailed;
+    case PublicationReceiptInvalid;
+    case PublicationMetadataInvalid;
+    case MachineProvenanceInvalid;
 }
 
 public data VerifiedArtifactSummary [copy] {
@@ -107,6 +110,9 @@ public const REFUSAL_ACCESS_REFERENT: u8 = 32u8;
 public const REFUSAL_PROOF_SYSTEM_MARKER: u8 = 33u8;
 public const REFUSAL_PROOF_CLAUSE: u8 = 34u8;
 public const REFUSAL_PROOF_NODE: u8 = 35u8;
+public const REFUSAL_PUBLICATION_RECEIPT: u8 = 36u8;
+public const REFUSAL_PUBLICATION_METADATA: u8 = 37u8;
+public const REFUSAL_MACHINE_PROVENANCE: u8 = 38u8;
 
 public machine refusal_code(
     reason: VerifyRefusal
@@ -146,6 +152,9 @@ public machine refusal_code(
         VerifyRefusal::AccessReferentInvalid { .. } -> REFUSAL_ACCESS_REFERENT,
         VerifyRefusal::ProofSystemMarkerUnsupported { .. } -> REFUSAL_PROOF_SYSTEM_MARKER,
         VerifyRefusal::ProofPredicateClauseInvalid -> REFUSAL_PROOF_CLAUSE,
-        VerifyRefusal::ProofNodeVerificationFailed -> REFUSAL_PROOF_NODE
+        VerifyRefusal::ProofNodeVerificationFailed -> REFUSAL_PROOF_NODE,
+        VerifyRefusal::PublicationReceiptInvalid -> REFUSAL_PUBLICATION_RECEIPT,
+        VerifyRefusal::PublicationMetadataInvalid -> REFUSAL_PUBLICATION_METADATA,
+        VerifyRefusal::MachineProvenanceInvalid -> REFUSAL_MACHINE_PROVENANCE
     }
 }
