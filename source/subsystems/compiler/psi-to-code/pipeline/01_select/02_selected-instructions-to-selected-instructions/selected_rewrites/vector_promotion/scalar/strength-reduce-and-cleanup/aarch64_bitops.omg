@@ -170,17 +170,17 @@ public machine fold_packed_bitop(
         false -> {
             let rewrite: BitopRewrite = match {
                 row.kind == PACKED_XOR && has_bsl_row && row.op0 != row.op1 -> {
-                    let first: BitopRewrite = blend_order(row, row.op0, row.op1, @producers, generation);
+                    let first: BitopRewrite = blend_order(row, row.op0, row.op1, @producers[..], generation);
                     match first.transfer_first != NO_TRANSFER {
                         true -> first,
-                        false -> blend_order(row, row.op1, row.op0, @producers, generation)
+                        false -> blend_order(row, row.op1, row.op0, @producers[..], generation)
                     }
                 },
                 row.kind == PACKED_AND && has_bic_row && row.op0 != row.op1 -> {
-                    let first: BitopRewrite = clear_order(row, row.op0, row.op1, @producers, generation);
+                    let first: BitopRewrite = clear_order(row, row.op0, row.op1, @producers[..], generation);
                     match first.transfer_first != NO_TRANSFER {
                         true -> first,
-                        false -> clear_order(row, row.op1, row.op0, @producers, generation)
+                        false -> clear_order(row, row.op1, row.op0, @producers[..], generation)
                     }
                 },
                 _ -> unchanged(row)
