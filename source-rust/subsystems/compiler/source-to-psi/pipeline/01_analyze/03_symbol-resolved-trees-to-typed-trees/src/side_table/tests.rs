@@ -685,8 +685,10 @@ fn type_fixture(source: &str, layout_fixture: bool) -> TypedSyntaxProgram {
             let intrinsic = match resolved.ast.items.item(item) {
                 Item::Data(data) => match data.name.as_str(&resolved.ast) {
                     "LayoutStorage" => IntrinsicDeclaration::LayoutStorage,
-                    "Accessor" => IntrinsicDeclaration::Accessor,
-                    _ => continue,
+                    name => match IntrinsicDeclaration::layout_data(name) {
+                        Some(kind) => kind,
+                        None => continue,
+                    },
                 },
                 Item::Machine(machine)
                     if matches!(machine.name.as_str(&resolved.ast), "parameter" | "callable") =>
@@ -1943,6 +1945,48 @@ fn types_alias_variants_float_from_int_slice_str_eq_borrow_literals_and_requires
         typed_invalid.resolved.refusals(),
         typed_invalid.refusals()
     );
+}
+
+#[test]
+fn atomic_exchange_results_follow_installed_declarations() {
+    use language_core::atomic::AtomicCompareExchangeOutcomeIdentity as Outcome;
+    for method in [
+        "compare_exchange",
+        "compare_exchange_once",
+        "try_exchange",
+        "try_exchange_once",
+    ] {
+        let result = Outcome::from_member(method).unwrap().name();
+        let source = format!(
+            "
+            data {result}<T> {{ case Mismatched(observed: T); case Exchanged; }}
+            machine attempt(cell: @AtomicU64) -> {result}<u64> {{
+                cell.{method}(0u64, 1u64, Receive, NoOrdering)
+            }}
+        "
+        );
+        let typed = type_fixture(&source, true);
+        assert!(typed.is_ok(), "{method}: {:?}", typed.refusals());
+        let wrong = source.replace(&format!("-> {result}<u64>"), "-> bool");
+        let rejected = type_fixture(&wrong, true);
+        assert!(
+            rejected
+                .refusals()
+                .iter()
+                .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
+            "{method}: {:?}",
+            rejected.refusals()
+        );
+        let uninstalled = type_fixture(&source, false);
+        assert!(
+            uninstalled
+                .refusals()
+                .iter()
+                .any(|r| r.kind == TypeRefusalKind::UndeclaredType),
+            "{method}: {:?}",
+            uninstalled.refusals()
+        );
+    }
 }
 
 #[test]

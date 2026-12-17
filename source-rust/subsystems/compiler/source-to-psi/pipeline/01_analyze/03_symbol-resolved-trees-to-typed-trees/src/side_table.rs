@@ -1787,15 +1787,9 @@ impl<'input> SideTableTyper<'input> {
         };
         let method = facet.method(method_name)?;
         let installed = |expected| {
-            let mut matches = self
-                .resolved
-                .intrinsics
-                .iter()
-                .filter_map(|&(symbol, intrinsic)| {
-                    (intrinsic == BuildFacet(expected)).then_some(symbol.raw())
-                });
-            let symbol = matches.next()?;
-            matches.next().is_none().then_some(symbol)
+            self.resolved
+                .unique_intrinsic(BuildFacet(expected))
+                .map(SymbolId::raw)
         };
         let result = match method {
             Method::Group => {
@@ -8167,51 +8161,29 @@ impl<'input> SideTableTyper<'input> {
                         _ => {}
                     }
                 }
+                use language_core::atomic::AtomicCompareExchangeOutcomeIdentity as Outcome;
+                let outcome = match method_name {
+                    "compare_exchange_weak" => Some(Outcome::AtomicCompareExchangeOutcome),
+                    name => Outcome::from_member(name),
+                };
+                if let Some(outcome) = outcome {
+                    let Some(symbol) = self
+                        .resolved
+                        .unique_intrinsic(IntrinsicDeclaration::AtomicOutcome(outcome))
+                    else {
+                        self.record_refusal(TypeRefusalKind::UndeclaredType, span, None, None);
+                        return None;
+                    };
+                    return Some(
+                        self.typed
+                            .type_pool
+                            .intern_generic_instance(symbol.raw(), &[element_ty.raw()]),
+                    );
+                }
                 return match method_name {
                     "store" => Some(TypeId::UNIT),
                     "load" | "swap" | "fetch_add" | "fetch_sub" | "fetch_and" | "fetch_or"
                     | "fetch_xor" | "fetch_min" | "fetch_max" => Some(element_ty),
-                    "compare_exchange" | "compare_exchange_weak" => {
-                        let outcome = self
-                            .lookup_data_symbol_by_name("AtomicCompareExchangeOutcome")
-                            .map(|sym| {
-                                self.typed
-                                    .type_pool
-                                    .intern_generic_instance(sym, &[element_ty.raw()])
-                            })
-                            .unwrap_or(TypeId::BOOL);
-                        Some(outcome)
-                    }
-                    "compare_exchange_once" => {
-                        let outcome = self
-                            .lookup_data_symbol_by_name("AtomicCompareExchangeOnceOutcome")
-                            .map(|sym| {
-                                self.typed
-                                    .type_pool
-                                    .intern_generic_instance(sym, &[element_ty.raw()])
-                            })
-                            .unwrap_or(TypeId::BOOL);
-                        Some(outcome)
-                    }
-                    "try_exchange" | "try_exchange_once" => {
-                        let outcome_name = if method_name == "try_exchange_once" {
-                            "AtomicTryExchangeOnceOutcome"
-                        } else {
-                            "AtomicTryExchangeOutcome"
-                        };
-                        let outcome = self
-                            .lookup_data_symbol_by_name(outcome_name)
-                            .or_else(|| {
-                                self.lookup_data_symbol_by_name("AtomicCompareExchangeOnceOutcome")
-                            })
-                            .map(|sym| {
-                                self.typed
-                                    .type_pool
-                                    .intern_generic_instance(sym, &[element_ty.raw()])
-                            })
-                            .unwrap_or(TypeId::BOOL);
-                        Some(outcome)
-                    }
                     _ => {
                         self.record_refusal(
                             TypeRefusalKind::NotCallable,

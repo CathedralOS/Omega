@@ -506,8 +506,23 @@ pub enum IntrinsicDeclaration {
     FieldInfo,
     CaseInfo,
     AtomicFence,
+    AtomicOutcome(language_core::atomic::AtomicCompareExchangeOutcomeIdentity),
     CountedQuantity,
     IntervalSet,
+}
+
+impl IntrinsicDeclaration {
+    /// Called only for declarations in the selected core layout module.
+    pub fn layout_data(name: &str) -> Option<Self> {
+        use language_core::atomic::AtomicCompareExchangeOutcomeIdentity as Outcome;
+        match name {
+            "Accessor" => Some(Self::Accessor),
+            _ => Outcome::ALL
+                .into_iter()
+                .find(|kind| kind.name() == name)
+                .map(Self::AtomicOutcome),
+        }
+    }
 }
 
 /// Additive Stage 02 symbol side-table over a frozen [`SyntaxTrees`].
@@ -803,6 +818,16 @@ impl ResolvedSideTable {
             .binary_search_by_key(&symbol, |entry| entry.0.raw())
             .ok()?;
         Some(self.intrinsics[index].1)
+    }
+
+    /// Select an installed result declaration only when its identity is unique.
+    pub fn unique_intrinsic(&self, expected: IntrinsicDeclaration) -> Option<SymbolId> {
+        let mut matches = self
+            .intrinsics
+            .iter()
+            .filter_map(|&(symbol, kind)| (kind == expected).then_some(symbol));
+        let symbol = matches.next()?;
+        matches.next().is_none().then_some(symbol)
     }
 
     pub fn is_strict_type(&self, dense: &DenseSyntaxIndex, reference: TypeReferenceHandle) -> bool {
