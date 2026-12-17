@@ -971,3 +971,136 @@ public machine test_sync_static_interrupt_scope_review()
         @mutable matched[..]
     ));
 }
+
+public machine test_portable_provider_calls_publication_review()
+    satisfies SynchronizationTests::run
+    crashes? Trap
+{
+    // Mirrors Rust `#19940` (`synchronization.rs` + `transfers.rs::portable_provider_calls`):
+    // machine 10 calls suspending Provider boundary 200 (non-unit result allowed in portable mode),
+    // with matching frontier plan & site -> admitted during Publication, refused without portable
+    // provider crossing or when frontier plan/site mismatches or boundary is non-Provider.
+    let summary: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
+        entry_kind: |sync|::ENTRY_MACHINE,
+        entry_id: 10u64,
+        caller_owned_transfers: false,
+        direct_transfer_closed: false,
+        has_task_activation_demands: false,
+        has_suspension_tables: true,
+        has_callback_applications_or_registrar: false,
+        has_installed_interrupts: false,
+        interrupts_reviewed: false,
+        catalog_all_local: true,
+        registrations_ok: true,
+        has_calling_policy_requests: false
+    };
+    let tables: |sync|::TransferModuleTables = |sync|::TransferModuleTables {
+        declared_plan_count: 1u64,
+        has_task_activation_demands: false,
+        has_callable_descriptors: false,
+        has_provider_candidates: false,
+        has_callback_applications: false,
+        has_installed_interrupts: false,
+        has_invocation_scope: false
+    };
+    let boundaries: [|sync|::BoundaryDeclRow; 1] = [|sync|::BoundaryDeclRow { boundary_id: 200u64, has_declaration: true, execution_kind: |sync|::BOUNDARY_EXEC_PROVIDER, has_synchronous_entries: false, is_activation_operation: false, is_local_provider_native: false, is_local_provider_publication: true, is_pending_package_provider: false }];
+    let transfer_boundaries: [|sync|::TransferBoundaryRow; 1] = [|sync|::TransferBoundaryRow { boundary_id: 200u64, result_is_unit: false, is_provider_execution: true }];
+    let machines: [|sync|::SyncMachineRow; 1] = [|sync|::SyncMachineRow { machine_id: 10u64, block_start: 0u64, block_count: 1u64, published_may_block: false, published_may_suspend: true, declared_must_block: false, declared_must_suspend: false, is_callback_registrar_or_body: false }];
+    let blocks: [|sync|::SyncBlockRow; 1] = [|sync|::SyncBlockRow { op_start: 0u64, op_count: 1u64, terminator_kind: |sync|::TERM_POLICY_ALLOWED, exit_boundary_id: 0u64, has_assembly_exit: false, has_cleanup_invoke: false }];
+    let sync_ops: [|sync|::SyncOperationRow; 1] = [|sync|::SyncOperationRow { row: |sync|::sync_row_boundary_call(200u64), has_suspension_crossing: true, is_policy_allowed: true, has_direct_callee: false, direct_callee_id: 0u64 }];
+    let transfer_ops: [|sync|::TransferOperationRow; 1] = [|sync|::TransferOperationRow { operation_id: 5u64, row: |sync|::sync_row_boundary_call(200u64), has_suspension_crossing: true, crossing_id: 1u64, has_direct_callee: false, direct_callee_id: 0u64 }];
+    let op_checks_ok: [|sync|::PortableTransferOpCheck; 1] = [|sync|::PortableTransferOpCheck { may_suspend_known: true, call_may_suspend: true, frontier_plan_matches: true, frontier_site_matches: true }];
+    let plans: [|sync|::SuspensionCallPlanRow; 1] = [|sync|::SuspensionCallPlanRow { operation_id: 5u64, crossing_id: 1u64, target_kind: |sync|::SUSP_TARGET_BOUNDARY, target_id: 200u64 }];
+    let sites: [|sync|::SuspensionCallSiteRow; 1] = [|sync|::SuspensionCallSiteRow { operation_id: 5u64, crossing_id: 1u64, target_kind: |sync|::SUSP_TARGET_BOUNDARY, target_id: 200u64 }];
+    mutable covered: [bool; 2];
+
+    // 1. Positive: valid portable provider crossing admits Publication even with TAG_SUSPENSION.
+    require_true(|sync|::portable_provider_calls_valid(
+        @tables,
+        @machines[..],
+        @transfer_boundaries[..],
+        @blocks[..],
+        @transfer_ops[..],
+        @op_checks_ok[..],
+        @plans[..],
+        @sites[..],
+        @mutable covered[..]
+    ));
+    let pub_ok: |sync|::SyncReviewResult = |sync|::admit_psi_publication_portable(
+        @summary,
+        @tables,
+        @boundaries[..],
+        @transfer_boundaries[..],
+        @machines[..],
+        @blocks[..],
+        @sync_ops[..],
+        @transfer_ops[..],
+        @op_checks_ok[..],
+        @plans[..],
+        @sites[..],
+        @mutable covered[..]
+    );
+    require_true(pub_ok.admitted);
+
+    // 2. Negative: non-portable `admit_psi_publication` still refuses TAG_SUSPENSION (121).
+    let pub_plain: |sync|::SyncReviewResult = |sync|::admit_psi_publication(@summary, @boundaries[..], @machines[..], @blocks[..], @sync_ops[..]);
+    require_true(!pub_plain.admitted && pub_plain.tag == |sync|::TAG_SUSPENSION);
+
+    // 3. Negative: mismatched frontier plan or site rejects portable admission.
+    let op_checks_bad_plan: [|sync|::PortableTransferOpCheck; 1] = [|sync|::PortableTransferOpCheck { may_suspend_known: true, call_may_suspend: true, frontier_plan_matches: false, frontier_site_matches: true }];
+    let pub_bad_plan: |sync|::SyncReviewResult = |sync|::admit_psi_publication_portable(
+        @summary,
+        @tables,
+        @boundaries[..],
+        @transfer_boundaries[..],
+        @machines[..],
+        @blocks[..],
+        @sync_ops[..],
+        @transfer_ops[..],
+        @op_checks_bad_plan[..],
+        @plans[..],
+        @sites[..],
+        @mutable covered[..]
+    );
+    require_true(!pub_bad_plan.admitted && pub_bad_plan.tag == |sync|::TAG_SUSPENSION);
+
+    // 4. Negative: non-provider boundary fails closed.
+    let non_provider_boundaries: [|sync|::TransferBoundaryRow; 1] = [|sync|::TransferBoundaryRow { boundary_id: 200u64, result_is_unit: true, is_provider_execution: false }];
+    require_true(!|sync|::portable_provider_calls_valid(
+        @tables,
+        @machines[..],
+        @non_provider_boundaries[..],
+        @blocks[..],
+        @transfer_ops[..],
+        @op_checks_ok[..],
+        @plans[..],
+        @sites[..],
+        @mutable covered[..]
+    ));
+
+    // 5. Negative: zero provider crossings (`has_provider_crossing == false`) fails closed even with 0 plans.
+    let empty_tables: |sync|::TransferModuleTables = |sync|::TransferModuleTables {
+        declared_plan_count: 0u64,
+        has_task_activation_demands: false,
+        has_callable_descriptors: false,
+        has_provider_candidates: false,
+        has_callback_applications: false,
+        has_installed_interrupts: false,
+        has_invocation_scope: false
+    };
+    let non_susp_ops: [|sync|::TransferOperationRow; 1] = [|sync|::TransferOperationRow { operation_id: 5u64, row: |sync|::sync_row_boundary_call(200u64), has_suspension_crossing: false, crossing_id: 0u64, has_direct_callee: false, direct_callee_id: 0u64 }];
+    let op_checks_non_susp: [|sync|::PortableTransferOpCheck; 1] = [|sync|::PortableTransferOpCheck { may_suspend_known: true, call_may_suspend: false, frontier_plan_matches: true, frontier_site_matches: true }];
+    let empty_plans: [|sync|::SuspensionCallPlanRow; 0] = [];
+    let empty_sites: [|sync|::SuspensionCallSiteRow; 0] = [];
+    require_true(!|sync|::portable_provider_calls_valid(
+        @empty_tables,
+        @machines[..],
+        @transfer_boundaries[..],
+        @blocks[..],
+        @non_susp_ops[..],
+        @op_checks_non_susp[..],
+        @empty_plans[..],
+        @empty_sites[..],
+        @mutable covered[..]
+    ));
+}
