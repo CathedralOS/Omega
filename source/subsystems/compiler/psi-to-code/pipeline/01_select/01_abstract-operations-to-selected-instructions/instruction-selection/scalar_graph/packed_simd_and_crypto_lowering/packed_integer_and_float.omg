@@ -57,6 +57,7 @@ public data TargetSimdCapabilities [copy] {
     has_vector128_load_store_keys: bool;
     has_gpr_pair_extract_keys: bool;
     has_scalar_f32_add_key: bool;
+    has_packed_convert_f16x8_to_f32x8_key: bool;
 }
 
 public data SelectedOpTag [copy] {
@@ -100,6 +101,8 @@ public data SelectedOpTag [copy] {
     case PackedHsumF32x8ToF32Reg;
     case PackedConvertF32x8ToI32x8SatReg;
     case PackedConvertI32x8ToF32x8Reg;
+    case PackedConvertF16x8ToF32x8Reg;
+    case PackedConvertF16x4ToF32x4Reg;
     case PackedAddF32x8Reg;
     case PackedSubF32x8Reg;
     case PackedMulF32x8Reg;
@@ -522,6 +525,7 @@ public data PackedF32x8Operation [copy] {
     case HsumF32x8;
     case ConvertF32x8ToI32x8Saturating;
     case ConvertI32x8ToF32x8;
+    case ConvertF16x8ToF32x8;
     case AddF32x8;
     case SubF32x8;
     case MulF32x8;
@@ -663,7 +667,8 @@ public machine x86_64_baseline_capabilities(
         has_vector512_keys: false,
         has_vector128_load_store_keys: true,
         has_gpr_pair_extract_keys: true,
-        has_scalar_f32_add_key: true
+        has_scalar_f32_add_key: true,
+        has_packed_convert_f16x8_to_f32x8_key: false
     }
 }
 
@@ -690,7 +695,8 @@ public machine x86_64_avx2_fma_capabilities(
         has_vector512_keys: false,
         has_vector128_load_store_keys: true,
         has_gpr_pair_extract_keys: true,
-        has_scalar_f32_add_key: true
+        has_scalar_f32_add_key: true,
+        has_packed_convert_f16x8_to_f32x8_key: false
     }
 }
 
@@ -717,7 +723,8 @@ public machine x86_64_avx512_capabilities(
         has_vector512_keys: true,
         has_vector128_load_store_keys: true,
         has_gpr_pair_extract_keys: true,
-        has_scalar_f32_add_key: true
+        has_scalar_f32_add_key: true,
+        has_packed_convert_f16x8_to_f32x8_key: false
     }
 }
 
@@ -744,7 +751,8 @@ public machine aarch64_baseline_capabilities(
         has_vector512_keys: false,
         has_vector128_load_store_keys: true,
         has_gpr_pair_extract_keys: true,
-        has_scalar_f32_add_key: true
+        has_scalar_f32_add_key: true,
+        has_packed_convert_f16x8_to_f32x8_key: true
     }
 }
 
@@ -771,7 +779,8 @@ public machine aarch64_apple_silicon_capabilities(
         has_vector512_keys: false,
         has_vector128_load_store_keys: true,
         has_gpr_pair_extract_keys: true,
-        has_scalar_f32_add_key: true
+        has_scalar_f32_add_key: true,
+        has_packed_convert_f16x8_to_f32x8_key: true
     }
 }
 
@@ -798,7 +807,8 @@ public machine wasm64_capabilities(
         has_vector512_keys: false,
         has_vector128_load_store_keys: false,
         has_gpr_pair_extract_keys: false,
-        has_scalar_f32_add_key: true
+        has_scalar_f32_add_key: true,
+        has_packed_convert_f16x8_to_f32x8_key: false
     }
 }
 
@@ -5591,6 +5601,24 @@ public machine f32x8_operation_spec(
                 false,
                 504u32
             ),
+        PackedF32x8Operation::ConvertF16x8ToF32x8 ->
+            make_packed_spec(
+                1u8,
+                16u32,
+                0u32,
+                0u32,
+                32u32,
+                true,
+                true,
+                false,
+                false,
+                true,
+                false,
+                0u8,
+                PackedFeatureRequirement::X86Avx2Vector256,
+                false,
+                514u32
+            ),
         PackedF32x8Operation::AddF32x8 ->
             make_packed_spec(
                 2u8,
@@ -6027,6 +6055,40 @@ machine emit_avx2_256_chunk_loop(
                         instructions,
                         state,
                         make_instruction_2(SelectedOpTag::PackedConvertI32x8ToF32x8Reg, 0u32, input_ymm, output_ymm, 0u64)
+                    );
+                    _ = emit_memory_access(
+                        memory_accesses,
+                        state,
+                        EmittedMemoryAccess {
+                            role: MemoryFootprintRole::WritePlace,
+                            place_id: request.result_place_id,
+                            slot_id: request.result_slot_id,
+                            byte_offset: chunk_offset,
+                            byte_size: 32u32,
+                            is_scalar_write: false
+                        }
+                    );
+                    _ = emit_instruction(
+                        instructions,
+                        state,
+                        make_instruction_2(SelectedOpTag::PackedStore256, 0u32, destination, output_ymm, chunk_offset as u64)
+                    );
+                },
+                PackedF32x8Operation::ConvertF16x8ToF32x8 -> {
+                    let input_vec: u32 = emit_load_128_half(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_0,
+                        request.input_0.place_id,
+                        request.input_0.byte_offset,
+                        0u32
+                    );
+                    let output_ymm: u32 = allocate_register(state);
+                    _ = emit_instruction(
+                        instructions,
+                        state,
+                        make_instruction_2(SelectedOpTag::PackedConvertF16x8ToF32x8Reg, 0u32, input_vec, output_ymm, 0u64)
                     );
                     _ = emit_memory_access(
                         memory_accesses,
@@ -6745,6 +6807,132 @@ machine emit_f32_chunks_128_fallback(
                             }
                         }
                     },
+                PackedF32x8Operation::ConvertF16x8ToF32x8 ->
+                    match capabilities.has_packed_convert_f16x8_to_f32x8_key {
+                        // Mirrors `packed_int256.rs` (`0a4d601ec27`): single 128-bit load,
+                        // paired independent 128-bit outputs (`[input, low, high]`), and
+                        // two 128-bit stores in increasing lane order (0, 16).
+                        true -> {
+                            let input_vec: u32 = emit_load_128_half(
+                                instructions,
+                                memory_accesses,
+                                state,
+                                pointer_0,
+                                request.input_0.place_id,
+                                request.input_0.byte_offset,
+                                0u32
+                            );
+                            let low_vec: u32 = allocate_register(state);
+                            let high_vec: u32 = allocate_register(state);
+                            _ = emit_instruction(
+                                instructions,
+                                state,
+                                make_instruction_3(SelectedOpTag::PackedConvertF16x8ToF32x8Reg, 0u32, input_vec, low_vec, high_vec, 0u64)
+                            );
+                            _ = emit_memory_access(
+                                memory_accesses,
+                                state,
+                                EmittedMemoryAccess {
+                                    role: MemoryFootprintRole::WritePlace,
+                                    place_id: request.result_place_id,
+                                    slot_id: request.result_slot_id,
+                                    byte_offset: 0u32,
+                                    byte_size: 16u32,
+                                    is_scalar_write: false
+                                }
+                            );
+                            _ = emit_instruction(instructions, state, make_instruction_2(SelectedOpTag::PackedStore128, 0u32, destination, low_vec, 0u64));
+                            _ = emit_memory_access(
+                                memory_accesses,
+                                state,
+                                EmittedMemoryAccess {
+                                    role: MemoryFootprintRole::WritePlace,
+                                    place_id: request.result_place_id,
+                                    slot_id: request.result_slot_id,
+                                    byte_offset: 16u32,
+                                    byte_size: 16u32,
+                                    is_scalar_write: false
+                                }
+                            );
+                            _ = emit_instruction(instructions, state, make_instruction_2(SelectedOpTag::PackedStore128, 0u32, destination, high_vec, 16u64));
+                            state.result_register = destination;
+                            state.diagnostic
+                        },
+                        // Fallback when paired 8-lane key is unavailable: two 64-bit zero-extending
+                        // loads (`0`, `8`) + two 4-lane `PackedConvertF16x4ToF32x4Reg` + two 128-bit stores.
+                        false -> {
+                            let lo_in: u32 = allocate_register(state);
+                            _ = emit_memory_access(
+                                memory_accesses,
+                                state,
+                                EmittedMemoryAccess {
+                                    role: MemoryFootprintRole::ReadPlace,
+                                    place_id: request.input_0.place_id,
+                                    slot_id: 0u32,
+                                    byte_offset: request.input_0.byte_offset,
+                                    byte_size: 8u32,
+                                    is_scalar_write: false
+                                }
+                            );
+                            _ = emit_instruction(instructions, state, make_instruction_2(SelectedOpTag::PackedLoad64ZeroExtend, 0u32, pointer_0, lo_in, 0u64));
+                            let lo_out: u32 = allocate_register(state);
+                            _ = emit_instruction(
+                                instructions,
+                                state,
+                                make_instruction_2(SelectedOpTag::PackedConvertF16x4ToF32x4Reg, 0u32, lo_in, lo_out, 0u64)
+                            );
+                            _ = emit_memory_access(
+                                memory_accesses,
+                                state,
+                                EmittedMemoryAccess {
+                                    role: MemoryFootprintRole::WritePlace,
+                                    place_id: request.result_place_id,
+                                    slot_id: request.result_slot_id,
+                                    byte_offset: 0u32,
+                                    byte_size: 16u32,
+                                    is_scalar_write: false
+                                }
+                            );
+                            _ = emit_instruction(instructions, state, make_instruction_2(SelectedOpTag::PackedStore128, 0u32, destination, lo_out, 0u64));
+
+                            let hi_in: u32 = allocate_register(state);
+                            let hi_offset: u32 = checked_add_offset_u32(state, request.input_0.byte_offset, 8u32);
+                            _ = emit_memory_access(
+                                memory_accesses,
+                                state,
+                                EmittedMemoryAccess {
+                                    role: MemoryFootprintRole::ReadPlace,
+                                    place_id: request.input_0.place_id,
+                                    slot_id: 0u32,
+                                    byte_offset: hi_offset,
+                                    byte_size: 8u32,
+                                    is_scalar_write: false
+                                }
+                            );
+                            _ = emit_instruction(instructions, state, make_instruction_2(SelectedOpTag::PackedLoad64ZeroExtend, 0u32, pointer_0, hi_in, 8u64));
+                            let hi_out: u32 = allocate_register(state);
+                            _ = emit_instruction(
+                                instructions,
+                                state,
+                                make_instruction_2(SelectedOpTag::PackedConvertF16x4ToF32x4Reg, 0u32, hi_in, hi_out, 0u64)
+                            );
+                            _ = emit_memory_access(
+                                memory_accesses,
+                                state,
+                                EmittedMemoryAccess {
+                                    role: MemoryFootprintRole::WritePlace,
+                                    place_id: request.result_place_id,
+                                    slot_id: request.result_slot_id,
+                                    byte_offset: 16u32,
+                                    byte_size: 16u32,
+                                    is_scalar_write: false
+                                }
+                            );
+                            _ = emit_instruction(instructions, state, make_instruction_2(SelectedOpTag::PackedStore128, 0u32, destination, hi_out, 16u64));
+                            state.result_register = destination;
+                            state.diagnostic
+                        }
+                    },
                 _ -> emit_f32_chunks_128_loop(request, pointer_0, pointer_1, pointer_2, destination, vector_bytes, 0u32, instructions, memory_accesses, state)
             }
     }
@@ -6823,11 +7011,17 @@ public machine lower_packed_f32x8(
                                             request.result_byte_size as u64
                                         )
                                     );
+                                    let is_f16_widen: bool = match request.operation {
+                                        PackedF32x8Operation::ConvertF16x8ToF32x8 -> true,
+                                        _ -> false
+                                    };
                                     let can_use_zmm: bool = is_wide && capabilities.has_avx512f && capabilities.has_vector512_keys;
-                                    let can_use_ymm: bool = capabilities.has_vector256_keys && capabilities.has_avx2 && (!is_fma || capabilities.has_fma3);
+                                    let can_use_ymm: bool = capabilities.has_vector256_keys && capabilities.has_avx2 && (!is_fma || capabilities.has_fma3)
+                                        && (!is_f16_widen || capabilities.has_f16c);
                                     let can_use_128_fallback: bool = match capabilities.architecture {
                                         TargetArchitecture::Aarch64 -> capabilities.has_neon,
-                                        TargetArchitecture::X86_64 -> capabilities.has_sse2 && (!is_fma || capabilities.has_fma3),
+                                        TargetArchitecture::X86_64 ->
+                                            capabilities.has_sse2 && (!is_fma || capabilities.has_fma3) && (!is_f16_widen || capabilities.has_f16c),
                                         TargetArchitecture::Wasm32 -> false,
                                         TargetArchitecture::Wasm64 -> false
                                     };

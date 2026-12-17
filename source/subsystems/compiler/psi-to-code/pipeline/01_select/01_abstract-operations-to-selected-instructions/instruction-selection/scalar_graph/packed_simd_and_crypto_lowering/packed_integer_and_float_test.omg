@@ -1283,3 +1283,142 @@ public machine test_fragmented_scalar_lowering_and_masks()
         }
     };
 }
+
+public machine test_convert_f16x8_to_f32x8_paired_and_fallback_selection()
+    satisfies PackedIntegerAndFloatLoweringTests::run
+    crashes? Trap
+{
+    let zero_ins: |pif|::EmittedInstruction = |pif|::blank_emitted_instruction();
+    let zero_acc: |pif|::EmittedMemoryAccess = |pif|::blank_memory_access();
+    mutable instructions: [|pif|::EmittedInstruction; 24] = [
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins,
+        zero_ins
+    ];
+    mutable memory_accesses: [|pif|::EmittedMemoryAccess; 12] = [
+        zero_acc,
+        zero_acc,
+        zero_acc,
+        zero_acc,
+        zero_acc,
+        zero_acc,
+        zero_acc,
+        zero_acc,
+        zero_acc,
+        zero_acc,
+        zero_acc,
+        zero_acc
+    ];
+    let in_f16x8: |pif|::PackedInputOperand = |pif|::PackedInputOperand {
+        place_id: 11u32,
+        is_shared_borrow: true,
+        in_vector_register: false,
+        register_id: 40u32,
+        byte_offset: 0u32,
+        byte_size: 16u32
+    };
+    let unused_in: |pif|::PackedInputOperand = |pif|::PackedInputOperand {
+        place_id: 0u32,
+        is_shared_borrow: false,
+        in_vector_register: false,
+        register_id: 0u32,
+        byte_offset: 0u32,
+        byte_size: 0u32
+    };
+    let req: |pif|::PackedF32x8LoweringRequest = |pif|::PackedF32x8LoweringRequest {
+        operation: |pif|::PackedF32x8Operation::ConvertF16x8ToF32x8,
+        result_place_id: 12u32,
+        result_slot_id: 3u32,
+        result_byte_size: 32u32,
+        input_0: in_f16x8,
+        input_1: unused_in,
+        input_2: unused_in
+    };
+
+    // 1. AArch64 paired path: 1 LocalStorageAddress + 1 PackedLoad128 + 1 PackedConvertF16x8ToF32x8Reg + 2 PackedStore128 = 5 insns, 3 accesses.
+    mutable st_paired: |pif|::EmissionState = |pif|::initial_emission_state(2000u32);
+    require_true(|pif|::diagnostic_is_ok(|pif|::lower_packed_f32x8(
+        |pif|::aarch64_apple_silicon_capabilities(),
+        req,
+        @mutable instructions[..],
+        @mutable memory_accesses[..],
+        @mutable st_paired
+    )));
+    require_true(st_paired.instruction_count == 5u64 && st_paired.memory_access_count == 3u64);
+    let ins_cvt: |pif|::EmittedInstruction = instruction_at(@instructions[..], 2u64);
+    match ins_cvt.kind {
+        |pif|::SelectedOpTag::PackedConvertF16x8ToF32x8Reg -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(ins_cvt.operand_count == 3u8 && ins_cvt.operand_1 != ins_cvt.operand_2);
+    require_true(instruction_at(@instructions[..], 3u64).immediate_value == 0u64);
+    require_true(instruction_at(@instructions[..], 4u64).immediate_value == 16u64);
+    require_true(access_at(@memory_accesses[..], 0u64).byte_size == 16u32);
+
+    // 2. Fallback when paired key is unavailable: 2 PackedLoad64ZeroExtend + 2 PackedConvertF16x4ToF32x4Reg + 2 PackedStore128 = 7 insns, 4 accesses.
+    mutable caps_no_pair: |pif|::TargetSimdCapabilities = |pif|::aarch64_baseline_capabilities();
+    caps_no_pair.has_packed_convert_f16x8_to_f32x8_key = false;
+    mutable st_fb: |pif|::EmissionState = |pif|::initial_emission_state(2100u32);
+    require_true(|pif|::diagnostic_is_ok(|pif|::lower_packed_f32x8(caps_no_pair, req, @mutable instructions[..], @mutable memory_accesses[..], @mutable st_fb)));
+    require_true(st_fb.instruction_count == 7u64 && st_fb.memory_access_count == 4u64);
+    match instruction_at(@instructions[..], 1u64).kind {
+        |pif|::SelectedOpTag::PackedLoad64ZeroExtend -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match instruction_at(@instructions[..], 2u64).kind {
+        |pif|::SelectedOpTag::PackedConvertF16x4ToF32x4Reg -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // 3. Negative twins: x86_64 baseline without F16C refuses; wrong input/result sizes refuse.
+    mutable st_no_f16c: |pif|::EmissionState = |pif|::initial_emission_state(2200u32);
+    require_true(!|pif|::diagnostic_is_ok(|pif|::lower_packed_f32x8(
+        |pif|::x86_64_baseline_capabilities(),
+        req,
+        @mutable instructions[..],
+        @mutable memory_accesses[..],
+        @mutable st_no_f16c
+    )));
+    mutable bad_req: |pif|::PackedF32x8LoweringRequest = req;
+    bad_req.result_byte_size = 16u32;
+    mutable st_bad_sz: |pif|::EmissionState = |pif|::initial_emission_state(2300u32);
+    match |pif|::lower_packed_f32x8(
+            |pif|::aarch64_apple_silicon_capabilities(),
+            bad_req,
+            @mutable instructions[..],
+            @mutable memory_accesses[..],
+            @mutable st_bad_sz
+        ) {
+        |pif|::LoweringDiagnostic::ByteSizeMismatch -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+}
