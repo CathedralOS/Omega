@@ -23,28 +23,6 @@ machine comparison(
     spelling >= |semantics|::OP_EQUAL && spelling <= |semantics|::OP_GREATER_EQUAL
 }
 
-machine spelling_of(
-    op: |exprs|::BinaryOperator
-) -> u8 {
-    match op {
-        |exprs|::BinaryOperator::Add -> |semantics|::OP_ADD,
-        |exprs|::BinaryOperator::Subtract -> |semantics|::OP_SUBTRACT,
-        |exprs|::BinaryOperator::Multiply -> |semantics|::OP_MULTIPLY,
-        |exprs|::BinaryOperator::Divide -> |semantics|::OP_DIVIDE,
-        |exprs|::BinaryOperator::Modulo -> |semantics|::OP_MODULO,
-        |exprs|::BinaryOperator::BitwiseAnd -> |semantics|::OP_BIT_AND,
-        |exprs|::BinaryOperator::BitwiseOr -> |semantics|::OP_BIT_OR,
-        |exprs|::BinaryOperator::BitwiseXor -> |semantics|::OP_BIT_XOR,
-        |exprs|::BinaryOperator::Equal -> |semantics|::OP_EQUAL,
-        |exprs|::BinaryOperator::NotEqual -> |semantics|::OP_NOT_EQUAL,
-        |exprs|::BinaryOperator::Less -> |semantics|::OP_LESS,
-        |exprs|::BinaryOperator::LessOrEqual -> |semantics|::OP_LESS_EQUAL,
-        |exprs|::BinaryOperator::Greater -> |semantics|::OP_GREATER,
-        |exprs|::BinaryOperator::GreaterOrEqual -> |semantics|::OP_GREATER_EQUAL,
-        _ -> 255u8
-    }
-}
-
 // The ordinary signature already checked the generic binder. Retain the
 // authored domain on each operand before leaving its source page.
 public machine retain(
@@ -185,7 +163,7 @@ public machine select(
             };
             let carrier: u32 = |side|::type_data_a(@typed.pool, qualified);
             let owner: u32 = |side|::type_data_b(@typed.pool, qualified);
-            let op: u8 = spelling_of(expression.operator);
+            let op: u8 = |exprs|::binary_spelling(expression.operator);
             let other: u32 = match lhs {
                 true -> right,
                 false -> left

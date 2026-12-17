@@ -44,6 +44,30 @@ public data BinaryOperator [copy] {
     case Subtract;
 }
 
+// The same declaration spelling drives candidate discovery and selection.
+// Shifts bind a separate count and are outside the single-carrier group.
+public machine binary_spelling(
+    op: BinaryOperator
+) -> u8 {
+    match op {
+        BinaryOperator::Add -> |semantics|::OP_ADD,
+        BinaryOperator::Subtract -> |semantics|::OP_SUBTRACT,
+        BinaryOperator::Multiply -> |semantics|::OP_MULTIPLY,
+        BinaryOperator::Divide -> |semantics|::OP_DIVIDE,
+        BinaryOperator::Modulo -> |semantics|::OP_MODULO,
+        BinaryOperator::BitwiseAnd -> |semantics|::OP_BIT_AND,
+        BinaryOperator::BitwiseOr -> |semantics|::OP_BIT_OR,
+        BinaryOperator::BitwiseXor -> |semantics|::OP_BIT_XOR,
+        BinaryOperator::Equal -> |semantics|::OP_EQUAL,
+        BinaryOperator::NotEqual -> |semantics|::OP_NOT_EQUAL,
+        BinaryOperator::Less -> |semantics|::OP_LESS,
+        BinaryOperator::LessOrEqual -> |semantics|::OP_LESS_EQUAL,
+        BinaryOperator::Greater -> |semantics|::OP_GREATER,
+        BinaryOperator::GreaterOrEqual -> |semantics|::OP_GREATER_EQUAL,
+        _ -> 255u8
+    }
+}
+
 public data TableMembershipExpression [copy] {
     value: |rel|::PageHandle;
     domain: |rel|::PageHandleSpan;

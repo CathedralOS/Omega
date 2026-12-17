@@ -13,6 +13,7 @@
 //   invalid handles, or table capacity overflow.
 
 use build_prelude.omg;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use declaration_lookup.omg as declarations;
 use implementation_arguments.omg as implementations;
 use installed_aliases.omg;
@@ -2237,6 +2238,61 @@ machine visible_member(
         )) {
         true -> Candidate { symbol: member, public_only: !allow_private },
         false -> Candidate { .. }
+    }
+}
+
+// An operator call has no named callee to trigger request_body. Index the
+// visible installed declarations before walking expressions on any page.
+public machine index_operator(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    spelling: u8,
+    symbol: u32
+) {
+    let key: u64 = spelling as u64;
+    match key < resolved.operator_heads.length && symbol > 0 && symbol <= resolved.symbol_count && symbol as u64 <= resolved.operator_next.length {
+        true -> {
+            resolved.operator_next[(symbol - 1) as u64] = resolved.operator_heads[key];
+            resolved.operator_heads[key] = symbol;
+        },
+        false -> {}
+    };
+}
+
+machine request_operator(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    expression: |exprs|::TableBinaryExpression
+) {
+    match |rside|::uses_body_demand(resolved) && expression.policy == |numeric|::ARITH_EXACT {
+        false -> {},
+        true -> {
+            let key: u64 = |exprs|::binary_spelling(expression.operator) as u64;
+            match key < resolved.operator_heads.length {
+                false -> {},
+                true -> {
+                    let head: u32 = resolved.operator_heads[key];
+                    resolved.operator_heads[key] = SYMBOL_NONE;
+                    visit(resolved, head, MAX_SYMBOLS)
+                }
+            };
+        }
+    }
+
+    machine visit(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        symbol: u32,
+        fuel: u64
+    )
+        terminates by fuel
+    {
+        transition {
+            symbol == SYMBOL_NONE -> {},
+            fuel == 0 || symbol as u64 > resolved.operator_next.length -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, symbol, 0),
+            _ -> {
+                let next: u32 = resolved.operator_next[(symbol - 1) as u64];
+                request_body(resolved, symbol, true, BodyDemand::Call { count: 2 });
+                visit(resolved, next, fuel - 1)
+            }
+        }
     }
 }
 
@@ -5037,6 +5093,7 @@ machine drain_worklist(
                                 };
                             },
                             |exprs|::ExpressionNode::Binary { expression } -> {
+                                request_operator(resolved, expression);
                                 push_work(stack, WORK_EXPR, expression.right, scope_symbol, resolved);
                                 push_work(stack, WORK_EXPR, expression.left, scope_symbol, resolved);
                             },
