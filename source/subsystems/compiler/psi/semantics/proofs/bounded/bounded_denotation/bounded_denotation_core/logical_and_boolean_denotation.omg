@@ -1,0 +1,1270 @@
+// Hash-consed `LogicalTable` proposition interning + iterative DAG denotation
+// and boolean `Two` evaluator, neutral atom predicate, first-atom discovery,
+// and decidable complement pattern matching.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/
+// bounded_denotation/propositions/{logical.rs, booleans.rs}` 1:1.
+
+public const LOGICAL_KEY_CAP: u64 = 64u64;
+public const LOGICAL_POOL_CAP: u64 = 256u64;
+public const LOGICAL_ENTRY_CAP: u64 = 64u64;
+public const LOGICAL_BUCKET_CAP: u64 = 128u64;
+public const LOGICAL_BUCKET_MASK: u64 = 127u64;
+
+public const LOGICAL_HASH_SEED_CONJ: u64 = 11400714819323198485u64;
+public const LOGICAL_HASH_SEED_DISJ: u64 = 13787848793156543929u64;
+public const LOGICAL_HASH_SEED_IMPL: u64 = 10723151780598845931u64;
+public const LOGICAL_HASH_MIX: u64 = 5871781006564002453u64;
+
+public const LOGICAL_OK: u8 = 0u8;
+public const LOGICAL_ERR_ARITY: u8 = 1u8;
+public const LOGICAL_ERR_TABLE_FULL: u8 = 2u8;
+public const LOGICAL_ERR_INVALID_NODE: u8 = 3u8;
+public const LOGICAL_ERR_BUDGET: u8 = 4u8;
+
+// BoolTermNode tags.
+public const BTERM_TWO: u8 = 0u8;
+public const BTERM_TWO_ZERO: u8 = 1u8;
+public const BTERM_TWO_ONE: u8 = 2u8;
+public const BTERM_CONSTANT: u8 = 3u8;
+public const BTERM_VARIABLE: u8 = 4u8;
+public const BTERM_APPLY: u8 = 5u8;
+public const BTERM_LAMBDA: u8 = 6u8;
+public const BTERM_PI: u8 = 7u8;
+public const BTERM_SIGMA: u8 = 8u8;
+public const BTERM_ID: u8 = 9u8;
+public const BTERM_CASE_TWO: u8 = 10u8;
+
+public data LogicalKind [copy] {
+    case Conjunction;
+    case Disjunction;
+    case Implication;
+}
+
+public data LogicalEntry [copy] {
+    hash: u64;
+    kind: LogicalKind;
+    start: u32;
+    len: u32;
+    key: u32;
+}
+
+public data LogicalTable {
+    atom_ids: [u32; 64];
+    atom_keys: [u32; 64];
+    atom_len: u64;
+    key_pool: [u32; 256];
+    key_pool_len: u64;
+    logical_entries: [LogicalEntry; 64];
+    logical_len: u64;
+    logical_buckets: [u32; 128];
+    term_present: [bool; 64];
+    term_handles: [u32; 64];
+    next_key: u32;
+}
+
+public data LogicalInternResult [copy] {
+    status: u8;
+    key: u32;
+    existed: bool;
+}
+
+public data LogicalTermLookup [copy] {
+    found: bool;
+    term: u32;
+}
+
+// Flat proposition DAG node for iterative `denote_logical_dag`.
+// `node_kind`: 0=Atom (`atom_id`), 1=Conjunction, 2=Disjunction, 3=Implication.
+public data LogicalPropNode [copy] {
+    node_kind: u8;
+    atom_id: u32;
+    child_start: u32;
+    child_count: u32;
+}
+
+public data LogicalDenoteResult [copy] {
+    status: u8;
+    root_key: u32;
+    root_term: u32;
+    cache_hits: u64;
+    synthesized_count: u64;
+}
+
+public data BoolTermNode [copy] {
+    tag: u8;
+    payload: u32;
+    c0: u32;
+    c1: u32;
+    c2: u32;
+    c3: u32;
+}
+
+public data BoolDeclSpec [copy] {
+    is_assumption: bool;
+    is_int_cmp: bool;
+    is_ieee_cmp: bool;
+    is_bool_eq_def: bool;
+    type_handle: u32;
+    body_handle: u32;
+}
+
+public data BooleanEvalKind [copy] {
+    case LiteralFalse;
+    case LiteralTrue;
+    case Blocked;
+    case Unsupported;
+}
+
+public data BooleanEvalResult [copy] {
+    kind: BooleanEvalKind;
+    blocked_handle: u32;
+    remaining_budget: u64;
+}
+
+public data FirstAtomResult [copy] {
+    found: bool;
+    atom_handle: u32;
+    remaining_budget: u64;
+}
+
+public data ComplementMatchResult [copy] {
+    matched: bool;
+    subject_handle: u32;
+    negated_true: bool;
+}
+
+// =========================================================================
+// LogicalTable (`propositions/logical.rs`)
+// =========================================================================
+
+machine logical_kind_eq(
+    a: LogicalKind,
+    b: LogicalKind
+) -> bool {
+    match a {
+        LogicalKind::Conjunction ->
+            match b {
+                LogicalKind::Conjunction -> true,
+                _ -> false
+            },
+        LogicalKind::Disjunction ->
+            match b {
+                LogicalKind::Disjunction -> true,
+                _ -> false
+            },
+        LogicalKind::Implication ->
+            match b {
+                LogicalKind::Implication -> true,
+                _ -> false
+            }
+    }
+}
+
+machine rotl64_5(
+    value: u64
+) -> u64 {
+    ((value & 576460752303423487u64) << 5u64) | (value >> 59u64)
+}
+
+// Mirrors `LogicalTable::hash_logical` 1:1.
+public machine hash_logical(
+    kind: LogicalKind,
+    children: @[u32]
+) -> u64 {
+    let seed: u64 = match kind {
+        LogicalKind::Conjunction -> LOGICAL_HASH_SEED_CONJ,
+        LogicalKind::Disjunction -> LOGICAL_HASH_SEED_DISJ,
+        LogicalKind::Implication -> LOGICAL_HASH_SEED_IMPL
+    };
+    let init: u64 = seed ^ (children.length *% LOGICAL_HASH_MIX);
+    let mixed: u64 = mix_children(children, 0u64, init);
+    mixed ^ (mixed >> 32u64)
+
+    machine mix_children(
+        children: @[u32],
+        idx: u64,
+        h: u64
+    ) -> u64
+        requires idx <= children.length
+        terminates by children.length - idx
+    {
+        transition idx < children.length {
+            true -> {
+                let stepped: u64 = (rotl64_5(h) ^ (children[idx] as u64)) *% LOGICAL_HASH_MIX;
+                mix_children(children, idx + 1u64, stepped)
+            },
+            _ -> h
+        }
+    }
+}
+
+public machine logical_table_new(
+) -> LogicalTable {
+    zero_value::<LogicalTable>()
+}
+
+public machine logical_table_intern_atom(
+    table: @mutable LogicalTable,
+    atom_id: u32
+) -> LogicalInternResult {
+    let limit: u64 = match table.atom_len <= LOGICAL_KEY_CAP {
+        true -> table.atom_len,
+        false -> LOGICAL_KEY_CAP
+    };
+    let found: LogicalInternResult = find_atom(@table.atom_ids[..], @table.atom_keys[..], limit, atom_id, 0u64);
+    match found.existed {
+        true -> found,
+        false ->
+            match table.atom_len >= LOGICAL_KEY_CAP || (table.next_key as u64) >= LOGICAL_KEY_CAP {
+                true -> LogicalInternResult { status: LOGICAL_ERR_TABLE_FULL, key: 0u32, existed: false },
+                false -> {
+                    let key: u32 = table.next_key;
+                    let slot: u64 = table.atom_len;
+                    table.atom_ids[slot] = atom_id;
+                    table.atom_keys[slot] = key;
+                    table.atom_len = slot + 1u64;
+                    table.term_present[key as u64] = false;
+                    table.term_handles[key as u64] = 0u32;
+                    table.next_key = key + 1u32;
+                    LogicalInternResult { status: LOGICAL_OK, key: key, existed: false }
+                }
+            }
+    }
+
+    machine find_atom(
+        ids: @[u32],
+        keys: @[u32],
+        limit: u64,
+        atom_id: u32,
+        idx: u64
+    ) -> LogicalInternResult
+        requires limit <= ids.length && limit <= keys.length && idx <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            true ->
+                match ids[idx] == atom_id {
+                    true -> LogicalInternResult { status: LOGICAL_OK, key: keys[idx], existed: true },
+                    false -> find_atom(ids, keys, limit, atom_id, idx + 1u64)
+                },
+            _ -> LogicalInternResult { status: LOGICAL_OK, key: 0u32, existed: false }
+        }
+    }
+}
+
+machine pool_slice_equals(
+    pool: @[u32],
+    start: u64,
+    children: @[u32],
+    idx: u64
+) -> bool
+    requires start <= pool.length
+    requires children.length <= pool.length - start
+    requires idx <= children.length
+    terminates by children.length - idx
+{
+    transition idx < children.length {
+        true ->
+            match pool[start + idx] == children[idx] {
+                true -> pool_slice_equals(pool, start, children, idx + 1u64),
+                false -> false
+            },
+        _ -> true
+    }
+}
+
+machine copy_to_pool(
+    pool: @mutable [u32],
+    dst_start: u64,
+    children: @[u32],
+    idx: u64
+)
+    requires dst_start <= pool.length
+    requires children.length <= pool.length - dst_start
+    requires idx <= children.length
+    terminates by children.length - idx
+{
+    transition idx < children.length {
+        true -> {
+            pool[dst_start + idx] = children[idx];
+            copy_to_pool(pool, dst_start, children, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+// Mirrors `LogicalTable::intern_logical` with exact open-addressed linear probing.
+public machine logical_table_intern_logical(
+    table: @mutable LogicalTable,
+    kind: LogicalKind,
+    children: @[u32]
+) -> LogicalInternResult {
+    let valid_arity: bool = match kind {
+        LogicalKind::Implication -> children.length == 2u64,
+        _ -> children.length >= 2u64
+    };
+    match valid_arity {
+        false -> LogicalInternResult { status: LOGICAL_ERR_ARITY, key: 0u32, existed: false },
+        true -> {
+            let hash: u64 = hash_logical(kind, children);
+            let start_slot: u64 = hash & LOGICAL_BUCKET_MASK;
+            probe(table, kind, children, hash, start_slot, LOGICAL_BUCKET_CAP)
+        }
+    }
+
+    machine probe(
+        table: @mutable LogicalTable,
+        kind: LogicalKind,
+        children: @[u32],
+        hash: u64,
+        slot: u64,
+        rem: u64
+    ) -> LogicalInternResult
+        requires slot < LOGICAL_BUCKET_CAP
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let bucket: u32 = table.logical_buckets[slot];
+                match bucket == 0u32 {
+                    true ->
+                        match table.logical_len >= LOGICAL_ENTRY_CAP || (table.next_key as u64) >= LOGICAL_KEY_CAP || table.key_pool_len > LOGICAL_POOL_CAP
+                                || children.length > LOGICAL_POOL_CAP - table.key_pool_len {
+                            true -> LogicalInternResult { status: LOGICAL_ERR_TABLE_FULL, key: 0u32, existed: false },
+                            false -> {
+                                let key: u32 = table.next_key;
+                                let pool_start: u64 = table.key_pool_len;
+                                copy_to_pool(@mutable table.key_pool[..], pool_start, children, 0u64);
+                                table.key_pool_len = pool_start + children.length;
+                                let e_idx: u64 = table.logical_len;
+                                table.logical_entries[e_idx] = LogicalEntry {
+                                    hash: hash,
+                                    kind: kind,
+                                    start: pool_start as u32,
+                                    len: children.length as u32,
+                                    key: key
+                                };
+                                table.logical_len = e_idx + 1u64;
+                                table.logical_buckets[slot] = (e_idx + 1u64) as u32;
+                                table.term_present[key as u64] = false;
+                                table.term_handles[key as u64] = 0u32;
+                                table.next_key = key + 1u32;
+                                LogicalInternResult { status: LOGICAL_OK, key: key, existed: false }
+                            }
+                        },
+                    false -> {
+                        let e_idx: u64 = (bucket - 1u32) as u64;
+                        match e_idx < LOGICAL_ENTRY_CAP {
+                            true -> {
+                                let entry: LogicalEntry = table.logical_entries[e_idx];
+                                let e_start: u64 = entry.start as u64;
+                                let e_len: u64 = entry.len as u64;
+                                match entry.hash == hash && logical_kind_eq(entry.kind, kind) && e_len == children.length && e_start <= LOGICAL_POOL_CAP
+                                        && children.length <= LOGICAL_POOL_CAP - e_start {
+                                    true ->
+                                        match pool_slice_equals(@table.key_pool[..], e_start, children, 0u64) {
+                                            true -> LogicalInternResult { status: LOGICAL_OK, key: entry.key, existed: true },
+                                            false -> probe(table, kind, children, hash, (slot + 1u64) & LOGICAL_BUCKET_MASK, rem - 1u64)
+                                        },
+                                    false -> probe(table, kind, children, hash, (slot + 1u64) & LOGICAL_BUCKET_MASK, rem - 1u64)
+                                }
+                            },
+                            false -> LogicalInternResult { status: LOGICAL_ERR_TABLE_FULL, key: 0u32, existed: false }
+                        }
+                    }
+                }
+            },
+            _ -> LogicalInternResult { status: LOGICAL_ERR_TABLE_FULL, key: 0u32, existed: false }
+        }
+    }
+}
+
+public machine logical_table_get_term(
+    table: @LogicalTable,
+    syntax_key: u32
+) -> LogicalTermLookup {
+    let idx: u64 = syntax_key as u64;
+    match idx < LOGICAL_KEY_CAP && table.term_present[idx] {
+        true -> LogicalTermLookup { found: true, term: table.term_handles[idx] },
+        false -> LogicalTermLookup { found: false, term: 0u32 }
+    }
+}
+
+public machine logical_table_publish_term(
+    table: @mutable LogicalTable,
+    syntax_key: u32,
+    term_handle: u32
+) -> bool {
+    let idx: u64 = syntax_key as u64;
+    match idx < LOGICAL_KEY_CAP {
+        true ->
+            match table.term_present[idx] {
+                true -> table.term_handles[idx] == term_handle,
+                false -> {
+                    table.term_present[idx] = true;
+                    table.term_handles[idx] = term_handle;
+                    true
+                }
+            },
+        false -> false
+    }
+}
+
+// Iterative explicit-stack postorder proposition denotation over a flat DAG,
+// mirroring `logical.rs::denote` with hash-consed `LogicalTable` deduplication.
+public machine denote_logical_dag(
+    table: @mutable LogicalTable,
+    nodes: @[LogicalPropNode],
+    edges: @[u32],
+    root_node: u32,
+    next_term_id: u32,
+    budget: u64
+) -> LogicalDenoteResult {
+    match (root_node as u64) >= nodes.length {
+        true -> LogicalDenoteResult {
+                status: LOGICAL_ERR_INVALID_NODE,
+                root_key: 0u32,
+                root_term: 0u32,
+                cache_hits: 0u64,
+                synthesized_count: 0u64
+            },
+        false -> {
+            mutable work_is_close: [bool; 64] = zero_value::<[bool; 64]>();
+            mutable work_arg0: [u32; 64] = zero_value::<[u32; 64]>();
+            mutable work_arg1: [u32; 64] = zero_value::<[u32; 64]>();
+            mutable val_keys: [u32; 64] = zero_value::<[u32; 64]>();
+            mutable val_terms: [u32; 64] = zero_value::<[u32; 64]>();
+            work_is_close[0u64] = false;
+            work_arg0[0u64] = root_node;
+            step(
+                table,
+                nodes,
+                edges,
+                @mutable work_is_close[..],
+                @mutable work_arg0[..],
+                @mutable work_arg1[..],
+                1u64,
+                @mutable val_keys[..],
+                @mutable val_terms[..],
+                0u64,
+                next_term_id,
+                0u64,
+                0u64,
+                budget
+            )
+        }
+    }
+
+    machine push_children_rev(
+        edges: @[u32],
+        start: u64,
+        end_offset: u64,
+        work_is_close: @mutable [bool],
+        work_arg0: @mutable [u32],
+        work_arg1: @mutable [u32],
+        wsp: u64
+    ) -> u64
+        requires start <= end_offset && end_offset <= edges.length
+        requires work_is_close.length == 64u64 && work_arg0.length == 64u64 && work_arg1.length == 64u64
+        requires wsp <= 64u64
+        ensures result <= 65u64
+        terminates by end_offset - start
+    {
+        transition start < end_offset {
+            true ->
+                match wsp >= 64u64 {
+                    true -> 65u64,
+                    false -> {
+                        let prev_end: u64 = end_offset - 1u64;
+                        work_is_close[wsp] = false;
+                        work_arg0[wsp] = edges[prev_end];
+                        work_arg1[wsp] = 0u32;
+                        push_children_rev(edges, start, prev_end, work_is_close, work_arg0, work_arg1, wsp + 1u64)
+                    }
+                },
+            _ -> wsp
+        }
+    }
+
+    machine copy_val_slice(
+        src: @[u32],
+        src_start: u64,
+        dst: @mutable [u32],
+        count: u64,
+        idx: u64
+    )
+        requires src_start <= src.length && count <= src.length - src_start
+        requires count <= dst.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            true -> {
+                dst[idx] = src[src_start + idx];
+                copy_val_slice(src, src_start, dst, count, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine step(
+        table: @mutable LogicalTable,
+        nodes: @[LogicalPropNode],
+        edges: @[u32],
+        work_is_close: @mutable [bool],
+        work_arg0: @mutable [u32],
+        work_arg1: @mutable [u32],
+        wsp: u64,
+        val_keys: @mutable [u32],
+        val_terms: @mutable [u32],
+        vsp: u64,
+        next_tid: u32,
+        hits: u64,
+        synth: u64,
+        rem: u64
+    ) -> LogicalDenoteResult
+        requires work_is_close.length == 64u64 && work_arg0.length == 64u64 && work_arg1.length == 64u64
+        requires val_keys.length == 64u64 && val_terms.length == 64u64
+        requires wsp <= 64u64 && vsp <= 64u64
+        terminates by rem
+    {
+        transition wsp == 0u64 {
+            true ->
+                match vsp == 1u64 {
+                    true ->
+                        LogicalDenoteResult {
+                            status: LOGICAL_OK,
+                            root_key: val_keys[0u64],
+                            root_term: val_terms[0u64],
+                            cache_hits: hits,
+                            synthesized_count: synth
+                        },
+                    false ->
+                        LogicalDenoteResult {
+                            status: LOGICAL_ERR_INVALID_NODE,
+                            root_key: 0u32,
+                            root_term: 0u32,
+                            cache_hits: hits,
+                            synthesized_count: synth
+                        }
+                },
+            false ->
+                match rem == 0u64 {
+                    true -> LogicalDenoteResult {
+                            status: LOGICAL_ERR_BUDGET,
+                            root_key: 0u32,
+                            root_term: 0u32,
+                            cache_hits: hits,
+                            synthesized_count: synth
+                        },
+                    false -> {
+                        let top: u64 = wsp - 1u64;
+                        let is_close: bool = work_is_close[top];
+                        let a0: u32 = work_arg0[top];
+                        let a1: u32 = work_arg1[top];
+                        match is_close {
+                            false -> {
+                                let n_idx: u64 = a0 as u64;
+                                match n_idx >= nodes.length {
+                                    true ->
+                                        LogicalDenoteResult {
+                                            status: LOGICAL_ERR_INVALID_NODE,
+                                            root_key: 0u32,
+                                            root_term: 0u32,
+                                            cache_hits: hits,
+                                            synthesized_count: synth
+                                        },
+                                    false -> {
+                                        let node: LogicalPropNode = nodes[n_idx];
+                                        match node.node_kind == 0u8 {
+                                            true -> {
+                                                let ir: LogicalInternResult = logical_table_intern_atom(table, node.atom_id);
+                                                match ir.status == LOGICAL_OK && vsp < 64u64 {
+                                                    true -> {
+                                                        let lk: LogicalTermLookup = logical_table_get_term(table, ir.key);
+                                                        match lk.found {
+                                                            true -> {
+                                                                val_keys[vsp] = ir.key;
+                                                                val_terms[vsp] = lk.term;
+                                                                step(
+                                                                    table,
+                                                                    nodes,
+                                                                    edges,
+                                                                    work_is_close,
+                                                                    work_arg0,
+                                                                    work_arg1,
+                                                                    top,
+                                                                    val_keys,
+                                                                    val_terms,
+                                                                    vsp + 1u64,
+                                                                    next_tid,
+                                                                    hits +% 1u64,
+                                                                    synth,
+                                                                    rem - 1u64
+                                                                )
+                                                            },
+                                                            false ->
+                                                                match next_tid < 4294967295u32 {
+                                                                    true -> {
+                                                                        _ = logical_table_publish_term(table, ir.key, next_tid);
+                                                                        val_keys[vsp] = ir.key;
+                                                                        val_terms[vsp] = next_tid;
+                                                                        step(
+                                                                            table,
+                                                                            nodes,
+                                                                            edges,
+                                                                            work_is_close,
+                                                                            work_arg0,
+                                                                            work_arg1,
+                                                                            top,
+                                                                            val_keys,
+                                                                            val_terms,
+                                                                            vsp + 1u64,
+                                                                            next_tid + 1u32,
+                                                                            hits,
+                                                                            synth +% 1u64,
+                                                                            rem - 1u64
+                                                                        )
+                                                                    },
+                                                                    false ->
+                                                                        LogicalDenoteResult {
+                                                                            status: LOGICAL_ERR_TABLE_FULL,
+                                                                            root_key: 0u32,
+                                                                            root_term: 0u32,
+                                                                            cache_hits: hits,
+                                                                            synthesized_count: synth
+                                                                        }
+                                                                }
+                                                        }
+                                                    },
+                                                    false ->
+                                                        LogicalDenoteResult {
+                                                            status: LOGICAL_ERR_TABLE_FULL,
+                                                            root_key: 0u32,
+                                                            root_term: 0u32,
+                                                            cache_hits: hits,
+                                                            synthesized_count: synth
+                                                        }
+                                                }
+                                            },
+                                            false -> {
+                                                let c_start: u64 = node.child_start as u64;
+                                                let c_count: u64 = node.child_count as u64;
+                                                let valid_kind: bool = node.node_kind == 1u8 || node.node_kind == 2u8 || node.node_kind == 3u8;
+                                                let valid_arity: bool = match node.node_kind == 3u8 {
+                                                    true -> c_count == 2u64,
+                                                    false -> c_count >= 2u64 && c_count <= 16u64
+                                                };
+                                                match valid_kind && valid_arity && c_start <= edges.length && c_count <= edges.length - c_start {
+                                                    true -> {
+                                                        work_is_close[top] = true;
+                                                        work_arg0[top] = node.node_kind as u32;
+                                                        work_arg1[top] = node.child_count;
+                                                        let next_wsp: u64 = push_children_rev(
+                                                            edges,
+                                                            c_start,
+                                                            c_start + c_count,
+                                                            work_is_close,
+                                                            work_arg0,
+                                                            work_arg1,
+                                                            top + 1u64
+                                                        );
+                                                        match next_wsp <= 64u64 {
+                                                            true ->
+                                                                step(
+                                                                    table,
+                                                                    nodes,
+                                                                    edges,
+                                                                    work_is_close,
+                                                                    work_arg0,
+                                                                    work_arg1,
+                                                                    next_wsp,
+                                                                    val_keys,
+                                                                    val_terms,
+                                                                    vsp,
+                                                                    next_tid,
+                                                                    hits,
+                                                                    synth,
+                                                                    rem - 1u64
+                                                                ),
+                                                            false ->
+                                                                LogicalDenoteResult {
+                                                                    status: LOGICAL_ERR_TABLE_FULL,
+                                                                    root_key: 0u32,
+                                                                    root_term: 0u32,
+                                                                    cache_hits: hits,
+                                                                    synthesized_count: synth
+                                                                }
+                                                        }
+                                                    },
+                                                    false ->
+                                                        LogicalDenoteResult {
+                                                            status: LOGICAL_ERR_ARITY,
+                                                            root_key: 0u32,
+                                                            root_term: 0u32,
+                                                            cache_hits: hits,
+                                                            synthesized_count: synth
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            true -> {
+                                let cnt: u64 = a1 as u64;
+                                match cnt <= vsp && cnt <= 16u64 && cnt >= 2u64 {
+                                    true -> {
+                                        let base_vsp: u64 = vsp - cnt;
+                                        mutable child_keys: [u32; 16] = zero_value::<[u32; 16]>();
+                                        copy_val_slice(@val_keys[..], base_vsp, @mutable child_keys[..], cnt, 0u64);
+                                        let lkind: LogicalKind = match a0 {
+                                            1u32 -> LogicalKind::Conjunction,
+                                            2u32 -> LogicalKind::Disjunction,
+                                            _ -> LogicalKind::Implication
+                                        };
+                                        let ir: LogicalInternResult = logical_table_intern_logical(table, lkind, @child_keys[0u64..cnt]);
+                                        match ir.status == LOGICAL_OK && base_vsp < 64u64 {
+                                            true -> {
+                                                let lk: LogicalTermLookup = logical_table_get_term(table, ir.key);
+                                                match lk.found {
+                                                    true -> {
+                                                        val_keys[base_vsp] = ir.key;
+                                                        val_terms[base_vsp] = lk.term;
+                                                        step(
+                                                            table,
+                                                            nodes,
+                                                            edges,
+                                                            work_is_close,
+                                                            work_arg0,
+                                                            work_arg1,
+                                                            top,
+                                                            val_keys,
+                                                            val_terms,
+                                                            base_vsp + 1u64,
+                                                            next_tid,
+                                                            hits +% 1u64,
+                                                            synth,
+                                                            rem - 1u64
+                                                        )
+                                                    },
+                                                    false ->
+                                                        match next_tid < 4294967295u32 {
+                                                            true -> {
+                                                                _ = logical_table_publish_term(table, ir.key, next_tid);
+                                                                val_keys[base_vsp] = ir.key;
+                                                                val_terms[base_vsp] = next_tid;
+                                                                step(
+                                                                    table,
+                                                                    nodes,
+                                                                    edges,
+                                                                    work_is_close,
+                                                                    work_arg0,
+                                                                    work_arg1,
+                                                                    top,
+                                                                    val_keys,
+                                                                    val_terms,
+                                                                    base_vsp + 1u64,
+                                                                    next_tid + 1u32,
+                                                                    hits,
+                                                                    synth +% 1u64,
+                                                                    rem - 1u64
+                                                                )
+                                                            },
+                                                            false ->
+                                                                LogicalDenoteResult {
+                                                                    status: LOGICAL_ERR_TABLE_FULL,
+                                                                    root_key: 0u32,
+                                                                    root_term: 0u32,
+                                                                    cache_hits: hits,
+                                                                    synthesized_count: synth
+                                                                }
+                                                        }
+                                                }
+                                            },
+                                            false ->
+                                                LogicalDenoteResult {
+                                                    status: ir.status,
+                                                    root_key: 0u32,
+                                                    root_term: 0u32,
+                                                    cache_hits: hits,
+                                                    synthesized_count: synth
+                                                }
+                                        }
+                                    },
+                                    false ->
+                                        LogicalDenoteResult {
+                                            status: LOGICAL_ERR_ARITY,
+                                            root_key: 0u32,
+                                            root_term: 0u32,
+                                            cache_hits: hits,
+                                            synthesized_count: synth
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// =========================================================================
+// Boolean `Two` Evaluator, Neutral Atom Check & Complement Matching (`booleans.rs`)
+// =========================================================================
+
+// Mirrors `Denotation::neutral_atom_is_two`: unwinds `Apply` spine, verifies
+// head declaration is an assumption or int/ieee comparison returning `Two`.
+public machine neutral_atom_is_two(
+    nodes: @[BoolTermNode],
+    decls: @[BoolDeclSpec],
+    two_handle: u32,
+    atom: u32
+) -> bool {
+    unwind(nodes, decls, two_handle, atom, 64u64)
+
+    machine peel_pis(
+        nodes: @[BoolTermNode],
+        two_handle: u32,
+        ty: u32,
+        apps: u64
+    ) -> bool
+        terminates by apps
+    {
+        transition apps > 0u64 {
+            true -> {
+                let idx: u64 = ty as u64;
+                match idx < nodes.length && nodes[idx].tag == BTERM_PI {
+                    true -> peel_pis(nodes, two_handle, nodes[idx].c1, apps - 1u64),
+                    false -> false
+                }
+            },
+            _ -> ty == two_handle
+        }
+    }
+
+    machine unwind(
+        nodes: @[BoolTermNode],
+        decls: @[BoolDeclSpec],
+        two_handle: u32,
+        cur: u32,
+        rem: u64
+    ) -> bool
+        requires rem <= 64u64
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let idx: u64 = cur as u64;
+                match idx < nodes.length {
+                    true -> {
+                        let n: BoolTermNode = nodes[idx];
+                        match n.tag {
+                            5u8 -> unwind(nodes, decls, two_handle, n.c0, rem - 1u64),
+                            3u8 -> {
+                                let d_idx: u64 = n.payload as u64;
+                                match d_idx < decls.length {
+                                    true -> {
+                                        let d: BoolDeclSpec = decls[d_idx];
+                                        match d.is_assumption || d.is_int_cmp || d.is_ieee_cmp {
+                                            true -> peel_pis(nodes, two_handle, d.type_handle, 64u64 - rem),
+                                            false -> false
+                                        }
+                                    },
+                                    false -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    },
+                    false -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Mirrors `Denotation::boolean_eval` + `boolean_function_head` over flat `BoolTermNode`s
+// using an explicit continuation stack (pure tail recursion, zero heap allocation),
+// including direct beta-evaluation of the binary `boolean_equality` definition `(a == b)`
+// and `CaseTwo` scrutinee reduction.
+public machine boolean_eval(
+    nodes: @[BoolTermNode],
+    decls: @[BoolDeclSpec],
+    two_handle: u32,
+    term: u32,
+    budget: u64
+) -> BooleanEvalResult {
+    // Continuation tags:
+    // 0 = CaseTwo { cont_a: zero_branch, cont_b: one_branch }
+    // 1 = BoolEqLhs { cont_a: rhs }
+    // 2 = NegateResult
+    mutable cont_kind: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable cont_a: [u32; 32] = zero_value::<[u32; 32]>();
+    mutable cont_b: [u32; 32] = zero_value::<[u32; 32]>();
+    eval_step(nodes, decls, two_handle, true, term, false, @mutable cont_kind[..], @mutable cont_a[..], @mutable cont_b[..], 0u64, budget)
+
+    machine eval_step(
+        nodes: @[BoolTermNode],
+        decls: @[BoolDeclSpec],
+        two_handle: u32,
+        evaluating: bool,
+        cur: u32,
+        lit_val: bool,
+        cont_kind: @mutable [u8],
+        cont_a: @mutable [u32],
+        cont_b: @mutable [u32],
+        csp: u64,
+        rem: u64
+    ) -> BooleanEvalResult
+        requires cont_kind.length == 32u64 && cont_a.length == 32u64 && cont_b.length == 32u64
+        requires csp <= 32u64
+        terminates by rem
+    {
+        transition rem == 0u64 {
+            true -> BooleanEvalResult {
+                    kind: BooleanEvalKind::Unsupported,
+                    blocked_handle: 0u32,
+                    remaining_budget: 0u64
+                },
+            false ->
+                match evaluating {
+                    false ->
+                        match csp == 0u64 {
+                            true ->
+                                match lit_val {
+                                    true -> BooleanEvalResult {
+                                            kind: BooleanEvalKind::LiteralTrue,
+                                            blocked_handle: 0u32,
+                                            remaining_budget: rem
+                                        },
+                                    false -> BooleanEvalResult {
+                                            kind: BooleanEvalKind::LiteralFalse,
+                                            blocked_handle: 0u32,
+                                            remaining_budget: rem
+                                        }
+                                },
+                            false -> {
+                                let top: u64 = csp - 1u64;
+                                let ck: u8 = cont_kind[top];
+                                let ca: u32 = cont_a[top];
+                                let cb: u32 = cont_b[top];
+                                match ck {
+                                    0u8 -> {
+                                        let next_term: u32 = match lit_val {
+                                            true -> cb,
+                                            false -> ca
+                                        };
+                                        eval_step(nodes, decls, two_handle, true, next_term, false, cont_kind, cont_a, cont_b, top, rem - 1u64)
+                                    },
+                                    1u8 ->
+                                        match lit_val {
+                                            true -> eval_step(nodes, decls, two_handle, true, ca, false, cont_kind, cont_a, cont_b, top, rem - 1u64),
+                                            false -> {
+                                                cont_kind[top] = 2u8;
+                                                eval_step(nodes, decls, two_handle, true, ca, false, cont_kind, cont_a, cont_b, top + 1u64, rem - 1u64)
+                                            }
+                                        },
+                                    _ -> eval_step(nodes, decls, two_handle, false, 0u32, !lit_val, cont_kind, cont_a, cont_b, top, rem - 1u64)
+                                }
+                            }
+                        },
+                    true -> {
+                        let idx: u64 = cur as u64;
+                        match idx < nodes.length {
+                            true -> {
+                                let n: BoolTermNode = nodes[idx];
+                                match n.tag {
+                                    1u8 -> eval_step(nodes, decls, two_handle, false, 0u32, false, cont_kind, cont_a, cont_b, csp, rem - 1u64),
+                                    2u8 -> eval_step(nodes, decls, two_handle, false, 0u32, true, cont_kind, cont_a, cont_b, csp, rem - 1u64),
+                                    3u8 -> {
+                                        let d_idx: u64 = n.payload as u64;
+                                        match d_idx < decls.length {
+                                            true -> {
+                                                let d: BoolDeclSpec = decls[d_idx];
+                                                match d.is_assumption && d.type_handle == two_handle {
+                                                    true ->
+                                                        BooleanEvalResult {
+                                                            kind: BooleanEvalKind::Blocked,
+                                                            blocked_handle: cur,
+                                                            remaining_budget: rem - 1u64
+                                                        },
+                                                    false ->
+                                                        BooleanEvalResult {
+                                                            kind: BooleanEvalKind::Unsupported,
+                                                            blocked_handle: 0u32,
+                                                            remaining_budget: rem - 1u64
+                                                        }
+                                                }
+                                            },
+                                            false ->
+                                                BooleanEvalResult {
+                                                    kind: BooleanEvalKind::Unsupported,
+                                                    blocked_handle: 0u32,
+                                                    remaining_budget: rem - 1u64
+                                                }
+                                        }
+                                    },
+                                    10u8 ->
+                                        match csp < 32u64 {
+                                            true -> {
+                                                cont_kind[csp] = 0u8;
+                                                cont_a[csp] = n.c1;
+                                                cont_b[csp] = n.c2;
+                                                eval_step(nodes, decls, two_handle, true, n.c3, false, cont_kind, cont_a, cont_b, csp + 1u64, rem - 1u64)
+                                            },
+                                            false ->
+                                                BooleanEvalResult {
+                                                    kind: BooleanEvalKind::Unsupported,
+                                                    blocked_handle: 0u32,
+                                                    remaining_budget: rem - 1u64
+                                                }
+                                        },
+                                    5u8 -> {
+                                        let fn_idx: u64 = n.c0 as u64;
+                                        let is_bool_eq: bool = match fn_idx < nodes.length && nodes[fn_idx].tag == BTERM_APPLY {
+                                            true -> {
+                                                let inner_fn: u64 = nodes[fn_idx].c0 as u64;
+                                                match inner_fn < nodes.length && nodes[inner_fn].tag == BTERM_CONSTANT {
+                                                    true -> {
+                                                        let d_idx: u64 = nodes[inner_fn].payload as u64;
+                                                        d_idx < decls.length && decls[d_idx].is_bool_eq_def
+                                                    },
+                                                    false -> false
+                                                }
+                                            },
+                                            false -> false
+                                        };
+                                        match is_bool_eq && fn_idx < nodes.length {
+                                            true ->
+                                                match csp < 32u64 {
+                                                    true -> {
+                                                        cont_kind[csp] = 1u8;
+                                                        cont_a[csp] = n.c1;
+                                                        cont_b[csp] = 0u32;
+                                                        eval_step(
+                                                            nodes,
+                                                            decls,
+                                                            two_handle,
+                                                            true,
+                                                            nodes[fn_idx].c1,
+                                                            false,
+                                                            cont_kind,
+                                                            cont_a,
+                                                            cont_b,
+                                                            csp + 1u64,
+                                                            rem - 1u64
+                                                        )
+                                                    },
+                                                    false ->
+                                                        BooleanEvalResult {
+                                                            kind: BooleanEvalKind::Unsupported,
+                                                            blocked_handle: 0u32,
+                                                            remaining_budget: rem - 1u64
+                                                        }
+                                                },
+                                            false ->
+                                                match neutral_atom_is_two(nodes, decls, two_handle, cur) {
+                                                    true ->
+                                                        BooleanEvalResult {
+                                                            kind: BooleanEvalKind::Blocked,
+                                                            blocked_handle: cur,
+                                                            remaining_budget: rem - 1u64
+                                                        },
+                                                    false ->
+                                                        BooleanEvalResult {
+                                                            kind: BooleanEvalKind::Unsupported,
+                                                            blocked_handle: 0u32,
+                                                            remaining_budget: rem - 1u64
+                                                        }
+                                                }
+                                        }
+                                    },
+                                    _ -> BooleanEvalResult {
+                                            kind: BooleanEvalKind::Unsupported,
+                                            blocked_handle: 0u32,
+                                            remaining_budget: rem - 1u64
+                                        }
+                                }
+                            },
+                            false -> BooleanEvalResult {
+                                    kind: BooleanEvalKind::Unsupported,
+                                    blocked_handle: 0u32,
+                                    remaining_budget: rem - 1u64
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// Mirrors `Denotation::first_boolean_atom`: checks `boolean_eval` -> `Blocked(a)` with
+// `neutral_atom_is_two(a)`, else searches subterms in Rust's exact priority order.
+public machine first_boolean_atom(
+    nodes: @[BoolTermNode],
+    decls: @[BoolDeclSpec],
+    two_handle: u32,
+    term: u32,
+    budget: u64
+) -> FirstAtomResult {
+    mutable stack: [u32; 64] = zero_value::<[u32; 64]>();
+    stack[0u64] = term;
+    search(nodes, decls, two_handle, @mutable stack[..], 1u64, budget)
+
+    machine search(
+        nodes: @[BoolTermNode],
+        decls: @[BoolDeclSpec],
+        two_handle: u32,
+        stack: @mutable [u32],
+        sp: u64,
+        rem: u64
+    ) -> FirstAtomResult
+        requires stack.length == 64u64 && sp <= 64u64
+        terminates by rem
+    {
+        transition sp > 0u64 && rem > 0u64 {
+            true -> {
+                let top: u64 = sp - 1u64;
+                let cur: u32 = stack[top];
+                let ev: BooleanEvalResult = boolean_eval(nodes, decls, two_handle, cur, rem);
+                let is_blocked: bool = match ev.kind {
+                    BooleanEvalKind::Blocked -> neutral_atom_is_two(nodes, decls, two_handle, ev.blocked_handle),
+                    _ -> false
+                };
+                match is_blocked {
+                    true -> FirstAtomResult {
+                            found: true,
+                            atom_handle: ev.blocked_handle,
+                            remaining_budget: ev.remaining_budget
+                        },
+                    false -> {
+                        let next_rem: u64 = match ev.remaining_budget < rem {
+                            true -> ev.remaining_budget,
+                            false -> rem - 1u64
+                        };
+                        let idx: u64 = cur as u64;
+                        match idx < nodes.length {
+                            true -> {
+                                let n: BoolTermNode = nodes[idx];
+                                match n.tag {
+                                    5u8 ->
+                                        match top <= 62u64 {
+                                            true -> {
+                                                // Priority: function, then argument -> push reverse.
+                                                stack[top] = n.c1;
+                                                stack[top + 1u64] = n.c0;
+                                                search(nodes, decls, two_handle, stack, top + 2u64, next_rem)
+                                            },
+                                            false -> search(nodes, decls, two_handle, stack, top, next_rem)
+                                        },
+                                    9u8 ->
+                                        match top <= 61u64 {
+                                            true -> {
+                                                // Id { c0: ty, c1: left, c2: right } -> priority: left, right, ty.
+                                                stack[top] = n.c0;
+                                                stack[top + 1u64] = n.c2;
+                                                stack[top + 2u64] = n.c1;
+                                                search(nodes, decls, two_handle, stack, top + 3u64, next_rem)
+                                            },
+                                            false -> search(nodes, decls, two_handle, stack, top, next_rem)
+                                        },
+                                    6u8 ->
+                                        match top <= 62u64 {
+                                            true -> {
+                                                stack[top] = n.c1;
+                                                stack[top + 1u64] = n.c0;
+                                                search(nodes, decls, two_handle, stack, top + 2u64, next_rem)
+                                            },
+                                            false -> search(nodes, decls, two_handle, stack, top, next_rem)
+                                        },
+                                    7u8 ->
+                                        match top <= 62u64 {
+                                            true -> {
+                                                stack[top] = n.c1;
+                                                stack[top + 1u64] = n.c0;
+                                                search(nodes, decls, two_handle, stack, top + 2u64, next_rem)
+                                            },
+                                            false -> search(nodes, decls, two_handle, stack, top, next_rem)
+                                        },
+                                    8u8 ->
+                                        match top <= 62u64 {
+                                            true -> {
+                                                stack[top] = n.c1;
+                                                stack[top + 1u64] = n.c0;
+                                                search(nodes, decls, two_handle, stack, top + 2u64, next_rem)
+                                            },
+                                            false -> search(nodes, decls, two_handle, stack, top, next_rem)
+                                        },
+                                    10u8 ->
+                                        match top <= 60u64 {
+                                            true -> {
+                                                // CaseTwo -> priority: scrutinee(c3), zero(c1), one(c2), motive(c0).
+                                                stack[top] = n.c0;
+                                                stack[top + 1u64] = n.c2;
+                                                stack[top + 2u64] = n.c1;
+                                                stack[top + 3u64] = n.c3;
+                                                search(nodes, decls, two_handle, stack, top + 4u64, next_rem)
+                                            },
+                                            false -> search(nodes, decls, two_handle, stack, top, next_rem)
+                                        },
+                                    _ -> search(nodes, decls, two_handle, stack, top, next_rem)
+                                }
+                            },
+                            false -> search(nodes, decls, two_handle, stack, top, next_rem)
+                        }
+                    }
+                }
+            },
+            _ -> FirstAtomResult { found: false, atom_handle: 0u32, remaining_budget: rem }
+        }
+    }
+}
+
+// Mirrors `Denotation::boolean_negation_to_complement` pattern recognition:
+// `prem = Pi(Id Two a b, Id Two 0 1)` and `goal = Id Two a (!b)`.
+public machine boolean_negation_complement_match(
+    nodes: @[BoolTermNode],
+    two_handle: u32,
+    two_zero_handle: u32,
+    two_one_handle: u32,
+    prem_handle: u32,
+    goal_handle: u32
+) -> ComplementMatchResult {
+    let p_idx: u64 = prem_handle as u64;
+    let g_idx: u64 = goal_handle as u64;
+    match p_idx < nodes.length && g_idx < nodes.length {
+        true -> {
+            let p: BoolTermNode = nodes[p_idx];
+            let g: BoolTermNode = nodes[g_idx];
+            match p.tag == BTERM_PI && g.tag == BTERM_ID && g.c0 == two_handle {
+                true -> {
+                    let dom_idx: u64 = p.c0 as u64;
+                    let cod_idx: u64 = p.c1 as u64;
+                    match dom_idx < nodes.length && cod_idx < nodes.length {
+                        true -> {
+                            let dom: BoolTermNode = nodes[dom_idx];
+                            let cod: BoolTermNode = nodes[cod_idx];
+                            let cod_is_false: bool = cod.tag == BTERM_ID && cod.c0 == two_handle && cod.c1 == two_zero_handle && cod.c2 == two_one_handle;
+                            let dom_matches: bool = dom.tag == BTERM_ID && dom.c0 == two_handle && dom.c1 == g.c1;
+                            match cod_is_false && dom_matches {
+                                true -> {
+                                    let neg_true: bool = dom.c2 == two_one_handle && g.c2 == two_zero_handle;
+                                    let neg_false: bool = dom.c2 == two_zero_handle && g.c2 == two_one_handle;
+                                    match neg_true || neg_false {
+                                        true -> ComplementMatchResult { matched: true, subject_handle: g.c1, negated_true: neg_true },
+                                        false -> ComplementMatchResult { matched: false, subject_handle: 0u32, negated_true: false }
+                                    }
+                                },
+                                false -> ComplementMatchResult { matched: false, subject_handle: 0u32, negated_true: false }
+                            }
+                        },
+                        false -> ComplementMatchResult { matched: false, subject_handle: 0u32, negated_true: false }
+                    }
+                },
+                false -> ComplementMatchResult { matched: false, subject_handle: 0u32, negated_true: false }
+            }
+        },
+        false -> ComplementMatchResult { matched: false, subject_handle: 0u32, negated_true: false }
+    }
+}

@@ -2,6 +2,7 @@ use flat_set_and_tier_scan.omg as fsts;
 use ieee_and_numerals.omg as ian;
 use transport_rewrite.omg as tr;
 use vocabulary_and_data_subjects.omg as vds;
+use logical_and_boolean_denotation.omg as lbd;
 
 public trait BoundedDenotationCoreTests {
     machine run()
@@ -426,4 +427,295 @@ public machine test_data_subjects_exhaustion_identity_and_theorem_bounds()
     require_true(|vds|::subject_carrier_bound_count(|vds|::SCALAR_CARRIER_INTEGER, false, true, true) == 2u32);
     require_true(|vds|::subject_carrier_bound_count(|vds|::SCALAR_CARRIER_INTEGER, true, true, true) == 1u32);
     require_true(|vds|::subject_carrier_bound_count(|vds|::SCALAR_CARRIER_BOOLEAN, false, true, true) == 0u32);
+}
+
+public machine test_logical_table_hashcons_and_dag_denote()
+    satisfies BoundedDenotationCoreTests::run
+    crashes? Trap
+{
+    mutable tbl: |lbd|::LogicalTable = |lbd|::logical_table_new();
+
+    // Hash distinguishes Conjunction vs Disjunction vs Implication on identical child keys.
+    let pair_keys: [u32; 2] = [1u32, 2u32];
+    let h_conj: u64 = |lbd|::hash_logical(|lbd|::LogicalKind::Conjunction, @pair_keys[..]);
+    let h_disj: u64 = |lbd|::hash_logical(|lbd|::LogicalKind::Disjunction, @pair_keys[..]);
+    let h_impl: u64 = |lbd|::hash_logical(|lbd|::LogicalKind::Implication, @pair_keys[..]);
+    require_true(h_conj != h_disj && h_conj != h_impl && h_disj != h_impl);
+
+    // Reject unary conjunction (< 2 children).
+    let single_key: [u32; 1] = [0u32];
+    require_true(|lbd|::logical_table_intern_logical(@mutable tbl, |lbd|::LogicalKind::Conjunction, @single_key[..]).status == |lbd|::LOGICAL_ERR_ARITY);
+
+    // Shared diamond DAG:
+    // 0: Atom(10)
+    // 1: Atom(20)
+    // 2: Conjunction(0, 1)
+    // 3: Conjunction(0, 1)  (structurally identical to 2 -> hash-cons cache hit!)
+    // 4: Implication(2, 3)
+    let nodes: [|lbd|::LogicalPropNode; 5] = [
+        |lbd|::LogicalPropNode {
+            node_kind: 0u8,
+            atom_id: 10u32,
+            child_start: 0u32,
+            child_count: 0u32
+        },
+        |lbd|::LogicalPropNode {
+            node_kind: 0u8,
+            atom_id: 20u32,
+            child_start: 0u32,
+            child_count: 0u32
+        },
+        |lbd|::LogicalPropNode {
+            node_kind: 1u8,
+            atom_id: 0u32,
+            child_start: 0u32,
+            child_count: 2u32
+        },
+        |lbd|::LogicalPropNode {
+            node_kind: 1u8,
+            atom_id: 0u32,
+            child_start: 0u32,
+            child_count: 2u32
+        },
+        |lbd|::LogicalPropNode {
+            node_kind: 3u8,
+            atom_id: 0u32,
+            child_start: 2u32,
+            child_count: 2u32
+        }
+    ];
+    let edges: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
+
+    let res: |lbd|::LogicalDenoteResult = |lbd|::denote_logical_dag(@mutable tbl, @nodes[..], @edges[..], 4u32, 100u32, 64u64);
+    require_true(res.status == |lbd|::LOGICAL_OK);
+    // Synthesized: Atom(10)=100, Atom(20)=101, Conj(0,1)=102, Impl(2,2)=103 -> 4 synthesized, 3 cache hits (Atom10, Atom20, Conj)!
+    require_true(res.synthesized_count == 4u64 && res.cache_hits == 3u64 && res.root_term == 103u32);
+
+    // Publish idempotence: re-publishing same term succeeds, conflicting term fails.
+    require_true(|lbd|::logical_table_publish_term(@mutable tbl, res.root_key, 103u32));
+    require_true(!|lbd|::logical_table_publish_term(@mutable tbl, res.root_key, 999u32));
+}
+
+public machine test_boolean_eval_first_atom_and_complement_match()
+    satisfies BoundedDenotationCoreTests::run
+    crashes? Trap
+{
+    // Arena layout:
+    // 0: Two
+    // 1: TwoZero
+    // 2: TwoOne
+    // 3: Const(decl 0 = bool_eq)
+    // 4: Const(decl 1 = bool assumption `a : Two`)
+    // 5: Const(decl 2 = int_lt_bool : Two -> Two -> Two)
+    // 6: Pi(Two, Two)
+    // 7: Pi(Two, 6)  [type of decl 2]
+    // 8: Apply(3, 1)  [bool_eq 0]
+    // 9: Apply(8, 1)  [bool_eq 0 0 -> evaluates to LiteralTrue!]
+    // 10: CaseTwo(0, 2, 1, 9)  [not (bool_eq 0 0) -> evaluates to LiteralFalse!]
+    // 11: Apply(5, 1) [int_lt_bool 0]
+    // 12: Apply(11, 2) [int_lt_bool 0 1 -> neutral atom of type Two -> Blocked(12)]
+    // 13: Id(Two, 4, 2) [Id Two a 1]
+    // 14: Id(Two, 1, 2) [Id Two 0 1 = Falsehood]
+    // 15: Pi(13, 14)    [Id Two a 1 -> Falsehood]
+    // 16: Id(Two, 4, 1) [Id Two a 0 = goal]
+    let nodes: [|lbd|::BoolTermNode; 17] = [
+        |lbd|::BoolTermNode {
+            tag: |lbd|::BTERM_TWO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        },
+        |lbd|::BoolTermNode {
+            tag: |lbd|::BTERM_TWO_ZERO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        },
+        |lbd|::BoolTermNode {
+            tag: |lbd|::BTERM_TWO_ONE,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        },
+        |lbd|::BoolTermNode {
+            tag: |lbd|::BTERM_CONSTANT,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        },
+        |lbd|::BoolTermNode {
+            tag: |lbd|::BTERM_CONSTANT,
+            payload: 1u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        },
+        |lbd|::BoolTermNode {
+            tag: |lbd|::BTERM_CONSTANT,
+            payload: 2u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        },
+        |lbd|::BoolTermNode {
+            tag: |lbd|::BTERM_PI,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        },
+        |lbd|::BoolTermNode {
+            tag: |lbd|::BTERM_PI,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 6u32,
+            c2: 0u32,
+            c3: 0u32
+        },
+        |lbd|::BoolTermNode {
+            tag: |lbd|::BTERM_APPLY,
+            payload: 0u32,
+            c0: 3u32,
+            c1: 1u32,
+            c2: 0u32,
+            c3: 0u32
+        },
+        |lbd|::BoolTermNode {
+            tag: |lbd|::BTERM_APPLY,
+            payload: 0u32,
+            c0: 8u32,
+            c1: 1u32,
+            c2: 0u32,
+            c3: 0u32
+        },
+        |lbd|::BoolTermNode {
+            tag: |lbd|::BTERM_CASE_TWO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 2u32,
+            c2: 1u32,
+            c3: 9u32
+        },
+        |lbd|::BoolTermNode {
+            tag: |lbd|::BTERM_APPLY,
+            payload: 0u32,
+            c0: 5u32,
+            c1: 1u32,
+            c2: 0u32,
+            c3: 0u32
+        },
+        |lbd|::BoolTermNode {
+            tag: |lbd|::BTERM_APPLY,
+            payload: 0u32,
+            c0: 11u32,
+            c1: 2u32,
+            c2: 0u32,
+            c3: 0u32
+        },
+        |lbd|::BoolTermNode {
+            tag: |lbd|::BTERM_ID,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 4u32,
+            c2: 2u32,
+            c3: 0u32
+        },
+        |lbd|::BoolTermNode {
+            tag: |lbd|::BTERM_ID,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 1u32,
+            c2: 2u32,
+            c3: 0u32
+        },
+        |lbd|::BoolTermNode {
+            tag: |lbd|::BTERM_PI,
+            payload: 0u32,
+            c0: 13u32,
+            c1: 14u32,
+            c2: 0u32,
+            c3: 0u32
+        },
+        |lbd|::BoolTermNode {
+            tag: |lbd|::BTERM_ID,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 4u32,
+            c2: 1u32,
+            c3: 0u32
+        }
+    ];
+    let decls: [|lbd|::BoolDeclSpec; 3] = [
+        |lbd|::BoolDeclSpec {
+            is_assumption: false,
+            is_int_cmp: false,
+            is_ieee_cmp: false,
+            is_bool_eq_def: true,
+            type_handle: 7u32,
+            body_handle: 0u32
+        },
+        |lbd|::BoolDeclSpec {
+            is_assumption: true,
+            is_int_cmp: false,
+            is_ieee_cmp: false,
+            is_bool_eq_def: false,
+            type_handle: 0u32,
+            body_handle: 0u32
+        },
+        |lbd|::BoolDeclSpec {
+            is_assumption: false,
+            is_int_cmp: true,
+            is_ieee_cmp: false,
+            is_bool_eq_def: false,
+            type_handle: 7u32,
+            body_handle: 0u32
+        }
+    ];
+
+    let e_eq: |lbd|::BooleanEvalResult = |lbd|::boolean_eval(@nodes[..], @decls[..], 0u32, 9u32, 32u64);
+    require_true(
+        match e_eq.kind {
+            |lbd|::BooleanEvalKind::LiteralTrue -> true,
+            _ -> false
+        }
+    );
+    let e_not: |lbd|::BooleanEvalResult = |lbd|::boolean_eval(@nodes[..], @decls[..], 0u32, 10u32, 32u64);
+    require_true(
+        match e_not.kind {
+            |lbd|::BooleanEvalKind::LiteralFalse -> true,
+            _ -> false
+        }
+    );
+
+    // Neutral atom check: `int_lt_bool 0 1` (handle 12) has type Two; partial `int_lt_bool 0` (handle 11) has type Pi(Two, Two).
+    require_true(|lbd|::neutral_atom_is_two(@nodes[..], @decls[..], 0u32, 12u32));
+    require_true(!|lbd|::neutral_atom_is_two(@nodes[..], @decls[..], 0u32, 11u32));
+    let e_cmp: |lbd|::BooleanEvalResult = |lbd|::boolean_eval(@nodes[..], @decls[..], 0u32, 12u32, 32u64);
+    require_true(
+        match e_cmp.kind {
+            |lbd|::BooleanEvalKind::Blocked -> e_cmp.blocked_handle == 12u32,
+            _ -> false
+        }
+    );
+
+    // first_boolean_atom finds `a` (handle 4) inside `Id Two a 1` (handle 13).
+    let fa: |lbd|::FirstAtomResult = |lbd|::first_boolean_atom(@nodes[..], @decls[..], 0u32, 13u32, 64u64);
+    require_true(fa.found && fa.atom_handle == 4u32);
+
+    // Complement match: `(Id Two a 1 -> Id Two 0 1)` -> `Id Two a 0` matches with `negated_true = true`.
+    let cm: |lbd|::ComplementMatchResult = |lbd|::boolean_negation_complement_match(@nodes[..], 0u32, 1u32, 2u32, 15u32, 16u32);
+    require_true(cm.matched && cm.subject_handle == 4u32 && cm.negated_true);
+    // Non-complement goal (`Id Two a 1`) fails closed.
+    require_true(!|lbd|::boolean_negation_complement_match(@nodes[..], 0u32, 1u32, 2u32, 15u32, 13u32).matched);
 }
