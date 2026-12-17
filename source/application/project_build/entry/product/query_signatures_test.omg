@@ -75,7 +75,7 @@ public machine test_declared_boundary_signature_and_formal(
     satisfies QuerySignatureTests::run
     crashes? Trap
 {
-    check_formal(product, false);
+    check_formal(product, false, false);
 }
 
 public machine test_declared_builtin_references(
@@ -84,25 +84,35 @@ public machine test_declared_builtin_references(
     satisfies QuerySignatureTests::run
     crashes? Trap
 {
-    check_formal(product, true);
+    check_formal(product, true, false);
+}
+
+public machine test_formal_description_does_not_require_call_admission(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies QuerySignatureTests::run
+    crashes? Trap
+{
+    check_formal(product, true, true);
 }
 
 machine check_formal(
     product: @mutable |symbols|::ResolvedSyntaxSideTable,
-    borrowed: bool
+    borrowed: bool,
+    stack_clause: bool
 )
     crashes? Trap
 {
-    let pool: @[u8] = match borrowed {
-        true ->
+    let pool: @[u8] = match {
+        stack_clause ->
+            "/p/page.omgmachine build(b: @mutable BuildPlan) { _ = |reflect|::parameter(|h|::Ops::run::this); }public boundary trait Ops { machine old(x: u64) reaches none; machine run(seed: @address, this: @mutable u64) reaches none stack 32 bytes; }",
+        borrowed ->
             "/p/page.omgmachine build(b: @mutable BuildPlan) { _ = |reflect|::parameter(|h|::Ops::run::this); }public boundary trait Ops { machine old(x: u64) reaches none; machine run(seed: @address, this: @mutable u64) reaches none; }",
-        false ->
+        _ ->
             "/p/page.omgmachine build(b: @mutable BuildPlan) { _ = |reflect|::parameter(|h|::Ops::run::this); }public boundary trait Ops { machine old(x: u64) reaches none; machine run(seed: address, this: u64) reaches none; }"
     };
-    let length: u32 = match borrowed {
-        true -> 125,
-        false -> 115
-    };
+    check(pool.length >= 98 && pool.length <= 1024);
+    let length: u32 = (pool.length - 98) as u32;
     let position: u64 = match borrowed {
         true -> 90,
         false -> 89
@@ -237,7 +247,15 @@ machine check_formal(
         },
         false -> {}
     };
-    typed.boundary_owner[index] = owner;
+    match stack_clause {
+        true -> {
+            page.items[1].admitted_same_stack_bytes = 32;
+            check(typed.boundary_owner[index] == 0);
+        },
+        false -> {
+            typed.boundary_owner[index] = owner;
+        }
+    };
     typed.pool.args_count = 3;
     typed.pool.args[1] = typed.sym_types[(seed - 1) as u64];
     typed.pool.args[2] = typed.sym_types[(formal - 1) as u64];
