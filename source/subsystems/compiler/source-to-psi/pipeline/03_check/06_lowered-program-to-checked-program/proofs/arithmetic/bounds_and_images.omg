@@ -513,14 +513,9 @@ machine sub_u128_ordered(
                 false -> UnsignedWordPair { valid: false, high_word: 0u64, low_word: 0u64 },
                 true -> {
                     let gap_low: u64 = right_low - left_low;
-                    match gap_low >= 1u64 {
-                        false -> UnsignedWordPair { valid: false, high_word: 0u64, low_word: 0u64 },
-                        true -> {
-                            let low_diff: u64 = (U64_MAX_VALUE - gap_low) + 1u64;
-                            let high_diff: u64 = (left_high - 1u64) - right_high;
-                            UnsignedWordPair { valid: true, high_word: high_diff, low_word: low_diff }
-                        }
-                    }
+                    let low_diff: u64 = (U64_MAX_VALUE - gap_low) + 1u64;
+                    let high_diff: u64 = (left_high - 1u64) - right_high;
+                    UnsignedWordPair { valid: true, high_word: high_diff, low_word: low_diff }
                 }
             }
     }
