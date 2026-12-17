@@ -202,7 +202,7 @@ public machine admit_growth(
 machine check_no_root_escape(
     path: @[u8]
 ) -> bool
-    requires path.length >= 1 && path[0] == 47u8
+    requires path.length >= 1
 {
     walk_depth(path, 1, 1, 0)
 
