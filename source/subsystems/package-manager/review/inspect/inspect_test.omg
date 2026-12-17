@@ -6,6 +6,7 @@ use source_report.omg as srep;
 use package_change.omg as pchk;
 use restricted_build_grants.omg as rbg;
 use package_report.omg as prep;
+use package_report_render.omg as prr;
 use policy_rendering.omg as pol;
 
 public data ReviewInspectTestBufs {
@@ -842,4 +843,509 @@ machine test_wired_review_document_and_report_entrypoints(
     let unsorted_keys: [u64; 3] = [5u64, 1u64, 9u64];
     assert_true(|ie|::inspection_reviews_sorted_by_key(@sorted_keys[..], 3u64));
     assert_true(!|ie|::inspection_reviews_sorted_by_key(@unsorted_keys[..], 3u64));
+}
+
+machine inspect_copy_pool(
+    pool: @mutable [u8],
+    offset: u64,
+    src: @[u8]
+) -> |ren|::TextSpan
+    requires offset <= pool.length && src.length <= pool.length - offset
+    ensures result.start == offset && result.len == src.length
+    reaches none
+{
+    step(pool, offset, src, 0u64);
+    |ren|::TextSpan { start: offset, len: src.length }
+
+    machine step(
+        dst: @mutable [u8],
+        base: u64,
+        bytes: @[u8],
+        byte_index: u64
+    )
+        requires base <= dst.length && bytes.length <= dst.length - base && byte_index <= bytes.length
+        reaches none
+        terminates by bytes.length - byte_index
+    {
+        transition byte_index < bytes.length {
+            true -> {
+                dst[base + byte_index] = bytes[byte_index];
+                step(dst, base, bytes, byte_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine inspect_contains_bytes(
+    haystack: @[u8],
+    needle: @[u8]
+) -> bool
+    reaches none
+{
+    transition needle.length <= haystack.length {
+        true -> search(haystack, needle, 0u64),
+        false -> false
+    }
+
+    machine search(
+        hay: @[u8],
+        ndl: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= hay.length && ndl.length <= hay.length - offset
+        reaches none
+        terminates by hay.length - offset
+    {
+        transition |ren|::bytes_eq(@hay[offset..offset + ndl.length], ndl) {
+            true -> true,
+            false -> {
+                transition offset < hay.length {
+                    true -> {
+                        let next_offset: u64 = offset + 1u64;
+                        transition ndl.length <= hay.length - next_offset {
+                            true -> search(hay, ndl, next_offset),
+                            false -> false
+                        }
+                    },
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine inspect_make_digest(
+    seed: u8
+) -> [u8; 32]
+    reaches none
+{
+    mutable d: [u8; 32];
+    d[0u64] = seed;
+    d[31u64] = seed;
+    d
+}
+
+public machine test_render_package_inspection_report_and_refusals(
+    bufs: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 1024];
+    let sp_target: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 0u64, "linux_x86_64");
+    let sp_app: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 32u64, "app");
+    let sp_dot: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 48u64, ".");
+    let sp_dep: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 64u64, "dep");
+    let sp_dep_alias: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 80u64, "dep_edge");
+    let sp_req_dbg: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 96u64, "Workspace(\"dep\")");
+    let sp_row_kind: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 128u64, "header");
+    let sp_row_text: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 160u64, "version 1\nrole package\n");
+    let sp_pol_block: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 200u64, "fresh-policy summary\n");
+    let sp_prep_file: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 240u64, "build.omg");
+    let sp_prep_call: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 260u64, "prepare");
+    let sp_prep_succ: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 280u64, "build_next.omg");
+    let sp_reach_dbg: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 300u64, "[\"fs\"]");
+    let sp_req_name: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 320u64, "Filesystem");
+    let sp_ub_name: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 340u64, "ReadOnly");
+    let sp_final_call: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 360u64, "build");
+    let sp_settled_file: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 380u64, "out/gen.omg");
+    let sp_unavail: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 420u64, "compiler unavailable");
+
+    let empty_span: |ren|::TextSpan = |ren|::TextSpan { start: 0u64, len: 0u64 };
+    let root_digest: [u8; 32] = inspect_make_digest(0x11u8);
+    let dep_digest: [u8; 32] = inspect_make_digest(0x22u8);
+    let ws_lineage_root: |ren|::SourceLineageView = |ren|::SourceLineageView {
+        kind: |ren|::LINEAGE_WORKSPACE,
+        git_transport: 0u8,
+        has_a: false,
+        a: sp_dot,
+        b: empty_span,
+        has_port: false,
+        port: 0u16,
+        c: empty_span,
+        digest: inspect_make_digest(0u8)
+    };
+    let ws_lineage_dep: |ren|::SourceLineageView = |ren|::SourceLineageView {
+        kind: |ren|::LINEAGE_WORKSPACE,
+        git_transport: 0u8,
+        has_a: false,
+        a: sp_dep,
+        b: empty_span,
+        has_port: false,
+        port: 0u16,
+        c: empty_span,
+        digest: inspect_make_digest(0u8)
+    };
+    mutable zero32: [u8; 32];
+    let ws_res: |ren|::ResolutionView = |ren|::ResolutionView {
+        kind: |ren|::RES_WORKSPACE,
+        commit: zero32,
+        commit_len: 0u64,
+        tree: zero32,
+        tree_len: 0u64,
+        content: inspect_make_digest(0x33u8)
+    };
+
+    // Nodes: [0] accepted app (unchanged), [1] accepted dep (changed), [2] fresh dep.
+    mutable nodes: [|prr|::GraphPackageNode; 3];
+    nodes[0u64] = |prr|::GraphPackageNode {
+        name: sp_app,
+        key_digest: root_digest,
+        lineage: ws_lineage_root,
+        resolution: ws_res,
+        has_dependency_path: true,
+        path_root_digest: root_digest,
+        path_step_offset: 0u64,
+        path_step_count: 0u64,
+        unchanged: true,
+        source_changed: false,
+        audit_recommended: false,
+        occurrence_offset: 0u64,
+        occurrence_count: 1u64
+    };
+    nodes[1u64] = |prr|::GraphPackageNode {
+        name: sp_dep,
+        key_digest: dep_digest,
+        lineage: ws_lineage_dep,
+        resolution: ws_res,
+        has_dependency_path: true,
+        path_root_digest: root_digest,
+        path_step_offset: 0u64,
+        path_step_count: 1u64,
+        unchanged: false,
+        source_changed: true,
+        audit_recommended: true,
+        occurrence_offset: 1u64,
+        occurrence_count: 1u64
+    };
+    nodes[2u64] = |prr|::GraphPackageNode {
+        name: sp_dep,
+        key_digest: dep_digest,
+        lineage: ws_lineage_dep,
+        resolution: ws_res,
+        has_dependency_path: true,
+        path_root_digest: root_digest,
+        path_step_offset: 0u64,
+        path_step_count: 1u64,
+        unchanged: false,
+        source_changed: true,
+        audit_recommended: true,
+        occurrence_offset: 0u64,
+        occurrence_count: 1u64
+    };
+
+    mutable edges: [|prr|::GraphEdgeRow; 1];
+    edges[0u64] = |prr|::GraphEdgeRow {
+        requester_name: sp_app,
+        requester_digest: root_digest,
+        alias: sp_dep_alias,
+        purpose: |ren|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        selected_name: sp_dep,
+        selected_digest: dep_digest,
+        request_debug: sp_req_dbg
+    };
+
+    mutable steps: [|prr|::InspectionPathStep; 1];
+    steps[0u64] = |prr|::InspectionPathStep {
+        alias: sp_dep_alias,
+        dependency_index: 0u64,
+        target_digest: dep_digest
+    };
+
+    mutable acc_occs: [|prr|::AcceptedOccurrenceRow; 2];
+    acc_occs[0u64] = |prr|::AcceptedOccurrenceRow {
+        purpose: |ren|::PURPOSE_PRODUCT,
+        target: sp_target,
+        has_execution: false,
+        execution: empty_span,
+        row_offset: 0u64,
+        row_count: 1u64
+    };
+    acc_occs[1u64] = |prr|::AcceptedOccurrenceRow {
+        purpose: |ren|::PURPOSE_PRODUCT,
+        target: sp_target,
+        has_execution: false,
+        execution: empty_span,
+        row_offset: 0u64,
+        row_count: 1u64
+    };
+
+    mutable hist_rows: [|prr|::AcceptedHistoricalRow; 1];
+    hist_rows[0u64] = |prr|::AcceptedHistoricalRow { kind_name: sp_row_kind, canonical_text: sp_row_text };
+
+    mutable reach_entries: [|prr|::PreparationReachEntry; 1];
+    reach_entries[0u64] = |prr|::PreparationReachEntry { requirement: sp_req_name, upper_bound: sp_ub_name };
+
+    bufs.settled[0u64] = sp_settled_file;
+    bufs.sealed[0u64] = |prep|::SealedOutputEntry {
+        relative_path: sp_settled_file,
+        kind: |prep|::SEALED_KIND_FILE,
+        byte_len: 42u64,
+        executable: false,
+        symlink_target: empty_span
+    };
+
+    let snap_with_obs: |prr|::BuildSnapshotRecord = |prr|::BuildSnapshotRecord {
+        has_observation: true,
+        has_captured_inventory: true,
+        captured_entries: 3u64,
+        captured_file_bytes: 99u64,
+        settled_offset: 0u64,
+        settled_count: 1u64,
+        has_staged_tree: true,
+        sealed_offset: 0u64,
+        sealed_count: 1u64
+    };
+    let snap_none: |prr|::BuildSnapshotRecord = |prr|::BuildSnapshotRecord {
+        has_observation: false,
+        has_captured_inventory: false,
+        captured_entries: 0u64,
+        captured_file_bytes: 0u64,
+        settled_offset: 0u64,
+        settled_count: 0u64,
+        has_staged_tree: false,
+        sealed_offset: 0u64,
+        sealed_count: 0u64
+    };
+
+    mutable stages: [|prr|::PreparationStageRow; 1];
+    stages[0u64] = |prr|::PreparationStageRow {
+        file: sp_prep_file,
+        callable: sp_prep_call,
+        successor: sp_prep_succ,
+        concrete_reach_debug: sp_reach_dbg,
+        install_reach_offset: 0u64,
+        install_reach_count: 1u64,
+        observation: snap_with_obs
+    };
+
+    mutable fresh_revs: [|prr|::FreshReviewOccurrenceRow; 1];
+    fresh_revs[0u64] = |prr|::FreshReviewOccurrenceRow {
+        purpose: |ren|::PURPOSE_PRODUCT,
+        target: sp_target,
+        has_execution: false,
+        execution: empty_span,
+        rendered_policy_block: sp_pol_block,
+        preparation_offset: 0u64,
+        preparation_count: 1u64,
+        selected_build_machine_identity: sp_final_call,
+        final_observation: snap_none
+    };
+
+    let acc_graph: |prr|::GraphSummary = |prr|::GraphSummary {
+        root_name: sp_app,
+        root_digest: root_digest,
+        root_lineage: ws_lineage_root,
+        root_role: |prr|::ROOT_ROLE_APPLICATION,
+        package_offset: 0u64,
+        package_count: 2u64,
+        edge_offset: 0u64,
+        edge_count: 1u64
+    };
+    let fresh_graph: |prr|::GraphSummary = |prr|::GraphSummary {
+        root_name: sp_app,
+        root_digest: root_digest,
+        root_lineage: ws_lineage_root,
+        root_role: |prr|::ROOT_ROLE_APPLICATION,
+        package_offset: 2u64,
+        package_count: 1u64,
+        edge_offset: 0u64,
+        edge_count: 1u64
+    };
+
+    // 1. Positive: full accepted + fresh summary report (non-verbose).
+    let full_input: |prr|::PackageInspectionReportInput = |prr|::PackageInspectionReportInput {
+        target_identity: sp_target,
+        has_accepted: true,
+        accepted_target_matches: true,
+        accepted_graph: acc_graph,
+        has_fresh: true,
+        requires_review: true,
+        fresh_graph: fresh_graph,
+        has_unavailable: false,
+        unavailable_reason: empty_span,
+        verbose: false
+    };
+    mutable report_buf: [u8; 4096];
+    let full_res: |prr|::PackageInspectionReportResult = |ie|::inspect_render_package_report(
+        full_input,
+        @nodes[..],
+        @edges[..],
+        @steps[..],
+        @acc_occs[..],
+        @hist_rows[..],
+        @fresh_revs[..],
+        @stages[..],
+        @reach_entries[..],
+        @bufs.settled[..],
+        @bufs.sealed[..],
+        @pool[..],
+        4096u64,
+        @mutable report_buf[..]
+    );
+    assert_true(full_res.status == |prep|::REPORT_OK && full_res.written_bytes > 0u64 && full_res.written_bytes <= 4096u64);
+    match full_res.written_bytes <= 4096u64 {
+        true -> {
+            let rendered: @[u8] = @report_buf[0u64..full_res.written_bytes];
+            assert_true(inspect_contains_bytes(rendered, "target linux_x86_64\npolicy-summary: typed compiler findings;"));
+            assert_true(inspect_contains_bytes(rendered, "fresh-analysis complete\nrequires-review true\n"));
+            assert_true(inspect_contains_bytes(rendered, "accepted graph (2 packages)\n"));
+            assert_true(inspect_contains_bytes(rendered, "root-role Application\n"));
+            assert_true(inspect_contains_bytes(rendered, " -- \"dep_edge\" [product dependency 0] --> \"dep\" "));
+            assert_true(inspect_contains_bytes(rendered, "accepted-policy equal-to-fresh (shown with fresh findings)\n"));
+            assert_true(inspect_contains_bytes(
+                rendered,
+                "accepted-policy: 1 explicit acceptance rows; no historical API snapshot\n  header (historical meaning)\n    version 1\n    role package\n"
+            ));
+            assert_true(inspect_contains_bytes(
+                rendered,
+                "fresh dependency-path 1100000000000000000000000000000000000000000000000000000000000011 -> \"dep_edge\" [dependency 0] 2200000000000000000000000000000000000000000000000000000000000022\n"
+            ));
+            assert_true(inspect_contains_bytes(rendered, "source-changed true\naudit-recommended true\n"));
+            assert_true(inspect_contains_bytes(
+                rendered,
+                "preparing Build \"build.omg\" callable \"prepare\" selected \"build_next.omg\"\npreparation concrete-reach [\"fs\"]\n  installed requirement \"Filesystem\" reach upper-bound \"ReadOnly\"\n"
+            ));
+            assert_true(inspect_contains_bytes(rendered, "final Build \"build_next.omg\" callable \"build\"\nbuild-snapshot none (no build machine executed)\n"));
+            assert_true(inspect_contains_bytes(rendered, "sealed-outputs 1; each sealed entry: --details\n"));
+        },
+        false -> assert_true(false)
+    };
+
+    // 2. Positive: no accepted baseline & unavailable fresh analysis (verbose).
+    let unavail_input: |prr|::PackageInspectionReportInput = |prr|::PackageInspectionReportInput {
+        target_identity: sp_target,
+        has_accepted: false,
+        accepted_target_matches: true,
+        accepted_graph: acc_graph,
+        has_fresh: false,
+        requires_review: false,
+        fresh_graph: fresh_graph,
+        has_unavailable: true,
+        unavailable_reason: sp_unavail,
+        verbose: true
+    };
+    let unavail_res: |prr|::PackageInspectionReportResult = |ie|::inspect_render_package_report(
+        unavail_input,
+        @nodes[..],
+        @edges[..],
+        @steps[..],
+        @acc_occs[..],
+        @hist_rows[..],
+        @fresh_revs[..],
+        @stages[..],
+        @reach_entries[..],
+        @bufs.settled[..],
+        @bufs.sealed[..],
+        @pool[..],
+        4096u64,
+        @mutable report_buf[..]
+    );
+    assert_true(unavail_res.status == |prep|::REPORT_OK && unavail_res.written_bytes <= 4096u64);
+    match unavail_res.written_bytes <= 4096u64 {
+        true ->
+            assert_true(|ren|::bytes_eq(
+                @report_buf[0u64..unavail_res.written_bytes],
+                "target linux_x86_64\nfresh-analysis unavailable: \"compiler unavailable\"\naccepted none\naccepted-policy none\n"
+            )),
+        false -> assert_true(false)
+    };
+
+    // 3. Negative twins: accepted target mismatch, fresh+unavailable conflict, missing dependency path, byte limit.
+    let bad_target_input: |prr|::PackageInspectionReportInput = |prr|::PackageInspectionReportInput {
+        target_identity: sp_target,
+        has_accepted: true,
+        accepted_target_matches: false,
+        accepted_graph: acc_graph,
+        has_fresh: false,
+        requires_review: false,
+        fresh_graph: fresh_graph,
+        has_unavailable: false,
+        unavailable_reason: empty_span,
+        verbose: false
+    };
+    assert_true(|ie|::inspect_render_package_report(
+        bad_target_input,
+        @nodes[..],
+        @edges[..],
+        @steps[..],
+        @acc_occs[..],
+        @hist_rows[..],
+        @fresh_revs[..],
+        @stages[..],
+        @reach_entries[..],
+        @bufs.settled[..],
+        @bufs.sealed[..],
+        @pool[..],
+        4096u64,
+        @mutable report_buf[..]
+    ).status == |prep|::REPORT_ERR_ACCEPTED_TARGET_MISMATCH);
+
+    let conflict_input: |prr|::PackageInspectionReportInput = |prr|::PackageInspectionReportInput {
+        target_identity: sp_target,
+        has_accepted: false,
+        accepted_target_matches: true,
+        accepted_graph: acc_graph,
+        has_fresh: true,
+        requires_review: false,
+        fresh_graph: fresh_graph,
+        has_unavailable: true,
+        unavailable_reason: sp_unavail,
+        verbose: false
+    };
+    assert_true(|ie|::inspect_render_package_report(
+        conflict_input,
+        @nodes[..],
+        @edges[..],
+        @steps[..],
+        @acc_occs[..],
+        @hist_rows[..],
+        @fresh_revs[..],
+        @stages[..],
+        @reach_entries[..],
+        @bufs.settled[..],
+        @bufs.sealed[..],
+        @pool[..],
+        4096u64,
+        @mutable report_buf[..]
+    ).status == |prep|::REPORT_ERR_FRESH_AND_UNAVAILABLE);
+
+    // Byte limit refusal.
+    assert_true(|ie|::inspect_render_package_report(
+        full_input,
+        @nodes[..],
+        @edges[..],
+        @steps[..],
+        @acc_occs[..],
+        @hist_rows[..],
+        @fresh_revs[..],
+        @stages[..],
+        @reach_entries[..],
+        @bufs.settled[..],
+        @bufs.sealed[..],
+        @pool[..],
+        64u64,
+        @mutable report_buf[..]
+    ).status == |prep|::REPORT_ERR_BYTE_LIMIT);
+
+    // Missing dependency path refusal.
+    nodes[2u64].has_dependency_path = false;
+    assert_true(|ie|::inspect_render_package_report(
+        full_input,
+        @nodes[..],
+        @edges[..],
+        @steps[..],
+        @acc_occs[..],
+        @hist_rows[..],
+        @fresh_revs[..],
+        @stages[..],
+        @reach_entries[..],
+        @bufs.settled[..],
+        @bufs.sealed[..],
+        @pool[..],
+        4096u64,
+        @mutable report_buf[..]
+    ).status == |prr|::REPORT_ERR_MISSING_DEPENDENCY_PATH);
 }
