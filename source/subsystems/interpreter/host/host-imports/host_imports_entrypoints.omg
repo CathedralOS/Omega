@@ -1,0 +1,190 @@
+// Package facade wiring all 20 canonical `interpreter_host_imports` modules:
+// - `host_imports_dispatch`, `hosted_entry_and_execution`, `serial_synchronization`
+// - `io/*` (8): `descriptor_io_and_process`, `filesystem_and_stdio`, `macos_gui`,
+//   `numerics_and_io`, `program_launch_policy`, `scalar_record_and_network_address`,
+//   `windows_filesystem_handles`, `windows_network_and_gui`
+// - `native_provider/*` (5): `linux_static_args_and_owned_provider`, `native_provider_codecs`,
+//   `native_provider_original_homes`, `native_provider_reference_outputs`, `native_provider_shapes`
+// - `wasm/*` (4): `clock_and_wasm_host`, `topology_and_wasm_intrinsics`,
+//   `wasi_filesystem_and_preview1`, `wasi_preview2_codecs`
+
+use host_imports_dispatch.omg as hid;
+use hosted_entry_and_execution.omg as hee;
+use io/descriptor_io_and_process.omg as dip;
+use io/filesystem_and_stdio.omg as fsio;
+use io/macos_gui.omg as mgui;
+use io/numerics_and_io.omg as nio;
+use io/program_launch_policy.omg as plp;
+use io/scalar_record_and_network_address.omg as srna;
+use io/windows_filesystem_handles.omg as wfh;
+use io/windows_network_and_gui.omg as wng;
+use native_provider/linux_static_args_and_owned_provider.omg as lsa;
+use native_provider/native_provider_codecs.omg as npc;
+use native_provider/native_provider_original_homes.omg as npoh;
+use native_provider/native_provider_reference_outputs.omg as npro;
+use native_provider/native_provider_shapes.omg as nps;
+use serial_synchronization.omg as ssyn;
+use wasm/clock_and_wasm_host.omg as cwh;
+use wasm/topology_and_wasm_intrinsics.omg as twi;
+use wasm/wasi_filesystem_and_preview1.omg as wfp;
+use wasm/wasi_preview2_codecs.omg as wp2;
+
+public machine hi_lookup_sorted_structural_type(
+    sorted_ids: @[u64],
+    target_id: u64
+) -> |hid|::StructuralTypeLookupResult {
+    |hid|::lookup_sorted_structural_type(sorted_ids, target_id)
+}
+
+public machine hi_admit_hosted_entry_schema(
+    entry_schema: u8,
+    recipe_count: u64
+) -> u8 {
+    |hee|::admit_hosted_entry_schema(entry_schema, recipe_count)
+}
+
+public machine hi_validate_descriptor_transfer_count(
+    abi: u8,
+    byte_count: u64
+) -> bool {
+    |dip|::validate_descriptor_transfer_count(abi, byte_count)
+}
+
+public machine hi_acquire_guest_descriptor(
+    slots: @mutable [|fsio|::GuestDescriptorSlot],
+    table_state: |fsio|::GuestDescriptorTableState,
+    native_descriptor: i64
+) -> |fsio|::GuestDescriptorAcquireResult
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= table_state.active_length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
+{
+    |fsio|::acquire_guest_descriptor(slots, table_state, native_descriptor)
+}
+
+public machine hi_macos_bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    |mgui|::macos_bytes_equal(left, right)
+}
+
+public machine hi_closed_scalar_storage_extent(
+    descriptor: |nio|::ScalarDescriptor
+) -> |nio|::ScalarExtentResult {
+    |nio|::closed_scalar_storage_extent(descriptor)
+}
+
+public machine hi_validate_logical_program_path(
+    path: @[u8],
+    reject_colon: bool
+) -> bool {
+    |plp|::validate_logical_program_path(path, reject_colon)
+}
+
+public machine hi_classify_c_word_scalar(
+    scalar_kind: u8,
+    has_known_width: bool,
+    bit_width: u16,
+    is_address: bool
+) -> u8 {
+    |srna|::classify_c_word_scalar(scalar_kind, has_known_width, bit_width, is_address)
+}
+
+public machine hi_translate_windows_guest_handle(
+    slots: @[|wfh|::WindowsHandleSlot],
+    active_length: u64,
+    guest_handle: i64
+) -> |wfh|::WindowsHandleTranslateResult
+    requires active_length <= slots.length
+{
+    |wfh|::translate_windows_guest_handle(slots, active_length, guest_handle)
+}
+
+public machine hi_windows_bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    |wng|::bytes_equal(left, right)
+}
+
+public machine hi_encode_static_elf_stack_header(
+    initial_rsp: u64,
+    argument_lengths: @[u64],
+    out_header_bytes: @mutable [u8]
+) -> |lsa|::StaticStackHeaderResult {
+    |lsa|::encode_static_elf_stack_header(initial_rsp, argument_lengths, out_header_bytes)
+}
+
+public machine hi_verify_sorted_storage_intervals_disjoint(
+    sorted_intervals: @[|npc|::StorageByteInterval],
+    interval_count: u64,
+    layout_byte_size: u64
+) -> u8
+    requires interval_count <= sorted_intervals.length
+{
+    |npc|::verify_sorted_storage_intervals_disjoint(sorted_intervals, interval_count, layout_byte_size)
+}
+
+public machine hi_classify_host_address_argument(
+    carrier_is_host_address: bool,
+    value_is_host_provenance: bool,
+    raw_address: u64
+) -> |npoh|::HostAddressCheck {
+    |npoh|::classify_host_address_argument(carrier_is_host_address, value_is_host_provenance, raw_address)
+}
+
+public machine hi_access_admits_referent(
+    required_access: u8,
+    captured_access: u8
+) -> bool {
+    |npro|::access_admits_referent(required_access, captured_access)
+}
+
+public machine hi_verify_public_record_child_intervals(
+    intervals: @[|nps|::PublicChildInterval],
+    interval_count: u64,
+    record_byte_size: u64
+) -> u8 {
+    |nps|::verify_public_record_child_intervals(intervals, interval_count, record_byte_size)
+}
+
+public machine hi_serial_resolution_valid(
+    is_exit: bool,
+    fact: u8,
+    target: u64
+) -> bool {
+    |ssyn|::resolution_valid(is_exit, fact, target)
+}
+
+public machine hi_decode_nanosleep_timespec(
+    namespace: u8,
+    seconds: i64,
+    nanoseconds: i64
+) -> |cwh|::TimespecDurationResult {
+    |cwh|::decode_nanosleep_timespec(namespace, seconds, nanoseconds)
+}
+
+public machine hi_evaluate_darwin_sysconf(
+    sysconf_name: i64,
+    logical_cpu_count: i64
+) -> i64
+    requires logical_cpu_count >= 1i64
+{
+    |twi|::evaluate_darwin_sysconf(sysconf_name, logical_cpu_count)
+}
+
+public machine hi_translate_linux_stat_to_wasi(
+    linux_stat_bytes: @[u8]
+) -> |wfp|::WasiFilestat
+    requires linux_stat_bytes.length >= 120u64
+{
+    |wfp|::translate_linux_stat_to_wasi(linux_stat_bytes)
+}
+
+public machine hi_translate_wasi_errno_to_preview2(
+    wasi_errno: i32
+) -> u32 {
+    |wp2|::translate_wasi_errno_to_preview2(wasi_errno)
+}
