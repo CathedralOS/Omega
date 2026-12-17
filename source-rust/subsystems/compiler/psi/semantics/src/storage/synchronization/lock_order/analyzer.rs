@@ -495,7 +495,8 @@ impl<'m, 'b> Analyzer<'m, 'b> {
         let mut block_mask: Vec<Option<MaskState>> = vec![None; block_count];
         let mut block_places: Vec<Facts<PlaceId, LockBinding>> =
             vec![Facts::default(); block_count];
-        let mut block_events: Vec<Vec<ProtocolEvent<LockResource>>> = vec![Vec::new(); block_count];
+        let mut block_event_ranges: Vec<(u32, u32)> = vec![(0u32, 0u32); block_count];
+        let mut block_event_pool: Vec<Option<ProtocolEvent<LockResource>>> = Vec::new();
         let mut block_async_backed: Vec<Option<Vec<AsyncBackedField<LockResource>>>> =
             vec![None; block_count];
         let mut block_guaranteed_writes: Vec<Option<Vec<LockResource>>> = vec![None; block_count];
@@ -606,6 +607,7 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                 .is_some_and(|routes| !routes.is_empty());
         let mut callee_prepares_workers = false;
         let mut block_workers = vec![Vec::new(); block_count];
+        let mut events: Vec<ProtocolEvent<LockResource>> = Vec::new();
 
         while let Some(b_idx) = worklist.pop() {
             let b_idx = b_idx as usize;
@@ -628,7 +630,7 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                 & (BLOCK_SAW_UNMASKED_SET | BLOCK_SAW_UNMASKED_VAL))
                 == (BLOCK_SAW_UNMASKED_SET | BLOCK_SAW_UNMASKED_VAL);
             let mut scalars: Facts<ValueId, Scalar> = Facts::default();
-            let mut events: Vec<ProtocolEvent<LockResource>> = Vec::new();
+            events.clear();
             let mut may_have_crashed = (block_flags[b_idx] & BLOCK_MAY_HAVE_CRASHED) != 0;
             let alloc_base = next_alloc_base[b_idx];
 
@@ -2010,7 +2012,16 @@ impl<'m, 'b> Analyzer<'m, 'b> {
             }) {
                 block_flags[b_idx] |= BLOCK_MAY_BLOCK;
             }
-            block_events[b_idx] = events;
+            if events.is_empty() {
+                block_event_ranges[b_idx] = (0u32, 0u32);
+            } else {
+                let start =
+                    u32::try_from(block_event_pool.len()).expect("block event count fits in u32");
+                block_event_pool.extend(events.drain(..).map(Some));
+                let end =
+                    u32::try_from(block_event_pool.len()).expect("block event count fits in u32");
+                block_event_ranges[b_idx] = (start, end);
+            }
         }
 
         // Check if this machine constructs an owned guard whose cleanup releases formal locks.
@@ -2081,16 +2092,20 @@ impl<'m, 'b> Analyzer<'m, 'b> {
         }
 
         let has_guaranteed_write_signal = rpo_order.iter().any(|&idx| {
+            let (start, end) = block_event_ranges[idx];
             (block_flags[idx] & BLOCK_REACHABLE) != 0
-                && block_events[idx].iter().any(|ev| {
-                    matches!(
-                        ev,
-                        ProtocolEvent::WriteSignal {
-                            guaranteed: true,
-                            ..
-                        }
-                    )
-                })
+                && block_event_pool[start as usize..end as usize]
+                    .iter()
+                    .flatten()
+                    .any(|ev| {
+                        matches!(
+                            ev,
+                            ProtocolEvent::WriteSignal {
+                                guaranteed: true,
+                                ..
+                            }
+                        )
+                    })
         });
         let must_execute = if has_guaranteed_write_signal {
             must_execute_without_crash(
@@ -2101,15 +2116,19 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                 &successor_ranges,
                 &successors,
                 |idx| {
-                    block_events[idx].iter().any(|ev| {
-                        matches!(
-                            ev,
-                            ProtocolEvent::WriteSignal {
-                                guaranteed: true,
-                                ..
-                            }
-                        )
-                    })
+                    let (start, end) = block_event_ranges[idx];
+                    block_event_pool[start as usize..end as usize]
+                        .iter()
+                        .flatten()
+                        .any(|ev| {
+                            matches!(
+                                ev,
+                                ProtocolEvent::WriteSignal {
+                                    guaranteed: true,
+                                    ..
+                                }
+                            )
+                        })
                 },
             )
         } else {
@@ -2149,16 +2168,21 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                 }
             }
         }
-        let all_protocol_events: Vec<ProtocolEvent<LockResource>> = rpo_order
-            .into_iter()
-            .filter(|&idx| (block_flags[idx] & BLOCK_REACHABLE) != 0)
-            .flat_map(|idx| {
-                let is_must = has_guaranteed_write_signal
-                    && must_execute[idx]
-                    && (block_flags[idx] & BLOCK_PRECEDED_BY_LATER_RPO_WAIT) == 0;
-                std::mem::take(&mut block_events[idx])
-                    .into_iter()
-                    .map(move |ev| match ev {
+        let mut all_protocol_events: Vec<ProtocolEvent<LockResource>> = Vec::new();
+        for idx in rpo_order {
+            if (block_flags[idx] & BLOCK_REACHABLE) == 0 {
+                continue;
+            }
+            let (start, end) = block_event_ranges[idx];
+            if start == end {
+                continue;
+            }
+            let is_must = has_guaranteed_write_signal
+                && must_execute[idx]
+                && (block_flags[idx] & BLOCK_PRECEDED_BY_LATER_RPO_WAIT) == 0;
+            for slot in &mut block_event_pool[start as usize..end as usize] {
+                if let Some(ev) = slot.take() {
+                    all_protocol_events.push(match ev {
                         ProtocolEvent::WriteSignal {
                             subject,
                             value,
@@ -2169,9 +2193,10 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                             guaranteed: guaranteed && is_must,
                         },
                         other => other,
-                    })
-            })
-            .collect();
+                    });
+                }
+            }
+        }
         let formal_protocol_events: Vec<ProtocolEvent<LockSubject>> = all_protocol_events
             .iter()
             .filter_map(|ev| match ev {

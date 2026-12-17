@@ -197,8 +197,8 @@ pub(super) fn exclusive_acquisition(wait: &SpinWait) -> Option<(LockSubject, Spi
 /// across concurrently prepared workers via `ProtocolComposition::check()` so
 /// mutual circular completion promises, reversed wait/release protocols, and
 /// wait-while-holding-lock deadlocks reject automatically regardless of worker order.
-pub(super) fn check_worker_protocols(
-    worker_protocols: &[Vec<ProtocolEvent<LockResource>>],
+pub(super) fn check_worker_protocols<S: AsRef<[ProtocolEvent<LockResource>]>>(
+    worker_protocols: &[S],
     initial_stores: &[(LockResource, Scalar)],
 ) -> Option<PrivateWaitFailure> {
     // The events own the resource paths and conditions for the whole check.
@@ -208,7 +208,7 @@ pub(super) fn check_worker_protocols(
     let mut locks: Vec<LockEntry<'_>> = Vec::new();
     let mut lock_index_table = LockIndexTable::default();
     for events in worker_protocols {
-        for event in events {
+        for event in events.as_ref() {
             match event {
                 ProtocolEvent::WaitSignal {
                     subject,
@@ -280,7 +280,7 @@ pub(super) fn check_worker_protocols(
                 // definitely initializes it to a non-blocking value first.
                 worker_protocols.iter().any(|events| {
                     let mut initialized = false;
-                    for event in events {
+                    for event in events.as_ref() {
                         match event {
                             ProtocolEvent::WriteSignal {
                                 subject,
@@ -310,7 +310,7 @@ pub(super) fn check_worker_protocols(
             });
         }
         for events in worker_protocols {
-            for event in events {
+            for event in events.as_ref() {
                 match event {
                     ProtocolEvent::WriteSignal { subject, value, .. }
                         if subject.conflicts_with(resource)
@@ -347,7 +347,7 @@ pub(super) fn check_worker_protocols(
     // signal, so resettable signals cannot be relied upon as latched in
     // `initial_signals` or via `EnableSignal`.
     for events in worker_protocols {
-        for event in events {
+        for event in events.as_ref() {
             match event {
                 ProtocolEvent::WriteSignal { subject, value, .. } => {
                     for signal in &mut signals {
@@ -415,6 +415,7 @@ pub(super) fn check_worker_protocols(
     let mut held_pool_bits = vec![0u64; pool_word_count];
     let mut wait_pool_bits = Vec::new();
     for (worker_index, events) in worker_protocols.iter().enumerate() {
+        let events = events.as_ref();
         let mut steps = Vec::with_capacity(events.len());
         held_pool_bits.fill(0);
         for event in events {
