@@ -472,10 +472,10 @@ public machine encode_bundled_review_envelope(
 ) -> u64
     ensures result <= out.length
 {
-    transition meta.length > BUNDLED_REVIEW_MAX_METADATA_BYTES || policy.length > BUNDLED_REVIEW_MAX_POLICY_BYTES {
+    transition meta.length > BUNDLED_REVIEW_MAX_METADATA_BYTES || policy.length > BUNDLED_REVIEW_MAX_POLICY_BYTES || out.length < BUNDLED_REVIEW_HEADER_LEN + 16u64 {
         true -> 0u64,
         false -> {
-            let total: u64 = BUNDLED_REVIEW_HEADER_LEN + 8u64 + meta.length + 8u64 + policy.length;
+            let total: u64 = BUNDLED_REVIEW_HEADER_LEN + 16u64 + meta.length + policy.length;
             transition total <= out.length {
                 false -> 0u64,
                 true -> {
