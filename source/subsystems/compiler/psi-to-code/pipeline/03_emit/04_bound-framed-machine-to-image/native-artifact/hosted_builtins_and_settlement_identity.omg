@@ -1,0 +1,742 @@
+// 1:1 Omega port of:
+// - `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/physical/derivation/hosted_builtins.rs`
+// - `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/physical/derivation/settlement_identity.rs`
+//
+// Closed hosted builtin catalog validation, scalar argument custody binding,
+// emitted byte-span equality across machine/object/final-image custody, and
+// canonical BLAKE3 domain-separated settlement parent identity derivation.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/hashes/digest_encoder.omg as de;
+
+// Target architecture & object format wire tags (`NativeTarget::wire_identity_bytes`).
+public const ARCH_AARCH64: u8 = 1u8;
+public const ARCH_X86_64: u8 = 2u8;
+public const ARCH_WASM32: u8 = 3u8;
+public const ARCH_WASM64: u8 = 4u8;
+public const ARCH_ALPHA: u8 = 5u8;
+
+public const OBJ_ELF: u8 = 1u8;
+public const OBJ_MACHO: u8 = 2u8;
+public const OBJ_COFF: u8 = 3u8;
+public const OBJ_WASM_MODULE: u8 = 4u8;
+public const OBJ_WASM_COMPONENT: u8 = 5u8;
+public const OBJ_ALPHA_TAPE: u8 = 6u8;
+
+// Hosted builtin catalog kinds (`HOSTED_BUILTIN_SETTLEMENTS`).
+public const HOSTED_BUILTIN_NONE: u8 = 0u8;
+public const HOSTED_BUILTIN_EXIT_PROCESS_I32: u8 = 1u8;
+public const HOSTED_BUILTIN_WRITE_BYTE_I32: u8 = 2u8;
+
+// Process-exit immediate register destinations (`process_exit_argument_destination`).
+public const DEST_REG_NONE: u8 = 0u8;
+public const DEST_REG_X86_RDI: u8 = 1u8;
+public const DEST_REG_AARCH64_X0: u8 = 2u8;
+
+// Bound hosted scalar argument forms (`CompilerBuiltinScalarArgument`).
+public const BOUND_SCALAR_NONE: u8 = 0u8;
+public const BOUND_SCALAR_IMMEDIATE: u8 = 1u8;
+public const BOUND_SCALAR_RUNTIME: u8 = 2u8;
+
+// `InternalUnitScalarArgumentSourceRecord` wire tags (`hash_internal_scalar_argument_source`).
+public const SCALAR_SRC_PARAMETER: u8 = 0u8;
+public const SCALAR_SRC_INT_IMMEDIATE_SIGNED: u8 = 1u8;
+public const SCALAR_SRC_INT_IMMEDIATE_UNSIGNED: u8 = 2u8;
+public const SCALAR_SRC_HOME: u8 = 3u8;
+public const SCALAR_SRC_BOOL_IMMEDIATE: u8 = 4u8;
+public const SCALAR_SRC_SELECTED_BOUNDARY: u8 = 5u8;
+public const SCALAR_SRC_SELECTED_CALL: u8 = 6u8;
+public const SCALAR_SRC_SELECTED_PROCESS_EXIT: u8 = 7u8;
+
+// `CallSiteOwner` wire tags (`hash_call_site_owner`).
+public const CALL_OWNER_OPERATION: u8 = 1u8;
+public const CALL_OWNER_CLEANUP_ACTION: u8 = 2u8;
+public const CALL_OWNER_EXTERNAL_COMPLETION: u8 = 3u8;
+public const CALL_OWNER_INVOKE_NO_NORMAL: u8 = 4u8;
+public const CALL_OWNER_INSTALLATION: u8 = 5u8;
+
+// `BoundaryInternalCallCustody` family tags (`hash_internal_call_custody`).
+public const INTERNAL_CUSTODY_UNIT: u8 = 1u8;
+public const INTERNAL_CUSTODY_SCALAR: u8 = 2u8;
+
+// Hosted builtin child derivation validation statuses (`derive_hosted_builtin_child`).
+public const HOSTED_CHILD_OK: u8 = 0u8;
+public const HOSTED_CHILD_ERR_TARGET_UNSUPPORTED: u8 = 1u8;
+public const HOSTED_CHILD_ERR_SCALAR_CUSTODY: u8 = 2u8;
+public const HOSTED_CHILD_ERR_EXTRA_CUSTODY: u8 = 3u8;
+public const HOSTED_CHILD_ERR_NON_UNIT_RESULT: u8 = 4u8;
+public const HOSTED_CHILD_ERR_EMPTY_SPAN: u8 = 5u8;
+public const HOSTED_CHILD_ERR_ABSENT_FUNCTION: u8 = 6u8;
+public const HOSTED_CHILD_ERR_SPAN_OVERFLOW: u8 = 7u8;
+public const HOSTED_CHILD_ERR_DETACHED_OBJECT_SPAN: u8 = 8u8;
+public const HOSTED_CHILD_ERR_BYTES_OUT_OF_BOUNDS: u8 = 9u8;
+public const HOSTED_CHILD_ERR_BYTES_MISMATCH: u8 = 10u8;
+public const HOSTED_CHILD_ERR_RELOCATION_CONFLICT: u8 = 11u8;
+
+public const SETTLEMENT_ID_OK: u8 = 0u8;
+public const SETTLEMENT_ID_ERR_NON_I32_IMMEDIATE: u8 = 1u8;
+
+public data TargetIdentityDescriptor [copy] {
+    architecture: u8;
+    object_format: u8;
+    pointer_size: u64;
+    pointer_alignment: u64;
+}
+
+public data HostedBuiltinCatalogEntry [copy] {
+    kind: u8;
+    identity_tag_0: u8;
+    identity_tag_1: u8;
+}
+
+public data HostedScalarBindingInput [copy] {
+    immediate_count: u64;
+    runtime_count: u64;
+    imm_is_signed_integer: bool;
+    imm_has_known_width: bool;
+    imm_width_bits: u16;
+    imm_value: i64;
+    imm_destination_reg: u8;
+    runtime_source_kind: u8;
+    runtime_is_signed_i32: bool;
+}
+
+public data HostedBuiltinChildInput [copy] {
+    builtin_kind: u8;
+    target: TargetIdentityDescriptor;
+    scalar_input: HostedScalarBindingInput;
+    extra_argument_count: u64;
+    byte_seq_argument_count: u64;
+    completion_claim_source_count: u64;
+    completion_receipt_count: u64;
+    completion_provider_custody_count: u64;
+    result_is_unit: bool;
+    has_object_function: bool;
+    function_text_offset: u64;
+    settlement_code_offset: u64;
+    installed_text_offset: u64;
+    byte_count: u64;
+}
+
+public data TextRelocationSpan [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data HostedBuiltinValidationResult [copy] {
+    status: u8;
+    bound_scalar_kind: u8;
+}
+
+public data InternalScalarSourceInput [copy] {
+    kind: u8;
+    parameter_index: u32;
+    defining_operation: u64;
+    source_value: u64;
+    instruction_index: u32;
+    scratch_byte_offset: u64;
+    int_signed_value: i64;
+    int_unsigned_value: u64;
+    bool_value: bool;
+    definition_ordinal: u64;
+    home_byte_offset: u64;
+}
+
+public data BuiltinScalarArgumentInput [copy] {
+    is_present: bool;
+    is_immediate: bool;
+    source_value: u64;
+    immediate_is_signed: bool;
+    immediate_value: i64;
+    runtime_parameter_index: u32;
+    runtime_source: InternalScalarSourceInput;
+}
+
+public data CallSiteOwnerInput [copy] {
+    kind: u8;
+    id: u64;
+    action_ordinal: u32;
+    installation_work_role: bool;
+}
+
+public data InternalCallCustodyInput [copy] {
+    family_tag: u8;
+    owner: CallSiteOwnerInput;
+    target_machine: u64;
+    call_field_offset: u64;
+    active_frame_bytes: u64;
+    transient_bytes: u64;
+    caller_live_bytes: u64;
+}
+
+public data SettlementIdentityResult [copy] {
+    status: u8;
+    digest: [u8; 32];
+}
+
+// Mirrors `NativeTarget::wire_identity_bytes` (18 bytes).
+public machine target_wire_identity_bytes(
+    target: TargetIdentityDescriptor
+) -> [u8; 18] {
+    let ps: [u8; 8] = |cb|::u64_to_le_bytes(target.pointer_size);
+    let pa: [u8; 8] = |cb|::u64_to_le_bytes(target.pointer_alignment);
+    [
+        target.architecture,
+        target.object_format,
+        ps[0u64],
+        ps[1u64],
+        ps[2u64],
+        ps[3u64],
+        ps[4u64],
+        ps[5u64],
+        ps[6u64],
+        ps[7u64],
+        pa[0u64],
+        pa[1u64],
+        pa[2u64],
+        pa[3u64],
+        pa[4u64],
+        pa[5u64],
+        pa[6u64],
+        pa[7u64]
+    ]
+}
+
+// Mirrors `HostedIntrinsicBundle::from_native_target`: Linux/macOS on AArch64 or x86_64
+// with 8-byte pointers and 8-byte pointer alignment.
+public machine hosted_builtin_supports_target(
+    target: TargetIdentityDescriptor
+) -> bool {
+    let arch_ok: bool = target.architecture == ARCH_AARCH64 || target.architecture == ARCH_X86_64;
+    let obj_ok: bool = target.object_format == OBJ_ELF || target.object_format == OBJ_MACHO;
+    arch_ok && obj_ok && target.pointer_size == 8u64 && target.pointer_alignment == 8u64
+}
+
+// Mirrors `hosted_builtin_settlement`: matches closed execution/realization pairs.
+public machine lookup_hosted_builtin_settlement(
+    is_compiler_builtin: bool,
+    execution_tag: u8,
+    realization_matches: bool
+) -> HostedBuiltinCatalogEntry {
+    match is_compiler_builtin && realization_matches {
+        false -> HostedBuiltinCatalogEntry {
+                kind: HOSTED_BUILTIN_NONE,
+                identity_tag_0: 0u8,
+                identity_tag_1: 0u8
+            },
+        true ->
+            match execution_tag {
+                1u8 -> HostedBuiltinCatalogEntry {
+                        kind: HOSTED_BUILTIN_EXIT_PROCESS_I32,
+                        identity_tag_0: 1u8,
+                        identity_tag_1: 1u8
+                    },
+                3u8 -> HostedBuiltinCatalogEntry {
+                        kind: HOSTED_BUILTIN_WRITE_BYTE_I32,
+                        identity_tag_0: 2u8,
+                        identity_tag_1: 2u8
+                    },
+                _ -> HostedBuiltinCatalogEntry {
+                        kind: HOSTED_BUILTIN_NONE,
+                        identity_tag_0: 0u8,
+                        identity_tag_1: 0u8
+                    }
+            }
+    }
+}
+
+// Mirrors `process_exit_argument_destination`.
+public machine process_exit_argument_destination(
+    architecture: u8
+) -> u8 {
+    match architecture {
+        1u8 -> DEST_REG_AARCH64_X0,
+        2u8 -> DEST_REG_X86_RDI,
+        _ -> DEST_REG_NONE
+    }
+}
+
+// Mirrors `signed_immediate_fits_declared` (including parameterized-width rejection
+// from `hosted_builtins/width_tests.rs`).
+public machine signed_immediate_fits_declared(
+    is_signed_integer: bool,
+    has_known_width: bool,
+    width_bits: u16,
+    value: i64
+) -> bool {
+    match is_signed_integer && has_known_width {
+        false -> false,
+        true ->
+            match width_bits {
+                8u16 -> value >= -128i64 && value <= 127i64,
+                16u16 -> value >= -32768i64 && value <= 32767i64,
+                32u16 -> value >= -2147483648i64 && value <= 2147483647i64,
+                64u16 -> true,
+                128u16 -> true,
+                _ -> false
+            }
+    }
+}
+
+// Mirrors `bind_scalar_form` across a hosted builtin's closed `scalar_forms`.
+public machine bind_hosted_scalar_form(
+    builtin_kind: u8,
+    architecture: u8,
+    input: HostedScalarBindingInput
+) -> u8 {
+    match builtin_kind == HOSTED_BUILTIN_EXIT_PROCESS_I32 {
+        true -> {
+            let expected_dest: u8 = process_exit_argument_destination(architecture);
+            let imm_ok: bool = input.immediate_count == 1u64 && input.runtime_count == 0u64 && input.imm_is_signed_integer && input.imm_has_known_width
+                && input.imm_width_bits == 32u16 && signed_immediate_fits_declared(
+                input.imm_is_signed_integer,
+                input.imm_has_known_width,
+                input.imm_width_bits,
+                input.imm_value
+            ) && expected_dest != DEST_REG_NONE && input.imm_destination_reg == expected_dest;
+            match imm_ok {
+                true -> BOUND_SCALAR_IMMEDIATE,
+                false -> {
+                    let runtime_ok: bool = input.immediate_count == 0u64 && input.runtime_count == 1u64 && input.runtime_source_kind == SCALAR_SRC_SELECTED_PROCESS_EXIT
+                        && input.runtime_is_signed_i32;
+                    match runtime_ok {
+                        true -> BOUND_SCALAR_RUNTIME,
+                        false -> BOUND_SCALAR_NONE
+                    }
+                }
+            }
+        },
+        false ->
+            match builtin_kind == HOSTED_BUILTIN_WRITE_BYTE_I32 {
+                true ->
+                    match input.immediate_count == 0u64 && input.runtime_count == 1u64 {
+                        true -> BOUND_SCALAR_RUNTIME,
+                        false -> BOUND_SCALAR_NONE
+                    },
+                false -> BOUND_SCALAR_NONE
+            }
+    }
+}
+
+machine bytes_range_eq_loop(
+    a: @[u8],
+    a_off: u64,
+    b: @[u8],
+    b_off: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires a_off <= a.length && len <= a.length - a_off
+    requires b_off <= b.length && len <= b.length - b_off
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> true,
+        true ->
+            match a[a_off + idx] == b[b_off + idx] {
+                false -> false,
+                true -> bytes_range_eq_loop(a, a_off, b, b_off, len, idx + 1u64)
+            }
+    }
+}
+
+machine text_relocation_intersects_loop(
+    relocs: @[TextRelocationSpan],
+    span_start: u64,
+    span_end: u64,
+    idx: u64
+) -> bool
+    requires idx <= relocs.length
+    terminates by relocs.length - idx
+{
+    transition idx < relocs.length {
+        false -> false,
+        true -> {
+            let r: TextRelocationSpan = relocs[idx];
+            match r.start < span_end && span_start < r.end {
+                true -> true,
+                false -> text_relocation_intersects_loop(relocs, span_start, span_end, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `derive_hosted_builtin_child` validation gates 1:1.
+public machine validate_hosted_builtin_child(
+    input: HostedBuiltinChildInput,
+    function_bytes: @[u8],
+    object_text_bytes: @[u8],
+    final_image_bytes: @[u8],
+    text_relocations: @[TextRelocationSpan]
+) -> HostedBuiltinValidationResult {
+    match !hosted_builtin_supports_target(input.target) {
+        true -> HostedBuiltinValidationResult {
+                status: HOSTED_CHILD_ERR_TARGET_UNSUPPORTED,
+                bound_scalar_kind: BOUND_SCALAR_NONE
+            },
+        false -> {
+            let bound: u8 = bind_hosted_scalar_form(input.builtin_kind, input.target.architecture, input.scalar_input);
+            match bound == BOUND_SCALAR_NONE {
+                true -> HostedBuiltinValidationResult {
+                        status: HOSTED_CHILD_ERR_SCALAR_CUSTODY,
+                        bound_scalar_kind: BOUND_SCALAR_NONE
+                    },
+                false -> {
+                    let has_extra: bool = input.extra_argument_count != 0u64 || input.byte_seq_argument_count != 0u64 || input.completion_claim_source_count != 0u64
+                        || input.completion_receipt_count != 0u64 || input.completion_provider_custody_count != 0u64;
+                    match has_extra {
+                        true -> HostedBuiltinValidationResult {
+                                status: HOSTED_CHILD_ERR_EXTRA_CUSTODY,
+                                bound_scalar_kind: bound
+                            },
+                        false ->
+                            match !input.result_is_unit {
+                                true -> HostedBuiltinValidationResult {
+                                        status: HOSTED_CHILD_ERR_NON_UNIT_RESULT,
+                                        bound_scalar_kind: bound
+                                    },
+                                false ->
+                                    match input.byte_count == 0u64 {
+                                        true -> HostedBuiltinValidationResult {
+                                                status: HOSTED_CHILD_ERR_EMPTY_SPAN,
+                                                bound_scalar_kind: bound
+                                            },
+                                        false ->
+                                            match !input.has_object_function {
+                                                true -> HostedBuiltinValidationResult {
+                                                        status: HOSTED_CHILD_ERR_ABSENT_FUNCTION,
+                                                        bound_scalar_kind: bound
+                                                    },
+                                                false ->
+                                                    match input.settlement_code_offset > 18446744073709551615u64 - input.function_text_offset {
+                                                        true ->
+                                                            HostedBuiltinValidationResult {
+                                                                status: HOSTED_CHILD_ERR_SPAN_OVERFLOW,
+                                                                bound_scalar_kind: bound
+                                                            },
+                                                        false -> {
+                                                            let expected_obj_off: u64 = input.function_text_offset + input.settlement_code_offset;
+                                                            match input.installed_text_offset != expected_obj_off {
+                                                                true ->
+                                                                    HostedBuiltinValidationResult {
+                                                                        status: HOSTED_CHILD_ERR_DETACHED_OBJECT_SPAN,
+                                                                        bound_scalar_kind: bound
+                                                                    },
+                                                                false -> {
+                                                                    let in_bounds: bool = input.settlement_code_offset <= function_bytes.length
+                                                                        && input.byte_count <= function_bytes.length - input.settlement_code_offset
+                                                                        && input.installed_text_offset <= object_text_bytes.length && input.byte_count <= object_text_bytes.length - input.installed_text_offset
+                                                                        && input.installed_text_offset <= final_image_bytes.length && input.byte_count <= final_image_bytes.length - input.installed_text_offset;
+                                                                    match !in_bounds {
+                                                                        true ->
+                                                                            HostedBuiltinValidationResult {
+                                                                                status: HOSTED_CHILD_ERR_BYTES_OUT_OF_BOUNDS,
+                                                                                bound_scalar_kind: bound
+                                                                            },
+                                                                        false -> {
+                                                                            let fn_eq_obj: bool = bytes_range_eq_loop(
+                                                                                function_bytes,
+                                                                                input.settlement_code_offset,
+                                                                                object_text_bytes,
+                                                                                input.installed_text_offset,
+                                                                                input.byte_count,
+                                                                                0u64
+                                                                            );
+                                                                            let obj_eq_img: bool = bytes_range_eq_loop(
+                                                                                object_text_bytes,
+                                                                                input.installed_text_offset,
+                                                                                final_image_bytes,
+                                                                                input.installed_text_offset,
+                                                                                input.byte_count,
+                                                                                0u64
+                                                                            );
+                                                                            match !(fn_eq_obj && obj_eq_img) {
+                                                                                true ->
+                                                                                    HostedBuiltinValidationResult {
+                                                                                        status: HOSTED_CHILD_ERR_BYTES_MISMATCH,
+                                                                                        bound_scalar_kind: bound
+                                                                                    },
+                                                                                false ->
+                                                                                    match input.byte_count > 18446744073709551615u64 - input.installed_text_offset {
+                                                                                        true ->
+                                                                                            HostedBuiltinValidationResult {
+                                                                                                status: HOSTED_CHILD_ERR_SPAN_OVERFLOW,
+                                                                                                bound_scalar_kind: bound
+                                                                                            },
+                                                                                        false -> {
+                                                                                            let obj_end: u64 = input.installed_text_offset + input.byte_count;
+                                                                                            match text_relocation_intersects_loop(
+                                                                                                    text_relocations,
+                                                                                                    input.installed_text_offset,
+                                                                                                    obj_end,
+                                                                                                    0u64
+                                                                                                ) {
+                                                                                                true ->
+                                                                                                    HostedBuiltinValidationResult {
+                                                                                                        status: HOSTED_CHILD_ERR_RELOCATION_CONFLICT,
+                                                                                                        bound_scalar_kind: bound
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    HostedBuiltinValidationResult {
+                                                                                                        status: HOSTED_CHILD_OK,
+                                                                                                        bound_scalar_kind: bound
+                                                                                                    }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Canonical settlement parent identities (`derivation/settlement_identity.rs`)
+// ---------------------------------------------------------------------------
+
+// Mirrors `hashing::hash_internal_scalar_argument_source`.
+public machine hash_internal_scalar_argument_source(
+    enc: @mutable |de|::DomainDigestEncoder,
+    source: InternalScalarSourceInput
+) {
+    match source.kind {
+        0u8 -> {
+            |de|::dde_byte(enc, 0u8);
+            |de|::dde_u32(enc, source.parameter_index);
+            |de|::dde_u64(enc, source.source_value);
+        },
+        1u8 -> {
+            |de|::dde_byte(enc, 1u8);
+            |de|::dde_u64(enc, source.defining_operation);
+            |de|::dde_u64(enc, source.source_value);
+            |de|::dde_i64(enc, source.int_signed_value);
+            let sign_ext: i64 = match source.int_signed_value < 0i64 {
+                true -> -1i64,
+                false -> 0i64
+            };
+            |de|::dde_i64(enc, sign_ext);
+        },
+        2u8 -> {
+            |de|::dde_byte(enc, 1u8);
+            |de|::dde_u64(enc, source.defining_operation);
+            |de|::dde_u64(enc, source.source_value);
+            |de|::dde_u64(enc, source.int_unsigned_value);
+            |de|::dde_u64(enc, 0u64);
+        },
+        3u8 -> {
+            |de|::dde_byte(enc, 2u8);
+            |de|::dde_u64(enc, source.defining_operation);
+            |de|::dde_u64(enc, source.source_value);
+            |de|::dde_u64(enc, source.home_byte_offset);
+        },
+        4u8 -> {
+            |de|::dde_byte(enc, 3u8);
+            |de|::dde_u64(enc, source.defining_operation);
+            |de|::dde_u64(enc, source.source_value);
+            let bv: u8 = match source.bool_value {
+                true -> 1u8,
+                false -> 0u8
+            };
+            |de|::dde_byte(enc, bv);
+            |de|::dde_u64(enc, source.definition_ordinal);
+        },
+        5u8 -> {
+            |de|::dde_byte(enc, 4u8);
+            |de|::dde_u64(enc, source.source_value);
+            |de|::dde_u32(enc, source.instruction_index);
+            |de|::dde_u64(enc, source.scratch_byte_offset);
+        },
+        6u8 -> {
+            |de|::dde_byte(enc, 5u8);
+            |de|::dde_u64(enc, source.source_value);
+            |de|::dde_u32(enc, source.instruction_index);
+        },
+        _ -> {
+            |de|::dde_byte(enc, 6u8);
+            |de|::dde_u64(enc, source.source_value);
+            |de|::dde_u32(enc, source.instruction_index);
+        }
+    }
+}
+
+// Mirrors `hashing::hash_call_site_owner`.
+public machine hash_call_site_owner(
+    enc: @mutable |de|::DomainDigestEncoder,
+    owner: CallSiteOwnerInput
+) {
+    match owner.kind {
+        1u8 -> {
+            |de|::dde_byte(enc, 1u8);
+            |de|::dde_u64(enc, owner.id);
+            |de|::dde_u32(enc, 0u32);
+        },
+        2u8 -> {
+            |de|::dde_byte(enc, 2u8);
+            |de|::dde_u64(enc, owner.id);
+            |de|::dde_u32(enc, owner.action_ordinal);
+        },
+        3u8 -> {
+            |de|::dde_byte(enc, 3u8);
+            |de|::dde_u64(enc, owner.id);
+            |de|::dde_u32(enc, 0u32);
+        },
+        4u8 -> {
+            |de|::dde_byte(enc, 4u8);
+            |de|::dde_u64(enc, owner.id);
+            |de|::dde_u32(enc, 0u32);
+        },
+        _ -> {
+            |de|::dde_byte(enc, 5u8);
+            |de|::dde_u64(enc, owner.id);
+            let role_tag: u8 = match owner.installation_work_role {
+                true -> 1u8,
+                false -> 0u8
+            };
+            |de|::dde_byte(enc, role_tag);
+        }
+    }
+}
+
+// Mirrors `settlement_identity::hash_internal_call_custody`.
+public machine hash_internal_call_custody(
+    enc: @mutable |de|::DomainDigestEncoder,
+    call: InternalCallCustodyInput
+) {
+    |de|::dde_byte(enc, call.family_tag);
+    hash_call_site_owner(enc, call.owner);
+    |de|::dde_u64(enc, call.target_machine);
+    |de|::dde_len(enc, call.call_field_offset);
+    match call.family_tag == INTERNAL_CUSTODY_UNIT {
+        true -> {
+            |de|::dde_byte(enc, 1u8);
+            |de|::dde_u64(enc, call.active_frame_bytes);
+            |de|::dde_u64(enc, call.transient_bytes);
+        },
+        false -> |de|::dde_byte(enc, 0u8)
+    };
+    |de|::dde_u64(enc, call.caller_live_bytes);
+}
+
+// Mirrors `settlement_identity::hosted_builtin_settlement_identity`.
+// Domain: "omega.d41-boundary-trait-settlement.blake3.v1\0" (46 bytes).
+public machine hosted_builtin_settlement_identity(
+    enc: @mutable |de|::DomainDigestEncoder,
+    occurrence_identity: [u8; 32],
+    requirement_identity: @[u8],
+    selected_plan_digest: [u8; 32],
+    target: TargetIdentityDescriptor,
+    identity_tag_0: u8,
+    identity_tag_1: u8,
+    scalar_argument: BuiltinScalarArgumentInput
+) -> SettlementIdentityResult {
+    let zero_id: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let domain: [u8; 46] = "omega.d41-boundary-trait-settlement.blake3.v1\0";
+    |de|::dde_init(enc, @domain[..]);
+    |de|::dde_raw(enc, @occurrence_identity[..]);
+    |de|::dde_bytes(enc, requirement_identity);
+    |de|::dde_raw(enc, @selected_plan_digest[..]);
+    let target_bytes: [u8; 18] = target_wire_identity_bytes(target);
+    |de|::dde_raw(enc, @target_bytes[..]);
+    |de|::dde_byte(enc, 1u8);
+    |de|::dde_byte(enc, identity_tag_0);
+    |de|::dde_byte(enc, identity_tag_1);
+    match !scalar_argument.is_present {
+        true -> SettlementIdentityResult { status: SETTLEMENT_ID_OK, digest: |de|::dde_finish(enc) },
+        false ->
+            match scalar_argument.is_immediate {
+                true -> {
+                    let fits_i32: bool = scalar_argument.immediate_is_signed && scalar_argument.immediate_value >= -2147483648i64 && scalar_argument.immediate_value <= 2147483647i64;
+                    match !fits_i32 {
+                        true -> SettlementIdentityResult { status: SETTLEMENT_ID_ERR_NON_I32_IMMEDIATE, digest: zero_id },
+                        false -> {
+                            |de|::dde_u64(enc, scalar_argument.source_value);
+                            |de|::dde_byte(enc, 1u8);
+                            let imm_le: [u8; 8] = |cb|::i64_to_le_bytes(scalar_argument.immediate_value);
+                            |de|::dde_raw(enc, @imm_le[0u64..4u64]);
+                            SettlementIdentityResult { status: SETTLEMENT_ID_OK, digest: |de|::dde_finish(enc) }
+                        }
+                    }
+                },
+                false -> {
+                    |de|::dde_u32(enc, scalar_argument.runtime_parameter_index);
+                    hash_internal_scalar_argument_source(enc, scalar_argument.runtime_source);
+                    SettlementIdentityResult { status: SETTLEMENT_ID_OK, digest: |de|::dde_finish(enc) }
+                }
+            }
+    }
+}
+
+// Mirrors `settlement_identity::installed_provider_internal_call_identity`.
+// Domain: "omega.d41-boundary-trait-settlement.blake3.v6\0" (46 bytes).
+public machine installed_provider_internal_call_identity(
+    enc: @mutable |de|::DomainDigestEncoder,
+    occurrence_identity: [u8; 32],
+    requirement_identity: @[u8],
+    selected_plan_digest: [u8; 32],
+    target: TargetIdentityDescriptor,
+    boundary_id: u64,
+    provider_declaration: @[u8],
+    provider_identity: @[u8],
+    candidate_identity: @[u8],
+    call: InternalCallCustodyInput
+) -> [u8; 32] {
+    let domain: [u8; 46] = "omega.d41-boundary-trait-settlement.blake3.v6\0";
+    |de|::dde_init(enc, @domain[..]);
+    |de|::dde_raw(enc, @occurrence_identity[..]);
+    |de|::dde_bytes(enc, requirement_identity);
+    |de|::dde_raw(enc, @selected_plan_digest[..]);
+    let target_bytes: [u8; 18] = target_wire_identity_bytes(target);
+    |de|::dde_raw(enc, @target_bytes[..]);
+    |de|::dde_byte(enc, 4u8);
+    |de|::dde_u64(enc, boundary_id);
+    |de|::dde_bytes(enc, provider_declaration);
+    |de|::dde_bytes(enc, provider_identity);
+    |de|::dde_bytes(enc, candidate_identity);
+    hash_internal_call_custody(enc, call);
+    |de|::dde_finish(enc)
+}
