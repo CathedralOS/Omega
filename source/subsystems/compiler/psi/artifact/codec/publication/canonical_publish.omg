@@ -3516,106 +3516,92 @@ machine materialize_path_quals(
     }
 }
 
-machine materialize_record_field_inits(
+// An initializer holds an index into the argument table. Expand only
+// the current argument, even for a constructor with thousands of fields.
+machine constructor_field(
     input: @CanonicalPublishInput,
-    first: u64,
-    count: u64,
-    out_inits: @mutable [|sop_enc|::RecordFieldInitializerWire]
+    field: PublishedRecordFieldInit,
+    item: @mutable |sop_enc|::RecordFieldInitializerWire
 ) -> bool
-    requires input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS
     requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
 {
-    transition count <= out_inits.length && first <= input.record_field_init_count && count <= input.record_field_init_count - first {
-        false -> false,
-        true -> fill(input, first, count, 0u64, out_inits)
+    item.field = field.field_id;
+    item.value_tag = field.value_tag;
+    item.scalar_value = field.scalar_value;
+    item.has_range_obligation = field.has_range_obligation;
+    item.range_obligation = field.range_obligation;
+    field.value_tag != |sop_enc|::RECORD_FIELD_STRUCTURAL || materialize_struct_arg(input, field.struct_arg_idx as u64, @mutable item.structural_arg)
+}
+
+machine measure_constructor(
+    input: @CanonicalPublishInput,
+    sop: PublishedStructOp
+) -> |sop_enc|::ConstructorLayout
+    requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
+{
+    let first: u64 = sop.first_a as u64;
+    let count: u64 = sop.count_a as u64;
+    transition {
+        input.record_field_init_count > input.record_field_inits.length || first > input.record_field_init_count || count > input.record_field_init_count - first ->
+            |sop_enc|::ConstructorLayout { status: |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+        _ -> measure(input, first, count, |sop_enc|::constructor_layout(sop.op_tag, sop.id_a))
     }
 
-    machine fill(
+    machine measure(
         input: @CanonicalPublishInput,
-        first: u64,
-        count: u64,
-        offset: u64,
-        out_inits: @mutable [|sop_enc|::RecordFieldInitializerWire]
-    ) -> bool
-        requires offset <= count, count <= out_inits.length
-        requires first <= input.record_field_init_count, count <= input.record_field_init_count - first
-        requires input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS
+        at: u64,
+        left: u64,
+        layout: |sop_enc|::ConstructorLayout
+    ) -> |sop_enc|::ConstructorLayout
         requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-        terminates by count - offset
+        terminates by left
     {
-        transition offset == count {
-            true -> true,
-            _ -> {
-                let rfi: PublishedRecordFieldInit = input.record_field_inits[first + offset];
-                mutable arg: |spwire|::StructuralArgument;
-                let ok: bool = match {
-                    rfi.field_id == 0u64 -> false,
-                    rfi.value_tag == |sop_enc|::RECORD_FIELD_SCALAR -> rfi.scalar_value != 0u64 && (!rfi.has_range_obligation || rfi.range_obligation != 0u64),
-                    rfi.value_tag == |sop_enc|::RECORD_FIELD_STRUCTURAL -> materialize_struct_arg(input, rfi.struct_arg_idx as u64, @mutable arg),
-                    rfi.value_tag == |sop_enc|::RECORD_FIELD_UNINITIALIZED -> true,
-                    rfi.value_tag == |sop_enc|::RECORD_FIELD_PENDING_SCALAR -> true,
-                    _ -> false
-                };
-                transition ok {
-                    false -> false,
-                    true -> {
-                        out_inits[offset] = |sop_enc|::RecordFieldInitializerWire {
-                            field: rfi.field_id,
-                            value_tag: rfi.value_tag,
-                            scalar_value: rfi.scalar_value,
-                            has_range_obligation: rfi.has_range_obligation,
-                            range_obligation: rfi.range_obligation,
-                            structural_arg: arg
-                        };
-                        fill(input, first, count, offset + 1u64, out_inits)
-                    }
-                }
-            }
+        mutable item: |sop_enc|::RecordFieldInitializerWire;
+        transition {
+            left == 0 || layout.status != |decl_err|::CODEC_OK -> layout,
+            at >= input.record_field_inits.length || !constructor_field(input, input.record_field_inits[at], @mutable item) ->
+                |sop_enc|::ConstructorLayout { status: |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+            _ -> measure(input, at + 1, left - 1, |sop_enc|::include_constructor_field(layout, @item))
         }
     }
 }
 
-machine materialize_scalar_case_fields(
+machine encode_constructor(
     input: @CanonicalPublishInput,
-    first: u64,
-    count: u64,
-    out_fields: @mutable [|sop_enc|::ScalarCaseFieldWire]
-) -> bool
-    requires input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS
+    out: @mutable [u8],
+    writer: @mutable |decl_wire|::WireWriter,
+    sop: PublishedStructOp
+) -> u8
+    requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
 {
-    transition count <= out_fields.length && first <= input.record_field_init_count && count <= input.record_field_init_count - first {
-        false -> false,
-        true -> fill(input, first, count, 0u64, out_fields)
+    let layout: |sop_enc|::ConstructorLayout = measure_constructor(input, sop);
+    let status: u8 = |sop_enc|::encode_constructor_header(writer, out, layout);
+    transition status == |decl_err|::CODEC_OK {
+        true -> write_fields(input, out, writer, sop.op_tag, sop.first_a as u64, layout.count),
+        false -> status
     }
 
-    machine fill(
+    machine write_fields(
         input: @CanonicalPublishInput,
-        first: u64,
-        count: u64,
-        offset: u64,
-        out_fields: @mutable [|sop_enc|::ScalarCaseFieldWire]
-    ) -> bool
-        requires offset <= count, count <= out_fields.length
-        requires first <= input.record_field_init_count, count <= input.record_field_init_count - first
-        requires input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS
-        terminates by count - offset
+        out: @mutable [u8],
+        writer: @mutable |decl_wire|::WireWriter,
+        tag: u8,
+        at: u64,
+        left: u64
+    ) -> u8
+        requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
+        terminates by left
     {
-        transition offset == count {
-            true -> true,
+        mutable item: |sop_enc|::RecordFieldInitializerWire;
+        transition {
+            left == 0 -> |decl_err|::CODEC_OK,
+            at >= input.record_field_inits.length || !constructor_field(input, input.record_field_inits[at], @mutable item) ->
+                |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
             _ -> {
-                let rfi: PublishedRecordFieldInit = input.record_field_inits[first + offset];
-                transition rfi.field_id != 0u64 && rfi.value_tag == |sop_enc|::RECORD_FIELD_SCALAR && rfi.scalar_value != 0u64 && (!rfi.has_range_obligation
-                        || rfi.range_obligation != 0u64) {
-                    false -> false,
-                    true -> {
-                        out_fields[offset] = |sop_enc|::ScalarCaseFieldWire {
-                            field: rfi.field_id,
-                            value: rfi.scalar_value,
-                            has_range_obligation: rfi.has_range_obligation,
-                            range_obligation: rfi.range_obligation
-                        };
-                        fill(input, first, count, offset + 1u64, out_fields)
-                    }
+                let status: u8 = |sop_enc|::encode_constructor_field(writer, out, tag, @item);
+                transition status == |decl_err|::CODEC_OK {
+                    false -> status,
+                    true -> write_fields(input, out, writer, tag, at + 1, left - 1)
                 }
             }
         }
@@ -5457,7 +5443,7 @@ public machine push_constructor(
     let index: u64 = storage -| 1;
     transition {
         producer == 0 || storage == 0 || index >= input.structural_type_count || index >= input.structural_types.length -> 0,
-        count > 16 || input.record_field_init_count > input.record_field_inits.length || first > input.record_field_init_count || count != input.record_field_init_count - first ->
+        input.record_field_init_count > input.record_field_inits.length || first > input.record_field_init_count || count != input.record_field_init_count - first ->
             0,
         _ -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[index];
@@ -9627,8 +9613,6 @@ machine validate_machine_effects_and_ranks(
                 mutable canon_path: [|sfields|::CanonicalStructuralSegment; 16];
                 mutable sarg: |spwire|::StructuralArgument;
                 mutable sargs: [|spwire|::StructuralArgument; CANONICAL_MAX_DECL_MIXED_PARAMS];
-                mutable rec_inits: [|sop_enc|::RecordFieldInitializerWire; 16];
-                mutable case_fields: [|sop_enc|::ScalarCaseFieldWire; 16];
                 transition res_ok && args_ok {
                     false -> false,
                     true ->
@@ -9655,14 +9639,12 @@ machine validate_machine_effects_and_ranks(
                             sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_LOCAL -> sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL,
                             sop.op_tag == |sop_enc|::OP_ESTABLISH_SCALAR_ARRAY || sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_ARRAY ->
                                 validate_fixed_array(input, input.machines[m_idx], op, sop, first_op, preceding),
-                            sop.op_tag == |sop_enc|::OP_ESTABLISH_RECORD ->
-                                sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && materialize_record_field_inits(input, fa, ca, @mutable rec_inits[..]),
-                            sop.op_tag == |sop_enc|::OP_ESTABLISH_SCALAR_CASE ->
-                                sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && find_structural_case_slot_top(input, sop.id_a, 0u64) < input.structural_case_count
-                                    && materialize_scalar_case_fields(input, fa, ca, @mutable case_fields[..]),
-                            sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_CASE ->
-                                sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && find_structural_case_slot_top(input, sop.id_a, 0u64) < input.structural_case_count
-                                    && materialize_record_field_inits(input, fa, ca, @mutable rec_inits[..]),
+                            sop.op_tag == |sop_enc|::OP_ESTABLISH_RECORD || sop.op_tag == |sop_enc|::OP_ESTABLISH_SCALAR_CASE || sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_CASE ->
+                                sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && (sop.op_tag == |sop_enc|::OP_ESTABLISH_RECORD || find_structural_case_slot_top(
+                                    input,
+                                    sop.id_a,
+                                    0u64
+                                ) < input.structural_case_count) && measure_constructor(input, sop).status == |decl_err|::CODEC_OK,
                             sop.op_tag == |sop_enc|::OP_BOOLEAN_STRUCTURAL_FIELD || sop.op_tag == |sop_enc|::OP_SCALAR_STRUCTURAL_FIELD ->
                                 sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0u64 && sop.id_b != 0u64 && materialize_canonical_path(
                                     input,
@@ -13364,8 +13346,6 @@ machine encode_semantic_module(
         let ca: u64 = sop.count_a as u64;
         mutable op_path: |places|::StructuralPathList;
         mutable canon_path: [|sfields|::CanonicalStructuralSegment; 16];
-        mutable rec_inits: [|sop_enc|::RecordFieldInitializerWire; 16];
-        mutable case_fields: [|sop_enc|::ScalarCaseFieldWire; 16];
         match {
             sop.op_tag == |sop_enc|::OP_ESTABLISH_ZEROED_STRUCTURAL -> |sop_enc|::encode_establish_zeroed_structural(w, out),
             sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_LOCAL -> |sop_enc|::encode_establish_structural_local(w, out),
@@ -13374,21 +13354,8 @@ machine encode_semantic_module(
                     true -> |sop_enc|::encode_establish_array(w, out, sop.op_tag, @input.struct_ids[fa..fa + ca]),
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
-            sop.op_tag == |sop_enc|::OP_ESTABLISH_RECORD ->
-                match ca <= 16u64 && materialize_record_field_inits(input, fa, ca, @mutable rec_inits[..]) {
-                    true -> |sop_enc|::encode_establish_record(w, out, @rec_inits[0u64..ca]),
-                    false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
-                },
-            sop.op_tag == |sop_enc|::OP_ESTABLISH_SCALAR_CASE ->
-                match ca <= 16u64 && materialize_scalar_case_fields(input, fa, ca, @mutable case_fields[..]) {
-                    true -> |sop_enc|::encode_establish_scalar_case(w, out, sop.id_a, @case_fields[0u64..ca]),
-                    false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
-                },
-            sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_CASE ->
-                match ca <= 16u64 && materialize_record_field_inits(input, fa, ca, @mutable rec_inits[..]) {
-                    true -> |sop_enc|::encode_establish_structural_case(w, out, sop.id_a, @rec_inits[0u64..ca]),
-                    false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
-                },
+            sop.op_tag == |sop_enc|::OP_ESTABLISH_RECORD || sop.op_tag == |sop_enc|::OP_ESTABLISH_SCALAR_CASE || sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_CASE ->
+                encode_constructor(input, out, w, sop),
             sop.op_tag == |sop_enc|::OP_BOOLEAN_STRUCTURAL_FIELD || sop.op_tag == |sop_enc|::OP_SCALAR_STRUCTURAL_FIELD ->
                 match ca <= 16u64 && materialize_canonical_path(input, fa, ca, @mutable canon_path[..]) {
                     true ->

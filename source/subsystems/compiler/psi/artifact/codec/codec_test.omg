@@ -5563,6 +5563,103 @@ public machine test_structural_declaration_limits(
 
 // Exercise each reservation independently. Pairs also consume operation
 // and argument slots, so avoid making this test depend on those budgets.
+public machine test_constructor_publishes_a_span_at_the_end_of_the_initializer_table(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::constructor_limits
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
+    let name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
+    let record: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::Wide");
+    let names: u64 = |canon|::push_name_bytes(@mutable bufs.input, "abcdefghijklmnopq");
+    let limit: u64 = |canon|::CANONICAL_MAX_RECORD_FIELD_INITS;
+    let first: u64 = limit - 17;
+    bufs.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
+        id: 1,
+        name_start: record,
+        name_len: 9,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        field_count: 17,
+        ..
+    };
+    bufs.input.structural_type_count = 1;
+    fill(@mutable bufs.input, names, first, 0);
+    bufs.input.structural_field_count = 17;
+    bufs.input.record_field_init_count = limit;
+    bufs.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1,
+        kind: |scalar|::INTEGER_CONSTANT,
+        result: |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::unsigned_type(64) },
+        constant: 5,
+        ..
+    };
+    bufs.input.op_count = 1;
+    require_ok(|canon|::push_constructor(@mutable bufs.input, 2, 1, 0, first, 16) == 0);
+    require_ok(|canon|::push_constructor(@mutable bufs.input, 2, 1, 0, first, 17) == 1);
+    bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1,
+        first_op: 0,
+        op_count: 2,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 },
+        ..
+    };
+    bufs.input.blocks.count = 1;
+    bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(17u8),
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 1,
+        name_start: name,
+        name_len: 10,
+        block_count: 1,
+        entry_block: 1,
+        result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
+        structural_place_count: 1,
+        ..
+    };
+    bufs.input.machine_count = 1;
+    require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.struct_ops[0].count_a = 18;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.struct_ops[0].count_a = 17;
+    bufs.input.record_field_inits[limit - 1].scalar_value = 0;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+
+    machine fill(
+        input: @mutable |canon|::CanonicalPublishInput,
+        names: u64,
+        first: u64,
+        i: u64
+    )
+        requires i <= 17
+        terminates by 17 - i
+    {
+        let at: u64 = first +| i;
+        transition i < 17 && i < input.structural_fields.length && at < input.record_field_inits.length {
+            false -> {},
+            true -> {
+                input.structural_fields[i] = |canon|::PublishedStructuralField {
+                    id: i + 1,
+                    name_start: names +| i,
+                    name_len: 1,
+                    relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                    field_type: |canon|::field_type_scalar(|canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 64 }),
+                    ..
+                };
+                input.record_field_inits[at] = |canon|::PublishedRecordFieldInit {
+                    field_id: i + 1,
+                    value_tag: |sop_enc|::RECORD_FIELD_SCALAR,
+                    scalar_value: 1,
+                    ..
+                };
+                fill(input, names, first, i + 1)
+            }
+        }
+    }
+}
+
 public machine test_constructor_reserves_the_last_place_result_and_field_together(
     bufs: @mutable PublishTestBufs
 )
