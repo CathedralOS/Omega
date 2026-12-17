@@ -1,0 +1,888 @@
+// Omega port of `source-rust/subsystems/interpreter/memory/bytes_and_views/element_views/`
+// (`element_views.rs`, `execution.rs`, `immutable_sequence.rs`, `tests.rs`).
+// Complements `element_views_representation.omg` (`representation.rs`, `typed.rs`) to complete
+// 1:1 coverage of interpreter element-view backing, descriptor-home, subslice, read/write,
+// length, fixed-array loan, and establishment rules.
+
+use byte_sequence_binding.omg as bsb;
+use byte_sequence_ops.omg as bso;
+
+public const EVC_OK: u32 = 0u32;
+public const EVC_ERR_MALFORMED: u32 = 1u32;
+public const EVC_ERR_UNSUPPORTED_VARIANT: u32 = 2u32;
+
+public const EVC_BACKING_STRUCTURAL: u32 = 0u32;
+public const EVC_BACKING_SHARED_AGGREGATE: u32 = 1u32;
+public const EVC_BACKING_IMMUTABLE_SEQUENCE: u32 = 2u32;
+public const EVC_BACKING_PROVIDER_ELEMENTS: u32 = 3u32;
+public const EVC_BACKING_TYPED: u32 = 4u32;
+public const EVC_BACKING_REPRESENTATION: u32 = 5u32;
+
+public const EVC_ROUTE_NONE: u32 = 0u32;
+public const EVC_ROUTE_STRUCTURAL: u32 = 1u32;
+public const EVC_ROUTE_SHARED_AGGREGATE: u32 = 2u32;
+public const EVC_ROUTE_IMMUTABLE_SEQUENCE: u32 = 3u32;
+public const EVC_ROUTE_PROVIDER_ELEMENTS: u32 = 4u32;
+public const EVC_ROUTE_TYPED: u32 = 5u32;
+public const EVC_ROUTE_REPRESENTATION: u32 = 6u32;
+public const EVC_ROUTE_HOME_DIRECT: u32 = 7u32;
+public const EVC_ROUTE_WHOLE_STRUCTURAL: u32 = 8u32;
+
+public const EVC_REGION_WHOLE_COLLECTION: u32 = 0u32;
+public const EVC_REGION_REPRESENTATION_BYTES: u32 = 1u32;
+public const EVC_REGION_WHOLE_REPRESENTATION: u32 = 2u32;
+
+public const EVC_PREV_EMPTY: u32 = 0u32;
+public const EVC_PREV_COMPATIBLE_VIEW: u32 = 1u32;
+public const EVC_PREV_OTHER: u32 = 2u32;
+
+public data DescriptorHomeSummary [copy] {
+    opaque_identity: u64;
+    structural_type: u64;
+    segment_empty: bool;
+    segment_hash: u64;
+}
+
+public data ElementViewDesc [copy] {
+    backing_kind: u32;
+    window_start: u64;
+    window_end: u64;
+    has_home: bool;
+    home_storage_id: u64;
+    home_segment_hash: u64;
+    has_descriptor_home: bool;
+    descriptor_home: DescriptorHomeSummary;
+    access: u32;
+    collection_identity: u64;
+    collection_type_id: u64;
+    collection_segment_hash: u64;
+}
+
+public data ImmutableElemSpec [copy] {
+    segment_empty: bool;
+    qualifications_empty: bool;
+    projected_qualifications_empty: bool;
+}
+
+public data IndexedPositionOutcome [copy] {
+    status: u32;
+    position: u64;
+}
+
+public data RelocateViewOutcome [copy] {
+    status: u32;
+    view: ElementViewDesc;
+}
+
+public data SubsliceViewOutcome [copy] {
+    status: u32;
+    view: ElementViewDesc;
+}
+
+public data StructuralAccessOutcome [copy] {
+    status: u32;
+    route_kind: u32;
+    selected_position: u64;
+}
+
+public data CapturedHomeOutcome [copy] {
+    status: u32;
+    has_home: bool;
+    selected_position: u64;
+}
+
+public data OwnedMultiplicityOutcome [copy] {
+    valid: bool;
+    multiplicity: u32;
+}
+
+public data CapturedIndexOutcome [copy] {
+    found: bool;
+    relative_index: u64;
+}
+
+public data EstablishElementViewSpec [copy] {
+    is_mutable: bool;
+    has_structural_result: bool;
+    destination_matches_result: bool;
+    source_access: u32;
+    result_multiplicity: u32;
+    result_qualifications_empty: bool;
+    all_projected_are_element_membership: bool;
+    result_claims_empty: bool;
+    producer_matches_slot_and_type: bool;
+    descriptor_is_element_view_matching_elem: bool;
+    descriptor_is_borrowed_byte_carrier: bool;
+    element_is_unsigned_u8: bool;
+    destination_already_live: bool;
+    destination_is_claimed: bool;
+    destination_has_live_affine_discard: bool;
+    region_kind: u32;
+    has_fixed_range_tail: bool;
+    range_start: u64;
+    range_end: u64;
+    source_is_fixed_array_matching_elem: bool;
+    fixed_array_extent: u64;
+    declared_source_matches_slot: bool;
+}
+
+public data ElementViewWriteSpec [copy] {
+    result_is_unit: bool;
+    scalar_belongs_to_type: bool;
+    claimed_length: u64;
+    index: u64;
+    view: ElementViewDesc;
+}
+
+public data ElementViewReadSpec [copy] {
+    has_scalar_result: bool;
+    claimed_length: u64;
+    index: u64;
+    result_scalar_matches_and_belongs: bool;
+    view: ElementViewDesc;
+}
+
+public data ElementViewLengthSpec [copy] {
+    result_is_unsigned_u64: bool;
+    source_access: u32;
+    segment_contains_referent: bool;
+    selected_is_element_view: bool;
+    view_length: u64;
+}
+
+public data ElementViewLengthOutcome [copy] {
+    status: u32;
+    length: u64;
+}
+
+public data ElementViewFixedArraySpec [copy] {
+    has_structural_result: bool;
+    access: u32;
+    result_multiplicity: u32;
+    declared_extent_matches: bool;
+    source_is_element_view: bool;
+    source_element_matches: bool;
+    source_is_borrowed_byte_view: bool;
+    claimed_length: u64;
+    extent: u64;
+    source_qualifications_empty: bool;
+    result_qualifications_empty: bool;
+    result_projected_empty: bool;
+    result_establishments_empty: bool;
+    result_claims_empty: bool;
+    destination_already_live: bool;
+    destination_has_live_affine_discard: bool;
+    view: ElementViewDesc;
+}
+
+public data ElementViewSubsliceSpec [copy] {
+    has_structural_result: bool;
+    result_slot_equals_source_slot: bool;
+    producer_matches_slot_and_type: bool;
+    start: u64;
+    end: u64;
+    claimed_length: u64;
+    result_multiplicity: u32;
+    same_element_and_ceiling_ok: bool;
+    source_qualifications_empty: bool;
+    result_projected_subset_of_source: bool;
+    result_qualifications_empty: bool;
+    all_result_projected_are_element_membership: bool;
+    result_establishments_empty: bool;
+    result_is_element_view: bool;
+    result_claims_empty: bool;
+    source_is_claimed: bool;
+    result_is_claimed: bool;
+    result_has_live_affine_discard: bool;
+    prev_slot_kind: u32;
+    prev_slot_compatible: bool;
+    view: ElementViewDesc;
+}
+
+// =========================================================================
+// 1. Access Referent Admission & Descriptor Home (`element_views.rs`, `tests.rs`)
+// =========================================================================
+
+// Mirrors `StructuralAccess::admits_referent(self, referent)`:
+// `self` is the requested access; `referent` is the authority of the backing view.
+public machine evc_admits_referent(
+    requested: u32,
+    referent: u32
+) -> bool {
+    transition {
+        requested == |bsb|::BSB_ACCESS_SHARED_BORROW ->
+            referent == |bsb|::BSB_ACCESS_OWNED || referent == |bsb|::BSB_ACCESS_SHARED_BORROW || referent == |bsb|::BSB_ACCESS_MUTABLE_BORROW,
+        requested == |bsb|::BSB_ACCESS_MUTABLE_BORROW -> referent == |bsb|::BSB_ACCESS_OWNED || referent == |bsb|::BSB_ACCESS_MUTABLE_BORROW,
+        requested == |bsb|::BSB_ACCESS_WRITE_ONLY_BORROW ->
+            referent == |bsb|::BSB_ACCESS_OWNED || referent == |bsb|::BSB_ACCESS_MUTABLE_BORROW || referent == |bsb|::BSB_ACCESS_WRITE_ONLY_BORROW,
+        requested == |bsb|::BSB_ACCESS_OWNED -> referent == |bsb|::BSB_ACCESS_OWNED,
+        _ -> false
+    }
+}
+
+public machine element_view_len(
+    view: ElementViewDesc
+) -> u64 {
+    match view.window_start <= view.window_end {
+        true -> view.window_end - view.window_start,
+        false -> 0u64
+    }
+}
+
+// Mirrors `ElementView::same_descriptor_home`: checks identity, segment, and structural type;
+// intentionally invariant under checked membership qualification changes.
+public machine same_descriptor_home(
+    left: DescriptorHomeSummary,
+    right: DescriptorHomeSummary
+) -> bool {
+    left.opaque_identity == right.opaque_identity && left.segment_empty == right.segment_empty && left.segment_hash == right.segment_hash && left.structural_type == right.structural_type
+}
+
+// Mirrors `ElementView::matches_descriptor_home`.
+public machine matches_descriptor_home(
+    view: ElementViewDesc,
+    value: DescriptorHomeSummary
+) -> bool {
+    match view.has_descriptor_home {
+        true -> same_descriptor_home(view.descriptor_home, value),
+        false -> value.segment_empty
+    }
+}
+
+// Mirrors `ElementView::matches_bound_descriptor_home`.
+public machine matches_bound_descriptor_home(
+    view: ElementViewDesc,
+    binding: DescriptorHomeSummary,
+    selected: DescriptorHomeSummary
+) -> bool {
+    let same_binding: bool = same_descriptor_home(binding, selected);
+    let home_ok: bool = !view.has_descriptor_home || same_descriptor_home(view.descriptor_home, selected);
+    same_binding && home_ok
+}
+
+// Mirrors `ElementView::relocated_descriptor`.
+public machine relocate_element_view_descriptor(
+    view: ElementViewDesc,
+    source_identity: u64,
+    source_segment_empty: bool,
+    source_segment_hash: u64,
+    dest_identity: u64,
+    dest_segment_empty: bool,
+    dest_segment_hash: u64
+) -> RelocateViewOutcome {
+    let home: DescriptorHomeSummary = view.descriptor_home;
+    match view.has_descriptor_home && home.opaque_identity == source_identity && home.segment_empty == source_segment_empty && home.segment_hash == source_segment_hash {
+        false -> RelocateViewOutcome { status: EVC_ERR_MALFORMED, view: view },
+        true ->
+            RelocateViewOutcome {
+                status: EVC_OK,
+                view: ElementViewDesc {
+                    backing_kind: view.backing_kind,
+                    window_start: view.window_start,
+                    window_end: view.window_end,
+                    has_home: view.has_home,
+                    home_storage_id: view.home_storage_id,
+                    home_segment_hash: view.home_segment_hash,
+                    has_descriptor_home: true,
+                    descriptor_home: DescriptorHomeSummary {
+                        opaque_identity: dest_identity,
+                        structural_type: home.structural_type,
+                        segment_empty: dest_segment_empty,
+                        segment_hash: dest_segment_hash
+                    },
+                    access: view.access,
+                    collection_identity: view.collection_identity,
+                    collection_type_id: view.collection_type_id,
+                    collection_segment_hash: view.collection_segment_hash
+                }
+            }
+    }
+}
+
+// =========================================================================
+// 2. ImmutableStructuralSequence Validation (`immutable_sequence.rs`)
+// =========================================================================
+
+machine validate_immutable_seq_step(
+    elements: @[ImmutableElemSpec],
+    idx: u64
+) -> u32
+    requires idx <= elements.length
+    terminates by elements.length - idx
+{
+    match idx == elements.length {
+        true -> EVC_OK,
+        false -> {
+            let e: ImmutableElemSpec = elements[idx];
+            match e.segment_empty && e.qualifications_empty && e.projected_qualifications_empty {
+                true -> validate_immutable_seq_step(elements, idx + 1u64),
+                false -> EVC_ERR_MALFORMED
+            }
+        }
+    }
+}
+
+// Mirrors `ImmutableStructuralSequence::from_values`: exact length match and clean elements.
+public machine validate_immutable_sequence_elements(
+    expected_length: u64,
+    elements: @[ImmutableElemSpec]
+) -> u32 {
+    match elements.length == expected_length {
+        true -> validate_immutable_seq_step(elements, 0u64),
+        false -> EVC_ERR_MALFORMED
+    }
+}
+
+// =========================================================================
+// 3. ElementView Indexing, Backing, Storage, & Subslice (`element_views.rs`)
+// =========================================================================
+
+// Mirrors `ElementView::indexed_path`.
+public machine view_indexed_position(
+    view: ElementViewDesc,
+    has_fixed_index: bool,
+    index: u64
+) -> IndexedPositionOutcome {
+    match has_fixed_index && view.window_start <= view.window_end {
+        false -> IndexedPositionOutcome { status: EVC_ERR_MALFORMED, position: 0u64 },
+        true -> {
+            let len: u64 = view.window_end - view.window_start;
+            match index < len && view.window_start <= |bsb|::BSB_U64_MAX - index {
+                true -> IndexedPositionOutcome { status: EVC_OK, position: view.window_start + index },
+                false -> IndexedPositionOutcome { status: EVC_ERR_MALFORMED, position: 0u64 }
+            }
+        }
+    }
+}
+
+// Mirrors `ElementView::whole_structural_backing`.
+public machine whole_structural_backing_ok(
+    view: ElementViewDesc,
+    has_literal_fixed_array: bool,
+    fixed_array_length: u64
+) -> bool {
+    view.backing_kind == EVC_BACKING_STRUCTURAL && view.has_descriptor_home && view.descriptor_home.structural_type == view.collection_type_id
+        && has_literal_fixed_array && view.window_start == 0u64 && view.window_end == fixed_array_length
+}
+
+// Mirrors `ElementView::structural_projection`.
+public machine admit_structural_element_access(
+    view: ElementViewDesc,
+    segment_empty: bool,
+    has_fixed_index: bool,
+    index: u64,
+    writing: bool,
+    has_literal_fixed_array: bool,
+    fixed_array_length: u64
+) -> StructuralAccessOutcome {
+    let fail: StructuralAccessOutcome = StructuralAccessOutcome {
+        status: EVC_ERR_MALFORMED,
+        route_kind: EVC_ROUTE_NONE,
+        selected_position: 0u64
+    };
+    let bk: u32 = view.backing_kind;
+    let requested: u32 = match writing {
+        true -> |bsb|::BSB_ACCESS_WRITE_ONLY_BORROW,
+        false -> |bsb|::BSB_ACCESS_SHARED_BORROW
+    };
+    transition {
+        bk == EVC_BACKING_IMMUTABLE_SEQUENCE ->
+            match !writing && view.access == |bsb|::BSB_ACCESS_SHARED_BORROW {
+                false -> fail,
+                true -> {
+                    let pos: IndexedPositionOutcome = view_indexed_position(view, has_fixed_index, index);
+                    match pos.status == EVC_OK {
+                        true -> StructuralAccessOutcome {
+                                status: EVC_OK,
+                                route_kind: EVC_ROUTE_IMMUTABLE_SEQUENCE,
+                                selected_position: pos.position
+                            },
+                        false -> fail
+                    }
+                }
+            },
+        bk == EVC_BACKING_PROVIDER_ELEMENTS ->
+            match evc_admits_referent(requested, view.access) {
+                false -> fail,
+                true -> {
+                    let pos: IndexedPositionOutcome = view_indexed_position(view, has_fixed_index, index);
+                    match pos.status == EVC_OK {
+                        true -> StructuralAccessOutcome {
+                                status: EVC_OK,
+                                route_kind: EVC_ROUTE_PROVIDER_ELEMENTS,
+                                selected_position: pos.position
+                            },
+                        false -> fail
+                    }
+                }
+            },
+        bk == EVC_BACKING_STRUCTURAL ->
+            match evc_admits_referent(requested, view.access) {
+                false -> fail,
+                true ->
+                    match segment_empty {
+                        true ->
+                            match whole_structural_backing_ok(view, has_literal_fixed_array, fixed_array_length) {
+                                true -> StructuralAccessOutcome {
+                                        status: EVC_OK,
+                                        route_kind: EVC_ROUTE_WHOLE_STRUCTURAL,
+                                        selected_position: 0u64
+                                    },
+                                false -> fail
+                            },
+                        false -> {
+                            let pos: IndexedPositionOutcome = view_indexed_position(view, has_fixed_index, index);
+                            match pos.status == EVC_OK {
+                                true -> StructuralAccessOutcome {
+                                        status: EVC_OK,
+                                        route_kind: EVC_ROUTE_STRUCTURAL,
+                                        selected_position: pos.position
+                                    },
+                                false -> fail
+                            }
+                        }
+                    }
+            },
+        _ -> fail
+    }
+}
+
+// Mirrors `ElementView::captured_storage_home`.
+public machine admit_captured_storage_home(
+    view: ElementViewDesc,
+    segment_empty: bool,
+    has_fixed_index: bool,
+    suffix_empty: bool,
+    element_index: u64,
+    has_literal_fixed_array: bool,
+    fixed_array_length: u64
+) -> CapturedHomeOutcome {
+    let fail: CapturedHomeOutcome = CapturedHomeOutcome {
+        status: EVC_ERR_MALFORMED,
+        has_home: false,
+        selected_position: 0u64
+    };
+    transition {
+        segment_empty -> {
+            let whole: bool = whole_structural_backing_ok(view, has_literal_fixed_array, fixed_array_length);
+            CapturedHomeOutcome {
+                status: EVC_OK,
+                has_home: whole && view.has_home,
+                selected_position: 0u64
+            }
+        },
+        view.backing_kind == EVC_BACKING_REPRESENTATION -> {
+            let len: u64 = element_view_len(view);
+            match has_fixed_index && suffix_empty && element_index < len {
+                true -> CapturedHomeOutcome { status: EVC_OK, has_home: false, selected_position: 0u64 },
+                false -> fail
+            }
+        },
+        _ -> {
+            let writing: bool = view.access != |bsb|::BSB_ACCESS_SHARED_BORROW;
+            let access_res: StructuralAccessOutcome = admit_structural_element_access(
+                view,
+                false,
+                has_fixed_index,
+                element_index,
+                writing,
+                has_literal_fixed_array,
+                fixed_array_length
+            );
+            match access_res.status == EVC_OK {
+                true -> CapturedHomeOutcome {
+                        status: EVC_OK,
+                        has_home: view.has_home,
+                        selected_position: access_res.selected_position
+                    },
+                false -> fail
+            }
+        }
+    }
+}
+
+// Mirrors `ElementView::lends_same_array_storage`.
+public machine view_lends_same_array_storage(
+    expected: ElementViewDesc,
+    actual: ElementViewDesc
+) -> bool {
+    let homes_match: bool = match expected.has_home && actual.has_home {
+        true -> expected.home_storage_id == actual.home_storage_id && expected.home_segment_hash == actual.home_segment_hash,
+        false -> !expected.has_home && !actual.has_home
+    };
+    expected.backing_kind == EVC_BACKING_STRUCTURAL && actual.backing_kind == EVC_BACKING_STRUCTURAL && expected.collection_identity == actual.collection_identity
+        && expected.collection_type_id == actual.collection_type_id && expected.window_start == actual.window_start && expected.window_end == actual.window_end
+        && evc_admits_referent(actual.access, expected.access) && expected.collection_segment_hash == actual.collection_segment_hash && homes_match
+}
+
+// Mirrors `ElementView::owned_multiplicity`.
+public machine view_owned_multiplicity(
+    view: ElementViewDesc,
+    is_unqualified_view_shape: bool,
+    declared_owned_mult: u32
+) -> OwnedMultiplicityOutcome {
+    let acc: u32 = view.access;
+    transition {
+        acc == |bsb|::BSB_ACCESS_SHARED_BORROW && view.backing_kind == EVC_BACKING_IMMUTABLE_SEQUENCE && is_unqualified_view_shape ->
+            match declared_owned_mult != |bsb|::BSB_MULT_LINEAR {
+                true -> OwnedMultiplicityOutcome { valid: true, multiplicity: declared_owned_mult },
+                false -> OwnedMultiplicityOutcome { valid: false, multiplicity: 0u32 }
+            },
+        acc == |bsb|::BSB_ACCESS_SHARED_BORROW -> OwnedMultiplicityOutcome { valid: true, multiplicity: |bsb|::BSB_MULT_UNRESTRICTED },
+        acc == |bsb|::BSB_ACCESS_MUTABLE_BORROW -> OwnedMultiplicityOutcome { valid: true, multiplicity: |bsb|::BSB_MULT_AFFINE },
+        _ -> OwnedMultiplicityOutcome { valid: false, multiplicity: 0u32 }
+    }
+}
+
+// Mirrors `ElementView::lends_structural_storage`.
+public machine view_lends_structural_storage(
+    view: ElementViewDesc,
+    selected_identity: u64,
+    prefix_matches_collection: bool,
+    first_is_fixed_index: bool,
+    first_index: u64,
+    provider_element_matches_in_window: bool
+) -> bool {
+    let bk: u32 = view.backing_kind;
+    transition {
+        bk == EVC_BACKING_PROVIDER_ELEMENTS -> view.access == |bsb|::BSB_ACCESS_MUTABLE_BORROW && provider_element_matches_in_window,
+        bk == EVC_BACKING_STRUCTURAL ->
+            view.access == |bsb|::BSB_ACCESS_MUTABLE_BORROW && selected_identity == view.collection_identity && prefix_matches_collection && first_is_fixed_index
+                && first_index >= view.window_start && first_index < view.window_end,
+        _ -> false
+    }
+}
+
+// Mirrors `ElementView::captured_structural_index`.
+public machine view_captured_structural_index(
+    view: ElementViewDesc,
+    selected_identity: u64,
+    prefix_matches_collection: bool,
+    first_is_fixed_index: bool,
+    first_index: u64,
+    seq_matched_in_window: bool,
+    seq_matched_position: u64
+) -> CapturedIndexOutcome {
+    let none_out: CapturedIndexOutcome = CapturedIndexOutcome { found: false, relative_index: 0u64 };
+    let bk: u32 = view.backing_kind;
+    transition {
+        bk == EVC_BACKING_IMMUTABLE_SEQUENCE || bk == EVC_BACKING_PROVIDER_ELEMENTS ->
+            match seq_matched_in_window && seq_matched_position >= view.window_start && seq_matched_position < view.window_end {
+                true -> CapturedIndexOutcome {
+                        found: true,
+                        relative_index: seq_matched_position - view.window_start
+                    },
+                false -> none_out
+            },
+        bk == EVC_BACKING_STRUCTURAL ->
+            match selected_identity == view.collection_identity && prefix_matches_collection && first_is_fixed_index && first_index >= view.window_start
+                    && first_index < view.window_end {
+                true -> CapturedIndexOutcome { found: true, relative_index: first_index - view.window_start },
+                false -> none_out
+            },
+        _ -> none_out
+    }
+}
+
+// Mirrors `ElementView::exclusive_reborrow`.
+public machine view_exclusive_reborrow(
+    view: ElementViewDesc
+) -> RelocateViewOutcome {
+    match view.access == |bsb|::BSB_ACCESS_SHARED_BORROW && view.backing_kind == EVC_BACKING_STRUCTURAL {
+        false -> RelocateViewOutcome { status: EVC_ERR_UNSUPPORTED_VARIANT, view: view },
+        true ->
+            RelocateViewOutcome {
+                status: EVC_OK,
+                view: ElementViewDesc {
+                    backing_kind: view.backing_kind,
+                    window_start: view.window_start,
+                    window_end: view.window_end,
+                    has_home: view.has_home,
+                    home_storage_id: view.home_storage_id,
+                    home_segment_hash: view.home_segment_hash,
+                    has_descriptor_home: view.has_descriptor_home,
+                    descriptor_home: view.descriptor_home,
+                    access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
+                    collection_identity: view.collection_identity,
+                    collection_type_id: view.collection_type_id,
+                    collection_segment_hash: view.collection_segment_hash
+                }
+            }
+    }
+}
+
+// Mirrors `ElementView::subslice`: checks bounds + access admission, returns detached narrowed view.
+public machine view_subslice(
+    view: ElementViewDesc,
+    start: u64,
+    end: u64,
+    access: u32
+) -> SubsliceViewOutcome {
+    let fail: SubsliceViewOutcome = SubsliceViewOutcome { status: EVC_ERR_MALFORMED, view: view };
+    match view.window_start <= view.window_end && start <= end {
+        false -> fail,
+        true -> {
+            let len: u64 = view.window_end - view.window_start;
+            match end <= len && evc_admits_referent(access, view.access) && view.window_start <= |bsb|::BSB_U64_MAX - end && view.window_start <= |bsb|::BSB_U64_MAX - start {
+                false -> fail,
+                true ->
+                    SubsliceViewOutcome {
+                        status: EVC_OK,
+                        view: ElementViewDesc {
+                            backing_kind: view.backing_kind,
+                            window_start: view.window_start + start,
+                            window_end: view.window_start + end,
+                            has_home: view.has_home,
+                            home_storage_id: view.home_storage_id,
+                            home_segment_hash: view.home_segment_hash,
+                            has_descriptor_home: false,
+                            descriptor_home: view.descriptor_home,
+                            access: access,
+                            collection_identity: view.collection_identity,
+                            collection_type_id: view.collection_type_id,
+                            collection_segment_hash: view.collection_segment_hash
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `ElementView::scalar_storage` access and route dispatch.
+public machine admit_scalar_storage_access(
+    view: ElementViewDesc,
+    writing: bool,
+    has_fixed_index: bool,
+    index: u64,
+    suffix_empty: bool
+) -> StructuralAccessOutcome {
+    let fail: StructuralAccessOutcome = StructuralAccessOutcome {
+        status: EVC_ERR_MALFORMED,
+        route_kind: EVC_ROUTE_NONE,
+        selected_position: 0u64
+    };
+    let requested: u32 = match writing {
+        true -> |bsb|::BSB_ACCESS_WRITE_ONLY_BORROW,
+        false -> |bsb|::BSB_ACCESS_SHARED_BORROW
+    };
+    match evc_admits_referent(requested, view.access) {
+        false -> fail,
+        true -> {
+            let pos: IndexedPositionOutcome = view_indexed_position(view, has_fixed_index, index);
+            match pos.status == EVC_OK {
+                false -> fail,
+                true -> {
+                    let bk: u32 = view.backing_kind;
+                    transition {
+                        bk == EVC_BACKING_IMMUTABLE_SEQUENCE ->
+                            match !writing && view.access == |bsb|::BSB_ACCESS_SHARED_BORROW {
+                                true -> StructuralAccessOutcome {
+                                        status: EVC_OK,
+                                        route_kind: EVC_ROUTE_IMMUTABLE_SEQUENCE,
+                                        selected_position: pos.position
+                                    },
+                                false -> fail
+                            },
+                        bk == EVC_BACKING_PROVIDER_ELEMENTS ->
+                            StructuralAccessOutcome {
+                                status: EVC_OK,
+                                route_kind: EVC_ROUTE_PROVIDER_ELEMENTS,
+                                selected_position: pos.position
+                            },
+                        bk == EVC_BACKING_REPRESENTATION ->
+                            match suffix_empty {
+                                true -> StructuralAccessOutcome {
+                                        status: EVC_OK,
+                                        route_kind: EVC_ROUTE_REPRESENTATION,
+                                        selected_position: pos.position
+                                    },
+                                false -> fail
+                            },
+                        view.has_home -> StructuralAccessOutcome {
+                                status: EVC_OK,
+                                route_kind: EVC_ROUTE_HOME_DIRECT,
+                                selected_position: pos.position
+                            },
+                        bk == EVC_BACKING_STRUCTURAL ->
+                            StructuralAccessOutcome {
+                                status: EVC_OK,
+                                route_kind: EVC_ROUTE_STRUCTURAL,
+                                selected_position: pos.position
+                            },
+                        _ -> fail
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 4. Execution Operations (`execution.rs`)
+// =========================================================================
+
+// Mirrors `execute_establish_element_view` signature, descriptor, destination, & range admission.
+public machine admit_establish_element_view(
+    spec: EstablishElementViewSpec
+) -> u32 {
+    let expected_access: u32 = match spec.is_mutable {
+        true -> |bsb|::BSB_ACCESS_MUTABLE_BORROW,
+        false -> |bsb|::BSB_ACCESS_SHARED_BORROW
+    };
+    let expected_mult: u32 = match spec.is_mutable {
+        true -> |bsb|::BSB_MULT_AFFINE,
+        false -> |bsb|::BSB_MULT_UNRESTRICTED
+    };
+    let descriptor_ok: bool = spec.descriptor_is_element_view_matching_elem || (spec.descriptor_is_borrowed_byte_carrier && spec.element_is_unsigned_u8);
+    let range_ok: bool = !spec.has_fixed_range_tail || (spec.region_kind == EVC_REGION_WHOLE_COLLECTION && spec.range_start <= spec.range_end
+        && spec.source_is_fixed_array_matching_elem && spec.element_is_unsigned_u8 && spec.range_end <= spec.fixed_array_extent);
+    let ok: bool = spec.has_structural_result && spec.destination_matches_result && spec.source_access == expected_access && spec.result_multiplicity == expected_mult
+        && spec.result_qualifications_empty && spec.all_projected_are_element_membership && spec.result_claims_empty && spec.producer_matches_slot_and_type
+        && descriptor_ok && !spec.destination_already_live && !spec.destination_is_claimed && !spec.destination_has_live_affine_discard && spec.declared_source_matches_slot
+        && range_ok;
+    match ok {
+        true -> EVC_OK,
+        false -> EVC_ERR_MALFORMED
+    }
+}
+
+// Mirrors `execute_element_view_write` & `write_element_view_scalar`.
+public machine plan_element_view_write(
+    spec: ElementViewWriteSpec
+) -> StructuralAccessOutcome {
+    let fail: StructuralAccessOutcome = StructuralAccessOutcome {
+        status: EVC_ERR_MALFORMED,
+        route_kind: EVC_ROUTE_NONE,
+        selected_position: 0u64
+    };
+    let len: u64 = element_view_len(spec.view);
+    match spec.result_is_unit && spec.scalar_belongs_to_type && spec.view.access == |bsb|::BSB_ACCESS_MUTABLE_BORROW && len == spec.claimed_length
+            && spec.index < spec.claimed_length {
+        false -> fail,
+        true -> {
+            let bk: u32 = spec.view.backing_kind;
+            transition {
+                bk == EVC_BACKING_TYPED -> StructuralAccessOutcome {
+                        status: EVC_OK,
+                        route_kind: EVC_ROUTE_TYPED,
+                        selected_position: spec.index
+                    },
+                bk == EVC_BACKING_STRUCTURAL -> StructuralAccessOutcome {
+                        status: EVC_OK,
+                        route_kind: EVC_ROUTE_STRUCTURAL,
+                        selected_position: spec.index
+                    },
+                bk == EVC_BACKING_PROVIDER_ELEMENTS ->
+                    StructuralAccessOutcome {
+                        status: EVC_OK,
+                        route_kind: EVC_ROUTE_PROVIDER_ELEMENTS,
+                        selected_position: spec.index
+                    },
+                bk == EVC_BACKING_REPRESENTATION ->
+                    StructuralAccessOutcome {
+                        status: EVC_OK,
+                        route_kind: EVC_ROUTE_REPRESENTATION,
+                        selected_position: spec.index
+                    },
+                _ -> fail
+            }
+        }
+    }
+}
+
+// Mirrors `execute_element_view_read` & `read_element_view_scalar`.
+public machine plan_element_view_read(
+    spec: ElementViewReadSpec
+) -> StructuralAccessOutcome {
+    let fail: StructuralAccessOutcome = StructuralAccessOutcome {
+        status: EVC_ERR_MALFORMED,
+        route_kind: EVC_ROUTE_NONE,
+        selected_position: 0u64
+    };
+    let len: u64 = element_view_len(spec.view);
+    match spec.has_scalar_result && |bso|::bso_access_covers(spec.view.access, |bsb|::BSB_ACCESS_SHARED_BORROW) && len == spec.claimed_length
+            && spec.index < spec.claimed_length && spec.result_scalar_matches_and_belongs {
+        false -> fail,
+        true -> {
+            let bk: u32 = spec.view.backing_kind;
+            transition {
+                bk == EVC_BACKING_SHARED_AGGREGATE ->
+                    StructuralAccessOutcome {
+                        status: EVC_OK,
+                        route_kind: EVC_ROUTE_SHARED_AGGREGATE,
+                        selected_position: spec.index
+                    },
+                bk == EVC_BACKING_TYPED -> StructuralAccessOutcome {
+                        status: EVC_OK,
+                        route_kind: EVC_ROUTE_TYPED,
+                        selected_position: spec.index
+                    },
+                bk == EVC_BACKING_REPRESENTATION ->
+                    StructuralAccessOutcome {
+                        status: EVC_OK,
+                        route_kind: EVC_ROUTE_REPRESENTATION,
+                        selected_position: spec.index
+                    },
+                bk == EVC_BACKING_STRUCTURAL || bk == EVC_BACKING_IMMUTABLE_SEQUENCE || bk == EVC_BACKING_PROVIDER_ELEMENTS ->
+                    StructuralAccessOutcome {
+                        status: EVC_OK,
+                        route_kind: EVC_ROUTE_STRUCTURAL,
+                        selected_position: spec.index
+                    },
+                _ -> fail
+            }
+        }
+    }
+}
+
+// Mirrors `execute_element_view_length`.
+public machine admit_element_view_length(
+    spec: ElementViewLengthSpec
+) -> ElementViewLengthOutcome {
+    let write_only_ref_forbidden: bool = spec.source_access == |bsb|::BSB_ACCESS_WRITE_ONLY_BORROW && spec.segment_contains_referent;
+    match spec.result_is_unsigned_u64 && !write_only_ref_forbidden && spec.selected_is_element_view {
+        true -> ElementViewLengthOutcome { status: EVC_OK, length: spec.view_length },
+        false -> ElementViewLengthOutcome { status: EVC_ERR_MALFORMED, length: 0u64 }
+    }
+}
+
+// Mirrors `execute_element_view_fixed_array`.
+public machine admit_element_view_fixed_array(
+    spec: ElementViewFixedArraySpec
+) -> SubsliceViewOutcome {
+    let fail: SubsliceViewOutcome = SubsliceViewOutcome { status: EVC_ERR_MALFORMED, view: spec.view };
+    let reading_borrow: bool = spec.access == |bsb|::BSB_ACCESS_SHARED_BORROW || spec.access == |bsb|::BSB_ACCESS_MUTABLE_BORROW;
+    let source_ok: bool = (spec.source_is_element_view && spec.source_element_matches) || spec.source_is_borrowed_byte_view;
+    let len: u64 = element_view_len(spec.view);
+    let ok: bool = spec.has_structural_result && reading_borrow && spec.result_multiplicity == |bsb|::BSB_MULT_AFFINE && spec.declared_extent_matches
+        && source_ok && len == spec.claimed_length && spec.claimed_length == spec.extent && |bso|::bso_access_covers(spec.view.access, spec.access)
+        && spec.source_qualifications_empty && spec.result_qualifications_empty && spec.result_projected_empty && spec.result_establishments_empty
+        && spec.result_claims_empty && !spec.destination_already_live && !spec.destination_has_live_affine_discard;
+    match ok {
+        true -> view_subslice(spec.view, 0u64, spec.claimed_length, spec.access),
+        false -> fail
+    }
+}
+
+// Mirrors `execute_element_view_subslice`.
+public machine admit_element_view_subslice(
+    spec: ElementViewSubsliceSpec
+) -> SubsliceViewOutcome {
+    let fail: SubsliceViewOutcome = SubsliceViewOutcome { status: EVC_ERR_MALFORMED, view: spec.view };
+    let mult_valid: bool = spec.result_multiplicity == |bsb|::BSB_MULT_UNRESTRICTED || spec.result_multiplicity == |bsb|::BSB_MULT_AFFINE;
+    let access: u32 = match spec.result_multiplicity == |bsb|::BSB_MULT_UNRESTRICTED {
+        true -> |bsb|::BSB_ACCESS_SHARED_BORROW,
+        false -> |bsb|::BSB_ACCESS_MUTABLE_BORROW
+    };
+    let len: u64 = element_view_len(spec.view);
+    let prev_ok: bool = spec.prev_slot_kind == EVC_PREV_EMPTY || (spec.prev_slot_kind == EVC_PREV_COMPATIBLE_VIEW && spec.prev_slot_compatible);
+    let projected_subset_ok: bool = len == 0u64 || spec.result_projected_subset_of_source;
+    let ok: bool = spec.has_structural_result && mult_valid && !spec.result_slot_equals_source_slot && spec.producer_matches_slot_and_type && len == spec.claimed_length
+        && spec.same_element_and_ceiling_ok && |bso|::bso_access_covers(spec.view.access, access) && spec.source_qualifications_empty && projected_subset_ok
+        && spec.result_qualifications_empty && spec.all_result_projected_are_element_membership && spec.result_establishments_empty && spec.result_is_element_view
+        && spec.result_claims_empty && !spec.source_is_claimed && !spec.result_is_claimed && !spec.result_has_live_affine_discard && prev_ok;
+    match ok {
+        true -> view_subslice(spec.view, spec.start, spec.end, access),
+        false -> fail
+    }
+}
