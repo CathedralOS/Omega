@@ -81,4 +81,8 @@ public machine test_validate_source_to_psi_representations_envelope()
     let unmoved: |st_rel|::PageHandle = |env|::representations_relocate_page_handle(foreign, reloc);
     require_ok(moved.generation == 9u32 && moved.arena_index == 3u32);
     require_ok(unmoved.generation == 8u32 && unmoved.arena_index == 3u32);
+
+    // typed_trees_type_system_indices: non-zero arena_index is valid; zero arena_index fails closed.
+    require_ok(|env|::representations_is_valid_type_handle(1u32, 1u32));
+    require_ok(!|env|::representations_is_valid_type_handle(0u32, 1u32));
 }
