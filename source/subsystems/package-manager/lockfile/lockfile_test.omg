@@ -1,6 +1,7 @@
 use {pm_lockfile_compilation_text}/compilation_text.omg as ct;
 use {pm_lockfile_compilation_text}/lockfile_reader.omg as lfr;
 use {pm_lockfile_decisions}/historical_decisions.omg as hd;
+use {pm_lockfile_decisions}/text_codec.omg as dtc;
 use {pm_publication_transaction}/publication_transaction.omg as pubtx;
 use {pm_lockfile_target_and_acceptance}/lockfile_target_validation.omg as ltv;
 use {pm_lockfile_text_and_framing}/lock_acceptance_and_budget.omg as lab;
@@ -918,4 +919,68 @@ public machine test_wired_lockfile_recovery_and_publication_end_to_end()
         4u64
     );
     require_true(pub_tiny.status == |lf|::LOCK_ERR_FRAMING);
+}
+
+public machine test_canonical_policy_decisions_text_wire_roundtrip()
+    satisfies LockfilePrimitivesTests::run
+    crashes? Trap
+{
+    mutable src_digest: [u8; 32] = zero_value::<[u8; 32]>();
+    src_digest[0u64] = 0x10u8;
+    src_digest[31u64] = 0xefu8;
+    mutable cmp_digest: [u8; 32] = zero_value::<[u8; 32]>();
+    cmp_digest[0u64] = 0x20u8;
+    mutable row_digest: [u8; 32] = zero_value::<[u8; 32]>();
+    row_digest[0u64] = 0x55u8;
+    let zero_digest: [u8; 32] = zero_value::<[u8; 32]>();
+
+    mutable rows: [|dtc|::CanonicalDecisionRecord; 2] = zero_value::<[|dtc|::CanonicalDecisionRecord; 2]>();
+    rows[0u64] = |dtc|::CanonicalDecisionRecord {
+        subject_kind: |hd|::SUBJ_ROOT_ROLE,
+        digest: zero_digest,
+        disposition: |hd|::DISP_ACCEPT
+    };
+    rows[1u64] = |dtc|::CanonicalDecisionRecord {
+        subject_kind: |hd|::SUBJ_ROW,
+        digest: row_digest,
+        disposition: |hd|::DISP_REJECT
+    };
+
+    let limits: |hd|::PolicyLimits = |hd|::PolicyLimits { maximum_bytes: 4096u64, maximum_decisions: 16u64 };
+    mutable wire_buf: [u8; 512] = zero_value::<[u8; 512]>();
+    let encoded: |dtc|::DecisionsEncodeResult = |lf|::lockfile_encode_policy_decisions(
+        @src_digest,
+        @src_digest,
+        false,
+        @zero_digest,
+        @cmp_digest,
+        @rows[..],
+        2u64,
+        limits,
+        @mutable wire_buf[..]
+    );
+    require_true(encoded.status == |hd|::DEC_OK && encoded.written == 314u64);
+
+    mutable decoded_rows: [|dtc|::CanonicalDecisionRecord; 2] = zero_value::<[|dtc|::CanonicalDecisionRecord; 2]>();
+    let recovered: |dtc|::DecisionsTextRecoveryResult = |lf|::lockfile_recover_policy_decisions(
+        @wire_buf[0u64..encoded.written],
+        @src_digest,
+        limits,
+        4096u64,
+        @mutable decoded_rows[..]
+    );
+    require_true(recovered.status == |hd|::DEC_OK && !recovered.has_baseline && recovered.decision_count == 2u64 && recovered.owned_bytes == 80u64);
+    require_true(|dtc|::digests_equal(@recovered.comparison, @cmp_digest));
+    require_true(decoded_rows[1u64].subject_kind == |hd|::SUBJ_ROW && decoded_rows[1u64].disposition == |hd|::DISP_REJECT);
+    require_true(|dtc|::digests_equal(@decoded_rows[1u64].digest, @row_digest));
+
+    // Negative twin: mismatched source digest fails closed on recovery.
+    let bad_source: |dtc|::DecisionsTextRecoveryResult = |lf|::lockfile_recover_policy_decisions(
+        @wire_buf[0u64..encoded.written],
+        @cmp_digest,
+        limits,
+        4096u64,
+        @mutable decoded_rows[..]
+    );
+    require_true(bad_source.status == |hd|::ERR_SOURCE_SUBJECT_MISMATCH);
 }
