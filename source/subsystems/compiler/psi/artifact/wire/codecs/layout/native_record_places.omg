@@ -264,9 +264,9 @@ public data Locals {
     shared_parameters: u64;
     parameter_fields: u64;
     retire: u64;
-    first_place: u64;
+    wire_base: u64;
     slots: [Place; 64];
-    // One bit per wire place. Copies, moves and cleanups can affect
+    // One bit per machine-local place. Copies, moves and cleanups can affect
     // one root without disturbing the rest of the live record set.
     roots: u64;
     plain: u64;
@@ -298,6 +298,31 @@ public machine bit(
     }
 }
 
+// Rust starts at one in every machine. Hosted artifacts can continue
+// the previous machine's numbering. Only wire readers use that offset.
+// Zero (including an ID below the declared range) is never a place.
+public machine local_id(
+    locals: @Locals,
+    id: u64
+) -> u64 {
+    let place: u64 = id -| locals.wire_base;
+    transition place <= locals.count {
+        true -> place,
+        false -> 0
+    }
+}
+
+public machine read_argument(
+    locals: @Locals,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    source: @mutable |operands|::StructuralArgument
+) -> u8 {
+    let status: u8 = |operands|::decode_structural_argument(reader, bytes, source);
+    source.place = local_id(locals, source.place);
+    status
+}
+
 public machine declarations(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -306,27 +331,18 @@ public machine declarations(
     parameters: @mutable [|inputs|::Input]
 ) -> bool {
     let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
-    // Rust numbers places from one in each machine. The Omega
-    // publisher can continue the module's numbering in the next body.
-    // For a parameterless caller the first operation owns the first
-    // place. Peek its ID, then let read_places validate every row.
-    let first: u64 = match {
-        parameters.length != 0 && parameters[0].place != 0 -> parameters[0].place - 1,
-        !n.ok || n.value == 0 -> 0,
-        _ -> {
-            mutable head: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
-            let id: |wire|::ReadU64Result = |wire|::read_id(@mutable head, bytes);
-            match id.status == |codec|::CODEC_OK && id.value != 0 {
-                true -> id.value - 1,
-                false -> locals.slots.length
-            }
-        }
+    // Peek the first declaration even when there are no parameters.
+    // The regular readers validate every row including the first.
+    mutable head: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    let first: u64 = match n.ok && n.value != 0 {
+        false -> 0,
+        true -> |wire|::read_id(@mutable head, bytes).value -| 1
     };
     locals.shared_parameters = 0;
     locals.parameter_fields = 0;
-    locals.first_place = first;
+    locals.wire_base = first;
     locals.arrival_count = 0;
-    locals.count = first +| (n.value as u64);
+    locals.count = n.value as u64;
     locals.retire = 0;
     locals.total = 0;
     locals.case_count = 0;
@@ -340,8 +356,8 @@ public machine declarations(
     locals.plain = 0;
     transition {
         !n.ok || locals.count > locals.slots.length -> false,
-        parameters.length > n.value as u64 -> false,
-        _ -> read_parameters(bytes, pos, records, locals, parameters, first, n.value as u64, 0)
+        parameters.length > locals.count -> false,
+        _ -> read_parameters(bytes, pos, records, locals, parameters, 0)
     }
 }
 
@@ -351,20 +367,18 @@ machine read_parameters(
     records: @[|catalog|::StructuralRow],
     locals: @mutable Locals,
     parameters: @mutable [|inputs|::Input],
-    first: u64,
-    count: u64,
     index: u64
 ) -> bool
     requires index <= parameters.length
     terminates by parameters.length - index
 {
-    let slot: u64 = first +| index;
     transition {
         index >= parameters.length -> {
             locals.parameter_fields = locals.total;
-            read_places(bytes, pos, records, locals, slot, count -| index)
+            let remaining: u64 = locals.count -| index;
+            read_places(bytes, pos, records, locals, index, remaining)
         },
-        slot >= locals.slots.length -> false,
+        index >= locals.slots.length -> false,
         _ -> {
             let parameter: |inputs|::Input = parameters[index];
             let start: u64 = locals.total;
@@ -374,7 +388,8 @@ machine read_parameters(
             let row: u64 = record_index(records, parameter.storage, true, 0);
             pos.offset = reader.offset;
             transition {
-                id.status != |codec|::CODEC_OK || id.value != parameter.place || id.value != slot +| 1 || decoded.status != |codec|::CODEC_OK -> false,
+                id.status != |codec|::CODEC_OK || id.value != parameter.place || local_id(locals, id.value) != index + 1 || decoded.status != |codec|::CODEC_OK ->
+                    false,
                 decoded.value.tag != |places|::PLACE_PARAMETER || (decoded.value.ordinal_or_pos as u64) != index || row >= records.length -> false,
                 // A shared view carries no cleanup even for an affine referent.
                 parameter.access == |tags|::ACCESS_SHARED_BORROW && parameter.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> false,
@@ -382,9 +397,10 @@ machine read_parameters(
                 !read_record(bytes, records, @records[row], locals, false) -> false,
                 _ -> {
                     let width: u64 = locals.total -| start;
+                    parameters[index].place = index + 1;
                     parameters[index].identity = records[row].header.identity;
                     parameters[index].count = width;
-                    locals.slots[slot] = Place {
+                    locals.slots[index] = Place {
                         storage: parameter.storage,
                         order: index + 1,
                         multiplicity: records[row].header.multiplicity,
@@ -395,16 +411,16 @@ machine read_parameters(
                     };
                     match {
                         parameter.access == |tags|::ACCESS_SHARED_BORROW -> {
-                            locals.shared_parameters = locals.shared_parameters | bit(parameter.place);
+                            locals.shared_parameters = locals.shared_parameters | bit(index + 1);
                         },
                         parameter.multiplicity == |tags|::MULTIPLICITY_AFFINE -> {
-                            locals.roots = locals.roots | bit(parameter.place);
+                            locals.roots = locals.roots | bit(index + 1);
                             locals.plain = locals.roots;
                         },
                         _ -> {}
                     };
                     locals.established = index + 1;
-                    read_parameters(bytes, pos, records, locals, parameters, first, count, index + 1)
+                    read_parameters(bytes, pos, records, locals, parameters, index + 1)
                 }
             }
         }
@@ -429,7 +445,7 @@ machine record_layout(
     terminates by remaining
 {
     transition {
-        remaining <= locals.first_place || remaining == 0 || remaining > locals.slots.length -> Place { .. },
+        remaining == 0 || remaining > locals.slots.length -> Place { .. },
         _ -> {
             let prior: Place = locals.slots[remaining - 1];
             transition prior.storage == storage && prior.count != 0 && prior.case_count == 0 && prior.extent == 0 {
@@ -468,7 +484,7 @@ machine read_places(
             place.producer = kind.id_a;
             pos.offset = reader.offset;
             transition {
-                id.status != |codec|::CODEC_OK || id.value != index + 1 || decoded.status != |codec|::CODEC_OK || kind.tag != |places|::PLACE_OPERATION_RESULT ->
+                id.status != |codec|::CODEC_OK || local_id(locals, id.value) != index + 1 || decoded.status != |codec|::CODEC_OK || kind.tag != |places|::PLACE_OPERATION_RESULT ->
                     false,
                 place.count == 0 && !describe(bytes, records, locals, kind.id_b, @mutable place) -> false,
                 _ -> {
@@ -851,8 +867,7 @@ public machine establish(
     let invalid: Place = Place { .. };
     let id: u64 = result.prefix.slot_id;
     transition {
-        result.code != |results|::OK || id <= locals.first_place || id > locals.count || id > locals.slots.length || locals.established >= locals.slots.length ->
-            invalid,
+        result.code != |results|::OK || id == 0 || id > locals.count || id > locals.slots.length || locals.established >= locals.slots.length -> invalid,
         result.qualifications.count != 0 || result.projected_qualifications.count != 0 || result.additional_input_qualifications.count != 0 || result.qualification_establishments.count != 0 || result.claims.count != 0 ->
             invalid,
         _ -> {
@@ -920,7 +935,7 @@ public machine read_record_elements(
     mutable source: |operands|::StructuralArgument;
     transition {
         element == home.extent -> true,
-        slot >= sources.length || |operands|::decode_structural_argument(reader, bytes, @mutable source) != |codec|::CODEC_OK -> false,
+        slot >= sources.length || read_argument(locals, reader, bytes, @mutable source) != |codec|::CODEC_OK -> false,
         source.access != |tags|::ACCESS_OWNED || source.path.len != 0 || !stable_record(locals, source.place) -> false,
         source.place == 0 || is_shared(locals, source.place) || source.place > locals.slots.length || locals.slots[source.place - 1].storage != home.record_element ->
             false,
@@ -1220,7 +1235,7 @@ public machine cleanup(
                     @mutable obligations[..]
                 );
                 pos.offset = reader.offset;
-                let dest: u64 = action.subject.place;
+                let dest: u64 = local_id(locals, action.subject.place);
                 let mask: u64 = bit(dest);
                 transition {
                     status != |codec|::CODEC_OK || dest == 0 || dest > locals.slots.length -> invalid,
@@ -1258,13 +1273,19 @@ public machine move_local(
     transition {
         dest == 0 || dest > locals.slots.length || pos.offset == 0 || locals.discard != 0 -> 0,
         |stores|::decode_store_structural_field(@mutable reader, bytes, @mutable store) != |codec|::CODEC_OK -> 0,
-        store.disposition != |storage|::DISPOSITION_VACANT || store.streaming || store.destination != dest || store.field != 0 || store.path.len != 0 -> 0,
-        !transfer(locals, dest, @store.value) -> 0,
+        store.disposition != |storage|::DISPOSITION_VACANT || store.streaming || local_id(locals, store.destination) != dest || store.field != 0 || store.path.len != 0 ->
+            0,
         _ -> {
-            locals.vacant = 0;
-            locals.discard = dest;
-            pos.offset = reader.offset;
-            store.value.place
+            store.value.place = local_id(locals, store.value.place);
+            transition transfer(locals, dest, @store.value) {
+                false -> 0,
+                true -> {
+                    locals.vacant = 0;
+                    locals.discard = dest;
+                    pos.offset = reader.offset;
+                    store.value.place
+                }
+            }
         }
     }
 }

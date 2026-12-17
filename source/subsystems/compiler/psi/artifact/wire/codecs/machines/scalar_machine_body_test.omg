@@ -428,6 +428,22 @@ public machine test_cleanup_tracks_each_owner_and_checks_establishment_order()
     let right: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 2, false);
     require_true(right.ok && right.roots == 0 && pos.offset == 18);
     require_true(!|homes|::record_arrival(@mutable locals, 30, right.roots));
+    // This machine follows 64 earlier places. Neither a prior machine's
+    // last place nor a later place may alias a local ownership bit.
+    locals.wire_base = 64;
+    actions[1] = 65;
+    actions[10] = 128;
+    pos.offset = 0;
+    let shifted: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 2, false);
+    require_true(shifted.ok && shifted.roots == 0 && pos.offset == 18);
+    actions[1] = 64;
+    pos.offset = 0;
+    require_true(!|homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 1, false).ok);
+    actions[1] = 129;
+    pos.offset = 0;
+    require_true(!|homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 1, false).ok);
+    locals.wire_base = 0;
+    actions[10] = 64;
     actions[1] = 64;
     pos.offset = 0;
     require_true(!|homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 2, false).ok);

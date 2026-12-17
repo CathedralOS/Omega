@@ -1093,6 +1093,7 @@ machine read_operations(
                         true -> {
                             produced = |result_wire|::decode_operation_result(bytes, pos.offset);
                             pos.offset = produced.offset;
+                            produced.prefix.slot_id = |local_records|::local_id(locals, produced.prefix.slot_id);
                         },
                         false -> {}
                     };
@@ -1185,7 +1186,7 @@ machine read_membership(
     locals: @mutable |local_records|::Locals
 ) -> bool {
     let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-    let id: u64 = place.value;
+    let id: u64 = |local_records|::local_id(locals, place.value);
     transition {
         !place.ok || id == 0 || id > locals.slots.length || locals.roots != |local_records|::bit(id) || locals.selected_case == 0 -> false,
         !is_boolean(op.result.scalar_type) || !count_is(bytes, pos, 0) -> false,
@@ -1218,7 +1219,7 @@ public machine read_fixed_array_length(
     mutable source: |operands|::StructuralArgument;
     transition {
         op.kind != |structural|::OP_FIXED_ARRAY_LENGTH || !same_type(op.result.scalar_type, unsigned_type(64)) -> false,
-        |operands|::decode_structural_argument(@mutable reader, bytes, @mutable source) != |err|::CODEC_OK -> false,
+        |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source) != |err|::CODEC_OK -> false,
         source.access != |tags|::ACCESS_SHARED_BORROW || source.path.len != 0 -> false,
         source.place == 0 || source.place > locals.count || source.place > locals.slots.length -> false,
         _ -> {
@@ -1307,7 +1308,7 @@ machine record_arguments(
             false -> {
                 mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
                 mutable source: |operands|::StructuralArgument;
-                let status: u8 = |operands|::decode_structural_argument(@mutable reader, bytes, @mutable source);
+                let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
                 pos.offset = reader.offset;
                 let mask: u64 = |local_records|::bit(source.place);
                 let shared: bool = source.access == |tags|::ACCESS_SHARED_BORROW;
@@ -1363,7 +1364,7 @@ machine read_operands(
             let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
             mutable source: |operands|::StructuralArgument;
-            let status: u8 = |operands|::decode_structural_argument(@mutable reader, bytes, @mutable source);
+            let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
             pos.offset = reader.offset;
             op.left = produced.prefix.slot_id;
             op.right = source.place;
@@ -1440,19 +1441,20 @@ machine read_operands(
         op.kind == |structural|::OP_STRUCTURAL_LEAF_COPY -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
             let source: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+            let source_id: u64 = |local_records|::local_id(locals, source.value);
             mutable path: |places|::StructuralPathList;
             let status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable path);
-            let offset: u64 = |local_records|::record_offset(locals, source.value, @path);
+            let offset: u64 = |local_records|::record_offset(locals, source_id, @path);
             transition {
                 !entry || source.status != |err|::CODEC_OK || status != |err|::CODEC_OK || offset >= locals.ids.length -> false,
                 _ -> {
                     let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
                     pos.offset = reader.offset;
                     op.left = produced.prefix.slot_id;
-                    op.right = source.value;
+                    op.right = source_id;
                     op.constant = home.count;
                     op.constant_high = offset;
-                    |local_records|::can_copy_record(locals, source.value, produced.prefix.slot_id, home)
+                    |local_records|::can_copy_record(locals, source_id, produced.prefix.slot_id, home)
                 }
             }
         },
@@ -1507,6 +1509,7 @@ machine read_operands(
         op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
             let source: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+            let source_id: u64 = |local_records|::local_id(locals, source.value);
             mutable path: |places|::StructuralPathList;
             let status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable path);
             transition {
@@ -1516,21 +1519,21 @@ machine read_operands(
                 path.segments[path.len - 1].tag == |places|::SEG_FIELD -> {
                     let field: u64 = path.segments[path.len - 1].field_index as u64;
                     path.len = path.len - 1;
-                    let offset: u64 = |local_records|::record_offset(locals, source.value, @path);
-                    let index: u64 = offset +| |local_records|::field_position(locals, source.value, field, true);
+                    let offset: u64 = |local_records|::record_offset(locals, source_id, @path);
+                    let index: u64 = offset +| |local_records|::field_position(locals, source_id, field, true);
                     pos.offset = reader.offset;
-                    op.left = source.value;
+                    op.left = source_id;
                     op.constant = index;
                     op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
-                    (entry || path.len != 0 || |local_records|::readable_record(locals, source.value)) && index < locals.ids.length && same_type(
+                    (entry || path.len != 0 || |local_records|::readable_record(locals, source_id)) && index < locals.ids.length && same_type(
                         op.result.scalar_type,
                         local_field_type(layout, op.left, index)
                     )
                 },
                 path.len == 2 && path.segments[0].tag == |places|::SEG_FIELD && path.segments[1].tag == |places|::SEG_FIXED_INDEX -> {
-                    let index: u64 = |local_records|::array_field_position(locals, source.value, path.segments[0].field_index as u64, path.segments[1].u64_a);
+                    let index: u64 = |local_records|::array_field_position(locals, source_id, path.segments[0].field_index as u64, path.segments[1].u64_a);
                     pos.offset = reader.offset;
-                    op.left = source.value;
+                    op.left = source_id;
                     op.constant = index;
                     op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
                     index < locals.ids.length && same_type(op.result.scalar_type, local_field_type(layout, op.left, index))
@@ -1538,31 +1541,31 @@ machine read_operands(
                 path.len != 1 || path.segments[0].tag != |places|::SEG_FIXED_INDEX -> false,
                 _ -> {
                     pos.offset = reader.offset;
-                    op.left = source.value;
+                    op.left = source_id;
                     op.constant = path.segments[0].u64_a;
-                    source.value > 0 && source.value <= locals.slots.length && |local_records|::array_index(locals, op.left, op.constant) && same_type(
+                    source_id > 0 && source_id <= locals.slots.length && |local_records|::array_index(locals, op.left, op.constant) && same_type(
                         op.result.scalar_type,
-                        admitted_type(locals.slots[source.value - 1].element)
+                        admitted_type(locals.slots[source_id - 1].element)
                     )
                 }
             }
         },
         op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || op.kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD -> {
             let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            let place_id: u64 = |local_records|::local_id(locals, place.value);
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
             mutable path: |places|::StructuralPathList;
             let status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable path);
             pos.offset = reader.offset;
             let field: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-            let offset: u64 = |local_records|::record_offset(locals, place.value, @path);
-            let index: u64 = offset +| |local_records|::field_position(locals, place.value, field.value, false);
-            op.left = place.value;
+            let offset: u64 = |local_records|::record_offset(locals, place_id, @path);
+            let index: u64 = offset +| |local_records|::field_position(locals, place_id, field.value, false);
+            op.left = place_id;
             op.constant = index;
             transition {
                 !place.ok || status != |err|::CODEC_OK || !field.ok || index >= locals.ids.length -> false,
-                op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && (!entry || path.len != 0 || |local_records|::is_shared(locals, place.value)) ->
-                    false,
-                !entry && path.len == 0 && !|local_records|::readable_record(locals, place.value) -> false,
+                op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && (!entry || path.len != 0 || |local_records|::is_shared(locals, place_id)) -> false,
+                !entry && path.len == 0 && !|local_records|::readable_record(locals, place_id) -> false,
                 op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE -> {
                     let boolean_read: bool = op.kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD;
                     op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
@@ -1610,7 +1613,7 @@ machine read_initializers(
                         !byte_is(bytes, pos, |structural|::RECORD_FIELD_STRUCTURAL) -> false,
                         _ -> {
                             reader.offset = pos.offset;
-                            let status: u8 = |operands|::decode_structural_argument(@mutable reader, bytes, @mutable source);
+                            let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
                             pos.offset = reader.offset;
                             transition status == |err|::CODEC_OK && source.access == |tags|::ACCESS_OWNED && source.path.len == 0 && copy_elements(
                                     locals,
@@ -4055,7 +4058,7 @@ public machine read_with_records(
         !native_admission && locals.count != 0 -> body,
         !field_layout(@locals, @mutable body.layout, 0) -> body,
         !read_formations(bytes, @mutable pos, sites, machine_id, @mutable tails) || !empty_lists(bytes, @mutable pos, 3) -> body,
-        !read_blocks(@mutable locals, bytes, @mutable pos, operations, sites, arguments, table, @mutable body) || locals.established +| locals.first_place != locals.count || locals.roots != 0 ->
+        !read_blocks(@mutable locals, bytes, @mutable pos, operations, sites, arguments, table, @mutable body) || locals.established != locals.count || locals.roots != 0 ->
             body,
         locals.ordered && !ordered_homes(table, body.first_block, body.entry_block, body.block_count) -> body,
         !signature(bytes, identities, @mutable pos, decl_start, decl_end, parameter_types, parameters, @table.records, @mutable body) -> body,

@@ -476,6 +476,15 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
     require_ok(bufs.bridge_workspace.input_program.functions[0].parameter_count == 2);
     require_ok(bufs.bridge_workspace.input_program.operations[3].arguments.count == 2);
 
+    // Model a preceding declaration span large enough to fill a machine.
+    // The caller still needs just one home. A stale operand must fail.
+    bufs.publish_input.structural_places[1].place_id = 65;
+    bufs.publish_input.struct_op_results[0].place_id = 65;
+    bufs.publish_input.struct_args[0].place_id = 65;
+    require_ok(compile_helper(bufs));
+    bufs.publish_input.struct_args[0].place_id = 1;
+    require_ok(!compile_helper(bufs));
+
     // The same store is writable on the owned input and must fail on
     // a shared input, even with matching access at the call.
     direct_call_input(bufs);
