@@ -40,13 +40,15 @@ impl GraphReuse {
     pub(super) fn prepare(&mut self, sites: &[String]) {
         // Recompute the entire machine for every named decision. A single
         // machine may occur in several bodies or graph passes.
-        self.rows.retain(|row| {
-            !sites.iter().any(|site| {
+        let excluded: Vec<u64> = sites
+            .iter()
+            .filter_map(|site| {
                 site.split_once('.')
                     .and_then(|(machine, _)| machine.parse::<u64>().ok())
-                    == Some(row.input.machine.get())
             })
-        });
+            .collect();
+        self.rows
+            .retain(|row| !excluded.contains(&row.input.machine.get()));
         self.rows
             .sort_unstable_by_key(|row| row.input.machine.get());
     }

@@ -1,0 +1,430 @@
+// 1:1 Omega port of:
+// - source-rust/.../02_selected-instructions-to-selected-instructions/src/aegraph/trial/trial.rs
+// - source-rust/.../02_selected-instructions-to-selected-instructions/src/aegraph/trial/reuse.rs
+//
+// Diagnostic-only control of individual aegraph decisions, bounded comparison
+// validation, veto/promotion outcome accounting, and machine-level snapshot
+// reuse filtering.
+
+public const MODE_OBSERVE: u8 = 0u8;
+public const MODE_KEEP: u8 = 1u8;
+public const MODE_ALTERNATIVE: u8 = 2u8;
+public const MODE_HEURISTIC: u8 = 3u8;
+public const MODE_EXACT: u8 = 4u8;
+public const MODE_REVISIT: u8 = 5u8;
+public const MODE_EXTENDED: u8 = 6u8;
+public const MODE_LOOKBACK: u8 = 7u8;
+public const MODE_SCREEN: u8 = 8u8;
+public const MODE_CHAIN_SCREEN: u8 = 9u8;
+public const MODE_CHAIN: u8 = 10u8;
+
+public const COMPARISON_MAX_SITES: u64 = 3u64;
+public const CHAIN_MAX_SITES: u64 = 8u64;
+
+public data SiteCoord [copy] {
+    machine_id: u64;
+    block_id: u64;
+    start_pos: u64;
+    width: u64;
+    digest: u64;
+}
+
+public data SearchFlags [copy] {
+    exact: bool;
+    revisit: bool;
+    extended: bool;
+    lookback: bool;
+}
+
+public data Observation [copy] {
+    vetoed: bool;
+    promotions: u64;
+    outcomes: u64;
+    rewritten: bool;
+}
+
+public data InspectOutcome [copy] {
+    accepted: bool;
+    promoted: bool;
+    vetoed: bool;
+    record_chain_candidate: bool;
+}
+
+public machine empty_site_coord(
+) -> SiteCoord {
+    SiteCoord {
+        machine_id: 0u64,
+        block_id: 0u64,
+        start_pos: 0u64,
+        width: 0u64,
+        digest: 0u64
+    }
+}
+
+public machine empty_observation(
+) -> Observation {
+    Observation {
+        vetoed: false,
+        promotions: 0u64,
+        outcomes: 0u64,
+        rewritten: false
+    }
+}
+
+public machine site_coord_eq(
+    left: SiteCoord,
+    right: SiteCoord
+) -> bool {
+    left.machine_id == right.machine_id && left.block_id == right.block_id && left.start_pos == right.start_pos && left.width == right.width && left.digest == right.digest
+}
+
+public machine site_coord_lt(
+    left: SiteCoord,
+    right: SiteCoord
+) -> bool {
+    match left.machine_id != right.machine_id {
+        true -> left.machine_id < right.machine_id,
+        false ->
+            match left.block_id != right.block_id {
+                true -> left.block_id < right.block_id,
+                false ->
+                    match left.start_pos != right.start_pos {
+                        true -> left.start_pos < right.start_pos,
+                        false ->
+                            match left.width != right.width {
+                                true -> left.width < right.width,
+                                false -> left.digest < right.digest
+                            }
+                    }
+            }
+    }
+}
+
+public machine is_parseable_trial_mode(
+    mode: u8
+) -> bool {
+    mode == MODE_OBSERVE || mode == MODE_KEEP || mode == MODE_ALTERNATIVE || mode == MODE_HEURISTIC || mode == MODE_EXACT || mode == MODE_REVISIT
+        || mode == MODE_EXTENDED || mode == MODE_LOOKBACK
+}
+
+// 1:1 with `Trial::parse` structural rule: `alternative` requires at least one site.
+public machine trial_spec_valid(
+    mode: u8,
+    site_count: u64
+) -> bool {
+    is_parseable_trial_mode(mode) && (mode != MODE_ALTERNATIVE || site_count > 0u64)
+}
+
+// 1:1 with `Trial::applies`: empty site list applies to every coordinate;
+// non-empty list applies only on an exact coordinate match.
+public machine trial_applies(
+    sites: @[SiteCoord],
+    site_count: u64,
+    coord: SiteCoord
+) -> bool
+    requires site_count <= sites.length
+{
+    match site_count == 0u64 {
+        true -> true,
+        false -> find_site(sites, site_count, coord, 0u64) < site_count
+    }
+}
+
+public machine find_site(
+    sites: @[SiteCoord],
+    site_count: u64,
+    coord: SiteCoord,
+    index: u64
+) -> u64
+    requires site_count <= sites.length && index <= site_count
+    ensures result <= site_count
+    terminates by site_count - index
+{
+    transition index < site_count {
+        false -> site_count,
+        true ->
+            match site_coord_eq(sites[index], coord) {
+                true -> index,
+                false -> find_site(sites, site_count, coord, index + 1u64)
+            }
+    }
+}
+
+// 1:1 with `GraphComparison::begin_with_reuse` validation:
+// 1..=3 strictly ascending sites and keep_mask < (1 << site_count).
+public machine validate_comparison_sites(
+    sites: @[SiteCoord],
+    site_count: u64,
+    keep_mask: u64
+) -> bool
+    requires site_count <= sites.length
+{
+    match site_count == 0u64 || site_count > COMPARISON_MAX_SITES {
+        true -> false,
+        false -> {
+            let mask_limit: u64 = 1u64 << site_count;
+            match keep_mask >= mask_limit {
+                true -> false,
+                false -> strictly_ascending(sites, site_count, 0u64)
+            }
+        }
+    }
+
+    machine strictly_ascending(
+        sites: @[SiteCoord],
+        site_count: u64,
+        index: u64
+    ) -> bool
+        requires site_count <= sites.length && site_count <= COMPARISON_MAX_SITES && index <= site_count
+        terminates by site_count - index
+    {
+        transition index + 1u64 < site_count {
+            false -> true,
+            true ->
+                match site_coord_lt(sites[index], sites[index + 1u64]) {
+                    false -> false,
+                    true -> strictly_ascending(sites, site_count, index + 1u64)
+                }
+        }
+    }
+}
+
+// 1:1 with `GraphComparison::begin_chains` validation:
+// 1..=8 pairwise distinct sites.
+public machine validate_chain_sites(
+    sites: @[SiteCoord],
+    site_count: u64
+) -> bool
+    requires site_count <= sites.length
+{
+    match site_count == 0u64 || site_count > CHAIN_MAX_SITES {
+        true -> false,
+        false -> check_distinct_outer(sites, site_count, 0u64)
+    }
+
+    machine check_distinct_inner(
+        sites: @[SiteCoord],
+        site_count: u64,
+        outer: u64,
+        inner: u64
+    ) -> bool
+        requires site_count <= sites.length && outer < site_count && inner <= outer
+        terminates by outer - inner
+    {
+        transition inner < outer {
+            false -> true,
+            true ->
+                match site_coord_eq(sites[inner], sites[outer]) {
+                    true -> false,
+                    false -> check_distinct_inner(sites, site_count, outer, inner + 1u64)
+                }
+        }
+    }
+
+    machine check_distinct_outer(
+        sites: @[SiteCoord],
+        site_count: u64,
+        outer: u64
+    ) -> bool
+        requires site_count <= sites.length && outer <= site_count
+        terminates by site_count - outer
+    {
+        transition outer < site_count {
+            false -> true,
+            true ->
+                match check_distinct_inner(sites, site_count, outer, 0u64) {
+                    false -> false,
+                    true -> check_distinct_outer(sites, site_count, outer + 1u64)
+                }
+        }
+    }
+}
+
+// 1:1 with `Decision::begin` effective mode resolution.
+public machine resolve_decision_mode(
+    trial_mode: u8,
+    sites: @[SiteCoord],
+    site_count: u64,
+    keep_mask: u64,
+    coord: SiteCoord
+) -> u8
+    requires site_count <= sites.length && site_count <= CHAIN_MAX_SITES
+{
+    let idx: u64 = find_site(sites, site_count, coord, 0u64);
+    match keep_mask != 0u64 && idx < site_count && (keep_mask & (1u64 << idx)) != 0u64 {
+        true -> MODE_KEEP,
+        false ->
+            match site_count == 0u64 || idx < site_count {
+                true -> trial_mode,
+                false -> MODE_OBSERVE
+            }
+    }
+}
+
+// 1:1 with `Decision::model`.
+public machine apply_trial_mode_to_search(
+    mode: u8,
+    flags: SearchFlags
+) -> SearchFlags {
+    match mode == MODE_HEURISTIC || mode == MODE_EXACT || mode == MODE_REVISIT {
+        true -> SearchFlags {
+                exact: mode == MODE_EXACT,
+                revisit: mode == MODE_REVISIT,
+                extended: flags.extended,
+                lookback: flags.lookback
+            },
+        false ->
+            match mode == MODE_EXTENDED {
+                true -> SearchFlags {
+                        exact: flags.exact,
+                        revisit: flags.revisit,
+                        extended: true,
+                        lookback: flags.lookback
+                    },
+                false ->
+                    match mode == MODE_LOOKBACK {
+                        true -> SearchFlags {
+                                exact: flags.exact,
+                                revisit: flags.revisit,
+                                extended: flags.extended,
+                                lookback: true
+                            },
+                        false -> flags
+                    }
+            }
+    }
+}
+
+// 1:1 with `Decision::inspect`.
+public machine evaluate_decision_inspect(
+    mode: u8,
+    original_len: u64,
+    decision_width: u64,
+    has_before_bytes: bool,
+    before_bytes: u64,
+    has_after_bytes: bool,
+    after_bytes: u64,
+    chain_matched: bool,
+    improved: bool
+) -> InspectOutcome {
+    let local: bool = original_len == decision_width;
+    let equal_bytes: bool = has_before_bytes && has_after_bytes && before_bytes == after_bytes;
+    let chain_eligible: bool = (mode == MODE_CHAIN_SCREEN || mode == MODE_CHAIN) && local && !improved && equal_bytes && chain_matched;
+    let promote: bool = chain_eligible && mode == MODE_CHAIN;
+    let record_chain: bool = chain_eligible && mode == MODE_CHAIN_SCREEN;
+    let accepted: bool = promote || (improved && mode != MODE_KEEP) || (local && mode == MODE_ALTERNATIVE);
+    let vetoed: bool = improved && !accepted;
+    InspectOutcome {
+        accepted: accepted,
+        promoted: promote,
+        vetoed: vetoed,
+        record_chain_candidate: record_chain
+    }
+}
+
+public machine record_inspect_observation(
+    obs: Observation,
+    inspect: InspectOutcome
+) -> Observation {
+    let next_promotions: u64 = match inspect.promoted && obs.promotions < 1048576u64 {
+        true -> obs.promotions + 1u64,
+        false -> obs.promotions
+    };
+    Observation {
+        vetoed: obs.vetoed || inspect.vetoed,
+        promotions: next_promotions,
+        outcomes: obs.outcomes,
+        rewritten: obs.rewritten
+    }
+}
+
+// 1:1 with `Decision::outcome`.
+public machine record_outcome_observation(
+    obs: Observation,
+    mode: u8,
+    has_selected: bool,
+    selected_matches_proposed: bool
+) -> Observation {
+    let next_outcomes: u64 = match obs.outcomes < 1048576u64 {
+        true -> obs.outcomes + 1u64,
+        false -> obs.outcomes
+    };
+    let rewritten: bool = has_selected && (mode != MODE_CHAIN || selected_matches_proposed);
+    Observation {
+        vetoed: obs.vetoed,
+        promotions: obs.promotions,
+        outcomes: next_outcomes,
+        rewritten: rewritten
+    }
+}
+
+// 1:1 with `GraphComparison::matches_plan`.
+public machine comparison_matches_plan(
+    mode: u8,
+    keep_mask: u64,
+    observations: @[Observation],
+    site_count: u64
+) -> bool
+    requires site_count <= observations.length && site_count <= CHAIN_MAX_SITES
+{
+    let expected_promotions: u64 = match mode == MODE_CHAIN {
+        true -> 1u64,
+        false -> 0u64
+    };
+    check_loop(keep_mask, expected_promotions, observations, site_count, 0u64)
+
+    machine check_loop(
+        keep_mask: u64,
+        expected_promotions: u64,
+        observations: @[Observation],
+        site_count: u64,
+        index: u64
+    ) -> bool
+        requires site_count <= observations.length && site_count <= CHAIN_MAX_SITES && index <= site_count
+        terminates by site_count - index
+    {
+        transition index < site_count {
+            false -> true,
+            true -> {
+                let row: Observation = observations[index];
+                let keep: bool = (keep_mask & (1u64 << index)) != 0u64;
+                let row_ok: bool = row.outcomes == 1u64 && row.rewritten != keep && row.vetoed == keep && row.promotions == expected_promotions;
+                match row_ok {
+                    false -> false,
+                    true -> check_loop(keep_mask, expected_promotions, observations, site_count, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `GraphReuse::prepare` machine exclusion rule:
+// any machine named in the active comparison sites is invalidated for reuse.
+public machine reuse_machine_excluded(
+    machine_id: u64,
+    sites: @[SiteCoord],
+    site_count: u64
+) -> bool
+    requires site_count <= sites.length
+{
+    scan_sites(machine_id, sites, site_count, 0u64)
+
+    machine scan_sites(
+        machine_id: u64,
+        sites: @[SiteCoord],
+        site_count: u64,
+        index: u64
+    ) -> bool
+        requires site_count <= sites.length && index <= site_count
+        terminates by site_count - index
+    {
+        transition index < site_count {
+            false -> false,
+            true ->
+                match sites[index].machine_id == machine_id {
+                    true -> true,
+                    false -> scan_sites(machine_id, sites, site_count, index + 1u64)
+                }
+        }
+    }
+}

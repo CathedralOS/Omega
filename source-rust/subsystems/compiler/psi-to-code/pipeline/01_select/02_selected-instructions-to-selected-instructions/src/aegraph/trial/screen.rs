@@ -38,31 +38,39 @@ impl Screen {
                 // Machine numbers are decimal strings in keys. Break equal
                 // scores by numeric ID before the full key, independent of
                 // the number of digits and worker completion order.
-                let rank = |row: &Candidate| {
-                    (
-                        Reverse(row.copies),
-                        row.saving,
-                        row.key
-                            .split_once('.')
-                            .and_then(|(machine, _)| machine.parse::<u64>().ok()),
-                    )
+                let machine_id = |row: &Candidate| {
+                    row.key
+                        .split_once('.')
+                        .and_then(|(machine, _)| machine.parse::<u64>().ok())
                 };
+                let cand_rank = (
+                    Reverse(candidate.copies),
+                    candidate.saving,
+                    machine_id(&candidate),
+                    candidate.key.as_str(),
+                );
                 if self.literal.as_ref().is_none_or(|prior| {
-                    (rank(&candidate), &candidate.key) < (rank(prior), &prior.key)
+                    cand_rank
+                        < (
+                            Reverse(prior.copies),
+                            prior.saving,
+                            machine_id(prior),
+                            prior.key.as_str(),
+                        )
                 }) {
                     self.literal = Some(candidate.clone());
                 }
             }
-            self.copies.push(candidate);
-            self.copies.sort_unstable_by(|left, right| {
-                (Reverse(left.copies), left.saving, &left.key).cmp(&(
-                    Reverse(right.copies),
-                    right.saving,
-                    &right.key,
-                ))
-            });
-            // The widest may take a copy slot. Keep one spare.
-            self.copies.truncate(3);
+            fn copy_key(row: &Candidate) -> (Reverse<usize>, u64, &str) {
+                (Reverse(row.copies), row.saving, row.key.as_str())
+            }
+            if self.copies.len() < 3 || copy_key(&candidate) < copy_key(&self.copies[2]) {
+                self.copies.push(candidate);
+                self.copies
+                    .sort_unstable_by(|left, right| copy_key(left).cmp(&copy_key(right)));
+                // The widest may take a copy slot. Keep one spare.
+                self.copies.truncate(3);
+            }
         }
     }
 

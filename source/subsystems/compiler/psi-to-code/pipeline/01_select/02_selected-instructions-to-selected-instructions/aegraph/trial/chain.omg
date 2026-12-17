@@ -1,0 +1,382 @@
+// 1:1 Omega port of:
+// - source-rust/.../02_selected-instructions-to-selected-instructions/src/aegraph/trial/chain.rs
+//
+// Tied-copy chain proposal matcher and bounded order-independent region
+// shortlist (retaining at most 2 distinct nonzero-block regions per machine
+// across the first 8 machines).
+
+use trial.omg as tr;
+
+public const CHAIN_LIMIT: u64 = 8u64;
+public const CHAIN_CAPACITY: u64 = 16u64;
+
+public data CopyEdge [copy] {
+    is_copy: bool;
+    source: u32;
+    destination: u32;
+}
+
+public data ChainsState [copy] {
+    entries: [|tr|::SiteCoord; 16];
+    count: u64;
+}
+
+public machine empty_chains_state(
+) -> ChainsState {
+    let z: |tr|::SiteCoord = |tr|::empty_site_coord();
+    ChainsState {
+        entries: [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z],
+        count: 0u64
+    }
+}
+
+// 1:1 with `chain::matches`:
+// 2..=4 instructions of equal length, where input contains (source -> first)
+// and (source -> second) with first != second, and output contains
+// (source -> first) and (first -> second).
+public machine chain_matches(
+    input: @[CopyEdge],
+    input_len: u64,
+    output: @[CopyEdge],
+    output_len: u64
+) -> bool
+    requires input_len <= input.length && output_len <= output.length
+{
+    match input_len < 2u64 || input_len > 4u64 || input_len != output_len {
+        true -> false,
+        false -> scan_first(input, input_len, output, output_len, 0u64)
+    }
+
+    machine has_edge(
+        rows: @[CopyEdge],
+        len: u64,
+        src: u32,
+        dst: u32,
+        index: u64
+    ) -> bool
+        requires len <= rows.length && index <= len
+        terminates by len - index
+    {
+        transition index < len {
+            false -> false,
+            true -> {
+                let row: CopyEdge = rows[index];
+                match row.is_copy && row.source == src && row.destination == dst {
+                    true -> true,
+                    false -> has_edge(rows, len, src, dst, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_second(
+        input: @[CopyEdge],
+        input_len: u64,
+        output: @[CopyEdge],
+        output_len: u64,
+        src: u32,
+        first_dst: u32,
+        index: u64
+    ) -> bool
+        requires input_len <= input.length && output_len <= output.length && index <= input_len
+        terminates by input_len - index
+    {
+        transition index < input_len {
+            false -> false,
+            true -> {
+                let row: CopyEdge = input[index];
+                let ok: bool = row.is_copy && row.source == src && row.destination != first_dst && has_edge(
+                    output,
+                    output_len,
+                    first_dst,
+                    row.destination,
+                    0u64
+                );
+                match ok {
+                    true -> true,
+                    false -> scan_second(input, input_len, output, output_len, src, first_dst, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_first(
+        input: @[CopyEdge],
+        input_len: u64,
+        output: @[CopyEdge],
+        output_len: u64,
+        index: u64
+    ) -> bool
+        requires input_len <= input.length && output_len <= output.length && index <= input_len
+        terminates by input_len - index
+    {
+        transition index < input_len {
+            false -> false,
+            true -> {
+                let row: CopyEdge = input[index];
+                let ok: bool = row.is_copy && has_edge(output, output_len, row.source, row.destination, 0u64) && scan_second(
+                    input,
+                    input_len,
+                    output,
+                    output_len,
+                    row.source,
+                    row.destination,
+                    0u64
+                );
+                match ok {
+                    true -> true,
+                    false -> scan_first(input, input_len, output, output_len, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `Chains::consider`:
+// ignores block 0, inserts in canonical order, deduplicates, and retains at
+// most the first 2 distinct regions for each of the first CHAIN_LIMIT machines.
+public machine chains_consider(
+    state: @mutable ChainsState,
+    coord: |tr|::SiteCoord
+) {
+    match coord.block_id == 0u64 {
+        true -> {},
+        false -> {
+            let count: u64 = match
+            state.count <= CHAIN_CAPACITY {
+                true -> state.count, false -> CHAIN_CAPACITY
+            }
+            ;
+            mutable merged: [|tr|::SiteCoord; 17] = [
+                |tr|::empty_site_coord(),
+                |tr|::empty_site_coord(),
+                |tr|::empty_site_coord(),
+                |tr|::empty_site_coord(),
+                |tr|::empty_site_coord(),
+                |tr|::empty_site_coord(),
+                |tr|::empty_site_coord(),
+                |tr|::empty_site_coord(),
+                |tr|::empty_site_coord(),
+                |tr|::empty_site_coord(),
+                |tr|::empty_site_coord(),
+                |tr|::empty_site_coord(),
+                |tr|::empty_site_coord(),
+                |tr|::empty_site_coord(),
+                |tr|::empty_site_coord(),
+                |tr|::empty_site_coord(),
+                |tr|::empty_site_coord()
+            ];
+            let merged_len: u64 = insert_sorted_unique(@state.entries[..], count, coord, 0u64, 0u64, false, @mutable merged[..]);
+            let kept: u64 = retain_bounded(@merged[..], merged_len, 0u64, 0u64, false, 0u64, 0u64, 0u64, @mutable state.entries[..]);
+            state.count = kept;
+        }
+    }
+
+    machine insert_sorted_unique(
+        existing: @[|tr|::SiteCoord],
+        count: u64,
+        coord: |tr|::SiteCoord,
+        src_idx: u64,
+        dst_idx: u64,
+        inserted: bool,
+        out: @mutable [|tr|::SiteCoord]
+    ) -> u64
+        requires count <= CHAIN_CAPACITY
+            && existing.length >= CHAIN_CAPACITY
+            && out.length >= 17u64
+            && src_idx <= count
+            && dst_idx <= src_idx + 1u64
+            && (inserted || dst_idx <= src_idx)
+        ensures result <= 17u64
+        terminates by count - src_idx
+    {
+        transition src_idx < count {
+            false ->
+                match inserted {
+                    true -> dst_idx,
+                    false -> {
+                        out[dst_idx] = coord;
+                        dst_idx + 1u64
+                    }
+                },
+            true -> {
+                let cur: |tr|::SiteCoord = existing[src_idx];
+                match inserted {
+                    true -> {
+                        out[dst_idx] = cur;
+                        insert_sorted_unique(existing, count, coord, src_idx + 1u64, dst_idx + 1u64, true, out)
+                    },
+                    false ->
+                        match |tr|::site_coord_eq(coord, cur) {
+                            true -> {
+                                out[dst_idx] = cur;
+                                insert_sorted_unique(existing, count, coord, src_idx + 1u64, dst_idx + 1u64, true, out)
+                            },
+                            false ->
+                                match |tr|::site_coord_lt(coord, cur) {
+                                    true -> {
+                                        out[dst_idx] = coord;
+                                        out[dst_idx + 1u64] = cur;
+                                        insert_sorted_unique(existing, count, coord, src_idx + 1u64, dst_idx + 2u64, true, out)
+                                    },
+                                    false -> {
+                                        out[dst_idx] = cur;
+                                        insert_sorted_unique(existing, count, coord, src_idx + 1u64, dst_idx + 1u64, false, out)
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine retain_bounded(
+        merged: @[|tr|::SiteCoord],
+        merged_len: u64,
+        src_idx: u64,
+        dst_idx: u64,
+        has_prev: bool,
+        prev_machine: u64,
+        machines: u64,
+        regions: u64,
+        out: @mutable [|tr|::SiteCoord]
+    ) -> u64
+        requires merged_len <= 17u64
+            && merged.length >= 17u64
+            && out.length >= CHAIN_CAPACITY
+            && src_idx <= merged_len
+            && dst_idx <= CHAIN_CAPACITY
+            && machines <= src_idx
+            && regions <= src_idx
+        ensures result <= CHAIN_CAPACITY
+        terminates by merged_len - src_idx
+    {
+        transition src_idx < merged_len {
+            false -> dst_idx,
+            true -> {
+                let row: |tr|::SiteCoord = merged[src_idx];
+                let new_machine: bool = !has_prev || prev_machine != row.machine_id;
+                let next_machines: u64 = match new_machine {
+                    true -> machines + 1u64,
+                    false -> machines
+                };
+                let next_regions: u64 = match new_machine {
+                    true -> 1u64,
+                    false -> regions + 1u64
+                };
+                match next_machines <= CHAIN_LIMIT && next_regions <= 2u64 && dst_idx < CHAIN_CAPACITY {
+                    true -> {
+                        out[dst_idx] = row;
+                        retain_bounded(merged, merged_len, src_idx + 1u64, dst_idx + 1u64, true, row.machine_id, next_machines, next_regions, out)
+                    },
+                    false -> retain_bounded(merged, merged_len, src_idx + 1u64, dst_idx, true, row.machine_id, next_machines, next_regions, out)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `Chains::keys`: first region for each distinct machine.
+public machine chains_primary_keys(
+    state: @ChainsState,
+    out_keys: @mutable [|tr|::SiteCoord]
+) -> u64
+    requires out_keys.length >= CHAIN_LIMIT
+    ensures result <= CHAIN_LIMIT
+{
+    let count: u64 = match
+    state.count <= CHAIN_CAPACITY {
+        true -> state.count, false -> CHAIN_CAPACITY
+    }
+    ;
+    collect_first(@state.entries[..], count, 0u64, 0u64, false, 0u64, out_keys)
+
+    machine collect_first(
+        entries: @[|tr|::SiteCoord],
+        count: u64,
+        src_idx: u64,
+        dst_idx: u64,
+        has_prev: bool,
+        prev_machine: u64,
+        out_keys: @mutable [|tr|::SiteCoord]
+    ) -> u64
+        requires count <= CHAIN_CAPACITY && entries.length >= CHAIN_CAPACITY && out_keys.length >= CHAIN_LIMIT && src_idx <= count && dst_idx <= CHAIN_LIMIT
+        ensures result <= CHAIN_LIMIT
+        terminates by count - src_idx
+    {
+        transition src_idx < count {
+            false -> dst_idx,
+            true -> {
+                let row: |tr|::SiteCoord = entries[src_idx];
+                match (!has_prev || prev_machine != row.machine_id) && dst_idx < CHAIN_LIMIT {
+                    true -> {
+                        out_keys[dst_idx] = row;
+                        collect_first(entries, count, src_idx + 1u64, dst_idx + 1u64, true, row.machine_id, out_keys)
+                    },
+                    false -> collect_first(entries, count, src_idx + 1u64, dst_idx, true, row.machine_id, out_keys)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `Chains::extended`:
+// appends second-choice regions in machine order into spare slots up to CHAIN_LIMIT.
+// Returns 0 when there are no spare slots or no second-choice regions.
+public machine chains_extended_keys(
+    state: @ChainsState,
+    out_keys: @mutable [|tr|::SiteCoord]
+) -> u64
+    requires out_keys.length >= CHAIN_LIMIT
+    ensures result <= CHAIN_LIMIT
+{
+    let count: u64 = match
+    state.count <= CHAIN_CAPACITY {
+        true -> state.count, false -> CHAIN_CAPACITY
+    }
+    ;
+    let primary_len: u64 = chains_primary_keys(state, out_keys);
+    match primary_len == CHAIN_LIMIT || count == primary_len {
+        true -> 0u64,
+        false -> collect_seconds(@state.entries[..], count, 0u64, primary_len, false, 0u64, 0u64, out_keys)
+    }
+
+    machine collect_seconds(
+        entries: @[|tr|::SiteCoord],
+        count: u64,
+        src_idx: u64,
+        dst_idx: u64,
+        has_prev: bool,
+        prev_machine: u64,
+        machine_seen: u64,
+        out_keys: @mutable [|tr|::SiteCoord]
+    ) -> u64
+        requires count <= CHAIN_CAPACITY
+            && entries.length >= CHAIN_CAPACITY
+            && out_keys.length >= CHAIN_LIMIT
+            && src_idx <= count
+            && dst_idx <= CHAIN_LIMIT
+            && machine_seen <= src_idx
+        ensures result <= CHAIN_LIMIT
+        terminates by count - src_idx
+    {
+        transition src_idx < count && dst_idx < CHAIN_LIMIT {
+            false -> dst_idx,
+            true -> {
+                let row: |tr|::SiteCoord = entries[src_idx];
+                let new_machine: bool = !has_prev || prev_machine != row.machine_id;
+                let seen_here: u64 = match new_machine {
+                    true -> 1u64,
+                    false -> machine_seen + 1u64
+                };
+                match seen_here == 2u64 {
+                    true -> {
+                        out_keys[dst_idx] = row;
+                        collect_seconds(entries, count, src_idx + 1u64, dst_idx + 1u64, true, row.machine_id, seen_here, out_keys)
+                    },
+                    false -> collect_seconds(entries, count, src_idx + 1u64, dst_idx, true, row.machine_id, seen_here, out_keys)
+                }
+            }
+        }
+    }
+}

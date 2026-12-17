@@ -1,0 +1,8 @@
+use aegraph_trial_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_aegraph_trial" };
+    _ = builder.tests.group::<|test|::AegraphTrialTests::run>();
+}

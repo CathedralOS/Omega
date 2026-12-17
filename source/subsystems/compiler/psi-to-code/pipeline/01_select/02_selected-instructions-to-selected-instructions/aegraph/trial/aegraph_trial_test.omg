@@ -1,0 +1,455 @@
+use trial.omg as tr;
+use chain.omg as ch;
+use screen.omg as sc;
+use context.omg as ctx;
+
+public trait AegraphTrialTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine site(
+    m: u64,
+    b: u64,
+    s: u64,
+    w: u64,
+    d: u64
+) -> |tr|::SiteCoord {
+    |tr|::SiteCoord {
+        machine_id: m,
+        block_id: b,
+        start_pos: s,
+        width: w,
+        digest: d
+    }
+}
+
+public machine test_trial_comparison_veto_and_modes()
+    satisfies AegraphTrialTests::run
+    crashes? Trap
+{
+    let first: |tr|::SiteCoord = site(1u64, 2u64, 3u64, 4u64, 5u64);
+    let second: |tr|::SiteCoord = site(2u64, 3u64, 4u64, 5u64, 6u64);
+    let third: |tr|::SiteCoord = site(3u64, 4u64, 5u64, 6u64, 7u64);
+    let fourth: |tr|::SiteCoord = site(4u64, 5u64, 6u64, 7u64, 8u64);
+
+    // 1. Comparison site validation (positive + negative twins matching `frontier_requires_a_real_veto_and_unique_outcomes`).
+    let empty_sites: [|tr|::SiteCoord; 0] = [];
+    let dup_sites: [|tr|::SiteCoord; 2] = [first, first];
+    let rev_sites: [|tr|::SiteCoord; 2] = [second, first];
+    let four_sites: [|tr|::SiteCoord; 4] = [first, second, third, fourth];
+    let two_sites: [|tr|::SiteCoord; 2] = [first, second];
+    require_true(!|tr|::validate_comparison_sites(@empty_sites[..], 0u64, 0u64));
+    require_true(!|tr|::validate_comparison_sites(@dup_sites[..], 2u64, 0u64));
+    require_true(!|tr|::validate_comparison_sites(@rev_sites[..], 2u64, 0u64));
+    require_true(!|tr|::validate_comparison_sites(@four_sites[..], 4u64, 0u64));
+    require_true(!|tr|::validate_comparison_sites(@two_sites[..], 1u64, 2u64));
+    require_true(|tr|::validate_comparison_sites(@two_sites[..], 2u64, 1u64));
+
+    // 2. Veto & unique-outcome accounting.
+    require_true(|tr|::resolve_decision_mode(|tr|::MODE_OBSERVE, @two_sites[..], 2u64, 1u64, first) == |tr|::MODE_KEEP);
+    require_true(|tr|::resolve_decision_mode(|tr|::MODE_OBSERVE, @two_sites[..], 2u64, 1u64, second) == |tr|::MODE_OBSERVE);
+    mutable obs: [|tr|::Observation; 2] = [|tr|::empty_observation(), |tr|::empty_observation()];
+    obs[1u64] = |tr|::record_outcome_observation(obs[1u64], |tr|::MODE_OBSERVE, true, true);
+    require_true(!|tr|::comparison_matches_plan(|tr|::MODE_OBSERVE, 1u64, @obs[..], 2u64));
+    obs[0u64] = |tr|::record_outcome_observation(obs[0u64], |tr|::MODE_KEEP, false, false);
+    require_true(!|tr|::comparison_matches_plan(|tr|::MODE_OBSERVE, 1u64, @obs[..], 2u64));
+    let veto_res: |tr|::InspectOutcome = |tr|::evaluate_decision_inspect(|tr|::MODE_KEEP, 0u64, 0u64, false, 0u64, false, 0u64, false, true);
+    require_true(!veto_res.accepted && veto_res.vetoed);
+    obs[0u64] = |tr|::record_inspect_observation(obs[0u64], veto_res);
+    require_true(|tr|::comparison_matches_plan(|tr|::MODE_OBSERVE, 1u64, @obs[..], 2u64));
+    // Duplicate outcome invalidates plan.
+    obs[1u64] = |tr|::record_outcome_observation(obs[1u64], |tr|::MODE_OBSERVE, true, true);
+    require_true(!|tr|::comparison_matches_plan(|tr|::MODE_OBSERVE, 1u64, @obs[..], 2u64));
+
+    // 3. Ordinary trials never promote a loss; alternative promotes local non-improvement; model search flags.
+    let alt_res: |tr|::InspectOutcome = |tr|::evaluate_decision_inspect(|tr|::MODE_ALTERNATIVE, 0u64, 0u64, false, 0u64, false, 0u64, false, false);
+    require_true(alt_res.accepted);
+    let obs_loss: |tr|::InspectOutcome = |tr|::evaluate_decision_inspect(|tr|::MODE_OBSERVE, 0u64, 0u64, false, 0u64, false, 0u64, false, false);
+    require_true(!obs_loss.accepted);
+    let base: |tr|::SearchFlags = |tr|::SearchFlags { exact: true, revisit: true, extended: false, lookback: false };
+    let heur: |tr|::SearchFlags = |tr|::apply_trial_mode_to_search(|tr|::MODE_HEURISTIC, base);
+    require_true(!heur.exact && !heur.revisit && !heur.extended);
+    let ext: |tr|::SearchFlags = |tr|::apply_trial_mode_to_search(|tr|::MODE_EXTENDED, base);
+    require_true(ext.exact && ext.revisit && ext.extended);
+
+    // 4. Trial spec validity & reuse machine exclusion.
+    require_true(!|tr|::trial_spec_valid(|tr|::MODE_ALTERNATIVE, 0u64));
+    require_true(|tr|::trial_spec_valid(|tr|::MODE_KEEP, 0u64));
+    require_true(|tr|::trial_applies(@two_sites[..], 2u64, first));
+    require_true(!|tr|::trial_applies(@two_sites[..], 2u64, third));
+    require_true(|tr|::reuse_machine_excluded(1u64, @two_sites[..], 2u64));
+    require_true(!|tr|::reuse_machine_excluded(11u64, @two_sites[..], 2u64));
+}
+
+public machine test_chain_matching_and_bounded_shortlist()
+    satisfies AegraphTrialTests::run
+    crashes? Trap
+{
+    // 1. Copy-chain matcher (mirrors `chain_requires_both_edges_and_a_shared_source`).
+    let in_ok: [|ch|::CopyEdge; 2] = [
+        |ch|::CopyEdge { is_copy: true, source: 1u32, destination: 2u32 },
+        |ch|::CopyEdge { is_copy: true, source: 1u32, destination: 3u32 }
+    ];
+    let out_ok: [|ch|::CopyEdge; 2] = [
+        |ch|::CopyEdge { is_copy: true, source: 1u32, destination: 2u32 },
+        |ch|::CopyEdge { is_copy: true, source: 2u32, destination: 3u32 }
+    ];
+    let in_bad: [|ch|::CopyEdge; 2] = [
+        |ch|::CopyEdge { is_copy: true, source: 1u32, destination: 2u32 },
+        |ch|::CopyEdge { is_copy: true, source: 4u32, destination: 3u32 }
+    ];
+    let out_bad: [|ch|::CopyEdge; 2] = [
+        |ch|::CopyEdge { is_copy: true, source: 4u32, destination: 2u32 },
+        |ch|::CopyEdge { is_copy: true, source: 2u32, destination: 3u32 }
+    ];
+    require_true(|ch|::chain_matches(@in_ok[..], 2u64, @out_ok[..], 2u64));
+    require_true(!|ch|::chain_matches(@in_ok[..], 2u64, @in_ok[..], 2u64));
+    require_true(!|ch|::chain_matches(@in_bad[..], 2u64, @out_ok[..], 2u64));
+    require_true(!|ch|::chain_matches(@in_ok[..], 2u64, @out_bad[..], 2u64));
+
+    // 2. First nonzero block per machine is bounded (<=8) and order-independent.
+    mutable chains: |ch|::ChainsState = |ch|::empty_chains_state();
+    feed_machines_reverse(@mutable chains, 10u64);
+    mutable keys: [|tr|::SiteCoord; 8];
+    let key_count: u64 = |ch|::chains_primary_keys(@chains, @mutable keys[..]);
+    require_true(key_count == 8u64);
+    require_true(keys[0u64].machine_id == 1u64 && keys[0u64].block_id == 2u64 && keys[0u64].start_pos == 3u64);
+    require_true(keys[7u64].machine_id == 8u64 && keys[7u64].block_id == 2u64 && keys[7u64].start_pos == 3u64);
+
+    // 3. Second choices fill spare slots in numeric order (mirrors `second_choices_use_spare_slots_in_numeric_order`).
+    mutable c2: |ch|::ChainsState = |ch|::empty_chains_state();
+    require_true(|ch|::chains_extended_keys(@c2, @mutable keys[..]) == 0u64);
+    let ms: [u64; 7] = [10u64, 9u64, 6u64, 4u64, 3u64, 2u64, 1u64];
+    feed_second_choices(@mutable c2, @ms[..], 0u64);
+    let ext_len: u64 = |ch|::chains_extended_keys(@c2, @mutable keys[..]);
+    require_true(ext_len == 8u64 && keys[0u64].machine_id == 1u64 && keys[0u64].block_id == 3u64 && keys[7u64].machine_id == 1u64 && keys[7u64].block_id == 4u64);
+    // Adding an 8th distinct machine fills all primary slots -> extended returns 0.
+    |ch|::chains_consider(@mutable c2, site(5u64, 1u64, 0u64, 3u64, 1u64));
+    require_true(|ch|::chains_extended_keys(@c2, @mutable keys[..]) == 0u64);
+
+    machine feed_machines_reverse(
+        state: @mutable |ch|::ChainsState,
+        m: u64
+    )
+        terminates by m
+    {
+        transition m == 0u64 {
+            true -> {},
+            false -> {
+                |ch|::chains_consider(state, site(m, 10u64, 0u64, 4u64, 5u64));
+                |ch|::chains_consider(state, site(m, 0u64, 1u64, 4u64, 5u64));
+                |ch|::chains_consider(state, site(m, 2u64, 10u64, 4u64, 5u64));
+                |ch|::chains_consider(state, site(m, 2u64, 3u64, 4u64, 5u64));
+                feed_machines_reverse(state, m - 1u64)
+            }
+        }
+    }
+
+    machine feed_second_choices(
+        state: @mutable |ch|::ChainsState,
+        ms: @[u64],
+        idx: u64
+    )
+        requires ms.length == 7u64 && idx <= 7u64
+        terminates by 7u64 - idx
+    {
+        transition idx < 7u64 {
+            false -> {},
+            true -> {
+                let m: u64 = ms[idx];
+                |ch|::chains_consider(state, site(m, 7u64, 0u64, 3u64, 1u64));
+                |ch|::chains_consider(state, site(m, 4u64, 0u64, 3u64, 1u64));
+                |ch|::chains_consider(state, site(m, 4u64, 0u64, 3u64, 1u64));
+                |ch|::chains_consider(state, site(m, 3u64, 0u64, 3u64, 1u64));
+                feed_second_choices(state, ms, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_screen_shortlist_and_literal_diversity()
+    satisfies AegraphTrialTests::run
+    crashes? Trap
+{
+    // 1. Equal width prefers more input_bytes before smaller savings.
+    mutable s1: |sc|::ScreenState = |sc|::empty_screen_state(false);
+    |sc|::screen_consider(
+        @mutable s1,
+        |sc|::ScreenCandidate {
+            coord: site(1u64, 0u64, 0u64, 10u64, 1u64),
+            width: 10u64,
+            input_bytes: 42u64,
+            saving: 10u64,
+            copies: 0u64
+        },
+        0u64,
+        false
+    );
+    |sc|::screen_consider(
+        @mutable s1,
+        |sc|::ScreenCandidate {
+            coord: site(2u64, 0u64, 0u64, 10u64, 2u64),
+            width: 10u64,
+            input_bytes: 46u64,
+            saving: 14u64,
+            copies: 0u64
+        },
+        0u64,
+        false
+    );
+    |sc|::screen_consider(
+        @mutable s1,
+        |sc|::ScreenCandidate {
+            coord: site(3u64, 0u64, 0u64, 10u64, 3u64),
+            width: 10u64,
+            input_bytes: 39u64,
+            saving: 15u64,
+            copies: 0u64
+        },
+        0u64,
+        false
+    );
+    mutable keys: [|tr|::SiteCoord; 3];
+    let n1: u64 = |sc|::screen_select_keys(@s1, @mutable keys[..]);
+    require_true(n1 == 1u64 && keys[0u64].machine_id == 2u64);
+
+    // 2. Leading literal predicate (positive + negative twins).
+    require_true(|sc|::same_leading_literal(true, true, 0u64, true, true, 0u64));
+    require_true(!|sc|::same_leading_literal(true, true, 0u64, true, true, 1u64));
+    require_true(!|sc|::same_leading_literal(true, true, 7u64, true, false, 7u64));
+    require_true(!|sc|::same_leading_literal(false, false, 0u64, false, false, 0u64));
+
+    // 3. Literal slot is distinct and breaks ties by numeric machine ID (9 beats 10 regardless of arrival order).
+    mutable s2: |sc|::ScreenState = |sc|::empty_screen_state(true);
+    |sc|::screen_consider(
+        @mutable s2,
+        |sc|::ScreenCandidate {
+            coord: site(10u64, 0u64, 0u64, 6u64, 1u64),
+            width: 6u64,
+            input_bytes: 48u64,
+            saving: 4u64,
+            copies: 4u64
+        },
+        10u64,
+        true
+    );
+    |sc|::screen_consider(
+        @mutable s2,
+        |sc|::ScreenCandidate {
+            coord: site(9u64, 0u64, 0u64, 6u64, 1u64),
+            width: 6u64,
+            input_bytes: 48u64,
+            saving: 4u64,
+            copies: 4u64
+        },
+        10u64,
+        true
+    );
+    |sc|::screen_consider(
+        @mutable s2,
+        |sc|::ScreenCandidate {
+            coord: site(3u64, 0u64, 0u64, 10u64, 1u64),
+            width: 10u64,
+            input_bytes: 48u64,
+            saving: 4u64,
+            copies: 7u64
+        },
+        10u64,
+        false
+    );
+    |sc|::screen_consider(
+        @mutable s2,
+        |sc|::ScreenCandidate {
+            coord: site(2u64, 0u64, 0u64, 12u64, 1u64),
+            width: 12u64,
+            input_bytes: 48u64,
+            saving: 4u64,
+            copies: 9u64
+        },
+        10u64,
+        false
+    );
+    |sc|::screen_consider(
+        @mutable s2,
+        |sc|::ScreenCandidate {
+            coord: site(1u64, 0u64, 0u64, 14u64, 1u64),
+            width: 14u64,
+            input_bytes: 48u64,
+            saving: 4u64,
+            copies: 0u64
+        },
+        10u64,
+        false
+    );
+    let n2: u64 = |sc|::screen_select_keys(@s2, @mutable keys[..]);
+    require_true(n2 == 3u64 && keys[0u64].machine_id == 1u64 && keys[1u64].machine_id == 2u64 && keys[2u64].machine_id == 9u64);
+
+    // 4. Overlapping widest winner still leaves 2 copy slots (4, 3, 2).
+    mutable s3: |sc|::ScreenState = |sc|::empty_screen_state(false);
+    |sc|::screen_consider(
+        @mutable s3,
+        |sc|::ScreenCandidate {
+            coord: site(0u64, 0u64, 0u64, 2u64, 0u64),
+            width: 2u64,
+            input_bytes: 24u64,
+            saving: 4u64,
+            copies: 0u64
+        },
+        5u64,
+        false
+    );
+    |sc|::screen_consider(
+        @mutable s3,
+        |sc|::ScreenCandidate {
+            coord: site(1u64, 0u64, 0u64, 3u64, 0u64),
+            width: 3u64,
+            input_bytes: 24u64,
+            saving: 4u64,
+            copies: 1u64
+        },
+        5u64,
+        false
+    );
+    |sc|::screen_consider(
+        @mutable s3,
+        |sc|::ScreenCandidate {
+            coord: site(2u64, 0u64, 0u64, 4u64, 0u64),
+            width: 4u64,
+            input_bytes: 24u64,
+            saving: 4u64,
+            copies: 2u64
+        },
+        5u64,
+        false
+    );
+    |sc|::screen_consider(
+        @mutable s3,
+        |sc|::ScreenCandidate {
+            coord: site(3u64, 0u64, 0u64, 5u64, 0u64),
+            width: 5u64,
+            input_bytes: 24u64,
+            saving: 4u64,
+            copies: 3u64
+        },
+        5u64,
+        false
+    );
+    |sc|::screen_consider(
+        @mutable s3,
+        |sc|::ScreenCandidate {
+            coord: site(4u64, 0u64, 0u64, 6u64, 0u64),
+            width: 6u64,
+            input_bytes: 24u64,
+            saving: 4u64,
+            copies: 4u64
+        },
+        5u64,
+        false
+    );
+    let n3: u64 = |sc|::screen_select_keys(@s3, @mutable keys[..]);
+    require_true(n3 == 3u64 && keys[0u64].machine_id == 4u64 && keys[1u64].machine_id == 3u64 && keys[2u64].machine_id == 2u64);
+}
+
+public machine test_context_placement_and_alignment_oracle()
+    satisfies AegraphTrialTests::run
+    crashes? Trap
+{
+    // 1. Ceiling alignment rounding for positive, zero, and negative deltas.
+    require_true(|ctx|::round_up_alignment(0i64) == 0i64);
+    require_true(|ctx|::round_up_alignment(1i64) == 16i64);
+    require_true(|ctx|::round_up_alignment(16i64) == 16i64);
+    require_true(|ctx|::round_up_alignment(-1i64) == 0i64);
+    require_true(|ctx|::round_up_alignment(-16i64) == -16i64);
+    require_true(|ctx|::round_up_alignment(-17i64) == -16i64);
+
+    // 2. Ambiguous and inconsistent alignment (mirrors `ambiguous_or_inconsistent_alignment_never_yields_a_unique_prediction`).
+    let ordinary: |ctx|::ContextMeasurement = |ctx|::ContextMeasurement {
+        body0: 32i64,
+        body1: 32i64,
+        body2: 32i64,
+        placed: 96i64,
+        text: 128i64
+    };
+    let single: |ctx|::ContextMeasurement = |ctx|::ContextMeasurement {
+        body0: 32i64,
+        body1: 32i64,
+        body2: 32i64,
+        placed: 100i64,
+        text: 128i64
+    };
+    let model_ambig: |ctx|::ContextModel = |ctx|::ContextModel {
+        ordinary: ordinary,
+        single0: single,
+        single1: single,
+        single2: single,
+        function_alignment: false
+    };
+    mutable preds: [i64; 16];
+    let p_count: u64 = |ctx|::predict_joint_text(model_ambig, 104i64, @mutable preds[..]);
+    require_true(p_count == 2u64 && preds[0u64] == 144i64 && preds[1u64] == 128i64);
+
+    let bad_single: |ctx|::ContextMeasurement = |ctx|::ContextMeasurement {
+        body0: 32i64,
+        body1: 32i64,
+        body2: 32i64,
+        placed: 100i64,
+        text: 144i64
+    };
+    let model_inconsistent: |ctx|::ContextModel = |ctx|::ContextModel {
+        ordinary: ordinary,
+        single0: bad_single,
+        single1: single,
+        single2: single,
+        function_alignment: false
+    };
+    require_true(|ctx|::predict_joint_text(model_inconsistent, 104i64, @mutable preds[..]) == 0u64);
+
+    // 3. Function-aligned joint placement prediction.
+    let aligned_model: |ctx|::ContextModel = |ctx|::ContextModel {
+        ordinary: |ctx|::ContextMeasurement {
+            body0: 20i64,
+            body1: 33i64,
+            body2: 16i64,
+            placed: 96i64,
+            text: 112i64
+        },
+        single0: |ctx|::ContextMeasurement {
+            body0: 16i64,
+            body1: 33i64,
+            body2: 16i64,
+            placed: 80i64,
+            text: 96i64
+        },
+        single1: |ctx|::ContextMeasurement {
+            body0: 20i64,
+            body1: 32i64,
+            body2: 16i64,
+            placed: 80i64,
+            text: 96i64
+        },
+        single2: |ctx|::ContextMeasurement {
+            body0: 20i64,
+            body1: 33i64,
+            body2: 12i64,
+            placed: 96i64,
+            text: 112i64
+        },
+        function_alignment: true
+    };
+    // Mask 0b111: body0 32->16 (-16), body1 48->32 (-16), body2 16->16 (0) => 96 - 32 = 64.
+    require_true(|ctx|::predict_joint_placement(aligned_model, 7u64) == 64i64);
+}

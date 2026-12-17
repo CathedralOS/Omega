@@ -135,8 +135,14 @@ impl Trial {
             return None;
         }
         for site in &sites {
-            let parts = site.split('.').collect::<Vec<_>>();
-            if parts.len() != 5 || parts.iter().any(|part| part.parse::<u64>().is_err()) {
+            let mut count = 0usize;
+            for part in site.split('.') {
+                if part.parse::<u64>().is_err() {
+                    return None;
+                }
+                count += 1;
+            }
+            if count != 5 {
                 return None;
             }
         }
