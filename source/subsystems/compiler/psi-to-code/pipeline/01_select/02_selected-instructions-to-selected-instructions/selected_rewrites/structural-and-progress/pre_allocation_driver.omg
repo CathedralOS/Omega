@@ -1,0 +1,1605 @@
+// 1:1 port of rewrites/pre_allocation/{catalog.rs, model.rs, execution.rs}.
+// Covers the 10-rule pre-allocation catalog, instruction surface predicates,
+// published flag-unit deduplication, CandidateFrontier revision/retirement/
+// sorted-reinsertion semantics, work-usage/budget custody, copied-call-operand
+// producer deduplication, and strict progress-measure step admission.
+
+use progress_measure.omg as pm;
+
+// --- PreAllocationTransformationKind & catalog family indices (model.rs, catalog.rs) ---
+public const PAD_FAMILY_COPY_REMOVAL: u8 = 0u8;
+public const PAD_FAMILY_REDUNDANT_EXTENSION: u8 = 1u8;
+public const PAD_FAMILY_ADDRESS_FOLD: u8 = 2u8;
+public const PAD_FAMILY_CONSTANT_BOOLEAN: u8 = 3u8;
+public const PAD_FAMILY_CONSTANT_BRANCH: u8 = 4u8;
+public const PAD_FAMILY_DEAD_COMPARE: u8 = 5u8;
+public const PAD_FAMILY_REDUNDANT_COMPARE: u8 = 6u8;
+public const PAD_FAMILY_EQUIVALENT_COMPARE: u8 = 7u8;
+public const PAD_FAMILY_COPIED_CALL_OPERAND: u8 = 8u8;
+public const PAD_FAMILY_STORED_LOAD_FORWARDING: u8 = 9u8;
+public const PAD_RULE_CATALOG_LEN: u8 = 10u8;
+
+// --- PreAllocationPolicy bitmask flags (catalog.rs) ---
+public const PAD_POLICY_SAME_BLOCK_COPY_I64: u16 = 1u16;
+public const PAD_POLICY_REDUNDANT_EXTENSION: u16 = 2u16;
+public const PAD_POLICY_ADDRESS_FOLD: u16 = 4u16;
+public const PAD_POLICY_CONSTANT_BOOLEAN: u16 = 8u16;
+public const PAD_POLICY_CONSTANT_BRANCH: u16 = 16u16;
+public const PAD_POLICY_DEAD_COMPARE: u16 = 32u16;
+public const PAD_POLICY_REDUNDANT_COMPARE: u16 = 64u16;
+public const PAD_POLICY_EQUIVALENT_COMPARE: u16 = 128u16;
+public const PAD_POLICY_COPIED_CALL_OPERAND: u16 = 256u16;
+public const PAD_POLICY_STORED_LOAD_FORWARDING: u16 = 512u16;
+public const PAD_POLICY_ALL: u16 = 1023u16;
+
+// --- Candidate surface & position tags (execution.rs) ---
+public const PAD_SURFACE_BODY: u8 = 0u8;
+public const PAD_SURFACE_TERMINATOR: u8 = 1u8;
+
+public const PAD_POS_BODY: u8 = 0u8;
+public const PAD_POS_TERMINATOR: u8 = 1u8;
+
+public const PAD_DISP_READY: u8 = 0u8;
+public const PAD_DISP_DECLINED: u8 = 1u8;
+public const PAD_DISP_RETIRED: u8 = 2u8;
+
+// --- Retryable vs ordinary candidate error tags (execution.rs) ---
+public const PAD_CAND_ERR_ORDINARY_REFUSAL: u8 = 0u8;
+public const PAD_CAND_ERR_WORK_BUDGET_EXCEEDED: u8 = 1u8;
+public const PAD_CAND_ERR_IDENTITY_OVERFLOW: u8 = 2u8;
+public const PAD_CAND_ERR_REPLAY_MISMATCH: u8 = 3u8;
+
+// --- OptimizedPreAllocationCustodyError codes (model.rs) ---
+public const PAD_ERR_NONE: u8 = 0u8;
+public const PAD_ERR_CANDIDATE_FRONTIER_MISMATCH: u8 = 1u8;
+public const PAD_ERR_REMAINING_TRANSITIONS: u8 = 2u8;
+public const PAD_ERR_MISSING_OPTIMIZATION: u8 = 3u8;
+public const PAD_ERR_UNSUPPORTED_OPTIMIZATION: u8 = 4u8;
+public const PAD_ERR_MEASURE_MISMATCH: u8 = 5u8;
+public const PAD_ERR_ITERATION_BOUND_EXCEEDED: u8 = 6u8;
+public const PAD_ERR_SELECTION_MISMATCH: u8 = 7u8;
+public const PAD_ERR_WORK_OVERFLOW: u8 = 8u8;
+public const PAD_ERR_BUDGET_EXCEEDED: u8 = 9u8;
+public const PAD_ERR_CAPACITY_EXCEEDED: u8 = 10u8;
+
+// --- SelectedInstructionKind tags for pre-allocation surface predicates (execution.rs) ---
+public const PAD_INST_OTHER: u8 = 0u8;
+public const PAD_INST_COPY_I64: u8 = 1u8;
+public const PAD_INST_LOAD8: u8 = 2u8;
+public const PAD_INST_LOAD16: u8 = 3u8;
+public const PAD_INST_LOAD32: u8 = 4u8;
+public const PAD_INST_LOAD8_INDEXED: u8 = 5u8;
+public const PAD_INST_LOAD16_INDEXED: u8 = 6u8;
+public const PAD_INST_LOAD32_INDEXED: u8 = 7u8;
+public const PAD_INST_LOAD64: u8 = 8u8;
+public const PAD_INST_LOAD64_INDEXED: u8 = 9u8;
+public const PAD_INST_ZERO_EXTEND_U8: u8 = 10u8;
+public const PAD_INST_ZERO_EXTEND_U16: u8 = 11u8;
+public const PAD_INST_ZERO_EXTEND_U32: u8 = 12u8;
+public const PAD_INST_SIGN_EXTEND_I8: u8 = 13u8;
+public const PAD_INST_SIGN_EXTEND_I16: u8 = 14u8;
+public const PAD_INST_SIGN_EXTEND_I32: u8 = 15u8;
+public const PAD_INST_PACKED_LOAD32_ZEXT: u8 = 16u8;
+public const PAD_INST_PACKED_LOAD64_ZEXT: u8 = 17u8;
+public const PAD_INST_PACKED_LOAD128: u8 = 18u8;
+public const PAD_INST_PACKED_STORE32: u8 = 19u8;
+public const PAD_INST_PACKED_STORE64: u8 = 20u8;
+public const PAD_INST_PACKED_STORE128: u8 = 21u8;
+public const PAD_INST_ADDRESS_OFFSET: u8 = 22u8;
+public const PAD_INST_STORE: u8 = 23u8;
+public const PAD_INST_MAT_BOOL_EQ: u8 = 24u8;
+public const PAD_INST_MAT_BOOL_NE: u8 = 25u8;
+public const PAD_INST_MAT_BOOL_U64_LT: u8 = 26u8;
+public const PAD_INST_MAT_BOOL_I64_LT: u8 = 27u8;
+public const PAD_INST_MAT_BOOL_U64_LE: u8 = 28u8;
+public const PAD_INST_MAT_BOOL_I64_LE: u8 = 29u8;
+public const PAD_INST_BR_NON_ZERO: u8 = 30u8;
+public const PAD_INST_BR_ZERO: u8 = 31u8;
+public const PAD_INST_BR_U64_LT: u8 = 32u8;
+public const PAD_INST_BR_I64_LT: u8 = 33u8;
+public const PAD_INST_BR_U64_GE: u8 = 34u8;
+public const PAD_INST_BR_I64_GE: u8 = 35u8;
+public const PAD_INST_BR_U64_LE: u8 = 36u8;
+public const PAD_INST_BR_U64_GT: u8 = 37u8;
+public const PAD_INST_COMPARE_I64: u8 = 38u8;
+public const PAD_INST_COMPARE_I64_IMM: u8 = 39u8;
+public const PAD_INST_COMPARE_I64_ZERO: u8 = 40u8;
+public const PAD_INST_CALL_DIRECT: u8 = 41u8;
+public const PAD_INST_CALL_INDIRECT: u8 = 42u8;
+public const PAD_INST_CALL_RUNTIME: u8 = 43u8;
+public const PAD_INST_CALL_EXTERNAL: u8 = 44u8;
+
+const PAD_U64_MAX: u64 = 18446744073709551615u64;
+
+// --- Data structures ---
+
+public data RuleCatalogRow [copy] {
+    family_index: u8;
+    policy_bit: u16;
+    surface: u8;
+}
+
+public data PlanFunction [copy] {
+    blocks_start: u32;
+    blocks_len: u32;
+}
+
+public data PlanBlock [copy] {
+    insts_start: u32;
+    insts_len: u32;
+    term_kind: u8;
+    term_store_bytes: u8;
+}
+
+public data PlanInst [copy] {
+    id: u32;
+    kind: u8;
+    store_bytes: u8;
+    operands_start: u32;
+    operands_len: u32;
+}
+
+public data CandidateSite [copy] {
+    function_index: u32;
+    block_index: u32;
+    pos_kind: u8;
+    body_pos: u32;
+}
+
+public data PendingCandidate [copy] {
+    family_index: u8;
+    site: CandidateSite;
+    disposition: u8;
+    declined_revision: u64;
+    declined_candidates: u64;
+    declined_refusals: u64;
+}
+
+public data FrontierBuildResult [copy] {
+    err: u8;
+    count: u64;
+}
+
+public data FindReadyResult [copy] {
+    found: bool;
+    position: u64;
+}
+
+public data AttemptFinalizeResult [copy] {
+    err: u8;
+    candidates: u64;
+    declined: u64;
+}
+
+public data WorkUsage [copy] {
+    rule_evaluations: u64;
+    candidates: u64;
+    validation_steps: u64;
+    commits: u64;
+    iterations: u64;
+}
+
+public data WorkBudget [copy] {
+    max_rule_evaluations: u64;
+    max_candidates: u64;
+    max_validation_steps: u64;
+    max_commits: u64;
+    max_iterations: u64;
+}
+
+public data CheckedCharge [copy] {
+    err: u8;
+    value: u64;
+}
+
+public data CheckedWorkUsage [copy] {
+    err: u8;
+    usage: WorkUsage;
+}
+
+public data StepAdmitResult [copy] {
+    err: u8;
+    updated_usage: WorkUsage;
+}
+
+public data ProducerCollectResult [copy] {
+    err: u8;
+    count: u64;
+}
+
+public data CustodySummary [copy] {
+    policy: u16;
+    usage: WorkUsage;
+    iteration_bound: u64;
+    removal_count: u64;
+    initial_virtual_register_count: u64;
+    final_virtual_register_count: u64;
+    attempt_candidates: u64;
+    attempt_declined: u64;
+}
+
+// --- Catalog lookup & surface predicates ---
+
+public machine policy_contains(
+    policy: u16,
+    mask: u16
+) -> bool {
+    (policy & mask) == mask
+}
+
+public machine rule_catalog_row(
+    family_index: u8
+) -> RuleCatalogRow {
+    transition {
+        family_index == PAD_FAMILY_COPY_REMOVAL ->
+            RuleCatalogRow {
+                family_index: PAD_FAMILY_COPY_REMOVAL,
+                policy_bit: PAD_POLICY_SAME_BLOCK_COPY_I64,
+                surface: PAD_SURFACE_BODY
+            },
+        family_index == PAD_FAMILY_REDUNDANT_EXTENSION ->
+            RuleCatalogRow {
+                family_index: PAD_FAMILY_REDUNDANT_EXTENSION,
+                policy_bit: PAD_POLICY_REDUNDANT_EXTENSION,
+                surface: PAD_SURFACE_BODY
+            },
+        family_index == PAD_FAMILY_ADDRESS_FOLD ->
+            RuleCatalogRow {
+                family_index: PAD_FAMILY_ADDRESS_FOLD,
+                policy_bit: PAD_POLICY_ADDRESS_FOLD,
+                surface: PAD_SURFACE_BODY
+            },
+        family_index == PAD_FAMILY_CONSTANT_BOOLEAN ->
+            RuleCatalogRow {
+                family_index: PAD_FAMILY_CONSTANT_BOOLEAN,
+                policy_bit: PAD_POLICY_CONSTANT_BOOLEAN,
+                surface: PAD_SURFACE_BODY
+            },
+        family_index == PAD_FAMILY_CONSTANT_BRANCH ->
+            RuleCatalogRow {
+                family_index: PAD_FAMILY_CONSTANT_BRANCH,
+                policy_bit: PAD_POLICY_CONSTANT_BRANCH,
+                surface: PAD_SURFACE_TERMINATOR
+            },
+        family_index == PAD_FAMILY_DEAD_COMPARE ->
+            RuleCatalogRow {
+                family_index: PAD_FAMILY_DEAD_COMPARE,
+                policy_bit: PAD_POLICY_DEAD_COMPARE,
+                surface: PAD_SURFACE_BODY
+            },
+        family_index == PAD_FAMILY_REDUNDANT_COMPARE ->
+            RuleCatalogRow {
+                family_index: PAD_FAMILY_REDUNDANT_COMPARE,
+                policy_bit: PAD_POLICY_REDUNDANT_COMPARE,
+                surface: PAD_SURFACE_BODY
+            },
+        family_index == PAD_FAMILY_EQUIVALENT_COMPARE ->
+            RuleCatalogRow {
+                family_index: PAD_FAMILY_EQUIVALENT_COMPARE,
+                policy_bit: PAD_POLICY_EQUIVALENT_COMPARE,
+                surface: PAD_SURFACE_BODY
+            },
+        family_index == PAD_FAMILY_COPIED_CALL_OPERAND ->
+            RuleCatalogRow {
+                family_index: PAD_FAMILY_COPIED_CALL_OPERAND,
+                policy_bit: PAD_POLICY_COPIED_CALL_OPERAND,
+                surface: PAD_SURFACE_BODY
+            },
+        _ -> RuleCatalogRow {
+                family_index: PAD_FAMILY_STORED_LOAD_FORWARDING,
+                policy_bit: PAD_POLICY_STORED_LOAD_FORWARDING,
+                surface: PAD_SURFACE_BODY
+            }
+    }
+}
+
+public machine is_copy_i64(
+    kind: u8
+) -> bool {
+    kind == PAD_INST_COPY_I64
+}
+
+public machine is_narrow_load(
+    kind: u8
+) -> bool {
+    kind >= PAD_INST_LOAD8 && kind <= PAD_INST_LOAD32_INDEXED
+}
+
+public machine is_load_candidate(
+    kind: u8
+) -> bool {
+    is_narrow_load(kind) || kind == PAD_INST_LOAD64 || kind == PAD_INST_LOAD64_INDEXED
+}
+
+public machine is_extension_candidate(
+    kind: u8
+) -> bool {
+    kind >= PAD_INST_ZERO_EXTEND_U8 && kind <= PAD_INST_SIGN_EXTEND_I32
+}
+
+public machine is_fold_consumer(
+    kind: u8,
+    store_bytes: u8
+) -> bool {
+    transition {
+        (kind >= PAD_INST_LOAD8 && kind <= PAD_INST_LOAD32) || kind == PAD_INST_LOAD64 || (kind >= PAD_INST_PACKED_LOAD32_ZEXT && kind <= PAD_INST_ADDRESS_OFFSET) ->
+            true,
+        kind == PAD_INST_STORE -> store_bytes == 1u8 || store_bytes == 2u8 || store_bytes == 4u8 || store_bytes == 8u8,
+        _ -> false
+    }
+}
+
+public machine is_boolean_reader(
+    kind: u8
+) -> bool {
+    kind >= PAD_INST_MAT_BOOL_EQ && kind <= PAD_INST_MAT_BOOL_I64_LE
+}
+
+public machine is_branch_reader(
+    kind: u8
+) -> bool {
+    kind >= PAD_INST_BR_NON_ZERO && kind <= PAD_INST_BR_U64_GT
+}
+
+public machine is_compare_publisher(
+    kind: u8
+) -> bool {
+    kind >= PAD_INST_COMPARE_I64 && kind <= PAD_INST_COMPARE_I64_ZERO
+}
+
+public machine is_call_consumer(
+    kind: u8
+) -> bool {
+    kind >= PAD_INST_CALL_DIRECT && kind <= PAD_INST_CALL_EXTERNAL
+}
+
+public machine rule_admits(
+    family_index: u8,
+    pos_kind: u8,
+    inst_kind: u8,
+    store_bytes: u8
+) -> bool {
+    let row: RuleCatalogRow = rule_catalog_row(family_index);
+    transition {
+        row.surface == PAD_SURFACE_BODY && pos_kind == PAD_POS_BODY -> {
+            transition {
+                family_index == PAD_FAMILY_COPY_REMOVAL -> is_copy_i64(inst_kind),
+                family_index == PAD_FAMILY_REDUNDANT_EXTENSION -> is_extension_candidate(inst_kind),
+                family_index == PAD_FAMILY_ADDRESS_FOLD -> is_fold_consumer(inst_kind, store_bytes),
+                family_index == PAD_FAMILY_CONSTANT_BOOLEAN -> is_boolean_reader(inst_kind),
+                family_index == PAD_FAMILY_DEAD_COMPARE || family_index == PAD_FAMILY_REDUNDANT_COMPARE || family_index == PAD_FAMILY_EQUIVALENT_COMPARE ->
+                    is_compare_publisher(inst_kind),
+                family_index == PAD_FAMILY_COPIED_CALL_OPERAND -> is_call_consumer(inst_kind),
+                family_index == PAD_FAMILY_STORED_LOAD_FORWARDING -> is_load_candidate(inst_kind),
+                _ -> false
+            }
+        },
+        row.surface == PAD_SURFACE_TERMINATOR && pos_kind == PAD_POS_TERMINATOR -> is_branch_reader(inst_kind),
+        _ -> false
+    }
+}
+
+public machine is_retryable_candidate_error(
+    err_kind: u8
+) -> bool {
+    err_kind == PAD_CAND_ERR_WORK_BUDGET_EXCEEDED || err_kind == PAD_CAND_ERR_IDENTITY_OVERFLOW || err_kind == PAD_CAND_ERR_REPLAY_MISMATCH
+}
+
+// --- published_flag_units (execution.rs:496-510) ---
+
+machine slice_contains_prefix_u32(
+    items: @[u32],
+    idx: u64,
+    limit: u64,
+    needle: u32
+) -> bool
+    requires idx <= limit
+    requires limit <= items.length
+    terminates by limit - idx
+{
+    transition idx >= limit {
+        true -> false,
+        _ -> {
+            transition items[idx] == needle {
+                true -> true,
+                _ -> slice_contains_prefix_u32(items, idx + 1u64, limit, needle)
+            }
+        }
+    }
+}
+
+machine count_unique_implicit_defs(
+    implicit_defs: @[u32],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= implicit_defs.length
+    requires acc <= idx
+    terminates by implicit_defs.length - idx
+{
+    transition idx >= implicit_defs.length {
+        true -> acc,
+        _ -> {
+            let unit: u32 = implicit_defs[idx];
+            let dup: bool = slice_contains_prefix_u32(implicit_defs, 0u64, idx, unit);
+            transition dup {
+                true -> count_unique_implicit_defs(implicit_defs, idx + 1u64, acc),
+                _ -> count_unique_implicit_defs(implicit_defs, idx + 1u64, acc + 1u64)
+            }
+        }
+    }
+}
+
+machine count_unique_clobbers(
+    implicit_defs: @[u32],
+    clobbers: @[u32],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <=
+    clobbers.length
+    requires acc <= idx
+    terminates by
+    clobbers.length - idx
+{
+    transition idx >= clobbers.length {
+        true -> acc,
+        _ -> {
+            let unit: u32 = clobbers[idx];
+            let in_defs: bool = slice_contains_prefix_u32(implicit_defs, 0u64, implicit_defs.length, unit);
+            let dup_clobber: bool = slice_contains_prefix_u32(clobbers, 0u64, idx, unit);
+            transition in_defs || dup_clobber {
+                true -> count_unique_clobbers(implicit_defs, clobbers, idx + 1u64, acc),
+                _ -> count_unique_clobbers(implicit_defs, clobbers, idx + 1u64, acc + 1u64)
+            }
+        }
+    }
+}
+
+public machine published_flag_units(
+    implicit_defs: @[u32],
+    clobbers: @[u32]
+) -> u64 {
+    let def_count: u64 = count_unique_implicit_defs(implicit_defs, 0u64, 0u64);
+    let clob_count: u64 = count_unique_clobbers(implicit_defs, clobbers, 0u64, 0u64);
+    transition def_count > PAD_U64_MAX - clob_count {
+        true -> PAD_U64_MAX,
+        _ -> def_count + clob_count
+    }
+}
+
+// --- CandidateFrontier ordering & construction (execution.rs:209-356) ---
+
+public machine candidate_order_cmp(
+    a: PendingCandidate,
+    b: PendingCandidate
+) -> i8 {
+    transition {
+        a.family_index < b.family_index -> -1i8,
+        a.family_index > b.family_index -> 1i8,
+        a.site.function_index < b.site.function_index -> -1i8,
+        a.site.function_index > b.site.function_index -> 1i8,
+        a.site.block_index < b.site.block_index -> -1i8,
+        a.site.block_index > b.site.block_index -> 1i8,
+        a.site.pos_kind < b.site.pos_kind -> -1i8,
+        a.site.pos_kind > b.site.pos_kind -> 1i8,
+        a.site.pos_kind == PAD_POS_TERMINATOR -> 0i8,
+        a.site.body_pos < b.site.body_pos -> -1i8,
+        a.site.body_pos > b.site.body_pos -> 1i8,
+        _ -> 0i8
+    }
+}
+
+machine init_revisions_loop(
+    revisions: @mutable [u64],
+    idx: u64,
+    fn_count: u64
+) -> u8
+    requires idx <= fn_count
+    requires fn_count <= revisions.length
+    terminates by fn_count - idx
+{
+    transition idx >= fn_count {
+        true -> PAD_ERR_NONE,
+        _ -> {
+            revisions[idx] = 1u64;
+            init_revisions_loop(revisions, idx + 1u64, fn_count)
+        }
+    }
+}
+
+machine collect_block_body_candidates(
+    family_index: u8,
+    fn_idx: u32,
+    blk_idx: u32,
+    insts: @[PlanInst],
+    inst_start: u64,
+    inst_len: u64,
+    pos: u64,
+    out_pending: @mutable [PendingCandidate],
+    count: u64
+) -> FrontierBuildResult
+    requires inst_start <= insts.length
+    requires inst_len <= insts.length - inst_start
+    requires pos <= inst_len
+    requires count <= out_pending.length
+    terminates by inst_len - pos
+{
+    transition pos >= inst_len {
+        true -> FrontierBuildResult { err: PAD_ERR_NONE, count: count },
+        _ -> {
+            let inst: PlanInst = insts[inst_start + pos];
+            transition rule_admits(family_index, PAD_POS_BODY, inst.kind, inst.store_bytes) {
+                false -> collect_block_body_candidates(family_index, fn_idx, blk_idx, insts, inst_start, inst_len, pos + 1u64, out_pending, count),
+                true -> {
+                    transition count >= out_pending.length || pos > 4294967295u64 {
+                        true -> FrontierBuildResult { err: PAD_ERR_CAPACITY_EXCEEDED, count: count },
+                        _ -> {
+                            out_pending[count] = PendingCandidate {
+                                family_index: family_index,
+                                site: CandidateSite {
+                                    function_index: fn_idx,
+                                    block_index: blk_idx,
+                                    pos_kind: PAD_POS_BODY,
+                                    body_pos: pos as u32
+                                },
+                                disposition: PAD_DISP_READY,
+                                declined_revision: 0u64,
+                                declined_candidates: 0u64,
+                                declined_refusals: 0u64
+                            };
+                            collect_block_body_candidates(family_index, fn_idx, blk_idx, insts, inst_start, inst_len, pos + 1u64, out_pending, count + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_function_blocks_candidates(
+    family_index: u8,
+    fn_idx: u32,
+    blocks: @[PlanBlock],
+    insts: @[PlanInst],
+    blk_start: u64,
+    blk_len: u64,
+    blk_rel: u64,
+    out_pending: @mutable [PendingCandidate],
+    count: u64
+) -> FrontierBuildResult
+    requires blk_start <=
+    blocks.length
+    requires blk_len <=
+    blocks.length - blk_start
+    requires blk_rel <= blk_len
+    requires count <= out_pending.length
+    terminates by blk_len - blk_rel
+{
+    transition blk_rel >= blk_len {
+        true -> FrontierBuildResult { err: PAD_ERR_NONE, count: count },
+        _ -> {
+            let blk: PlanBlock = blocks[blk_start + blk_rel];
+            let i_start: u64 = blk.insts_start as u64;
+            let i_len: u64 = blk.insts_len as u64;
+            transition i_start > insts.length || i_len > insts.length - i_start || blk_rel > 4294967295u64 {
+                true -> FrontierBuildResult { err: PAD_ERR_CANDIDATE_FRONTIER_MISMATCH, count: count },
+                _ -> {
+                    let body_res: FrontierBuildResult = collect_block_body_candidates(
+                        family_index,
+                        fn_idx,
+                        blk_rel as u32,
+                        insts,
+                        i_start,
+                        i_len,
+                        0u64,
+                        out_pending,
+                        count
+                    );
+                    transition body_res.err != PAD_ERR_NONE || body_res.count > out_pending.length {
+                        true -> body_res,
+                        _ -> {
+                            transition rule_admits(family_index, PAD_POS_TERMINATOR, blk.term_kind, blk.term_store_bytes) {
+                                false ->
+                                    collect_function_blocks_candidates(
+                                        family_index,
+                                        fn_idx,
+                                        blocks,
+                                        insts,
+                                        blk_start,
+                                        blk_len,
+                                        blk_rel + 1u64,
+                                        out_pending,
+                                        body_res.count
+                                    ),
+                                true -> {
+                                    transition body_res.count >= out_pending.length {
+                                        true -> FrontierBuildResult { err: PAD_ERR_CAPACITY_EXCEEDED, count: body_res.count },
+                                        _ -> {
+                                            out_pending[body_res.count] = PendingCandidate {
+                                                family_index: family_index,
+                                                site: CandidateSite {
+                                                    function_index: fn_idx,
+                                                    block_index: blk_rel as u32,
+                                                    pos_kind: PAD_POS_TERMINATOR,
+                                                    body_pos: 0u32
+                                                },
+                                                disposition: PAD_DISP_READY,
+                                                declined_revision: 0u64,
+                                                declined_candidates: 0u64,
+                                                declined_refusals: 0u64
+                                            };
+                                            collect_function_blocks_candidates(
+                                                family_index,
+                                                fn_idx,
+                                                blocks,
+                                                insts,
+                                                blk_start,
+                                                blk_len,
+                                                blk_rel + 1u64,
+                                                out_pending,
+                                                body_res.count + 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_family_candidates(
+    family_index: u8,
+    functions: @[PlanFunction],
+    blocks: @[PlanBlock],
+    insts: @[PlanInst],
+    fn_idx: u64,
+    out_pending: @mutable [PendingCandidate],
+    count: u64
+) -> FrontierBuildResult
+    requires fn_idx <= functions.length
+    requires count <= out_pending.length
+    terminates by functions.length - fn_idx
+{
+    transition fn_idx >= functions.length {
+        true -> FrontierBuildResult { err: PAD_ERR_NONE, count: count },
+        _ -> {
+            let func: PlanFunction = functions[fn_idx];
+            let b_start: u64 = func.blocks_start as u64;
+            let b_len: u64 = func.blocks_len as u64;
+            transition b_start > blocks.length || b_len > blocks.length - b_start || fn_idx > 4294967295u64 {
+                true -> FrontierBuildResult { err: PAD_ERR_CANDIDATE_FRONTIER_MISMATCH, count: count },
+                _ -> {
+                    let fn_res: FrontierBuildResult = collect_function_blocks_candidates(
+                        family_index,
+                        fn_idx as u32,
+                        blocks,
+                        insts,
+                        b_start,
+                        b_len,
+                        0u64,
+                        out_pending,
+                        count
+                    );
+                    transition fn_res.err != PAD_ERR_NONE || fn_res.count > out_pending.length {
+                        true -> fn_res,
+                        _ -> collect_family_candidates(family_index, functions, blocks, insts, fn_idx + 1u64, out_pending, fn_res.count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_frontier_families_loop(
+    policy: u16,
+    family_index: u8,
+    functions: @[PlanFunction],
+    blocks: @[PlanBlock],
+    insts: @[PlanInst],
+    out_pending: @mutable [PendingCandidate],
+    count: u64
+) -> FrontierBuildResult
+    requires family_index <= PAD_RULE_CATALOG_LEN
+    requires count <= out_pending.length
+    terminates by PAD_RULE_CATALOG_LEN - family_index
+{
+    transition family_index >= PAD_RULE_CATALOG_LEN {
+        true -> FrontierBuildResult { err: PAD_ERR_NONE, count: count },
+        _ -> {
+            let row: RuleCatalogRow = rule_catalog_row(family_index);
+            transition !policy_contains(policy, row.policy_bit) {
+                true -> build_frontier_families_loop(policy, family_index + 1u8, functions, blocks, insts, out_pending, count),
+                _ -> {
+                    let res: FrontierBuildResult = collect_family_candidates(family_index, functions, blocks, insts, 0u64, out_pending, count);
+                    transition res.err != PAD_ERR_NONE || res.count > out_pending.length {
+                        true -> res,
+                        _ -> build_frontier_families_loop(policy, family_index + 1u8, functions, blocks, insts, out_pending, res.count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_candidate_frontier(
+    policy: u16,
+    functions: @[PlanFunction],
+    blocks: @[PlanBlock],
+    insts: @[PlanInst],
+    out_pending: @mutable [PendingCandidate],
+    out_revisions: @mutable [u64]
+) -> FrontierBuildResult {
+    transition functions.length > out_revisions.length {
+        true -> FrontierBuildResult { err: PAD_ERR_CAPACITY_EXCEEDED, count: 0u64 },
+        _ -> {
+            _ = init_revisions_loop(out_revisions, 0u64, functions.length);
+            build_frontier_families_loop(policy, 0u8, functions, blocks, insts, out_pending, 0u64)
+        }
+    }
+}
+
+public machine frontier_is_ready(
+    pending: @[PendingCandidate],
+    position: u64,
+    function_revisions: @[u64]
+) -> bool {
+    transition position >= pending.length {
+        true -> false,
+        _ -> {
+            let cand: PendingCandidate = pending[position];
+            let fn_idx: u64 = cand.site.function_index as u64;
+            transition {
+                cand.disposition == PAD_DISP_READY -> true,
+                cand.disposition == PAD_DISP_DECLINED -> {
+                    transition fn_idx < function_revisions.length {
+                        true -> cand.declined_revision != function_revisions[fn_idx],
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine frontier_find_next_ready(
+    pending: @[PendingCandidate],
+    start: u64,
+    count: u64,
+    function_revisions: @[u64]
+) -> FindReadyResult
+    requires start <= count
+    requires count <= pending.length
+    terminates by count - start
+{
+    transition start >= count {
+        true -> FindReadyResult { found: false, position: 0u64 },
+        _ -> {
+            transition frontier_is_ready(pending, start, function_revisions) {
+                true -> FindReadyResult { found: true, position: start },
+                _ -> frontier_find_next_ready(pending, start + 1u64, count, function_revisions)
+            }
+        }
+    }
+}
+
+public machine frontier_mark_declined(
+    pending: @mutable [PendingCandidate],
+    position: u64,
+    revision: u64,
+    evaluated: u64,
+    declined: u64
+) -> u8 {
+    transition position >= pending.length {
+        true -> PAD_ERR_CANDIDATE_FRONTIER_MISMATCH,
+        _ -> {
+            let cur: PendingCandidate = pending[position];
+            pending[position] = PendingCandidate {
+                family_index: cur.family_index,
+                site: cur.site,
+                disposition: PAD_DISP_DECLINED,
+                declined_revision: revision,
+                declined_candidates: evaluated,
+                declined_refusals: declined
+            };
+            PAD_ERR_NONE
+        }
+    }
+}
+
+// --- Site resolution & frontier_committed (execution.rs:283-355) ---
+
+data ResolvedInst [copy] {
+    ok: bool;
+    kind: u8;
+    store_bytes: u8;
+}
+
+machine resolve_site_inst(
+    site: CandidateSite,
+    functions: @[PlanFunction],
+    blocks: @[PlanBlock],
+    insts: @[PlanInst]
+) -> ResolvedInst {
+    let fn_idx: u64 = site.function_index as u64;
+    transition fn_idx >= functions.length {
+        true -> ResolvedInst { ok: false, kind: 0u8, store_bytes: 0u8 },
+        _ -> {
+            let func: PlanFunction = functions[fn_idx];
+            let b_start: u64 = func.blocks_start as u64;
+            let b_len: u64 = func.blocks_len as u64;
+            let blk_rel: u64 = site.block_index as u64;
+            let blk_idx: u64 = b_start + blk_rel;
+            transition b_start > blocks.length || b_len > blocks.length - b_start || blk_rel >= b_len || blk_idx >= blocks.length {
+                true -> ResolvedInst { ok: false, kind: 0u8, store_bytes: 0u8 },
+                _ -> {
+                    let blk: PlanBlock = blocks[blk_idx];
+                    transition site.pos_kind == PAD_POS_TERMINATOR {
+                        true -> ResolvedInst {
+                                ok: true,
+                                kind: blk.term_kind,
+                                store_bytes: blk.term_store_bytes
+                            },
+                        _ -> {
+                            let i_start: u64 = blk.insts_start as u64;
+                            let i_len: u64 = blk.insts_len as u64;
+                            let pos: u64 = site.body_pos as u64;
+                            let inst_idx: u64 = i_start + pos;
+                            transition i_start > insts.length || i_len > insts.length - i_start || pos >= i_len || inst_idx >= insts.length {
+                                true -> ResolvedInst { ok: false, kind: 0u8, store_bytes: 0u8 },
+                                _ -> {
+                                    let inst: PlanInst = insts[inst_idx];
+                                    ResolvedInst { ok: true, kind: inst.kind, store_bytes: inst.store_bytes }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine update_pending_after_commit_loop(
+    pending: @mutable [PendingCandidate],
+    idx: u64,
+    count: u64,
+    site: CandidateSite,
+    removed: u64,
+    functions: @[PlanFunction],
+    blocks: @[PlanBlock],
+    insts: @[PlanInst]
+) -> u8
+    requires idx <= count
+    requires count <= pending.length
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> PAD_ERR_NONE,
+        _ -> {
+            let cur: PendingCandidate = pending[idx];
+            transition cur.site.function_index != site.function_index {
+                true -> update_pending_after_commit_loop(pending, idx + 1u64, count, site, removed, functions, blocks, insts),
+                _ -> {
+                    transition removed != 0u64 && cur.site.block_index == site.block_index {
+                        true -> {
+                            transition site.pos_kind != PAD_POS_BODY {
+                                true -> PAD_ERR_CANDIDATE_FRONTIER_MISMATCH,
+                                _ -> {
+                                    transition cur.site.pos_kind == PAD_POS_BODY && cur.site.body_pos == site.body_pos {
+                                        true -> {
+                                            pending[idx] = PendingCandidate {
+                                                family_index: cur.family_index,
+                                                site: cur.site,
+                                                disposition: PAD_DISP_RETIRED,
+                                                declined_revision: cur.declined_revision,
+                                                declined_candidates: cur.declined_candidates,
+                                                declined_refusals: cur.declined_refusals
+                                            };
+                                            update_pending_after_commit_loop(pending, idx + 1u64, count, site, removed, functions, blocks, insts)
+                                        },
+                                        _ -> {
+                                            let shifted_pos: u32 = compute_shifted_body_pos(cur.site, site.body_pos, removed);
+                                            let next_site: CandidateSite = CandidateSite {
+                                                function_index: cur.site.function_index,
+                                                block_index: cur.site.block_index,
+                                                pos_kind: cur.site.pos_kind,
+                                                body_pos: shifted_pos
+                                            };
+                                            let resolved: ResolvedInst = resolve_site_inst(next_site, functions, blocks, insts);
+                                            transition !resolved.ok {
+                                                true -> PAD_ERR_CANDIDATE_FRONTIER_MISMATCH,
+                                                _ -> {
+                                                    let next_disp: u8 = next_disposition_for_admission(
+                                                        cur.disposition,
+                                                        rule_admits(cur.family_index, next_site.pos_kind, resolved.kind, resolved.store_bytes)
+                                                    );
+                                                    pending[idx] = PendingCandidate {
+                                                        family_index: cur.family_index,
+                                                        site: next_site,
+                                                        disposition: next_disp,
+                                                        declined_revision: cur.declined_revision,
+                                                        declined_candidates: cur.declined_candidates,
+                                                        declined_refusals: cur.declined_refusals
+                                                    };
+                                                    update_pending_after_commit_loop(pending, idx + 1u64, count, site, removed, functions, blocks, insts)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            let resolved: ResolvedInst = resolve_site_inst(cur.site, functions, blocks, insts);
+                            transition !resolved.ok {
+                                true -> PAD_ERR_CANDIDATE_FRONTIER_MISMATCH,
+                                _ -> {
+                                    let next_disp: u8 = next_disposition_for_admission(
+                                        cur.disposition,
+                                        rule_admits(cur.family_index, cur.site.pos_kind, resolved.kind, resolved.store_bytes)
+                                    );
+                                    pending[idx] = PendingCandidate {
+                                        family_index: cur.family_index,
+                                        site: cur.site,
+                                        disposition: next_disp,
+                                        declined_revision: cur.declined_revision,
+                                        declined_candidates: cur.declined_candidates,
+                                        declined_refusals: cur.declined_refusals
+                                    };
+                                    update_pending_after_commit_loop(pending, idx + 1u64, count, site, removed, functions, blocks, insts)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compute_shifted_body_pos(
+    cand_site: CandidateSite,
+    removed_pos: u32,
+    removed: u64
+) -> u32 {
+    transition cand_site.pos_kind == PAD_POS_BODY && cand_site.body_pos > removed_pos && removed == 1u64 {
+        true -> cand_site.body_pos - 1u32,
+        _ -> cand_site.body_pos
+    }
+}
+
+machine next_disposition_for_admission(
+    cur_disp: u8,
+    admitted: bool
+) -> u8 {
+    transition admitted {
+        true -> cur_disp,
+        _ -> PAD_DISP_RETIRED
+    }
+}
+
+machine compact_non_retired_loop(
+    pending: @mutable [PendingCandidate],
+    read_idx: u64,
+    write_idx: u64,
+    count: u64
+) -> u64
+    requires read_idx <= count
+    requires write_idx <= read_idx
+    requires count <= pending.length
+    terminates by count - read_idx
+{
+    transition read_idx >= count {
+        true -> write_idx,
+        _ -> {
+            let cur: PendingCandidate = pending[read_idx];
+            transition cur.disposition == PAD_DISP_RETIRED {
+                true -> compact_non_retired_loop(pending, read_idx + 1u64, write_idx, count),
+                _ -> {
+                    pending[write_idx] = cur;
+                    compact_non_retired_loop(pending, read_idx + 1u64, write_idx + 1u64, count)
+                }
+            }
+        }
+    }
+}
+
+data BinarySearchResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine binary_search_pending(
+    pending: @[PendingCandidate],
+    lo: u64,
+    hi: u64,
+    target: PendingCandidate
+) -> BinarySearchResult
+    requires lo <= hi
+    requires hi <= pending.length
+    terminates by hi - lo
+{
+    transition lo >= hi {
+        true -> BinarySearchResult { found: false, index: lo },
+        _ -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            transition half >= span {
+                true -> BinarySearchResult { found: false, index: lo },
+                _ -> {
+                    let mid: u64 = lo + half;
+                    transition mid < lo || mid >= hi || mid >= pending.length {
+                        true -> BinarySearchResult { found: false, index: lo },
+                        _ -> {
+                            let next_lo: u64 = mid + 1u64;
+                            transition next_lo > hi || (hi - next_lo) >= span || (mid - lo) >= span {
+                                true -> BinarySearchResult { found: false, index: lo },
+                                _ -> {
+                                    let cmp: i8 = candidate_order_cmp(pending[mid], target);
+                                    transition {
+                                        cmp == 0i8 -> BinarySearchResult { found: true, index: mid },
+                                        cmp < 0i8 -> binary_search_pending(pending, next_lo, hi, target),
+                                        _ -> binary_search_pending(pending, lo, mid, target)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_right_pending_loop(
+    pending: @mutable [PendingCandidate],
+    insert_pos: u64,
+    cursor: u64
+) -> u8
+    requires insert_pos <= cursor
+    requires cursor < pending.length
+    terminates by cursor - insert_pos
+{
+    transition cursor <= insert_pos {
+        true -> PAD_ERR_NONE,
+        _ -> {
+            pending[cursor] = pending[cursor - 1u64];
+            shift_right_pending_loop(pending, insert_pos, cursor - 1u64)
+        }
+    }
+}
+
+machine reinsert_site_families_loop(
+    policy: u16,
+    family_index: u8,
+    site: CandidateSite,
+    inst_kind: u8,
+    store_bytes: u8,
+    pending: @mutable [PendingCandidate],
+    count: u64
+) -> FrontierBuildResult
+    requires family_index <= PAD_RULE_CATALOG_LEN
+    requires count <= pending.length
+    terminates by PAD_RULE_CATALOG_LEN - family_index
+{
+    transition family_index >= PAD_RULE_CATALOG_LEN {
+        true -> FrontierBuildResult { err: PAD_ERR_NONE, count: count },
+        _ -> {
+            let row: RuleCatalogRow = rule_catalog_row(family_index);
+            let enabled: bool = policy_contains(policy, row.policy_bit);
+            let admitted: bool = rule_admits(family_index, site.pos_kind, inst_kind, store_bytes);
+            transition !enabled || !admitted {
+                true -> reinsert_site_families_loop(policy, family_index + 1u8, site, inst_kind, store_bytes, pending, count),
+                _ -> {
+                    let cand: PendingCandidate = PendingCandidate {
+                        family_index: family_index,
+                        site: site,
+                        disposition: PAD_DISP_READY,
+                        declined_revision: 0u64,
+                        declined_candidates: 0u64,
+                        declined_refusals: 0u64
+                    };
+                    let search: BinarySearchResult = binary_search_pending(pending, 0u64, count, cand);
+                    transition search.found {
+                        true -> reinsert_site_families_loop(policy, family_index + 1u8, site, inst_kind, store_bytes, pending, count),
+                        _ -> {
+                            transition count >= pending.length || search.index > count {
+                                true -> FrontierBuildResult { err: PAD_ERR_CAPACITY_EXCEEDED, count: count },
+                                _ -> {
+                                    _ = shift_right_pending_loop(pending, search.index, count);
+                                    pending[search.index] = cand;
+                                    reinsert_site_families_loop(policy, family_index + 1u8, site, inst_kind, store_bytes, pending, count + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine frontier_committed(
+    policy: u16,
+    site: CandidateSite,
+    previous_body_count: u64,
+    functions: @[PlanFunction],
+    blocks: @[PlanBlock],
+    insts: @[PlanInst],
+    pending: @mutable [PendingCandidate],
+    count: u64,
+    function_revisions: @mutable [u64]
+) -> FrontierBuildResult {
+    let fn_idx: u64 = site.function_index as u64;
+    transition count > pending.length || fn_idx >= functions.length || fn_idx >= function_revisions.length {
+        true -> FrontierBuildResult { err: PAD_ERR_CANDIDATE_FRONTIER_MISMATCH, count: count },
+        _ -> {
+            let func: PlanFunction = functions[fn_idx];
+            let b_start: u64 = func.blocks_start as u64;
+            let b_len: u64 = func.blocks_len as u64;
+            let blk_rel: u64 = site.block_index as u64;
+            let blk_idx: u64 = b_start + blk_rel;
+            transition b_start > blocks.length || b_len > blocks.length - b_start || blk_rel >= b_len || blk_idx >= blocks.length {
+                true -> FrontierBuildResult { err: PAD_ERR_CANDIDATE_FRONTIER_MISMATCH, count: count },
+                _ -> {
+                    let blk: PlanBlock = blocks[blk_idx];
+                    let cur_body: u64 = blk.insts_len as u64;
+                    transition previous_body_count < cur_body || previous_body_count - cur_body > 1u64 {
+                        true -> FrontierBuildResult { err: PAD_ERR_CANDIDATE_FRONTIER_MISMATCH, count: count },
+                        _ -> {
+                            let removed: u64 = previous_body_count - cur_body;
+                            let rev: u64 = function_revisions[fn_idx];
+                            transition rev == PAD_U64_MAX {
+                                true -> FrontierBuildResult { err: PAD_ERR_WORK_OVERFLOW, count: count },
+                                _ -> {
+                                    function_revisions[fn_idx] = rev + 1u64;
+                                    let upd_err: u8 = update_pending_after_commit_loop(pending, 0u64, count, site, removed, functions, blocks, insts);
+                                    transition upd_err != PAD_ERR_NONE {
+                                        true -> FrontierBuildResult { err: upd_err, count: count },
+                                        _ -> {
+                                            let compacted: u64 = compact_non_retired_loop(pending, 0u64, 0u64, count);
+                                            transition removed != 0u64 || compacted > pending.length {
+                                                true -> FrontierBuildResult { err: PAD_ERR_NONE, count: compacted },
+                                                _ -> {
+                                                    let resolved: ResolvedInst = resolve_site_inst(site, functions, blocks, insts);
+                                                    transition !resolved.ok {
+                                                        true -> FrontierBuildResult { err: PAD_ERR_CANDIDATE_FRONTIER_MISMATCH, count: compacted },
+                                                        _ ->
+                                                            reinsert_site_families_loop(
+                                                                policy,
+                                                                0u8,
+                                                                site,
+                                                                resolved.kind,
+                                                                resolved.store_bytes,
+                                                                pending,
+                                                                compacted
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finalize_attempt_loop(
+    pending: @[PendingCandidate],
+    idx: u64,
+    count: u64,
+    function_revisions: @[u64],
+    candidates_acc: u64,
+    declined_acc: u64
+) -> AttemptFinalizeResult
+    requires idx <= count
+    requires count <= pending.length
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> AttemptFinalizeResult {
+                err: PAD_ERR_NONE,
+                candidates: candidates_acc,
+                declined: declined_acc
+            },
+        _ -> {
+            let cand: PendingCandidate = pending[idx];
+            let fn_idx: u64 = cand.site.function_index as u64;
+            transition cand.disposition != PAD_DISP_DECLINED || fn_idx >= function_revisions.length {
+                true -> AttemptFinalizeResult {
+                        err: PAD_ERR_CANDIDATE_FRONTIER_MISMATCH,
+                        candidates: 0u64,
+                        declined: 0u64
+                    },
+                _ -> {
+                    transition cand.declined_revision != function_revisions[fn_idx] {
+                        true -> AttemptFinalizeResult {
+                                err: PAD_ERR_CANDIDATE_FRONTIER_MISMATCH,
+                                candidates: 0u64,
+                                declined: 0u64
+                            },
+                        _ -> {
+                            transition candidates_acc > PAD_U64_MAX - cand.declined_candidates || declined_acc > PAD_U64_MAX - cand.declined_refusals {
+                                true -> AttemptFinalizeResult { err: PAD_ERR_WORK_OVERFLOW, candidates: 0u64, declined: 0u64 },
+                                _ ->
+                                    finalize_attempt_loop(
+                                        pending,
+                                        idx + 1u64,
+                                        count,
+                                        function_revisions,
+                                        candidates_acc + cand.declined_candidates,
+                                        declined_acc + cand.declined_refusals
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine finalize_frontier_attempt(
+    pending: @[PendingCandidate],
+    count: u64,
+    function_revisions: @[u64]
+) -> AttemptFinalizeResult {
+    transition count > pending.length {
+        true -> AttemptFinalizeResult {
+                err: PAD_ERR_CANDIDATE_FRONTIER_MISMATCH,
+                candidates: 0u64,
+                declined: 0u64
+            },
+        _ -> finalize_attempt_loop(pending, 0u64, count, function_revisions, 0u64, 0u64)
+    }
+}
+
+// --- Work accounting, extent, budget, and step custody (execution.rs:740-1218) ---
+
+public machine charge_steps(
+    left: u64,
+    right: u64
+) -> CheckedCharge {
+    transition left > PAD_U64_MAX - right {
+        true -> CheckedCharge { err: PAD_ERR_WORK_OVERFLOW, value: 0u64 },
+        _ -> CheckedCharge { err: PAD_ERR_NONE, value: left + right }
+    }
+}
+
+public machine pass_usage(
+    evaluated: u64,
+    validation_steps: u64,
+    commits: u64
+) -> WorkUsage {
+    WorkUsage {
+        rule_evaluations: evaluated,
+        candidates: evaluated,
+        validation_steps: validation_steps,
+        commits: commits,
+        iterations: 0u64
+    }
+}
+
+public machine zero_work_usage(
+) -> WorkUsage {
+    WorkUsage {
+        rule_evaluations: 0u64,
+        candidates: 0u64,
+        validation_steps: 0u64,
+        commits: 0u64,
+        iterations: 0u64
+    }
+}
+
+public machine add_usage(
+    left: WorkUsage,
+    right: WorkUsage
+) -> CheckedWorkUsage {
+    let r1: CheckedCharge = charge_steps(left.rule_evaluations, right.rule_evaluations);
+    let r2: CheckedCharge = charge_steps(left.candidates, right.candidates);
+    let r3: CheckedCharge = charge_steps(left.validation_steps, right.validation_steps);
+    let r4: CheckedCharge = charge_steps(left.commits, right.commits);
+    let r5: CheckedCharge = charge_steps(left.iterations, right.iterations);
+    transition r1.err != PAD_ERR_NONE || r2.err != PAD_ERR_NONE || r3.err != PAD_ERR_NONE || r4.err != PAD_ERR_NONE || r5.err != PAD_ERR_NONE {
+        true -> CheckedWorkUsage { err: PAD_ERR_WORK_OVERFLOW, usage: zero_work_usage() },
+        _ ->
+            CheckedWorkUsage {
+                err: PAD_ERR_NONE,
+                usage: WorkUsage {
+                    rule_evaluations: r1.value,
+                    candidates: r2.value,
+                    validation_steps: r3.value,
+                    commits: r4.value,
+                    iterations: r5.value
+                }
+            }
+    }
+}
+
+public machine ensure_pre_allocation_budget(
+    usage: WorkUsage,
+    budget: WorkBudget
+) -> u8 {
+    transition usage.rule_evaluations > budget.max_rule_evaluations || usage.candidates > budget.max_candidates || usage.validation_steps > budget.max_validation_steps
+            || usage.commits > budget.max_commits || usage.iterations > budget.max_iterations {
+        true -> PAD_ERR_BUDGET_EXCEEDED,
+        _ -> PAD_ERR_NONE
+    }
+}
+
+machine function_extent_loop(
+    blocks: @[PlanBlock],
+    idx: u64,
+    end: u64,
+    acc: u64
+) -> CheckedCharge
+    requires idx <= end
+    requires end <=
+    blocks.length
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> CheckedCharge { err: PAD_ERR_NONE, value: acc },
+        _ -> {
+            let s1: CheckedCharge = charge_steps(acc, blocks[idx].insts_len as u64);
+            transition s1.err != PAD_ERR_NONE {
+                true -> s1,
+                _ -> {
+                    let s2: CheckedCharge = charge_steps(s1.value, 1u64);
+                    transition s2.err != PAD_ERR_NONE {
+                        true -> s2,
+                        _ -> function_extent_loop(blocks, idx + 1u64, end, s2.value)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine compute_function_extent(
+    blocks: @[PlanBlock],
+    blocks_start: u64,
+    blocks_len: u64
+) -> CheckedCharge {
+    transition blocks_start > blocks.length || blocks_len > blocks.length - blocks_start {
+        true -> CheckedCharge { err: PAD_ERR_CANDIDATE_FRONTIER_MISMATCH, value: 0u64 },
+        _ -> function_extent_loop(blocks, blocks_start, blocks_start + blocks_len, 0u64)
+    }
+}
+
+public machine admit_applied_step(
+    steps_so_far: u64,
+    iteration_bound: u64,
+    entry_transition_count: u64,
+    previous_measure: u64,
+    current_measure: u64,
+    function_usage: WorkUsage,
+    delta: WorkUsage,
+    function_budget: WorkBudget
+) -> StepAdmitResult {
+    transition steps_so_far >= iteration_bound {
+        true -> StepAdmitResult {
+                err: PAD_ERR_ITERATION_BOUND_EXCEEDED,
+                updated_usage: function_usage
+            },
+        _ -> {
+            let merged: CheckedWorkUsage = add_usage(function_usage, delta);
+            transition merged.err != PAD_ERR_NONE {
+                true -> StepAdmitResult { err: merged.err, updated_usage: function_usage },
+                _ -> {
+                    let budget_err: u8 = ensure_pre_allocation_budget(merged.usage, function_budget);
+                    transition budget_err != PAD_ERR_NONE {
+                        true -> StepAdmitResult { err: budget_err, updated_usage: merged.usage },
+                        _ -> {
+                            transition entry_transition_count != 0u64 {
+                                true -> StepAdmitResult {
+                                        err: PAD_ERR_REMAINING_TRANSITIONS,
+                                        updated_usage: merged.usage
+                                    },
+                                _ -> {
+                                    transition current_measure >= previous_measure {
+                                        true -> StepAdmitResult { err: PAD_ERR_MEASURE_MISMATCH, updated_usage: merged.usage },
+                                        _ -> StepAdmitResult { err: PAD_ERR_NONE, updated_usage: merged.usage }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Copied-call-operand producer lookup & deduplication (execution.rs:890-961) ---
+
+machine operands_define_vreg(
+    operands: @[|pm|::PmOperand],
+    idx: u64,
+    end: u64,
+    vreg: u32
+) -> bool
+    requires idx <= end
+    requires end <= operands.length
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> false,
+        _ -> {
+            let op: |pm|::PmOperand = operands[idx];
+            transition (op.access == |pm|::ACCESS_DEF || op.access == |pm|::ACCESS_USE_DEF) && op.vreg == vreg {
+                true -> true,
+                _ -> operands_define_vreg(operands, idx + 1u64, end, vreg)
+            }
+        }
+    }
+}
+
+public data LastDefResult [copy] {
+    found: bool;
+    position: u64;
+}
+
+public machine last_definition_before_vreg(
+    insts: @[PlanInst],
+    operands: @[|pm|::PmOperand],
+    block_start: u64,
+    cursor: u64,
+    vreg: u32
+) -> LastDefResult
+    requires block_start <= insts.length
+    requires cursor <= insts.length - block_start
+    terminates by cursor
+{
+    transition cursor == 0u64 {
+        true -> LastDefResult { found: false, position: 0u64 },
+        _ -> {
+            let pos: u64 = cursor - 1u64;
+            let inst_idx: u64 = block_start + pos;
+            transition inst_idx >= insts.length {
+                true -> LastDefResult { found: false, position: 0u64 },
+                _ -> {
+                    let inst: PlanInst = insts[inst_idx];
+                    let s: u64 = inst.operands_start as u64;
+                    let l: u64 = inst.operands_len as u64;
+                    transition s > operands.length || l > operands.length - s {
+                        true -> LastDefResult { found: false, position: 0u64 },
+                        _ -> {
+                            transition operands_define_vreg(operands, s, s + l, vreg) {
+                                true -> LastDefResult { found: true, position: pos },
+                                _ -> last_definition_before_vreg(insts, operands, block_start, pos, vreg)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_call_producers_loop(
+    insts: @[PlanInst],
+    operands: @[|pm|::PmOperand],
+    block_start: u64,
+    call_pos: u64,
+    op_idx: u64,
+    op_end: u64,
+    out_producer_ids: @mutable [u32],
+    count: u64
+) -> ProducerCollectResult
+    requires block_start <= insts.length
+    requires call_pos <= insts.length - block_start
+    requires op_idx <= op_end
+    requires op_end <= operands.length
+    requires count <= out_producer_ids.length
+    terminates by op_end - op_idx
+{
+    transition op_idx >= op_end {
+        true -> ProducerCollectResult { err: PAD_ERR_NONE, count: count },
+        _ -> {
+            let op: |pm|::PmOperand = operands[op_idx];
+            transition op.access != |pm|::ACCESS_USE {
+                true -> collect_call_producers_loop(insts, operands, block_start, call_pos, op_idx + 1u64, op_end, out_producer_ids, count),
+                _ -> {
+                    let def: LastDefResult = last_definition_before_vreg(insts, operands, block_start, call_pos, op.vreg);
+                    transition !def.found || def.position >= insts.length - block_start {
+                        true -> collect_call_producers_loop(insts, operands, block_start, call_pos, op_idx + 1u64, op_end, out_producer_ids, count),
+                        _ -> {
+                            let producer: PlanInst = insts[block_start + def.position];
+                            let dup: bool = slice_contains_prefix_u32(out_producer_ids, 0u64, count, producer.id);
+                            transition producer.kind != PAD_INST_COPY_I64 || dup {
+                                true -> collect_call_producers_loop(insts, operands, block_start, call_pos, op_idx + 1u64, op_end, out_producer_ids, count),
+                                _ -> {
+                                    transition count >= out_producer_ids.length {
+                                        true -> ProducerCollectResult { err: PAD_ERR_CAPACITY_EXCEEDED, count: count },
+                                        _ -> {
+                                            out_producer_ids[count] = producer.id;
+                                            collect_call_producers_loop(
+                                                insts,
+                                                operands,
+                                                block_start,
+                                                call_pos,
+                                                op_idx + 1u64,
+                                                op_end,
+                                                out_producer_ids,
+                                                count + 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_copied_call_producers(
+    insts: @[PlanInst],
+    operands: @[|pm|::PmOperand],
+    block_start: u64,
+    block_len: u64,
+    call_pos: u64,
+    out_producer_ids: @mutable [u32]
+) -> ProducerCollectResult {
+    transition block_start > insts.length || block_len > insts.length - block_start || call_pos >= block_len || call_pos > insts.length - block_start {
+        true -> ProducerCollectResult { err: PAD_ERR_CANDIDATE_FRONTIER_MISMATCH, count: 0u64 },
+        _ -> {
+            let call_inst: PlanInst = insts[block_start + call_pos];
+            let s: u64 = call_inst.operands_start as u64;
+            let l: u64 = call_inst.operands_len as u64;
+            transition s > operands.length || l > operands.length - s {
+                true -> ProducerCollectResult { err: PAD_ERR_CANDIDATE_FRONTIER_MISMATCH, count: 0u64 },
+                _ -> collect_call_producers_loop(insts, operands, block_start, call_pos, s, s + l, out_producer_ids, 0u64)
+            }
+        }
+    }
+}
+
+public machine build_custody_summary(
+    policy: u16,
+    usage: WorkUsage,
+    iteration_bound: u64,
+    removal_count: u64,
+    initial_vregs: u64,
+    has_final_step: bool,
+    final_step_vregs: u64,
+    attempt_candidates: u64,
+    attempt_declined: u64
+) -> CustodySummary {
+    let final_vregs: u64 = select_u64(has_final_step, final_step_vregs, initial_vregs);
+    CustodySummary {
+        policy: policy,
+        usage: usage,
+        iteration_bound: iteration_bound,
+        removal_count: removal_count,
+        initial_virtual_register_count: initial_vregs,
+        final_virtual_register_count: final_vregs,
+        attempt_candidates: attempt_candidates,
+        attempt_declined: attempt_declined
+    }
+}
+
+machine select_u64(
+    cond: bool,
+    when_true: u64,
+    when_false: u64
+) -> u64 {
+    transition cond {
+        true -> when_true,
+        _ -> when_false
+    }
+}
