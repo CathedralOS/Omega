@@ -1,0 +1,1125 @@
+// Omega port of `source-rust/subsystems/interpreter/memory/records_and_arrays/structural_storage/`
+// (`structural_storage.rs`, `original_allocation.rs`, `contents.rs`, `retirement.rs`, `tests.rs`).
+// Mirrors subtree range selection & pruning, guest-storage mutation guards, host-atom provenance
+// invalidation/export/forwarding, GC reclamation thresholds, shortest-prefix unique owned
+// allocation lookup, boundary storage contents validation, and RetainedStorage region subsumption.
+
+use byte_sequence_binding.omg as bsb;
+
+public const SS_OK: u32 = 0u32;
+public const SS_ERR_MALFORMED: u32 = 1u32;
+public const SS_ERR_UNSUPPORTED_VARIANT: u32 = 2u32;
+
+public const SS_NS_MEMBER: u32 = 0u32;
+public const SS_NS_CASE_PAYLOAD: u32 = 1u32;
+
+public const SS_HOST_ATOM_ACTIVATION: u32 = 0u32;
+public const SS_HOST_ATOM_OPAQUE: u32 = 1u32;
+public const SS_HOST_ATOM_MATERIALIZED: u32 = 2u32;
+public const SS_HOST_ATOM_MODIFIED: u32 = 3u32;
+
+public const SS_LEAF_SCALAR: u32 = 0u32;
+public const SS_LEAF_CASE: u32 = 1u32;
+public const SS_LEAF_OPAQUE: u32 = 2u32;
+public const SS_LEAF_BYTE_FIELD: u32 = 3u32;
+public const SS_LEAF_BYTE_ARRAY: u32 = 4u32;
+public const SS_LEAF_EMPTY_SCALAR_ARRAY: u32 = 5u32;
+
+public const SS_CONTENT_SCALAR: u32 = 0u32;
+public const SS_CONTENT_CASE: u32 = 1u32;
+public const SS_CONTENT_BYTES: u32 = 2u32;
+public const SS_CONTENT_ELEMENTS: u32 = 3u32;
+
+public const SS_SEG_TAG_FIELD: u32 = 0u32;
+public const SS_SEG_TAG_CASE: u32 = 1u32;
+public const SS_SEG_TAG_FIXED_INDEX: u32 = 2u32;
+public const SS_SEG_TAG_REFERENT: u32 = 3u32;
+
+public const SS_ORIGIN_STEP_EXACT: u32 = 0u32;
+public const SS_ORIGIN_STEP_ELEMENT: u32 = 1u32;
+
+public const SS_REGION_WHOLE: u32 = 0u32;
+public const SS_REGION_SUBTREE: u32 = 1u32;
+public const SS_REGION_STEPS: u32 = 2u32;
+public const SS_REGION_ELEMENTS: u32 = 3u32;
+
+public const SS_WHOLE_CAP: u64 = 128u64;
+public const SS_REGION_CAP: u64 = 64u64;
+public const SS_FRAME_ARR_CAP: u64 = 32u64;
+
+public data SegAtom [copy] {
+    tag: u32;
+    val: u64;
+}
+
+public data SegChain3 [copy] {
+    len: u32;
+    s0: SegAtom;
+    s1: SegAtom;
+    s2: SegAtom;
+}
+
+public data RefHome [copy] {
+    opaque_identity: u64;
+    seg: SegChain3;
+}
+
+public data StorageKeyRow [copy] {
+    parent: RefHome;
+    namespace_kind: u32;
+    field_id: u64;
+    alive: bool;
+    value_tag: u64;
+}
+
+public data IdentitySpan [copy] {
+    has_span: bool;
+    min_identity: u64;
+    max_identity: u64;
+}
+
+public data HostAtomEntry [copy] {
+    home: RefHome;
+    payload_kind: u32;
+    exported_identity: u64;
+}
+
+public data HostExportOutcome [copy] {
+    status: u32;
+    rewritten: bool;
+    exported_identity: u64;
+}
+
+public data ReclaimDecision [copy] {
+    run_collection: bool;
+    collect_scalars: bool;
+    collect_atoms: bool;
+    next_scalar_identity: u64;
+}
+
+public data AllocationCandidate [copy] {
+    depth: u64;
+    machine_id: u64;
+    slot_id: u64;
+    home: RefHome;
+    structural_type: u64;
+    is_owned_param: bool;
+    is_op_result: bool;
+}
+
+public data OriginalAllocOutcome [copy] {
+    status: u32;
+    found: bool;
+    candidate_index: u64;
+    depth: u64;
+    slot_id: u64;
+}
+
+public data KeyLookupOutcome [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data OriginStep [copy] {
+    kind: u32;
+    exact: SegAtom;
+}
+
+public data RetainedRegion [copy] {
+    kind: u32;
+    root: RefHome;
+    window_start: u64;
+    window_end: u64;
+    step_len: u32;
+    step0: OriginStep;
+    step1: OriginStep;
+}
+
+public data SuffixMatchOutcome [copy] {
+    matched: bool;
+    suffix_empty: bool;
+    suffix_starts_with_element_or_index: bool;
+}
+
+public data FrameArrayEntry [copy] {
+    depth: u64;
+    slot_id: u64;
+}
+
+public data RetainedTracker [copy] {
+    whole_has_zero: bool;
+    whole_count: u64;
+    whole_slots: [u64; 128];
+    region_count: u64;
+    regions: [RetainedRegion; 64];
+    frame_array_count: u64;
+    frame_arrays: [FrameArrayEntry; 32];
+}
+
+// =========================================================================
+// 1. Segment Helpers & Subtree Pruning (`structural_storage.rs`, `tests.rs`)
+// =========================================================================
+
+public machine seg_atom_eq(
+    a: SegAtom,
+    b: SegAtom
+) -> bool {
+    a.tag == b.tag && a.val == b.val
+}
+
+public machine seg_atom_at(
+    c: SegChain3,
+    idx: u32
+) -> SegAtom {
+    transition {
+        idx == 0u32 -> c.s0,
+        idx == 1u32 -> c.s1,
+        _ -> c.s2
+    }
+}
+
+public machine seg_chain_eq(
+    a: SegChain3,
+    b: SegChain3
+) -> bool {
+    match a.len == b.len {
+        false -> false,
+        true -> (a.len < 1u32 || seg_atom_eq(a.s0, b.s0)) && (a.len < 2u32 || seg_atom_eq(a.s1, b.s1)) && (a.len < 3u32 || seg_atom_eq(a.s2, b.s2))
+    }
+}
+
+public machine seg_chain_starts_with(
+    full: SegChain3,
+    prefix: SegChain3
+) -> bool {
+    match prefix.len <= full.len {
+        false -> false,
+        true ->
+            (prefix.len < 1u32 || seg_atom_eq(full.s0, prefix.s0)) && (prefix.len < 2u32 || seg_atom_eq(full.s1, prefix.s1)) && (prefix.len < 3u32
+                || seg_atom_eq(full.s2, prefix.s2))
+    }
+}
+
+// Mirrors `cells` subtree predicate without overflow at `opaque_identity == u64::MAX`.
+public machine subtree_contains_home(
+    root: RefHome,
+    candidate: RefHome
+) -> bool {
+    root.opaque_identity == candidate.opaque_identity && seg_chain_starts_with(candidate.seg, root.seg)
+}
+
+machine count_subtree_step(
+    rows: @[StorageKeyRow],
+    root: RefHome,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= rows.length && acc <= idx
+    terminates by rows.length - idx
+{
+    match idx == rows.length {
+        true -> acc,
+        false -> {
+            let row: StorageKeyRow = rows[idx];
+            let next_acc: u64 = match row.alive && subtree_contains_home(root, row.parent) && acc < rows.length {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_subtree_step(rows, root, idx + 1u64, next_acc)
+        }
+    }
+}
+
+public machine count_subtree_cells(
+    rows: @[StorageKeyRow],
+    root: RefHome
+) -> u64 {
+    count_subtree_step(rows, root, 0u64, 0u64)
+}
+
+machine prune_subtree_step(
+    rows: @mutable [StorageKeyRow],
+    root: RefHome,
+    idx: u64,
+    removed: u64
+) -> u64
+    requires idx <= rows.length && removed <= idx
+    terminates by rows.length - idx
+{
+    match idx == rows.length {
+        true -> removed,
+        false -> {
+            let row: StorageKeyRow = rows[idx];
+            match row.alive && subtree_contains_home(root, row.parent) && removed < rows.length {
+                true -> {
+                    rows[idx] = StorageKeyRow {
+                        parent: row.parent,
+                        namespace_kind: row.namespace_kind,
+                        field_id: row.field_id,
+                        alive: false,
+                        value_tag: row.value_tag
+                    };
+                    prune_subtree_step(rows, root, idx + 1u64, removed + 1u64)
+                },
+                false -> prune_subtree_step(rows, root, idx + 1u64, removed)
+            }
+        }
+    }
+}
+
+// Mirrors `prune` & `prune_rows`: removes all matching alive rows under `root` across all namespaces.
+public machine prune_subtree_rows(
+    rows: @mutable [StorageKeyRow],
+    root: RefHome
+) -> u64 {
+    prune_subtree_step(rows, root, 0u64, 0u64)
+}
+
+machine identity_span_step(
+    rows: @[StorageKeyRow],
+    idx: u64,
+    cur: IdentitySpan
+) -> IdentitySpan
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx == rows.length {
+        true -> cur,
+        false -> {
+            let row: StorageKeyRow = rows[idx];
+            match row.alive {
+                false -> identity_span_step(rows, idx + 1u64, cur),
+                true -> {
+                    let id: u64 = row.parent.opaque_identity;
+                    let next_span: IdentitySpan = match cur.has_span {
+                        false -> IdentitySpan { has_span: true, min_identity: id, max_identity: id },
+                        true ->
+                            IdentitySpan {
+                                has_span: true,
+                                min_identity: match id < cur.min_identity {
+                                    true -> id,
+                                    false -> cur.min_identity
+                                },
+                                max_identity: match id > cur.max_identity {
+                                    true -> id,
+                                    false -> cur.max_identity
+                                }
+                            }
+                    };
+                    identity_span_step(rows, idx + 1u64, next_span)
+                }
+            }
+        }
+    }
+}
+
+public machine compute_identity_span(
+    rows: @[StorageKeyRow]
+) -> IdentitySpan {
+    identity_span_step(rows, 0u64, IdentitySpan { has_span: false, min_identity: 0u64, max_identity: 0u64 })
+}
+
+// Mirrors `require_guest_storage_mutation`: refuses mutation if any lent host atom on the same
+// identity has a prefix relationship with `changed`.
+machine guest_mutation_check_step(
+    lent_atoms: @[RefHome],
+    changed: RefHome,
+    idx: u64
+) -> u32
+    requires idx <= lent_atoms.length
+    terminates by lent_atoms.length - idx
+{
+    match idx == lent_atoms.length {
+        true -> SS_OK,
+        false -> {
+            let lender: RefHome = lent_atoms[idx];
+            let conflicts: bool = lender.opaque_identity == changed.opaque_identity && (seg_chain_starts_with(changed.seg, lender.seg) || seg_chain_starts_with(
+                lender.seg,
+                changed.seg
+            ));
+            match conflicts {
+                true -> SS_ERR_UNSUPPORTED_VARIANT,
+                false -> guest_mutation_check_step(lent_atoms, changed, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine require_guest_storage_mutation(
+    lent_atoms: @[RefHome],
+    changed: RefHome
+) -> u32 {
+    guest_mutation_check_step(lent_atoms, changed, 0u64)
+}
+
+// Mirrors `invalidate_stored_provenance` on `structural_host_atoms`.
+machine invalidate_host_atoms_step(
+    atoms: @mutable [HostAtomEntry],
+    changed: RefHome,
+    idx: u64
+)
+    requires idx <= atoms.length
+    terminates by atoms.length - idx
+{
+    match idx == atoms.length {
+        true -> {},
+        false -> {
+            let entry: HostAtomEntry = atoms[idx];
+            let ancestor: bool = entry.home.opaque_identity == changed.opaque_identity && seg_chain_starts_with(changed.seg, entry.home.seg);
+            match ancestor && entry.payload_kind != SS_HOST_ATOM_MODIFIED {
+                true -> {
+                    atoms[idx] = HostAtomEntry {
+                        home: entry.home,
+                        payload_kind: SS_HOST_ATOM_MODIFIED,
+                        exported_identity: entry.exported_identity
+                    };
+                    invalidate_host_atoms_step(atoms, changed, idx + 1u64)
+                },
+                false -> invalidate_host_atoms_step(atoms, changed, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine invalidate_host_atom_provenance(
+    atoms: @mutable [HostAtomEntry],
+    changed: RefHome
+) {
+    invalidate_host_atoms_step(atoms, changed, 0u64)
+}
+
+machine export_host_atom_exact_step(
+    atoms: @[HostAtomEntry],
+    query: RefHome,
+    idx: u64
+) -> HostExportOutcome
+    requires idx <= atoms.length
+    terminates by atoms.length - idx
+{
+    match idx == atoms.length {
+        true -> HostExportOutcome { status: SS_OK, rewritten: false, exported_identity: 0u64 },
+        false -> {
+            let entry: HostAtomEntry = atoms[idx];
+            let exact: bool = entry.home.opaque_identity == query.opaque_identity && seg_chain_eq(entry.home.seg, query.seg);
+            let exportable: bool = entry.payload_kind == SS_HOST_ATOM_OPAQUE || entry.payload_kind == SS_HOST_ATOM_MATERIALIZED;
+            match exact && exportable {
+                true -> HostExportOutcome {
+                        status: SS_OK,
+                        rewritten: true,
+                        exported_identity: entry.exported_identity
+                    },
+                false -> export_host_atom_exact_step(atoms, query, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine has_modified_ancestor_step(
+    atoms: @[HostAtomEntry],
+    query: RefHome,
+    idx: u64
+) -> bool
+    requires idx <= atoms.length
+    terminates by atoms.length - idx
+{
+    match idx == atoms.length {
+        true -> false,
+        false -> {
+            let entry: HostAtomEntry = atoms[idx];
+            let mod_anc: bool = entry.home.opaque_identity == query.opaque_identity && seg_chain_starts_with(query.seg, entry.home.seg) && entry.payload_kind == SS_HOST_ATOM_MODIFIED;
+            match mod_anc {
+                true -> true,
+                false -> has_modified_ancestor_step(atoms, query, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `export_host_atom`: rewrites exact Opaque/Materialized hit, refuses Modified ancestor.
+public machine export_host_atom_admit(
+    atoms: @[HostAtomEntry],
+    query: RefHome
+) -> HostExportOutcome {
+    let exact: HostExportOutcome = export_host_atom_exact_step(atoms, query, 0u64);
+    match exact.rewritten {
+        true -> exact,
+        false ->
+            match has_modified_ancestor_step(atoms, query, 0u64) {
+                true -> HostExportOutcome {
+                        status: SS_ERR_UNSUPPORTED_VARIANT,
+                        rewritten: false,
+                        exported_identity: 0u64
+                    },
+                false -> exact
+            }
+    }
+}
+
+// Mirrors `reclaim_orphan_scalar_records` trigger and deferral thresholds.
+public machine plan_orphan_reclamation(
+    cursor: u64,
+    next_scalar_identity: u64,
+    host_atom_and_profile_count: u64,
+    next_atom_collection_size: u64,
+    awaiting_effect: bool,
+    total_rows: u64
+) -> ReclaimDecision {
+    let collect_scalars: bool = cursor >= next_scalar_identity;
+    let collect_atoms: bool = host_atom_and_profile_count >= next_atom_collection_size;
+    let bumped_scalar: u64 = match collect_scalars {
+        false -> next_scalar_identity,
+        true ->
+            match cursor <= |bsb|::BSB_U64_MAX - 1024u64 {
+                true -> cursor + 1024u64,
+                false -> |bsb|::BSB_U64_MAX
+            }
+    };
+    let defer_scalars: bool = !collect_scalars || total_rows < 4096u64;
+    match (!collect_scalars && !collect_atoms) || awaiting_effect || (defer_scalars && !collect_atoms) {
+        true -> ReclaimDecision {
+                run_collection: false,
+                collect_scalars: false,
+                collect_atoms: false,
+                next_scalar_identity: bumped_scalar
+            },
+        false -> ReclaimDecision {
+                run_collection: true,
+                collect_scalars: !defer_scalars,
+                collect_atoms: collect_atoms,
+                next_scalar_identity: bumped_scalar
+            }
+    }
+}
+
+// =========================================================================
+// 2. Original Owned Allocation Lookup (`original_allocation.rs`)
+// =========================================================================
+
+machine scan_owned_allocs_step(
+    candidates: @[AllocationCandidate],
+    query: RefHome,
+    idx: u64,
+    has_best: bool,
+    best_idx: u64,
+    best_len: u32,
+    competing: bool
+) -> OriginalAllocOutcome
+    requires idx <= candidates.length && (!has_best || best_idx < candidates.length)
+    terminates by candidates.length - idx
+{
+    match idx == candidates.length {
+        true -> {
+            transition {
+                competing -> OriginalAllocOutcome {
+                        status: SS_ERR_MALFORMED,
+                        found: false,
+                        candidate_index: 0u64,
+                        depth: 0u64,
+                        slot_id: 0u64
+                    },
+                !has_best -> OriginalAllocOutcome {
+                        status: SS_ERR_UNSUPPORTED_VARIANT,
+                        found: false,
+                        candidate_index: 0u64,
+                        depth: 0u64,
+                        slot_id: 0u64
+                    },
+                _ -> {
+                    let winner: AllocationCandidate = candidates[best_idx];
+                    OriginalAllocOutcome {
+                        status: SS_OK,
+                        found: true,
+                        candidate_index: best_idx,
+                        depth: winner.depth,
+                        slot_id: winner.slot_id
+                    }
+                }
+            }
+        },
+        false -> {
+            let cand: AllocationCandidate = candidates[idx];
+            let eligible: bool = cand.home.opaque_identity == query.opaque_identity && seg_chain_starts_with(query.seg, cand.home.seg) && (cand.is_owned_param
+                || cand.is_op_result);
+            match eligible {
+                false -> scan_owned_allocs_step(candidates, query, idx + 1u64, has_best, best_idx, best_len, competing),
+                true -> {
+                    transition {
+                        !has_best -> scan_owned_allocs_step(candidates, query, idx + 1u64, true, idx, cand.home.seg.len, false),
+                        cand.home.seg.len > best_len -> scan_owned_allocs_step(candidates, query, idx + 1u64, has_best, best_idx, best_len, competing),
+                        cand.home.seg.len == best_len -> scan_owned_allocs_step(candidates, query, idx + 1u64, has_best, best_idx, best_len, true),
+                        _ -> scan_owned_allocs_step(candidates, query, idx + 1u64, true, idx, cand.home.seg.len, false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `owned_allocation_at` + `original_owned_allocation`: selects unique shortest-prefix owner.
+public machine find_original_owned_allocation(
+    candidates: @[AllocationCandidate],
+    query: RefHome
+) -> OriginalAllocOutcome {
+    scan_owned_allocs_step(candidates, query, 0u64, false, 0u64, 0u32, false)
+}
+
+// =========================================================================
+// 3. Boundary Storage Contents & Validation (`contents.rs`)
+// =========================================================================
+
+machine bsearch_sorted_keys_step(
+    keys: @[u64],
+    target: u64,
+    limit_idx: u64,
+    low_idx: u64,
+    span: u64
+) -> KeyLookupOutcome
+    requires limit_idx <= keys.length && low_idx <= limit_idx && span <= limit_idx - low_idx
+    terminates by span
+{
+    match span == 0u64 {
+        true -> KeyLookupOutcome { found: false, index: 0u64 },
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < limit_idx - low_idx {
+                false -> KeyLookupOutcome { found: false, index: 0u64 },
+                true -> {
+                    let mid: u64 = low_idx + half;
+                    let k: u64 = keys[mid];
+                    transition {
+                        k == target -> KeyLookupOutcome { found: true, index: mid },
+                        k < target -> bsearch_sorted_keys_step(keys, target, limit_idx, mid + 1u64, span_m1 - half),
+                        _ -> bsearch_sorted_keys_step(keys, target, limit_idx, low_idx, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `contents.rs::lookup_replacement_value`: O(1) endpoint checks + O(log N) interior bsearch.
+public machine lookup_replacement_key(
+    sorted_keys: @[u64],
+    target: u64
+) -> KeyLookupOutcome {
+    match sorted_keys.length == 0u64 {
+        true -> KeyLookupOutcome { found: false, index: 0u64 },
+        false -> {
+            let first: u64 = sorted_keys[0u64];
+            transition {
+                target < first -> KeyLookupOutcome { found: false, index: 0u64 },
+                target == first -> KeyLookupOutcome { found: true, index: 0u64 },
+                sorted_keys.length == 1u64 -> KeyLookupOutcome { found: false, index: 0u64 },
+                _ -> {
+                    let last_idx: u64 = sorted_keys.length - 1u64;
+                    let last: u64 = sorted_keys[last_idx];
+                    transition {
+                        target > last -> KeyLookupOutcome { found: false, index: 0u64 },
+                        target == last -> KeyLookupOutcome { found: true, index: last_idx },
+                        last_idx <= 1u64 -> KeyLookupOutcome { found: false, index: 0u64 },
+                        _ -> bsearch_sorted_keys_step(sorted_keys, target, last_idx, 1u64, last_idx - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `validate_scalar_contents_ref`.
+public machine validate_scalar_contents_admit(
+    logical_matches: bool,
+    belongs_to_type: bool,
+    stored_matches: bool,
+    fits_storage: bool,
+    has_restriction: bool,
+    satisfies_restriction: bool
+) -> u32 {
+    let ok: bool = logical_matches && belongs_to_type && stored_matches && fits_storage && (!has_restriction || satisfies_restriction);
+    match ok {
+        true -> SS_OK,
+        false -> SS_ERR_MALFORMED
+    }
+}
+
+// Mirrors `StorageLeaf::validate_value`.
+public machine validate_storage_leaf_value(
+    segments_equal: bool,
+    leaf_kind: u32,
+    content_kind: u32,
+    scalar_contents_ok: bool,
+    leaf_case_id: u64,
+    actual_case_id: u64
+) -> u32 {
+    match segments_equal {
+        false -> SS_ERR_MALFORMED,
+        true -> {
+            transition {
+                leaf_kind == SS_LEAF_SCALAR && content_kind == SS_CONTENT_SCALAR && scalar_contents_ok -> SS_OK,
+                leaf_kind == SS_LEAF_CASE && content_kind == SS_CONTENT_CASE && leaf_case_id == actual_case_id -> SS_OK,
+                _ -> SS_ERR_MALFORMED
+            }
+        }
+    }
+}
+
+// Mirrors `contents.rs:322,593` atomic cell inclusion for loans vs snapshots/replacements.
+public machine include_atomic_storage_leaf(
+    is_atomic: bool,
+    lend_atomic_cells: bool,
+    access: u32
+) -> bool {
+    !is_atomic || lend_atomic_cells || access == |bsb|::BSB_ACCESS_MUTABLE_BORROW
+}
+
+// Mirrors `contents.rs::capture` leaf-level admission rules.
+public machine admit_capture_leaf(
+    has_aggregate: bool,
+    leaf_kind: u32,
+    logical_matches_scalar: bool,
+    restriction_ok: bool,
+    original_restriction_ok: bool,
+    empty_array_initialized: bool
+) -> u32 {
+    let agg_leaf_ok: bool = !has_aggregate || leaf_kind == SS_LEAF_SCALAR || leaf_kind == SS_LEAF_BYTE_ARRAY;
+    match agg_leaf_ok {
+        false -> SS_ERR_UNSUPPORTED_VARIANT,
+        true -> {
+            transition {
+                leaf_kind == SS_LEAF_SCALAR ->
+                    match logical_matches_scalar && restriction_ok && original_restriction_ok {
+                        true -> SS_OK,
+                        false -> SS_ERR_MALFORMED
+                    },
+                leaf_kind == SS_LEAF_EMPTY_SCALAR_ARRAY ->
+                    match empty_array_initialized {
+                        true -> SS_OK,
+                        false -> SS_ERR_MALFORMED
+                    },
+                _ -> SS_OK
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 4. RetainedStorage & Region Subsumption (`retirement.rs`)
+// =========================================================================
+
+public machine origin_step_matches(
+    step: OriginStep,
+    actual: SegAtom
+) -> bool {
+    transition {
+        step.kind == SS_ORIGIN_STEP_EXACT -> seg_atom_eq(step.exact, actual),
+        step.kind == SS_ORIGIN_STEP_ELEMENT -> actual.tag == SS_SEG_TAG_FIXED_INDEX,
+        _ -> false
+    }
+}
+
+machine step_at(
+    region: RetainedRegion,
+    idx: u32
+) -> OriginStep {
+    match idx == 0u32 {
+        true -> region.step0,
+        false -> region.step1
+    }
+}
+
+machine match_steps_loop(
+    region: RetainedRegion,
+    query: SegChain3,
+    step_idx: u32,
+    seg_idx: u32
+) -> SuffixMatchOutcome
+    requires step_idx <= region.step_len && region.step_len <= 2u32 && seg_idx <= query.len && query.len <= 3u32
+    terminates by region.step_len - step_idx
+{
+    transition {
+        step_idx == region.step_len -> SuffixMatchOutcome {
+                matched: true,
+                suffix_empty: true,
+                suffix_starts_with_element_or_index: false
+            },
+        seg_idx == query.len -> {
+            let first_rem: OriginStep = step_at(region, step_idx);
+            let elem_or_idx: bool = first_rem.kind == SS_ORIGIN_STEP_ELEMENT || (first_rem.kind == SS_ORIGIN_STEP_EXACT && first_rem.exact.tag == SS_SEG_TAG_FIXED_INDEX);
+            SuffixMatchOutcome {
+                matched: true,
+                suffix_empty: false,
+                suffix_starts_with_element_or_index: elem_or_idx
+            }
+        },
+        _ -> {
+            let s: OriginStep = step_at(region, step_idx);
+            let a: SegAtom = seg_atom_at(query, seg_idx);
+            match origin_step_matches(s, a) {
+                true -> match_steps_loop(region, query, step_idx + 1u32, seg_idx + 1u32),
+                false -> SuffixMatchOutcome {
+                        matched: false,
+                        suffix_empty: false,
+                        suffix_starts_with_element_or_index: false
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `Region::selected_suffix` across Whole, Subtree, Steps, and Elements regions.
+public machine region_selected_suffix(
+    region: RetainedRegion,
+    query: RefHome
+) -> SuffixMatchOutcome {
+    let miss: SuffixMatchOutcome = SuffixMatchOutcome {
+        matched: false,
+        suffix_empty: false,
+        suffix_starts_with_element_or_index: false
+    };
+    let empty_hit: SuffixMatchOutcome = SuffixMatchOutcome {
+        matched: true,
+        suffix_empty: true,
+        suffix_starts_with_element_or_index: false
+    };
+    let rkind: u32 = region.kind;
+    transition {
+        rkind == SS_REGION_WHOLE ->
+            match region.root.opaque_identity == query.opaque_identity {
+                true -> empty_hit,
+                false -> miss
+            },
+        region.root.opaque_identity != query.opaque_identity || !seg_chain_starts_with(query.seg, region.root.seg) -> miss,
+        rkind == SS_REGION_SUBTREE -> empty_hit,
+        region.step_len > 2u32 || query.seg.len > 3u32 || region.root.seg.len > query.seg.len -> miss,
+        rkind == SS_REGION_STEPS -> match_steps_loop(region, query.seg, 0u32, region.root.seg.len),
+        rkind == SS_REGION_ELEMENTS ->
+            match region.root.seg.len < query.seg.len {
+                false -> miss,
+                true -> {
+                    let first_after: SegAtom = seg_atom_at(query.seg, region.root.seg.len);
+                    match first_after.tag == SS_SEG_TAG_FIXED_INDEX && first_after.val >= region.window_start && first_after.val < region.window_end {
+                        false -> miss,
+                        true -> match_steps_loop(region, query.seg, 0u32, region.root.seg.len + 1u32)
+                    }
+                }
+            },
+        _ -> miss
+    }
+}
+
+// Mirrors `Region::may_retain_field_parent`.
+public machine region_may_retain_field_parent(
+    region: RetainedRegion,
+    parent: RefHome
+) -> bool {
+    transition {
+        region.kind == SS_REGION_WHOLE -> region.root.opaque_identity == parent.opaque_identity,
+        region.root.opaque_identity != parent.opaque_identity -> false,
+        seg_chain_starts_with(region.root.seg, parent.seg) -> true,
+        _ -> region_selected_suffix(region, parent).matched
+    }
+}
+
+public machine empty_retained_tracker(
+) -> RetainedTracker {
+    mutable empty_whole: [u64; 128];
+    mutable empty_regions: [RetainedRegion; 64];
+    mutable empty_frames: [FrameArrayEntry; 32];
+    RetainedTracker {
+        whole_has_zero: false,
+        whole_count: 0u64,
+        whole_slots: empty_whole,
+        region_count: 0u64,
+        regions: empty_regions,
+        frame_array_count: 0u64,
+        frame_arrays: empty_frames
+    }
+}
+
+machine whole_hash_bucket(
+    identity: u64
+) -> u64
+    ensures result < SS_WHOLE_CAP
+{
+    let mixed: u64 = identity ^ (identity >> 32u64) ^ (identity >> 16u64);
+    mixed & 127u64
+}
+
+machine whole_contains_probe(
+    slots: @[u64],
+    identity: u64,
+    bucket: u64,
+    steps: u64
+) -> bool
+    requires slots.length == SS_WHOLE_CAP && bucket < SS_WHOLE_CAP && steps <= SS_WHOLE_CAP
+    terminates by steps
+{
+    match steps == 0u64 {
+        true -> false,
+        false -> {
+            let slot: u64 = slots[bucket];
+            transition {
+                slot == 0u64 -> false,
+                slot == identity -> true,
+                _ -> whole_contains_probe(slots, identity, (bucket + 1u64) & 127u64, steps - 1u64)
+            }
+        }
+    }
+}
+
+public machine retained_whole_contains(
+    tracker: @RetainedTracker,
+    identity: u64
+) -> bool {
+    match identity == 0u64 {
+        true -> tracker.whole_has_zero,
+        false -> whole_contains_probe(@tracker.whole_slots[..], identity, whole_hash_bucket(identity), SS_WHOLE_CAP)
+    }
+}
+
+machine whole_insert_probe(
+    slots: @mutable [u64],
+    identity: u64,
+    bucket: u64,
+    steps: u64
+) -> bool
+    requires slots.length == SS_WHOLE_CAP && bucket < SS_WHOLE_CAP && steps <= SS_WHOLE_CAP
+    terminates by steps
+{
+    match steps == 0u64 {
+        true -> false,
+        false -> {
+            let slot: u64 = slots[bucket];
+            transition {
+                slot == 0u64 -> {
+                    slots[bucket] = identity;
+                    true
+                },
+                slot == identity -> false,
+                _ -> whole_insert_probe(slots, identity, (bucket + 1u64) & 127u64, steps - 1u64)
+            }
+        }
+    }
+}
+
+public machine retained_insert_whole(
+    tracker: @mutable RetainedTracker,
+    identity: u64
+) -> bool {
+    match identity == 0u64 {
+        true ->
+            match tracker.whole_has_zero {
+                true -> false,
+                false -> {
+                    tracker.whole_has_zero = true;
+                    true
+                }
+            },
+        false -> {
+            let inserted: bool = whole_insert_probe(@mutable tracker.whole_slots[..], identity, whole_hash_bucket(identity), SS_WHOLE_CAP);
+            match inserted && tracker.whole_count < SS_WHOLE_CAP {
+                true -> {
+                    tracker.whole_count = tracker.whole_count + 1u64;
+                    true
+                },
+                false -> inserted
+            }
+        }
+    }
+}
+
+machine region_eq(
+    a: RetainedRegion,
+    b: RetainedRegion
+) -> bool {
+    a.kind == b.kind && a.root.opaque_identity == b.root.opaque_identity && seg_chain_eq(a.root.seg, b.root.seg) && a.window_start == b.window_start
+        && a.window_end == b.window_end && a.step_len == b.step_len && (a.step_len < 1u32 || (a.step0.kind == b.step0.kind && seg_atom_eq(
+        a.step0.exact,
+        b.step0.exact
+    ))) && (a.step_len < 2u32 || (a.step1.kind == b.step1.kind && seg_atom_eq(a.step1.exact, b.step1.exact)))
+}
+
+machine region_exists_step(
+    regions: @[RetainedRegion],
+    count: u64,
+    target: RetainedRegion,
+    idx: u64
+) -> bool
+    requires count <= regions.length && idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        false ->
+            match region_eq(regions[idx], target) {
+                true -> true,
+                false -> region_exists_step(regions, count, target, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `RetainedStorage::insert`: skips if whole identity is already retained, promotes
+// whole-identity subtrees into `whole_slots`, and deduplicates partial regions.
+public machine retained_insert_region(
+    tracker: @mutable RetainedTracker,
+    region: RetainedRegion
+) -> bool {
+    let id: u64 = region.root.opaque_identity;
+    let is_whole: bool = region.kind == SS_REGION_WHOLE || (region.kind == SS_REGION_SUBTREE && region.root.seg.len == 0u32);
+    transition {
+        retained_whole_contains(tracker, id) -> false,
+        is_whole -> retained_insert_whole(tracker, id),
+        tracker.region_count >= SS_REGION_CAP -> false,
+        region_exists_step(@tracker.regions[..], tracker.region_count, region, 0u64) -> false,
+        _ -> {
+            let pos: u64 = tracker.region_count;
+            tracker.regions[pos] = region;
+            tracker.region_count = pos + 1u64;
+            true
+        }
+    }
+}
+
+machine any_region_matches_id_step(
+    regions: @[RetainedRegion],
+    count: u64,
+    identity: u64,
+    idx: u64
+) -> bool
+    requires count <= regions.length && idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        false ->
+            match regions[idx].root.opaque_identity == identity {
+                true -> true,
+                false -> any_region_matches_id_step(regions, count, identity, idx + 1u64)
+            }
+    }
+}
+
+public machine retained_retains_identity(
+    tracker: @RetainedTracker,
+    identity: u64
+) -> bool {
+    retained_whole_contains(tracker, identity) || (tracker.region_count <= SS_REGION_CAP && any_region_matches_id_step(
+        @tracker.regions[..],
+        tracker.region_count,
+        identity,
+        0u64
+    ))
+}
+
+machine ref_retained_step(
+    regions: @[RetainedRegion],
+    count: u64,
+    query: RefHome,
+    idx: u64
+) -> bool
+    requires count <= regions.length && idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        false -> {
+            let m: SuffixMatchOutcome = region_selected_suffix(regions[idx], query);
+            match m.matched && m.suffix_empty {
+                true -> true,
+                false -> ref_retained_step(regions, count, query, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `RetainedStorage::reference_is_retained`.
+public machine retained_reference_is_retained(
+    tracker: @RetainedTracker,
+    query: RefHome
+) -> bool {
+    retained_whole_contains(tracker, query.opaque_identity) || (tracker.region_count <= SS_REGION_CAP && ref_retained_step(
+        @tracker.regions[..],
+        tracker.region_count,
+        query,
+        0u64
+    ))
+}
+
+machine view_retained_step(
+    regions: @[RetainedRegion],
+    count: u64,
+    query: RefHome,
+    idx: u64
+) -> bool
+    requires count <= regions.length && idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        false -> {
+            let m: SuffixMatchOutcome = region_selected_suffix(regions[idx], query);
+            match m.matched && (m.suffix_empty || m.suffix_starts_with_element_or_index) {
+                true -> true,
+                false -> view_retained_step(regions, count, query, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `RetainedStorage::view_is_retained`.
+public machine retained_view_is_retained(
+    tracker: @RetainedTracker,
+    query: RefHome
+) -> bool {
+    retained_whole_contains(tracker, query.opaque_identity) || (tracker.region_count <= SS_REGION_CAP && view_retained_step(
+        @tracker.regions[..],
+        tracker.region_count,
+        query,
+        0u64
+    ))
+}
+
+machine frame_array_contains_step(
+    entries: @[FrameArrayEntry],
+    count: u64,
+    depth: u64,
+    slot_id: u64,
+    idx: u64
+) -> bool
+    requires count <= entries.length && idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        false ->
+            match entries[idx].depth == depth && entries[idx].slot_id == slot_id {
+                true -> true,
+                false -> frame_array_contains_step(entries, count, depth, slot_id, idx + 1u64)
+            }
+    }
+}
+
+public machine retained_contains_frame_array(
+    tracker: @RetainedTracker,
+    depth: u64,
+    slot_id: u64
+) -> bool {
+    tracker.frame_array_count <= SS_FRAME_ARR_CAP && frame_array_contains_step(@tracker.frame_arrays[..], tracker.frame_array_count, depth, slot_id, 0u64)
+}
+
+public machine retained_insert_frame_array(
+    tracker: @mutable RetainedTracker,
+    depth: u64,
+    slot_id: u64
+) -> bool {
+    transition {
+        retained_contains_frame_array(tracker, depth, slot_id) -> false,
+        tracker.frame_array_count >= SS_FRAME_ARR_CAP -> false,
+        _ -> {
+            let pos: u64 = tracker.frame_array_count;
+            tracker.frame_arrays[pos] = FrameArrayEntry { depth: depth, slot_id: slot_id };
+            tracker.frame_array_count = pos + 1u64;
+            true
+        }
+    }
+}
