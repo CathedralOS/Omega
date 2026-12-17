@@ -527,3 +527,564 @@ public machine validate_take_component_byte_views(
         }
     }
 }
+
+// Remaining boundary byte-buffer argument classification, loan dispatch,
+// owner-view preparation, original byte-owner home search, shared-owner
+// snapshot validation, and structural field binding frame parsing
+// (mirrors `embedding/boundary_effects/byte_buffers/byte_buffers.rs:361-1093`).
+
+// Byte-sequence carrier shapes (`terminal_psi::ByteSequenceCarrier`).
+public const BYTE_CARRIER_NONE: u8 = 0u8;
+public const BYTE_CARRIER_BORROWED_VIEW: u8 = 1u8;
+public const BYTE_CARRIER_BOUNDED_OWNED: u8 = 2u8;
+public const BYTE_CARRIER_BOUNDED_VIEW: u8 = 3u8;
+
+// Structural path segment kinds (`terminal_psi::StructuralPathSegment`).
+public const BYTE_PATH_SEG_OTHER: u8 = 0u8;
+public const BYTE_PATH_SEG_FIELD: u8 = 1u8;
+public const BYTE_PATH_SEG_CASE: u8 = 2u8;
+
+// Boundary argument preparation lanes (`resolve_boundary_arguments` / `prepare_boundary_arguments`).
+public const ARG_LANE_SCALAR_LOAN: u8 = 0u8;
+public const ARG_LANE_SCALAR_ARRAY_LOAN: u8 = 1u8;
+public const ARG_LANE_BYTE_SEQUENCE_LOAN: u8 = 2u8;
+public const ARG_LANE_STRUCTURAL_PRESENT: u8 = 3u8;
+
+// Storage argument capture actions (`resolve_boundary_arguments:426-470`).
+public const STORAGE_CAPTURE_BYTE_VIEW: u8 = 0u8;
+public const STORAGE_CAPTURE_FIELDS: u8 = 1u8;
+public const STORAGE_CAPTURE_SKIP_BORROWED_PRIMITIVE: u8 = 2u8;
+public const STORAGE_CAPTURE_ERR_MALFORMED: u8 = 3u8;
+
+// Byte-sequence exposure actions (`resolve_boundary_arguments:471-513`).
+public const BYTE_EXPOSURE_NONE: u8 = 0u8;
+public const BYTE_EXPOSURE_SNAPSHOT_IMMUTABLE: u8 = 1u8;
+public const BYTE_EXPOSURE_SNAPSHOT_REPRESENTATION: u8 = 2u8;
+public const BYTE_EXPOSURE_CAPTURE_MUTABLE_BUFFER: u8 = 3u8;
+public const BYTE_EXPOSURE_ERR_MALFORMED: u8 = 4u8;
+
+// `prepare_byte_sequence_loan` priority dispatch branches (`byte_buffers.rs:619-742`).
+public const LOAN_BRANCH_NONE: u8 = 0u8;
+public const LOAN_BRANCH_BYTE_DESCRIPTOR: u8 = 1u8;
+public const LOAN_BRANCH_OWNER_VIEW: u8 = 2u8;
+public const LOAN_BRANCH_ARRAY_VIEW: u8 = 3u8;
+public const LOAN_BRANCH_MUTABLE_BOUNDED_OWNER: u8 = 4u8;
+public const LOAN_BRANCH_SHARED_BOUNDED_OWNER: u8 = 5u8;
+public const LOAN_BRANCH_SHARED_BYTE_FIELD: u8 = 6u8;
+public const LOAN_BRANCH_MUTABLE_BYTE_FIELD: u8 = 7u8;
+public const LOAN_BRANCH_ERR_MALFORMED: u8 = 8u8;
+
+// `prepare_owner_view_argument` outcomes (`byte_buffers.rs:744-789`).
+public const OWNER_VIEW_NOT_APPLICABLE: u8 = 0u8;
+public const OWNER_VIEW_OK: u8 = 1u8;
+public const OWNER_VIEW_ERR_MALFORMED: u8 = 2u8;
+
+// `lend_declared_owner` & `lend_original_byte_owner` outcomes (`byte_buffers.rs:833-944`).
+public const BYTE_OWNER_HOME_ERR_MALFORMED: u8 = 0u8;
+public const BYTE_OWNER_HOME_REUSE_CAPTURED: u8 = 1u8;
+public const BYTE_OWNER_HOME_STORAGE: u8 = 2u8;
+public const BYTE_OWNER_HOME_REUSE_MUTABLE: u8 = 3u8;
+public const BYTE_OWNER_HOME_FRAME: u8 = 4u8;
+
+// `resolve_shared_boundary_binding` carrier handling (`byte_buffers.rs:1024-1062`).
+public const SHARED_CARRIER_ERR_MALFORMED: u8 = 0u8;
+public const SHARED_CARRIER_CLONE_VIEW: u8 = 1u8;
+public const SHARED_CARRIER_COPY_BYTES: u8 = 2u8;
+
+public data ByteExposureResult [copy] {
+    action: u8;
+    write_scope: u8;
+}
+
+public data ByteSequenceLoanSpec [copy] {
+    is_borrowed_storage_parameter: bool;
+    has_stored_reference_access: bool;
+    has_borrowed_storage_ceiling: bool;
+    prepared_byte_descriptor: bool;
+    prepared_owner_view: bool;
+    prepared_array_view: bool;
+    parameter_access: u8;
+    argument_access: u8;
+    parameter_multiplicity: u8;
+    parameter_qualifications_empty: bool;
+    parameter_projected_qualifications_empty: bool;
+    argument_path_empty: bool;
+    parameter_byte_carrier: u8;
+    shared_field_qualifications_hold: bool;
+    mutable_binding_is_mutable_field: bool;
+    mutable_field_byte_length: u64;
+    mutable_field_capacity: u64;
+}
+
+public data OwnerViewArgumentSpec [copy] {
+    parameter_access: u8;
+    argument_access: u8;
+    argument_path_empty: bool;
+    parameter_is_borrowed_byte_view: bool;
+    owner_exists: bool;
+    owner_is_bounded_owned: bool;
+    parameter_multiplicity: u8;
+    parameter_projected_qualifications_empty: bool;
+    place_is_claimed: bool;
+    snapshot_ok: bool;
+    byte_literal_qualifications_hold: bool;
+}
+
+public data ByteOwnerFrameCandidate [copy] {
+    depth: u64;
+    machine_id: u64;
+    place_id: u64;
+    coordinate_matches: bool;
+    type_matches: bool;
+    has_binding: bool;
+    binding_kind: u8;
+    value_path_empty: bool;
+    is_owned_param_matching_type: bool;
+    is_op_result_matching_type: bool;
+    mutable_referent_valid: bool;
+}
+
+public data OriginalByteOwnerHomeResult [copy] {
+    outcome: u8;
+    depth: u64;
+    machine_id: u64;
+    place_id: u64;
+}
+
+public data BytePathSegment [copy] {
+    kind: u8;
+    identity: u64;
+}
+
+public data StructuralFieldFrameParse [copy] {
+    ok: bool;
+    prefix_len: u64;
+    field_identity: u64;
+    has_case: bool;
+    case_id: u64;
+}
+
+// Mirrors `resolve_boundary_arguments` / `prepare_boundary_arguments` lane selection.
+public machine classify_boundary_argument_lane(
+    is_primitive_scalar_shape: bool,
+    parameter_access: u8,
+    has_scalar_array_loan: bool,
+    has_byte_sequence_loan: bool
+) -> u8
+    reaches none
+{
+    match is_primitive_scalar_shape && parameter_access != BUFFER_ACCESS_OWNED {
+        true -> ARG_LANE_SCALAR_LOAN,
+        false ->
+            match has_scalar_array_loan {
+                true -> ARG_LANE_SCALAR_ARRAY_LOAN,
+                false ->
+                    match has_byte_sequence_loan {
+                        true -> ARG_LANE_BYTE_SEQUENCE_LOAN,
+                        false -> ARG_LANE_STRUCTURAL_PRESENT
+                    }
+            }
+    }
+}
+
+// Mirrors `resolve_boundary_arguments` storage-argument capture dispatch (`byte_buffers.rs:426-470`).
+public machine classify_storage_argument_capture(
+    original: bool,
+    parameter_byte_carrier: u8,
+    has_byte_sequence_binding: bool,
+    parameter_access: u8,
+    is_primitive_scalar_shape: bool
+) -> u8
+    reaches none
+{
+    match original && parameter_byte_carrier == BYTE_CARRIER_BORROWED_VIEW {
+        true ->
+            match has_byte_sequence_binding {
+                true -> STORAGE_CAPTURE_BYTE_VIEW,
+                false -> STORAGE_CAPTURE_ERR_MALFORMED
+            },
+        false -> {
+            let readable_or_owned: bool = parameter_access == BUFFER_ACCESS_OWNED || parameter_access == BUFFER_ACCESS_SHARED_BORROW || parameter_access == BUFFER_ACCESS_MUTABLE_BORROW;
+            match readable_or_owned {
+                false -> STORAGE_CAPTURE_ERR_MALFORMED,
+                true ->
+                    match parameter_access == BUFFER_ACCESS_OWNED || !is_primitive_scalar_shape {
+                        true -> STORAGE_CAPTURE_FIELDS,
+                        false -> STORAGE_CAPTURE_SKIP_BORROWED_PRIMITIVE
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `resolve_boundary_arguments` byte-sequence exposure and write-scope resolution (`byte_buffers.rs:471-513`).
+public machine classify_byte_sequence_exposure(
+    has_byte_view_storage_buffer: bool,
+    has_binding: bool,
+    binding_kind: u8,
+    parameter_byte_carrier: u8
+) -> ByteExposureResult
+    reaches none
+{
+    match has_byte_view_storage_buffer || !has_binding {
+        true -> ByteExposureResult {
+                action: BYTE_EXPOSURE_NONE,
+                write_scope: BYTE_WRITE_SCOPE_VIEW
+            },
+        false ->
+            match binding_kind == BYTE_BINDING_IMMUTABLE {
+                true -> ByteExposureResult {
+                        action: BYTE_EXPOSURE_SNAPSHOT_IMMUTABLE,
+                        write_scope: BYTE_WRITE_SCOPE_VIEW
+                    },
+                false ->
+                    match binding_kind == BYTE_BINDING_REPRESENTATION_SHARED {
+                        true -> ByteExposureResult {
+                                action: BYTE_EXPOSURE_SNAPSHOT_REPRESENTATION,
+                                write_scope: BYTE_WRITE_SCOPE_VIEW
+                            },
+                        false ->
+                            match parameter_byte_carrier == BYTE_CARRIER_BORROWED_VIEW {
+                                true -> ByteExposureResult {
+                                        action: BYTE_EXPOSURE_CAPTURE_MUTABLE_BUFFER,
+                                        write_scope: BYTE_WRITE_SCOPE_VIEW
+                                    },
+                                false ->
+                                    match parameter_byte_carrier == BYTE_CARRIER_BOUNDED_OWNED {
+                                        true -> ByteExposureResult {
+                                                action: BYTE_EXPOSURE_CAPTURE_MUTABLE_BUFFER,
+                                                write_scope: BYTE_WRITE_SCOPE_OWNER
+                                            },
+                                        false -> ByteExposureResult {
+                                                action: BYTE_EXPOSURE_ERR_MALFORMED,
+                                                write_scope: BYTE_WRITE_SCOPE_VIEW
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `prepare_byte_sequence_loan` priority dispatch (`byte_buffers.rs:619-742`).
+public machine classify_byte_sequence_loan_branch(
+    spec: ByteSequenceLoanSpec
+) -> u8
+    reaches none
+{
+    match should_skip_borrowed_storage_byte_loan(spec.is_borrowed_storage_parameter, spec.has_stored_reference_access, spec.has_borrowed_storage_ceiling) {
+        true -> LOAN_BRANCH_NONE,
+        false ->
+            match spec.prepared_byte_descriptor {
+                true -> LOAN_BRANCH_BYTE_DESCRIPTOR,
+                false ->
+                    match spec.prepared_owner_view {
+                        true -> LOAN_BRANCH_OWNER_VIEW,
+                        false ->
+                            match spec.prepared_array_view {
+                                true -> LOAN_BRANCH_ARRAY_VIEW,
+                                false -> {
+                                    let is_exclusive_borrow: bool = spec.parameter_access == BUFFER_ACCESS_MUTABLE_BORROW || spec.parameter_access == BUFFER_ACCESS_WRITE_ONLY_BORROW;
+                                    match spec.parameter_byte_carrier == BYTE_CARRIER_BOUNDED_OWNED && is_exclusive_borrow {
+                                        true ->
+                                            match spec.argument_access == spec.parameter_access && spec.parameter_multiplicity == BUFFER_MULTIPLICITY_UNRESTRICTED
+                                                    && spec.parameter_projected_qualifications_empty {
+                                                true -> LOAN_BRANCH_MUTABLE_BOUNDED_OWNER,
+                                                false -> LOAN_BRANCH_ERR_MALFORMED
+                                            },
+                                        false ->
+                                            match spec.parameter_access == BUFFER_ACCESS_SHARED_BORROW && spec.parameter_byte_carrier == BYTE_CARRIER_BOUNDED_OWNED {
+                                                true ->
+                                                    match spec.argument_access == BUFFER_ACCESS_SHARED_BORROW && spec.parameter_multiplicity == BUFFER_MULTIPLICITY_UNRESTRICTED
+                                                            && spec.parameter_projected_qualifications_empty {
+                                                        true -> LOAN_BRANCH_SHARED_BOUNDED_OWNER,
+                                                        false -> LOAN_BRANCH_ERR_MALFORMED
+                                                    },
+                                                false ->
+                                                    match spec.parameter_access == BUFFER_ACCESS_SHARED_BORROW && spec.parameter_byte_carrier == BYTE_CARRIER_BORROWED_VIEW
+                                                            && !spec.argument_path_empty {
+                                                        true ->
+                                                            match spec.argument_access == BUFFER_ACCESS_SHARED_BORROW && spec.parameter_multiplicity == BUFFER_MULTIPLICITY_UNRESTRICTED
+                                                                    && spec.parameter_projected_qualifications_empty && spec.shared_field_qualifications_hold {
+                                                                true -> LOAN_BRANCH_SHARED_BYTE_FIELD,
+                                                                false -> LOAN_BRANCH_ERR_MALFORMED
+                                                            },
+                                                        false ->
+                                                            match spec.parameter_access == BUFFER_ACCESS_MUTABLE_BORROW && spec.parameter_byte_carrier == BYTE_CARRIER_BORROWED_VIEW {
+                                                                false -> LOAN_BRANCH_NONE,
+                                                                true ->
+                                                                    match spec.argument_access == BUFFER_ACCESS_MUTABLE_BORROW && spec.parameter_multiplicity == BUFFER_MULTIPLICITY_UNRESTRICTED
+                                                                            && spec.parameter_qualifications_empty && spec.parameter_projected_qualifications_empty
+                                                                            && spec.mutable_binding_is_mutable_field && spec.mutable_field_byte_length <= spec.mutable_field_capacity {
+                                                                        true -> LOAN_BRANCH_MUTABLE_BYTE_FIELD,
+                                                                        false -> LOAN_BRANCH_ERR_MALFORMED
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `prepare_owner_view_argument` (`byte_buffers.rs:744-789`).
+public machine validate_prepare_owner_view_argument(
+    spec: OwnerViewArgumentSpec
+) -> u8
+    reaches none
+{
+    let applicable: bool = spec.parameter_access == BUFFER_ACCESS_SHARED_BORROW && spec.argument_path_empty && spec.parameter_is_borrowed_byte_view
+        && spec.owner_exists && spec.owner_is_bounded_owned;
+    match applicable {
+        false -> OWNER_VIEW_NOT_APPLICABLE,
+        true ->
+            match spec.argument_access == BUFFER_ACCESS_SHARED_BORROW && spec.parameter_multiplicity == BUFFER_MULTIPLICITY_UNRESTRICTED && spec.parameter_projected_qualifications_empty
+                    && !spec.place_is_claimed && spec.snapshot_ok && spec.byte_literal_qualifications_hold {
+                true -> OWNER_VIEW_OK,
+                false -> OWNER_VIEW_ERR_MALFORMED
+            }
+    }
+}
+
+// Mirrors `lend_declared_owner` (`byte_buffers.rs:833-851`).
+public machine classify_lend_declared_owner(
+    owner_is_bounded_owned: bool,
+    owner_qualifications_match_parameter: bool,
+    has_captured_binding: bool,
+    captured_referent_valid: bool
+) -> u8
+    reaches none
+{
+    match owner_is_bounded_owned && owner_qualifications_match_parameter {
+        false -> BYTE_OWNER_HOME_ERR_MALFORMED,
+        true ->
+            match has_captured_binding {
+                true ->
+                    match captured_referent_valid {
+                        true -> BYTE_OWNER_HOME_REUSE_CAPTURED,
+                        false -> BYTE_OWNER_HOME_ERR_MALFORMED
+                    },
+                false -> BYTE_OWNER_HOME_FRAME
+            }
+    }
+}
+
+// Mirrors `lend_original_byte_owner` (`byte_buffers.rs:853-944`).
+machine scan_original_byte_owner_frames(
+    candidates: @[ByteOwnerFrameCandidate],
+    count: u64,
+    index: u64,
+    storage_referent_valid: bool
+) -> OriginalByteOwnerHomeResult
+    requires count <= candidates.length
+    requires index <= count
+    terminates by count - index
+    reaches none
+{
+    match index < count {
+        false -> OriginalByteOwnerHomeResult {
+                outcome: BYTE_OWNER_HOME_ERR_MALFORMED,
+                depth: 0u64,
+                machine_id: 0u64,
+                place_id: 0u64
+            },
+        true -> {
+            let cand: ByteOwnerFrameCandidate = candidates[index];
+            match !cand.coordinate_matches || !cand.type_matches || !cand.has_binding {
+                true -> scan_original_byte_owner_frames(candidates, count, index + 1u64, storage_referent_valid),
+                false ->
+                    match cand.binding_kind == BYTE_BINDING_MUTABLE_OWNER || cand.binding_kind == BYTE_BINDING_MUTABLE_FIELD {
+                        true ->
+                            match cand.mutable_referent_valid {
+                                false -> OriginalByteOwnerHomeResult {
+                                        outcome: BYTE_OWNER_HOME_ERR_MALFORMED,
+                                        depth: 0u64,
+                                        machine_id: 0u64,
+                                        place_id: 0u64
+                                    },
+                                true ->
+                                    OriginalByteOwnerHomeResult {
+                                        outcome: BYTE_OWNER_HOME_REUSE_MUTABLE,
+                                        depth: cand.depth,
+                                        machine_id: cand.machine_id,
+                                        place_id: cand.place_id
+                                    }
+                            },
+                        false ->
+                            match cand.binding_kind == BYTE_BINDING_IMMUTABLE && cand.value_path_empty && (cand.is_owned_param_matching_type || cand.is_op_result_matching_type) {
+                                false -> scan_original_byte_owner_frames(candidates, count, index + 1u64, storage_referent_valid),
+                                true ->
+                                    match storage_referent_valid {
+                                        false ->
+                                            OriginalByteOwnerHomeResult {
+                                                outcome: BYTE_OWNER_HOME_ERR_MALFORMED,
+                                                depth: 0u64,
+                                                machine_id: 0u64,
+                                                place_id: 0u64
+                                            },
+                                        true ->
+                                            OriginalByteOwnerHomeResult {
+                                                outcome: BYTE_OWNER_HOME_FRAME,
+                                                depth: cand.depth,
+                                                machine_id: cand.machine_id,
+                                                place_id: cand.place_id
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine select_original_byte_owner_home(
+    owner_is_bounded_owned: bool,
+    in_structural_byte_storage: bool,
+    storage_referent_valid: bool,
+    frame_candidates: @[ByteOwnerFrameCandidate],
+    candidate_count: u64
+) -> OriginalByteOwnerHomeResult
+    requires candidate_count <= frame_candidates.length
+    reaches none
+{
+    match owner_is_bounded_owned {
+        false -> OriginalByteOwnerHomeResult {
+                outcome: BYTE_OWNER_HOME_ERR_MALFORMED,
+                depth: 0u64,
+                machine_id: 0u64,
+                place_id: 0u64
+            },
+        true ->
+            match in_structural_byte_storage {
+                true ->
+                    match storage_referent_valid {
+                        false -> OriginalByteOwnerHomeResult {
+                                outcome: BYTE_OWNER_HOME_ERR_MALFORMED,
+                                depth: 0u64,
+                                machine_id: 0u64,
+                                place_id: 0u64
+                            },
+                        true -> OriginalByteOwnerHomeResult {
+                                outcome: BYTE_OWNER_HOME_STORAGE,
+                                depth: 0u64,
+                                machine_id: 0u64,
+                                place_id: 0u64
+                            }
+                    },
+                false -> scan_original_byte_owner_frames(frame_candidates, candidate_count, 0u64, storage_referent_valid)
+            }
+    }
+}
+
+// Mirrors `resolve_shared_owner_binding` (`byte_buffers.rs:946-967`).
+public machine validate_resolve_shared_owner_binding(
+    value_type_matches_parameter: bool,
+    all_parameter_qualifications_present: bool,
+    snapshot_ok: bool
+) -> bool
+    reaches none
+{
+    value_type_matches_parameter && all_parameter_qualifications_present && snapshot_ok
+}
+
+// Mirrors `bounded_owner_snapshot` (`byte_buffers.rs:969-1022`).
+public machine validate_bounded_owner_snapshot(
+    argument_access: u8,
+    carrier_is_bounded_owned: bool,
+    reborrow_or_field_is_immutable: bool,
+    byte_length: u64,
+    capacity: u64
+) -> bool
+    reaches none
+{
+    argument_access == BUFFER_ACCESS_SHARED_BORROW && carrier_is_bounded_owned && reborrow_or_field_is_immutable && byte_length <= capacity
+}
+
+// Mirrors `resolve_shared_boundary_binding` carrier handling (`byte_buffers.rs:1024-1062`).
+public machine classify_shared_boundary_binding_carrier(
+    carrier_kind: u8,
+    field_is_immutable: bool
+) -> u8
+    reaches none
+{
+    match field_is_immutable {
+        false -> SHARED_CARRIER_ERR_MALFORMED,
+        true ->
+            match carrier_kind == BYTE_CARRIER_BORROWED_VIEW {
+                true -> SHARED_CARRIER_CLONE_VIEW,
+                false ->
+                    match carrier_kind == BYTE_CARRIER_BOUNDED_OWNED {
+                        true -> SHARED_CARRIER_COPY_BYTES,
+                        false -> SHARED_CARRIER_ERR_MALFORMED
+                    }
+            }
+    }
+}
+
+// Mirrors `structural_field_binding_frame` path splitting (`byte_buffers.rs:1064-1092`).
+public machine parse_structural_field_binding_frame(
+    path: @[BytePathSegment],
+    path_len: u64
+) -> StructuralFieldFrameParse
+    requires path_len <= path.length
+    ensures !result.ok || result.prefix_len < path_len
+    reaches none
+{
+    match path_len == 0u64 {
+        true -> StructuralFieldFrameParse {
+                ok: false,
+                prefix_len: 0u64,
+                field_identity: 0u64,
+                has_case: false,
+                case_id: 0u64
+            },
+        false -> {
+            let last: BytePathSegment = path[path_len - 1u64];
+            match last.kind == BYTE_PATH_SEG_FIELD {
+                false -> StructuralFieldFrameParse {
+                        ok: false,
+                        prefix_len: 0u64,
+                        field_identity: 0u64,
+                        has_case: false,
+                        case_id: 0u64
+                    },
+                true -> {
+                    let before_field: u64 = path_len - 1u64;
+                    match before_field > 0u64 {
+                        false -> StructuralFieldFrameParse {
+                                ok: true,
+                                prefix_len: 0u64,
+                                field_identity: last.identity,
+                                has_case: false,
+                                case_id: 0u64
+                            },
+                        true -> {
+                            let prev: BytePathSegment = path[before_field - 1u64];
+                            match prev.kind == BYTE_PATH_SEG_CASE {
+                                true ->
+                                    StructuralFieldFrameParse {
+                                        ok: true,
+                                        prefix_len: before_field - 1u64,
+                                        field_identity: last.identity,
+                                        has_case: true,
+                                        case_id: prev.identity
+                                    },
+                                false ->
+                                    StructuralFieldFrameParse {
+                                        ok: true,
+                                        prefix_len: before_field,
+                                        field_identity: last.identity,
+                                        has_case: false,
+                                        case_id: 0u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

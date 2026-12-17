@@ -1904,3 +1904,171 @@ public machine test_normal_qualifications_subject_and_case_preservation_batch()
     let switched_into_expected: [|br|::ChangedCasePlaceEntry; 1] = [|br|::ChangedCasePlaceEntry { home_identity: 10u64, home_path_hash: 100u64, returned_case_id: 2u64 }];
     require_true(|br|::validate_normal_case_preservation_batch(@rows[..], @steps[..], @switched_into_expected[..]) == |br|::NQ_ERR_CASE_REPLACEMENT_UNCAPTURED);
 }
+
+public machine test_byte_buffers_argument_lanes_loans_and_owner_home_search()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap
+{
+    // 1. Argument lane selection (`resolve_boundary_arguments` / `prepare_boundary_arguments`).
+    require_true(|bb|::classify_boundary_argument_lane(true, |bb|::BUFFER_ACCESS_MUTABLE_BORROW, false, false) == |bb|::ARG_LANE_SCALAR_LOAN);
+    require_true(|bb|::classify_boundary_argument_lane(true, |bb|::BUFFER_ACCESS_OWNED, false, false) == |bb|::ARG_LANE_STRUCTURAL_PRESENT);
+    require_true(|bb|::classify_boundary_argument_lane(false, |bb|::BUFFER_ACCESS_SHARED_BORROW, true, true) == |bb|::ARG_LANE_SCALAR_ARRAY_LOAN);
+    require_true(|bb|::classify_boundary_argument_lane(false, |bb|::BUFFER_ACCESS_SHARED_BORROW, false, true) == |bb|::ARG_LANE_BYTE_SEQUENCE_LOAN);
+
+    // 2. Storage argument capture classification (`resolve_boundary_arguments:426-470`).
+    require_true(|bb|::classify_storage_argument_capture(true, |bb|::BYTE_CARRIER_BORROWED_VIEW, true, |bb|::BUFFER_ACCESS_SHARED_BORROW, false) == |bb|::STORAGE_CAPTURE_BYTE_VIEW);
+    require_true(|bb|::classify_storage_argument_capture(true, |bb|::BYTE_CARRIER_BORROWED_VIEW, false, |bb|::BUFFER_ACCESS_SHARED_BORROW, false) == |bb|::STORAGE_CAPTURE_ERR_MALFORMED);
+    require_true(|bb|::classify_storage_argument_capture(false, |bb|::BYTE_CARRIER_NONE, false, |bb|::BUFFER_ACCESS_WRITE_ONLY_BORROW, false) == |bb|::STORAGE_CAPTURE_ERR_MALFORMED);
+    require_true(|bb|::classify_storage_argument_capture(false, |bb|::BYTE_CARRIER_NONE, false, |bb|::BUFFER_ACCESS_SHARED_BORROW, true) == |bb|::STORAGE_CAPTURE_SKIP_BORROWED_PRIMITIVE);
+    require_true(|bb|::classify_storage_argument_capture(false, |bb|::BYTE_CARRIER_NONE, false, |bb|::BUFFER_ACCESS_OWNED, true) == |bb|::STORAGE_CAPTURE_FIELDS);
+
+    // 3. Byte-sequence exposure & write-scope resolution (`resolve_boundary_arguments:471-513`).
+    require_true(|bb|::classify_byte_sequence_exposure(true, true, |bb|::BYTE_BINDING_IMMUTABLE, |bb|::BYTE_CARRIER_BORROWED_VIEW).action == |bb|::BYTE_EXPOSURE_NONE);
+    require_true(|bb|::classify_byte_sequence_exposure(false, true, |bb|::BYTE_BINDING_IMMUTABLE, |bb|::BYTE_CARRIER_BORROWED_VIEW).action == |bb|::BYTE_EXPOSURE_SNAPSHOT_IMMUTABLE);
+    require_true(|bb|::classify_byte_sequence_exposure(false, true, |bb|::BYTE_BINDING_REPRESENTATION_SHARED, |bb|::BYTE_CARRIER_BORROWED_VIEW).action == |bb|::BYTE_EXPOSURE_SNAPSHOT_REPRESENTATION);
+    let exp_view: |bb|::ByteExposureResult = |bb|::classify_byte_sequence_exposure(
+        false,
+        true,
+        |bb|::BYTE_BINDING_MUTABLE_ARRAY,
+        |bb|::BYTE_CARRIER_BORROWED_VIEW
+    );
+    require_true(exp_view.action == |bb|::BYTE_EXPOSURE_CAPTURE_MUTABLE_BUFFER && exp_view.write_scope == |bb|::BYTE_WRITE_SCOPE_VIEW);
+    let exp_owner: |bb|::ByteExposureResult = |bb|::classify_byte_sequence_exposure(
+        false,
+        true,
+        |bb|::BYTE_BINDING_MUTABLE_OWNER,
+        |bb|::BYTE_CARRIER_BOUNDED_OWNED
+    );
+    require_true(exp_owner.action == |bb|::BYTE_EXPOSURE_CAPTURE_MUTABLE_BUFFER && exp_owner.write_scope == |bb|::BYTE_WRITE_SCOPE_OWNER);
+    require_true(|bb|::classify_byte_sequence_exposure(false, true, |bb|::BYTE_BINDING_MUTABLE_OWNER, |bb|::BYTE_CARRIER_NONE).action == |bb|::BYTE_EXPOSURE_ERR_MALFORMED);
+
+    // 4. `prepare_byte_sequence_loan` priority dispatch (`byte_buffers.rs:619-742`).
+    mutable loan_spec: |bb|::ByteSequenceLoanSpec = zero_value::<|bb|::ByteSequenceLoanSpec>();
+    loan_spec.parameter_multiplicity = |bb|::BUFFER_MULTIPLICITY_UNRESTRICTED;
+    loan_spec.parameter_qualifications_empty = true;
+    loan_spec.parameter_projected_qualifications_empty = true;
+    loan_spec.is_borrowed_storage_parameter = true;
+    loan_spec.has_stored_reference_access = true;
+    loan_spec.has_borrowed_storage_ceiling = false;
+    require_true(|bb|::classify_byte_sequence_loan_branch(loan_spec) == |bb|::LOAN_BRANCH_NONE);
+
+    loan_spec.is_borrowed_storage_parameter = false;
+    loan_spec.prepared_byte_descriptor = true;
+    require_true(|bb|::classify_byte_sequence_loan_branch(loan_spec) == |bb|::LOAN_BRANCH_BYTE_DESCRIPTOR);
+
+    loan_spec.prepared_byte_descriptor = false;
+    loan_spec.parameter_byte_carrier = |bb|::BYTE_CARRIER_BOUNDED_OWNED;
+    loan_spec.parameter_access = |bb|::BUFFER_ACCESS_WRITE_ONLY_BORROW;
+    loan_spec.argument_access = |bb|::BUFFER_ACCESS_WRITE_ONLY_BORROW;
+    require_true(|bb|::classify_byte_sequence_loan_branch(loan_spec) == |bb|::LOAN_BRANCH_MUTABLE_BOUNDED_OWNER);
+
+    loan_spec.parameter_access = |bb|::BUFFER_ACCESS_SHARED_BORROW;
+    loan_spec.argument_access = |bb|::BUFFER_ACCESS_SHARED_BORROW;
+    require_true(|bb|::classify_byte_sequence_loan_branch(loan_spec) == |bb|::LOAN_BRANCH_SHARED_BOUNDED_OWNER);
+
+    loan_spec.parameter_byte_carrier = |bb|::BYTE_CARRIER_BORROWED_VIEW;
+    loan_spec.argument_path_empty = false;
+    loan_spec.shared_field_qualifications_hold = true;
+    require_true(|bb|::classify_byte_sequence_loan_branch(loan_spec) == |bb|::LOAN_BRANCH_SHARED_BYTE_FIELD);
+
+    loan_spec.parameter_access = |bb|::BUFFER_ACCESS_MUTABLE_BORROW;
+    loan_spec.argument_access = |bb|::BUFFER_ACCESS_MUTABLE_BORROW;
+    loan_spec.mutable_binding_is_mutable_field = true;
+    loan_spec.mutable_field_byte_length = 8u64;
+    loan_spec.mutable_field_capacity = 16u64;
+    require_true(|bb|::classify_byte_sequence_loan_branch(loan_spec) == |bb|::LOAN_BRANCH_MUTABLE_BYTE_FIELD);
+    loan_spec.mutable_field_byte_length = 17u64;
+    require_true(|bb|::classify_byte_sequence_loan_branch(loan_spec) == |bb|::LOAN_BRANCH_ERR_MALFORMED);
+
+    // 5. `prepare_owner_view_argument` (`byte_buffers.rs:744-789`).
+    mutable ov: |bb|::OwnerViewArgumentSpec = |bb|::OwnerViewArgumentSpec {
+        parameter_access: |bb|::BUFFER_ACCESS_SHARED_BORROW,
+        argument_access: |bb|::BUFFER_ACCESS_SHARED_BORROW,
+        argument_path_empty: true,
+        parameter_is_borrowed_byte_view: true,
+        owner_exists: true,
+        owner_is_bounded_owned: true,
+        parameter_multiplicity: |bb|::BUFFER_MULTIPLICITY_UNRESTRICTED,
+        parameter_projected_qualifications_empty: true,
+        place_is_claimed: false,
+        snapshot_ok: true,
+        byte_literal_qualifications_hold: true
+    };
+    require_true(|bb|::validate_prepare_owner_view_argument(ov) == |bb|::OWNER_VIEW_OK);
+    ov.place_is_claimed = true;
+    require_true(|bb|::validate_prepare_owner_view_argument(ov) == |bb|::OWNER_VIEW_ERR_MALFORMED);
+    ov.argument_path_empty = false;
+    require_true(|bb|::validate_prepare_owner_view_argument(ov) == |bb|::OWNER_VIEW_NOT_APPLICABLE);
+
+    // 6. `lend_declared_owner` & `lend_original_byte_owner` frame search (`byte_buffers.rs:833-944`).
+    require_true(|bb|::classify_lend_declared_owner(true, true, true, true) == |bb|::BYTE_OWNER_HOME_REUSE_CAPTURED);
+    require_true(|bb|::classify_lend_declared_owner(true, true, false, false) == |bb|::BYTE_OWNER_HOME_FRAME);
+    require_true(|bb|::classify_lend_declared_owner(true, false, true, true) == |bb|::BYTE_OWNER_HOME_ERR_MALFORMED);
+
+    let frame_cands: [|bb|::ByteOwnerFrameCandidate; 3] = [
+        |bb|::ByteOwnerFrameCandidate {
+            depth: 2u64,
+            machine_id: 10u64,
+            place_id: 1u64,
+            coordinate_matches: false,
+            type_matches: true,
+            has_binding: true,
+            binding_kind: |bb|::BYTE_BINDING_IMMUTABLE,
+            value_path_empty: true,
+            is_owned_param_matching_type: true,
+            is_op_result_matching_type: false,
+            mutable_referent_valid: true
+        },
+        |bb|::ByteOwnerFrameCandidate {
+            depth: 1u64,
+            machine_id: 20u64,
+            place_id: 3u64,
+            coordinate_matches: true,
+            type_matches: true,
+            has_binding: true,
+            binding_kind: |bb|::BYTE_BINDING_IMMUTABLE,
+            value_path_empty: true,
+            is_owned_param_matching_type: false,
+            is_op_result_matching_type: true,
+            mutable_referent_valid: true
+        },
+        |bb|::ByteOwnerFrameCandidate {
+            depth: 0u64,
+            machine_id: 30u64,
+            place_id: 5u64,
+            coordinate_matches: true,
+            type_matches: true,
+            has_binding: true,
+            binding_kind: |bb|::BYTE_BINDING_MUTABLE_OWNER,
+            value_path_empty: true,
+            is_owned_param_matching_type: true,
+            is_op_result_matching_type: false,
+            mutable_referent_valid: true
+        }
+    ];
+    let storage_home: |bb|::OriginalByteOwnerHomeResult = |bb|::select_original_byte_owner_home(true, true, true, @frame_cands[..], 3u64);
+    require_true(storage_home.outcome == |bb|::BYTE_OWNER_HOME_STORAGE);
+    let frame_home: |bb|::OriginalByteOwnerHomeResult = |bb|::select_original_byte_owner_home(true, false, true, @frame_cands[..], 3u64);
+    require_true(frame_home.outcome == |bb|::BYTE_OWNER_HOME_FRAME && frame_home.depth == 1u64 && frame_home.machine_id == 20u64 && frame_home.place_id == 3u64);
+    let reuse_home: |bb|::OriginalByteOwnerHomeResult = |bb|::select_original_byte_owner_home(true, false, true, @frame_cands[2u64..3u64], 1u64);
+    require_true(reuse_home.outcome == |bb|::BYTE_OWNER_HOME_REUSE_MUTABLE && reuse_home.place_id == 5u64);
+
+    // 7. Shared owner binding, bounded snapshot, carrier classification, and field frame parsing.
+    require_true(|bb|::validate_resolve_shared_owner_binding(true, true, true));
+    require_true(!|bb|::validate_resolve_shared_owner_binding(true, false, true));
+    require_true(|bb|::validate_bounded_owner_snapshot(|bb|::BUFFER_ACCESS_SHARED_BORROW, true, true, 12u64, 16u64));
+    require_true(!|bb|::validate_bounded_owner_snapshot(|bb|::BUFFER_ACCESS_SHARED_BORROW, true, true, 17u64, 16u64));
+    require_true(|bb|::classify_shared_boundary_binding_carrier(|bb|::BYTE_CARRIER_BORROWED_VIEW, true) == |bb|::SHARED_CARRIER_CLONE_VIEW);
+    require_true(|bb|::classify_shared_boundary_binding_carrier(|bb|::BYTE_CARRIER_BOUNDED_OWNED, true) == |bb|::SHARED_CARRIER_COPY_BYTES);
+    require_true(|bb|::classify_shared_boundary_binding_carrier(|bb|::BYTE_CARRIER_BOUNDED_VIEW, true) == |bb|::SHARED_CARRIER_ERR_MALFORMED);
+
+    let segs_case_field: [|bb|::BytePathSegment; 3] = [
+        |bb|::BytePathSegment { kind: |bb|::BYTE_PATH_SEG_OTHER, identity: 1u64 },
+        |bb|::BytePathSegment { kind: |bb|::BYTE_PATH_SEG_CASE, identity: 7u64 },
+        |bb|::BytePathSegment { kind: |bb|::BYTE_PATH_SEG_FIELD, identity: 42u64 }
+    ];
+    let parsed_cf: |bb|::StructuralFieldFrameParse = |bb|::parse_structural_field_binding_frame(@segs_case_field[..], 3u64);
+    require_true(parsed_cf.ok && parsed_cf.prefix_len == 1u64 && parsed_cf.has_case && parsed_cf.case_id == 7u64 && parsed_cf.field_identity == 42u64);
+    let parsed_bad: |bb|::StructuralFieldFrameParse = |bb|::parse_structural_field_binding_frame(@segs_case_field[..], 2u64);
+    require_true(!parsed_bad.ok);
+}
