@@ -56,7 +56,7 @@ machine make_test_digest(
     mutable encoder: |digest_enc|::DomainDigestEncoder;
     |digest_enc|::dde_init(@mutable encoder, "OMEGA-TEST-PKG-V1\0");
     |digest_enc|::dde_bytes(@mutable encoder, label);
-    |dep_graph|::PackageKeyDigest { bytes: |digest_enc|::dde_finish(@mutable encoder) }
+    |dep_graph|::PackageKeyDigest { bytes: |digest_enc|::dde_finish(@encoder) }
 }
 
 machine init_single_product_manifest(
@@ -747,23 +747,9 @@ public machine test_compiler_sized_direct_dependency_set()
                 let letters: @[u8] = "abcdefghijklmnop";
                 let high: u64 = index / 16u64;
                 let low: u64 = index % 16u64;
-                transition high < letters.length && low < letters.length {
-                    true -> {
-                        let name: [u8; 2] = [letters[high], letters[low]];
-                        require_true(|planner|::manifest_add_dependency(
-                            manifest,
-                            |planner|::DEP_SOURCE_PATH,
-                            |build_decls|::PURPOSE_PRODUCT,
-                            @name[..],
-                            false,
-                            ""
-                        ));
-                        fill(manifest, index + 1)
-                    },
-                    false -> {
-                        crash Trap;
-                    }
-                }
+                let name: [u8; 2] = [letters[high], letters[low]];
+                require_true(|planner|::manifest_add_dependency(manifest, |planner|::DEP_SOURCE_PATH, |build_decls|::PURPOSE_PRODUCT, @name[..], false, ""));
+                fill(manifest, index + 1)
             },
             false -> {}
         }
