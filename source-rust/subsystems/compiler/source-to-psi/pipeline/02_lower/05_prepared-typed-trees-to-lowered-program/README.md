@@ -6,7 +6,8 @@ named `entry` keeps the target selected by resolution.
 
 When a reachable machine uses a constant whose value still needs lowering,
 the reachability walk follows that initializer's resolved dependencies.
-The call uses the specialization recorded by Stage 04 for the initializer,
+Each call in the initializer uses its own Stage 04 specialization. The walk
+retains the callees of those applications, including ones inside aggregates,
 independently of the machine reading the constant.
 
 For CPU feature queries, each deployment supplies a normalized Build policy. Lowering folds guaranteed and disabled queries in both executable expressions and contracts. Runtime queries retain the ISA and feature in Psi. Packed operations carry their non-guaranteed catalog requirements into the checking tables with a Trap coverage obligation at the instruction.

@@ -1,0 +1,14 @@
+machine row<const Start: u64>() -> [u64;2]
+requires Start <= 2u64 {
+    [Start, Start +% 1u64]
+}
+
+const ROWS: [[u64;2];2] = [row::<0u64>(), row::<2u64>()];
+
+machine read(which: u64) -> u64 {
+    ROWS[which & 1u64][1u64]
+}
+
+public machine check() -> bool {
+    read(0u64) == 1u64 && read(1u64) == 3u64
+}

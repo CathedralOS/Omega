@@ -2432,11 +2432,13 @@ fn collect_reachable_machine_sources(
                 && context.prepared.symbol_const_value(sym).is_none()
             {
                 let value = constant.value();
-                if !inactive_specs.is_empty()
-                    && let Some(slot) = context.dense_index.expression_slot(value)
-                    && let Some(target) = context.prepared.initializer_target(slot)
-                {
-                    pending.push(target.zero_based_index());
+                if !inactive_specs.is_empty() {
+                    pending.extend(
+                        context
+                            .prepared
+                            .initializer_callees(sym)
+                            .map(SpecId::zero_based_index),
+                    );
                 }
                 // The initializer has its own lexical scope. Only carry
                 // resolved symbols into the referencing machine's closure.

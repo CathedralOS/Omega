@@ -18,18 +18,23 @@ fn imported_constant_initializers_keep_their_distinct_applications() {
             "main",
         )
     };
-    let artifact = publish("run/distinct_calls").expect("publish both constant applications");
-    assert_eq!(
-        execute_sealed_psi_artifact(&artifact),
-        SealedPsiExecutionOutcome::Executed(TerminalExecutionStatus::Complete(
-            TerminalExecutionResult::Scalar(TerminalScalarValue::Boolean(true))
-        ))
-    );
-    let errors = publish("fail/precondition").expect_err("retain the initializer's precondition");
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("requires")),
-        "{errors:?}"
-    );
+    for case in ["run/distinct_calls", "run/nested_calls"] {
+        let artifact = publish(case).expect("publish both constant applications");
+        assert_eq!(
+            execute_sealed_psi_artifact(&artifact),
+            SealedPsiExecutionOutcome::Executed(TerminalExecutionStatus::Complete(
+                TerminalExecutionResult::Scalar(TerminalScalarValue::Boolean(true))
+            )),
+            "{case}"
+        );
+    }
+    for case in ["fail/precondition", "fail/nested_precondition"] {
+        let errors = publish(case).expect_err("retain the initializer's precondition");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains("requires")),
+            "{case}: {errors:?}"
+        );
+    }
 }

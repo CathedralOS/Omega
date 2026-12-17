@@ -10,7 +10,6 @@ use diagnostics::{Diagnostic, DriverRefusalKind};
 use numeric_literals::EvaluatedConstant;
 use prepared_source::side_table::{PreparedConstValue, PreparedSideTable};
 use symbol_resolved_trees::side_table::ResolvedSideTable;
-use syntax_trees::expression::ExpressionNode;
 use syntax_trees::item::Item;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypedSideTable};
@@ -96,8 +95,8 @@ pub fn evaluate_constants_from_side_tables(
     Ok(results)
 }
 
-/// Settles any unevaluated `Item::Const` declarations whose initializers are
-/// direct calls to prepared pure compile-time helper machines, installs
+/// Settles unevaluated `Item::Const` declarations whose initializers contain
+/// calls to prepared pure compile-time helper machines, installs
 /// their evaluated results into `prepared`, and
 /// returns the complete validated [`SideTableEvaluatedConstant`] roster.
 pub fn prepare_constants_from_side_tables(
@@ -109,7 +108,7 @@ pub fn prepare_constants_from_side_tables(
 ) -> Result<Vec<SideTableEvaluatedConstant>, Vec<Diagnostic>> {
     let mut requests = Vec::new();
     for &item_handle in &syntax.roots.items {
-        let Item::Const(constant) = syntax.items.item(item_handle) else {
+        let Item::Const(_) = syntax.items.item(item_handle) else {
             continue;
         };
         let Some(symbol) = resolved.item_symbol(dense_index, item_handle) else {
@@ -119,17 +118,9 @@ pub fn prepare_constants_from_side_tables(
         if prepared.symbol_const_value(symbol_id).is_some() {
             continue;
         }
-        let initializer = constant.value();
-        if !initializer.is_valid() {
-            continue;
-        }
-        let ExpressionNode::Call(_) = syntax.expressions.expression(initializer) else {
-            continue;
-        };
-        let Some(entry_specialization) = dense_index
-            .expression_slot(initializer)
-            .and_then(|slot| prepared.initializer_target(slot))
-        else {
+        // The initializer is the checked caller. Seed its compilation from
+        // a prepared callee, and let lowering root all of its applications.
+        let Some(entry_specialization) = prepared.initializer_callees(symbol_id).next() else {
             continue;
         };
         requests.push(SideTableExecutionRequest::Initializer {

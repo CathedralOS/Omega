@@ -283,18 +283,14 @@ pub fn prepare_syntax_side_table_with_adapters(
         }
     }
 
-    // Close direct machine calls used as top-level `const` initializers
-    // (e.g. `const BOUND = |compact_binary|::scalar_bound::<inspect>()`).
-    for &const_record in &index.consts {
-        if !const_record.initializer.is_valid() {
-            continue;
-        }
-        let ExpressionNode::Call(call) = syntax.expressions.expression(const_record.initializer)
-        else {
-            continue;
+    // A constant has no caller specialization. Every call in its initializer
+    // retains its own application, including calls nested in aggregate elements.
+    let mut close_initializer_call = |expression, constant_symbol| {
+        let ExpressionNode::Call(call) = syntax.expressions.expression(expression) else {
+            return;
         };
         let Some(callee_symbol_id) = resolved
-            .expression_symbol(dense_index, const_record.initializer)
+            .expression_symbol(dense_index, expression)
             .or_else(|| {
                 call.callee
                     .is_valid()
@@ -303,16 +299,16 @@ pub fn prepare_syntax_side_table_with_adapters(
             })
             .map(|symbol| symbol.raw())
         else {
-            continue;
+            return;
         };
         let Some(callee_template) = index.machine_by_symbol(callee_symbol_id) else {
-            continue;
+            return;
         };
         if callee_template.is_bodyless {
-            continue;
+            return;
         }
-        let Some(slot) = dense_index.expression_slot(const_record.initializer) else {
-            continue;
+        let Some(slot) = dense_index.expression_slot(expression) else {
+            return;
         };
         let explicit_static_args: &[StaticMachineArgument] = if !call.machine_arguments.is_empty() {
             &call.machine_arguments
@@ -327,13 +323,13 @@ pub fn prepare_syntax_side_table_with_adapters(
             &[]
         };
         if explicit_static_args.len() != callee_template.generic_param_count {
-            continue;
+            return;
         }
         if explicit_static_args.is_empty() {
             if let Some(target) = prepared.find_monomorphic_specialization(callee_symbol_id) {
-                prepared.initializer_calls.push((slot, target));
+                prepared.record_initializer_call(constant_symbol, slot, target);
             }
-            continue;
+            return;
         }
         let mut const_call_type_args = Vec::with_capacity(explicit_static_args.len());
         collect_static_call_args(
@@ -348,7 +344,7 @@ pub fn prepare_syntax_side_table_with_adapters(
             &[],
             &[],
             &[],
-            const_record.symbol_id,
+            constant_symbol,
             &mut const_call_type_args,
         );
         if const_call_type_args.len() == callee_template.generic_param_count {
@@ -361,16 +357,19 @@ pub fn prepare_syntax_side_table_with_adapters(
                 0,
                 0,
             ) {
-                prepared.initializer_calls.push((slot, spec_id));
+                prepared.record_initializer_call(constant_symbol, slot, spec_id);
                 if prepared.specialization_count() > existing_count {
                     worklist.push(spec_id);
                 }
             }
         }
+    };
+    for &const_record in &index.consts {
+        visit_expression_tree(syntax, const_record.initializer, &mut |expression| {
+            close_initializer_call(expression, const_record.symbol_id);
+        });
     }
-    prepared
-        .initializer_calls
-        .sort_unstable_by_key(|&(slot, _)| slot);
+    prepared.finish_initializer_calls();
 
     for request in requests {
         if let Some(record) = index.machine_by_symbol(request.declaration_symbol_id) {
