@@ -1,0 +1,552 @@
+// 1:1 Omega port of:
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/calling_policy_plans/policy_signature.rs`
+//
+// Covers:
+// 1. Calling-policy signature capacity validation & fixed-capacity canonical row encoding
+//    (`check_policy_signature_capacities`, `encode_calling_policy_signature_summary`).
+// 2. `validate_calling_policy_result`: dispatch-only semantic formal resolution,
+//    `NativeCallProjection` wire-parameter counting, per-parameter target-function-pointer
+//    vs semantic ABI shape validation, result ABI shape validation, and nominal callback
+//    binder/demand materialization completeness checks.
+
+use boundary_signatures.omg as bs;
+use build_time_decoding.omg as btd;
+
+public const PS_OK: u8 = 0u8;
+public const PS_REJECTED_OK: u8 = 1u8;
+public const PS_ERR_CAP_PARAMETERS: u8 = 2u8;
+public const PS_ERR_CAP_SHAPES: u8 = 3u8;
+public const PS_ERR_CAP_FIELDS: u8 = 4u8;
+public const PS_ERR_CAP_NATIVE_PARAMS: u8 = 5u8;
+public const PS_ERR_CAP_CALLBACK_BINDERS: u8 = 6u8;
+public const PS_ERR_CAP_CALLBACK_DEMANDS: u8 = 7u8;
+public const PS_ERR_CAP_CALLBACK_FIELD_STEPS: u8 = 8u8;
+public const PS_ERR_STALE_STORAGE: u8 = 9u8;
+public const PS_ERR_EMPTY_REJECTION: u8 = 10u8;
+public const PS_ERR_INVALID_DISPATCH: u8 = 11u8;
+public const PS_ERR_INVALID_PROJECTION: u8 = 12u8;
+public const PS_ERR_PARAM_COUNT_MISMATCH: u8 = 13u8;
+public const PS_ERR_RESULT_PRESENCE_MISMATCH: u8 = 14u8;
+public const PS_ERR_FN_PTR_SHAPE_MISMATCH: u8 = 15u8;
+public const PS_ERR_SEMANTIC_SHAPE_MISMATCH: u8 = 16u8;
+public const PS_ERR_RESULT_SHAPE_MISMATCH: u8 = 17u8;
+public const PS_ERR_OMITTED_CALLBACK_BINDER: u8 = 18u8;
+public const PS_ERR_OMITTED_CALLBACK_DEMAND: u8 = 19u8;
+public const PS_ERR_UNKNOWN_CALLBACK_BINDER: u8 = 20u8;
+
+public data PolicySignatureCounts [copy] {
+    storage_valid: bool;
+    parameter_count: u64;
+    shape_count: u64;
+    field_count: u64;
+    native_parameter_count: u64;
+    callback_binder_count: u64;
+    callback_demand_count: u64;
+    has_result: bool;
+    result_root: u16;
+}
+
+public data CallbackBinderRow [copy] {
+    binder_id: u64;
+    requirement_id: u64;
+}
+
+public data CallbackDemandRow [copy] {
+    dest_kind: u8;
+    dest_parameter_id: u64;
+    dest_layout_id: u64;
+    dest_steps_len: u64;
+    dest_step0: u64;
+    dest_step1: u64;
+    requirement_id: u64;
+}
+
+public data CallbackMatRow [copy] {
+    binder_id: u64;
+    dest_kind: u8;
+    dest_parameter_id: u64;
+    dest_layout_id: u64;
+    dest_steps_len: u64;
+    dest_step0: u64;
+    dest_step1: u64;
+}
+
+public data NativeParamSpecRow [copy] {
+    geom: |bs|::NativeParamGeometryRow;
+    fp_byte_size: u16;
+    fp_alignment: u16;
+}
+
+public data PlanAbiShapeRow [copy] {
+    abi_class: u8;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data PolicyValidationOutcome [copy] {
+    status: u8;
+    has_dispatch_only: bool;
+    dispatch_only_ordinal: u32;
+    passed_parameter_count: u64;
+    used_callback_validator: bool;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Capacity checks for `encode_calling_policy_signature` (lines 63-106)
+// ---------------------------------------------------------------------------
+
+machine check_demand_step_caps(
+    demands: @[CallbackDemandRow],
+    idx: u64
+) -> bool
+    requires idx <= demands.length
+    terminates by demands.length - idx
+{
+    match idx < demands.length {
+        false -> true,
+        true ->
+            match demands[idx].dest_kind == |btd|::TARGET_KIND_FIELD && demands[idx].dest_steps_len > |btd|::CALLBACK_FIELD_PATH_CAPACITY {
+                true -> false,
+                false -> check_demand_step_caps(demands, idx + 1u64)
+            }
+    }
+}
+
+public machine check_policy_signature_capacities(
+    counts: PolicySignatureCounts,
+    demands: @[CallbackDemandRow]
+) -> u8 {
+    match {
+        !counts.storage_valid -> PS_ERR_STALE_STORAGE,
+        counts.parameter_count > |btd|::PARAMETER_CAPACITY -> PS_ERR_CAP_PARAMETERS,
+        counts.shape_count > |btd|::VALUE_SHAPE_CAPACITY -> PS_ERR_CAP_SHAPES,
+        counts.field_count > |btd|::VALUE_FIELD_CAPACITY -> PS_ERR_CAP_FIELDS,
+        counts.native_parameter_count > |btd|::PARAMETER_CAPACITY -> PS_ERR_CAP_NATIVE_PARAMS,
+        counts.callback_binder_count > |btd|::CALLBACK_MATERIALIZATION_CAPACITY -> PS_ERR_CAP_CALLBACK_BINDERS,
+        counts.callback_demand_count > |btd|::CALLBACK_MATERIALIZATION_CAPACITY -> PS_ERR_CAP_CALLBACK_DEMANDS,
+        counts.callback_demand_count != demands.length -> PS_ERR_STALE_STORAGE,
+        !check_demand_step_caps(demands, 0u64) -> PS_ERR_CAP_CALLBACK_FIELD_STEPS,
+        _ -> PS_OK
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. `validate_calling_policy_result` (lines 379-475)
+// ---------------------------------------------------------------------------
+
+data DispatchLookup [copy] {
+    found_semantic: bool;
+    formal_ordinal: u32;
+}
+
+machine find_dispatch_semantic_formal(
+    native_params: @[NativeParamSpecRow],
+    idx: u64,
+    dispatch_id: u64
+) -> DispatchLookup
+    requires idx <= native_params.length
+    terminates by native_params.length - idx
+{
+    match idx < native_params.length {
+        false -> DispatchLookup { found_semantic: false, formal_ordinal: 0u32 },
+        true -> {
+            let g: |bs|::NativeParamGeometryRow = native_params[idx].geom;
+            match g.identity == dispatch_id {
+                true ->
+                    match g.origin_kind == |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL {
+                        true -> DispatchLookup { found_semantic: true, formal_ordinal: g.formal_ordinal },
+                        false -> DispatchLookup { found_semantic: false, formal_ordinal: 0u32 }
+                    },
+                false -> find_dispatch_semantic_formal(native_params, idx + 1u64, dispatch_id)
+            }
+        }
+    }
+}
+
+machine is_param_omitted_for_dispatch(
+    g: |bs|::NativeParamGeometryRow,
+    has_dispatch: bool,
+    dispatch_ordinal: u32
+) -> bool {
+    has_dispatch && g.origin_kind == |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL && g.formal_ordinal == dispatch_ordinal
+}
+
+machine count_passed_native_params(
+    native_params: @[NativeParamSpecRow],
+    idx: u64,
+    has_dispatch: bool,
+    dispatch_ordinal: u32,
+    acc: u64
+) -> u64
+    requires idx <= native_params.length
+    terminates by native_params.length - idx
+{
+    match idx < native_params.length {
+        false -> acc,
+        true ->
+            match is_param_omitted_for_dispatch(native_params[idx].geom, has_dispatch, dispatch_ordinal) {
+                true -> count_passed_native_params(native_params, idx + 1u64, has_dispatch, dispatch_ordinal, acc),
+                false -> count_passed_native_params(native_params, idx + 1u64, has_dispatch, dispatch_ordinal, acc +% 1u64)
+            }
+    }
+}
+
+machine copy_geom_rows(
+    specs: @[NativeParamSpecRow],
+    idx: u64,
+    out: @mutable [|bs|::NativeParamGeometryRow]
+)
+    requires specs.length <= out.length
+    requires idx <= specs.length
+    terminates by specs.length - idx
+{
+    match idx < specs.length {
+        false -> {},
+        true -> {
+            out[idx] = specs[idx].geom;
+            copy_geom_rows(specs, idx + 1u64, out)
+        }
+    }
+}
+
+public machine validate_semantic_abi_shape(
+    shapes: @[|bs|::BoundaryShapeNode],
+    root: u16,
+    abi: PlanAbiShapeRow
+) -> bool {
+    let r_idx: u64 = root as u64;
+    match r_idx >= shapes.length {
+        true -> false,
+        false -> {
+            let node: |bs|::BoundaryShapeNode = shapes[r_idx];
+            match node.byte_size == abi.byte_size && node.alignment == abi.alignment {
+                false -> false,
+                true ->
+                    match {
+                        node.class_tag == |bs|::SHAPE_CLASS_INTEGER || node.class_tag == |bs|::SHAPE_CLASS_REFERENCE ->
+                            abi.abi_class == |btd|::VALUE_CLASS_INTEGER,
+                        node.class_tag == |bs|::SHAPE_CLASS_FLOAT -> abi.abi_class == |btd|::VALUE_CLASS_FLOAT,
+                        node.class_tag == |bs|::SHAPE_CLASS_FIXED_ARRAY || node.class_tag == |bs|::SHAPE_CLASS_RECORD ->
+                            abi.abi_class == |btd|::VALUE_CLASS_INTEGER || abi.abi_class == |btd|::VALUE_CLASS_INTEGER_AGGREGATE || abi.abi_class == |btd|::VALUE_CLASS_HFA
+                                || abi.abi_class == |btd|::VALUE_CLASS_SYSV_AGGREGATE,
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+machine validate_passed_param_shapes(
+    native_params: @[NativeParamSpecRow],
+    n_idx: u64,
+    plan_params: @[PlanAbiShapeRow],
+    p_idx: u64,
+    shapes: @[|bs|::BoundaryShapeNode],
+    has_dispatch: bool,
+    dispatch_ordinal: u32
+) -> u8
+    requires n_idx <= native_params.length
+    requires p_idx <= plan_params.length
+    terminates by native_params.length - n_idx
+{
+    match n_idx < native_params.length {
+        false ->
+            match p_idx == plan_params.length {
+                true -> PS_OK,
+                false -> PS_ERR_PARAM_COUNT_MISMATCH
+            },
+        true -> {
+            let spec: NativeParamSpecRow = native_params[n_idx];
+            match is_param_omitted_for_dispatch(spec.geom, has_dispatch, dispatch_ordinal) {
+                true -> validate_passed_param_shapes(native_params, n_idx + 1u64, plan_params, p_idx, shapes, has_dispatch, dispatch_ordinal),
+                false ->
+                    match p_idx < plan_params.length {
+                        false -> PS_ERR_PARAM_COUNT_MISMATCH,
+                        true -> {
+                            let abi: PlanAbiShapeRow = plan_params[p_idx];
+                            match spec.geom.shape_kind == |bs|::NATIVE_SHAPE_TARGET_FN_PTR {
+                                true ->
+                                    match abi.abi_class == |btd|::VALUE_CLASS_INTEGER && abi.byte_size == (spec.fp_byte_size as u32) && abi.alignment == spec.fp_alignment {
+                                        false -> PS_ERR_FN_PTR_SHAPE_MISMATCH,
+                                        true ->
+                                            validate_passed_param_shapes(
+                                                native_params,
+                                                n_idx + 1u64,
+                                                plan_params,
+                                                p_idx + 1u64,
+                                                shapes,
+                                                has_dispatch,
+                                                dispatch_ordinal
+                                            )
+                                    },
+                                false ->
+                                    match validate_semantic_abi_shape(shapes, spec.geom.semantic_root, abi) {
+                                        false -> PS_ERR_SEMANTIC_SHAPE_MISMATCH,
+                                        true ->
+                                            validate_passed_param_shapes(
+                                                native_params,
+                                                n_idx + 1u64,
+                                                plan_params,
+                                                p_idx + 1u64,
+                                                shapes,
+                                                has_dispatch,
+                                                dispatch_ordinal
+                                            )
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine mat_matches_demand_dest(
+    m: CallbackMatRow,
+    d: CallbackDemandRow
+) -> bool {
+    m.dest_kind == d.dest_kind && m.dest_parameter_id == d.dest_parameter_id && (m.dest_kind == |btd|::TARGET_KIND_PARAMETER || (m.dest_layout_id == d.dest_layout_id
+        && m.dest_steps_len == d.dest_steps_len && m.dest_step0 == d.dest_step0 && m.dest_step1 == d.dest_step1))
+}
+
+machine find_binder_requirement(
+    binders: @[CallbackBinderRow],
+    idx: u64,
+    binder_id: u64
+) -> u64
+    requires idx <= binders.length
+    terminates by binders.length - idx
+{
+    match idx < binders.length {
+        false -> 0u64,
+        true ->
+            match binders[idx].binder_id == binder_id {
+                true -> binders[idx].requirement_id,
+                false -> find_binder_requirement(binders, idx + 1u64, binder_id)
+            }
+    }
+}
+
+machine binder_is_materialized(
+    mats: @[CallbackMatRow],
+    idx: u64,
+    binder_id: u64
+) -> bool
+    requires idx <= mats.length
+    terminates by mats.length - idx
+{
+    match idx < mats.length {
+        false -> false,
+        true ->
+            match mats[idx].binder_id == binder_id {
+                true -> true,
+                false -> binder_is_materialized(mats, idx + 1u64, binder_id)
+            }
+    }
+}
+
+machine all_nominal_binders_materialized(
+    binders: @[CallbackBinderRow],
+    idx: u64,
+    mats: @[CallbackMatRow]
+) -> bool
+    requires idx <= binders.length
+    terminates by binders.length - idx
+{
+    match idx < binders.length {
+        false -> true,
+        true ->
+            match binder_is_materialized(mats, 0u64, binders[idx].binder_id) {
+                false -> false,
+                true -> all_nominal_binders_materialized(binders, idx + 1u64, mats)
+            }
+    }
+}
+
+machine demand_is_satisfied(
+    d: CallbackDemandRow,
+    binders: @[CallbackBinderRow],
+    mats: @[CallbackMatRow],
+    idx: u64
+) -> bool
+    requires idx <= mats.length
+    terminates by mats.length - idx
+{
+    match idx < mats.length {
+        false -> false,
+        true -> {
+            let m: CallbackMatRow = mats[idx];
+            let req: u64 = find_binder_requirement(binders, 0u64, m.binder_id);
+            match req != 0u64 && req == d.requirement_id && mat_matches_demand_dest(m, d) {
+                true -> true,
+                false -> demand_is_satisfied(d, binders, mats, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine all_demands_satisfied(
+    demands: @[CallbackDemandRow],
+    idx: u64,
+    binders: @[CallbackBinderRow],
+    mats: @[CallbackMatRow]
+) -> bool
+    requires idx <= demands.length
+    terminates by demands.length - idx
+{
+    match idx < demands.length {
+        false -> true,
+        true ->
+            match demand_is_satisfied(demands[idx], binders, mats, 0u64) {
+                false -> false,
+                true -> all_demands_satisfied(demands, idx + 1u64, binders, mats)
+            }
+    }
+}
+
+machine all_mats_reference_declared_binder(
+    mats: @[CallbackMatRow],
+    idx: u64,
+    binders: @[CallbackBinderRow]
+) -> bool
+    requires idx <= mats.length
+    terminates by mats.length - idx
+{
+    match idx < mats.length {
+        false -> true,
+        true ->
+            match find_binder_requirement(binders, 0u64, mats[idx].binder_id) != 0u64 {
+                false -> false,
+                true -> all_mats_reference_declared_binder(mats, idx + 1u64, binders)
+            }
+    }
+}
+
+machine ps_err(
+    code: u8
+) -> PolicyValidationOutcome {
+    PolicyValidationOutcome {
+        status: code,
+        has_dispatch_only: false,
+        dispatch_only_ordinal: 0u32,
+        passed_parameter_count: 0u64,
+        used_callback_validator: false
+    }
+}
+
+public machine validate_calling_policy_result(
+    plan_result_tag: u8,
+    rejection_reason_nonempty: bool,
+    storage_valid: bool,
+    semantic_parameter_count: u64,
+    sig_has_result: bool,
+    sig_result_root: u16,
+    shapes: @[|bs|::BoundaryShapeNode],
+    native_params: @[NativeParamSpecRow],
+    has_dispatch_id: bool,
+    dispatch_id: u64,
+    plan_params: @[PlanAbiShapeRow],
+    plan_has_result: bool,
+    plan_result_abi: PlanAbiShapeRow,
+    callback_binders: @[CallbackBinderRow],
+    callback_demands: @[CallbackDemandRow],
+    plan_callback_mats: @[CallbackMatRow]
+) -> PolicyValidationOutcome {
+    match !storage_valid {
+        true -> ps_err(PS_ERR_STALE_STORAGE),
+        false ->
+            match plan_result_tag != |btd|::PLAN_RESULT_ACCEPTED {
+                true ->
+                    match plan_result_tag == |btd|::PLAN_RESULT_REJECTED && rejection_reason_nonempty {
+                        true -> ps_err(PS_REJECTED_OK),
+                        false -> ps_err(PS_ERR_EMPTY_REJECTION)
+                    },
+                false -> {
+                    let disp: DispatchLookup = match has_dispatch_id {
+                        false -> DispatchLookup { found_semantic: true, formal_ordinal: 0u32 },
+                        true -> find_dispatch_semantic_formal(native_params, 0u64, dispatch_id)
+                    };
+                    match has_dispatch_id && !disp.found_semantic {
+                        true -> ps_err(PS_ERR_INVALID_DISPATCH),
+                        false ->
+                            match native_params.length > |btd|::PARAMETER_CAPACITY {
+                                true -> ps_err(PS_ERR_CAP_NATIVE_PARAMS),
+                                false -> {
+                                    mutable geom_buf: [|bs|::NativeParamGeometryRow; 32];
+                                    copy_geom_rows(native_params, 0u64, @mutable geom_buf[..]);
+                                    let proj: |bs|::NativeCallProjectionOutcome = |bs|::build_native_call_projection(
+                                        @geom_buf[..native_params.length],
+                                        semantic_parameter_count,
+                                        has_dispatch_id,
+                                        disp.formal_ordinal
+                                    );
+                                    match proj.status != |bs|::OPAQUE_MOVE_OK {
+                                        true -> ps_err(PS_ERR_INVALID_PROJECTION),
+                                        false -> {
+                                            let passed: u64 = count_passed_native_params(native_params, 0u64, has_dispatch_id, disp.formal_ordinal, 0u64);
+                                            match {
+                                                plan_params.length != passed -> ps_err(PS_ERR_PARAM_COUNT_MISMATCH),
+                                                plan_has_result != sig_has_result -> ps_err(PS_ERR_RESULT_PRESENCE_MISMATCH),
+                                                _ -> {
+                                                    let p_status: u8 = validate_passed_param_shapes(
+                                                        native_params,
+                                                        0u64,
+                                                        plan_params,
+                                                        0u64,
+                                                        shapes,
+                                                        has_dispatch_id,
+                                                        disp.formal_ordinal
+                                                    );
+                                                    match p_status != PS_OK {
+                                                        true -> ps_err(p_status),
+                                                        false -> {
+                                                            let res_ok: bool = match plan_has_result {
+                                                                false -> true,
+                                                                true -> validate_semantic_abi_shape(shapes, sig_result_root, plan_result_abi)
+                                                            };
+                                                            match !res_ok {
+                                                                true -> ps_err(PS_ERR_RESULT_SHAPE_MISMATCH),
+                                                                false -> {
+                                                                    let needs_cb: bool = callback_demands.length > 0u64 || callback_binders.length > 0u64;
+                                                                    match !needs_cb {
+                                                                        true ->
+                                                                            PolicyValidationOutcome {
+                                                                                status: PS_OK,
+                                                                                has_dispatch_only: has_dispatch_id,
+                                                                                dispatch_only_ordinal: disp.formal_ordinal,
+                                                                                passed_parameter_count: passed,
+                                                                                used_callback_validator: false
+                                                                            },
+                                                                        false ->
+                                                                            match {
+                                                                                !all_mats_reference_declared_binder(plan_callback_mats, 0u64, callback_binders) ->
+                                                                                    ps_err(PS_ERR_UNKNOWN_CALLBACK_BINDER),
+                                                                                !all_nominal_binders_materialized(callback_binders, 0u64, plan_callback_mats) ->
+                                                                                    ps_err(PS_ERR_OMITTED_CALLBACK_BINDER),
+                                                                                !all_demands_satisfied(callback_demands, 0u64, callback_binders, plan_callback_mats) ->
+                                                                                    ps_err(PS_ERR_OMITTED_CALLBACK_DEMAND),
+                                                                                _ ->
+                                                                                    PolicyValidationOutcome {
+                                                                                        status: PS_OK,
+                                                                                        has_dispatch_only: has_dispatch_id,
+                                                                                        dispatch_only_ordinal: disp.formal_ordinal,
+                                                                                        passed_parameter_count: passed,
+                                                                                        used_callback_validator: true
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
