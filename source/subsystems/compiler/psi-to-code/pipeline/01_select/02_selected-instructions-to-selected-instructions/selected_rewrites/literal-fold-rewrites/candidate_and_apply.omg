@@ -1,0 +1,1765 @@
+// 1:1 port of literal_fold_rewrites/selected_lowering/literal_fold/compute/{actions.rs, function_rewrite.rs}
+// plus pair_rule.rs::{PairTailCustody::admits, PairMachineEffects::admits_dead_consumer_defs,
+// PairMachineEffects::admits_swapped_condition_defs, SelectedInstructionPairRule::rewrite_consumer}.
+// Wires `pair_predicates.omg`, `pair_rules_and_catalog.omg`, `admitted_pairs_and_driver.omg`,
+// and `actions_and_rewrite.omg` into a complete end-to-end literal-fold pass in Omega.
+
+use pair_predicates.omg as pp;
+use pair_rules_and_catalog.omg as prc;
+use admitted_pairs_and_driver.omg as drv;
+use actions_and_rewrite.omg as ar;
+
+public const U32_MAX_U64: u64 = 4294967295u64;
+
+public data OptionalU32 [copy] {
+    some: bool;
+    value: u32;
+}
+
+public data SelectedOpRecord [copy] {
+    operand: u16;
+    vreg: u32;
+    access: u8;
+    reg_class: u16;
+    has_fixed_view: bool;
+    has_tied_to: bool;
+    early_clobber: bool;
+}
+
+public data VregRecord [copy] {
+    id: u32;
+    is_integer: bool;
+    is_address: bool;
+    is_signed: bool;
+    bit_width: u16;
+    has_entry_fixed_view: bool;
+    is_instruction_result: bool;
+    origin_instruction: u32;
+    origin_source_value: u32;
+    is_spill_address: bool;
+    spill_subject: u32;
+    removed: bool;
+}
+
+public data InstRecord [copy] {
+    id: u32;
+    block_index: u32;
+    inst_index_in_block: u32;
+    sem_kind: u8;
+    carrier: u8;
+    literal_value: u64;
+    literal_fits_u64: bool;
+    constraint_key: u32;
+    ops_start: u32;
+    ops_len: u32;
+    implicit_uses_mask: u64;
+    implicit_defs_mask: u64;
+    clobbers_mask: u64;
+    prov_op_count: u16;
+    prov_first_op: u32;
+    prov_val_count: u16;
+    prov_first_val: u32;
+    prov_edges_empty: bool;
+    prov_obligations_empty: bool;
+    prov_work_count: u16;
+    prov_all_work_matches_first_op: bool;
+    producer_effect_admitted: bool;
+    consumer_effect_admitted: bool;
+    removed: bool;
+}
+
+public data LiteralFoldAction [copy] {
+    block_index: u32;
+    literal_inst_idx: u32;
+    literal_id: u32;
+    victim: u32;
+    consumer_inst_idx: u32;
+    consumer_id: u32;
+    surviving: u32;
+    has_result: bool;
+    result_vreg: u32;
+    immediate: u64;
+    immediate_constraint: u32;
+    pair_index: u32;
+    rewritten_sem: u8;
+}
+
+public data AdmitCandidateResult [copy] {
+    admitted: bool;
+    action: LiteralFoldAction;
+}
+
+public data RewrittenKindResult [copy] {
+    ok: bool;
+    rewritten_sem: u8;
+    immediate: u64;
+}
+
+public data RewrittenConsumerResult [copy] {
+    ok: bool;
+    rewritten_sem: u8;
+    immediate: u64;
+    constraint_key: u32;
+    new_op_count: u16;
+    op0_vreg: u32;
+    op0_access: u8;
+    op0_class: u16;
+    op1_vreg: u32;
+    op1_access: u8;
+    op1_class: u16;
+    merged_prov_op_count: u16;
+    merged_prov_work_count: u16;
+}
+
+public data DeriveActionsResult [copy] {
+    count: u64;
+    truncated: bool;
+}
+
+public data ApplyActionsResult [copy] {
+    ok: bool;
+    rewritten_count: u64;
+    removed_inst_count: u64;
+    removed_vreg_count: u64;
+}
+
+public data BoundarySettlement [copy] {
+    block_index: u32;
+    instruction_index: u32;
+}
+
+machine empty_action(
+) -> LiteralFoldAction {
+    LiteralFoldAction {
+        block_index: 0u32,
+        literal_inst_idx: 0u32,
+        literal_id: 0u32,
+        victim: 0u32,
+        consumer_inst_idx: 0u32,
+        consumer_id: 0u32,
+        surviving: 0u32,
+        has_result: false,
+        result_vreg: 0u32,
+        immediate: 0u64,
+        immediate_constraint: 0u32,
+        pair_index: 0u32,
+        rewritten_sem: |prc|::SEM_NONE
+    }
+}
+
+machine failed_rewrite(
+) -> RewrittenConsumerResult {
+    RewrittenConsumerResult {
+        ok: false,
+        rewritten_sem: |prc|::SEM_NONE,
+        immediate: 0u64,
+        constraint_key: 0u32,
+        new_op_count: 0u16,
+        op0_vreg: 0u32,
+        op0_access: 0u8,
+        op0_class: 0u16,
+        op1_vreg: 0u32,
+        op1_access: 0u8,
+        op1_class: 0u16,
+        merged_prov_op_count: 0u16,
+        merged_prov_work_count: 0u16
+    }
+}
+
+// Mirrors `actions.rs::producer_victim`.
+public machine producer_victim(
+    literal: InstRecord,
+    ops: @[SelectedOpRecord]
+) -> OptionalU32 {
+    let start: u64 = literal.ops_start as u64;
+    let len: u64 = literal.ops_len as u64;
+    transition len != 1u64 || start >= ops.length {
+        true -> OptionalU32 { some: false, value: 0u32 },
+        false -> {
+            let op: SelectedOpRecord = ops[start];
+            let ok: bool = op.access == |pp|::ACCESS_DEF && !op.has_fixed_view && !op.has_tied_to && !op.early_clobber;
+            transition ok {
+                true -> OptionalU32 { some: true, value: op.vreg },
+                false -> OptionalU32 { some: false, value: 0u32 }
+            }
+        }
+    }
+}
+
+// Mirrors `actions.rs::producer_record_admits`.
+public machine producer_record_admits(
+    literal: InstRecord
+) -> bool {
+    literal.implicit_uses_mask == 0u64 && literal.implicit_defs_mask == 0u64 && literal.clobbers_mask == 0u64 && literal.prov_op_count == 1u16
+        && literal.prov_val_count == 1u16 && literal.prov_edges_empty && literal.prov_obligations_empty && literal.prov_work_count > 0u16 && literal.prov_all_work_matches_first_op
+}
+
+// Unsigned `value` admission into an integer carrier (signed or unsigned, bit_width in 1..=64).
+machine integer_admits_unsigned(
+    is_signed: bool,
+    bit_width: u16,
+    value: u64
+) -> bool {
+    transition bit_width == 0u16 || bit_width > 64u16 {
+        true -> false,
+        false -> {
+            transition !is_signed {
+                true -> {
+                    transition bit_width == 64u16 {
+                        true -> true,
+                        false -> {
+                            let shift: u64 = bit_width as u64;
+                            let limit: u64 = 1u64 << shift;
+                            value < limit
+                        }
+                    }
+                },
+                false -> {
+                    // Signed N-bit integer admits non-negative unsigned values `< 2^(N-1)`.
+                    let shift: u64 = (bit_width - 1u16) as u64;
+                    let limit: u64 = 1u64 << shift;
+                    value < limit
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `actions.rs::register_admits`.
+public machine register_admits(
+    vregs: @[VregRecord],
+    literal: InstRecord,
+    victim: u32
+) -> bool {
+    let v_idx: u64 = victim as u64;
+    transition v_idx >= vregs.length {
+        true -> false,
+        false -> {
+            let reg: VregRecord = vregs[v_idx];
+            !reg.removed && reg.id == victim && reg.is_integer && !reg.is_address && integer_admits_unsigned(
+                reg.is_signed,
+                reg.bit_width,
+                literal.literal_value
+            ) && !reg.has_entry_fixed_view && reg.is_instruction_result && reg.origin_instruction == literal.id && literal.prov_val_count == 1u16
+                && reg.origin_source_value == literal.prov_first_val
+        }
+    }
+}
+
+// Mirrors `pair_rule.rs::SelectedInstructionPairRule::rewrite_consumer`.
+public machine pair_rewrite_consumer(
+    rule: |prc|::SelectedInstructionPairRule,
+    consumer_sem: u8,
+    consumer_carrier: u8,
+    immediate: u64,
+    has_result: bool,
+    result_vreg: u32,
+    vregs: @[VregRecord]
+) -> RewrittenKindResult {
+    transition consumer_sem != rule.consumer || consumer_carrier != rule.consumer_carrier {
+        true -> RewrittenKindResult { ok: false, rewritten_sem: |prc|::SEM_NONE, immediate: 0u64 },
+        false -> {
+            let rw: u8 = rule.rewritten;
+            transition rw == |prc|::SEM_EXACT_ADD_I64_IMM {
+                true -> RewrittenKindResult {
+                        ok: consumer_sem == |prc|::SEM_EXACT_ADD_I64,
+                        rewritten_sem: rw,
+                        immediate: immediate
+                    },
+                false -> {
+                    transition rw == |prc|::SEM_EXACT_SUB_I64_IMM {
+                        true -> RewrittenKindResult {
+                                ok: consumer_sem == |prc|::SEM_EXACT_SUB_I64,
+                                rewritten_sem: rw,
+                                immediate: immediate
+                            },
+                        false -> {
+                            transition rw == |prc|::SEM_WRAPPING_SUB_I64_IMM {
+                                true -> RewrittenKindResult {
+                                        ok: consumer_sem == |prc|::SEM_WRAPPING_SUB_I64,
+                                        rewritten_sem: rw,
+                                        immediate: immediate
+                                    },
+                                false -> {
+                                    transition rw == |prc|::SEM_COMPARE_I64_IMM || rw == |prc|::SEM_COMPARE_I64_ZERO {
+                                        true -> RewrittenKindResult {
+                                                ok: consumer_sem == |prc|::SEM_COMPARE_I64,
+                                                rewritten_sem: rw,
+                                                immediate: immediate
+                                            },
+                                        false -> {
+                                            transition rw == |prc|::SEM_LOAD8 {
+                                                true ->
+                                                    RewrittenKindResult {
+                                                        ok: consumer_sem == |prc|::SEM_LOAD8_INDEXED && immediate <= U32_MAX_U64,
+                                                        rewritten_sem: rw,
+                                                        immediate: immediate
+                                                    },
+                                                false -> {
+                                                    transition rw == |prc|::SEM_ADDRESS_OFFSET {
+                                                        true ->
+                                                            RewrittenKindResult {
+                                                                ok: consumer_sem == |prc|::SEM_BYTE_VIEW_ADDRESS && immediate <= U32_MAX_U64,
+                                                                rewritten_sem: rw,
+                                                                immediate: immediate
+                                                            },
+                                                        false -> {
+                                                            transition rw == |prc|::SEM_COPY_I64 {
+                                                                true -> {
+                                                                    let copy_ok: bool = consumer_sem == |prc|::SEM_EXACT_DIVIDE_U64 || consumer_sem == |prc|::SEM_BITWISE_XOR_I64
+                                                                        || consumer_sem == |prc|::SEM_WRAPPING_ADD_I64 || consumer_sem == |prc|::SEM_BITWISE_AND_I64
+                                                                        || consumer_sem == |prc|::SEM_SATURATING_ADD || consumer_sem == |prc|::SEM_SATURATING_SUBTRACT
+                                                                        || consumer_sem == |prc|::SEM_SATURATING_DIVIDE;
+                                                                    RewrittenKindResult { ok: copy_ok, rewritten_sem: rw, immediate: immediate }
+                                                                },
+                                                                false -> {
+                                                                    transition rw == |prc|::SEM_MATERIALIZE_I64 {
+                                                                        true -> {
+                                                                            let mat_kind_ok: bool = consumer_sem == |prc|::SEM_ZERO_EXTEND_U8
+                                                                                || consumer_sem == |prc|::SEM_ZERO_EXTEND_U16 || consumer_sem == |prc|::SEM_ZERO_EXTEND_U32
+                                                                                || consumer_sem == |prc|::SEM_SIGN_EXTEND_I8 || consumer_sem == |prc|::SEM_SIGN_EXTEND_I16
+                                                                                || consumer_sem == |prc|::SEM_SIGN_EXTEND_I32 || consumer_sem == |prc|::SEM_COPY_I64
+                                                                                || consumer_sem == |prc|::SEM_WRAPPING_REMAINDER_I64 || consumer_sem == |prc|::SEM_EXACT_DIVIDE_U64
+                                                                                || consumer_sem == |prc|::SEM_SATURATING_DIVIDE || consumer_sem == |prc|::SEM_SATURATING_SUBTRACT
+                                                                                || consumer_sem == |prc|::SEM_SATURATING_ADD || consumer_sem == |prc|::SEM_BITWISE_AND_I64;
+                                                                            let r_idx: u64 = result_vreg as u64;
+                                                                            transition !mat_kind_ok || !has_result || r_idx >= vregs.length {
+                                                                                true ->
+                                                                                    RewrittenKindResult {
+                                                                                        ok: false,
+                                                                                        rewritten_sem: |prc|::SEM_NONE,
+                                                                                        immediate: 0u64
+                                                                                    },
+                                                                                false -> {
+                                                                                    let rv: VregRecord = vregs[r_idx];
+                                                                                    let admits: bool = !rv.removed && |prc|::scalar_materialize_value_admits(
+                                                                                        immediate,
+                                                                                        rv.is_integer,
+                                                                                        rv.is_address,
+                                                                                        rv.bit_width > 0u16,
+                                                                                        rv.bit_width,
+                                                                                        rv.is_signed
+                                                                                    );
+                                                                                    RewrittenKindResult { ok: admits, rewritten_sem: rw, immediate: immediate }
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        false ->
+                                                                            RewrittenKindResult { ok: false, rewritten_sem: |prc|::SEM_NONE, immediate: 0u64 }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Checks whether an instruction's operands contain a Def of `vreg`.
+machine inst_defs_vreg_loop(
+    ops: @[SelectedOpRecord],
+    start: u64,
+    end: u64,
+    idx: u64,
+    vreg: u32
+) -> bool
+    requires start <= idx && idx <= end && end <= ops.length
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> false,
+        false -> {
+            let op: SelectedOpRecord = ops[idx];
+            transition op.access == |pp|::ACCESS_DEF && op.vreg == vreg {
+                true -> true,
+                false -> inst_defs_vreg_loop(ops, start, end, idx + 1u64, vreg)
+            }
+        }
+    }
+}
+
+// Mirrors `predicates.rs::auxiliary_zero_defined`: every definition of `vreg` is
+// `MaterializeI64 { value: Unsigned(0) }`, and at least one definition exists.
+machine auxiliary_zero_defined_loop(
+    insts: @[InstRecord],
+    ops: @[SelectedOpRecord],
+    vreg: u32,
+    idx: u64,
+    saw_def: bool
+) -> bool
+    requires idx <= insts.length
+    terminates by insts.length - idx
+{
+    transition idx >= insts.length {
+        true -> saw_def,
+        false -> {
+            let inst: InstRecord = insts[idx];
+            transition inst.removed {
+                true -> auxiliary_zero_defined_loop(insts, ops, vreg, idx + 1u64, saw_def),
+                false -> {
+                    let s: u64 = inst.ops_start as u64;
+                    let l: u64 = inst.ops_len as u64;
+                    transition s > ops.length || l > ops.length - s {
+                        true -> false,
+                        false -> {
+                            let defines: bool = inst_defs_vreg_loop(ops, s, s + l, s, vreg);
+                            transition !defines {
+                                true -> auxiliary_zero_defined_loop(insts, ops, vreg, idx + 1u64, saw_def),
+                                false -> {
+                                    let is_zero_mat: bool = inst.sem_kind == |prc|::SEM_MATERIALIZE_I64 && inst.literal_fits_u64 && inst.literal_value == 0u64;
+                                    transition !is_zero_mat {
+                                        true -> false,
+                                        false -> auxiliary_zero_defined_loop(insts, ops, vreg, idx + 1u64, true)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `predicates.rs::dropped_def_is_dead` (`register_occurs_once`):
+// single Def, zero Uses, and not disqualified by entry/edge/spill/UseDef metadata.
+machine dropped_def_is_dead(
+    summaries: @[|ar|::RegUseSummary],
+    vreg: u32
+) -> bool {
+    let idx: u64 = vreg as u64;
+    transition idx >= summaries.length {
+        true -> false,
+        false -> {
+            let s: |ar|::RegUseSummary = summaries[idx];
+            !s.disqualified && s.defs == 1u32 && !s.has_use
+        }
+    }
+}
+
+machine tail_custody_loop(
+    tail_kind: u8,
+    ops: @[SelectedOpRecord],
+    start: u64,
+    end: u64,
+    idx: u64,
+    insts: @[InstRecord],
+    summaries: @[|ar|::RegUseSummary]
+) -> bool
+    requires start <= idx && idx <= end && end <= ops.length
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> true,
+        false -> {
+            let op: SelectedOpRecord = ops[idx];
+            let ok: bool = match tail_kind == |prc|::TAIL_AUXILIARY_USES {
+                true -> op.access == |pp|::ACCESS_USE && auxiliary_zero_defined_loop(insts, ops, op.vreg, 0u64, false),
+                false ->
+                    match tail_kind == |prc|::TAIL_SCRATCH_DEFS {
+                        true -> op.access == |pp|::ACCESS_DEF && dropped_def_is_dead(summaries, op.vreg),
+                        false ->
+                            match tail_kind == |prc|::TAIL_AUXILIARY_USES_OR_SCRATCH_DEFS {
+                                true ->
+                                    match op.access == |pp|::ACCESS_USE {
+                                        true -> auxiliary_zero_defined_loop(insts, ops, op.vreg, 0u64, false),
+                                        false -> op.access == |pp|::ACCESS_DEF && dropped_def_is_dead(summaries, op.vreg)
+                                    },
+                                false -> false
+                            }
+                    }
+            };
+            transition !ok {
+                true -> false,
+                false -> tail_custody_loop(tail_kind, ops, start, end, idx + 1u64, insts, summaries)
+            }
+        }
+    }
+}
+
+// Mirrors `pair_rule.rs::PairTailCustody::admits`.
+public machine tail_custody_admits(
+    tail_kind: u8,
+    ops: @[SelectedOpRecord],
+    tail_start: u64,
+    tail_end: u64,
+    insts: @[InstRecord],
+    summaries: @[|ar|::RegUseSummary]
+) -> bool
+    requires tail_start <= tail_end && tail_end <= ops.length
+{
+    transition tail_kind == |prc|::TAIL_BARE {
+        true -> tail_start == tail_end,
+        false -> tail_custody_loop(tail_kind, ops, tail_start, tail_end, tail_start, insts, summaries)
+    }
+}
+
+// Mirrors `pair_rule.rs::PairUnitEffects::admits_producer` directly on `SelectedOpRecord`.
+machine producer_ops_admitted_loop(
+    ops: @[SelectedOpRecord],
+    start: u64,
+    end: u64,
+    idx: u64
+) -> bool
+    requires start <= idx && idx <= end && end <= ops.length
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> true,
+        false -> {
+            let op: SelectedOpRecord = ops[idx];
+            transition op.has_fixed_view || op.has_tied_to || op.early_clobber {
+                true -> false,
+                false -> producer_ops_admitted_loop(ops, start, end, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `pair_rule.rs::PairUnitEffects::admits_consumer` directly on `SelectedOpRecord`.
+machine consumer_ops_admitted_loop(
+    ue: |prc|::PairUnitEffects,
+    ops: @[SelectedOpRecord],
+    start: u64,
+    end: u64,
+    idx: u64
+) -> bool
+    requires start <= idx && idx <= end && end <= ops.length
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> true,
+        false -> {
+            let op: SelectedOpRecord = ops[idx];
+            let fixed_bad: bool = op.has_fixed_view && ue.consumer_fixed_view != |prc|::BIND_DROPPED_WITH_OPERAND_LIST;
+            let early_bad: bool = op.early_clobber && ue.consumer_early_clobber != |prc|::BIND_DROPPED_WITH_OPERAND_LIST;
+            transition fixed_bad || op.has_tied_to || early_bad {
+                true -> false,
+                false -> consumer_ops_admitted_loop(ue, ops, start, end, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Checks whether any instruction in `insts` implicitly uses any unit bit in `unit_mask`.
+machine any_inst_uses_unit_mask_loop(
+    insts: @[InstRecord],
+    unit_mask: u64,
+    idx: u64
+) -> bool
+    requires idx <= insts.length
+    terminates by insts.length - idx
+{
+    transition idx >= insts.length {
+        true -> false,
+        false -> {
+            let inst: InstRecord = insts[idx];
+            transition !inst.removed && (inst.implicit_uses_mask & unit_mask) != 0u64 {
+                true -> true,
+                false -> any_inst_uses_unit_mask_loop(insts, unit_mask, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `pair_rule.rs::PairMachineEffects::admits_dead_consumer_defs`.
+public machine admits_dead_consumer_defs(
+    unit_defs: u8,
+    consumer: InstRecord,
+    insts: @[InstRecord]
+) -> bool {
+    transition unit_defs != |prc|::UNIT_DEFS_RETIRED_WHEN_DEAD {
+        true -> true,
+        false -> {
+            consumer.implicit_uses_mask == 0u64 && !any_inst_uses_unit_mask_loop(insts, consumer.implicit_defs_mask, 0u64)
+        }
+    }
+}
+
+// Checks every set unit bit `0..64` in `defs_mask` with `swapped_unit_readers_equality_only`.
+machine check_swapped_unit_bits_loop(
+    defs_mask: u64,
+    bit_idx: u64,
+    cfg_blocks: @[|pp|::CfgBlock],
+    cfg_insts: @[|pp|::CfgInst],
+    cfg_succs: @[u32],
+    block_index: u32,
+    consumer_index_in_block: u32,
+    visited: @mutable [bool],
+    frontier: @mutable [u32]
+) -> bool
+    requires bit_idx <= 64u64
+    requires cfg_blocks.length <= visited.length
+    requires cfg_blocks.length <= frontier.length
+    terminates by 64u64 - bit_idx
+{
+    transition bit_idx >= 64u64 {
+        true -> true,
+        false -> {
+            let bit: u64 = 1u64 << bit_idx;
+            transition (defs_mask & bit) == 0u64 {
+                true ->
+                    check_swapped_unit_bits_loop(
+                        defs_mask,
+                        bit_idx + 1u64,
+                        cfg_blocks,
+                        cfg_insts,
+                        cfg_succs,
+                        block_index,
+                        consumer_index_in_block,
+                        visited,
+                        frontier
+                    ),
+                false -> {
+                    let ok: bool = |pp|::swapped_unit_readers_equality_only(
+                        cfg_blocks,
+                        cfg_insts,
+                        cfg_succs,
+                        block_index as u64,
+                        consumer_index_in_block as u64,
+                        bit,
+                        visited,
+                        frontier
+                    );
+                    transition !ok {
+                        true -> false,
+                        false ->
+                            check_swapped_unit_bits_loop(
+                                defs_mask,
+                                bit_idx + 1u64,
+                                cfg_blocks,
+                                cfg_insts,
+                                cfg_succs,
+                                block_index,
+                                consumer_index_in_block,
+                                visited,
+                                frontier
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `pair_rule.rs::PairMachineEffects::admits_swapped_condition_defs`.
+public machine admits_swapped_condition_defs(
+    unit_defs: u8,
+    consumer: InstRecord,
+    ops: @[SelectedOpRecord],
+    cfg_blocks: @[|pp|::CfgBlock],
+    cfg_insts: @[|pp|::CfgInst],
+    cfg_succs: @[u32],
+    visited: @mutable [bool],
+    frontier: @mutable [u32]
+) -> bool
+    requires cfg_blocks.length <= visited.length
+    requires cfg_blocks.length <= frontier.length
+{
+    transition unit_defs != |prc|::UNIT_DEFS_OPERAND_SWAPPED {
+        true -> true,
+        false -> {
+            let s: u64 = consumer.ops_start as u64;
+            let l: u64 = consumer.ops_len as u64;
+            transition l < 2u64 || s >= ops.length || s + 1u64 >= ops.length || l > ops.length - s || consumer.implicit_uses_mask != 0u64 {
+                true -> false,
+                false -> {
+                    let left_vreg: u32 = ops[s].vreg;
+                    let right_vreg: u32 = ops[s + 1u64].vreg;
+                    transition left_vreg == right_vreg {
+                        true -> true,
+                        false ->
+                            check_swapped_unit_bits_loop(
+                                consumer.implicit_defs_mask,
+                                0u64,
+                                cfg_blocks,
+                                cfg_insts,
+                                cfg_succs,
+                                consumer.block_index,
+                                consumer.inst_index_in_block,
+                                visited,
+                                frontier
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Verifies sequential operand numbering `0..expected` on a target constraint row.
+machine row_operands_sequential_loop(
+    row_ops: @[|pp|::RowOperand],
+    start: u64,
+    count: u64,
+    idx: u64
+) -> bool
+    requires start <= row_ops.length && count <= row_ops.length - start && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> true,
+        false -> {
+            let ro: |pp|::RowOperand = row_ops[start + idx];
+            transition (ro.operand as u64) != idx {
+                true -> false,
+                false -> row_operands_sequential_loop(row_ops, start, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `actions.rs::admit_candidate` (lines 315-445) 1:1.
+public machine admit_candidate(
+    insts: @[InstRecord],
+    ops: @[SelectedOpRecord],
+    vregs: @[VregRecord],
+    summaries: @[|ar|::RegUseSummary],
+    literal_inst_idx: u64,
+    consumer_inst_idx: u64,
+    use_operand: u16,
+    victim_register: u32,
+    pairs: @[|drv|::AdmittedPair],
+    pair_count: u64,
+    rows: @[|drv|::TargetConstraintRow],
+    row_ops: @[|pp|::RowOperand],
+    cfg_blocks: @[|pp|::CfgBlock],
+    cfg_insts: @[|pp|::CfgInst],
+    cfg_succs: @[u32],
+    visited: @mutable [bool],
+    frontier: @mutable [u32]
+) -> AdmitCandidateResult
+    requires pair_count <= pairs.length
+    requires cfg_blocks.length <= visited.length
+    requires cfg_blocks.length <= frontier.length
+{
+    transition literal_inst_idx >= insts.length || consumer_inst_idx >= insts.length {
+        true -> AdmitCandidateResult { admitted: false, action: empty_action() },
+        false -> {
+            let literal: InstRecord = insts[literal_inst_idx];
+            let consumer: InstRecord = insts[consumer_inst_idx];
+            let lookup: |drv|::AdmittedPairLookup = |drv|::admitted_pairs_for_consumer(
+                pairs,
+                pair_count,
+                consumer.sem_kind,
+                consumer.carrier,
+                use_operand,
+                literal.literal_value
+            );
+            transition !lookup.found || lookup.index >= pair_count {
+                true -> AdmitCandidateResult { admitted: false, action: empty_action() },
+                false -> {
+                    let pair: |drv|::AdmittedPair = pairs[lookup.index];
+                    let rule: |prc|::SelectedInstructionPairRule = pair.rule;
+                    let folded: |prc|::FoldImmediateResult = |prc|::pair_fold_immediate(rule, literal.literal_value);
+                    let lit_s: u64 = literal.ops_start as u64;
+                    let lit_l: u64 = literal.ops_len as u64;
+                    let producer_basic_ok: bool = folded.ok && literal.sem_kind == rule.producer && lit_l == 1u64 && lit_s < ops.length && ops[lit_s].vreg == victim_register
+                        && ops[lit_s].access == |pp|::ACCESS_DEF && literal.implicit_uses_mask == 0u64 && literal.implicit_defs_mask == 0u64 && literal.clobbers_mask == 0u64
+                        && producer_ops_admitted_loop(ops, lit_s, lit_s + 1u64, lit_s);
+                    let row_idx: u64 = pair.row_index as u64;
+                    transition !producer_basic_ok || row_idx >= rows.length {
+                        true -> AdmitCandidateResult { admitted: false, action: empty_action() },
+                        false -> {
+                            let row: |drv|::TargetConstraintRow = rows[row_idx];
+                            let victim_op: u64 = |prc|::pair_victim_operand(rule) as u64;
+                            let surv_opt: |prc|::OptionalU16 = |prc|::pair_survivor_operand(rule);
+                            let res_opt: |prc|::OptionalU16 = |prc|::pair_result_operand(rule);
+                            let r0: u64 = victim_op + 1u64;
+                            let r1: u64 = match surv_opt.some && (surv_opt.value as u64) + 1u64 > r0 {
+                                true -> (surv_opt.value as u64) + 1u64,
+                                false -> r0
+                            };
+                            let roles_needed: u64 = match res_opt.some && (res_opt.value as u64) + 1u64 > r1 {
+                                true -> (res_opt.value as u64) + 1u64,
+                                false -> r1
+                            };
+                            let con_s: u64 = consumer.ops_start as u64;
+                            let con_l: u64 = consumer.ops_len as u64;
+                            let vic_pos: u64 = con_s + victim_op;
+                            transition con_l < roles_needed || con_s > ops.length || con_l > ops.length - con_s || vic_pos >= ops.length || literal_inst_idx > U32_MAX_U64
+                                    || consumer_inst_idx > U32_MAX_U64 || lookup.index > U32_MAX_U64 {
+                                true -> AdmitCandidateResult { admitted: false, action: empty_action() },
+                                false -> {
+                                    let tail_ok: bool = tail_custody_admits(rule.operand_shape.tail, ops, con_s + roles_needed, con_s + con_l, insts, summaries);
+                                    let victim_slot: SelectedOpRecord = ops[vic_pos];
+                                    let victim_ok: bool = victim_slot.access == |pp|::ACCESS_USE && victim_slot.vreg == victim_register;
+                                    let surv_pos: u64 = con_s + (surv_opt.value as u64);
+                                    let res_pos: u64 = con_s + (res_opt.value as u64);
+                                    let surv_access_ok: bool = match surv_opt.some {
+                                        true ->
+                                            match (surv_opt.value as u64) < con_l && surv_pos < ops.length {
+                                                true -> ops[surv_pos].access == |pp|::ACCESS_USE,
+                                                false -> false
+                                            },
+                                        false -> true
+                                    };
+                                    let res_access_ok: bool = match res_opt.some {
+                                        true ->
+                                            match (res_opt.value as u64) < con_l && res_pos < ops.length {
+                                                true -> ops[res_pos].access == |pp|::ACCESS_DEF,
+                                                false -> false
+                                            },
+                                        false -> true
+                                    };
+                                    let rr: |prc|::RowRoles = |prc|::pair_rewritten_row_roles(rule);
+                                    let expected_row_ops: u64 = (
+                                        match rr.has_surviving_use {
+                                            true -> 1u64,
+                                            false -> 0u64
+                                        }
+                                    ) + (
+                                        match rr.has_scalar_def {
+                                            true -> 1u64,
+                                            false -> 0u64
+                                        }
+                                    );
+                                    let ro_s: u64 = row.ops_start as u64;
+                                    let ro_l: u64 = row.ops_len as u64;
+                                    let row_shape_ok: bool = rr.valid && ro_l == expected_row_ops && ro_s <= row_ops.length && ro_l <= row_ops.length - ro_s
+                                        && row_operands_sequential_loop(row_ops, ro_s, ro_l, 0u64);
+                                    transition !tail_ok || !victim_ok || !surv_access_ok || !res_access_ok || !row_shape_ok {
+                                        true -> AdmitCandidateResult { admitted: false, action: empty_action() },
+                                        false -> {
+                                            let surv_class_ok: bool = match rr.has_surviving_use {
+                                                true ->
+                                                    match surv_opt.some && ro_l >= 1u64 && ro_s < row_ops.length && (surv_opt.value as u64) < con_l
+                                                            && surv_pos < ops.length {
+                                                        true -> row_ops[ro_s].reg_class == ops[surv_pos].reg_class,
+                                                        false -> false
+                                                    },
+                                                false -> true
+                                            };
+                                            // `OperandSwapped`: consumer implicit uses/defs/clobbers emptiness matches row.
+                                            let swapped_eff_ok: bool = match rule.machine_effects.unit_defs == |prc|::UNIT_DEFS_OPERAND_SWAPPED {
+                                                true ->
+                                                    (consumer.implicit_uses_mask == 0u64) == row.implicit_uses_empty && (consumer.implicit_defs_mask == 0u64) == row.implicit_defs_empty
+                                                        && (consumer.clobbers_mask == 0u64) == row.clobbers_empty,
+                                                false -> true
+                                            };
+                                            let res_class_ok: bool = match !rr.has_scalar_def {
+                                                true -> true,
+                                                false ->
+                                                    match res_opt.some && ro_l >= 1u64 && ro_s + ro_l - 1u64 < row_ops.length && (res_opt.value as u64) < con_l
+                                                            && res_pos < ops.length {
+                                                        true ->
+                                                            row_ops[ro_s + ro_l - 1u64].access == |pp|::ACCESS_DEF && row_ops[ro_s + ro_l - 1u64].reg_class == ops[res_pos].reg_class,
+                                                        false -> false
+                                                    }
+                                            };
+                                            let unit_eff_ok: bool = consumer_ops_admitted_loop(rule.unit_effects, ops, con_s, con_s + con_l, con_s);
+                                            let oblig_ok: bool = |prc|::pair_admits_consumer_obligation(
+                                                rule.machine_effects,
+                                                consumer.sem_kind,
+                                                !consumer.prov_obligations_empty
+                                            );
+                                            let dead_defs_ok: bool = admits_dead_consumer_defs(rule.machine_effects.unit_defs, consumer, insts);
+                                            let swapped_defs_ok: bool = admits_swapped_condition_defs(
+                                                rule.machine_effects.unit_defs,
+                                                consumer,
+                                                ops,
+                                                cfg_blocks,
+                                                cfg_insts,
+                                                cfg_succs,
+                                                visited,
+                                                frontier
+                                            );
+                                            let decl_eff_ok: bool = literal.producer_effect_admitted && consumer.consumer_effect_admitted;
+                                            transition !surv_class_ok || !swapped_eff_ok || !res_class_ok || !unit_eff_ok || !oblig_ok || !dead_defs_ok
+                                                    || !swapped_defs_ok || !decl_eff_ok {
+                                                true -> AdmitCandidateResult { admitted: false, action: empty_action() },
+                                                false -> {
+                                                    let surviving: u32 = match surv_opt.some && (surv_opt.value as u64) < con_l && surv_pos < ops.length {
+                                                        true -> ops[surv_pos].vreg,
+                                                        false -> ops[vic_pos].vreg
+                                                    };
+                                                    let res_vreg: u32 = match rr.has_scalar_def && res_opt.some && (res_opt.value as u64) < con_l
+                                                            && res_pos < ops.length {
+                                                        true -> ops[res_pos].vreg,
+                                                        false -> 0u32
+                                                    };
+                                                    let act: LiteralFoldAction = LiteralFoldAction {
+                                                        block_index: consumer.block_index,
+                                                        literal_inst_idx: literal_inst_idx as u32,
+                                                        literal_id: literal.id,
+                                                        victim: victim_register,
+                                                        consumer_inst_idx: consumer_inst_idx as u32,
+                                                        consumer_id: consumer.id,
+                                                        surviving: surviving,
+                                                        has_result: rr.has_scalar_def,
+                                                        result_vreg: res_vreg,
+                                                        immediate: folded.value,
+                                                        immediate_constraint: row.key,
+                                                        pair_index: lookup.index as u32,
+                                                        rewritten_sem: rule.rewritten
+                                                    };
+                                                    AdmitCandidateResult { admitted: true, action: act }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `function_rewrite.rs::rewritten_consumer` (lines 112-191) 1:1.
+public machine rewritten_consumer(
+    insts: @[InstRecord],
+    ops: @[SelectedOpRecord],
+    vregs: @[VregRecord],
+    action: LiteralFoldAction,
+    pairs: @[|drv|::AdmittedPair],
+    pair_count: u64,
+    rows: @[|drv|::TargetConstraintRow],
+    row_ops: @[|pp|::RowOperand]
+) -> RewrittenConsumerResult
+    requires pair_count <= pairs.length
+{
+    let lit_idx: u64 = action.literal_inst_idx as u64;
+    let con_idx: u64 = action.consumer_inst_idx as u64;
+    transition lit_idx >= insts.length || con_idx >= insts.length {
+        true -> failed_rewrite(),
+        false -> {
+            let literal: InstRecord = insts[lit_idx];
+            let consumer: InstRecord = insts[con_idx];
+            transition literal.removed || consumer.removed || literal.id != action.literal_id || consumer.id != action.consumer_id {
+                true -> failed_rewrite(),
+                false -> {
+                    let lookup: |drv|::AdmittedPairLookup = |drv|::admitted_pairs_for_consumer_row(
+                        pairs,
+                        pair_count,
+                        consumer.sem_kind,
+                        consumer.carrier,
+                        action.immediate_constraint
+                    );
+                    transition !lookup.found || lookup.index >= pair_count {
+                        true -> failed_rewrite(),
+                        false -> {
+                            let pair: |drv|::AdmittedPair = pairs[lookup.index];
+                            let rw_kind: RewrittenKindResult = pair_rewrite_consumer(
+                                pair.rule,
+                                consumer.sem_kind,
+                                consumer.carrier,
+                                action.immediate,
+                                action.has_result,
+                                action.result_vreg,
+                                vregs
+                            );
+                            let row_idx: u64 = pair.row_index as u64;
+                            let con_s: u64 = consumer.ops_start as u64;
+                            let con_l: u64 = consumer.ops_len as u64;
+                            transition !rw_kind.ok || row_idx >= rows.length || con_s > ops.length || con_l > ops.length - con_s {
+                                true -> failed_rewrite(),
+                                false -> {
+                                    transition !consumer_ops_admitted_loop(pair.rule.unit_effects, ops, con_s, con_s + con_l, con_s) {
+                                        true -> failed_rewrite(),
+                                        false -> {
+                                            let row: |drv|::TargetConstraintRow = rows[row_idx];
+                                            let ro_s: u64 = row.ops_start as u64;
+                                            let ro_l: u64 = row.ops_len as u64;
+                                            let ro_s1: u64 = ro_s + 1u64;
+                                            transition ro_l == 0u64 || ro_l > 2u64 || ro_s >= row_ops.length || ro_l > row_ops.length - ro_s || (ro_l == 2u64
+                                                    && ro_s1 >= row_ops.length) {
+                                                true -> failed_rewrite(),
+                                                false -> {
+                                                    let ro0: |pp|::RowOperand = row_ops[ro_s];
+                                                    let op0_ok: bool = ro0.access == |pp|::ACCESS_USE || (ro0.access == |pp|::ACCESS_DEF && action.has_result);
+                                                    let op0_vreg: u32 = match ro0.access == |pp|::ACCESS_USE {
+                                                        true -> action.surviving,
+                                                        false -> action.result_vreg
+                                                    };
+                                                    transition !op0_ok {
+                                                        true -> failed_rewrite(),
+                                                        false -> {
+                                                            let op1_ok: bool = match ro_l == 2u64 && ro_s1 < row_ops.length {
+                                                                true ->
+                                                                    row_ops[ro_s1].access == |pp|::ACCESS_USE || (row_ops[ro_s1].access == |pp|::ACCESS_DEF
+                                                                        && action.has_result),
+                                                                false -> ro_l != 2u64
+                                                            };
+                                                            transition !op1_ok {
+                                                                true -> failed_rewrite(),
+                                                                false -> {
+                                                                    let op1_vreg: u32 = match ro_l == 2u64 && ro_s1 < row_ops.length {
+                                                                        true ->
+                                                                            match row_ops[ro_s1].access == |pp|::ACCESS_USE {
+                                                                                true -> action.surviving,
+                                                                                false -> action.result_vreg
+                                                                            },
+                                                                        false -> 0u32
+                                                                    };
+                                                                    let op1_acc: u8 = match ro_l == 2u64 && ro_s1 < row_ops.length {
+                                                                        true -> row_ops[ro_s1].access,
+                                                                        false -> 0u8
+                                                                    };
+                                                                    let op1_cls: u16 = match ro_l == 2u64 && ro_s1 < row_ops.length {
+                                                                        true -> row_ops[ro_s1].reg_class,
+                                                                        false -> 0u16
+                                                                    };
+                                                                    let merged_ops: u16 = match (literal.prov_op_count as u64) + (consumer.prov_op_count as u64) <= 65535u64 {
+                                                                        true -> literal.prov_op_count + consumer.prov_op_count,
+                                                                        false -> 65535u16
+                                                                    };
+                                                                    let merged_work: u16 = match (literal.prov_work_count as u64) + (consumer.prov_work_count as u64) <= 65535u64 {
+                                                                        true -> literal.prov_work_count + consumer.prov_work_count,
+                                                                        false -> 65535u16
+                                                                    };
+                                                                    RewrittenConsumerResult {
+                                                                        ok: true,
+                                                                        rewritten_sem: rw_kind.rewritten_sem,
+                                                                        immediate: rw_kind.immediate,
+                                                                        constraint_key: action.immediate_constraint,
+                                                                        new_op_count: ro_l as u16,
+                                                                        op0_vreg: op0_vreg,
+                                                                        op0_access: ro0.access,
+                                                                        op0_class: ro0.reg_class,
+                                                                        op1_vreg: op1_vreg,
+                                                                        op1_access: op1_acc,
+                                                                        op1_class: op1_cls,
+                                                                        merged_prov_op_count: merged_ops,
+                                                                        merged_prov_work_count: merged_work
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine actions_has_consumer_loop(
+    actions: @[LiteralFoldAction],
+    count: u64,
+    consumer_id: u32,
+    idx: u64
+) -> bool
+    requires count <= actions.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> false,
+        false -> {
+            transition actions[idx].consumer_id == consumer_id {
+                true -> true,
+                false -> actions_has_consumer_loop(actions, count, consumer_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_inst_in_block_loop(
+    insts: @[InstRecord],
+    block_index: u32,
+    inst_index_in_block: u32,
+    idx: u64
+) -> OptionalU32
+    requires idx <= insts.length
+    terminates by insts.length - idx
+{
+    transition idx >= insts.length {
+        true -> OptionalU32 { some: false, value: 0u32 },
+        false -> {
+            let inst: InstRecord = insts[idx];
+            transition !inst.removed && inst.block_index == block_index && inst.inst_index_in_block == inst_index_in_block && idx <= U32_MAX_U64 {
+                true -> OptionalU32 { some: true, value: idx as u32 },
+                false -> find_inst_in_block_loop(insts, block_index, inst_index_in_block, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine derive_actions_loop(
+    insts: @[InstRecord],
+    ops: @[SelectedOpRecord],
+    vregs: @[VregRecord],
+    summaries: @[|ar|::RegUseSummary],
+    pairs: @[|drv|::AdmittedPair],
+    pair_count: u64,
+    rows: @[|drv|::TargetConstraintRow],
+    row_ops: @[|pp|::RowOperand],
+    cfg_blocks: @[|pp|::CfgBlock],
+    cfg_insts: @[|pp|::CfgInst],
+    cfg_succs: @[u32],
+    visited: @mutable [bool],
+    frontier: @mutable [u32],
+    idx: u64,
+    out_actions: @mutable [LiteralFoldAction],
+    out_count: u64
+) -> DeriveActionsResult
+    requires idx <= insts.length
+    requires pair_count <= pairs.length
+    requires out_count <= out_actions.length
+    requires cfg_blocks.length <= visited.length
+    requires cfg_blocks.length <= frontier.length
+    terminates by insts.length - idx
+{
+    transition idx >= insts.length {
+        true -> DeriveActionsResult { count: out_count, truncated: false },
+        false -> {
+            let literal: InstRecord = insts[idx];
+            let is_candidate_lit: bool = !literal.removed && literal.sem_kind == |prc|::SEM_MATERIALIZE_I64 && literal.literal_fits_u64;
+            transition !is_candidate_lit {
+                true ->
+                    derive_actions_loop(
+                        insts,
+                        ops,
+                        vregs,
+                        summaries,
+                        pairs,
+                        pair_count,
+                        rows,
+                        row_ops,
+                        cfg_blocks,
+                        cfg_insts,
+                        cfg_succs,
+                        visited,
+                        frontier,
+                        idx + 1u64,
+                        out_actions,
+                        out_count
+                    ),
+                false -> {
+                    let vic: OptionalU32 = producer_victim(literal, ops);
+                    let prod_ok: bool = vic.some && producer_record_admits(literal) && register_admits(vregs, literal, vic.value);
+                    transition !prod_ok {
+                        true ->
+                            derive_actions_loop(
+                                insts,
+                                ops,
+                                vregs,
+                                summaries,
+                                pairs,
+                                pair_count,
+                                rows,
+                                row_ops,
+                                cfg_blocks,
+                                cfg_insts,
+                                cfg_succs,
+                                visited,
+                                frontier,
+                                idx + 1u64,
+                                out_actions,
+                                out_count
+                            ),
+                        false -> {
+                            let site: |ar|::SoleUseResult = |ar|::sole_use(summaries, literal.block_index, literal.inst_index_in_block, vic.value);
+                            transition !site.found {
+                                true ->
+                                    derive_actions_loop(
+                                        insts,
+                                        ops,
+                                        vregs,
+                                        summaries,
+                                        pairs,
+                                        pair_count,
+                                        rows,
+                                        row_ops,
+                                        cfg_blocks,
+                                        cfg_insts,
+                                        cfg_succs,
+                                        visited,
+                                        frontier,
+                                        idx + 1u64,
+                                        out_actions,
+                                        out_count
+                                    ),
+                                false -> {
+                                    let con_loc: OptionalU32 = find_inst_in_block_loop(insts, literal.block_index, site.consumer_index, 0u64);
+                                    let con_idx: u64 = con_loc.value as u64;
+                                    transition !con_loc.some || con_idx >= insts.length {
+                                        true ->
+                                            derive_actions_loop(
+                                                insts,
+                                                ops,
+                                                vregs,
+                                                summaries,
+                                                pairs,
+                                                pair_count,
+                                                rows,
+                                                row_ops,
+                                                cfg_blocks,
+                                                cfg_insts,
+                                                cfg_succs,
+                                                visited,
+                                                frontier,
+                                                idx + 1u64,
+                                                out_actions,
+                                                out_count
+                                            ),
+                                        false -> {
+                                            let dup: bool = actions_has_consumer_loop(out_actions, out_count, insts[con_idx].id, 0u64);
+                                            transition dup {
+                                                true ->
+                                                    derive_actions_loop(
+                                                        insts,
+                                                        ops,
+                                                        vregs,
+                                                        summaries,
+                                                        pairs,
+                                                        pair_count,
+                                                        rows,
+                                                        row_ops,
+                                                        cfg_blocks,
+                                                        cfg_insts,
+                                                        cfg_succs,
+                                                        visited,
+                                                        frontier,
+                                                        idx + 1u64,
+                                                        out_actions,
+                                                        out_count
+                                                    ),
+                                                false -> {
+                                                    let cand: AdmitCandidateResult = admit_candidate(
+                                                        insts,
+                                                        ops,
+                                                        vregs,
+                                                        summaries,
+                                                        idx,
+                                                        con_idx,
+                                                        site.operand,
+                                                        vic.value,
+                                                        pairs,
+                                                        pair_count,
+                                                        rows,
+                                                        row_ops,
+                                                        cfg_blocks,
+                                                        cfg_insts,
+                                                        cfg_succs,
+                                                        visited,
+                                                        frontier
+                                                    );
+                                                    let rw_ok: bool = match cand.admitted {
+                                                        true -> rewritten_consumer(insts, ops, vregs, cand.action, pairs, pair_count, rows, row_ops).ok,
+                                                        false -> false
+                                                    };
+                                                    transition !rw_ok {
+                                                        true ->
+                                                            derive_actions_loop(
+                                                                insts,
+                                                                ops,
+                                                                vregs,
+                                                                summaries,
+                                                                pairs,
+                                                                pair_count,
+                                                                rows,
+                                                                row_ops,
+                                                                cfg_blocks,
+                                                                cfg_insts,
+                                                                cfg_succs,
+                                                                visited,
+                                                                frontier,
+                                                                idx + 1u64,
+                                                                out_actions,
+                                                                out_count
+                                                            ),
+                                                        false -> {
+                                                            transition out_count >= out_actions.length {
+                                                                true -> DeriveActionsResult { count: out_count, truncated: true },
+                                                                false -> {
+                                                                    out_actions[out_count] = cand.action;
+                                                                    derive_actions_loop(
+                                                                        insts,
+                                                                        ops,
+                                                                        vregs,
+                                                                        summaries,
+                                                                        pairs,
+                                                                        pair_count,
+                                                                        rows,
+                                                                        row_ops,
+                                                                        cfg_blocks,
+                                                                        cfg_insts,
+                                                                        cfg_succs,
+                                                                        visited,
+                                                                        frontier,
+                                                                        idx + 1u64,
+                                                                        out_actions,
+                                                                        out_count + 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `actions.rs::derive_actions` (lines 185-240) 1:1.
+public machine derive_actions(
+    insts: @[InstRecord],
+    ops: @[SelectedOpRecord],
+    vregs: @[VregRecord],
+    summaries: @[|ar|::RegUseSummary],
+    pairs: @[|drv|::AdmittedPair],
+    pair_count: u64,
+    rows: @[|drv|::TargetConstraintRow],
+    row_ops: @[|pp|::RowOperand],
+    cfg_blocks: @[|pp|::CfgBlock],
+    cfg_insts: @[|pp|::CfgInst],
+    cfg_succs: @[u32],
+    visited: @mutable [bool],
+    frontier: @mutable [u32],
+    out_actions: @mutable [LiteralFoldAction]
+) -> DeriveActionsResult {
+    transition pair_count > pairs.length || cfg_blocks.length > visited.length || cfg_blocks.length > frontier.length {
+        true -> DeriveActionsResult { count: 0u64, truncated: true },
+        false ->
+            derive_actions_loop(
+                insts,
+                ops,
+                vregs,
+                summaries,
+                pairs,
+                pair_count,
+                rows,
+                row_ops,
+                cfg_blocks,
+                cfg_insts,
+                cfg_succs,
+                visited,
+                frontier,
+                0u64,
+                out_actions,
+                0u64
+            )
+    }
+}
+
+// Insertion sort for strictly ascending unique u32 IDs (fails on duplicate).
+machine insert_sorted_unique_u32_shift(
+    buf: @mutable [u32],
+    cur_len: u64,
+    pos: u64,
+    val: u32
+)
+    requires cur_len < buf.length && pos <= cur_len
+    terminates by cur_len - pos
+{
+    transition pos >= cur_len {
+        true -> {
+            buf[cur_len] = val;
+        },
+        false -> {
+            let cur_val: u32 = buf[pos];
+            buf[pos] = val;
+            insert_sorted_unique_u32_shift(buf, cur_len, pos + 1u64, cur_val)
+        }
+    }
+}
+
+machine insert_sorted_unique_u32_find(
+    buf: @mutable [u32],
+    cur_len: u64,
+    val: u32,
+    idx: u64
+) -> bool
+    requires cur_len < buf.length && idx <= cur_len
+    terminates by cur_len - idx
+{
+    transition idx >= cur_len {
+        true -> {
+            buf[cur_len] = val;
+            true
+        },
+        false -> {
+            let cur: u32 = buf[idx];
+            transition cur == val {
+                true -> false,
+                false -> {
+                    transition cur > val {
+                        true -> {
+                            insert_sorted_unique_u32_shift(buf, cur_len, idx, val);
+                            true
+                        },
+                        false -> insert_sorted_unique_u32_find(buf, cur_len, val, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine maybe_write_second_op(
+    ops: @mutable [SelectedOpRecord],
+    con_s: u64,
+    new_l: u64,
+    vreg: u32,
+    access: u8,
+    reg_class: u16
+) {
+    transition new_l == 2u64 && con_s <= U32_MAX_U64 {
+        true -> {
+            let idx1: u64 = con_s + 1u64;
+            transition idx1 < ops.length {
+                true -> {
+                    ops[idx1].operand = 1u16;
+                    ops[idx1].vreg = vreg;
+                    ops[idx1].access = access;
+                    ops[idx1].reg_class = reg_class;
+                    ops[idx1].has_fixed_view = false;
+                    ops[idx1].has_tied_to = false;
+                    ops[idx1].early_clobber = false;
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+// Applies each action: rewrites consumer in-place, marks literal and victim removed,
+// and records sorted removed instruction IDs and victim vreg IDs.
+machine apply_actions_rewrite_loop(
+    insts: @mutable [InstRecord],
+    ops: @mutable [SelectedOpRecord],
+    vregs: @mutable [VregRecord],
+    actions: @[LiteralFoldAction],
+    action_count: u64,
+    pairs: @[|drv|::AdmittedPair],
+    pair_count: u64,
+    rows: @[|drv|::TargetConstraintRow],
+    row_ops: @[|pp|::RowOperand],
+    removed_insts_sorted: @mutable [u32],
+    removed_vregs_sorted: @mutable [u32],
+    idx: u64
+) -> bool
+    requires action_count <= actions.length
+    requires action_count <= removed_insts_sorted.length
+    requires action_count <= removed_vregs_sorted.length
+    requires pair_count <= pairs.length
+    requires idx <= action_count
+    terminates by action_count - idx
+{
+    transition idx >= action_count {
+        true -> true,
+        false -> {
+            let act: LiteralFoldAction = actions[idx];
+            let rw: RewrittenConsumerResult = rewritten_consumer(insts, ops, vregs, act, pairs, pair_count, rows, row_ops);
+            let lit_idx: u64 = act.literal_inst_idx as u64;
+            let con_idx: u64 = act.consumer_inst_idx as u64;
+            let vic_idx: u64 = act.victim as u64;
+            transition !rw.ok || lit_idx >= insts.length || con_idx >= insts.length || vic_idx >= vregs.length {
+                true -> false,
+                false -> {
+                    let con_s: u64 = insts[con_idx].ops_start as u64;
+                    let new_l: u64 = rw.new_op_count as u64;
+                    transition new_l == 0u64 || new_l > 2u64 || con_s >= ops.length || new_l > ops.length - con_s || vregs[vic_idx].id != act.victim {
+                        true -> false,
+                        false -> {
+                            let ok_i: bool = insert_sorted_unique_u32_find(removed_insts_sorted, idx, act.literal_id, 0u64);
+                            let ok_v: bool = insert_sorted_unique_u32_find(removed_vregs_sorted, idx, act.victim, 0u64);
+                            transition !ok_i || !ok_v {
+                                true -> false,
+                                false -> {
+                                    // Rewrite consumer in-place.
+                                    insts[con_idx].sem_kind = rw.rewritten_sem;
+                                    insts[con_idx].literal_value = rw.immediate;
+                                    insts[con_idx].constraint_key = rw.constraint_key;
+                                    insts[con_idx].ops_len = new_l as u32;
+                                    insts[con_idx].prov_op_count = rw.merged_prov_op_count;
+                                    insts[con_idx].prov_work_count = rw.merged_prov_work_count;
+                                    ops[con_s].operand = 0u16;
+                                    ops[con_s].vreg = rw.op0_vreg;
+                                    ops[con_s].access = rw.op0_access;
+                                    ops[con_s].reg_class = rw.op0_class;
+                                    ops[con_s].has_fixed_view = false;
+                                    ops[con_s].has_tied_to = false;
+                                    ops[con_s].early_clobber = false;
+                                    maybe_write_second_op(ops, con_s, new_l, rw.op1_vreg, rw.op1_access, rw.op1_class);
+                                    // Mark folded literal instruction and victim register removed.
+                                    insts[lit_idx].removed = true;
+                                    vregs[vic_idx].removed = true;
+                                    apply_actions_rewrite_loop(
+                                        insts,
+                                        ops,
+                                        vregs,
+                                        actions,
+                                        action_count,
+                                        pairs,
+                                        pair_count,
+                                        rows,
+                                        row_ops,
+                                        removed_insts_sorted,
+                                        removed_vregs_sorted,
+                                        idx + 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Counts removed literals strictly before `settlement.instruction_index` in `settlement.block_index`.
+machine count_removed_before_in_block(
+    insts: @[InstRecord],
+    block_index: u32,
+    inst_index: u32,
+    idx: u64,
+    acc: u32
+) -> u32
+    requires idx <= insts.length
+    terminates by insts.length - idx
+{
+    transition idx >= insts.length {
+        true -> acc,
+        false -> {
+            let inst: InstRecord = insts[idx];
+            let hit: bool = inst.removed && inst.block_index == block_index && inst.inst_index_in_block < inst_index;
+            let next_acc: u32 = match hit && acc < 4294967295u32 {
+                true -> acc + 1u32,
+                false -> acc
+            };
+            count_removed_before_in_block(insts, block_index, inst_index, idx + 1u64, next_acc)
+        }
+    }
+}
+
+machine shift_settlements_loop(
+    insts: @[InstRecord],
+    settlements: @mutable [BoundarySettlement],
+    idx: u64
+) -> bool
+    requires idx <= settlements.length
+    terminates by settlements.length - idx
+{
+    transition idx >= settlements.length {
+        true -> true,
+        false -> {
+            let st: BoundarySettlement = settlements[idx];
+            let shift: u32 = count_removed_before_in_block(insts, st.block_index, st.instruction_index, 0u64, 0u32);
+            transition shift > st.instruction_index {
+                true -> false,
+                false -> {
+                    settlements[idx].instruction_index = st.instruction_index - shift;
+                    shift_settlements_loop(insts, settlements, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine redensify_ops_range_loop(
+    ops: @mutable [SelectedOpRecord],
+    start: u64,
+    end: u64,
+    idx: u64,
+    removed_vregs: @[u32]
+) -> bool
+    requires start <= idx && idx <= end && end <= ops.length
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> true,
+        false -> {
+            let res: |ar|::LowerIdResult = |ar|::lower_id_sorted(ops[idx].vreg, removed_vregs);
+            transition !res.ok {
+                true -> false,
+                false -> {
+                    ops[idx].vreg = res.value;
+                    redensify_ops_range_loop(ops, start, end, idx + 1u64, removed_vregs)
+                }
+            }
+        }
+    }
+}
+
+machine redensify_insts_loop(
+    insts: @mutable [InstRecord],
+    ops: @mutable [SelectedOpRecord],
+    removed_insts: @[u32],
+    removed_vregs: @[u32],
+    idx: u64
+) -> bool
+    requires idx <= insts.length
+    terminates by insts.length - idx
+{
+    transition idx >= insts.length {
+        true -> true,
+        false -> {
+            transition insts[idx].removed {
+                true -> redensify_insts_loop(insts, ops, removed_insts, removed_vregs, idx + 1u64),
+                false -> {
+                    let lid: |ar|::LowerIdResult = |ar|::lower_id_sorted(insts[idx].id, removed_insts);
+                    let s: u64 = insts[idx].ops_start as u64;
+                    let l: u64 = insts[idx].ops_len as u64;
+                    transition !lid.ok || s > ops.length || l > ops.length - s {
+                        true -> false,
+                        false -> {
+                            insts[idx].id = lid.value;
+                            let ops_ok: bool = redensify_ops_range_loop(ops, s, s + l, s, removed_vregs);
+                            transition !ops_ok {
+                                true -> false,
+                                false -> redensify_insts_loop(insts, ops, removed_insts, removed_vregs, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine redensify_vregs_loop(
+    vregs: @mutable [VregRecord],
+    removed_insts: @[u32],
+    removed_vregs: @[u32],
+    idx: u64
+) -> bool
+    requires idx <= vregs.length
+    terminates by vregs.length - idx
+{
+    transition idx >= vregs.length {
+        true -> true,
+        false -> {
+            transition vregs[idx].removed {
+                true -> redensify_vregs_loop(vregs, removed_insts, removed_vregs, idx + 1u64),
+                false -> {
+                    let lid: |ar|::LowerIdResult = |ar|::lower_id_sorted(vregs[idx].id, removed_vregs);
+                    transition !lid.ok {
+                        true -> false,
+                        false -> {
+                            vregs[idx].id = lid.value;
+                            transition vregs[idx].is_instruction_result || vregs[idx].is_spill_address {
+                                false -> redensify_vregs_loop(vregs, removed_insts, removed_vregs, idx + 1u64),
+                                true -> {
+                                    let li: |ar|::LowerIdResult = |ar|::lower_id_sorted(vregs[idx].origin_instruction, removed_insts);
+                                    transition !li.ok {
+                                        true -> false,
+                                        false -> {
+                                            vregs[idx].origin_instruction = li.value;
+                                            transition vregs[idx].is_spill_address {
+                                                false -> redensify_vregs_loop(vregs, removed_insts, removed_vregs, idx + 1u64),
+                                                true -> {
+                                                    let ls: |ar|::LowerIdResult = |ar|::lower_id_sorted(vregs[idx].spill_subject, removed_vregs);
+                                                    transition !ls.ok {
+                                                        true -> false,
+                                                        false -> {
+                                                            vregs[idx].spill_subject = ls.value;
+                                                            redensify_vregs_loop(vregs, removed_insts, removed_vregs, idx + 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `function_rewrite.rs::apply_actions` + `redensify` end-to-end.
+public machine apply_actions(
+    insts: @mutable [InstRecord],
+    ops: @mutable [SelectedOpRecord],
+    vregs: @mutable [VregRecord],
+    settlements: @mutable [BoundarySettlement],
+    spill_slot_vregs: @mutable [u32],
+    actions: @[LiteralFoldAction],
+    action_count: u64,
+    pairs: @[|drv|::AdmittedPair],
+    pair_count: u64,
+    rows: @[|drv|::TargetConstraintRow],
+    row_ops: @[|pp|::RowOperand],
+    removed_insts_scratch: @mutable [u32],
+    removed_vregs_scratch: @mutable [u32]
+) -> ApplyActionsResult {
+    transition action_count > actions.length || action_count > removed_insts_scratch.length || action_count > removed_vregs_scratch.length || pair_count > pairs.length {
+        true -> ApplyActionsResult {
+                ok: false,
+                rewritten_count: 0u64,
+                removed_inst_count: 0u64,
+                removed_vreg_count: 0u64
+            },
+        false -> {
+            let rw_ok: bool = apply_actions_rewrite_loop(
+                insts,
+                ops,
+                vregs,
+                actions,
+                action_count,
+                pairs,
+                pair_count,
+                rows,
+                row_ops,
+                removed_insts_scratch,
+                removed_vregs_scratch,
+                0u64
+            );
+            transition !rw_ok {
+                true -> ApplyActionsResult {
+                        ok: false,
+                        rewritten_count: 0u64,
+                        removed_inst_count: 0u64,
+                        removed_vreg_count: 0u64
+                    },
+                false -> {
+                    let st_ok: bool = shift_settlements_loop(insts, settlements, 0u64);
+                    let ri_slice: @[u32] = @removed_insts_scratch[0u64..action_count];
+                    let rv_slice: @[u32] = @removed_vregs_scratch[0u64..action_count];
+                    let inst_ok: bool = redensify_insts_loop(insts, ops, ri_slice, rv_slice, 0u64);
+                    let vreg_ok: bool = redensify_vregs_loop(vregs, ri_slice, rv_slice, 0u64);
+                    let spill_ok: bool = |ar|::redensify_spill_vregs(spill_slot_vregs, rv_slice);
+                    transition !st_ok || !inst_ok || !vreg_ok || !spill_ok {
+                        true -> ApplyActionsResult {
+                                ok: false,
+                                rewritten_count: 0u64,
+                                removed_inst_count: 0u64,
+                                removed_vreg_count: 0u64
+                            },
+                        false ->
+                            ApplyActionsResult {
+                                ok: true,
+                                rewritten_count: action_count,
+                                removed_inst_count: action_count,
+                                removed_vreg_count: action_count
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
