@@ -36,6 +36,8 @@ use {interpreter_calls_and_components}/boundary_completion.omg as calls_comp;
 use {interpreter_calls_and_components}/component_dispatch.omg as comp_disp;
 use {interpreter_calls_and_components}/component_arguments.omg as comp_args;
 use {interpreter_memory_extents}/extent.omg as mext;
+use {interpreter_memory_primitives}/storage_access.omg as mprim_acc;
+use {interpreter_memory_references}/origin_backings.omg as mref_ob;
 use {interpreter_memory_references}/placed.omg as mref_placed;
 use {interpreter_memory_storage}/byte_sequence_binding.omg as mstor_bsb;
 use {interpreter_memory_storage}/element_views_representation.omg as mstor_evr;
@@ -1227,4 +1229,32 @@ public machine test_embedding_boundary_subsystem_entrypoints_wiring()
         128u64
     );
     assert_true(bad.status == |admit|::ADMISSION_ERR_EMBEDDING_BOUNDARY_SUBSYSTEM);
+}
+
+public machine test_memory_primitives_providers_and_references_wiring()
+    satisfies InterpreterFacadeTests::run
+    crashes? Trap
+{
+    let ok: |memrec|::MemoryPrimitivesProvidersRefsOutcome = |memrec|::verify_memory_primitives_providers_and_references(
+        13u64,
+        8u64,
+        |mprim_acc|::ORD_ACQUIRE,
+        4660u64,
+        |mref_ob|::ACCESS_MUTABLE_BORROW,
+        |mref_ob|::ACCESS_SHARED_BORROW,
+        16u64
+    );
+    assert_true(ok.status == |memrec|::MEMORY_OK && ok.aligned_offset == 16u64 && ok.encoded_lsb == 52u8 && ok.ranges_intersect && ok.access_covered);
+
+    // Negative twin: release ordering is invalid for atomic load -> fails closed.
+    let bad: |memrec|::MemoryPrimitivesProvidersRefsOutcome = |memrec|::verify_memory_primitives_providers_and_references(
+        13u64,
+        8u64,
+        |mprim_acc|::ORD_RELEASE,
+        4660u64,
+        |mref_ob|::ACCESS_MUTABLE_BORROW,
+        |mref_ob|::ACCESS_SHARED_BORROW,
+        16u64
+    );
+    assert_true(bad.status == |memrec|::MEMORY_ERR_PRIMITIVES_PROVIDERS_OR_REFS);
 }

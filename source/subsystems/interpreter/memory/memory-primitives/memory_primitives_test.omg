@@ -1,3 +1,6 @@
+use memory_primitives_entrypoints.omg as mpe;
+use overlay.omg as ovl;
+use primitive_storage_operations.omg as pops;
 use sorted_id_tables.omg as sid;
 use storage_addresses.omg as sa;
 use guest_memory.omg as gm;
@@ -1053,4 +1056,63 @@ public machine test_storage_address_alignment_and_admission()
     assert_true(!enc_fail.ok);
     let enc_forced: |sa|::EncodeResult = |sa|::encode_borrowed_storage_address(|sa|::ACCESS_MUTABLE_BORROW, true, ep_ok, true, 1u64, @ep_coords[..]);
     assert_true(enc_forced.ok && (enc_forced.bits % 2u64) == 1u64);
+}
+
+public machine test_wired_all_memory_primitives_entrypoints()
+    satisfies InterpreterMemoryPrimitivesTests::run
+    crashes? Trap
+{
+    let places: [u64; 3] = [10u64, 20u64, 30u64];
+    assert_true(|mpe|::mp_contains_sorted_place(@places[..], 3u64, 20u64));
+    assert_true(!|mpe|::mp_contains_sorted_place(@places[..], 3u64, 25u64));
+    assert_true(|mpe|::mp_bit_mask_u64(8u8).valid && |mpe|::mp_bit_mask_u64(8u8).mask == 255u64);
+    assert_true(|mpe|::mp_align_up_u64(13u64, 8u64) == 16u64);
+    assert_true(|mpe|::mp_overlay_scalar_bit_width(|ovl|::OVERLAY_SCALAR_U32) == 32u8);
+    assert_true(|mpe|::mp_reference_storage_byte_width(|ovl|::OVERLAY_SCALAR_U64) == 8u64);
+    assert_true(|mpe|::mp_validate_primitive_loan_access(true, true, true, true, true, 0u8, false, 1u8) == 0u8);
+
+    let est_ok: |pops|::PrimitiveEstablishInput = |pops|::PrimitiveEstablishInput {
+        has_structural_result: true,
+        local_type_matches_result: true,
+        producer_matches_operation: true,
+        place_already_occupied: false,
+        shape_is_primitive_scalar: true,
+        scalar_matches_expected: true,
+        scalar_belongs_to_type: true,
+        has_restriction: false,
+        scalar_satisfies_restriction: true
+    };
+    assert_true(|mpe|::mp_validate_primitive_establishment(est_ok) == 0u8);
+    mutable est_bad: |pops|::PrimitiveEstablishInput = est_ok;
+    est_bad.place_already_occupied = true;
+    assert_true(|mpe|::mp_validate_primitive_establishment(est_bad) != 0u8);
+
+    assert_true(|mpe|::mp_runtime_projection_context_new().scalar_count == 0u64);
+    let rows: [|sid|::SortedMapEntry; 2] = [
+        |sid|::SortedMapEntry { key: 1u64, value: 100u64 },
+        |sid|::SortedMapEntry { key: 5u64, value: 500u64 }
+    ];
+    let hit: |sid|::LookupResult = |mpe|::mp_sorted_map_get(@rows[..], 2u64, 5u64);
+    assert_true(hit.found && hit.value == 500u64);
+    assert_true(|mpe|::mp_ordering_valid_for_load(|acc|::ORD_ACQUIRE));
+    assert_true(!|mpe|::mp_ordering_valid_for_load(|acc|::ORD_RELEASE));
+
+    let no_coords: [|sa|::Coordinate; 0] = [];
+    let ra: |sa|::ByteAddressRange = |sa|::ByteAddressRange {
+        namespace: 0u64,
+        root: 1u64,
+        path_start: 0u64,
+        path_len: 0u64,
+        start: 0u64,
+        end: 8u64
+    };
+    let rb: |sa|::ByteAddressRange = |sa|::ByteAddressRange {
+        namespace: 0u64,
+        root: 1u64,
+        path_start: 0u64,
+        path_len: 0u64,
+        start: 4u64,
+        end: 12u64
+    };
+    assert_true(|mpe|::mp_byte_ranges_intersect(ra, @no_coords[..], rb, @no_coords[..]));
 }

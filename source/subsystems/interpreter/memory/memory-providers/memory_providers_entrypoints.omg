@@ -1,0 +1,81 @@
+// Package facade wiring all 8 canonical `interpreter_memory_providers` modules:
+// - `entry_supply`
+// - `lifecycle`
+// - `profiles`
+// - `provider_backing`
+// - `provider_storage`
+// - `resident_fields`
+// - `runs`
+// - `value_image_codec`
+
+use entry_supply.omg as es;
+use lifecycle.omg as lc;
+use profiles.omg as prof;
+use provider_backing.omg as pb;
+use provider_storage.omg as ps;
+use resident_fields.omg as rf;
+use runs.omg;
+use value_image_codec.omg as vi;
+
+public machine mprov_ranges_intersect(
+    left_start: u64,
+    left_end: u64,
+    right_start: u64,
+    right_end: u64
+) -> bool {
+    |es|::ranges_overlap(left_start, left_end, right_start, right_end)
+}
+
+public machine mprov_empty_transported_table(
+) -> |lc|::TransportedClaimTable {
+    |lc|::empty_transported_table()
+}
+
+public machine mprov_bindings_equal(
+    left: |ps|::ProviderStorageBinding,
+    right: |ps|::ProviderStorageBinding
+) -> bool {
+    |prof|::bindings_equal(left, right)
+}
+
+public machine mprov_new_backing(
+    allocation_id: u64,
+    len: u64,
+    initial: [u8; 16]
+) -> |pb|::BackingState
+    requires len <= |pb|::MAX_BACKING_BYTES
+{
+    |pb|::new_backing(allocation_id, len, initial)
+}
+
+public machine mprov_validate_replacement_receipts_sorted(
+    projected: @[|ps|::ProjectedClaimRow],
+    projected_count: u64,
+    receipts: @[|ps|::CompletionReceiptRow],
+    receipt_count: u64
+) -> bool
+    requires projected_count <= projected.length && receipt_count <= receipts.length
+{
+    |ps|::validate_replacement_receipts_sorted(projected, projected_count, receipts, receipt_count)
+}
+
+public machine mprov_check_complete_stable_read_supply(
+    regions: [|prof|::ResourceRegion; 8],
+    region_count: u64,
+    required_bytes: u64
+) -> bool {
+    |rf|::check_complete_stable_read_supply(regions, region_count, required_bytes)
+}
+
+public machine mprov_empty_run_descriptor(
+) -> |runs|::RunDescriptor {
+    |runs|::empty_run_descriptor()
+}
+
+public machine mprov_encode_scalar_bytes(
+    bits: u64,
+    width: u64,
+    little_endian: bool
+) -> |vi|::EncodedScalarBytes {
+    |vi|::encode_scalar_bytes(bits, width, little_endian)
+}

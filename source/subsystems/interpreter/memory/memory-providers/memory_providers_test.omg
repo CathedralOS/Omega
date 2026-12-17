@@ -2,6 +2,8 @@
 // read/write/retire, single-lookup liveness + prepare_view admission, and
 // carrier layout / little-endian & big-endian scalar value-image codecs.
 
+use memory_providers_entrypoints.omg as mprove;
+use profiles.omg as prof;
 use provider_backing.omg as pb;
 use provider_storage.omg as ps;
 use value_image_codec.omg as vi;
@@ -171,4 +173,55 @@ public machine test_replacement_receipt_sorted_validation()
     assert_true(!|ps|::validate_replacement_receipts_sorted(@projected[..], 2u64, @matching_receipts[..], 1u64));
     assert_true(!|ps|::validate_replacement_receipts_sorted(@projected[..], 2u64, @wrong_argument_receipts[..], 2u64));
     assert_true(!|ps|::validate_replacement_receipts_sorted(@projected[..], 2u64, @wrong_path_receipts[..], 2u64));
+}
+
+public machine test_wired_all_memory_providers_entrypoints()
+    satisfies InterpreterMemoryProvidersTests::run
+    crashes? Trap
+{
+    assert_true(|mprove|::mprov_ranges_intersect(0u64, 8u64, 4u64, 12u64));
+    assert_true(!|mprove|::mprov_ranges_intersect(0u64, 4u64, 4u64, 8u64));
+    assert_true(|mprove|::mprov_empty_transported_table().count == 0u64);
+
+    let b1: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding {
+        allocation_slot: 1u64,
+        offset: 0u64,
+        length: 16u64,
+        has_resident: false,
+        resident_slot: 0u64
+    };
+    let b2: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding {
+        allocation_slot: 1u64,
+        offset: 0u64,
+        length: 32u64,
+        has_resident: false,
+        resident_slot: 0u64
+    };
+    assert_true(|mprove|::mprov_bindings_equal(b1, b1));
+    assert_true(!|mprove|::mprov_bindings_equal(b1, b2));
+
+    let backing: |pb|::BackingState = |mprove|::mprov_new_backing(7u64, 8u64, |pb|::zero_bytes16());
+    assert_true(backing.allocation_id == 7u64 && backing.len == 8u64);
+
+    let no_proj: [|ps|::ProjectedClaimRow; 0] = [];
+    let no_rcpt: [|ps|::CompletionReceiptRow; 0] = [];
+    assert_true(|mprove|::mprov_validate_replacement_receipts_sorted(@no_proj[..], 0u64, @no_rcpt[..], 0u64));
+
+    let empty_reg: |prof|::ResourceRegion = |prof|::ResourceRegion { .. };
+    let regs: [|prof|::ResourceRegion; 8] = [
+        empty_reg,
+        empty_reg,
+        empty_reg,
+        empty_reg,
+        empty_reg,
+        empty_reg,
+        empty_reg,
+        empty_reg
+    ];
+    assert_true(|mprove|::mprov_check_complete_stable_read_supply(regs, 0u64, 0u64));
+    assert_true(!|mprove|::mprov_check_complete_stable_read_supply(regs, 0u64, 8u64));
+
+    assert_true(|mprove|::mprov_empty_run_descriptor().length == 0u64);
+    let enc: |vi|::EncodedScalarBytes = |mprove|::mprov_encode_scalar_bytes(4660u64, 2u64, true);
+    assert_true(enc.ok && enc.bytes[0u64] == 52u8 && enc.bytes[1u64] == 18u8);
 }
