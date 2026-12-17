@@ -1,0 +1,1903 @@
+// Plain, mutual, generic, and value-indexed native inductive family descriptors,
+// validation, declaration layouts, de Bruijn branch indexing, and term builders
+// over the flat `TermNode` arena.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
+// inductive/{plain_data.rs, indexed_data.rs}` 1:1 with zero heap allocation.
+
+use term/levels.omg as lv;
+use term/terms_and_whnf.omg as tw;
+
+// PlainField variants matching `plain_data.rs::PlainField`.
+public const PLAIN_FIELD_RECURSIVE: u8 = 0u8;
+public const PLAIN_FIELD_MEMBER: u8 = 1u8;
+public const PLAIN_FIELD_PAYLOAD: u8 = 2u8;
+public const PLAIN_FIELD_FUNCTION: u8 = 3u8;
+
+// GenericPlainField variants matching `plain_data.rs::GenericPlainField`.
+public const GENERIC_FIELD_RECURSIVE: u8 = 0u8;
+public const GENERIC_FIELD_PARAMETER: u8 = 1u8;
+public const GENERIC_FIELD_CLOSED: u8 = 2u8;
+
+// Validation status codes for plain and generic inductive blocks.
+public const PLAIN_DATA_OK: u8 = 0u8;
+public const PLAIN_DATA_ERR_EMPTY_BLOCK: u8 = 1u8;
+public const PLAIN_DATA_ERR_EMPTY_MEMBER: u8 = 2u8;
+public const PLAIN_DATA_ERR_INVALID_SPAN: u8 = 3u8;
+public const PLAIN_DATA_ERR_BAD_MEMBER_REF: u8 = 4u8;
+public const PLAIN_DATA_ERR_BAD_FIELD_TAG: u8 = 5u8;
+public const PLAIN_DATA_ERR_BAD_PARAM: u8 = 6u8;
+public const PLAIN_DATA_ERR_OVERFLOW: u8 = 7u8;
+
+// Validation status codes for value-indexed inductive families.
+public const INDEXED_OK: u8 = 0u8;
+public const INDEXED_ERR_EMPTY_CASES: u8 = 1u8;
+public const INDEXED_ERR_DUPLICATE_PARAM: u8 = 2u8;
+public const INDEXED_ERR_DUPLICATE_FIELD: u8 = 3u8;
+public const INDEXED_ERR_DUPLICATE_PAYLOAD: u8 = 4u8;
+public const INDEXED_ERR_UNKNOWN_INDEX_FIELD: u8 = 5u8;
+public const INDEXED_ERR_INVALID_SPAN: u8 = 6u8;
+public const INDEXED_ERR_OVERFLOW: u8 = 7u8;
+
+public data PlainFieldSpec [copy] {
+    kind: u8;
+    member_or_param: u32;
+    type_handle: u32;
+}
+
+public data PlainCaseSpan [copy] {
+    field_start: u32;
+    field_count: u32;
+}
+
+public data PlainMemberSpan [copy] {
+    case_start: u32;
+    case_count: u32;
+}
+
+public data PlainBlockValidation [copy] {
+    status: u8;
+    member_count: u32;
+    total_constructors: u32;
+    has_payload: bool;
+    is_mutual: bool;
+}
+
+public data PlainFieldMemberResult [copy] {
+    has_member: bool;
+    member: u32;
+}
+
+public data PlainIndexResult [copy] {
+    ok: bool;
+    index: u32;
+}
+
+public data IndexedFieldSpec [copy] {
+    name: u32;
+    domain: u32;
+}
+
+public data IndexedCaseSpec [copy] {
+    payload_start: u32;
+    payload_count: u32;
+    constraints: u32;
+    child_start: u32;
+    child_count: u32;
+}
+
+public data IndexedBlockLayout [copy] {
+    status: u8;
+    uniform_param_count: u32;
+    non_uniform_param_count: u32;
+    index_type_decl: u32;
+    inductive_decl: u32;
+    first_ctor_decl: u32;
+    recursor_decl: u32;
+    total_declarations: u32;
+}
+
+// =========================================================================
+// Plain & Generic Data: Predicates, Validation, and Layout
+// =========================================================================
+
+// Mirrors `PlainField::is_recursive`.
+public machine plain_field_is_recursive(
+    field: PlainFieldSpec
+) -> bool {
+    field.kind == PLAIN_FIELD_RECURSIVE || field.kind == PLAIN_FIELD_MEMBER || field.kind == PLAIN_FIELD_FUNCTION
+}
+
+// Mirrors the payload/function predicate in `PlainData::has_payload`.
+public machine plain_field_is_payload_or_function(
+    field: PlainFieldSpec
+) -> bool {
+    field.kind == PLAIN_FIELD_PAYLOAD || field.kind == PLAIN_FIELD_FUNCTION
+}
+
+machine checked_add_u32(
+    left: u32,
+    right: u32
+) -> PlainIndexResult {
+    let sum: u64 = (left as u64) + (right as u64);
+    match sum <= (|lv|::U32_MAX as u64) {
+        true -> PlainIndexResult { ok: true, index: sum as u32 },
+        _ -> PlainIndexResult { ok: false, index: 0u32 }
+    }
+}
+
+machine validate_plain_fields(
+    fields: @[PlainFieldSpec],
+    offset: u64,
+    end_offset: u64,
+    own_member: u32,
+    member_count: u32,
+    has_payload: bool
+) -> PlainBlockValidation
+    requires offset <= end_offset && end_offset <= fields.length
+    terminates by end_offset - offset
+{
+    transition offset < end_offset {
+        true -> {
+            let f: PlainFieldSpec = fields[offset];
+            match f.kind {
+                0u8 -> validate_plain_fields(fields, offset + 1u64, end_offset, own_member, member_count, has_payload),
+                1u8 ->
+                    match f.member_or_param < member_count && f.member_or_param != own_member {
+                        true -> validate_plain_fields(fields, offset + 1u64, end_offset, own_member, member_count, has_payload),
+                        _ ->
+                            PlainBlockValidation {
+                                status: PLAIN_DATA_ERR_BAD_MEMBER_REF,
+                                member_count: 0u32,
+                                total_constructors: 0u32,
+                                has_payload: false,
+                                is_mutual: false
+                            }
+                    },
+                2u8 -> validate_plain_fields(fields, offset + 1u64, end_offset, own_member, member_count, true),
+                3u8 ->
+                    match f.member_or_param < member_count {
+                        true -> validate_plain_fields(fields, offset + 1u64, end_offset, own_member, member_count, true),
+                        _ ->
+                            PlainBlockValidation {
+                                status: PLAIN_DATA_ERR_BAD_MEMBER_REF,
+                                member_count: 0u32,
+                                total_constructors: 0u32,
+                                has_payload: false,
+                                is_mutual: false
+                            }
+                    },
+                _ ->
+                    PlainBlockValidation {
+                        status: PLAIN_DATA_ERR_BAD_FIELD_TAG,
+                        member_count: 0u32,
+                        total_constructors: 0u32,
+                        has_payload: false,
+                        is_mutual: false
+                    }
+            }
+        },
+        _ ->
+            PlainBlockValidation {
+                status: PLAIN_DATA_OK,
+                member_count: member_count,
+                total_constructors: 0u32,
+                has_payload: has_payload,
+                is_mutual: member_count > 1u32
+            }
+    }
+}
+
+machine validate_plain_member_cases(
+    cases: @[PlainCaseSpan],
+    fields: @[PlainFieldSpec],
+    case_offset: u64,
+    case_end: u64,
+    own_member: u32,
+    member_count: u32,
+    has_payload: bool
+) -> PlainBlockValidation
+    requires case_offset <= case_end && case_end <= cases.length
+    terminates by case_end - case_offset
+{
+    transition case_offset < case_end {
+        true -> {
+            let cs: PlainCaseSpan = cases[case_offset];
+            let f_start: u64 = cs.field_start as u64;
+            let f_count: u64 = cs.field_count as u64;
+            match f_start <= fields.length && f_count <= fields.length - f_start {
+                true -> {
+                    let f_end: u64 = f_start + f_count;
+                    let fv: PlainBlockValidation = validate_plain_fields(fields, f_start, f_end, own_member, member_count, has_payload);
+                    match fv.status == PLAIN_DATA_OK {
+                        true -> validate_plain_member_cases(cases, fields, case_offset + 1u64, case_end, own_member, member_count, fv.has_payload),
+                        _ -> fv
+                    }
+                },
+                _ ->
+                    PlainBlockValidation {
+                        status: PLAIN_DATA_ERR_INVALID_SPAN,
+                        member_count: 0u32,
+                        total_constructors: 0u32,
+                        has_payload: false,
+                        is_mutual: false
+                    }
+            }
+        },
+        _ ->
+            PlainBlockValidation {
+                status: PLAIN_DATA_OK,
+                member_count: member_count,
+                total_constructors: 0u32,
+                has_payload: has_payload,
+                is_mutual: member_count > 1u32
+            }
+    }
+}
+
+// Mirrors `PlainData::block` validation and summary metadata.
+public machine validate_plain_data_block(
+    members: @[PlainMemberSpan],
+    cases: @[PlainCaseSpan],
+    fields: @[PlainFieldSpec]
+) -> PlainBlockValidation {
+    match members.length == 0u64 {
+        true -> PlainBlockValidation {
+                status: PLAIN_DATA_ERR_EMPTY_BLOCK,
+                member_count: 0u32,
+                total_constructors: 0u32,
+                has_payload: false,
+                is_mutual: false
+            },
+        _ ->
+            match members.length >(|lv|::U32_MAX as u64) {
+                true ->
+                    PlainBlockValidation {
+                        status: PLAIN_DATA_ERR_OVERFLOW,
+                        member_count: 0u32,
+                        total_constructors: 0u32,
+                        has_payload: false,
+                        is_mutual: false
+                    },
+                _ -> scan_members(members, cases, fields, 0u64, members.length as u32, 0u32, false)
+            }
+    }
+
+    machine scan_members(
+        members: @[PlainMemberSpan],
+        cases: @[PlainCaseSpan],
+        fields: @[PlainFieldSpec],
+        member_idx: u64,
+        member_count: u32,
+        total_ctors: u32,
+        has_payload: bool
+    ) -> PlainBlockValidation
+        requires member_idx <= members.length
+        requires (member_count as u64) == members.length
+        terminates by members.length - member_idx
+    {
+        transition member_idx < members.length {
+            true -> {
+                let ms: PlainMemberSpan = members[member_idx];
+                match ms.case_count == 0u32 {
+                    true ->
+                        PlainBlockValidation {
+                            status: PLAIN_DATA_ERR_EMPTY_MEMBER,
+                            member_count: 0u32,
+                            total_constructors: 0u32,
+                            has_payload: false,
+                            is_mutual: false
+                        },
+                    _ -> {
+                        let c_start: u64 = ms.case_start as u64;
+                        let c_count: u64 = ms.case_count as u64;
+                        match c_start <= cases.length && c_count <= cases.length - c_start {
+                            true -> {
+                                let sum_ctors: PlainIndexResult = checked_add_u32(total_ctors, ms.case_count);
+                                match sum_ctors.ok {
+                                    true -> {
+                                        let c_end: u64 = c_start + c_count;
+                                        let mv: PlainBlockValidation = validate_plain_member_cases(
+                                            cases,
+                                            fields,
+                                            c_start,
+                                            c_end,
+                                            member_idx as u32,
+                                            member_count,
+                                            has_payload
+                                        );
+                                        match mv.status == PLAIN_DATA_OK {
+                                            true -> scan_members(members, cases, fields, member_idx + 1u64, member_count, sum_ctors.index, mv.has_payload),
+                                            _ -> mv
+                                        }
+                                    },
+                                    _ ->
+                                        PlainBlockValidation {
+                                            status: PLAIN_DATA_ERR_OVERFLOW,
+                                            member_count: 0u32,
+                                            total_constructors: 0u32,
+                                            has_payload: false,
+                                            is_mutual: false
+                                        }
+                                }
+                            },
+                            _ ->
+                                PlainBlockValidation {
+                                    status: PLAIN_DATA_ERR_INVALID_SPAN,
+                                    member_count: 0u32,
+                                    total_constructors: 0u32,
+                                    has_payload: false,
+                                    is_mutual: false
+                                }
+                        }
+                    }
+                }
+            },
+            _ ->
+                PlainBlockValidation {
+                    status: PLAIN_DATA_OK,
+                    member_count: member_count,
+                    total_constructors: total_ctors,
+                    has_payload: has_payload,
+                    is_mutual: member_count > 1u32
+                }
+        }
+    }
+}
+
+// Mirrors `GenericPlainData::new` validation.
+public machine validate_generic_plain_data(
+    parameter_count: u32,
+    cases: @[PlainCaseSpan],
+    fields: @[PlainFieldSpec]
+) -> PlainBlockValidation {
+    match parameter_count == 0u32 {
+        true -> PlainBlockValidation {
+                status: PLAIN_DATA_ERR_BAD_PARAM,
+                member_count: 0u32,
+                total_constructors: 0u32,
+                has_payload: false,
+                is_mutual: false
+            },
+        _ ->
+            match cases.length == 0u64 {
+                true ->
+                    PlainBlockValidation {
+                        status: PLAIN_DATA_ERR_EMPTY_MEMBER,
+                        member_count: 0u32,
+                        total_constructors: 0u32,
+                        has_payload: false,
+                        is_mutual: false
+                    },
+                _ ->
+                    match cases.length >(|lv|::U32_MAX as u64) {
+                        true ->
+                            PlainBlockValidation {
+                                status: PLAIN_DATA_ERR_OVERFLOW,
+                                member_count: 0u32,
+                                total_constructors: 0u32,
+                                has_payload: false,
+                                is_mutual: false
+                            },
+                        _ -> scan_generic_cases(parameter_count, cases, fields, 0u64, false)
+                    }
+            }
+    }
+
+    machine scan_generic_fields(
+        parameter_count: u32,
+        fields: @[PlainFieldSpec],
+        offset: u64,
+        end_offset: u64,
+        has_payload: bool
+    ) -> PlainBlockValidation
+        requires offset <= end_offset && end_offset <= fields.length
+        terminates by end_offset - offset
+    {
+        transition offset < end_offset {
+            true -> {
+                let f: PlainFieldSpec = fields[offset];
+                match f.kind {
+                    0u8 -> scan_generic_fields(parameter_count, fields, offset + 1u64, end_offset, has_payload),
+                    1u8 ->
+                        match f.member_or_param < parameter_count {
+                            true -> scan_generic_fields(parameter_count, fields, offset + 1u64, end_offset, true),
+                            _ ->
+                                PlainBlockValidation {
+                                    status: PLAIN_DATA_ERR_BAD_PARAM,
+                                    member_count: 0u32,
+                                    total_constructors: 0u32,
+                                    has_payload: false,
+                                    is_mutual: false
+                                }
+                        },
+                    2u8 -> scan_generic_fields(parameter_count, fields, offset + 1u64, end_offset, true),
+                    _ ->
+                        PlainBlockValidation {
+                            status: PLAIN_DATA_ERR_BAD_FIELD_TAG,
+                            member_count: 0u32,
+                            total_constructors: 0u32,
+                            has_payload: false,
+                            is_mutual: false
+                        }
+                }
+            },
+            _ -> PlainBlockValidation {
+                    status: PLAIN_DATA_OK,
+                    member_count: 1u32,
+                    total_constructors: 0u32,
+                    has_payload: has_payload,
+                    is_mutual: false
+                }
+        }
+    }
+
+    machine scan_generic_cases(
+        parameter_count: u32,
+        cases: @[PlainCaseSpan],
+        fields: @[PlainFieldSpec],
+        case_idx: u64,
+        has_payload: bool
+    ) -> PlainBlockValidation
+        requires case_idx <= cases.length
+        requires cases.length <= (|lv|::U32_MAX as u64)
+        terminates by cases.length - case_idx
+    {
+        transition case_idx < cases.length {
+            true -> {
+                let cs: PlainCaseSpan = cases[case_idx];
+                let f_start: u64 = cs.field_start as u64;
+                let f_count: u64 = cs.field_count as u64;
+                match f_start <= fields.length && f_count <= fields.length - f_start {
+                    true -> {
+                        let f_end: u64 = f_start + f_count;
+                        let fv: PlainBlockValidation = scan_generic_fields(parameter_count, fields, f_start, f_end, has_payload);
+                        match fv.status == PLAIN_DATA_OK {
+                            true -> scan_generic_cases(parameter_count, cases, fields, case_idx + 1u64, fv.has_payload),
+                            _ -> fv
+                        }
+                    },
+                    _ ->
+                        PlainBlockValidation {
+                            status: PLAIN_DATA_ERR_INVALID_SPAN,
+                            member_count: 0u32,
+                            total_constructors: 0u32,
+                            has_payload: false,
+                            is_mutual: false
+                        }
+                }
+            },
+            _ ->
+                PlainBlockValidation {
+                    status: PLAIN_DATA_OK,
+                    member_count: 1u32,
+                    total_constructors: cases.length as u32,
+                    has_payload: has_payload,
+                    is_mutual: false
+                }
+        }
+    }
+}
+
+// Mirrors `GenericPlainData::width` (`2 + case_count`).
+public machine generic_plain_data_width(
+    case_count: u32
+) -> PlainIndexResult {
+    checked_add_u32(2u32, case_count)
+}
+
+// Mirrors `PlainData::hypotheses`.
+public machine plain_data_case_hypotheses(
+    fields: @[PlainFieldSpec],
+    case_span: PlainCaseSpan
+) -> u32 {
+    let start: u64 = case_span.field_start as u64;
+    let count: u64 = case_span.field_count as u64;
+    match start <= fields.length && count <= fields.length - start {
+        true -> {
+            let end_offset: u64 = start + count;
+            count_rec(fields, start, end_offset, 0u32)
+        },
+        _ -> 0u32
+    }
+
+    machine count_rec(
+        fields: @[PlainFieldSpec],
+        offset: u64,
+        end_offset: u64,
+        acc: u32
+    ) -> u32
+        requires offset <= end_offset && end_offset <= fields.length
+        terminates by end_offset - offset
+    {
+        transition offset < end_offset {
+            true -> {
+                let next_acc: u32 = match plain_field_is_recursive(fields[offset]) && acc < |lv|::U32_MAX {
+                    true -> acc + 1u32,
+                    _ -> acc
+                };
+                count_rec(fields, offset + 1u64, end_offset, next_acc)
+            },
+            _ -> acc
+        }
+    }
+}
+
+// Mirrors `PlainData::field_member`.
+public machine plain_data_field_member(
+    own_member: u32,
+    fields: @[PlainFieldSpec],
+    case_span: PlainCaseSpan,
+    field_index: u32
+) -> PlainFieldMemberResult {
+    let start: u64 = case_span.field_start as u64;
+    let count: u64 = case_span.field_count as u64;
+    let idx_u64: u64 = field_index as u64;
+    let pos: u64 = start + idx_u64;
+    match idx_u64 < count && start <= fields.length && count <= fields.length - start && pos < fields.length {
+        true -> {
+            let f: PlainFieldSpec = fields[pos];
+            match f.kind {
+                0u8 -> PlainFieldMemberResult { has_member: true, member: own_member },
+                1u8 -> PlainFieldMemberResult { has_member: true, member: f.member_or_param },
+                3u8 -> PlainFieldMemberResult { has_member: true, member: f.member_or_param },
+                _ -> PlainFieldMemberResult { has_member: false, member: 0u32 }
+            }
+        },
+        _ -> PlainFieldMemberResult { has_member: false, member: 0u32 }
+    }
+}
+
+// Mirrors `PlainData::constructor_position`.
+public machine plain_data_constructor_position(
+    members: @[PlainMemberSpan],
+    member: u32,
+    case_index: u32
+) -> PlainIndexResult {
+    let member_u64: u64 = member as u64;
+    match member_u64 < members.length {
+        true -> {
+            let ms: PlainMemberSpan = members[member_u64];
+            match case_index < ms.case_count {
+                true -> sum_before(members, 0u64, member_u64, 0u32, case_index),
+                _ -> PlainIndexResult { ok: false, index: 0u32 }
+            }
+        },
+        _ -> PlainIndexResult { ok: false, index: 0u32 }
+    }
+
+    machine sum_before(
+        members: @[PlainMemberSpan],
+        idx: u64,
+        target: u64,
+        acc: u32,
+        case_index: u32
+    ) -> PlainIndexResult
+        requires idx <= target && target < members.length
+        terminates by target -idx
+    {
+        transition idx < target {
+            true -> {
+                let next_sum: PlainIndexResult = checked_add_u32(acc, members[idx].case_count);
+                match next_sum.ok {
+                    true -> sum_before(members, idx + 1u64, target, next_sum.index, case_index),
+                    _ -> PlainIndexResult { ok: false, index: 0u32 }
+                }
+            },
+            _ -> checked_add_u32(acc, case_index)
+        }
+    }
+}
+
+// Mirrors `PlainData::constructor_entry`: `first + member_count + ctor_position`.
+public machine plain_data_constructor_entry(
+    first: u32,
+    member_count: u32,
+    ctor_position: u32
+) -> PlainIndexResult {
+    let base: PlainIndexResult = checked_add_u32(first, member_count);
+    match base.ok {
+        true -> checked_add_u32(base.index, ctor_position),
+        _ -> PlainIndexResult { ok: false, index: 0u32 }
+    }
+}
+
+// Mirrors `PlainData::induction_entry`: `first + member_count + total_constructors + member`.
+public machine plain_data_induction_entry(
+    first: u32,
+    member_count: u32,
+    total_constructors: u32,
+    member: u32
+) -> PlainIndexResult {
+    let s1: PlainIndexResult = checked_add_u32(first, member_count);
+    match s1.ok {
+        true -> {
+            let s2: PlainIndexResult = checked_add_u32(s1.index, total_constructors);
+            match s2.ok {
+                true -> checked_add_u32(s2.index, member),
+                _ -> PlainIndexResult { ok: false, index: 0u32 }
+            }
+        },
+        _ -> PlainIndexResult { ok: false, index: 0u32 }
+    }
+}
+
+// Mirrors `PlainData::field`: `inner + hypotheses + arity - 1 - field_index`.
+public machine plain_data_field_db_index(
+    arity: u32,
+    hypotheses: u32,
+    field_index: u32,
+    inner: u32
+) -> PlainIndexResult {
+    match field_index < arity {
+        true -> {
+            let tail: u32 = (arity - 1u32) - field_index;
+            let s1: PlainIndexResult = checked_add_u32(inner, hypotheses);
+            match s1.ok {
+                true -> checked_add_u32(s1.index, tail),
+                _ -> PlainIndexResult { ok: false, index: 0u32 }
+            }
+        },
+        _ -> PlainIndexResult { ok: false, index: 0u32 }
+    }
+}
+
+// Mirrors `PlainData::hypothesis`: `inner + hypotheses - 1 - rec_pos_before_field`.
+public machine plain_data_hypothesis_db_index(
+    fields: @[PlainFieldSpec],
+    case_span: PlainCaseSpan,
+    field_index: u32,
+    inner: u32
+) -> PlainIndexResult {
+    let start: u64 = case_span.field_start as u64;
+    let count: u64 = case_span.field_count as u64;
+    let idx_u64: u64 = field_index as u64;
+    let target: u64 = start + idx_u64;
+    let end_offset: u64 = start + count;
+    match start <= end_offset && target < end_offset && end_offset <= fields.length && target < fields.length {
+        true ->
+            match plain_field_is_recursive(fields[target]) {
+                true -> count_rec_positions(fields, start, target, end_offset, 0u32, 0u32, inner),
+                _ -> PlainIndexResult { ok: false, index: 0u32 }
+            },
+        _ -> PlainIndexResult { ok: false, index: 0u32 }
+    }
+
+    machine count_rec_positions(
+        fields: @[PlainFieldSpec],
+        offset: u64,
+        target: u64,
+        end_offset: u64,
+        before_rec: u32,
+        total_rec: u32,
+        inner: u32
+    ) -> PlainIndexResult
+        requires offset <= end_offset && target < end_offset && end_offset <= fields.length
+        requires before_rec <= total_rec
+        terminates by end_offset - offset
+    {
+        transition offset < end_offset {
+            true -> {
+                let is_rec: bool = plain_field_is_recursive(fields[offset]);
+                let can_inc: bool = is_rec && total_rec < |lv|::U32_MAX;
+                let next_total: u32 = match can_inc {
+                    true -> total_rec + 1u32,
+                    _ -> total_rec
+                };
+                let next_before: u32 = match offset < target && can_inc {
+                    true -> before_rec + 1u32,
+                    _ -> before_rec
+                };
+                count_rec_positions(fields, offset + 1u64, target, end_offset, next_before, next_total, inner)
+            },
+            _ ->
+                match total_rec > before_rec {
+                    true -> {
+                        let tail: u32 = (total_rec - 1u32) - before_rec;
+                        checked_add_u32(inner, tail)
+                    },
+                    _ -> PlainIndexResult { ok: false, index: 0u32 }
+                }
+        }
+    }
+}
+
+// =========================================================================
+// Plain Data Term Builders over the flat `TermNode` arena
+// =========================================================================
+
+machine push_const(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    declaration: u32
+) -> |tw|::TermOpResult {
+    |tw|::term_push(nodes, len, |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: declaration, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
+}
+
+machine push_var(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    index: u32
+) -> |tw|::TermOpResult {
+    |tw|::term_push(nodes, len, |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: index, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
+}
+
+machine push_binary(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    tag: u8,
+    left: u32,
+    right: u32
+) -> |tw|::TermOpResult {
+    |tw|::term_push(nodes, len, |tw|::TermNode { tag: tag, payload: 0u32, c0: left, c1: right, c2: 0u32, c3: 0u32 })
+}
+
+machine apply_argument_slice(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    head: u32,
+    args: @[u32],
+    idx: u64
+) -> |tw|::TermOpResult
+    requires idx <= args.length
+    terminates by args.length - idx
+{
+    transition idx < args.length {
+        true -> {
+            let arg: u32 = args[idx];
+            match arg < len {
+                true -> {
+                    let app: |tw|::TermOpResult = push_binary(nodes, len, |tw|::TERM_APPLY, head, arg);
+                    match app.status == |tw|::KERNEL_OK {
+                        true -> apply_argument_slice(nodes, app.next_len, app.handle, args, idx + 1u64),
+                        _ -> app
+                    }
+                },
+                _ -> |tw|::TermOpResult {
+                        status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                        handle: 0u32,
+                        next_len: len,
+                        budget: |tw|::budget_default()
+                    }
+            }
+        },
+        _ -> |tw|::TermOpResult {
+                status: |tw|::KERNEL_OK,
+                handle: head,
+                next_len: len,
+                budget: |tw|::budget_default()
+            }
+    }
+}
+
+// Mirrors `PlainData::field_types` for a single field.
+public machine build_plain_field_type(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    first: u32,
+    own_member: u32,
+    field: PlainFieldSpec
+) -> |tw|::TermOpResult {
+    match field.kind {
+        0u8 -> {
+            let decl: PlainIndexResult = checked_add_u32(first, own_member);
+            match decl.ok {
+                true -> push_const(nodes, len, decl.index),
+                _ -> |tw|::TermOpResult {
+                        status: |tw|::KERNEL_ERR_OVERFLOW,
+                        handle: 0u32,
+                        next_len: len,
+                        budget: |tw|::budget_default()
+                    }
+            }
+        },
+        1u8 -> {
+            let decl: PlainIndexResult = checked_add_u32(first, field.member_or_param);
+            match decl.ok {
+                true -> push_const(nodes, len, decl.index),
+                _ -> |tw|::TermOpResult {
+                        status: |tw|::KERNEL_ERR_OVERFLOW,
+                        handle: 0u32,
+                        next_len: len,
+                        budget: |tw|::budget_default()
+                    }
+            }
+        },
+        2u8 ->
+            match field.type_handle < len && (field.type_handle as u64) < nodes.length {
+                true -> |tw|::TermOpResult {
+                        status: |tw|::KERNEL_OK,
+                        handle: field.type_handle,
+                        next_len: len,
+                        budget: |tw|::budget_default()
+                    },
+                _ -> |tw|::TermOpResult {
+                        status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                        handle: 0u32,
+                        next_len: len,
+                        budget: |tw|::budget_default()
+                    }
+            },
+        3u8 ->
+            match field.type_handle < len && (field.type_handle as u64) < nodes.length {
+                true -> {
+                    let decl: PlainIndexResult = checked_add_u32(first, field.member_or_param);
+                    match decl.ok {
+                        true -> {
+                            let child: |tw|::TermOpResult = push_const(nodes, len, decl.index);
+                            match child.status == |tw|::KERNEL_OK {
+                                true -> push_binary(nodes, child.next_len, |tw|::TERM_PI, field.type_handle, child.handle),
+                                _ -> child
+                            }
+                        },
+                        _ -> |tw|::TermOpResult {
+                                status: |tw|::KERNEL_ERR_OVERFLOW,
+                                handle: 0u32,
+                                next_len: len,
+                                budget: |tw|::budget_default()
+                            }
+                    }
+                },
+                _ -> |tw|::TermOpResult {
+                        status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                        handle: 0u32,
+                        next_len: len,
+                        budget: |tw|::budget_default()
+                    }
+            },
+        _ -> |tw|::TermOpResult {
+                status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                handle: 0u32,
+                next_len: len,
+                budget: |tw|::budget_default()
+            }
+    }
+}
+
+// Mirrors constructor type synthesis in `PlainData::declarations`:
+// `Π(field_0). Π(field_1) ... D_{first + own_member}`.
+public machine build_plain_constructor_type(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    first: u32,
+    own_member: u32,
+    fields: @[PlainFieldSpec],
+    case_span: PlainCaseSpan
+) -> |tw|::TermOpResult {
+    let start: u64 = case_span.field_start as u64;
+    let count: u64 = case_span.field_count as u64;
+    match start <= fields.length && count <= fields.length - start {
+        true -> {
+            let own_decl: PlainIndexResult = checked_add_u32(first, own_member);
+            match own_decl.ok {
+                true -> {
+                    let result_ty: |tw|::TermOpResult = push_const(nodes, len, own_decl.index);
+                    match result_ty.status == |tw|::KERNEL_OK {
+                        true -> fold_fields_rev(nodes, result_ty.next_len, first, own_member, fields, start, start + count, result_ty.handle),
+                        _ -> result_ty
+                    }
+                },
+                _ -> |tw|::TermOpResult {
+                        status: |tw|::KERNEL_ERR_OVERFLOW,
+                        handle: 0u32,
+                        next_len: len,
+                        budget: |tw|::budget_default()
+                    }
+            }
+        },
+        _ -> |tw|::TermOpResult {
+                status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                handle: 0u32,
+                next_len: len,
+                budget: |tw|::budget_default()
+            }
+    }
+
+    machine fold_fields_rev(
+        nodes: @mutable [|tw|::TermNode],
+        len: u32,
+        first: u32,
+        own_member: u32,
+        fields: @[PlainFieldSpec],
+        start: u64,
+        end_offset: u64,
+        codomain: u32
+    ) -> |tw|::TermOpResult
+        requires start <= end_offset && end_offset <= fields.length
+        terminates by end_offset - start
+    {
+        transition start < end_offset {
+            true -> {
+                let prev_end: u64 = end_offset - 1u64;
+                let f: PlainFieldSpec = fields[prev_end];
+                let dom: |tw|::TermOpResult = build_plain_field_type(nodes, len, first, own_member, f);
+                match dom.status == |tw|::KERNEL_OK {
+                    true -> {
+                        let pi_res: |tw|::TermOpResult = push_binary(nodes, dom.next_len, |tw|::TERM_PI, dom.handle, codomain);
+                        match pi_res.status == |tw|::KERNEL_OK {
+                            true -> fold_fields_rev(nodes, pi_res.next_len, first, own_member, fields, start, prev_end, pi_res.handle),
+                            _ -> pi_res
+                        }
+                    },
+                    _ -> dom
+                }
+            },
+            _ -> |tw|::TermOpResult {
+                    status: |tw|::KERNEL_OK,
+                    handle: codomain,
+                    next_len: len,
+                    budget: |tw|::budget_default()
+                }
+        }
+    }
+}
+
+// Mirrors `PlainData::case_value`: `C_case (Var (inner + hyps + arity - 1 - 0)) ...`.
+public machine build_plain_case_value(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    ctor_entry: u32,
+    arity: u32,
+    hypotheses: u32,
+    inner: u32
+) -> |tw|::TermOpResult {
+    let head: |tw|::TermOpResult = push_const(nodes, len, ctor_entry);
+    match head.status == |tw|::KERNEL_OK {
+        true -> apply_fields(nodes, head.next_len, head.handle, 0u32, arity, hypotheses, inner),
+        _ -> head
+    }
+
+    machine apply_fields(
+        nodes: @mutable [|tw|::TermNode],
+        len: u32,
+        acc: u32,
+        field_idx: u32,
+        arity: u32,
+        hypotheses: u32,
+        inner: u32
+    ) -> |tw|::TermOpResult
+        requires field_idx <= arity
+        terminates by arity - field_idx
+    {
+        transition field_idx < arity {
+            true -> {
+                let db: PlainIndexResult = plain_data_field_db_index(arity, hypotheses, field_idx, inner);
+                match db.ok {
+                    true -> {
+                        let v: |tw|::TermOpResult = push_var(nodes, len, db.index);
+                        match v.status == |tw|::KERNEL_OK {
+                            true -> {
+                                let app: |tw|::TermOpResult = push_binary(nodes, v.next_len, |tw|::TERM_APPLY, acc, v.handle);
+                                match app.status == |tw|::KERNEL_OK {
+                                    true -> apply_fields(nodes, app.next_len, app.handle, field_idx + 1u32, arity, hypotheses, inner),
+                                    _ -> app
+                                }
+                            },
+                            _ -> v
+                        }
+                    },
+                    _ -> |tw|::TermOpResult {
+                            status: |tw|::KERNEL_ERR_OVERFLOW,
+                            handle: 0u32,
+                            next_len: len,
+                            budget: |tw|::budget_default()
+                        }
+                }
+            },
+            _ -> |tw|::TermOpResult {
+                    status: |tw|::KERNEL_OK,
+                    handle: acc,
+                    next_len: len,
+                    budget: |tw|::budget_default()
+                }
+        }
+    }
+}
+
+// Mirrors the hypothesis binder construction in `PlainData::case_binders_in`:
+// - Standard recursive/member field: `(shift motive 0 depth) (Var (depth - 1 - field_idx))`
+// - Higher-order `Function { argument, member }` field:
+//   `Π(x: argument). (shift motive 0 (depth + 1)) (Var (depth - field_idx) (Var 0))`
+public machine build_plain_case_hypothesis_binder(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    motive_for_member: u32,
+    field: PlainFieldSpec,
+    arity: u32,
+    hypothesis_idx: u32,
+    field_idx: u32
+) -> |tw|::TermOpResult {
+    match field_idx < arity && plain_field_is_recursive(field) {
+        true -> {
+            let depth_u64: u64 = (arity as u64) + (hypothesis_idx as u64);
+            match depth_u64 <= (|lv|::U32_MAX as u64) {
+                true -> {
+                    let depth: u32 = depth_u64 as u32;
+                    match field.kind == PLAIN_FIELD_FUNCTION {
+                        true ->
+                            match field.type_handle < len && (field.type_handle as u64) < nodes.length {
+                                true -> {
+                                    let shift_amt: PlainIndexResult = checked_add_u32(depth, 1u32);
+                                    match shift_amt.ok {
+                                        true -> {
+                                            let m_shifted: |tw|::TermOpResult = |tw|::term_shift(nodes, len, motive_for_member, 0u32, shift_amt.index);
+                                            match m_shifted.status == |tw|::KERNEL_OK {
+                                                true -> {
+                                                    let fn_db: u64 = ((arity - field_idx) as u64) + (hypothesis_idx as u64);
+                                                    let fn_var: |tw|::TermOpResult = push_var(nodes, m_shifted.next_len, fn_db as u32);
+                                                    match fn_var.status == |tw|::KERNEL_OK {
+                                                        true -> {
+                                                            let arg_var: |tw|::TermOpResult = push_var(nodes, fn_var.next_len, 0u32);
+                                                            match arg_var.status == |tw|::KERNEL_OK {
+                                                                true -> {
+                                                                    let child: |tw|::TermOpResult = push_binary(
+                                                                        nodes,
+                                                                        arg_var.next_len,
+                                                                        |tw|::TERM_APPLY,
+                                                                        fn_var.handle,
+                                                                        arg_var.handle
+                                                                    );
+                                                                    match child.status == |tw|::KERNEL_OK {
+                                                                        true -> {
+                                                                            let body: |tw|::TermOpResult = push_binary(
+                                                                                nodes,
+                                                                                child.next_len,
+                                                                                |tw|::TERM_APPLY,
+                                                                                m_shifted.handle,
+                                                                                child.handle
+                                                                            );
+                                                                            match body.status == |tw|::KERNEL_OK {
+                                                                                true ->
+                                                                                    push_binary(
+                                                                                        nodes,
+                                                                                        body.next_len,
+                                                                                        |tw|::TERM_PI,
+                                                                                        field.type_handle,
+                                                                                        body.handle
+                                                                                    ),
+                                                                                _ -> body
+                                                                            }
+                                                                        },
+                                                                        _ -> child
+                                                                    }
+                                                                },
+                                                                _ -> arg_var
+                                                            }
+                                                        },
+                                                        _ -> fn_var
+                                                    }
+                                                },
+                                                _ -> m_shifted
+                                            }
+                                        },
+                                        _ ->
+                                            |tw|::TermOpResult {
+                                                status: |tw|::KERNEL_ERR_OVERFLOW,
+                                                handle: 0u32,
+                                                next_len: len,
+                                                budget: |tw|::budget_default()
+                                            }
+                                    }
+                                },
+                                _ -> |tw|::TermOpResult {
+                                        status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                                        handle: 0u32,
+                                        next_len: len,
+                                        budget: |tw|::budget_default()
+                                    }
+                            },
+                        _ -> {
+                            let m_shifted: |tw|::TermOpResult = |tw|::term_shift(nodes, len, motive_for_member, 0u32, depth);
+                            match m_shifted.status == |tw|::KERNEL_OK {
+                                true -> {
+                                    let val_db: u64 = (((arity - 1u32) - field_idx) as u64) + (hypothesis_idx as u64);
+                                    let val_var: |tw|::TermOpResult = push_var(nodes, m_shifted.next_len, val_db as u32);
+                                    match val_var.status == |tw|::KERNEL_OK {
+                                        true -> push_binary(nodes, val_var.next_len, |tw|::TERM_APPLY, m_shifted.handle, val_var.handle),
+                                        _ -> val_var
+                                    }
+                                },
+                                _ -> m_shifted
+                            }
+                        }
+                    }
+                },
+                _ -> |tw|::TermOpResult {
+                        status: |tw|::KERNEL_ERR_OVERFLOW,
+                        handle: 0u32,
+                        next_len: len,
+                        budget: |tw|::budget_default()
+                    }
+            }
+        },
+        _ -> |tw|::TermOpResult {
+                status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                handle: 0u32,
+                next_len: len,
+                budget: |tw|::budget_default()
+            }
+    }
+}
+
+// Mirrors `PlainData::analysis_motives` for one member: returns `own_motive`
+// when `target_member == own_member`, otherwise `λ_: D_{first + target_member}. Two`.
+public machine build_plain_analysis_motive(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    first: u32,
+    own_member: u32,
+    target_member: u32,
+    own_motive: u32
+) -> |tw|::TermOpResult {
+    match target_member == own_member {
+        true ->
+            match own_motive < len && (own_motive as u64) < nodes.length {
+                true -> |tw|::TermOpResult {
+                        status: |tw|::KERNEL_OK,
+                        handle: own_motive,
+                        next_len: len,
+                        budget: |tw|::budget_default()
+                    },
+                _ -> |tw|::TermOpResult {
+                        status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                        handle: 0u32,
+                        next_len: len,
+                        budget: |tw|::budget_default()
+                    }
+            },
+        _ -> {
+            let decl: PlainIndexResult = checked_add_u32(first, target_member);
+            match decl.ok {
+                true -> {
+                    let dom: |tw|::TermOpResult = push_const(nodes, len, decl.index);
+                    match dom.status == |tw|::KERNEL_OK {
+                        true -> {
+                            let two: |tw|::TermOpResult = |tw|::term_push(
+                                nodes,
+                                dom.next_len,
+                                |tw|::TermNode {
+                                    tag: |tw|::TERM_TWO,
+                                    payload: 0u32,
+                                    c0: 0u32,
+                                    c1: 0u32,
+                                    c2: 0u32,
+                                    c3: 0u32
+                                }
+                            );
+                            match two.status == |tw|::KERNEL_OK {
+                                true -> push_binary(nodes, two.next_len, |tw|::TERM_LAMBDA, dom.handle, two.handle),
+                                _ -> two
+                            }
+                        },
+                        _ -> dom
+                    }
+                },
+                _ -> |tw|::TermOpResult {
+                        status: |tw|::KERNEL_ERR_OVERFLOW,
+                        handle: 0u32,
+                        next_len: len,
+                        budget: |tw|::budget_default()
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `PlainData::induct_in`: `I.rec motives... branches... subject`.
+public machine build_plain_induct_in(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    induction_entry: u32,
+    motives: @[u32],
+    branches: @[u32],
+    subject: u32
+) -> |tw|::TermOpResult {
+    match subject < len && (subject as u64) < nodes.length {
+        true -> {
+            let head: |tw|::TermOpResult = push_const(nodes, len, induction_entry);
+            match head.status == |tw|::KERNEL_OK {
+                true -> {
+                    let with_m: |tw|::TermOpResult = apply_argument_slice(nodes, head.next_len, head.handle, motives, 0u64);
+                    match with_m.status == |tw|::KERNEL_OK {
+                        true -> {
+                            let with_b: |tw|::TermOpResult = apply_argument_slice(nodes, with_m.next_len, with_m.handle, branches, 0u64);
+                            match with_b.status == |tw|::KERNEL_OK {
+                                true -> push_binary(nodes, with_b.next_len, |tw|::TERM_APPLY, with_b.handle, subject),
+                                _ -> with_b
+                            }
+                        },
+                        _ -> with_m
+                    }
+                },
+                _ -> head
+            }
+        },
+        _ -> |tw|::TermOpResult {
+                status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                handle: 0u32,
+                next_len: len,
+                budget: |tw|::budget_default()
+            }
+    }
+}
+
+// =========================================================================
+// Value-Indexed Data: Validation, Uniform Parameter Classification & Layout
+// =========================================================================
+
+// Mirrors `IndexedData::fields.iter().position(|f| f.name == target_name)`.
+public machine indexed_field_position(
+    fields: @[IndexedFieldSpec],
+    target_name: u32
+) -> PlainIndexResult {
+    scan(fields, 0u64, target_name)
+
+    machine scan(
+        fields: @[IndexedFieldSpec],
+        idx: u64,
+        target_name: u32
+    ) -> PlainIndexResult
+        requires idx <= fields.length
+        terminates by fields.length - idx
+    {
+        transition idx < fields.length {
+            true ->
+                match fields[idx].name == target_name {
+                    true ->
+                        match idx <= (|lv|::U32_MAX as u64) {
+                            true -> PlainIndexResult { ok: true, index: idx as u32 },
+                            _ -> PlainIndexResult { ok: false, index: 0u32 }
+                        },
+                    _ -> scan(fields, idx + 1u64, target_name)
+                },
+            _ -> PlainIndexResult { ok: false, index: 0u32 }
+        }
+    }
+}
+
+// Mirrors `IndexedData::uniform_parameters`: a parameter is uniform iff no
+// shared field carries its name.
+public machine indexed_param_is_uniform(
+    param_name: u32,
+    fields: @[IndexedFieldSpec]
+) -> bool {
+    !indexed_field_position(fields, param_name).ok
+}
+
+public machine indexed_count_uniform_parameters(
+    parameters: @[IndexedFieldSpec],
+    fields: @[IndexedFieldSpec]
+) -> u32 {
+    count(parameters, fields, 0u64, 0u32)
+
+    machine count(
+        parameters: @[IndexedFieldSpec],
+        fields: @[IndexedFieldSpec],
+        idx: u64,
+        acc: u32
+    ) -> u32
+        requires idx <= parameters.length
+        terminates by parameters.length - idx
+    {
+        transition idx < parameters.length {
+            true -> {
+                let next_acc: u32 = match indexed_param_is_uniform(parameters[idx].name, fields) && acc < |lv|::U32_MAX {
+                    true -> acc + 1u32,
+                    _ -> acc
+                };
+                count(parameters, fields, idx + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+}
+
+machine slice_has_duplicate_field_name(
+    fields: @[IndexedFieldSpec],
+    start: u64,
+    end_offset: u64
+) -> bool
+    requires start <= end_offset && end_offset <= fields.length
+{
+    outer(fields, start, end_offset)
+
+    machine inner(
+        fields: @[IndexedFieldSpec],
+        probe_name: u32,
+        j: u64,
+        end_offset: u64
+    ) -> bool
+        requires j <= end_offset && end_offset <= fields.length
+        terminates by end_offset - j
+    {
+        transition j < end_offset {
+            true ->
+                match fields[j].name == probe_name {
+                    true -> true,
+                    _ -> inner(fields, probe_name, j + 1u64, end_offset)
+                },
+            _ -> false
+        }
+    }
+
+    machine outer(
+        fields: @[IndexedFieldSpec],
+        i: u64,
+        end_offset: u64
+    ) -> bool
+        requires i <= end_offset && end_offset <= fields.length
+        terminates by end_offset - i
+    {
+        transition i < end_offset {
+            true ->
+                match inner(fields, fields[i].name, i + 1u64, end_offset) {
+                    true -> true,
+                    _ -> outer(fields, i + 1u64, end_offset)
+                },
+            _ -> false
+        }
+    }
+}
+
+machine payload_collides_with_fields(
+    fields: @[IndexedFieldSpec],
+    payloads: @[IndexedFieldSpec],
+    offset: u64,
+    end_offset: u64
+) -> bool
+    requires offset <= end_offset && end_offset <= payloads.length
+    terminates by end_offset - offset
+{
+    transition offset < end_offset {
+        true ->
+            match indexed_field_position(fields, payloads[offset].name).ok {
+                true -> true,
+                _ -> payload_collides_with_fields(fields, payloads, offset + 1u64, end_offset)
+            },
+        _ -> false
+    }
+}
+
+// Validates an `IndexedData` specification before declaration lowering.
+public machine validate_indexed_data_spec(
+    parameters: @[IndexedFieldSpec],
+    fields: @[IndexedFieldSpec],
+    indices: @[u32],
+    cases: @[IndexedCaseSpec],
+    payloads: @[IndexedFieldSpec],
+    child_indices_len: u64
+) -> u8 {
+    match cases.length == 0u64 {
+        true -> INDEXED_ERR_EMPTY_CASES,
+        _ ->
+            match slice_has_duplicate_field_name(parameters, 0u64, parameters.length) {
+                true -> INDEXED_ERR_DUPLICATE_PARAM,
+                _ ->
+                    match slice_has_duplicate_field_name(fields, 0u64, fields.length) {
+                        true -> INDEXED_ERR_DUPLICATE_FIELD,
+                        _ -> check_indices(fields, indices, 0u64, cases, payloads, child_indices_len)
+                    }
+            }
+    }
+
+    machine check_indices(
+        fields: @[IndexedFieldSpec],
+        indices: @[u32],
+        idx: u64,
+        cases: @[IndexedCaseSpec],
+        payloads: @[IndexedFieldSpec],
+        child_indices_len: u64
+    ) -> u8
+        requires idx <= indices.length
+        terminates by indices.length - idx
+    {
+        transition idx < indices.length {
+            true ->
+                match indexed_field_position(fields, indices[idx]).ok {
+                    true -> check_indices(fields, indices, idx + 1u64, cases, payloads, child_indices_len),
+                    _ -> INDEXED_ERR_UNKNOWN_INDEX_FIELD
+                },
+            _ -> check_cases(fields, cases, payloads, child_indices_len, 0u64)
+        }
+    }
+
+    machine check_cases(
+        fields: @[IndexedFieldSpec],
+        cases: @[IndexedCaseSpec],
+        payloads: @[IndexedFieldSpec],
+        child_indices_len: u64,
+        case_idx: u64
+    ) -> u8
+        requires case_idx <= cases.length
+        terminates by cases.length - case_idx
+    {
+        transition case_idx < cases.length {
+            true -> {
+                let cs: IndexedCaseSpec = cases[case_idx];
+                let p_start: u64 = cs.payload_start as u64;
+                let p_count: u64 = cs.payload_count as u64;
+                let ch_start: u64 = cs.child_start as u64;
+                let ch_count: u64 = cs.child_count as u64;
+                match p_start <= payloads.length && p_count <= payloads.length - p_start && ch_start <= child_indices_len && ch_count <= child_indices_len - ch_start {
+                    true -> {
+                        let p_end: u64 = p_start + p_count;
+                        match slice_has_duplicate_field_name(payloads, p_start, p_end) || payload_collides_with_fields(fields, payloads, p_start, p_end) {
+                            true -> INDEXED_ERR_DUPLICATE_PAYLOAD,
+                            _ -> check_cases(fields, cases, payloads, child_indices_len, case_idx + 1u64)
+                        }
+                    },
+                    _ -> INDEXED_ERR_INVALID_SPAN
+                }
+            },
+            _ -> INDEXED_OK
+        }
+    }
+}
+
+// Computes the declaration layout for `DeclaredIndexedData`:
+// - `index_type_decl = first_decl`
+// - `inductive_decl = first_decl + 1`
+// - `first_ctor_decl = first_decl + 2`
+// - `recursor_decl = first_decl + 2 + case_count`
+// - `total_declarations = 3 + case_count`
+public machine compute_indexed_block_layout(
+    first_decl: u32,
+    parameters: @[IndexedFieldSpec],
+    fields: @[IndexedFieldSpec],
+    indices: @[u32],
+    cases: @[IndexedCaseSpec],
+    payloads: @[IndexedFieldSpec],
+    child_indices_len: u64
+) -> IndexedBlockLayout {
+    let valid: u8 = validate_indexed_data_spec(parameters, fields, indices, cases, payloads, child_indices_len);
+    match valid != INDEXED_OK {
+        true ->
+            IndexedBlockLayout {
+                status: valid,
+                uniform_param_count: 0u32,
+                non_uniform_param_count: 0u32,
+                index_type_decl: 0u32,
+                inductive_decl: 0u32,
+                first_ctor_decl: 0u32,
+                recursor_decl: 0u32,
+                total_declarations: 0u32
+            },
+        _ ->
+            match parameters.length >(|lv|::U32_MAX as u64) || cases.length >(|lv|::U32_MAX as u64) {
+                true ->
+                    IndexedBlockLayout {
+                        status: INDEXED_ERR_OVERFLOW,
+                        uniform_param_count: 0u32,
+                        non_uniform_param_count: 0u32,
+                        index_type_decl: 0u32,
+                        inductive_decl: 0u32,
+                        first_ctor_decl: 0u32,
+                        recursor_decl: 0u32,
+                        total_declarations: 0u32
+                    },
+                _ -> {
+                    let param_count: u32 = parameters.length as u32;
+                    let case_count: u32 = cases.length as u32;
+                    let uniform_count: u32 = indexed_count_uniform_parameters(parameters, fields);
+                    let non_uniform: u32 = match uniform_count <= param_count {
+                        true -> param_count - uniform_count,
+                        _ -> 0u32
+                    };
+                    let ind_decl: PlainIndexResult = checked_add_u32(first_decl, 1u32);
+                    let ctor_decl: PlainIndexResult = checked_add_u32(first_decl, 2u32);
+                    let total_decl: PlainIndexResult = checked_add_u32(3u32, case_count);
+                    match ind_decl.ok && ctor_decl.ok && total_decl.ok {
+                        true -> {
+                            let rec_decl: PlainIndexResult = checked_add_u32(ctor_decl.index, case_count);
+                            match rec_decl.ok {
+                                true ->
+                                    IndexedBlockLayout {
+                                        status: INDEXED_OK,
+                                        uniform_param_count: uniform_count,
+                                        non_uniform_param_count: non_uniform,
+                                        index_type_decl: first_decl,
+                                        inductive_decl: ind_decl.index,
+                                        first_ctor_decl: ctor_decl.index,
+                                        recursor_decl: rec_decl.index,
+                                        total_declarations: total_decl.index
+                                    },
+                                _ ->
+                                    IndexedBlockLayout {
+                                        status: INDEXED_ERR_OVERFLOW,
+                                        uniform_param_count: 0u32,
+                                        non_uniform_param_count: 0u32,
+                                        index_type_decl: 0u32,
+                                        inductive_decl: 0u32,
+                                        first_ctor_decl: 0u32,
+                                        recursor_decl: 0u32,
+                                        total_declarations: 0u32
+                                    }
+                            }
+                        },
+                        _ ->
+                            IndexedBlockLayout {
+                                status: INDEXED_ERR_OVERFLOW,
+                                uniform_param_count: 0u32,
+                                non_uniform_param_count: 0u32,
+                                index_type_decl: 0u32,
+                                inductive_decl: 0u32,
+                                first_ctor_decl: 0u32,
+                                recursor_decl: 0u32,
+                                total_declarations: 0u32
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `self.declared.inductive + 1 + case` with bounds and overflow checking.
+public machine indexed_constructor_decl(
+    inductive_decl: u32,
+    case_index: u32,
+    case_count: u32
+) -> PlainIndexResult {
+    match case_index < case_count {
+        true -> {
+            let base: PlainIndexResult = checked_add_u32(inductive_decl, 1u32);
+            match base.ok {
+                true -> checked_add_u32(base.index, case_index),
+                _ -> PlainIndexResult { ok: false, index: 0u32 }
+            }
+        },
+        _ -> PlainIndexResult { ok: false, index: 0u32 }
+    }
+}
+
+// Mirrors argument arity validation in `IndexedInstance::constructor`.
+public machine indexed_validate_constructor_args(
+    case_spec: IndexedCaseSpec,
+    shared_field_count: u64,
+    arg_fields_len: u64,
+    arg_payload_len: u64,
+    arg_children_len: u64
+) -> bool {
+    arg_fields_len == shared_field_count && arg_payload_len == (case_spec.payload_count as u64) && arg_children_len == (case_spec.child_count as u64)
+}
+
+// =========================================================================
+// Value-Indexed Data Term Builders over the flat `TermNode` arena
+// =========================================================================
+
+// Builds `Box(Empty -> Empty)` (the empty-index unit type in `indexed_data.rs`).
+public machine build_indexed_unit_type(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32
+) -> |tw|::TermOpResult {
+    let empty: |tw|::TermOpResult = |tw|::term_push(nodes, len, |tw|::TermNode { tag: |tw|::TERM_EMPTY, payload: 0u32, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 });
+    match empty.status == |tw|::KERNEL_OK {
+        true -> {
+            let arrow: |tw|::TermOpResult = push_binary(nodes, empty.next_len, |tw|::TERM_PI, empty.handle, empty.handle);
+            match arrow.status == |tw|::KERNEL_OK {
+                true ->
+                    |tw|::term_push(
+                        nodes,
+                        arrow.next_len,
+                        |tw|::TermNode {
+                            tag: |tw|::TERM_BOX,
+                            payload: 0u32,
+                            c0: arrow.handle,
+                            c1: 0u32,
+                            c2: 0u32,
+                            c3: 0u32
+                        }
+                    ),
+                _ -> arrow
+            }
+        },
+        _ -> empty
+    }
+}
+
+// Builds `BoxIntro(Empty -> Empty, λx:Empty. x)` (the empty-index unit value).
+public machine build_indexed_unit_value(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32
+) -> |tw|::TermOpResult {
+    let empty: |tw|::TermOpResult = |tw|::term_push(nodes, len, |tw|::TermNode { tag: |tw|::TERM_EMPTY, payload: 0u32, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 });
+    match empty.status == |tw|::KERNEL_OK {
+        true -> {
+            let arrow: |tw|::TermOpResult = push_binary(nodes, empty.next_len, |tw|::TERM_PI, empty.handle, empty.handle);
+            match arrow.status == |tw|::KERNEL_OK {
+                true -> {
+                    let v0: |tw|::TermOpResult = push_var(nodes, arrow.next_len, 0u32);
+                    match v0.status == |tw|::KERNEL_OK {
+                        true -> {
+                            let id_fn: |tw|::TermOpResult = push_binary(nodes, v0.next_len, |tw|::TERM_LAMBDA, empty.handle, v0.handle);
+                            match id_fn.status == |tw|::KERNEL_OK {
+                                true -> push_binary(nodes, id_fn.next_len, |tw|::TERM_BOX_INTRO, arrow.handle, id_fn.handle),
+                                _ -> id_fn
+                            }
+                        },
+                        _ -> v0
+                    }
+                },
+                _ -> arrow
+            }
+        },
+        _ -> empty
+    }
+}
+
+// Builds the right-nested `Sigma` index type:
+// - 0 domains -> `Box(Empty -> Empty)`
+// - 1 domain  -> `domains[0]`
+// - n domains -> `Sigma(d_0, Sigma(d_1, ... d_{n-1}))`
+public machine build_indexed_sigma_type(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    domains: @[u32]
+) -> |tw|::TermOpResult {
+    match domains.length == 0u64 {
+        true -> build_indexed_unit_type(nodes, len),
+        _ -> {
+            let last_idx: u64 = domains.length - 1u64;
+            let last_dom: u32 = domains[last_idx];
+            match last_dom < len && (last_dom as u64) < nodes.length {
+                true -> fold_sigma_rev(nodes, len, domains, last_idx, last_dom),
+                _ -> |tw|::TermOpResult {
+                        status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                        handle: 0u32,
+                        next_len: len,
+                        budget: |tw|::budget_default()
+                    }
+            }
+        }
+    }
+
+    machine fold_sigma_rev(
+        nodes: @mutable [|tw|::TermNode],
+        len: u32,
+        domains: @[u32],
+        remaining: u64,
+        acc: u32
+    ) -> |tw|::TermOpResult
+        requires remaining <= domains.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let next_rem: u64 = remaining - 1u64;
+                let dom: u32 = domains[next_rem];
+                match dom < len && (dom as u64) < nodes.length {
+                    true -> {
+                        let sig: |tw|::TermOpResult = push_binary(nodes, len, |tw|::TERM_SIGMA, dom, acc);
+                        match sig.status == |tw|::KERNEL_OK {
+                            true -> fold_sigma_rev(nodes, sig.next_len, domains, next_rem, sig.handle),
+                            _ -> sig
+                        }
+                    },
+                    _ -> |tw|::TermOpResult {
+                            status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                            handle: 0u32,
+                            next_len: len,
+                            budget: |tw|::budget_default()
+                        }
+                }
+            },
+            _ -> |tw|::TermOpResult {
+                    status: |tw|::KERNEL_OK,
+                    handle: acc,
+                    next_len: len,
+                    budget: |tw|::budget_default()
+                }
+        }
+    }
+}
+
+// Builds the right-nested `Pair` index value tuple:
+// - 0 values -> `BoxIntro(Empty -> Empty, λx:Empty. x)`
+// - 1 value  -> `values[0]`
+// - n values -> `Pair(v_0, Pair(v_1, ... v_{n-1}))`
+public machine build_indexed_value_tuple(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    values: @[u32]
+) -> |tw|::TermOpResult {
+    match values.length == 0u64 {
+        true -> build_indexed_unit_value(nodes, len),
+        _ -> {
+            let last_idx: u64 = values.length - 1u64;
+            let last_val: u32 = values[last_idx];
+            match last_val < len && (last_val as u64) < nodes.length {
+                true -> fold_pair_rev(nodes, len, values, last_idx, last_val),
+                _ -> |tw|::TermOpResult {
+                        status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                        handle: 0u32,
+                        next_len: len,
+                        budget: |tw|::budget_default()
+                    }
+            }
+        }
+    }
+
+    machine fold_pair_rev(
+        nodes: @mutable [|tw|::TermNode],
+        len: u32,
+        values: @[u32],
+        remaining: u64,
+        acc: u32
+    ) -> |tw|::TermOpResult
+        requires remaining <= values.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let next_rem: u64 = remaining - 1u64;
+                let val: u32 = values[next_rem];
+                match val < len && (val as u64) < nodes.length {
+                    true -> {
+                        let pr: |tw|::TermOpResult = push_binary(nodes, len, |tw|::TERM_PAIR, val, acc);
+                        match pr.status == |tw|::KERNEL_OK {
+                            true -> fold_pair_rev(nodes, pr.next_len, values, next_rem, pr.handle),
+                            _ -> pr
+                        }
+                    },
+                    _ -> |tw|::TermOpResult {
+                            status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                            handle: 0u32,
+                            next_len: len,
+                            budget: |tw|::budget_default()
+                        }
+                }
+            },
+            _ -> |tw|::TermOpResult {
+                    status: |tw|::KERNEL_OK,
+                    handle: acc,
+                    next_len: len,
+                    budget: |tw|::budget_default()
+                }
+        }
+    }
+}
+
+// Mirrors `IndexedInstance::family_type`: `I uniform_args... index_term`.
+public machine build_indexed_family_type(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    inductive_decl: u32,
+    uniform_args: @[u32],
+    index_term: u32
+) -> |tw|::TermOpResult {
+    match index_term < len && (index_term as u64) < nodes.length {
+        true -> {
+            let head: |tw|::TermOpResult = push_const(nodes, len, inductive_decl);
+            match head.status == |tw|::KERNEL_OK {
+                true -> {
+                    let applied: |tw|::TermOpResult = apply_argument_slice(nodes, head.next_len, head.handle, uniform_args, 0u64);
+                    match applied.status == |tw|::KERNEL_OK {
+                        true -> push_binary(nodes, applied.next_len, |tw|::TERM_APPLY, applied.handle, index_term),
+                        _ -> applied
+                    }
+                },
+                _ -> head
+            }
+        },
+        _ -> |tw|::TermOpResult {
+                status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                handle: 0u32,
+                next_len: len,
+                budget: |tw|::budget_default()
+            }
+    }
+}
+
+// Mirrors `IndexedInstance::constructor`:
+// `C_c uniform_args... field_args... payload_args... constraints_proof child_args...`.
+public machine build_indexed_constructor_value(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    ctor_decl: u32,
+    uniform_args: @[u32],
+    field_args: @[u32],
+    payload_args: @[u32],
+    constraints_proof: u32,
+    child_args: @[u32]
+) -> |tw|::TermOpResult {
+    match constraints_proof < len && (constraints_proof as u64) < nodes.length {
+        true -> {
+            let head: |tw|::TermOpResult = push_const(nodes, len, ctor_decl);
+            match head.status == |tw|::KERNEL_OK {
+                true -> {
+                    let s1: |tw|::TermOpResult = apply_argument_slice(nodes, head.next_len, head.handle, uniform_args, 0u64);
+                    match s1.status == |tw|::KERNEL_OK {
+                        true -> {
+                            let s2: |tw|::TermOpResult = apply_argument_slice(nodes, s1.next_len, s1.handle, field_args, 0u64);
+                            match s2.status == |tw|::KERNEL_OK {
+                                true -> {
+                                    let s3: |tw|::TermOpResult = apply_argument_slice(nodes, s2.next_len, s2.handle, payload_args, 0u64);
+                                    match s3.status == |tw|::KERNEL_OK {
+                                        true -> {
+                                            let s4: |tw|::TermOpResult = push_binary(nodes, s3.next_len, |tw|::TERM_APPLY, s3.handle, constraints_proof);
+                                            match s4.status == |tw|::KERNEL_OK {
+                                                true -> apply_argument_slice(nodes, s4.next_len, s4.handle, child_args, 0u64),
+                                                _ -> s4
+                                            }
+                                        },
+                                        _ -> s3
+                                    }
+                                },
+                                _ -> s2
+                            }
+                        },
+                        _ -> s1
+                    }
+                },
+                _ -> head
+            }
+        },
+        _ -> |tw|::TermOpResult {
+                status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                handle: 0u32,
+                next_len: len,
+                budget: |tw|::budget_default()
+            }
+    }
+}
+
+// Mirrors the motive construction in `IndexedInstance::induction`:
+// `λidx: index_type. λ_: (I uniform_args... (Var 0)). (shift invariant 0 2) (Var 1)`.
+public machine build_indexed_induction_motive(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    index_type: u32,
+    inductive_decl: u32,
+    uniform_args: @[u32],
+    invariant: u32
+) -> |tw|::TermOpResult {
+    match index_type < len && invariant < len && (index_type as u64) < nodes.length && (invariant as u64) < nodes.length {
+        true -> {
+            let idx0: |tw|::TermOpResult = push_var(nodes, len, 0u32);
+            match idx0.status == |tw|::KERNEL_OK {
+                true -> {
+                    let major_dom: |tw|::TermOpResult = build_indexed_family_type(nodes, idx0.next_len, inductive_decl, uniform_args, idx0.handle);
+                    match major_dom.status == |tw|::KERNEL_OK {
+                        true -> {
+                            let idx1: |tw|::TermOpResult = push_var(nodes, major_dom.next_len, 1u32);
+                            match idx1.status == |tw|::KERNEL_OK {
+                                true -> {
+                                    let inv2: |tw|::TermOpResult = |tw|::term_shift(nodes, idx1.next_len, invariant, 0u32, 2u32);
+                                    match inv2.status == |tw|::KERNEL_OK {
+                                        true -> {
+                                            let res: |tw|::TermOpResult = push_binary(nodes, inv2.next_len, |tw|::TERM_APPLY, inv2.handle, idx1.handle);
+                                            match res.status == |tw|::KERNEL_OK {
+                                                true -> {
+                                                    let inner: |tw|::TermOpResult = push_binary(
+                                                        nodes,
+                                                        res.next_len,
+                                                        |tw|::TERM_LAMBDA,
+                                                        major_dom.handle,
+                                                        res.handle
+                                                    );
+                                                    match inner.status == |tw|::KERNEL_OK {
+                                                        true -> push_binary(nodes, inner.next_len, |tw|::TERM_LAMBDA, index_type, inner.handle),
+                                                        _ -> inner
+                                                    }
+                                                },
+                                                _ -> res
+                                            }
+                                        },
+                                        _ -> inv2
+                                    }
+                                },
+                                _ -> idx1
+                            }
+                        },
+                        _ -> major_dom
+                    }
+                },
+                _ -> idx0
+            }
+        },
+        _ -> |tw|::TermOpResult {
+                status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                handle: 0u32,
+                next_len: len,
+                budget: |tw|::budget_default()
+            }
+    }
+}

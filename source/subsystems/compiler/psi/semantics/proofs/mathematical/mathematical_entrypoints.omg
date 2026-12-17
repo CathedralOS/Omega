@@ -8,6 +8,7 @@ use {psi_mathematical_ieee_and_bitwise_arithmetic}/ieee_and_bitwise_laws.omg as 
 use {psi_mathematical_ieee_order_div_sqrt_and_narrow}/ieee_div_sqrt_and_bitlist_eval.omg as ieee_ord;
 use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as int_core;
 use {psi_mathematical_quotient_and_levels}/quotient_family_laws.omg as quot_laws;
+use typing/plain_and_indexed_data.omg as plain_idx;
 
 public machine math_cmp3_flip(
     cmp_tag: u8
@@ -49,4 +50,29 @@ public machine math_quotient_law_valid(
     declaration: u32
 ) -> bool {
     |quot_laws|::quotient_law_spec(declaration).valid
+}
+
+public machine math_plain_field_is_recursive(
+    kind: u8,
+    member_or_param: u32,
+    type_handle: u32
+) -> bool {
+    |plain_idx|::plain_field_is_recursive(|plain_idx|::PlainFieldSpec { kind: kind, member_or_param: member_or_param, type_handle: type_handle })
+}
+
+public machine math_plain_data_field_db_index(
+    arity: u32,
+    hypotheses: u32,
+    field_index: u32,
+    inner: u32
+) -> |plain_idx|::PlainIndexResult {
+    |plain_idx|::plain_data_field_db_index(arity, hypotheses, field_index, inner)
+}
+
+public machine math_indexed_constructor_decl(
+    inductive_decl: u32,
+    case_index: u32,
+    case_count: u32
+) -> |plain_idx|::PlainIndexResult {
+    |plain_idx|::indexed_constructor_decl(inductive_decl, case_index, case_count)
 }
