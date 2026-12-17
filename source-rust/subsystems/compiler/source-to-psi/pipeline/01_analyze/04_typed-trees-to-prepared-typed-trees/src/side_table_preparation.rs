@@ -14,7 +14,6 @@
 use language_core::data_layout_queries::DataLayoutQueryKind;
 use numeric_literals::EvaluatedConstant;
 use numerics::arithmetic::ArithmeticDomain;
-use numerics::integer_carrier::FixedInteger;
 use prepared_source::side_table::PreparedPayload;
 use prepared_source::side_table::{
     ConstEvalState, ConstValueId, NONE_SENTINEL, PrepareRefusal, PrepareRefusalKind,
@@ -34,6 +33,8 @@ use syntax_trees::statement::{StatementHandle, StatementNode, TransitionGuardNod
 use syntax_trees::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypedSideTable};
+
+mod layout_queries;
 
 #[cfg(test)]
 mod tests;
@@ -168,9 +169,8 @@ pub fn prepare_syntax_side_table_with_adapters(
         &mut prepared,
     );
 
-    // Pass 2: Evaluate compile-time constants with cycle detection and checked arithmetic.
-    evaluate_all_constants(syntax, dense_index, resolved, typed, &index, &mut prepared);
-
+    // Settle selected array lengths before any enclosing constant can
+    // cache a query on the containing record.
     prepare_called_extents(
         syntax,
         dense_index,
@@ -180,6 +180,9 @@ pub fn prepare_syntax_side_table_with_adapters(
         options.explicit_provider_bindings,
         &mut prepared,
     );
+
+    // Pass 2: Evaluate compile-time constants with cycle detection and checked arithmetic.
+    evaluate_all_constants(syntax, dense_index, resolved, typed, &index, &mut prepared);
 
     // Pass 2.5: Prepare domain schemas and fold constant expressions inside domain predicates.
     let mut non_const_exprs = vec![0u64; dense_index.table_counts().expression_count.div_ceil(64)];
@@ -2128,7 +2131,6 @@ fn prepare_called_extents(
     providers: &[ExplicitProviderBinding],
     prepared: &mut PreparedSideTable,
 ) {
-    let mut settled = false;
     for &expression in &index.fixed_array_extent_calls {
         if let Some(slot) = dense.expression_slot(expression)
             && let Some(result) =
@@ -2142,129 +2144,8 @@ fn prepare_called_extents(
             )
         {
             prepared.record_expression_const(slot, value);
-            settled = true;
         }
     }
-
-    if !settled {
-        return;
-    }
-    // Byte-aligned fields require no target-dependent padding.
-    // Resolve observations in contracts and bodies from the same prepared length.
-    for (handle, node) in syntax.expressions.iter_expressions() {
-        let ExpressionNode::Call(call) = node else {
-            continue;
-        };
-        let Some(slot) = dense.expression_slot(handle) else {
-            continue;
-        };
-        if let Some(bytes) =
-            byte_aligned_record_size(syntax, dense, resolved, typed, prepared, call)
-        {
-            let value = prepared.push_const_value(PreparedConstValue::Uint(bytes));
-            prepared.record_expression_const(slot, value);
-        }
-    }
-}
-
-fn byte_aligned_record_size(
-    syntax: &SyntaxTrees,
-    dense: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    typed: &TypedSideTable,
-    prepared: &PreparedSideTable,
-    call: &syntax_trees::expression::TableCallExpression,
-) -> Option<u64> {
-    if call.receiver.is_valid() || !call.arguments.is_empty() || !call.callee.is_valid() {
-        return None;
-    }
-    let ExpressionNode::Name {
-        members,
-        application,
-    } = syntax.expressions.expression(call.callee)
-    else {
-        return None;
-    };
-    let [name] = syntax.expressions.identifier_path_members(*members) else {
-        return None;
-    };
-    if name.as_str(syntax) != "size_of" {
-        return None;
-    }
-    let args = if call.machine_arguments.is_empty() {
-        &application.as_ref()?.arguments
-    } else {
-        &call.machine_arguments
-    };
-    let [argument] = args.as_ref() else {
-        return None;
-    };
-    let symbol = if argument.type_reference.is_valid() {
-        resolved.type_symbol(dense, argument.type_reference)
-    } else {
-        None
-    };
-    let mut candidates = syntax
-        .root_item_handles()
-        .iter()
-        .copied()
-        .filter_map(|handle| {
-            let Item::Data(data) = syntax.items.item(handle) else {
-                return None;
-            };
-            if let Some(symbol) = symbol {
-                (resolved.item_symbol(dense, handle) == Some(symbol)).then_some(data)
-            } else {
-                let [ident] = argument.path.as_ref() else {
-                    return None;
-                };
-                (data.name.as_str(syntax) == ident.as_str(syntax)).then_some(data)
-            }
-        });
-    let data = candidates.next()?;
-    if candidates.next().is_some() || !data.type_parameters.is_empty() || data.quotient.is_some() {
-        return None;
-    }
-    let mut bytes = 0u64;
-    let mut observed_extent = false;
-    for member in syntax.items.data_members(data.members) {
-        let DataMember::Field(field) = member else {
-            return None;
-        };
-        if field.relevance == language_core::BindingRelevance::Erased {
-            continue;
-        }
-        let field_type =
-            typed.type_reference_type(dense.type_reference_slot(field.type_reference)?)?;
-        let row = typed.type_pool.row(field_type)?;
-        // Only byte-aligned fields have target-independent aggregate size
-        // without needing a target layout plan.
-        let (element, count) = if row.kind == TypeKind::Array {
-            let count = match typed.type_pool.array_extent(field_type) {
-                FixedArrayExtent::Expression {
-                    expression_slot, ..
-                } => {
-                    let PreparedConstValue::Uint(count) =
-                        prepared.expression_const_value(expression_slot)?
-                    else {
-                        return None;
-                    };
-                    observed_extent = true;
-                    count
-                }
-                FixedArrayExtent::Literal(count) => count,
-                _ => return None,
-            };
-            (TypeId::new(row.data_first)?, count)
-        } else {
-            (field_type, 1)
-        };
-        if primitive_layout_query(element, typed, DataLayoutQueryKind::Size) != Some(1) {
-            return None;
-        }
-        bytes = bytes.checked_add(count)?;
-    }
-    observed_extent.then_some(bytes)
 }
 
 #[inline]
@@ -3017,15 +2898,28 @@ fn evaluate_const_expression_inner(
                     });
                     return None;
                 };
-                return Some(evaluate_const_layout_query_call(
+                let geometry = layout_queries::geometry(
                     syntax,
                     dense_index,
+                    resolved,
                     typed,
+                    index,
                     prepared,
-                    expression_slot,
-                    query,
                     operand,
-                ));
+                );
+                let value_id = if let Some(layout) = geometry {
+                    let bytes = match query {
+                        DataLayoutQueryKind::Size => layout.byte_size,
+                        DataLayoutQueryKind::Alignment => layout.byte_alignment,
+                    };
+                    prepared.push_const_value(PreparedConstValue::Uint(bytes))
+                } else {
+                    prepared.push_payload(PreparedPayload::DeferredLayout { expression_slot })
+                };
+                prepared.record_expression_const(expression_slot, value_id);
+                prepared.metrics.const_folded_count =
+                    prepared.metrics.const_folded_count.saturating_add(1);
+                return Some(value_id);
             }
             if !require_const {
                 return None;
@@ -3108,33 +3002,6 @@ fn is_deferred_layout_query_const(prepared: &PreparedSideTable, value: PreparedC
     )
 }
 
-fn integer_layout_query(width: u64, query: DataLayoutQueryKind) -> Option<u64> {
-    let geometry = layout_planning::standalone_integer_geometry(u16::try_from(width).ok()?)?;
-    Some(match query {
-        DataLayoutQueryKind::Size => geometry.byte_size,
-        DataLayoutQueryKind::Alignment => geometry.byte_alignment,
-    })
-}
-
-fn primitive_layout_query(
-    type_id: TypeId,
-    typed: &TypedSideTable,
-    query: DataLayoutQueryKind,
-) -> Option<u64> {
-    let row = unwrap_carrier_type_row(type_id, typed)?;
-    match row.kind {
-        TypeKind::Unit => Some(u64::from(query == DataLayoutQueryKind::Alignment)),
-        TypeKind::Bool => Some(1),
-        TypeKind::Int => integer_layout_query(row.data_second.into(), query),
-        TypeKind::Float => match row.data_first {
-            32 => Some(4),
-            64 => Some(8),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
 fn layout_type_operand<'a>(
     syntax: &'a SyntaxTrees,
     call: &'a syntax_trees::expression::TableCallExpression,
@@ -3165,47 +3032,6 @@ fn layout_type_operand<'a>(
         return None;
     };
     (operand.const_literal.is_none() && operand.evidence_projection.is_none()).then_some(operand)
-}
-
-fn evaluate_const_layout_query_call(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    typed: &TypedSideTable,
-    prepared: &mut PreparedSideTable,
-    expression_slot: u32,
-    query: DataLayoutQueryKind,
-    static_arg: &StaticMachineArgument,
-) -> ConstValueId {
-    let primitive_bytes = if static_arg.type_reference.is_valid() {
-        dense_index
-            .type_reference_slot(static_arg.type_reference)
-            .and_then(|slot| typed.type_reference_type(slot))
-            .and_then(|type_id| primitive_layout_query(type_id, typed, query))
-    } else if let [ident] = static_arg.path.as_ref()
-        && static_arg.application.is_none()
-    {
-        // A bare builtin name can reach preparation without a type-reference slot.
-        // Keep qualified and applied names for the selected layout policy.
-        match ident.as_str(syntax) {
-            "unit" | "Unit" => primitive_layout_query(TypeId::UNIT, typed, query),
-            "bool" => Some(1),
-            "f32" | "char" => Some(4),
-            "f64" | "address" | "usize" | "isize" => Some(8),
-            name => FixedInteger::from_decimal_spelling(name)
-                .and_then(|integer| integer_layout_query(integer.width(), query)),
-        }
-    } else {
-        None
-    };
-
-    let value_id = if let Some(bytes) = primitive_bytes {
-        prepared.push_const_value(PreparedConstValue::Uint(bytes))
-    } else {
-        prepared.push_payload(PreparedPayload::DeferredLayout { expression_slot })
-    };
-    prepared.record_expression_const(expression_slot, value_id);
-    prepared.metrics.const_folded_count = prepared.metrics.const_folded_count.saturating_add(1);
-    value_id
 }
 
 fn is_builtin_atomic_type_name(name: &str) -> bool {

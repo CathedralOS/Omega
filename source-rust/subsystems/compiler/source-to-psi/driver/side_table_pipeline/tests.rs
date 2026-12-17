@@ -2979,6 +2979,40 @@ fn nominal_carrier_and_guarded_call_twins() {
 }
 
 #[test]
+fn record_extent_twins() {
+    // The u24 occupies three bytes but needs four-byte alignment. The
+    // trailing byte shares the last word. A fixed array uses the full stride.
+    assert_main_returns_true(
+        "
+        data Header { tag: u8; code: u24; flags: u8; }
+        data Page { values: [u24; 3]; tail: u8; }
+        const HEADER_BYTES: u64 = size_of::<Header>();
+        machine main() -> bool {
+            HEADER_BYTES == 8u64 && align_of::<Header>() == 4u64
+                && size_of::<Page>() == 16u64 && align_of::<Page>() == 4u64
+        }
+        ",
+    );
+    assert_main_returns_true(
+        "
+        machine limit() -> u64 { 4 }
+        data Block { prefix: u8; body: [u8; limit()]; tail: u8; }
+        machine main() -> bool {
+            size_of::<Block>() == 6u64 && align_of::<Block>() == 1u64
+        }
+        ",
+    );
+    assert_main_returns_true(
+        "
+        machine limit() -> u64 { 4 }
+        data Block { body: [u8; limit()]; }
+        machine size_of<T>() -> u64 { 77 }
+        machine main() -> bool { size_of::<Block>() == 77u64 }
+        ",
+    );
+}
+
+#[test]
 fn target_extent_twins() {
     use syntax_trees::item::Item;
     use typed_trees_to_prepared_typed_trees::ExplicitProviderBinding;
