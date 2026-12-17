@@ -1,4 +1,4 @@
-// Core process builds receive the common Stage 00 input. Explicit core
+// Process builds receive the common Stage 00 input. Explicit core
 // exports and components inspect an artifact with no process entry ABI,
 // then pass the same admitted operations to the target.
 use {psi_artifact_codec}/publication/canonical_publish.omg;
@@ -29,7 +29,14 @@ machine failed(
     }
 }
 
-machine compile_core(
+data StackImage [copy] {
+    status: u8;
+    length: u64;
+    wit_length: u64;
+    fingerprint: [u8; 32];
+}
+
+machine compile_stack(
     profile: u8,
     input: @|ir|::AdmittedNativeInputProgram,
     program: @mutable |ir|::AbstractOperationProgram,
@@ -37,7 +44,7 @@ machine compile_core(
 ) -> |pipeline|::CanonicalNativeResult {
     let target: |profiles|::NativeTarget = |profiles|::profile_native_target(profile, |profiles|::native_target(255, 255, 0, 0));
     mutable workspace: |wasm|::WasmWorkspace;
-    mutable bytes: [u8; 8192];
+    mutable bytes: [u8; 16384];
     let admitted: u32 = |front|::admit(input, program);
     transition admitted == |ir|::ADMIT_OK {
         false ->
@@ -49,18 +56,46 @@ machine compile_core(
                 ..
             },
         true -> {
-            let compiled: |wasm|::CompiledWasmModule = |wasm|::emit_program(
-                |wasm|::CoreEntry::Process { memory64: target.pointer_size == 8 },
-                "_start",
-                program,
-                @mutable workspace,
-                @mutable bytes[..]
-            );
-            let length: u64 = compiled.wasm_byte_length;
+            let compiled: StackImage = match target.object_format == |profiles|::FMT_WASM_COMPONENT {
+                true -> {
+                    mutable wit: [u8; 1024];
+                    let component: |wasm|::CompiledWasmComponent = |wasm|::emit_component(
+                        program,
+                        |wasm|::ComponentExport::Command,
+                        "omega-component",
+                        "",
+                        @mutable workspace,
+                        @mutable bytes[..],
+                        @mutable wit[..]
+                    );
+                    StackImage {
+                        status: component.status,
+                        length: component.component_byte_length,
+                        wit_length: component.wit_byte_length,
+                        fingerprint: component.program_fingerprint
+                    }
+                },
+                false -> {
+                    let core: |wasm|::CompiledWasmModule = |wasm|::emit_program(
+                        |wasm|::CoreEntry::Process { memory64: target.pointer_size == 8 },
+                        "_start",
+                        program,
+                        @mutable workspace,
+                        @mutable bytes[..]
+                    );
+                    StackImage {
+                        status: core.status,
+                        length: core.wasm_byte_length,
+                        fingerprint: core.program_fingerprint,
+                        ..
+                    }
+                }
+            };
+            let length: u64 = compiled.length;
             transition {
                 compiled.status == |wasm|::WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE -> failed(profile, |bridge|::BRIDGE_ERR_MISSING_ENTRY),
                 compiled.status == |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_OPERATION -> failed(profile, |bridge|::BRIDGE_ERR_UNSUPPORTED_OP),
-                compiled.status != |wasm|::WASM_COMPILE_OK || compiled.function_count < 2 || length == 0 || length > bytes.length ->
+                compiled.status != |wasm|::WASM_COMPILE_OK || compiled.wit_length > length || length == 0 || length > bytes.length ->
                     failed(profile, |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE),
                 !|codec_bytes|::write_bytes(output, 0, @bytes[..length]).ok -> failed(profile, |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL),
                 _ -> {
@@ -69,11 +104,12 @@ machine compile_core(
                         target_profile: profile,
                         object_format: target.object_format,
                         architecture: target.architecture,
-                        entry_machine_id: compiled.entry_machine_id,
-                        machine_count: compiled.function_count - 1,
-                        abstract_operation_count: compiled.source_op_count,
+                        entry_machine_id: program.entry_machine_id,
+                        machine_count: program.function_count,
+                        abstract_operation_count: program.operation_count,
                         image_byte_length: length,
-                        program_fingerprint: compiled.program_fingerprint,
+                        wit_byte_length: compiled.wit_length,
+                        program_fingerprint: compiled.fingerprint,
                         ..
                     }
                 }
@@ -105,7 +141,7 @@ machine inspect(
     };
     let target: @[u8] = match mode {
         |wasm|::CoreEntry::Function -> "",
-        |wasm|::CoreEntry::Component -> "",
+        |wasm|::CoreEntry::Component { surface as _ } -> "",
         |wasm|::CoreEntry::Process { memory64 as _ } -> |profiles|::profile_target_name(profile)
     };
     match |scalar_inspection|::inspect_program(
@@ -152,7 +188,7 @@ public machine compile_module(
     let status: u8 = inspect(artifact, limits, mode, ids, inspection, workspace);
     let name: @[u8] = match mode {
         |wasm|::CoreEntry::Function -> "main",
-        |wasm|::CoreEntry::Component -> "main",
+        |wasm|::CoreEntry::Component { surface as _ } -> "main",
         |wasm|::CoreEntry::Process { memory64 as _ } -> "_start"
     };
     transition status == |wasm|::WASM_COMPILE_OK {
@@ -172,9 +208,9 @@ public machine compile_component(
     component: @mutable [u8],
     wit: @mutable [u8]
 ) -> |wasm|::CompiledWasmComponent {
-    let status: u8 = inspect(artifact, limits, |wasm|::CoreEntry::Component, ids, inspection, workspace);
+    let status: u8 = inspect(artifact, limits, |wasm|::CoreEntry::Component { surface: |wasm|::ComponentExport::Function }, ids, inspection, workspace);
     transition status == |wasm|::WASM_COMPILE_OK {
         false -> |wasm|::CompiledWasmComponent { status: status, .. },
-        true -> |wasm|::emit_component(@workspace.plan, package_name, export_name, @mutable workspace.target, component, wit)
+        true -> |wasm|::emit_component(@workspace.plan, |wasm|::ComponentExport::Function, package_name, export_name, @mutable workspace.target, component, wit)
     }
 }

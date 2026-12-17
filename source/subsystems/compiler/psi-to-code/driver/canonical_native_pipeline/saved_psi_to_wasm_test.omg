@@ -742,24 +742,21 @@ machine seed_call(
 }
 
 machine build_parameterized_entry_psiart_v4(
-    buffers: @mutable SavedPsiWasmTestBuffers
-) -> |canonical_publish|::CanonicalPublishResult {
+    buffers: @mutable SavedPsiWasmTestBuffers,
+    count: u64
+) -> |canonical_publish|::CanonicalPublishResult
+    requires count >= 2 && count <= 17
+{
     |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
     buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::compute_total_sum");
     let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    buffers.publish_input.params[0u64] = |canonical_publish|::PublishedParameter {
-        value: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_type },
-        is_mutable: false
-    };
-    buffers.publish_input.params[1u64] = |canonical_publish|::PublishedParameter {
-        value: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_type },
-        is_mutable: false
-    };
-    buffers.publish_input.param_count = 2u64;
+    parameters(@mutable buffers.publish_input, word_type, count, 0);
+    buffers.publish_input.param_count = count;
+    let result_id: u64 = count + 1;
     buffers.publish_input.ops[0u64] = |scalar_body|::ScalarOperation {
-        id: 3u64,
-        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_type },
+        id: result_id,
+        result: |scalar_body|::ScalarValue { id: result_id, scalar_type: word_type },
         kind: |scalar_body|::WRAPPING_INTEGER_ADD,
         constant: 0u64,
         left: 1u64,
@@ -773,7 +770,7 @@ machine build_parameterized_entry_psiart_v4(
         param_count: 0u64,
         first_op: 0u64,
         op_count: 1u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 }
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: result_id }
     };
     buffers.publish_input.blocks.count = 1u64;
     buffers.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
@@ -788,15 +785,36 @@ machine build_parameterized_entry_psiart_v4(
         name_start: name_start,
         name_len: 23u64,
         first_param: 0u64,
-        param_count: 2u64,
+        param_count: count,
         first_block: 0u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_type },
+        result: |scalar_body|::ScalarValue { id: result_id, scalar_type: word_type },
         ..
     };
     buffers.publish_input.machine_count = 1u64;
     |canonical_publish|::publish_canonical_psiart_v4(@buffers.publish_input, @mutable buffers.publish_scratch, @mutable buffers.artifact_bytes[..])
+
+    machine parameters(
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        ty: |scalar_body|::ScalarType,
+        n: u64,
+        index: u64
+    )
+        requires index <= n && n <= 17
+        terminates by n - index
+    {
+        transition index < n {
+            false -> {},
+            true -> {
+                input.params[index] = |canonical_publish|::PublishedParameter {
+                    value: |scalar_body|::ScalarValue { id: index + 1, scalar_type: ty },
+                    is_mutable: false
+                };
+                parameters(input, ty, n, index + 1)
+            }
+        }
+    }
 }
 
 machine build_unit_entry_psiart_v4(
@@ -1277,7 +1295,7 @@ public machine test_freestanding_entry_wraps_the_selected_function(
     let bad_stack: u8 = |wasm_compiler|::validate_function_wasm_ops(signature, 0, 0, 0, 2, 2, @mutable backend.target);
     require_true(bad_stack == |validator|::VALIDATE_ERR_STACK_UNDERFLOW);
 
-    let parameterized: |canonical_publish|::CanonicalPublishResult = build_parameterized_entry_psiart_v4(buffers);
+    let parameterized: |canonical_publish|::CanonicalPublishResult = build_parameterized_entry_psiart_v4(buffers, 2);
     require_true(parameterized.ok && parameterized.written > 0 && parameterized.written <= buffers.artifact_bytes.length);
     let invalid: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
         @buffers.artifact_bytes[..parameterized.written],
@@ -1301,7 +1319,7 @@ public machine test_saved_psi_to_wasm_component_and_wit_interface(
     let load_limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
 
     // 1. Parameterized u64 component + WIT rendering with camelCase/snake_case -> kebab-case normalization.
-    let published_param: |canonical_publish|::CanonicalPublishResult = build_parameterized_entry_psiart_v4(buffers);
+    let published_param: |canonical_publish|::CanonicalPublishResult = build_parameterized_entry_psiart_v4(buffers, 2);
     require_true(published_param.ok && published_param.written > 0u64 && published_param.written <= 16384u64);
     let pkg_name: [u8; 15] = "omega_math_demo";
     let raw_export_name: [u8; 17] = "compute_total_sum";
@@ -1318,10 +1336,10 @@ public machine test_saved_psi_to_wasm_component_and_wit_interface(
     );
     require_true(comp_result.status == |wasm_compiler|::WASM_COMPILE_OK);
     require_true(comp_result.component_validator_status == |comp_val|::COMP_VAL_OK);
-    require_true(comp_result.entry_wrapper_policy == |wasm_compiler|::COMPONENT_ENTRY_POLICY);
+    require_true(comp_result.entry_wrapper_policy == |wasm_compiler|::DIRECT_EXPORT_POLICY);
     require_true(comp_result.core_module_count == 1u32);
     require_true(comp_result.component_export_count == 1u32);
-    require_true(comp_result.component_section_count == 7u64);
+    require_true(comp_result.component_section_count == 8u64);
     require_true(comp_result.kebab_export_length == 17u64);
     require_true(comp_result.component_byte_length > 8u64 && comp_result.component_byte_length <= 16384u64);
     require_true(comp_result.wit_byte_length > 0u64 && comp_result.wit_byte_length <= 1024u64);
@@ -1339,6 +1357,8 @@ public machine test_saved_psi_to_wasm_component_and_wit_interface(
     // Verify component binary contains kebab export `"compute-total-sum"` and embedded `"omega.wit"` custom section.
     let kebab_needle: [u8; 17] = "compute-total-sum";
     require_true(contains_subsequence(@buffers.component_output[0u64..comp_result.component_byte_length], @kebab_needle[..]));
+    require_true(contains_subsequence(@buffers.component_output[..comp_result.component_byte_length], "wit-world"));
+    require_true(contains_subsequence(@buffers.component_output[..comp_result.component_byte_length], @expected_wit[..]));
     // The embedded core exports its Canonical ABI memory and allocator.
     // The public interface still exposes only the lifted function.
     require_true(contains_subsequence(@buffers.component_output[..comp_result.component_byte_length], "cabi_realloc"));
@@ -1428,6 +1448,49 @@ public machine test_saved_psi_to_wasm_component_and_wit_interface(
     );
     require_true(refused_width.status == |wasm_compiler|::WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE);
     require_true(buffers.wit_output[0] == 91 && buffers.component_output[0] == 92);
+}
+
+public machine test_component_flat_parameter_limit(
+    buffers: @mutable SavedPsiWasmTestBuffers,
+    backend: @mutable |stack|::ModuleWorkspace
+)
+    satisfies SavedPsiToWasmTests::run
+    crashes? Trap
+{
+    let flat: |canonical_publish|::CanonicalPublishResult = build_parameterized_entry_psiart_v4(buffers, 16);
+    require_true(flat.ok && flat.written <= buffers.artifact_bytes.length);
+    let direct: |wasm_compiler|::CompiledWasmComponent = |stack|::compile_component(
+        @buffers.artifact_bytes[..flat.written],
+        |closed_module|::default_load_limits(),
+        "many",
+        "sum",
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
+        backend,
+        @mutable buffers.component_output[..],
+        @mutable buffers.wit_output[..]
+    );
+    require_true(direct.status == |wasm_compiler|::WASM_COMPILE_OK && direct.wit_byte_length <= buffers.wit_output.length);
+    require_true(contains_subsequence(@buffers.wit_output[..direct.wit_byte_length], "p9: u64, p10: u64, p11: u64"));
+    require_true(contains_subsequence(@buffers.wit_output[..direct.wit_byte_length], "p15: u64) -> u64;"));
+
+    let indirect: |canonical_publish|::CanonicalPublishResult = build_parameterized_entry_psiart_v4(buffers, 17);
+    require_true(indirect.ok && indirect.written <= buffers.artifact_bytes.length);
+    buffers.component_output[0] = 91;
+    buffers.wit_output[0] = 92;
+    let refused: |wasm_compiler|::CompiledWasmComponent = |stack|::compile_component(
+        @buffers.artifact_bytes[..indirect.written],
+        |closed_module|::default_load_limits(),
+        "many",
+        "sum",
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
+        backend,
+        @mutable buffers.component_output[..],
+        @mutable buffers.wit_output[..]
+    );
+    require_true(refused.status == |wasm_compiler|::WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE);
+    require_true(buffers.component_output[0] == 91 && buffers.wit_output[0] == 92);
 }
 
 public machine test_saved_psi_to_wasm_negative_twins_fail_closed(

@@ -6,7 +6,7 @@ use integer_arithmetic.omg as arithmetic;
 use lowering/atomics_and_memory64.omg as atomics;
 use lowering/cfg_stackifier.omg as stackifier;
 use lowering/cfg/structure.omg;
-use components/component_model.omg as comp_model;
+use components/component_interface.omg as iface;
 use components/cabi_realloc.omg as cabi;
 use components/component_validator.omg as comp_val;
 use binary/leb128.omg as leb;
@@ -16,7 +16,7 @@ use binary/module_codec.omg;
 use core_module.omg;
 use binary/memory_arena_and_validator.omg as arena;
 use binary/validator_binary.omg as validator;
-use components/wit_and_wasi_p2.omg as wit_p2;
+use components/component_binary.omg;
 use components/wit_kebab_and_render.omg as wit_render;
 use {backend_wasm_emit_and_component_wrap}/emit_and_component_wrap.omg as emit_wrap;
 use {backend_wasm_id_table_and_imports_exports}/id_table_and_imports_exports.omg as wasm_ids;
@@ -54,10 +54,10 @@ public data WasmWorkspace {
     machine_func_map: |wasm_ids|::FlatIdMapTable;
     memory: LinearMemory;
     val_type_count: u64;
-    // One synthesized function and type for the process entry or allocator.
-    func_types: [|module_codec|::WasmFuncTypeSpan; MAX_FUNCTIONS + 1];
+    // Reserve a wrapper and an allocator beyond the admitted functions.
+    func_types: [|module_codec|::WasmFuncTypeSpan; MAX_FUNCTIONS + 2];
     val_type_pool: [u8; 128];
-    functions: [|module_codec|::WasmFunctionMeta; MAX_FUNCTIONS + 1];
+    functions: [|module_codec|::WasmFunctionMeta; MAX_FUNCTIONS + 2];
     locals_pool: [u8; 512];
     ops_pool: [|atomics|::WasmOp; 2048];
     exports: [|module_codec|::WasmExportDesc; 4];
@@ -68,7 +68,6 @@ public data WasmWorkspace {
     ctrl_frames: [|validator|::ControlFrame; MAX_OPS_POOL + 1];
     section_scratch: [u8; 4096];
     body_scratch: [u8; 4096];
-    kebab_export_bytes: [u8; 128];
     kebab_scratch: [u8; 128];
 }
 
@@ -77,8 +76,13 @@ public data LinearMemory [copy] {
     case Private(layout: |arena|::WasmMemoryLayout);
 }
 
+public data ComponentExport [copy] {
+    case Function;
+    case Command;
+}
+
 public data CoreEntry [copy] {
-    case Component;
+    case Component(surface: ComponentExport);
     case Function;
     case Process(memory64: bool);
 }
@@ -101,7 +105,7 @@ public data CompiledWasmModule [copy] {
     program_fingerprint: [u8; 32];
 }
 
-public const COMPONENT_ENTRY_POLICY: u64 = |emit_wrap|::ENTRY_WRAPPER_COMPONENT_RUN;
+public const DIRECT_EXPORT_POLICY: u64 = |emit_wrap|::ENTRY_WRAPPER_NONE;
 
 public data CompiledWasmComponent [copy] {
     status: u8;
@@ -280,43 +284,6 @@ machine classify_scalar_type_for_wasm32(
     }
 }
 
-machine scalar_type_to_component_prim(
-    scalar_type: u8
-) -> u8 {
-    let mapping: ScalarValTypeMapping = classify_scalar_type_for_wasm32(scalar_type);
-    transition !mapping.ok || mapping.is_unit {
-        true -> 0u8,
-        false ->
-            match mapping.scalar_kind == |memory_layout|::SCALAR_KIND_BOOL {
-                true -> |comp_model|::COMP_PRIM_BOOL,
-                false ->
-                    match mapping.bit_width {
-                        8u16 ->
-                            match mapping.is_signed {
-                                true -> |comp_model|::COMP_PRIM_S8,
-                                false -> |comp_model|::COMP_PRIM_U8
-                            },
-                        16u16 ->
-                            match mapping.is_signed {
-                                true -> |comp_model|::COMP_PRIM_S16,
-                                false -> |comp_model|::COMP_PRIM_U16
-                            },
-                        32u16 ->
-                            match mapping.is_signed {
-                                true -> |comp_model|::COMP_PRIM_S32,
-                                false -> |comp_model|::COMP_PRIM_U32
-                            },
-                        64u16 ->
-                            match mapping.is_signed {
-                                true -> |comp_model|::COMP_PRIM_S64,
-                                false -> |comp_model|::COMP_PRIM_U64
-                            },
-                        _ -> 0
-                    }
-            }
-    }
-}
-
 machine lookup_value_binding(
     workspace: @WasmWorkspace,
     binding_count: u64,
@@ -339,7 +306,7 @@ machine push_wasm_op(
     ops_cursor: u64,
     instruction: |atomics|::WasmOp
 ) -> u64
-    requires ops_cursor <= MAX_OPS_POOL + 1 && ops_pool.length >= MAX_OPS_POOL
+    requires ops_pool.length >= MAX_OPS_POOL
     ensures result <= MAX_OPS_POOL + 1u64
 {
     transition ops_cursor < MAX_OPS_POOL {
@@ -1914,23 +1881,6 @@ machine copy_bytes_bounded(
     }
 }
 
-machine push_single_byte(
-    destination: @mutable [u8],
-    cursor: u64,
-    byte_value: u8
-) -> |leb|::EncodeResult {
-    transition cursor < destination.length {
-        false -> |leb|::EncodeResult {
-                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
-                next_cursor: cursor
-            },
-        true -> {
-            destination[cursor] = byte_value;
-            |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor + 1u64 }
-        }
-    }
-}
-
 // Public validator helper for core WebAssembly binaries using canonical
 // `{backend_wasm}/validator_binary.omg`.
 public machine validate_core_wasm_binary(
@@ -1953,51 +1903,73 @@ public machine validate_component_wasm_binary(
 
 // Match the freestanding branch of targets/wasm/src/emit.rs. Keep the
 // actual entry function intact so other machines can call it normally.
-machine lower_start(
+// The physical entry calls the admitted function. A command returns the
+// result discriminant. A core process traps when the same test is true.
+machine lower_entry(
+    command: bool,
     entry: u64,
     count: u64,
-    start: u64,
+    cursor: LowerFunctionResult,
     state: @mutable WasmWorkspace
 ) -> LowerFunctionResult
     requires count <= MAX_FUNCTIONS && entry < count
 {
     let sig: |module_codec|::WasmFuncTypeSpan = state.func_types[entry];
-    let policy: u64 = |emit_wrap|::decide_entry_wrapper_policy(false, true, false, sig.result_count != 0, false);
+    let policy: u64 = |emit_wrap|::decide_entry_wrapper_policy(false, true, command, sig.result_count != 0, false);
     let result_type: u8 = match sig.result_count == 1 && sig.result_start < MAX_VAL_TYPES {
         true -> state.val_type_pool[sig.result_start],
         false -> 0
     };
     let wide: bool = result_type == |atomics|::VALTYPE_I64;
-    let check_result: bool = policy == |emit_wrap|::ENTRY_WRAPPER_START_TRAP_NONZERO;
-    let length: u64 = match {
-        !check_result -> 1,
-        wide -> 6,
-        _ -> 4
-    };
+    let start: u64 = cursor.next_ops_cursor;
+    let locals: u64 = cursor.next_locals_cursor;
+    let types: u64 = state.val_type_count;
+    let full: LowerFunctionResult = LowerFunctionResult { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. };
     transition {
-        sig.param_count != 0 || (check_result && !wide && result_type != |atomics|::VALTYPE_I32) ->
+        sig.param_count != 0 || (sig.result_count != 0 && !wide && result_type != |atomics|::VALTYPE_I32) ->
             LowerFunctionResult { status: WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE, .. },
-        start >= MAX_OPS_POOL || length > MAX_OPS_POOL - start || (check_result && length < 4) ->
-            LowerFunctionResult { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
+        start >= MAX_OPS_POOL || locals > MAX_LOCALS_POOL || (command && types >= MAX_VAL_TYPES) -> full,
         _ -> {
-            state.ops_pool[start] = |atomics|::wasm_op_u32(|atomics|::OP_CALL, entry as u32);
-            match check_result {
+            mutable at: u64 = push_wasm_op(@mutable state.ops_pool[..], start, |atomics|::wasm_op_u32(|atomics|::OP_CALL, entry as u32));
+            mutable wrapper: |module_codec|::WasmFuncTypeSpan = |module_codec|::WasmFuncTypeSpan { .. };
+            match wide {
                 true -> {
-                    match wide && start < MAX_OPS_POOL - 2 {
-                        true -> {
-                            state.ops_pool[start + 1] = |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 0);
-                            state.ops_pool[start + 2] = |atomics|::wasm_op_simple(|atomics|::OP_I64_NE);
-                        },
-                        false -> {}
-                    };
-                    let end: u64 = start + length;
-                    state.ops_pool[end - 3] = |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY);
-                    state.ops_pool[end - 2] = |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE);
-                    state.ops_pool[end - 1] = |atomics|::wasm_op_simple(|atomics|::OP_END);
+                    at = push_wasm_op(@mutable state.ops_pool[..], at, |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 0));
+                    at = push_wasm_op(@mutable state.ops_pool[..], at, |atomics|::wasm_op_simple(|atomics|::OP_I64_NE));
                 },
                 false -> {}
             };
-            finish_synthesized(count, |module_codec|::WasmFuncTypeSpan { .. }, 0, 0, start, length, state)
+            match {
+                policy == |emit_wrap|::ENTRY_WRAPPER_COMPONENT_RUN && types < MAX_VAL_TYPES -> {
+                    match !wide {
+                        true -> {
+                            at = push_wasm_op(@mutable state.ops_pool[..], at, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0));
+                            match sig.result_count != 0 {
+                                true -> {
+                                    at = push_wasm_op(@mutable state.ops_pool[..], at, |atomics|::wasm_op_simple(|atomics|::OP_I32_NE));
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    state.val_type_pool[types] = |atomics|::VALTYPE_I32;
+                    state.val_type_count = types + 1;
+                    wrapper.result_start = types;
+                    wrapper.result_count = 1;
+                },
+                policy == |emit_wrap|::ENTRY_WRAPPER_START_TRAP_NONZERO -> {
+                    at = push_wasm_op(@mutable state.ops_pool[..], at, |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY));
+                    at = push_wasm_op(@mutable state.ops_pool[..], at, |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE));
+                    at = push_wasm_op(@mutable state.ops_pool[..], at, |atomics|::wasm_op_simple(|atomics|::OP_END));
+                },
+                _ -> {}
+            };
+            let end: u64 = at;
+            transition end > start && end <= MAX_OPS_POOL {
+                true -> finish_synthesized(count, count, wrapper, locals, 0, start, end - start, state),
+                false -> full
+            }
         }
     }
 }
@@ -2005,6 +1977,7 @@ machine lower_start(
 // Synthetic functions share the typed body checker and section tables
 // with admitted functions. Their own index is outside the call domain.
 machine finish_synthesized(
+    source_count: u64,
     index: u64,
     signature: |module_codec|::WasmFuncTypeSpan,
     locals: u64,
@@ -2013,13 +1986,14 @@ machine finish_synthesized(
     op_count: u64,
     state: @mutable WasmWorkspace
 ) -> LowerFunctionResult
-    requires index <= MAX_FUNCTIONS
+    requires source_count <= MAX_FUNCTIONS
+        && index <= MAX_FUNCTIONS + 1
         && locals <= MAX_LOCALS_POOL
         && local_count <= MAX_LOCALS_POOL - locals
         && ops <= MAX_OPS_POOL
         && op_count <= MAX_OPS_POOL - ops
 {
-    let checked: u8 = validate_function_wasm_ops(signature, locals, local_count, ops, op_count, index, state);
+    let checked: u8 = validate_function_wasm_ops(signature, locals, local_count, ops, op_count, source_count, state);
     transition checked == |validator|::VALIDATE_OK {
         false -> LowerFunctionResult {
                 status: WASM_COMPILE_ERR_STACK_VALIDATION_FAILED,
@@ -2049,11 +2023,12 @@ machine finish_synthesized(
 }
 
 machine lower_realloc(
+    source_count: u64,
     index: u64,
     cursor: LowerFunctionResult,
     state: @mutable WasmWorkspace
 ) -> LowerFunctionResult
-    requires index <= MAX_FUNCTIONS
+    requires source_count <= MAX_FUNCTIONS && index <= MAX_FUNCTIONS + 1
 {
     let signature: |cabi|::CabiReallocSignature = |cabi|::cabi_realloc_signature();
     let types: u64 = state.val_type_count;
@@ -2080,7 +2055,7 @@ machine lower_realloc(
             };
             let body: |atomics|::EmitStreamResult = |cabi|::build_cabi_realloc_body(@mutable state.ops_pool[ops..]);
             transition body.ok && body.count == |cabi|::CABI_REALLOC_OP_COUNT {
-                true -> finish_synthesized(index, span, locals, |cabi|::CABI_REALLOC_LOCAL_COUNT, ops, |cabi|::CABI_REALLOC_OP_COUNT, state),
+                true -> finish_synthesized(source_count, index, span, locals, |cabi|::CABI_REALLOC_LOCAL_COUNT, ops, |cabi|::CABI_REALLOC_OP_COUNT, state),
                 false -> full
             }
         }
@@ -2099,7 +2074,7 @@ public machine emit_program(
         CoreEntry::Process { memory64 } -> LinearMemory::Private {
                 layout: |arena|::finalize_memory_layout(memory64, false, false, 0, 0)
             },
-        CoreEntry::Component -> LinearMemory::Private {
+        CoreEntry::Component { surface as _ } -> LinearMemory::Private {
                 layout: |arena|::finalize_memory_layout(false, false, false, 0, 0)
             }
     };
@@ -2120,16 +2095,27 @@ public machine emit_program(
                     failed_module(WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE, |validator|::VALIDATE_OK),
                 _ -> {
                     let lower_all: LowerFunctionResult = lower_all_machines_loop(summary, summary.function_count, 0, 0, 0, workspace);
-                    let process_entry: bool = mode in CoreEntry::Process;
-                    let lowered: LowerFunctionResult = match {
-                        lower_all.status != WASM_COMPILE_OK -> lower_all,
-                        process_entry && index < summary.function_count -> lower_start(index, summary.function_count, lower_all.next_ops_cursor, workspace),
-                        mode in CoreEntry::Component -> lower_realloc(summary.function_count, lower_all, workspace),
-                        _ -> lower_all
+                    let command: bool = match mode {
+                        CoreEntry::Component { surface } -> surface in ComponentExport::Command,
+                        _ -> false
                     };
-                    let emitted_count: u64 = match mode in CoreEntry::Function {
-                        true -> summary.function_count,
-                        false -> summary.function_count + 1
+                    let process_entry: bool = command || mode in CoreEntry::Process;
+                    let wrapped: LowerFunctionResult = match process_entry && lower_all.status == WASM_COMPILE_OK && index < summary.function_count {
+                        true -> lower_entry(command, index, summary.function_count, lower_all, workspace),
+                        false -> lower_all
+                    };
+                    let helper: u64 = match process_entry {
+                        true -> summary.function_count + 1,
+                        false -> summary.function_count
+                    };
+                    let component: bool = mode in CoreEntry::Component;
+                    let lowered: LowerFunctionResult = match component && wrapped.status == WASM_COMPILE_OK && helper <= MAX_FUNCTIONS + 1 {
+                        true -> lower_realloc(summary.function_count, helper, wrapped, workspace),
+                        false -> wrapped
+                    };
+                    let emitted_count: u64 = match component {
+                        true -> helper + 1,
+                        false -> helper
                     };
                     transition lowered.status != WASM_COMPILE_OK {
                         true -> failed_module(lowered.status, lowered.validator_status),
@@ -2139,7 +2125,7 @@ public machine emit_program(
                                 true -> summary.function_count as u32,
                                 false -> entry_func_index
                             };
-                            let exports: u64 = |core_module|::plan_exports(mode, entry_export, summary.function_count as u32, export_name_bytes, workspace);
+                            let exports: u64 = |core_module|::plan_exports(mode, entry_export, helper as u32, export_name_bytes, workspace);
                             transition exports == 0 {
                                 true -> failed_module(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |validator|::VALIDATE_OK),
                                 false -> {
@@ -2241,661 +2227,87 @@ public machine emit_program(
     }
 }
 
-machine wrap_component_section(
-    out_bytes: @mutable [u8],
-    out_cursor: u64,
-    section_id: u8,
-    payload_bytes: @[u8],
-    payload_length: u64
-) -> |leb|::EncodeResult {
-    transition payload_length > payload_bytes.length || payload_length > 0xFFFFFFFFu64 {
-        true -> |leb|::EncodeResult {
-                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
-                next_cursor: out_cursor
-            },
-        false -> {
-            let id_res: |leb|::EncodeResult = push_single_byte(out_bytes, out_cursor, section_id);
-            transition id_res.status != |leb|::CODEC_OK {
-                true -> id_res,
-                false -> {
-                    let len_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, id_res.next_cursor, payload_length as u32);
-                    transition len_res.status != |leb|::CODEC_OK {
-                        true -> len_res,
-                        false -> copy_bytes_bounded(out_bytes, len_res.next_cursor, payload_bytes, payload_length)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine render_entry_wit_document(
-    formals: @[u8; MAX_PARAMETERS],
-    package_name_bytes: @[u8],
-    kebab_export_len: u64,
-    entry_first_param: u64,
-    entry_param_count: u64,
-    entry_has_result: bool,
-    entry_result_scalar: u8,
-    workspace: @mutable WasmWorkspace,
-    wit_output: @mutable [u8]
-) -> |leb|::EncodeResult
-    requires kebab_export_len <= 128u64 && entry_first_param <= MAX_PARAMETERS && entry_param_count <= MAX_PARAMETERS - entry_first_param
-{
-    let header_res: |leb|::EncodeResult = |wit_render|::render_wit_world_header(package_name_bytes, wit_output, 0u64, @mutable workspace.kebab_scratch[..]);
-    transition header_res.status != |leb|::CODEC_OK {
-        true -> header_res,
-        false -> {
-            let export_prefix: [u8; 9] = [
-                0x20u8,
-                0x20u8,
-                0x65u8,
-                0x78u8,
-                0x70u8,
-                0x6Fu8,
-                0x72u8,
-                0x74u8,
-                0x20u8
-            ]; // "  export "
-            let header_write: |leb|::EncodeResult = copy_bytes_bounded(wit_output, header_res.next_cursor, @export_prefix[..], 9u64);
-            transition header_write.status != |leb|::CODEC_OK {
-                true -> header_write,
-                false -> {
-                    let package_write: |leb|::EncodeResult = copy_bytes_bounded(
-                        wit_output,
-                        header_write.next_cursor,
-                        @workspace.kebab_export_bytes[..],
-                        kebab_export_len
-                    );
-                    transition package_write.status != |leb|::CODEC_OK {
-                        true -> package_write,
-                        false -> {
-                            let func_open: [u8; 7] = [0x3Au8, 0x20u8, 0x66u8, 0x75u8, 0x6Eu8, 0x63u8, 0x28u8]; // ": func("
-                            let world_header_write: |leb|::EncodeResult = copy_bytes_bounded(wit_output, package_write.next_cursor, @func_open[..], 7u64);
-                            transition world_header_write.status != |leb|::CODEC_OK {
-                                true -> world_header_write,
-                                false -> {
-                                    let export_write: |leb|::EncodeResult = write_wit_params_loop(
-                                        @formals[..],
-                                        entry_first_param,
-                                        entry_param_count,
-                                        0u64,
-                                        wit_output,
-                                        world_header_write.next_cursor
-                                    );
-                                    transition export_write.status != |leb|::CODEC_OK {
-                                        true -> export_write,
-                                        false -> {
-                                            let closing_write: |leb|::EncodeResult = push_single_byte(wit_output, export_write.next_cursor, 0x29u8); // ')'
-                                            transition closing_write.status != |leb|::CODEC_OK {
-                                                true -> closing_write,
-                                                false -> {
-                                                    let closing: [u8; 4] = [0x3Bu8, 0x0Au8, 0x7Du8, 0x0Au8]; // ";\n}\n"
-                                                    match entry_has_result {
-                                                        false -> copy_bytes_bounded(wit_output, closing_write.next_cursor, @closing[..], 4u64),
-                                                        true -> {
-                                                            let arrow: [u8; 4] = [0x20u8, 0x2Du8, 0x3Eu8, 0x20u8]; // " -> "
-                                                            let after_arrow: |leb|::EncodeResult = copy_bytes_bounded(
-                                                                wit_output,
-                                                                closing_write.next_cursor,
-                                                                @arrow[..],
-                                                                4u64
-                                                            );
-                                                            transition after_arrow.status != |leb|::CODEC_OK || after_arrow.next_cursor > wit_output.length {
-                                                                true -> after_arrow,
-                                                                false -> {
-                                                                    let ret_map: ScalarValTypeMapping = classify_scalar_type_for_wasm32(entry_result_scalar);
-                                                                    let wit_kind: u8 = |wit_render|::scalar_to_wit_kind(
-                                                                        ret_map.scalar_kind,
-                                                                        ret_map.bit_width as u32,
-                                                                        ret_map.is_signed,
-                                                                        false
-                                                                    );
-                                                                    let empty_name: [u8; 1] = [0u8];
-                                                                    let after_return_type: |leb|::EncodeResult = |wit_render|::write_wit_type_syntax(
-                                                                        wit_kind,
-                                                                        @empty_name[0u64..0u64],
-                                                                        wit_output,
-                                                                        after_arrow.next_cursor
-                                                                    );
-                                                                    transition after_return_type.status != |leb|::CODEC_OK {
-                                                                        true -> after_return_type,
-                                                                        false ->
-                                                                            copy_bytes_bounded(wit_output, after_return_type.next_cursor, @closing[..], 4u64)
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine write_wit_params_loop(
-        params: @[u8],
-        first_param: u64,
-        param_count: u64,
-        param_offset: u64,
-        out_bytes: @mutable [u8],
-        cursor: u64
-    ) -> |leb|::EncodeResult
-        requires first_param <= params.length && param_count <= params.length - first_param && param_offset <= param_count
-        terminates by param_count - param_offset
-    {
-        transition param_offset >= param_count {
-            true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor },
-            false -> {
-                let after_sep: |leb|::EncodeResult = match param_offset > 0u64 {
-                    false -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor },
-                    true -> {
-                        let comma_space: [u8; 2] = [0x2Cu8, 0x20u8]; // ", "
-                        copy_bytes_bounded(out_bytes, cursor, @comma_space[..], 2u64)
-                    }
-                };
-                transition after_sep.status != |leb|::CODEC_OK {
-                    true -> after_sep,
-                    false -> {
-                        let digit: u8 = (0x30u64 + (param_offset % 10u64)) as u8;
-                        let param_prefix: [u8; 4] = [0x70u8, digit, 0x3Au8, 0x20u8]; // "pN: "
-                        let after_name: |leb|::EncodeResult = copy_bytes_bounded(out_bytes, after_sep.next_cursor, @param_prefix[..], 4u64);
-                        transition after_name.status != |leb|::CODEC_OK || after_name.next_cursor > out_bytes.length {
-                            true -> after_name,
-                            false -> {
-                                let param_map: ScalarValTypeMapping = classify_scalar_type_for_wasm32(params[first_param + param_offset]);
-                                let wit_kind: u8 = |wit_render|::scalar_to_wit_kind(
-                                    param_map.scalar_kind,
-                                    param_map.bit_width as u32,
-                                    param_map.is_signed,
-                                    false
-                                );
-                                let empty_name: [u8; 1] = [0u8];
-                                let after_ty: |leb|::EncodeResult = |wit_render|::write_wit_type_syntax(
-                                    wit_kind,
-                                    @empty_name[0u64..0u64],
-                                    out_bytes,
-                                    after_name.next_cursor
-                                );
-                                transition after_ty.status != |leb|::CODEC_OK {
-                                    true -> after_ty,
-                                    false -> write_wit_params_loop(params, first_param, param_count, param_offset + 1u64, out_bytes, after_ty.next_cursor)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Core Wasm represents subword integers in i32 or i64. A component
-// export must also have an exact primitive type in its WIT signature.
-machine component_parameters_supported(
-    parameters: @[u8],
-    first: u64,
-    count: u64
-) -> bool
-    terminates by count
-{
-    transition {
-        count == 0 -> true,
-        first >= parameters.length || scalar_type_to_component_prim(parameters[first]) == 0 -> false,
-        _ -> component_parameters_supported(parameters, first + 1, count - 1)
-    }
-}
-
 public machine emit_component(
     program: @|ir|::AbstractOperationProgram,
+    surface: ComponentExport,
     package_name_bytes: @[u8],
     export_name_bytes: @[u8],
     workspace: @mutable WasmWorkspace,
     component_output: @mutable [u8],
     wit_output: @mutable [u8]
 ) -> CompiledWasmComponent {
-    let fallback_export: [u8; 4] = [0x6Du8, 0x61u8, 0x69u8, 0x6Eu8]; // "main"
-    let kebab_res: |leb|::EncodeResult = |wit_render|::to_kebab_ident(export_name_bytes, @fallback_export[..], @mutable workspace.kebab_export_bytes[..], 0u64);
-    transition kebab_res.status != |leb|::CODEC_OK || kebab_res.next_cursor == 0u64 || kebab_res.next_cursor > 128u64 {
-        true -> failed_component(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |comp_val|::COMP_VAL_OK),
-        false -> {
-            let kebab_len: u64 = kebab_res.next_cursor;
-            let kebab_valid: bool = |comp_val|::validate_kebab_name_bytes(@workspace.kebab_export_bytes[0u64..kebab_len]);
-            transition !kebab_valid {
-                true -> failed_component(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |comp_val|::COMP_VAL_OK),
-                false -> {
-                    // Copy normalized kebab export name to a small local array so we can pass an immutable slice while mutating `workspace`.
-                    mutable export_copy: [u8; 128];
-                    let export_copy_res: |leb|::EncodeResult = copy_bytes_bounded(@mutable export_copy[..], 0u64, @workspace.kebab_export_bytes[..], kebab_len);
-                    transition export_copy_res.status != |leb|::CODEC_OK {
-                        true -> failed_component(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |comp_val|::COMP_VAL_OK),
-                        false -> {
-                            // Encode privately until both the core and component validate.
-                            mutable core_buffer: [u8; 8192];
-                            let core_res: CompiledWasmModule = emit_program(
-                                CoreEntry::Component,
-                                @export_copy[..kebab_len],
-                                program,
-                                workspace,
-                                @mutable core_buffer[..]
+    let command: bool = surface in ComponentExport::Command;
+    mutable name: [u8; 128];
+    let normalized: |leb|::EncodeResult = match command {
+        true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, .. },
+        false -> |wit_render|::to_kebab_ident(export_name_bytes, "main", @mutable name[..], 0)
+    };
+    let len: u64 = normalized.next_cursor;
+    let bad_name: CompiledWasmComponent = failed_component(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |comp_val|::COMP_VAL_OK);
+    transition {
+        normalized.status != |leb|::CODEC_OK || len > 128 -> bad_name,
+        !command && (len == 0 || !|comp_val|::validate_kebab_name_bytes(@name[..len])) -> bad_name,
+        _ -> {
+            let export_name: @[u8] = match command {
+                true -> "wasi:cli/run@0.2.0#run",
+                false -> @name[..len]
+            };
+            mutable module: [u8; MAX_CORE_SCRATCH];
+            let core: CompiledWasmModule = emit_program(CoreEntry::Component { surface: surface }, export_name, program, workspace, @mutable module[..]);
+            mutable signature: |iface|::Signature;
+            transition {
+                core.status != WASM_COMPILE_OK -> failed_component(core.status, core.validator_status),
+                core.wasm_byte_length > module.length -> failed_component(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |comp_val|::COMP_VAL_OK),
+                !|iface|::describe(surface, @core, @mutable signature) -> failed_component(WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE, |comp_val|::COMP_VAL_OK),
+                _ -> {
+                    let wit: |leb|::EncodeResult = |iface|::render(
+                        @signature,
+                        package_name_bytes,
+                        export_name,
+                        @mutable workspace.kebab_scratch[..],
+                        wit_output
+                    );
+                    transition {
+                        wit.status == |leb|::CODEC_ERR_BUFFER_TOO_SMALL -> failed_component(WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL, |comp_val|::COMP_VAL_OK),
+                        wit.status != |leb|::CODEC_OK || wit.next_cursor > wit_output.length ->
+                            failed_component(WASM_COMPILE_ERR_WIT_RENDER_FAILED, |comp_val|::COMP_VAL_OK),
+                        _ -> {
+                            let encoded: |leb|::EncodeResult = |component_binary|::encode(
+                                @signature,
+                                @module[..core.wasm_byte_length],
+                                export_name,
+                                @wit_output[..wit.next_cursor],
+                                @mutable workspace.section_scratch,
+                                component_output
                             );
-                            let params: [u8; MAX_PARAMETERS] = core_res.entry_parameters;
                             transition {
-                                core_res.status != WASM_COMPILE_OK -> failed_component(core_res.status, core_res.validator_status),
-                                core_res.wasm_byte_length > MAX_CORE_SCRATCH -> failed_component(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |comp_val|::COMP_VAL_OK),
-                                // The canonical ABI requires indirect arguments beyond the flat signature limit.
-                                core_res.entry_param_count > |wasm_ids|::MAX_SIG_PARAMS ->
-                                    failed_component(WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE, |comp_val|::COMP_VAL_OK),
-                                (core_res.entry_has_result && scalar_type_to_component_prim(core_res.entry_result_scalar_type) == 0) || !component_parameters_supported(@params[..], 0, core_res.entry_param_count) ->
-                                    failed_component(WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE, |comp_val|::COMP_VAL_OK),
+                                encoded.status == |leb|::CODEC_ERR_BUFFER_TOO_SMALL ->
+                                    failed_component(WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL, |comp_val|::COMP_VAL_OK),
+                                encoded.status != |leb|::CODEC_OK -> failed_component(WASM_COMPILE_ERR_COMPONENT_ENCODE_FAILED, |comp_val|::COMP_VAL_OK),
                                 _ -> {
-                                    // 2. Verify component entry wrapper policy and zero-ambient WASI P2 closure.
-                                    let wrapper_policy: u64 = |emit_wrap|::decide_entry_wrapper_policy(false, true, true, core_res.entry_has_result, false);
-                                    let ambient_closure: u64 = |wit_p2|::expand_wasi_p2_closure(0u64);
-                                    transition wrapper_policy != COMPONENT_ENTRY_POLICY || ambient_closure != 0u64 || core_res.entry_param_count > MAX_PARAMETERS {
-                                        true -> failed_component(WASM_COMPILE_ERR_COMPONENT_ENCODE_FAILED, |comp_val|::COMP_VAL_OK),
-                                        false -> {
-                                            // 3. Render canonical `.wit` interface document.
-                                            let wit_res: |leb|::EncodeResult = render_entry_wit_document(
-                                                @params,
-                                                package_name_bytes,
-                                                kebab_len,
-                                                0,
-                                                core_res.entry_param_count,
-                                                core_res.entry_has_result,
-                                                core_res.entry_result_scalar_type,
-                                                workspace,
-                                                wit_output
-                                            );
-                                            transition wit_res.status != |leb|::CODEC_OK || wit_res.next_cursor > wit_output.length {
-                                                true ->
-                                                    match wit_res.status == |leb|::CODEC_ERR_BUFFER_TOO_SMALL {
-                                                        true -> failed_component(WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL, |comp_val|::COMP_VAL_OK),
-                                                        false -> failed_component(WASM_COMPILE_ERR_WIT_RENDER_FAILED, |comp_val|::COMP_VAL_OK)
-                                                    },
-                                                false -> {
-                                                    // 4. Emit Component Model binary (`\0asm\x0d\x00\x01\x00`).
-                                                    let comp_enc: |leb|::EncodeResult = encode_component_binary(
-                                                        @params,
-                                                        @core_buffer[..],
-                                                        core_res.wasm_byte_length,
-                                                        @export_copy[0u64..kebab_len],
-                                                        0,
-                                                        core_res.entry_param_count,
-                                                        core_res.entry_has_result,
-                                                        core_res.entry_result_scalar_type,
-                                                        @wit_output[0u64..wit_res.next_cursor],
-                                                        workspace,
-                                                        component_output
-                                                    );
-                                                    transition comp_enc.status != |leb|::CODEC_OK {
-                                                        true ->
-                                                            match comp_enc.status == |leb|::CODEC_ERR_BUFFER_TOO_SMALL {
-                                                                true -> failed_component(WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL, |comp_val|::COMP_VAL_OK),
-                                                                false -> failed_component(WASM_COMPILE_ERR_COMPONENT_ENCODE_FAILED, |comp_val|::COMP_VAL_OK)
-                                                            },
-                                                        false -> {
-                                                            // 5. Validate emitted Component Model binary (and embedded core module) with zero ambient imports.
-                                                            let comp_check: |comp_val|::ComponentValidationFullResult = validate_component_wasm_binary(
-                                                                @component_output[..],
-                                                                comp_enc.next_cursor
-                                                            );
-                                                            transition comp_check.status != |comp_val|::COMP_VAL_OK {
-                                                                true -> failed_component(WASM_COMPILE_ERR_COMPONENT_VALIDATION_FAILED, comp_check.status),
-                                                                false ->
-                                                                    CompiledWasmComponent {
-                                                                        status: WASM_COMPILE_OK,
-                                                                        core_wasm_byte_length: core_res.wasm_byte_length,
-                                                                        component_byte_length: comp_enc.next_cursor,
-                                                                        wit_byte_length: wit_res.next_cursor,
-                                                                        kebab_export_length: kebab_len,
-                                                                        component_section_count: comp_check.section_count,
-                                                                        core_module_count: comp_check.core_module_section_count,
-                                                                        component_export_count: comp_check.seen_export_count,
-                                                                        component_validator_status: comp_check.status,
-                                                                        entry_wrapper_policy: wrapper_policy,
-                                                                        program_fingerprint: core_res.program_fingerprint
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
+                                    let check: |comp_val|::ComponentValidationFullResult = validate_component_wasm_binary(
+                                        @component_output[..],
+                                        encoded.next_cursor
+                                    );
+                                    transition check.status == |comp_val|::COMP_VAL_OK {
+                                        false -> failed_component(WASM_COMPILE_ERR_COMPONENT_VALIDATION_FAILED, check.status),
+                                        true ->
+                                            CompiledWasmComponent {
+                                                status: WASM_COMPILE_OK,
+                                                core_wasm_byte_length: core.wasm_byte_length,
+                                                component_byte_length: encoded.next_cursor,
+                                                wit_byte_length: wit.next_cursor,
+                                                kebab_export_length: len,
+                                                component_section_count: check.section_count,
+                                                core_module_count: check.core_module_section_count,
+                                                component_export_count: check.seen_export_count,
+                                                component_validator_status: check.status,
+                                                entry_wrapper_policy: match command {
+                                                    true -> |emit_wrap|::ENTRY_WRAPPER_COMPONENT_RUN,
+                                                    false -> DIRECT_EXPORT_POLICY
+                                                },
+                                                program_fingerprint: core.program_fingerprint
                                             }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine encode_component_func_type_section(
-        params: @[u8],
-        first_param: u64,
-        param_count: u64,
-        has_result: bool,
-        result_scalar: u8,
-        scratch: @mutable [u8]
-    ) -> |leb|::EncodeResult
-        requires first_param <= params.length && param_count <= params.length - first_param && param_count <= MAX_PARAMETERS
-    {
-        let count_write_result: |leb|::EncodeResult = push_single_byte(scratch, 0u64, 1u8); // 1 component type
-        transition count_write_result.status != |leb|::CODEC_OK {
-            true -> count_write_result,
-            false -> {
-                let tag_write_result: |leb|::EncodeResult = push_single_byte(scratch, count_write_result.next_cursor, |comp_val|::COMP_TYPE_TAG_FUNC);
-                transition tag_write_result.status != |leb|::CODEC_OK {
-                    true -> tag_write_result,
-                    false -> {
-                        let param_count_result: |leb|::EncodeResult = |leb|::encode_u32(scratch, tag_write_result.next_cursor, param_count as u32);
-                        transition param_count_result.status != |leb|::CODEC_OK {
-                            true -> param_count_result,
-                            false -> {
-                                let params_write_result: |leb|::EncodeResult = encode_comp_params_loop(
-                                    params,
-                                    first_param,
-                                    param_count,
-                                    0u64,
-                                    scratch,
-                                    param_count_result.next_cursor
-                                );
-                                transition params_write_result.status != |leb|::CODEC_OK {
-                                    true -> params_write_result,
-                                    false ->
-                                        match has_result {
-                                            false -> {
-                                                // Unit result: named result list of count 0 (`0x01, 0x00`).
-                                                let result_tag_write: |leb|::EncodeResult = push_single_byte(scratch, params_write_result.next_cursor, 0x01u8);
-                                                transition result_tag_write.status != |leb|::CODEC_OK {
-                                                    true -> result_tag_write,
-                                                    false -> push_single_byte(scratch, result_tag_write.next_cursor, 0x00u8)
-                                                }
-                                            },
-                                            true -> {
-                                                let prim_byte: u8 = scalar_type_to_component_prim(result_scalar);
-                                                transition prim_byte == 0u8 {
-                                                    true -> |leb|::EncodeResult {
-                                                            status: |module_codec|::CODEC_ERR_INVALID_ENCODING,
-                                                            next_cursor: 0u64
-                                                        },
-                                                    false -> {
-                                                        let result_tag_write: |leb|::EncodeResult = push_single_byte(
-                                                            scratch,
-                                                            params_write_result.next_cursor,
-                                                            0x00u8
-                                                        );
-                                                        transition result_tag_write.status != |leb|::CODEC_OK {
-                                                            true -> result_tag_write,
-                                                            false -> push_single_byte(scratch, result_tag_write.next_cursor, prim_byte)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine encode_comp_params_loop(
-        params: @[u8],
-        first_param: u64,
-        param_count: u64,
-        param_offset: u64,
-        scratch: @mutable [u8],
-        cursor: u64
-    ) -> |leb|::EncodeResult
-        requires first_param <= params.length && param_count <= params.length - first_param && param_offset <= param_count
-        terminates by param_count - param_offset
-    {
-        transition param_offset >= param_count {
-            true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor },
-            false -> {
-                let digit: u8 = (0x30u64 + (param_offset % 10u64)) as u8;
-                let param_name: [u8; 2] = [0x70u8, digit]; // "p0", "p1", ...
-                let name_write_result: |leb|::EncodeResult = |leb|::encode_name_bytes(scratch, cursor, @param_name[..]);
-                transition name_write_result.status != |leb|::CODEC_OK {
-                    true -> name_write_result,
-                    false -> {
-                        let prim_byte: u8 = scalar_type_to_component_prim(params[first_param + param_offset]);
-                        transition prim_byte == 0u8 {
-                            true -> |leb|::EncodeResult {
-                                    status: |module_codec|::CODEC_ERR_INVALID_ENCODING,
-                                    next_cursor: cursor
-                                },
-                            false -> {
-                                let type_section_result: |leb|::EncodeResult = push_single_byte(scratch, name_write_result.next_cursor, prim_byte);
-                                transition type_section_result.status != |leb|::CODEC_OK {
-                                    true -> type_section_result,
-                                    false ->
-                                        encode_comp_params_loop(params, first_param, param_count, param_offset + 1u64, scratch, type_section_result.next_cursor)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine encode_component_binary(
-        formals: @[u8; MAX_PARAMETERS],
-        core_wasm: @[u8],
-        core_wasm_len: u64,
-        kebab_export_name: @[u8],
-        entry_first_param: u64,
-        entry_param_count: u64,
-        entry_has_result: bool,
-        entry_result_scalar: u8,
-        wit_bytes: @[u8],
-        state: @mutable WasmWorkspace,
-        out_bytes: @mutable [u8]
-    ) -> |leb|::EncodeResult
-        requires entry_first_param <= MAX_PARAMETERS && entry_param_count <= MAX_PARAMETERS - entry_first_param
-    {
-        let spaces_0: |comp_model|::ComponentIndexSpaces = |comp_model|::component_index_spaces_new();
-        let alloc_mod: |comp_model|::IndexAllocResult = |comp_model|::alloc_core_module_index(spaces_0);
-        let alloc_inst: |comp_model|::IndexAllocResult = |comp_model|::alloc_core_instance_index(alloc_mod.spaces);
-        let core_func_sort: |comp_model|::ComponentSort = |comp_model|::ComponentSort {
-            sort_kind: |comp_model|::COMP_SORT_CORE,
-            core_sort: |comp_model|::CORE_SORT_FUNC
-        };
-        let alloc_alias: |comp_model|::IndexAllocResult = |comp_model|::alloc_alias_index(alloc_inst.spaces, core_func_sort);
-        let alloc_ty: |comp_model|::IndexAllocResult = |comp_model|::alloc_type_index(alloc_alias.spaces);
-        let alloc_fn: |comp_model|::IndexAllocResult = |comp_model|::alloc_func_index(alloc_ty.spaces);
-        transition !alloc_mod.ok || !alloc_inst.ok || !alloc_alias.ok || !alloc_ty.ok || !alloc_fn.ok || alloc_mod.allocated_index > 255u32 {
-            true -> |leb|::EncodeResult {
-                    status: |module_codec|::CODEC_ERR_INVALID_ENCODING,
-                    next_cursor: 0u64
-                },
-            false -> {
-                // Header: `\0asm\x0d\x00\x01\x00`
-                let header_result: |leb|::EncodeResult = |comp_model|::encode_component_header(out_bytes, 0u64);
-                transition header_result.status != |leb|::CODEC_OK {
-                    true -> header_result,
-                    false -> {
-                        // Section 1: CoreModule
-                        let module_section_result: |leb|::EncodeResult = |comp_model|::encode_core_module_section(
-                            out_bytes,
-                            header_result.next_cursor,
-                            core_wasm,
-                            core_wasm_len
-                        );
-                        transition module_section_result.status != |leb|::CODEC_OK {
-                            true -> module_section_result,
-                            false -> {
-                                // Section 2: CoreInstance (instantiate module 0 with 0 args)
-                                let core_inst_payload: [u8; 4] = [0x01u8, 0x00u8, alloc_mod.allocated_index as u8, 0x00u8];
-                                let instance_section_result: |leb|::EncodeResult = wrap_component_section(
-                                    out_bytes,
-                                    module_section_result.next_cursor,
-                                    |comp_model|::COMP_SECTION_CORE_INSTANCE,
-                                    @core_inst_payload[..],
-                                    4u64
-                                );
-                                transition instance_section_result.status != |leb|::CODEC_OK {
-                                    true -> instance_section_result,
-                                    false -> {
-                                        // Section 6: Alias core_func 0 from core_instance 0 export `<kebab_export_name>`
-                                        let alias_count_result: |leb|::EncodeResult = push_single_byte(@mutable state.section_scratch[..], 0u64, 1u8);
-                                        let alias_body_result: |leb|::EncodeResult = |comp_model|::encode_component_alias_export(
-                                            @mutable state.section_scratch[..],
-                                            alias_count_result.next_cursor,
-                                            core_func_sort,
-                                            |comp_model|::ALIAS_TARGET_CORE_EXPORT,
-                                            alloc_inst.allocated_index,
-                                            kebab_export_name
-                                        );
-                                        transition alias_count_result.status != |leb|::CODEC_OK || alias_body_result.status != |leb|::CODEC_OK {
-                                            true -> alias_body_result,
-                                            false -> {
-                                                let alias_section_result: |leb|::EncodeResult = wrap_component_section(
-                                                    out_bytes,
-                                                    instance_section_result.next_cursor,
-                                                    |comp_model|::COMP_SECTION_ALIAS,
-                                                    @state.section_scratch[..],
-                                                    alias_body_result.next_cursor
-                                                );
-                                                transition alias_section_result.status != |leb|::CODEC_OK {
-                                                    true -> alias_section_result,
-                                                    false -> {
-                                                        // Section 7: ComponentType (func type 0)
-                                                        let type_body_result: |leb|::EncodeResult = encode_component_func_type_section(
-                                                            @formals[..],
-                                                            entry_first_param,
-                                                            entry_param_count,
-                                                            entry_has_result,
-                                                            entry_result_scalar,
-                                                            @mutable state.section_scratch[..]
-                                                        );
-                                                        transition type_body_result.status != |leb|::CODEC_OK {
-                                                            true -> type_body_result,
-                                                            false -> {
-                                                                let type_section_result: |leb|::EncodeResult = wrap_component_section(
-                                                                    out_bytes,
-                                                                    alias_section_result.next_cursor,
-                                                                    |comp_model|::COMP_SECTION_COMPONENT_TYPE,
-                                                                    @state.section_scratch[..],
-                                                                    type_body_result.next_cursor
-                                                                );
-                                                                transition type_section_result.status != |leb|::CODEC_OK {
-                                                                    true -> type_section_result,
-                                                                    false -> {
-                                                                        // Section 8: Canonical (canon lift core_func 0, opts=[], type 0 -> comp_func 0)
-                                                                        let empty_opts: [|comp_model|::ComponentCanonOpt; 1] = [|comp_model|::ComponentCanonOpt { opt_kind: 0u8, item_index: 0u32 }];
-                                                                        let canon_count_result: |leb|::EncodeResult = push_single_byte(
-                                                                            @mutable state.section_scratch[..],
-                                                                            0u64,
-                                                                            1u8
-                                                                        );
-                                                                        let canon_body_result: |leb|::EncodeResult = |comp_model|::encode_canon_lift(
-                                                                            @mutable state.section_scratch[..],
-                                                                            canon_count_result.next_cursor,
-                                                                            alloc_alias.allocated_index,
-                                                                            @empty_opts[..],
-                                                                            0u64,
-                                                                            alloc_ty.allocated_index
-                                                                        );
-                                                                        transition canon_count_result.status != |leb|::CODEC_OK || canon_body_result.status != |leb|::CODEC_OK {
-                                                                            true -> canon_body_result,
-                                                                            false -> {
-                                                                                let canon_section_result: |leb|::EncodeResult = wrap_component_section(
-                                                                                    out_bytes,
-                                                                                    type_section_result.next_cursor,
-                                                                                    |comp_model|::COMP_SECTION_CANONICAL,
-                                                                                    @state.section_scratch[..],
-                                                                                    canon_body_result.next_cursor
-                                                                                );
-                                                                                transition canon_section_result.status != |leb|::CODEC_OK {
-                                                                                    true -> canon_section_result,
-                                                                                    false -> {
-                                                                                        // Section 11: Export kebab `<kebab_export_name>` = comp_func 0 : func(type 0)
-                                                                                        let comp_func_sort: |comp_model|::ComponentSort = |comp_model|::ComponentSort {
-                                                                                            sort_kind: |comp_model|::COMP_SORT_FUNC,
-                                                                                            core_sort: 0u8
-                                                                                        };
-                                                                                        let export_desc: |comp_model|::ComponentExternDesc = |comp_model|::ComponentExternDesc {
-                                                                                            desc_kind: |comp_model|::EXTERN_DESC_FUNC,
-                                                                                            target_index: alloc_ty.allocated_index,
-                                                                                            type_bound_kind: 0u8
-                                                                                        };
-                                                                                        let export_count_result: |leb|::EncodeResult = push_single_byte(
-                                                                                            @mutable state.section_scratch[..],
-                                                                                            0u64,
-                                                                                            1u8
-                                                                                        );
-                                                                                        let export_body_result: |leb|::EncodeResult = |comp_model|::encode_component_export(
-                                                                                            @mutable state.section_scratch[..],
-                                                                                            export_count_result.next_cursor,
-                                                                                            |comp_model|::EXTERN_NAME_KEBAB,
-                                                                                            kebab_export_name,
-                                                                                            comp_func_sort,
-                                                                                            alloc_fn.allocated_index,
-                                                                                            true,
-                                                                                            export_desc
-                                                                                        );
-                                                                                        transition export_count_result.status != |leb|::CODEC_OK
-                                                                                                || export_body_result.status != |leb|::CODEC_OK {
-                                                                                            true -> export_body_result,
-                                                                                            false -> {
-                                                                                                let export_section_result: |leb|::EncodeResult = wrap_component_section(
-                                                                                                    out_bytes,
-                                                                                                    canon_section_result.next_cursor,
-                                                                                                    |comp_model|::COMP_SECTION_EXPORT,
-                                                                                                    @state.section_scratch[..],
-                                                                                                    export_body_result.next_cursor
-                                                                                                );
-                                                                                                transition export_section_result.status != |leb|::CODEC_OK {
-                                                                                                    true -> export_section_result,
-                                                                                                    false -> {
-                                                                                                        // Section 0: Custom section `"omega.wit"` embedding rendered WIT document.
-                                                                                                        let wit_sec_name: [u8; 9] = [
-                                                                                                            0x6Fu8,
-                                                                                                            0x6Du8,
-                                                                                                            0x65u8,
-                                                                                                            0x67u8,
-                                                                                                            0x61u8,
-                                                                                                            0x2Eu8,
-                                                                                                            0x77u8,
-                                                                                                            0x69u8,
-                                                                                                            0x74u8
-                                                                                                        ]; // "omega.wit"
-                                                                                                        |comp_model|::encode_component_custom_section_direct(
-                                                                                                            out_bytes,
-                                                                                                            export_section_result.next_cursor,
-                                                                                                            @wit_sec_name[..],
-                                                                                                            wit_bytes
-                                                                                                        )
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
                                     }
                                 }
                             }

@@ -188,6 +188,7 @@ machine release_one(
 public machine publish(
     row: @Directory,
     image: @[u8],
+    wit_length: u64,
     from_saved: bool
 ) -> bool
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
@@ -197,7 +198,7 @@ public machine publish(
     let installed: bool = match row.destination {
         Destination::Native { file as _, directory_end, marker_end as _ } ->
             match directory_end > 0 && directory_end <= row.storage.length && image.length > 0 {
-                true -> blocks? install(@row.storage[..directory_end], row.target, image, from_saved),
+                true -> blocks? install(@row.storage[..directory_end], row.target, image, wit_length, from_saved),
                 false -> false
             },
         _ -> false
@@ -218,7 +219,7 @@ public machine native_path(
 ) -> |names|::WriteNameResult {
     let leaf: @[u8] = match {
         target == |profile|::PROFILE_ALPHA_BOOTSTRAP -> "omega-program.tape",
-        |profile|::profile_is_core_wasm(target) -> "program.wasm",
+        |profile|::profile_is_wasm(target) -> "program.wasm",
         target == |profile|::PROFILE_WINDOWS_X64 || target == |profile|::PROFILE_WINDOWS_ARM64 -> "omega-program.exe",
         _ -> "omega-program"
     };
@@ -229,6 +230,7 @@ machine install(
     directory: @[u8],
     target: u8,
     image: @[u8],
+    wit_length: u64,
     from_saved: bool
 ) -> bool
     reaches |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
@@ -238,7 +240,7 @@ machine install(
     let host: u8 = |hosted|::HostTarget::profile();
     let windows: bool = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
     let alpha: bool = target == |profile|::PROFILE_ALPHA_BOOTSTRAP;
-    let module: bool = |profile|::profile_is_core_wasm(target);
+    let module: bool = |profile|::profile_is_wasm(target);
     mutable temporary: [u8; 16896];
     mutable destination: [u8; 16896];
     let staging: |names|::WriteNameResult = |output|::build_directory_path("", directory, ".omega-program.pending", windows, @mutable temporary[..]);
@@ -247,11 +249,13 @@ machine install(
         false -> false,
         true -> {
             let path: @[u8] = @destination[..final_name.len];
-            let installed: bool = blocks? validate_paths(@temporary[..staging.len], path, !windows && !alpha && !module, image);
+            let installed: bool = blocks? validate_paths(@temporary[..staging.len], path, !windows && !alpha && !module, image, wit_length);
             match installed {
                 true -> {
                     match {
                         alpha -> |out|::Console::write("published Alpha tape to "),
+                        wit_length != 0 -> |out|::Console::write("published WebAssembly component and companion WIT at "),
+                        module -> |out|::Console::write("published WebAssembly module to "),
                         from_saved -> |out|::Console::write("executable "),
                         _ -> |out|::Console::write("published native output to ")
                     };
@@ -293,7 +297,7 @@ public machine publish_psi(
                                 false -> blocks? ensure_parent(@path[..parts.parent_end])
                             };
                             transition ready {
-                                true -> blocks? validate_paths(@pending[..end.next_pos], path, false, artifact),
+                                true -> blocks? validate_paths(@pending[..end.next_pos], path, false, artifact, 0),
                                 false -> false
                             }
                         },
@@ -333,25 +337,113 @@ machine create_parent(
     }
 }
 
+// Close both files before making the component visible. A failed companion
+// write or rename leaves the previously installed component in place.
 machine validate_paths(
     pending: @[u8],
     path: @[u8],
     executable: bool,
-    image: @[u8]
+    image: @[u8],
+    wit_length: u64
 ) -> bool
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates?
 {
-    match |bytes|::no_nul(pending) && |bytes|::no_nul(path) {
-        false -> false,
-        true -> blocks? write_image(pending, path, executable, image)
+    transition {
+        !|bytes|::no_nul(pending) || !|bytes|::no_nul(path) || wit_length > image.length -> false,
+        _ -> {
+            let staged: bool = blocks? stage(pending, executable, image);
+            transition staged {
+                false -> false,
+                true -> {
+                    let ready: bool = match wit_length != 0 {
+                        true -> blocks? publish_wit(path, @image[image.length - wit_length..]),
+                        false -> true
+                    };
+                    blocks? finish(pending, path, ready)
+                }
+            }
+        }
     }
 }
 
-machine write_image(
+machine publish_wit(
+    path: @[u8],
+    wit: @[u8]
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    mutable companion: [u8; 16896];
+    mutable staging: [u8; 16904];
+    let name: |names|::WriteNameResult = |names|::companion_wit_file_name(path, @mutable companion[..]);
+    transition name.ok && name.len <= companion.length {
+        false -> false,
+        true -> {
+            let dest: @[u8] = @companion[..name.len];
+            let base: |wire|::WriteResult = |wire|::write_bytes(@mutable staging[..], 0, dest);
+            let end: |wire|::WriteResult = |wire|::write_bytes(@mutable staging[..], base.next_pos, ".pending");
+            transition base.ok && end.ok && end.next_pos <= staging.length {
+                false -> false,
+                true -> blocks? install_companion(@staging[..end.next_pos], dest, wit)
+            }
+        }
+    }
+}
+
+machine install_companion(
     pending: @[u8],
     path: @[u8],
+    wit: @[u8]
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    transition |bytes|::no_nul(pending) && |bytes|::no_nul(path) {
+        false -> false,
+        true -> {
+            let staged: bool = blocks? stage(pending, false, wit);
+            transition staged {
+                false -> false,
+                true -> blocks? finish(pending, path, true)
+            }
+        }
+    }
+}
+
+machine finish(
+    pending: @[u8],
+    path: @[u8],
+    ready: bool
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(pending)
+    requires |bytes|::no_nul(path)
+{
+    let installed: bool = match ready {
+        true ->
+            match blocks? |fs|::Filesystem::rename(pending as + |paths|::Path, path as + |paths|::Path) {
+                |fs|::UnitResult::Ok -> true,
+                _ -> false
+            },
+        false -> false
+    };
+    match !installed {
+        true -> {
+            _ = blocks? |fs|::Filesystem::remove(pending as + |paths|::Path);
+        },
+        false -> {}
+    };
+    installed
+}
+
+machine stage(
+    pending: @[u8],
     executable: bool,
     image: @[u8]
 ) -> bool
@@ -359,7 +451,6 @@ machine write_image(
     blocks?
     terminates?
     requires |bytes|::no_nul(pending)
-    requires |bytes|::no_nul(path)
 {
     transition blocks? |lease|::create_new(pending) {
         |fs|::OpenResult::Error { kind as _ } -> false,
@@ -377,21 +468,13 @@ machine write_image(
                 |fs|::UnitResult::Ok -> true,
                 _ -> false
             };
-            let installed: bool = match ready && closed {
-                true ->
-                    match blocks? |fs|::Filesystem::rename(pending as + |paths|::Path, path as + |paths|::Path) {
-                        |fs|::UnitResult::Ok -> true,
-                        _ -> false
-                    },
-                false -> false
-            };
-            match installed {
-                true -> {},
+            match ready && closed {
+                true -> true,
                 false -> {
                     _ = blocks? |fs|::Filesystem::remove(pending as + |paths|::Path);
+                    false
                 }
-            };
-            installed
+            }
         }
     }
 }

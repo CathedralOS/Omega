@@ -58,19 +58,23 @@ and edge bindings from the admitted program. The [stackifier](targets/wasm/lower
 turns the [reachable graph](targets/wasm/lowering/cfg/graph.omg) into nested
 blocks and loops. The emitter handles [parallel copies](targets/wasm/lowering/cfg_stackifier.omg)
 before each transfer and uses a `br_table` over reachable blocks when the scopes cannot nest.
-See [module and component layout](targets/wasm/components/emit_and_component_wrap/emit_and_component_wrap.omg)
-for the binary format.
 
-The hosted CLI and saved-program driver use the same
-[stack driver](driver/canonical_native_pipeline/stack.omg) for scalar programs
-on `wasm32_freestanding`, `wasm64_freestanding`, `wasm32_wasi` and `wasm64_wasi`.
-The target sets the address width for [linear memory](targets/wasm/binary/memory_arena_and_validator.omg)
-and the stack and heap pointers. The core module exports `memory` and `_start`.
-The wrapper calls the selected entry and traps on a nonzero result.
+The [stack driver](driver/canonical_native_pipeline/stack.omg) admits the
+selected scalar program once. For the four core Wasm targets it exports
+`memory` and `_start`. The target sets the address width for
+[linear memory](targets/wasm/binary/memory_arena_and_validator.omg)
+and the stack and heap pointers. The process wrapper traps on a nonzero result.
 
-This path handles programs without host imports. For WASI providers, components
-and shared libraries, see the [Rust stack driver](../../../../source-rust/subsystems/compiler/psi-to-code/driver/stack.rs).
-The Omega component emitter wraps an explicit function export and derives its
-WIT interface from the same signature.
+On `wasm32_wasi_p2`, the process wrapper returns a success or error
+discriminant. The [component encoder](targets/wasm/components/component_binary.omg)
+lifts it into `wasi:cli/run@0.2.0`. Both commands and direct function exports
+use a [core module](targets/wasm/core_module.omg) with private memory and
+`cabi_realloc`. The [interface](targets/wasm/components/component_interface.omg)
+provides the signature for both the binary and the WIT document. The CLI
+writes the embedded `wit-world` bytes to `program.wit` beside `program.wasm`.
+
+The Omega driver supports closed scalar applications without host imports.
+For WASI provider imports and foreign shared libraries, see the
+[Rust stack driver](../../../../source-rust/subsystems/compiler/psi-to-code/driver/stack.rs).
 
 [Compiler map](../README.md) · [Rust driver](../../../../source-rust/subsystems/compiler/psi-to-code/driver/driver.rs)

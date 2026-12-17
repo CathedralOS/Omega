@@ -1,0 +1,200 @@
+// The text and binary forms of an export share the same parameter names
+// and exact scalar types. The core carrier alone cannot distinguish u8
+// from u32 or represent an odd-width integer at the component boundary.
+use emit.omg;
+use binary/leb128.omg as leb;
+use components/component_model.omg as model;
+use components/wit_kebab_and_render.omg as wit;
+use lowering/memory_layout.omg as layout;
+use {backend_wasm_id_table_and_imports_exports}/id_table_and_imports_exports.omg as ids;
+
+data Scalar [copy] {
+    primitive: u8;
+    kind: u8;
+}
+
+data Parameter [copy] {
+    name: [u8; 3];
+    length: u64;
+    scalar: Scalar;
+}
+
+data Signature {
+    command: bool;
+    params: [Parameter; |ids|::MAX_SIG_PARAMS];
+    count: u64;
+    result: Scalar;
+}
+
+machine describe(
+    surface: |emit|::ComponentExport,
+    core: @|emit|::CompiledWasmModule,
+    signature: @mutable Signature
+) -> bool {
+    signature.command = surface in |emit|::ComponentExport::Command;
+    signature.count = 0;
+    signature.result = Scalar { .. };
+    let count: u64 = core.entry_param_count;
+    transition {
+        signature.command -> count == 0,
+        count > signature.params.length || count > core.entry_parameters.length -> false,
+        _ -> {
+            signature.count = count;
+            match core.entry_has_result {
+                true -> {
+                    signature.result = scalar(core.entry_result_scalar_type);
+                },
+                false -> {}
+            };
+            transition !core.entry_has_result || signature.result.primitive != 0 {
+                true -> describe_params(@core.entry_parameters[..count], signature, 0),
+                false -> false
+            }
+        }
+    }
+}
+
+machine scalar(
+    value: u8
+) -> Scalar {
+    let t: |emit|::ScalarValTypeMapping = |emit|::classify_scalar_type_for_wasm32(value);
+    let width: u16 = t.bit_width;
+    transition {
+        !t.ok || t.is_unit -> Scalar { .. },
+        t.scalar_kind == |layout|::SCALAR_KIND_BOOL -> Scalar {
+                primitive: |model|::COMP_PRIM_BOOL,
+                kind: |wit|::WIT_KIND_BOOL
+            },
+        width != 8 && width != 16 && width != 32 && width != 64 -> Scalar { .. },
+        _ -> {
+            let kind: u8 = |wit|::scalar_to_wit_kind(t.scalar_kind, width as u32, t.is_signed, false);
+            let primitive: u8 = match kind {
+                |wit|::WIT_KIND_S8 -> |model|::COMP_PRIM_S8,
+                |wit|::WIT_KIND_U8 -> |model|::COMP_PRIM_U8,
+                |wit|::WIT_KIND_S16 -> |model|::COMP_PRIM_S16,
+                |wit|::WIT_KIND_U16 -> |model|::COMP_PRIM_U16,
+                |wit|::WIT_KIND_S32 -> |model|::COMP_PRIM_S32,
+                |wit|::WIT_KIND_U32 -> |model|::COMP_PRIM_U32,
+                |wit|::WIT_KIND_S64 -> |model|::COMP_PRIM_S64,
+                |wit|::WIT_KIND_U64 -> |model|::COMP_PRIM_U64,
+                _ -> 0
+            };
+            Scalar { primitive: primitive, kind: kind }
+        }
+    }
+}
+
+machine describe_params(
+    params: @[u8],
+    signature: @mutable Signature,
+    i: u64
+) -> bool
+    requires i <= params.length
+    terminates by params.length - i
+{
+    transition {
+        i == params.length -> true,
+        i >= signature.params.length || i >= 100 -> false,
+        _ -> {
+            let ty: Scalar = scalar(params[i]);
+            let last: u8 = (48 + i % 10) as u8;
+            // Canonical ABI flat signatures have at most sixteen parameters.
+            signature.params[i] = match i < 10 {
+                true -> Parameter { name: [0x70, last, 0], length: 2, scalar: ty },
+                false -> Parameter {
+                        name: [0x70, (48 + i / 10) as u8, last],
+                        length: 3,
+                        scalar: ty
+                    }
+            };
+            transition ty.primitive == 0 {
+                true -> false,
+                false -> describe_params(params, signature, i + 1)
+            }
+        }
+    }
+}
+
+machine render(
+    signature: @Signature,
+    package: @[u8],
+    name: @[u8],
+    scratch: @mutable [u8],
+    out: @mutable [u8]
+) -> |leb|::EncodeResult {
+    let header: |leb|::EncodeResult = |wit|::render_wit_world_header(package, out, 0, scratch);
+    transition {
+        header.status != |leb|::CODEC_OK || header.next_cursor > out.length -> header,
+        signature.command -> {
+            let run: |leb|::EncodeResult = |wit|::render_wit_export_run(out, header.next_cursor);
+            append(out, run, "}\n")
+        },
+        _ -> {
+            let prefix: |leb|::EncodeResult = append(out, header, "  export ");
+            let named: |leb|::EncodeResult = append(out, prefix, name);
+            let open: |leb|::EncodeResult = append(out, named, ": func(");
+            let args: |leb|::EncodeResult = write_params(signature, 0, out, open);
+            transition signature.result.primitive == 0 {
+                true -> append(out, args, ");\n}\n"),
+                false -> {
+                    let arrow: |leb|::EncodeResult = append(out, args, ") -> ");
+                    let result: |leb|::EncodeResult = write_type(out, arrow, signature.result);
+                    append(out, result, ";\n}\n")
+                }
+            }
+        }
+    }
+}
+
+machine append(
+    out: @mutable [u8],
+    cursor: |leb|::EncodeResult,
+    text: @[u8]
+) -> |leb|::EncodeResult {
+    transition cursor.status == |leb|::CODEC_OK {
+        true -> |emit|::copy_bytes_bounded(out, cursor.next_cursor, text, text.length),
+        false -> cursor
+    }
+}
+
+machine write_type(
+    out: @mutable [u8],
+    cursor: |leb|::EncodeResult,
+    ty: Scalar
+) -> |leb|::EncodeResult {
+    transition cursor.status == |leb|::CODEC_OK && cursor.next_cursor <= out.length {
+        true -> |wit|::write_wit_type_syntax(ty.kind, "", out, cursor.next_cursor),
+        false -> cursor
+    }
+}
+
+machine write_params(
+    signature: @Signature,
+    i: u64,
+    out: @mutable [u8],
+    cursor: |leb|::EncodeResult
+) -> |leb|::EncodeResult
+    requires i <= signature.params.length
+    terminates by signature.params.length - i
+{
+    transition {
+        cursor.status != |leb|::CODEC_OK || i == signature.count -> cursor,
+        i >= signature.params.length -> |leb|::EncodeResult { status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL, .. },
+        _ -> {
+            let p: Parameter = signature.params[i];
+            transition p.length <= p.name.length {
+                false -> |leb|::EncodeResult { status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL, .. },
+                true -> {
+                    let sep: |leb|::EncodeResult = match i == 0 {
+                        true -> cursor,
+                        false -> append(out, cursor, ", ")
+                    };
+                    let named: |leb|::EncodeResult = append(out, sep, @p.name[..p.length]);
+                    let colon: |leb|::EncodeResult = append(out, named, ": ");
+                    let end: |leb|::EncodeResult = write_type(out, colon, p.scalar);
+                    write_params(signature, i + 1, out, end)
+                }
+            }
+        }
+    }
+}
