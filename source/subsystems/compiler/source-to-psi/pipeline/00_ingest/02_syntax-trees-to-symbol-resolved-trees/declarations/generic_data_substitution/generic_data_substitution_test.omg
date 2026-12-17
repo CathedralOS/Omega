@@ -4,6 +4,7 @@ use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/storage/relocation.omg;
 use generic_data_substitution.omg as gds;
 use synthesis_and_arguments.omg as gdsa;
+use generic_data_substitution_entrypoints.omg as gdse;
 
 public trait GenericDataSubstitutionTests {
     machine run()
@@ -1591,4 +1592,33 @@ public machine test_const_eval_rejects_signed_overflow_and_alias_truncation()
             _ -> false
         }
     );
+}
+
+public machine test_wired_all_generic_data_substitution_entrypoints()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    // 1. const_fact_and_initializer_fold.omg
+    assert_true(|gdse|::gds_is_integer_carrier(|gdc|::ConstCarrier::FixedI64));
+    assert_true(!|gdse|::gds_is_integer_carrier(|gdc|::ConstCarrier::Boolean));
+
+    // 2. constructor_and_pattern_uses.omg
+    let act_a: u8 = |gdse|::gds_classify_constructor_relabel_action(1u8, false, false, false, false, false, false, 0u32);
+    let act_b: u8 = |gdse|::gds_classify_constructor_relabel_action(255u8, false, false, false, false, false, false, 0u32);
+    assert_true(act_a != act_b);
+
+    // 3. generic_data_substitution.omg
+    assert_true(|gdse|::gds_verdict_and_short_circuits(|gds|::VariantFactVerdict::Refuted));
+    assert_true(!|gdse|::gds_verdict_and_short_circuits(|gds|::VariantFactVerdict::Holds));
+    let neg_v: |gds|::VariantFactVerdict = |gdse|::gds_verdict_not(|gds|::VariantFactVerdict::Holds);
+    assert_true(
+        match neg_v {
+            |gds|::VariantFactVerdict::Refuted -> true,
+            _ -> false
+        }
+    );
+
+    // 4. synthesis_and_arguments.omg
+    let empty_p: [|gdsa|::DataParamKind; 0] = [];
+    assert_true(!|gdse|::gds_is_synthesizable_generic_data(@empty_p[..], true, false));
 }
