@@ -1,0 +1,11 @@
+const FIRST: u64 = entry_value::<2u64>(7u64);
+const SECOND: u64 = entry_value::<4u64>(7u64);
+
+machine entry_value<const Size: u64>(base: u64) -> u64
+requires Size <= 4u64 {
+    base +% Size
+}
+
+public machine check() -> bool {
+    FIRST == 9u64 && SECOND == 11u64
+}

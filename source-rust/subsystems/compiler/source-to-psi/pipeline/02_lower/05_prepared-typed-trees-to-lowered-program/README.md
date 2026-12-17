@@ -1,5 +1,10 @@
 # 05 - Prepared typed trees to lowered program
 
+When a reachable machine uses a constant whose value still needs lowering,
+the reachability walk follows that initializer's resolved dependencies.
+The call uses the specialization recorded by Stage 04 for the initializer,
+independently of the machine reading the constant.
+
 For CPU feature queries, each deployment supplies a normalized Build policy. Lowering folds guaranteed and disabled queries in both executable expressions and contracts. Runtime queries retain the ISA and feature in Psi. Packed operations carry their non-guaranteed catalog requirements into the checking tables with a Trap coverage obligation at the instruction.
 
 This stage accepts the `PreparedTypedTrees` issued by [stage 04](../../01_analyze/04_typed-trees-to-prepared-typed-trees/src/preparation.rs). It lowers those trees and fills the [check tables](../../../representations/lowered-program/README.md) that stage 06 reads. For simultaneous domain casts (`CastForm::Entry`), [read/typing/casts.rs](src/read/typing/casts.rs) reads the `ResolvedDomainCast` side-table published by stage 03 (`ExpressionTable::resolved_domain_cast`) instead of walking nested `Cast` nodes or inverting `result_type`. It covers scalar code and plain data:

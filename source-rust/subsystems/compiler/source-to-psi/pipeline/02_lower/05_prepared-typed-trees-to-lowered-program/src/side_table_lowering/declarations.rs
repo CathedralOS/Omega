@@ -2291,26 +2291,13 @@ fn collect_reachable_machine_sources(
         // Only follow concrete dispatch edges from a live application. In
         // particular, a shared generic helper may have other specializations
         // for defaults selected by entirely different target packages.
+        let mut pending = Vec::new();
         if !inactive_specs.is_empty() {
-            let mut pending = Vec::new();
             for (slot, spec) in context.prepared.specs.iter().enumerate() {
                 if (spec.type_args.is_empty() || Some(SpecId::from_zero_based(slot)) == entry_spec)
                     && context.machine_source_for_symbol(spec.declaration_symbol_id) == Some(source)
                 {
                     pending.push(slot);
-                }
-            }
-            while let Some(slot) = pending.pop() {
-                if std::mem::replace(&mut visited[slot], true) {
-                    continue;
-                }
-                inactive_specs[slot] = false;
-                for &next in &edges[slot] {
-                    pending.push(next);
-                    let symbol = context.prepared.specs[next].declaration_symbol_id;
-                    if let Some(target) = context.machine_source_for_symbol(symbol) {
-                        enqueue(target, &mut reachable, &mut worklist);
-                    }
                 }
             }
         }
@@ -2407,12 +2394,50 @@ fn collect_reachable_machine_sources(
             }
         }
 
-        for &sym in &referenced_symbols {
-            if !all_symbols.contains(&sym) {
-                all_symbols.push(sym);
+        // Lowering unfolds non-folded constants at their uses. Follow those
+        // dependencies once, including a constant referenced by another one.
+        let mut cursor = 0;
+        while let Some(&sym) = referenced_symbols.get(cursor) {
+            cursor += 1;
+            if all_symbols.contains(&sym) {
+                continue;
             }
+            all_symbols.push(sym);
             if let Some(target) = context.machine_source_for_symbol(sym) {
                 enqueue(target, &mut reachable, &mut worklist);
+            } else if let Some(item) = context.item_for_symbol(sym)
+                && let Item::Const(constant) = context.syntax.items.item(item)
+                && context.prepared.symbol_const_value(sym).is_none()
+            {
+                let value = constant.value();
+                if !inactive_specs.is_empty()
+                    && let Some(slot) = context.dense_index.expression_slot(value)
+                    && let Some(target) = context.prepared.initializer_target(slot)
+                {
+                    pending.push(target.zero_based_index());
+                }
+                // The initializer has its own lexical scope. Only carry
+                // resolved symbols into the referencing machine's closure.
+                collect_machine_refs_in_expr(
+                    context,
+                    value,
+                    &mut referenced_symbols,
+                    &mut Vec::new(),
+                    &mut Vec::new(),
+                );
+            }
+        }
+        while let Some(slot) = pending.pop() {
+            if std::mem::replace(&mut visited[slot], true) {
+                continue;
+            }
+            inactive_specs[slot] = false;
+            for &next in &edges[slot] {
+                pending.push(next);
+                let symbol = context.prepared.specs[next].declaration_symbol_id;
+                if let Some(target) = context.machine_source_for_symbol(symbol) {
+                    enqueue(target, &mut reachable, &mut worklist);
+                }
             }
         }
         for name in &referenced_names {

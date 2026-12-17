@@ -283,7 +283,7 @@ pub fn prepare_syntax_side_table_with_adapters(
         }
     }
 
-    // Seed generic machine calls used as top-level `const` initializers
+    // Close direct machine calls used as top-level `const` initializers
     // (e.g. `const BOUND = |compact_binary|::scalar_bound::<inspect>()`).
     for &const_record in &index.consts {
         if !const_record.initializer.is_valid() {
@@ -308,9 +308,12 @@ pub fn prepare_syntax_side_table_with_adapters(
         let Some(callee_template) = index.machine_by_symbol(callee_symbol_id) else {
             continue;
         };
-        if callee_template.is_bodyless || callee_template.generic_param_count == 0 {
+        if callee_template.is_bodyless {
             continue;
         }
+        let Some(slot) = dense_index.expression_slot(const_record.initializer) else {
+            continue;
+        };
         let explicit_static_args: &[StaticMachineArgument] = if !call.machine_arguments.is_empty() {
             &call.machine_arguments
         } else if call.callee.is_valid()
@@ -326,10 +329,16 @@ pub fn prepare_syntax_side_table_with_adapters(
         if explicit_static_args.len() != callee_template.generic_param_count {
             continue;
         }
+        if explicit_static_args.is_empty() {
+            if let Some(target) = prepared.find_monomorphic_specialization(callee_symbol_id) {
+                prepared.initializer_calls.push((slot, target));
+            }
+            continue;
+        }
         let mut const_call_type_args = Vec::with_capacity(explicit_static_args.len());
         collect_static_call_args(
             explicit_static_args,
-            dense_index.expression_slot(const_record.initializer),
+            Some(slot),
             syntax,
             dense_index,
             resolved,
@@ -351,12 +360,17 @@ pub fn prepare_syntax_side_table_with_adapters(
                 &const_call_type_args,
                 0,
                 0,
-            ) && prepared.specialization_count() > existing_count
-            {
-                worklist.push(spec_id);
+            ) {
+                prepared.initializer_calls.push((slot, spec_id));
+                if prepared.specialization_count() > existing_count {
+                    worklist.push(spec_id);
+                }
             }
         }
     }
+    prepared
+        .initializer_calls
+        .sort_unstable_by_key(|&(slot, _)| slot);
 
     for request in requests {
         if let Some(record) = index.machine_by_symbol(request.declaration_symbol_id) {

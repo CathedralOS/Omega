@@ -2208,6 +2208,15 @@ impl<'a> SideTableContext<'a> {
         target_name: &str,
         expected_result: Option<ValueType>,
     ) -> Option<ResolvedSideTableCall> {
+        // A constant can be used by many caller specializations. Its own
+        // application is fixed and must not fall back to another instance.
+        if let Some(slot) = self.dense_index.expression_slot(call_expression)
+            && let Some(target) = self.prepared.initializer_target(slot)
+        {
+            return self
+                .machine_for_spec(target)
+                .map(ResolvedSideTableCall::Machine);
+        }
         // Build authority requires the resolved member and the checked target
         // to agree. Keep it separate from qualified-name and overload lookup.
         if !self.build_requests.is_empty()

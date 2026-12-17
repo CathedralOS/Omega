@@ -95,6 +95,12 @@ pub fn evaluate_demanded_values_from_side_tables(
 /// `lower_invocation_from_side_tables` -> Stage 06 `judge_publication` ->
 /// Stage 07 `publish_checked_program` -> `terminal_interpreter`.
 pub enum SideTableExecutionRequest {
+    /// An authored constant initializer must prove the concrete call before execution.
+    Initializer {
+        symbol_id: u32,
+        item_handle: syntax_trees::item::ItemHandle,
+        entry_specialization: SpecId,
+    },
     /// Pure non-foldable constant initializer machine whose result is installed
     /// back into [`PreparedSideTable::symbol_consts`].
     Constant {
@@ -125,7 +131,7 @@ pub enum SideTableExecutionRequest {
 impl SideTableExecutionRequest {
     fn holder_symbol(&self) -> u32 {
         match self {
-            Self::Constant { symbol_id, .. } => *symbol_id,
+            Self::Initializer { symbol_id, .. } | Self::Constant { symbol_id, .. } => *symbol_id,
             Self::FixedLayout { data_symbol_id, .. } => *data_symbol_id,
             Self::DomainAccessPlan {
                 domain_symbol_id, ..
@@ -135,6 +141,7 @@ impl SideTableExecutionRequest {
 
     fn prerequisites(&self) -> &[u32] {
         match self {
+            Self::Initializer { .. } => &[],
             Self::Constant { prerequisites, .. }
             | Self::FixedLayout { prerequisites, .. }
             | Self::DomainAccessPlan { prerequisites, .. } => prerequisites,
@@ -324,6 +331,18 @@ pub fn settle_side_table_demands(
                 prepared,
             };
             match &requests[index] {
+                SideTableExecutionRequest::Initializer {
+                    symbol_id,
+                    item_handle,
+                    entry_specialization,
+                } => {
+                    let value = super::calls::side_table::execute_initializer(
+                        &context,
+                        *entry_specialization,
+                        *item_handle,
+                    )?;
+                    round_const_results.push((*symbol_id, value));
+                }
                 SideTableExecutionRequest::Constant {
                     symbol_id,
                     entry_specialization,
