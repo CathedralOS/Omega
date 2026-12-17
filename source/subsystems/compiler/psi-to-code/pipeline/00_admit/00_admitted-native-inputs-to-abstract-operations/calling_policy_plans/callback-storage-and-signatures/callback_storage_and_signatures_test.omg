@@ -18,7 +18,7 @@ machine assert_true(
     }
 }
 
-machine test_repeated_storage_overlap_and_bounds()
+public machine test_repeated_storage_overlap_and_bounds()
     satisfies AdmitCallbackStorageAndSignaturesTests::run
     crashes? Trap
 {
@@ -71,7 +71,7 @@ machine test_repeated_storage_overlap_and_bounds()
     assert_true(|callback_storage_and_signatures|::validate_repeated_field_bounds(overlapping_stride, 64u64) == |callback_storage_and_signatures|::CALLBACK_LAYOUT_REPEATED_STRIDE_OVERLAP);
 }
 
-machine test_callback_private_slot_validation()
+public machine test_callback_private_slot_validation()
     satisfies AdmitCallbackStorageAndSignaturesTests::run
     crashes? Trap
 {
@@ -201,7 +201,7 @@ machine test_callback_private_slot_validation()
     assert_true(|callback_storage_and_signatures|::validate_callback_storage_slots(@occupied[..], @nine_slots[..]) == |callback_storage_and_signatures|::CALLBACK_LAYOUT_ACCEPTED);
 }
 
-machine test_terminal_calling_signature_invariants()
+public machine test_terminal_calling_signature_invariants()
     satisfies AdmitCallbackStorageAndSignaturesTests::run
     crashes? Trap
 {
@@ -246,7 +246,7 @@ machine test_terminal_calling_signature_invariants()
     assert_true(|callback_storage_and_signatures|::validate_terminal_calling_signature(9u64, 9u64, @nine_formals[..], false, false, 0u64, 0u64, false, 0u64) == |callback_storage_and_signatures|::SIGNATURE_ACCEPTED);
 }
 
-machine test_sorted_disjoint_bit_range_overlap_checks()
+public machine test_sorted_disjoint_bit_range_overlap_checks()
     satisfies AdmitCallbackStorageAndSignaturesTests::run
     crashes? Trap
 {

@@ -18,7 +18,7 @@ machine assert_true(
     }
 }
 
-machine test_opaque_shape_path_and_movement()
+public machine test_opaque_shape_path_and_movement()
     satisfies AdmitCallingPolicySelectionTests::run
     crashes? Trap
 {
@@ -181,7 +181,7 @@ machine test_opaque_shape_path_and_movement()
     assert_true(movement.path_depth == 2u64);
 }
 
-machine test_calling_policy_roster_validation()
+public machine test_calling_policy_roster_validation()
     satisfies AdmitCallingPolicySelectionTests::run
     crashes? Trap
 {
@@ -197,7 +197,7 @@ machine test_calling_policy_roster_validation()
     assert_true(|calling_policy_selection|::validate_calling_policy_roster(@empty_apps[..]) == |calling_policy_selection|::POLICY_ROSTER_EMPTY_APPLICATIONS);
 }
 
-machine test_calling_application_selection_and_owner_fallback()
+public machine test_calling_application_selection_and_owner_fallback()
     satisfies AdmitCallingPolicySelectionTests::run
     crashes? Trap
 {
@@ -280,7 +280,7 @@ machine test_calling_application_selection_and_owner_fallback()
     assert_true(explicit_needed.status_code == |calling_policy_selection|::CALLING_SELECT_REQUIRES_EXPLICIT_POLICY);
 }
 
-machine test_sorted_calling_abi_index_dedup_and_lookup()
+public machine test_sorted_calling_abi_index_dedup_and_lookup()
     satisfies AdmitCallingPolicySelectionTests::run
     crashes? Trap
 {
@@ -350,7 +350,7 @@ machine test_sorted_calling_abi_index_dedup_and_lookup()
     assert_true(!bad_ins.ok && !|calling_policy_selection|::contains_calling_abi_index(@unsorted_entries[..], 2u64, 300u64));
 }
 
-machine test_calling_policy_custody_gate_matches_selected_policies()
+public machine test_calling_policy_custody_gate_matches_selected_policies()
     satisfies AdmitCallingPolicySelectionTests::run
     crashes? Trap
 {
