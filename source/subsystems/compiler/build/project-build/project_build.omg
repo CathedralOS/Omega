@@ -80,6 +80,7 @@ public const BUILD_ERR_OBSERVE_DECLARATION_FAILED: u8 = 34u8;
 public const BUILD_ERR_SETTLE_WORKSPACE_FAILED: u8 = 35u8;
 public const BUILD_ERR_SOURCE_RESULT_FAILED: u8 = 36u8;
 public const BUILD_ERR_UNKNOWN_ACTIVATION_STEP: u8 = 37u8;
+public const BUILD_ERR_FORK_CATALOGUE_FAILED: u8 = 38u8;
 
 public data PlanningServiceGrants [copy] {
     has_query_service: bool;
@@ -173,6 +174,7 @@ public data PendingProductPlan [copy] {
     has_inputs: bool;
     inputs_source_digest: u64;
     handoff_only: bool;
+    isolated_catalogue: bool;
     recheck_owed: bool;
 }
 
@@ -615,6 +617,7 @@ public machine empty_pending_product(
         has_inputs: false,
         inputs_source_digest: 0u64,
         handoff_only: false,
+        isolated_catalogue: false,
         recheck_owed: false
     }
 }
@@ -823,6 +826,7 @@ public machine settled_dependency_open_pending(
                                     has_inputs: true,
                                     inputs_source_digest: candidate_inputs.source_inputs_digest,
                                     handoff_only: false,
+                                    isolated_catalogue: false,
                                     recheck_owed: upgraded_validation == SUBJECT_VALIDATION_NEEDS_OWNER_CHECK
                                 }
                             }
@@ -917,8 +921,59 @@ public machine settled_dependency_open_pending_for_handoff(
                                     has_inputs: true,
                                     inputs_source_digest: candidate_inputs.source_inputs_digest,
                                     handoff_only: true,
+                                    isolated_catalogue: false,
                                     recheck_owed: settled.evaluated.subject_validation == SUBJECT_VALIDATION_NEEDS_OWNER_CHECK
                                 }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `SettledDependency::open_pending_for_handoff_isolated` (`project_build.rs:263-274`, #19965):
+// opens a handoff-only dependency Product against a forked copy of the admitted
+// source coordinate prefix so independent dependencies open concurrently without
+// mutating shared coordinate state.
+public machine settled_dependency_open_pending_for_handoff_isolated(
+    settled: SettledDependency,
+    candidate_inputs: PackageCompilationInputsSummary,
+    fork_catalogue_ok: bool,
+    source_open_pending_ok: bool
+) -> OpenPendingOutcome {
+    let graph_check: BuildFailureRecord = settled_dependency_require_own_graph(settled, candidate_inputs);
+    match graph_check.status != BUILD_STATUS_OK {
+        true -> OpenPendingOutcome { failure: graph_check, pending: empty_pending_product() },
+        false ->
+            match !settled.has_live_source {
+                true -> OpenPendingOutcome {
+                        failure: refusal(BUILD_ERR_RESTORED_BUNDLED_NO_LIVE_SOURCE),
+                        pending: empty_pending_product()
+                    },
+                false ->
+                    match !fork_catalogue_ok {
+                        true -> OpenPendingOutcome {
+                                failure: refusal(BUILD_ERR_FORK_CATALOGUE_FAILED),
+                                pending: empty_pending_product()
+                            },
+                        false ->
+                            match !source_open_pending_ok {
+                                true -> OpenPendingOutcome {
+                                        failure: refusal(BUILD_ERR_OPEN_PENDING_FAILED),
+                                        pending: empty_pending_product()
+                                    },
+                                false ->
+                                    OpenPendingOutcome {
+                                        failure: build_ok(),
+                                        pending: PendingProductPlan {
+                                            evaluated: settled.evaluated,
+                                            planning_source_id: settled.planning_source_id,
+                                            has_inputs: true,
+                                            inputs_source_digest: candidate_inputs.source_inputs_digest,
+                                            handoff_only: true,
+                                            isolated_catalogue: true,
+                                            recheck_owed: settled.evaluated.subject_validation == SUBJECT_VALIDATION_NEEDS_OWNER_CHECK
+                                        }
+                                    }
                             }
                     }
             }
@@ -2181,6 +2236,7 @@ public machine returned_stage_open_pending(
                                         false -> 0u64
                                     },
                                     handoff_only: false,
+                                    isolated_catalogue: false,
                                     recheck_owed: completed.evaluated.subject_validation == SUBJECT_VALIDATION_NEEDS_OWNER_CHECK
                                 }
                             }
