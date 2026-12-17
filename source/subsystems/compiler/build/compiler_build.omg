@@ -18,6 +18,7 @@ use {product_publication}/output.omg as pub_output;
 use {build_time_evaluation}/scalars.omg as build_scalars;
 use {build_planning}/observations.omg as plan_obs;
 use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
+use {compiler_foundation}/foundation_wiring.omg;
 use {build_package_review}/package_review_entrypoints.omg as pkg_review;
 use {build_package_review}/declaration-review/declaration_and_contract_closure.omg as pkg_closure;
 use {build_planning_package_review_provider_review}/provider_closure_and_lifetimes.omg as prov_closure;
@@ -326,4 +327,23 @@ public machine prepare_build_sources(
             },
         true -> |prelude|::prepare_sources(imports, plan.build_prelude, plan.authored_entry.source_id, files, file_count, bytes, byte_count, selection)
     }
+}
+
+public machine compiler_build_foundation_scalar_bin_is_valid(
+    op: u8
+) -> bool {
+    |foundation_wiring|::foundation_scalar_bin_is_valid(op)
+}
+
+public machine compiler_build_foundation_segment_tag_from_byte(
+    tag: u8
+) -> u8 {
+    |foundation_wiring|::foundation_segment_tag_from_byte(tag)
+}
+
+public machine compiler_build_foundation_par_chunk_count(
+    slice_len: u64,
+    chunk_size: u64
+) -> u64 {
+    |foundation_wiring|::foundation_par_chunk_count(slice_len, chunk_size)
 }

@@ -268,3 +268,15 @@ public machine test_wired_compiler_build_package_and_provider_review_facade()
     let acc_invalid: u8 = |root_build|::package_review_provider_structural_access(255u8);
     require_true(acc_shared != acc_invalid);
 }
+
+public machine test_wired_compiler_build_foundation_facade()
+    satisfies CompilerBuildRootTests::run
+    crashes? Trap
+{
+    require_true(|root_build|::compiler_build_foundation_scalar_bin_is_valid(10u8));
+    require_true(!|root_build|::compiler_build_foundation_scalar_bin_is_valid(255u8));
+    require_true(|root_build|::compiler_build_foundation_segment_tag_from_byte(1u8) == 1u8);
+    require_true(|root_build|::compiler_build_foundation_segment_tag_from_byte(255u8) == 0u8);
+    require_true(|root_build|::compiler_build_foundation_par_chunk_count(10u64, 4u64) == 3u64);
+    require_true(|root_build|::compiler_build_foundation_par_chunk_count(10u64, 0u64) == 0u64);
+}
