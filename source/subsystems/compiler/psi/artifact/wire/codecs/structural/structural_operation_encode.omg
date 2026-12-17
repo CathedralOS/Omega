@@ -140,13 +140,6 @@ public data FloatPolicyWire [copy] {
     eligible: u64;
 }
 
-public data ScalarCaseFieldWire [copy] {
-    field: u64;
-    value: u64;
-    has_range_obligation: bool;
-    range_obligation: u64;
-}
-
 public data RecordFieldInitializerWire [copy] {
     field: u64;
     value_tag: u8;
@@ -472,104 +465,37 @@ machine validate_crash_causes_size(
     }
 }
 
-machine validate_scalar_case_fields_size(
-    case_fields: @[ScalarCaseFieldWire]
+machine constructor_field_size(
+    tag: u8,
+    item: @RecordFieldInitializerWire
 ) -> SizeCheck {
-    match case_fields.length > MAX_U32_AS_U64 {
-        true -> size_err(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
-        false -> scan_fields(case_fields, 0u64, 4u64)
-    }
-
-    machine scan_fields(
-        case_fields: @[ScalarCaseFieldWire],
-        idx: u64,
-        total: u64
-    ) -> SizeCheck
-        requires idx <= case_fields.length
-        terminates by case_fields.length - idx
-    {
-        transition idx < case_fields.length {
-            false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
-            true -> {
-                let item: ScalarCaseFieldWire = case_fields[idx];
-                match item.field == 0u64 || item.value == 0u64 || (item.has_range_obligation && item.range_obligation == 0u64) {
-                    true -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
-                    false -> {
-                        let row_bytes: u64 = match item.has_range_obligation {
-                            true -> 25u64,
-                            false -> 17u64
-                        };
-                        let next: SizeCheck = add_size(total, row_bytes);
-                        match next.status == |codec|::CODEC_OK {
-                            false -> next,
-                            true -> scan_fields(case_fields, idx + 1u64, next.size)
-                        }
-                    }
-                }
+    // Scalar case payloads omit the RecordFieldValue discriminant.
+    transition {
+        tag != OP_ESTABLISH_RECORD && tag != OP_ESTABLISH_STRUCTURAL_CASE && tag != OP_ESTABLISH_SCALAR_CASE -> size_err(|codec|::CODEC_ERR_INVALID_TAG),
+        item.field == 0 -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
+        item.value_tag == RECORD_FIELD_SCALAR -> {
+            let bytes: u64 = match tag == OP_ESTABLISH_SCALAR_CASE {
+                true -> 17,
+                false -> 18
+            };
+            transition {
+                item.scalar_value == 0 || (item.has_range_obligation && item.range_obligation == 0) -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
+                item.has_range_obligation -> add_size(bytes, 8),
+                _ -> SizeCheck { status: |codec|::CODEC_OK, size: bytes }
             }
-        }
-    }
-}
-
-machine validate_record_fields_size(
-    record_fields: @[RecordFieldInitializerWire]
-) -> SizeCheck {
-    match record_fields.length > MAX_U32_AS_U64 {
-        true -> size_err(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
-        false -> scan_record_fields(record_fields, 0u64, 4u64)
-    }
-
-    machine scan_record_fields(
-        record_fields: @[RecordFieldInitializerWire],
-        idx: u64,
-        total: u64
-    ) -> SizeCheck
-        requires idx <= record_fields.length
-        terminates by record_fields.length - idx
-    {
-        transition idx < record_fields.length {
-            false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
-            true -> {
-                let row_size: SizeCheck = match {
-                    record_fields[idx].field == 0u64 -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
-                    record_fields[idx].value_tag == RECORD_FIELD_SCALAR ->
-                        match record_fields[idx].scalar_value == 0u64 || (record_fields[idx].has_range_obligation && record_fields[idx].range_obligation == 0u64) {
-                            true -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
-                            false -> {
-                                let bytes: u64 = match record_fields[idx].has_range_obligation {
-                                    true -> 26u64,
-                                    false -> 18u64
-                                };
-                                SizeCheck { status: |codec|::CODEC_OK, size: bytes }
-                            }
-                        },
-                    record_fields[idx].value_tag == RECORD_FIELD_STRUCTURAL -> {
-                        let arg_size: SizeCheck = validate_structural_arg_size(@record_fields[idx].structural_arg);
-                        match arg_size.status == |codec|::CODEC_OK {
-                            false -> arg_size,
-                            true -> add_size(9u64, arg_size.size)
-                        }
-                    },
-                    record_fields[idx].value_tag == RECORD_FIELD_UNINITIALIZED -> SizeCheck { status: |codec|::CODEC_OK, size: 9u64 },
-                    record_fields[idx].value_tag == RECORD_FIELD_PENDING_SCALAR ->
-                        match record_fields[idx].scalar_value == 0u64 {
-                            true -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
-                            false -> SizeCheck { status: |codec|::CODEC_OK, size: 17u64 }
-                        },
-                    _ -> size_err(|codec|::CODEC_ERR_INVALID_TAG)
-                };
-                match row_size.status == |codec|::CODEC_OK {
-                    false -> row_size,
-                    true -> {
-                        let next: SizeCheck = add_size(total, row_size.size);
-                        match next.status == |codec|::CODEC_OK {
-                            false -> next,
-                            true -> scan_record_fields(record_fields, idx + 1u64, next.size)
-                        }
-                    }
-                }
+        },
+        tag == OP_ESTABLISH_SCALAR_CASE -> size_err(|codec|::CODEC_ERR_INVALID_TAG),
+        item.value_tag == RECORD_FIELD_STRUCTURAL -> {
+            let arg: SizeCheck = validate_structural_arg_size(@item.structural_arg);
+            transition arg.status == |codec|::CODEC_OK {
+                true -> add_size(9, arg.size),
+                false -> arg
             }
-        }
+        },
+        item.value_tag == RECORD_FIELD_UNINITIALIZED -> SizeCheck { status: |codec|::CODEC_OK, size: 9 },
+        item.value_tag == RECORD_FIELD_PENDING_SCALAR && item.scalar_value == 0 -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
+        item.value_tag == RECORD_FIELD_PENDING_SCALAR -> SizeCheck { status: |codec|::CODEC_OK, size: 17 },
+        _ -> size_err(|codec|::CODEC_ERR_INVALID_TAG)
     }
 }
 
@@ -697,100 +623,6 @@ machine write_crash_causes(
                 match s_guard == |codec|::CODEC_OK {
                     false -> s_guard,
                     true -> write_loop(cursor, buf, causes, idx + 1u64)
-                }
-            }
-        }
-    }
-}
-
-machine write_record_fields(
-    cursor: @mutable |wire|::WireWriter,
-    buf: @mutable [u8],
-    record_fields: @[RecordFieldInitializerWire]
-) -> u8 {
-    let s0: u8 = |wire|::write_len(cursor, buf, record_fields.length);
-    match s0 == |codec|::CODEC_OK {
-        false -> s0,
-        true -> write_loop(cursor, buf, record_fields, 0u64)
-    }
-
-    machine write_loop(
-        cursor: @mutable |wire|::WireWriter,
-        buf: @mutable [u8],
-        record_fields: @[RecordFieldInitializerWire],
-        idx: u64
-    ) -> u8
-        requires idx <= record_fields.length
-        terminates by record_fields.length - idx
-    {
-        transition idx < record_fields.length {
-            false -> |codec|::CODEC_OK,
-            true -> {
-                let s_field: u8 = |wire|::write_id(cursor, buf, record_fields[idx].field);
-                let s_tag: u8 = match s_field == |codec|::CODEC_OK {
-                    true -> |wire|::write_u8(cursor, buf, record_fields[idx].value_tag),
-                    false -> s_field
-                };
-                let s_val: u8 = match {
-                    s_tag != |codec|::CODEC_OK -> s_tag,
-                    record_fields[idx].value_tag == RECORD_FIELD_SCALAR -> {
-                        let s_sc: u8 = |wire|::write_id(cursor, buf, record_fields[idx].scalar_value);
-                        match s_sc == |codec|::CODEC_OK {
-                            true -> |wire|::write_optional_id(cursor, buf, record_fields[idx].has_range_obligation, record_fields[idx].range_obligation),
-                            false -> s_sc
-                        }
-                    },
-                    record_fields[idx].value_tag == RECORD_FIELD_STRUCTURAL ->
-                        |operands|::encode_structural_argument(cursor, buf, @record_fields[idx].structural_arg),
-                    record_fields[idx].value_tag == RECORD_FIELD_UNINITIALIZED -> |codec|::CODEC_OK,
-                    record_fields[idx].value_tag == RECORD_FIELD_PENDING_SCALAR -> |wire|::write_id(cursor, buf, record_fields[idx].scalar_value),
-                    _ -> |codec|::CODEC_ERR_INVALID_TAG
-                };
-                match s_val == |codec|::CODEC_OK {
-                    false -> s_val,
-                    true -> write_loop(cursor, buf, record_fields, idx + 1u64)
-                }
-            }
-        }
-    }
-}
-
-machine write_scalar_case_fields(
-    cursor: @mutable |wire|::WireWriter,
-    buf: @mutable [u8],
-    case_fields: @[ScalarCaseFieldWire]
-) -> u8 {
-    let s0: u8 = |wire|::write_len(cursor, buf, case_fields.length);
-    match s0 == |codec|::CODEC_OK {
-        false -> s0,
-        true -> write_loop(cursor, buf, case_fields, 0u64)
-    }
-
-    machine write_loop(
-        cursor: @mutable |wire|::WireWriter,
-        buf: @mutable [u8],
-        case_fields: @[ScalarCaseFieldWire],
-        idx: u64
-    ) -> u8
-        requires idx <= case_fields.length
-        terminates by case_fields.length - idx
-    {
-        transition idx < case_fields.length {
-            false -> |codec|::CODEC_OK,
-            true -> {
-                let item: ScalarCaseFieldWire = case_fields[idx];
-                let s1: u8 = |wire|::write_id(cursor, buf, item.field);
-                let s2: u8 = match s1 == |codec|::CODEC_OK {
-                    true -> |wire|::write_id(cursor, buf, item.value),
-                    false -> s1
-                };
-                let s3: u8 = match s2 == |codec|::CODEC_OK {
-                    true -> |wire|::write_optional_id(cursor, buf, item.has_range_obligation, item.range_obligation),
-                    false -> s2
-                };
-                match s3 == |codec|::CODEC_OK {
-                    false -> s3,
-                    true -> write_loop(cursor, buf, case_fields, idx + 1u64)
                 }
             }
         }
@@ -1764,115 +1596,115 @@ public machine encode_establish_array(
     }
 }
 
-// Encodes `OperationKind::EstablishRecord` (tag 68).
-public machine encode_establish_record(
-    writer: @mutable |wire|::WireWriter,
-    buf: @mutable [u8],
-    record_fields: @[RecordFieldInitializerWire]
-) -> u8 {
-    let sz_fields: SizeCheck = validate_record_fields_size(record_fields);
-    let total: SizeCheck = match sz_fields.status == |codec|::CODEC_OK {
-        true -> add_size(1u64, sz_fields.size),
-        false -> sz_fields
+// Operations 68, 42 and 83 carry the same ordered initializer span.
+// Measure the complete span before committing its prefix. This keeps
+// paths in their producer's table until the particular field is visited.
+public data ConstructorLayout [copy] {
+    tag: u8;
+    variant: u64;
+    count: u64;
+    size: u64;
+    status: u8;
+}
+
+public machine constructor_layout(
+    tag: u8,
+    variant: u64
+) -> ConstructorLayout {
+    let status: u8 = match {
+        tag == OP_ESTABLISH_RECORD -> |codec|::CODEC_OK,
+        tag != OP_ESTABLISH_SCALAR_CASE && tag != OP_ESTABLISH_STRUCTURAL_CASE -> |codec|::CODEC_ERR_INVALID_TAG,
+        variant == 0 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        _ -> |codec|::CODEC_OK
     };
-    match {
-        total.status != |codec|::CODEC_OK -> total.status,
-        !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+    let size: u64 = match tag == OP_ESTABLISH_RECORD {
+        true -> 5,
+        false -> 13
+    };
+    ConstructorLayout {
+        tag: tag,
+        variant: variant,
+        count: 0,
+        size: size,
+        status: status
+    }
+}
+
+public machine include_constructor_field(
+    layout: ConstructorLayout,
+    item: @RecordFieldInitializerWire
+) -> ConstructorLayout {
+    transition {
+        layout.status != |codec|::CODEC_OK -> layout,
+        layout.count >= MAX_U32_AS_U64 -> ConstructorLayout { status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG, .. },
         _ -> {
-            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
-            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_ESTABLISH_RECORD);
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
-                true -> write_record_fields(@mutable cursor, buf, record_fields),
-                false -> s0
+            let row: SizeCheck = constructor_field_size(layout.tag, item);
+            let total: SizeCheck = match row.status == |codec|::CODEC_OK {
+                true -> add_size(layout.size, row.size),
+                false -> row
             };
-            match s1 == |codec|::CODEC_OK {
-                true -> {
-                    writer.offset = cursor.offset;
-                    |codec|::CODEC_OK
-                },
-                false -> s1
+            ConstructorLayout {
+                tag: layout.tag,
+                variant: layout.variant,
+                count: layout.count + 1,
+                size: total.size,
+                status: total.status
             }
         }
     }
 }
 
-// Encodes `OperationKind::EstablishScalarCase` (tag 42).
-public machine encode_establish_scalar_case(
+public machine encode_constructor_header(
     writer: @mutable |wire|::WireWriter,
     buf: @mutable [u8],
-    result_case: u64,
-    case_fields: @[ScalarCaseFieldWire]
+    layout: ConstructorLayout
 ) -> u8 {
-    match result_case == 0u64 {
-        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
-        false -> {
-            let sz_fields: SizeCheck = validate_scalar_case_fields_size(case_fields);
-            let total: SizeCheck = match sz_fields.status == |codec|::CODEC_OK {
-                true -> add_size(9u64, sz_fields.size),
-                false -> sz_fields
+    let header: ConstructorLayout = constructor_layout(layout.tag, layout.variant);
+    transition {
+        layout.status != |codec|::CODEC_OK -> layout.status,
+        header.status != |codec|::CODEC_OK -> header.status,
+        layout.count > MAX_U32_AS_U64 -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+        layout.size < header.size -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        !has_capacity(writer.offset, buf.length, layout.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        _ -> {
+            let tag: u8 = |wire|::write_u8(writer, buf, layout.tag);
+            let variant: u8 = match tag == |codec|::CODEC_OK && layout.tag != OP_ESTABLISH_RECORD {
+                true -> |wire|::write_id(writer, buf, layout.variant),
+                false -> tag
             };
-            match {
-                total.status != |codec|::CODEC_OK -> total.status,
-                !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
-                _ -> {
-                    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
-                    let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_ESTABLISH_SCALAR_CASE);
-                    let s1: u8 = match s0 == |codec|::CODEC_OK {
-                        true -> |wire|::write_id(@mutable cursor, buf, result_case),
-                        false -> s0
-                    };
-                    let s2: u8 = match s1 == |codec|::CODEC_OK {
-                        true -> write_scalar_case_fields(@mutable cursor, buf, case_fields),
-                        false -> s1
-                    };
-                    match s2 == |codec|::CODEC_OK {
-                        true -> {
-                            writer.offset = cursor.offset;
-                            |codec|::CODEC_OK
-                        },
-                        false -> s2
-                    }
-                }
+            transition variant == |codec|::CODEC_OK {
+                true -> |wire|::write_len(writer, buf, layout.count),
+                false -> variant
             }
         }
     }
 }
 
-// Encodes `OperationKind::EstablishStructuralCase` (tag 83).
-public machine encode_establish_structural_case(
+public machine encode_constructor_field(
     writer: @mutable |wire|::WireWriter,
     buf: @mutable [u8],
-    result_case: u64,
-    record_fields: @[RecordFieldInitializerWire]
+    tag: u8,
+    item: @RecordFieldInitializerWire
 ) -> u8 {
-    match result_case == 0u64 {
-        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
-        false -> {
-            let sz_fields: SizeCheck = validate_record_fields_size(record_fields);
-            let total: SizeCheck = match sz_fields.status == |codec|::CODEC_OK {
-                true -> add_size(9u64, sz_fields.size),
-                false -> sz_fields
+    let row: SizeCheck = constructor_field_size(tag, item);
+    transition {
+        row.status != |codec|::CODEC_OK -> row.status,
+        !has_capacity(writer.offset, buf.length, row.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        _ -> {
+            let field: u8 = |wire|::write_id(writer, buf, item.field);
+            let kind: u8 = match field == |codec|::CODEC_OK && tag != OP_ESTABLISH_SCALAR_CASE {
+                true -> |wire|::write_u8(writer, buf, item.value_tag),
+                false -> field
             };
-            match {
-                total.status != |codec|::CODEC_OK -> total.status,
-                !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+            transition {
+                kind != |codec|::CODEC_OK -> kind,
+                item.value_tag == RECORD_FIELD_STRUCTURAL -> |operands|::encode_structural_argument(writer, buf, @item.structural_arg),
+                item.value_tag == RECORD_FIELD_UNINITIALIZED -> |codec|::CODEC_OK,
                 _ -> {
-                    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
-                    let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_ESTABLISH_STRUCTURAL_CASE);
-                    let s1: u8 = match s0 == |codec|::CODEC_OK {
-                        true -> |wire|::write_id(@mutable cursor, buf, result_case),
-                        false -> s0
-                    };
-                    let s2: u8 = match s1 == |codec|::CODEC_OK {
-                        true -> write_record_fields(@mutable cursor, buf, record_fields),
-                        false -> s1
-                    };
-                    match s2 == |codec|::CODEC_OK {
-                        true -> {
-                            writer.offset = cursor.offset;
-                            |codec|::CODEC_OK
-                        },
-                        false -> s2
+                    let scalar: u8 = |wire|::write_id(writer, buf, item.scalar_value);
+                    transition scalar == |codec|::CODEC_OK && item.value_tag == RECORD_FIELD_SCALAR {
+                        true -> |wire|::write_optional_id(writer, buf, item.has_range_obligation, item.range_obligation),
+                        false -> scalar
                     }
                 }
             }

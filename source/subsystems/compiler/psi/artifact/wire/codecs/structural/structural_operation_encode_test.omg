@@ -801,30 +801,34 @@ public machine test_structural_aggregate_field_ref_view_ops_roundtrip()
     rec_fields[4].value_tag = |enc|::RECORD_FIELD_PENDING_SCALAR;
     rec_fields[4].scalar_value = 201u64;
     write_op_prefix_structural_tagged(@mutable writer, @mutable buf[..], 5u64, 50u64, 80u64, |tags|::MULTIPLICITY_AFFINE);
-    require_ok(|enc|::encode_establish_record(@mutable writer, @mutable buf[..], @rec_fields[..]));
+    require_ok(write_constructor(@mutable writer, @mutable buf[..], |enc|::OP_ESTABLISH_RECORD, 0, @rec_fields[..]));
     write_op_suffix_none(@mutable writer, @mutable buf[..]);
 
     // Op 6: EstablishScalarCase (tag 42)
-    mutable case_fields: [|enc|::ScalarCaseFieldWire; 2];
-    case_fields[0] = |enc|::ScalarCaseFieldWire {
+    mutable case_fields: [|enc|::RecordFieldInitializerWire; 2];
+    case_fields[0] = |enc|::RecordFieldInitializerWire {
         field: 21u64,
-        value: 201u64,
+        value_tag: |enc|::RECORD_FIELD_SCALAR,
+        scalar_value: 201u64,
         has_range_obligation: false,
-        range_obligation: 0u64
+        range_obligation: 0u64,
+        ..
     };
-    case_fields[1] = |enc|::ScalarCaseFieldWire {
+    case_fields[1] = |enc|::RecordFieldInitializerWire {
         field: 22u64,
-        value: 202u64,
+        value_tag: |enc|::RECORD_FIELD_SCALAR,
+        scalar_value: 202u64,
         has_range_obligation: true,
-        range_obligation: 403u64
+        range_obligation: 403u64,
+        ..
     };
     write_op_prefix_structural(@mutable writer, @mutable buf[..], 6u64, 51u64, 81u64, |tags|::MULTIPLICITY_UNRESTRICTED);
-    require_ok(|enc|::encode_establish_scalar_case(@mutable writer, @mutable buf[..], 31u64, @case_fields[..]));
+    require_ok(write_constructor(@mutable writer, @mutable buf[..], |enc|::OP_ESTABLISH_SCALAR_CASE, 31u64, @case_fields[..]));
     write_op_suffix_none(@mutable writer, @mutable buf[..]);
 
     // Op 7: EstablishStructuralCase (tag 83)
     write_op_prefix_structural(@mutable writer, @mutable buf[..], 7u64, 52u64, 82u64, |tags|::MULTIPLICITY_LINEAR);
-    require_ok(|enc|::encode_establish_structural_case(@mutable writer, @mutable buf[..], 32u64, @rec_fields[2..5]));
+    require_ok(write_constructor(@mutable writer, @mutable buf[..], |enc|::OP_ESTABLISH_STRUCTURAL_CASE, 32u64, @rec_fields[2..5]));
     write_op_suffix_none(@mutable writer, @mutable buf[..]);
 
     // Ops 8..9: MoveStructuralField (tag 77) with field == 0 (None) and field != 0 (Some)
@@ -1256,17 +1260,19 @@ public machine test_encoder_refusals_zero_partial_writes()
     mutable bad_rec: [|enc|::RecordFieldInitializerWire; 1];
     bad_rec[0].field = 1u64;
     bad_rec[0].value_tag = 5u8;
-    require_true(|enc|::encode_establish_record(@mutable writer, @mutable buf[..], @bad_rec[..]) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|enc|::encode_establish_structural_case(@mutable writer, @mutable buf[..], 1u64, @bad_rec[..]) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(write_constructor(@mutable writer, @mutable buf[..], |enc|::OP_ESTABLISH_RECORD, 0, @bad_rec[..]) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(write_constructor(@mutable writer, @mutable buf[..], |enc|::OP_ESTABLISH_STRUCTURAL_CASE, 1u64, @bad_rec[..]) == |codec|::CODEC_ERR_INVALID_TAG);
 
-    mutable bad_case: [|enc|::ScalarCaseFieldWire; 1];
-    bad_case[0] = |enc|::ScalarCaseFieldWire {
+    mutable bad_case: [|enc|::RecordFieldInitializerWire; 1];
+    bad_case[0] = |enc|::RecordFieldInitializerWire {
         field: 1u64,
-        value: 2u64,
+        value_tag: |enc|::RECORD_FIELD_SCALAR,
+        scalar_value: 2u64,
         has_range_obligation: true,
-        range_obligation: 0u64
+        range_obligation: 0u64,
+        ..
     };
-    require_true(|enc|::encode_establish_scalar_case(@mutable writer, @mutable buf[..], 1u64, @bad_case[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(write_constructor(@mutable writer, @mutable buf[..], |enc|::OP_ESTABLISH_SCALAR_CASE, 1u64, @bad_case[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
 
     require_true(|enc|::encode_move_structural_field(@mutable writer, @mutable buf[..], 1u64, @retired_seg_path, 0u64) == |codec|::CODEC_ERR_INVALID_TAG);
     require_true(|enc|::encode_structural_case_membership(@mutable writer, @mutable buf[..], 1u64, @empty_path, 0u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
@@ -1535,7 +1541,7 @@ public machine test_decoder_refusals_malformed_machine_bodies()
     write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 29u64, 1u64, 1u32);
     write_op_prefix_structural(@mutable writer, @mutable buf[..], 1u64, 50u64, 80u64, |tags|::MULTIPLICITY_AFFINE);
     let rec_offset: u64 = writer.offset;
-    require_ok(|enc|::encode_establish_record(@mutable writer, @mutable buf[..], @one_rec[..]));
+    require_ok(write_constructor(@mutable writer, @mutable buf[..], |enc|::OP_ESTABLISH_RECORD, 0, @one_rec[..]));
     write_op_suffix_none(@mutable writer, @mutable buf[..]);
     let end_9: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 18u64);
     verify_decoded_machine_body(@buf[..], end_9, 29u64, 1u64, 1u64);
@@ -1587,4 +1593,94 @@ public machine test_decoder_refusals_malformed_machine_bodies()
     patch_byte_at(@mutable buf[..], mv_offset, 9u64, |tags|::ACCESS_OWNED);
     patch_byte_at(@mutable buf[..], mv_offset, 1u64, 0u8);
     assert_decode_fails(@buf[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
+}
+
+machine write_constructor(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    tag: u8,
+    variant: u64,
+    fields: @[|enc|::RecordFieldInitializerWire]
+) -> u8 {
+    let layout: |enc|::ConstructorLayout = measure(fields, 0, |enc|::constructor_layout(tag, variant));
+    let status: u8 = |enc|::encode_constructor_header(writer, buf, layout);
+    transition status == |codec|::CODEC_OK {
+        true -> write_rows(writer, buf, tag, fields, 0),
+        false -> status
+    }
+
+    machine measure(
+        rows: @[|enc|::RecordFieldInitializerWire],
+        index: u64,
+        layout: |enc|::ConstructorLayout
+    ) -> |enc|::ConstructorLayout
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition index < rows.length {
+            true -> measure(rows, index + 1, |enc|::include_constructor_field(layout, @rows[index])),
+            false -> layout
+        }
+    }
+
+    machine write_rows(
+        cursor: @mutable |wire|::WireWriter,
+        out: @mutable [u8],
+        op: u8,
+        rows: @[|enc|::RecordFieldInitializerWire],
+        index: u64
+    ) -> u8
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition index < rows.length {
+            false -> |codec|::CODEC_OK,
+            true -> {
+                let status: u8 = |enc|::encode_constructor_field(cursor, out, op, @rows[index]);
+                transition status == |codec|::CODEC_OK {
+                    true -> write_rows(cursor, out, op, rows, index + 1),
+                    false -> status
+                }
+            }
+        }
+    }
+}
+
+public machine test_constructor_checks_the_last_row_and_full_extent_before_writing()
+    satisfies StructuralOperationEncodeTests::run
+    crashes? Trap
+{
+    mutable rows: [|enc|::RecordFieldInitializerWire; 17];
+    fill(@mutable rows[..], 0);
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    mutable out: [u8; 158];
+    out[0] = 117;
+    rows[16].value_tag = |enc|::RECORD_FIELD_PENDING_SCALAR;
+    require_true(write_constructor(@mutable writer, @mutable out[..], |enc|::OP_ESTABLISH_RECORD, 0, @rows[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    rows[16].value_tag = |enc|::RECORD_FIELD_UNINITIALIZED;
+    require_true(write_constructor(@mutable writer, @mutable out[..], |enc|::OP_ESTABLISH_SCALAR_CASE, 1, @rows[..]) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(write_constructor(@mutable writer, @mutable out[0..157], |enc|::OP_ESTABLISH_RECORD, 0, @rows[..]) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(writer.offset == 0 && out[0] == 117);
+    require_ok(write_constructor(@mutable writer, @mutable out[..], |enc|::OP_ESTABLISH_RECORD, 0, @rows[..]));
+    require_true(writer.offset == out.length && out[0] == |enc|::OP_ESTABLISH_RECORD && out[1] == 17 && out[149] == 17 && out[157] == |enc|::RECORD_FIELD_UNINITIALIZED);
+
+    machine fill(
+        items: @mutable [|enc|::RecordFieldInitializerWire],
+        at: u64
+    )
+        requires at <= items.length
+        terminates by items.length - at
+    {
+        transition at < items.length {
+            false -> {},
+            true -> {
+                items[at] = |enc|::RecordFieldInitializerWire {
+                    field: at + 1,
+                    value_tag: |enc|::RECORD_FIELD_UNINITIALIZED,
+                    ..
+                };
+                fill(items, at + 1)
+            }
+        }
+    }
 }

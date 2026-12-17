@@ -71,7 +71,8 @@ public machine establish(
             let first: u64 = inst.arg_a as u64;
             let count: u64 = inst.arg_b as u64;
             transition {
-                spec.id != storage || !fields.valid || count != fields.count || count > 16 -> 0,
+                spec.id != storage || !fields.valid || count != fields.count -> 0,
+                base > input.record_field_inits.length || count > input.record_field_inits.length - base -> 0,
                 first + count >(program.arg_count as u64) || first + count > program.args.length -> 0,
                 !append_fields(typed, program, slot, values, places, fields, input, first, 0) -> 0,
                 _ -> |codec|::push_constructor(input, producer, storage, fields.variant, base, count)
