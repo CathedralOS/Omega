@@ -33,10 +33,17 @@ pub(super) fn side_table_test_product_ready(
         && provider_work_ready
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct PlannedTestAdapter {
+    pub(super) path: String,
+    pub(super) source_span: source_text::SourceSpan,
+}
+
 pub(super) struct PlannedTestRoot {
     pub(super) group: String,
     pub(super) name: String,
     pub(super) source_span: source_text::SourceSpan,
+    pub(super) adapter: Option<PlannedTestAdapter>,
     pub(super) inputs: TestInvocationInputs,
     pub(super) expected: TestExpectations,
     pub(super) engines: TestEngineSelection,
@@ -95,6 +102,33 @@ fn compile_side_table_single_test(
     let mut source = stage.source();
     let target_name = target.target_name();
     let target_slice = [target_name];
+    let mut side_table_timings = source_compiler::CompileTimings::default();
+    if let Some(adapter) = root.adapter.as_ref() {
+        let adapter_binding = [ProductEntryBinding {
+            source_span: adapter.source_span,
+            slot: format!("{target_name}::ProgramEntry"),
+            implementation: RootBindingSelection::AuthoredPath(adapter.path.clone()),
+        }];
+        source.product.calling_targets = &target_slice;
+        source.product.realization_targets = &target_slice;
+        source.product.root_binding_requests = &adapter_binding;
+        let compiled = source_compiler::registered_tests::compile_adapted_test_via_side_tables(
+            &source,
+            &source_compiler::registered_tests::SideTableAdaptedTestRequest {
+                test_name: &root.name,
+                test_span: root.source_span,
+                adapter_path: &adapter.path,
+                adapter_span: adapter.source_span,
+                target_name,
+            },
+            &mut side_table_timings,
+        )?;
+        return Ok(CompiledSideTableTest {
+            psi: compiled.psi,
+            behavior_exclusions: compiled.behavior_exclusions,
+            has_target_entry_contract: compiled.has_target_entry_contract,
+        });
+    }
     let test_binding = [ProductEntryBinding {
         source_span: root.source_span,
         slot: format!("{target_name}::ProgramEntry"),
@@ -103,7 +137,6 @@ fn compile_side_table_single_test(
     source.product.calling_targets = &target_slice;
     source.product.realization_targets = &target_slice;
     source.product.root_binding_requests = &test_binding;
-    let mut side_table_timings = source_compiler::CompileTimings::default();
     match source_compiler::SideTablePipelineRequest::compile_stage_product(
         &source,
         None,
@@ -173,6 +206,7 @@ pub(super) struct PreparedProduct {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct CohortKey {
     providers: Vec<source_declarations::declaration_selection::ExecutedProductSelection>,
+    adapter: Option<String>,
     private_filesystem: bool,
     finite_input: bool,
     compile_native: bool,
@@ -192,6 +226,7 @@ impl CohortKey {
             && self.run_psi == run_psi
             && self.finite_input == super::standard_input(&root.inputs, target).is_some()
             && self.providers == root.providers
+            && self.adapter.as_deref() == root.adapter.as_ref().map(|a| a.path.as_str())
     }
 }
 
@@ -307,6 +342,7 @@ impl PlannedTest {
         let (_, compile_native, run_psi) = Self::engines_for(root, target, request);
         CohortKey {
             providers: root.providers.clone(),
+            adapter: root.adapter.as_ref().map(|a| a.path.clone()),
             private_filesystem: root.inputs.private_filesystem,
             finite_input: super::standard_input(&root.inputs, target).is_some(),
             compile_native,
