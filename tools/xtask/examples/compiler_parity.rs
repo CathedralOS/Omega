@@ -883,8 +883,40 @@ machine build(builder: @mutable BuildPlan) {{
         1
     }
 
-    fn calls(dir: &Path, cli: &Path, depth: usize, wrong: bool) {
-        let psi = run(dir, cli, &["run", "chain.omg"]);
+    // Alter only the imported body. Both outcomes must flow through the
+    // selected ProgramEntry, including when it is not named main.
+    fn bound_application(dir: &Path, cli: &Path, wrong: bool) -> usize {
+        fs::write(
+            dir.join("build.omg"),
+            r#"use entry.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "probe" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::start);
+}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("entry.omg"),
+            "use helper.omg;
+public machine start() crashes? Trap {
+    transition |helper|::one() == 1u64 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}",
+        )
+        .unwrap();
+        let value = if wrong { 2 } else { 1 };
+        fs::write(
+            dir.join("helper.omg"),
+            format!("public machine one() -> u64 {{ {value}u64 }}"),
+        )
+        .unwrap();
+        calls(dir, cli, "build.omg", wrong)
+    }
+
+    fn calls(dir: &Path, cli: &Path, source: &str, wrong: bool) -> usize {
+        let psi = run(dir, cli, &["run", source]);
         let build = run(
             dir,
             cli,
@@ -894,28 +926,29 @@ machine build(builder: @mutable BuildPlan) {{
                 "linux_x86_64",
                 "--build-dir",
                 "build",
-                "chain.omg",
+                source,
             ],
         );
-        assert!(
-            build.status.success(),
-            "{cli:?} depth {depth}: {}",
-            message(&build)
-        );
-        let native = run(dir, &dir.join("build/omega-program"), &[]);
-        if wrong {
-            assert!(
-                psi.status.code().is_some_and(|c| c > 0 && c != 124)
-                    && message(&psi).to_lowercase().contains("trap"),
-                "{psi:?}"
+        if !build.status.success() || !dir.join("build/omega-program").is_file() {
+            eprintln!(
+                "{cli:?} {dir:?} {source} expected a native image, got {build:?} and {psi:?}"
             );
-            assert_eq!(native.status.signal(), Some(libc::SIGILL), "{native:?}");
-        } else {
-            assert!(
-                psi.status.success() && native.status.success(),
-                "{psi:?} {native:?}"
-            );
+            return 1;
         }
+        let native = run(dir, &dir.join("build/omega-program"), &[]);
+        let matched = if wrong {
+            psi.status.code().is_some_and(|c| c > 0 && c != 124)
+                && message(&psi).to_lowercase().contains("trap")
+                && native.status.signal() == Some(libc::SIGILL)
+        } else {
+            psi.status.success() && native.status.success() && psi.stderr.is_empty()
+        };
+        if matched && native.stdout.is_empty() && native.stderr.is_empty() && psi.stdout.is_empty()
+        {
+            return 0;
+        }
+        eprintln!("{cli:?} {dir:?} {source} expected trap={wrong}, got {psi:?} and {native:?}");
+        1
     }
 
     fn interchange(dir: &Path, producer: &Path, compilers: &[PathBuf], wrong: bool) -> usize {
@@ -1052,7 +1085,7 @@ machine build(builder: @mutable BuildPlan) {{
                 let probe = root.join(format!("probe-{stage}-{wrong}"));
                 fs::create_dir(&probe).unwrap();
                 write_chain(&probe, 4, wrong);
-                calls(&probe, &next, 4, wrong);
+                assert_eq!(calls(&probe, &next, "chain.omg", wrong), 0);
             }
             (next, bytes)
         };
@@ -1123,6 +1156,19 @@ machine build(builder: @mutable BuildPlan) {{
     for (index, cli) in args.iter().enumerate() {
         let dir = root.0.join(index.to_string());
         fs::create_dir(&dir).unwrap();
+        if !saved {
+            let mut failed = 0;
+            for wrong in [false, true] {
+                let case = dir.join(format!("bound-{wrong}"));
+                fs::create_dir(&case).unwrap();
+                failed += bound_application(&case, cli, wrong);
+            }
+            failures += failed;
+            println!(
+                "{cli:?} {}/2 bound Application cases matched in Psi and native",
+                2 - failed
+            );
+        }
         for depth in 4..=6 {
             for wrong in [false, true] {
                 let case = dir.join(format!("calls-{depth}-{wrong}"));
@@ -1132,7 +1178,7 @@ machine build(builder: @mutable BuildPlan) {{
                     failures += interchange(&case, cli, &args, wrong);
                     publications += 1;
                 } else {
-                    calls(&case, cli, depth, wrong);
+                    failures += calls(&case, cli, "chain.omg", wrong);
                     failures += captured(&case, cli, &["chain.omg"], wrong);
                 }
             }

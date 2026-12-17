@@ -17,41 +17,6 @@ public data Captured {
     used: u64;
 }
 
-public machine read(
-    imports: @|authored|::EntryImports,
-    inventory: @|capture|::Inventory,
-    prefix: @[u8],
-    pool: @mutable [u8],
-    captured: @mutable Captured,
-    slot: u64
-) -> bool
-    requires slot <= imports.local_count
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    transition {
-        slot == imports.local_count -> true,
-        slot >= captured.files.length || slot >= imports.local_paths.length || captured.used > pool.length -> false,
-        _ -> {
-            let path: |custody|::TextSpan = imports.local_paths[slot];
-            let first: u64 = path.start;
-            let end: u64 = first +| path.len;
-            transition {
-                first >= end || end > imports.used || end > imports.paths.length || end - first != path.len -> false,
-                _ -> {
-                    transition blocks? read_file(inventory, prefix, @imports.paths[first..end], pool, captured, slot) {
-                        Stored::Present -> blocks? read(imports, inventory, prefix, pool, captured, slot + 1),
-                        _ -> false
-                    }
-                }
-            }
-        }
-    }
-}
-
 public data Stored [copy] {
     case Present;
     case Unavailable;
