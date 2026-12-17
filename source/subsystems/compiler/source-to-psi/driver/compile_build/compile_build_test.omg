@@ -298,3 +298,134 @@ public machine test_side_table_build_receiver_validation_enforces_toolchain_buil
     require_true(|build_mod|::validate_side_table_build_receiver(@files[..], path_bytes, name_bytes, 10u64, 10u64, false, true, @valid_params[..]).status == |build_mod|::BUILD_RECEIVER_ERR_NOT_FREE_ROOT_MACHINE);
     require_true(|build_mod|::validate_side_table_build_receiver(@files[..], path_bytes, name_bytes, 10u64, 11u64, true, true, @valid_params[..]).status == |build_mod|::BUILD_RECEIVER_ERR_LOST_SELECTED_ENTRY);
 }
+
+public machine test_collect_evaluated_constant_reads_filters_toolchain_and_tracks_values()
+    satisfies CompilerDriverCompileBuildTests::run
+    crashes? Trap
+{
+    let files: [|custody|::SourceFile; 4] = [
+        source_file(1u64, |custody|::SOURCE_ORIGIN_USER, 0u64, 9u64),
+        source_file(2u64, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 9u64, 15u64),
+        source_file(3u64, |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY, 24u64, 9u64),
+        source_file(4u64, |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT, 24u64, 9u64)
+    ];
+
+    let items: [|build_mod|::RootConstItemFact; 7] = [
+        // 0: non-const item -> skipped
+        |build_mod|::RootConstItemFact {
+            is_const_item: false,
+            source_id: 1u64,
+            span_start: 0u64,
+            span_end: 5u64,
+            name: |custody|::TextSpan { start: 0u64, len: 5u64 },
+            has_symbol: true,
+            has_prepared_const: true,
+            const_kind: |build_mod|::PREPARED_CONST_UINT,
+            value_bits: 1u64,
+            has_evaluated_ref_value: false
+        },
+        // 1: toolchain prelude const -> skipped
+        |build_mod|::RootConstItemFact {
+            is_const_item: true,
+            source_id: 2u64,
+            span_start: 10u64,
+            span_end: 20u64,
+            name: |custody|::TextSpan { start: 0u64, len: 4u64 },
+            has_symbol: true,
+            has_prepared_const: true,
+            const_kind: |build_mod|::PREPARED_CONST_UINT,
+            value_bits: 2u64,
+            has_evaluated_ref_value: false
+        },
+        // 2: toolchain library const -> skipped
+        |build_mod|::RootConstItemFact {
+            is_const_item: true,
+            source_id: 3u64,
+            span_start: 20u64,
+            span_end: 30u64,
+            name: |custody|::TextSpan { start: 0u64, len: 4u64 },
+            has_symbol: true,
+            has_prepared_const: true,
+            const_kind: |build_mod|::PREPARED_CONST_BOOL,
+            value_bits: 1u64,
+            has_evaluated_ref_value: false
+        },
+        // 3: unknown source_id -> skipped
+        |build_mod|::RootConstItemFact {
+            is_const_item: true,
+            source_id: 99u64,
+            span_start: 0u64,
+            span_end: 4u64,
+            name: |custody|::TextSpan { start: 0u64, len: 4u64 },
+            has_symbol: true,
+            has_prepared_const: true,
+            const_kind: |build_mod|::PREPARED_CONST_INT,
+            value_bits: 7u64,
+            has_evaluated_ref_value: false
+        },
+        // 4: user Uint const -> collected with value
+        |build_mod|::RootConstItemFact {
+            is_const_item: true,
+            source_id: 1u64,
+            span_start: 30u64,
+            span_end: 40u64,
+            name: |custody|::TextSpan { start: 0u64, len: 6u64 },
+            has_symbol: true,
+            has_prepared_const: true,
+            const_kind: |build_mod|::PREPARED_CONST_UINT,
+            value_bits: 42u64,
+            has_evaluated_ref_value: false
+        },
+        // 5: user EvaluatedRef const with resolved value -> collected with value
+        |build_mod|::RootConstItemFact {
+            is_const_item: true,
+            source_id: 1u64,
+            span_start: 45u64,
+            span_end: 55u64,
+            name: |custody|::TextSpan { start: 6u64, len: 6u64 },
+            has_symbol: true,
+            has_prepared_const: true,
+            const_kind: |build_mod|::PREPARED_CONST_EVALUATED_REF,
+            value_bits: 777u64,
+            has_evaluated_ref_value: true
+        },
+        // 6: user EvaluatedRef const without resolved value -> collected with has_value=false
+        |build_mod|::RootConstItemFact {
+            is_const_item: true,
+            source_id: 1u64,
+            span_start: 60u64,
+            span_end: 70u64,
+            name: |custody|::TextSpan { start: 12u64, len: 6u64 },
+            has_symbol: true,
+            has_prepared_const: true,
+            const_kind: |build_mod|::PREPARED_CONST_EVALUATED_REF,
+            value_bits: 888u64,
+            has_evaluated_ref_value: false
+        }
+    ];
+    mutable out: [|build_mod|::EvaluatedBuildConstantRead; 4];
+
+    // Positive: first 6 items yield 2 fully evaluated user constants.
+    let ok_res: |build_mod|::EvaluatedConstantsCollectionResult = |build_mod|::collect_evaluated_constant_reads(
+        @files[..],
+        @items[0u64..6u64],
+        @mutable out[..]
+    );
+    require_true(ok_res.status == |build_mod|::BUILD_INVOCATION_OK && ok_res.count == 2u64 && ok_res.all_evaluated);
+    require_true(out[0u64].has_value && out[0u64].value_kind == |build_mod|::PREPARED_CONST_UINT && out[0u64].value_bits == 42u64);
+    require_true(out[1u64].has_value && out[1u64].value_kind == |build_mod|::PREPARED_CONST_EVALUATED_REF && out[1u64].value_bits == 777u64);
+
+    // Negative twin 1: including unevaluated ref clears all_evaluated and zeroes value_bits for the unevaluated slot.
+    let partial_res: |build_mod|::EvaluatedConstantsCollectionResult = |build_mod|::collect_evaluated_constant_reads(@files[..], @items[..], @mutable out[..]);
+    require_true(partial_res.status == |build_mod|::BUILD_INVOCATION_OK && partial_res.count == 3u64 && !partial_res.all_evaluated);
+    require_true(!out[2u64].has_value && out[2u64].value_kind == |build_mod|::PREPARED_CONST_NONE && out[2u64].value_bits == 0u64);
+
+    // Negative twin 2: insufficient output buffer fails closed with BUILD_INVOCATION_CAPACITY.
+    mutable tiny: [|build_mod|::EvaluatedBuildConstantRead; 1];
+    let cap_res: |build_mod|::EvaluatedConstantsCollectionResult = |build_mod|::collect_evaluated_constant_reads(
+        @files[..],
+        @items[0u64..6u64],
+        @mutable tiny[..]
+    );
+    require_true(cap_res.status == |build_mod|::BUILD_INVOCATION_CAPACITY && cap_res.count == 1u64 && !cap_res.all_evaluated);
+}

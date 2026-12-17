@@ -550,3 +550,165 @@ public machine validate_side_table_build_receiver(
             }
     }
 }
+
+// `PreparedConstValue` tags mirrored from `compile_build.rs::collect_evaluated_constant_reads` (#19873).
+public const PREPARED_CONST_NONE: u8 = 0u8;
+public const PREPARED_CONST_UINT: u8 = 1u8;
+public const PREPARED_CONST_INT: u8 = 2u8;
+public const PREPARED_CONST_BOOL: u8 = 3u8;
+public const PREPARED_CONST_FLOAT_BITS: u8 = 4u8;
+public const PREPARED_CONST_NULLARY_CASE: u8 = 5u8;
+public const PREPARED_CONST_EVALUATED_REF: u8 = 6u8;
+
+public data RootConstItemFact [copy] {
+    is_const_item: bool;
+    source_id: u64;
+    span_start: u64;
+    span_end: u64;
+    name: |custody|::TextSpan;
+    has_symbol: bool;
+    has_prepared_const: bool;
+    const_kind: u8;
+    value_bits: u64;
+    has_evaluated_ref_value: bool;
+}
+
+public data EvaluatedBuildConstantRead [copy] {
+    source_id: u64;
+    span_start: u64;
+    span_end: u64;
+    name: |custody|::TextSpan;
+    has_value: bool;
+    value_kind: u8;
+    value_bits: u64;
+}
+
+public data EvaluatedConstantsCollectionResult [copy] {
+    status: u8;
+    count: u64;
+    all_evaluated: bool;
+}
+
+machine find_source_file_origin_status(
+    files: @[|custody|::SourceFile],
+    target_source_id: u64,
+    idx: u64
+) -> u8
+    reaches none
+    requires idx <= files.length
+    terminates by files.length - idx
+{
+    // Returns: 0 = missing, 1 = user (collect), 2 = toolchain (skip).
+    transition idx < files.length {
+        false -> 0u8,
+        true -> {
+            let file: |custody|::SourceFile = files[idx];
+            match file.source_id.index == target_source_id {
+                false -> find_source_file_origin_status(files, target_source_id, idx + 1u64),
+                true ->
+                    match |custody|::source_origin_is_toolchain(file.origin) {
+                        true -> 2u8,
+                        false -> 1u8
+                    }
+            }
+        }
+    }
+}
+
+machine prepared_const_has_value(
+    item: RootConstItemFact
+) -> bool
+    reaches none
+{
+    match !item.has_symbol || !item.has_prepared_const {
+        true -> false,
+        false ->
+            match item.const_kind {
+                1u8 -> true,
+                2u8 -> true,
+                3u8 -> true,
+                4u8 -> true,
+                5u8 -> true,
+                6u8 -> item.has_evaluated_ref_value,
+                _ -> false
+            }
+    }
+}
+
+// Mirrors `compile_build.rs::collect_evaluated_constant_reads` (`#19873`):
+// emits evaluated non-toolchain `ConstantRead` rows directly from Stage 04
+// `PreparedSideTable` without legacy `TypedTrees`, skipping toolchain constants
+// and tracking whether every collected user constant resolved to a value.
+public machine collect_evaluated_constant_reads(
+    files: @[|custody|::SourceFile],
+    items: @[RootConstItemFact],
+    out: @mutable [EvaluatedBuildConstantRead]
+) -> EvaluatedConstantsCollectionResult
+    reaches none
+{
+    scan(files, items, 0u64, out, 0u64, true)
+
+    machine scan(
+        src_files: @[|custody|::SourceFile],
+        const_items: @[RootConstItemFact],
+        idx: u64,
+        dst: @mutable [EvaluatedBuildConstantRead],
+        written: u64,
+        all_eval: bool
+    ) -> EvaluatedConstantsCollectionResult
+        reaches none
+        requires idx <= const_items.length
+        requires written <= dst.length
+        terminates by const_items.length - idx
+    {
+        transition idx < const_items.length {
+            false -> EvaluatedConstantsCollectionResult {
+                    status: BUILD_INVOCATION_OK,
+                    count: written,
+                    all_evaluated: all_eval
+                },
+            true -> {
+                let item: RootConstItemFact = const_items[idx];
+                transition !item.is_const_item {
+                    true -> scan(src_files, const_items, idx + 1u64, dst, written, all_eval),
+                    false -> {
+                        let origin_status: u8 = find_source_file_origin_status(src_files, item.source_id, 0u64);
+                        transition origin_status != 1u8 {
+                            true -> scan(src_files, const_items, idx + 1u64, dst, written, all_eval),
+                            false -> {
+                                transition written < dst.length {
+                                    false -> EvaluatedConstantsCollectionResult {
+                                            status: BUILD_INVOCATION_CAPACITY,
+                                            count: written,
+                                            all_evaluated: false
+                                        },
+                                    true -> {
+                                        let has_val: bool = prepared_const_has_value(item);
+                                        let kind_out: u8 = match has_val {
+                                            true -> item.const_kind,
+                                            false -> PREPARED_CONST_NONE
+                                        };
+                                        let bits_out: u64 = match has_val {
+                                            true -> item.value_bits,
+                                            false -> 0u64
+                                        };
+                                        dst[written] = EvaluatedBuildConstantRead {
+                                            source_id: item.source_id,
+                                            span_start: item.span_start,
+                                            span_end: item.span_end,
+                                            name: item.name,
+                                            has_value: has_val,
+                                            value_kind: kind_out,
+                                            value_bits: bits_out
+                                        };
+                                        scan(src_files, const_items, idx + 1u64, dst, written + 1u64, all_eval && has_val)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
