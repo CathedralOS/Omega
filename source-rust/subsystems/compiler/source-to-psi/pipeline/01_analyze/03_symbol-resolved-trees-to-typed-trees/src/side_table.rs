@@ -6298,6 +6298,22 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
+    // A saved projection keeps the head that introduced the binding. Another
+    // match on the same sum can be active when the binding is read.
+    fn pattern_variant(&self, head: ExpressionHandle) -> Option<(u32, &'input str)> {
+        let symbol = self.resolved.expression_symbol(self.dense_index, head)?;
+        let owner = self.resolved.variant_owner(symbol)?;
+        let ExpressionNode::Name { members, .. } = self.ast.expressions.expression(head) else {
+            return None;
+        };
+        let name = self
+            .ast
+            .expressions
+            .identifier_path_members(*members)
+            .last()?;
+        Some((owner.raw(), name.as_str(self.ast).rsplit("::").next()?))
+    }
+
     fn type_destructure_pattern(
         &mut self,
         destructure: TableDestructurePattern,
@@ -6312,21 +6328,8 @@ impl<'input> SideTableTyper<'input> {
         }
         let mut variant_name = None;
         if destructure.head.is_valid() {
-            let variant_owner = self
-                .resolved
-                .expression_symbol(self.dense_index, destructure.head)
-                .and_then(|symbol| self.resolved.variant_owner(symbol));
-            let head_type = if variant_owner.is_some() {
-                if let ExpressionNode::Name { members, .. } =
-                    self.ast.expressions.expression(destructure.head)
-                {
-                    variant_name = self
-                        .ast
-                        .expressions
-                        .identifier_path_members(*members)
-                        .last()
-                        .and_then(|name| name.as_str(self.ast).rsplit("::").next());
-                }
+            let head_type = if let Some((_, name)) = self.pattern_variant(destructure.head) {
+                variant_name = Some(name);
                 let expected = pattern_type.map(|ty| self.typed.type_pool.peel_references(ty));
                 self.type_at_destination(destructure.head, expected, Destination::Pattern)
             } else {
@@ -7506,10 +7509,20 @@ impl<'input> SideTableTyper<'input> {
                         return None;
                     }
                 };
-                let field_lookup = if let Some(variant_ident) = &member.case_variant {
-                    let var_name = variant_ident.as_str(self.ast);
+                let selected_variant = if let Some(variant) = &member.case_variant {
+                    Some((owner_symbol, variant.as_str(self.ast)))
+                } else if let ExpressionNode::SavedSubject(saved) =
+                    self.ast.expressions.expression(member.receiver)
+                    && saved.pattern_head.is_valid()
+                {
+                    self.pattern_variant(saved.pattern_head)
+                } else {
+                    None
+                };
+                let field_lookup = if let Some((owner, name)) = selected_variant {
                     let member_name = member.member.as_str(self.ast);
-                    self.lookup_variant_by_owner_and_name(owner_symbol, var_name)
+                    self.lookup_variant_by_owner_and_name(owner, name)
+                        .filter(|_| owner == owner_symbol)
                         .and_then(|variant| {
                             variant.fields.iter().find(|pf| {
                                 if let Some(pos) = member.position {

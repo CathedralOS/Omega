@@ -20,6 +20,33 @@ use syntax_trees::statement::{
 use typed_trees::side_table::{CoercionKind, REFERENCE_ACCESS_SHARED, TypeId, TypeRefusalKind};
 
 #[test]
+fn saved_payload_fields_keep_their_pattern_owner() {
+    let source = "
+        data Pair [copy] { left: u64; right: u64; }
+        data Node [copy] { case Single(item: u64); case Double(item: Pair); }
+        machine read(x: Node, y: Node) -> u64 {
+            transition x {
+                Node::Double { item as pair } ->
+                    match y {
+                        Node::Single { item as number } -> pair.left,
+                        _ -> pair.right
+                    },
+                _ -> 0
+            }
+        }
+    ";
+    let program = parse_resolve_and_type(source);
+    assert!(program.is_ok(), "{:?}", program.refusals());
+    let wrong = parse_resolve_and_type(&source.replace("pair.left", "number.left"));
+    assert!(
+        wrong
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::UnknownField)
+    );
+}
+
+#[test]
 fn a_leading_crash_does_not_set_the_match_result_type() {
     let source = "machine run(flag: bool) crashes? Trap {
         match flag { false -> { crash Trap; }, true -> {} };

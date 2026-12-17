@@ -6094,6 +6094,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     ),
                                 )
                             })?
+                    } else if let ExpressionNode::SavedSubject(saved) =
+                        self.context.syntax.expressions.expression(member.receiver)
+                        && saved.pattern_head.is_valid()
+                    {
+                        self.resolve_case_index(record_id, saved.pattern_head)?
                     } else if let Some(active_case) = self.active_dispatch_case
                         && metadata
                             .case_field_names
