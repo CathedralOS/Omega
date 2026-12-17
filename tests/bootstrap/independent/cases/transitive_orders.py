@@ -24374,6 +24374,228 @@ def entry_order_extent_strict_min_and_known_slice_term_ceiling_cases():
     )
 
 
+def div_lower_cond_field_upper_and_mut_scalar_guard_cases():
+    # PR #123:
+    # 1. prove_bound::div_literal proves lower bounds `floor(left / value) >= minimum`
+    #    from `left >= minimum * value` for unsigned dividends and positive divisors,
+    #    chaining into div_upper (e.g. `(n + 63u64) / 64u64` in `1..=4`).
+    # 2. local_field_value_upper extends expr_u64_upper on immutable local struct
+    #    fields to conditional result-field bounds (modes 5/6 when the companion
+    #    boolean flag is proved by the active guard or statement arm), MatchExpr
+    #    initializers joined with omega_word_upper_max, and immutable struct aliases.
+    # 3. predicate_preserved_at accepts Dereference of untouched scalar reference
+    #    parameters (e.g. `$walk_len`) via preserve_entry_place, so guards on
+    #    `$walk_len` survive writes to distinct non-aliasing mutable parameters
+    #    and expire immediately on writes or mutating calls to `walk_len`.
+    pos_src = (
+        b"data Lookup [copy] { found: bool; position: u64; }\n"
+        b"data Workspace { slot: u64; }\n"
+        b"machine need_words(wc: u64) -> u64 requires wc >= 1u64 && wc <= 4u64 ensures result <= 4u64 { wc }\n"
+        b"machine need_ge3(q: u64) -> u64 requires q >= 3u64 && q <= 10u64 ensures result <= 10u64 { q }\n"
+        b"machine find_scalar(n: u64, hit: bool) -> Lookup\n"
+        b"    requires n > 0u64\n"
+        b"    ensures !result.found || result.position < n\n"
+        b"{\n"
+        b"    match hit { true -> Lookup { found: true, position: n - 1u64 }, _ -> Lookup { found: false, position: 0u64 } }\n"
+        b"}\n"
+        b"machine find_slice(items: @[u64], hit: bool) -> Lookup\n"
+        b"    requires items.length > 0u64\n"
+        b"    ensures !result.found || result.position < items.length\n"
+        b"{\n"
+        b"    match hit { true -> Lookup { found: true, position: items.length - 1u64 }, _ -> Lookup { found: false, position: 0u64 } }\n"
+        b"}\n"
+        b"machine check_div_and_cond(n: u64, x: u64, items: @[u64], same: bool) -> u64\n"
+        b"    requires n <= 256u64 && x >= 24u64 && x <= 80u64 && items.length > 0u64 && items.length <= 256u64\n"
+        b"{\n"
+        b"    match n == 0u64 {\n"
+        b"        true -> 0u64,\n"
+        b"        _ -> {\n"
+        b"            let wc: u64 = (n + 63u64) / 64u64;\n"
+        b"            let w1: u64 = need_words(wc);\n"
+        b"            let q1: u64 = need_ge3(x / 8u64);\n"
+        b"            let t: Lookup = find_scalar(n, true);\n"
+        b"            let s: Lookup = find_slice(items, true);\n"
+        b"            match t.found && s.found {\n"
+        b"                true -> {\n"
+        b"                    let c: Lookup = match same { true -> t, _ -> find_scalar(n, true) };\n"
+        b"                    match c.found {\n"
+        b"                        true -> {\n"
+        b"                            let widx: u64 = c.position / 64u64;\n"
+        b"                            let p1: u64 = t.position * wc + widx;\n"
+        b"                            let p2: u64 = c.position * wc;\n"
+        b"                            let p3: u64 = s.position * wc;\n"
+        b"                            w1 + q1 + p1 + p2 + p3\n"
+        b"                        },\n"
+        b"                        _ -> 0u64\n"
+        b"                    }\n"
+        b"                },\n"
+        b"                _ -> 0u64\n"
+        b"            }\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine mut_scalar_step(ws: @mutable Workspace, walk_len: @mutable u64) -> bool {\n"
+        b"    transition $walk_len > 0u64 && $walk_len <= 64u64 {\n"
+        b"        true -> {\n"
+        b"            ws.slot = 10u64;\n"
+        b"            $walk_len = $walk_len - 1u64;\n"
+        b"            ws.slot == 10u64 && $walk_len == 4u64\n"
+        b"        },\n"
+        b"        _ -> false\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    let arr: [u64; 3] = [1u64, 2u64, 3u64];\n"
+        b"    let a: u64 = check_div_and_cond(5u64, 24u64, @arr[..], true);\n"
+        b"    let b: u64 = check_div_and_cond(5u64, 24u64, @arr[..], false);\n"
+        b"    mutable ws: Workspace = Workspace { slot: 0u64 };\n"
+        b"    mutable wl: u64 = 5u64;\n"
+        b"    let c: bool = mut_scalar_step(@mutable ws, @mutable wl);\n"
+        b"    match a == 14u64 && b == 14u64 && c { true -> 42u8, _ -> 7u8 }\n"
+        b"}\n"
+    )
+
+    def neg_case(name, src, status, needle):
+        pkt = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])[0]
+        return (name, pkt, (status, 7 + src.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "div-lower-off-by-one-refused",
+            b"machine need_ge1(wc: u64) -> u64 requires wc >= 1u64 { wc }\n"
+            b"machine bad(n: u64) -> u64 requires n <= 256u64 {\n"
+            b"    let wc: u64 = (n + 63u64) / 64u64;\n"
+            b"    need_ge1(wc)\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_ge1(wc)",
+        ),
+        neg_case(
+            "div-lower-scaled-off-by-one-refused",
+            b"machine need_ge3(q: u64) -> u64 requires q >= 3u64 { q }\n"
+            b"machine bad(x: u64) -> u64 requires x >= 23u64 && x <= 80u64 {\n"
+            b"    need_ge3(x / 8u64)\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_ge3(x / 8u64)",
+        ),
+        neg_case(
+            "cond-field-upper-unguarded-flag-refused",
+            b"data Lookup [copy] { found: bool; position: u64; }\n"
+            b"machine find_s(n: u64) -> Lookup ensures !result.found || result.position < n {\n"
+            b"    Lookup { found: false, position: 0u64 }\n"
+            b"}\n"
+            b"machine bad(n: u64, wc: u64) -> u64 requires n <= 256u64 && wc <= 4u64 {\n"
+            b"    let t: Lookup = find_s(n);\n"
+            b"    t.position * wc\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"* wc",
+        ),
+        neg_case(
+            "cond-field-upper-false-flag-refused",
+            b"data Lookup [copy] { found: bool; position: u64; }\n"
+            b"machine find_s(n: u64) -> Lookup ensures !result.found || result.position < n {\n"
+            b"    Lookup { found: false, position: 0u64 }\n"
+            b"}\n"
+            b"machine bad(n: u64, wc: u64) -> u64 requires n <= 256u64 && wc <= 4u64 {\n"
+            b"    let t: Lookup = find_s(n);\n"
+            b"    match t.found { false -> t.position * wc, true -> 0u64 }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"* wc",
+        ),
+        neg_case(
+            "cond-field-match-one-unbounded-arm-refused",
+            b"data Lookup [copy] { found: bool; position: u64; }\n"
+            b"machine find_s(n: u64) -> Lookup ensures !result.found || result.position < n {\n"
+            b"    Lookup { found: false, position: 0u64 }\n"
+            b"}\n"
+            b"machine bad(n: u64, wc: u64, big: u64, flag: bool) -> u64 requires n <= 256u64 && wc <= 4u64 {\n"
+            b"    let t: Lookup = find_s(n);\n"
+            b"    let c: Lookup = match flag { true -> t, _ -> Lookup { found: true, position: big } };\n"
+            b"    match c.found { true -> c.position * wc, _ -> 0u64 }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"* wc",
+        ),
+        neg_case(
+            "cond-field-mutable-alias-refused",
+            b"data Lookup [copy] { found: bool; position: u64; }\n"
+            b"machine find_s(n: u64) -> Lookup ensures !result.found || result.position < n {\n"
+            b"    Lookup { found: false, position: 0u64 }\n"
+            b"}\n"
+            b"machine bad(n: u64, wc: u64, big: u64) -> u64 requires n <= 256u64 && wc <= 4u64 {\n"
+            b"    mutable t: Lookup = find_s(n);\n"
+            b"    t.position = big;\n"
+            b"    let c: Lookup = t;\n"
+            b"    match c.found { true -> c.position * wc, _ -> 0u64 }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"* wc",
+        ),
+        neg_case(
+            "cond-field-slice-unguarded-flag-refused",
+            b"data Lookup [copy] { found: bool; position: u64; }\n"
+            b"machine find_sl(items: @[u64]) -> Lookup ensures !result.found || result.position < items.length {\n"
+            b"    Lookup { found: false, position: 0u64 }\n"
+            b"}\n"
+            b"machine bad(items: @[u64], wc: u64) -> u64 requires items.length <= 256u64 && wc <= 4u64 {\n"
+            b"    let r: Lookup = find_sl(items);\n"
+            b"    r.position * wc\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"* wc",
+        ),
+        neg_case(
+            "mut-scalar-guard-invalidated-by-write-refused",
+            b"machine bad(walk_len: @mutable u64) -> u64 {\n"
+            b"    transition $walk_len > 0u64 {\n"
+            b"        true -> {\n"
+            b"            $walk_len = 0u64;\n"
+            b"            $walk_len - 1u64\n"
+            b"        },\n"
+            b"        _ -> 0u64\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"- 1u64",
+        ),
+        neg_case(
+            "mut-scalar-guard-invalidated-by-call-refused",
+            b"machine zero_it(v: @mutable u64) { $v = 0u64; }\n"
+            b"machine bad(walk_len: @mutable u64) -> u64 {\n"
+            b"    transition $walk_len > 0u64 {\n"
+            b"        true -> {\n"
+            b"            zero_it(walk_len);\n"
+            b"            $walk_len - 1u64\n"
+            b"        },\n"
+            b"        _ -> 0u64\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"- 1u64",
+        ),
+    ]
+
+    return (
+        [
+            ("div-lower-cond-field-upper-and-mut-scalar-guard",
+             encode([("app", 1)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -24755,6 +24977,9 @@ if __name__ == "__main__":
     kc_pr123_pos, kc_pr123_neg = entry_order_extent_strict_min_and_known_slice_term_ceiling_cases()
     programs.extend(kc_pr123_pos)
     refusals.extend(kc_pr123_neg)
+    dl_pr124_pos, dl_pr124_neg = div_lower_cond_field_upper_and_mut_scalar_guard_cases()
+    programs.extend(dl_pr124_pos)
+    refusals.extend(dl_pr124_neg)
     run_cases(__doc__, programs, refusals)
 
 
