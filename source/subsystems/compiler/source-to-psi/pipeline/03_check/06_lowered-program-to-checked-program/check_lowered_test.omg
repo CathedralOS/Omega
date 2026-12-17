@@ -2211,6 +2211,17 @@ public machine test_payload_evidence_requires_the_selected_edge_and_subject()
     read.arg_a = other;
     require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read, false) == 0);
     read.arg_a = subject;
+    let reference: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, ty, |tside|::REF_ACCESS_MUTABLE, 0);
+    program.locals[0].type_id = reference;
+    program.insts[0].type_id = reference;
+    read.type_id = |tside|::TYPE_U64;
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read, true) == 52);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read, false) == 0);
+    read.type_id = reference;
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read, true) == 0);
+    read.type_id = 0;
+    program.locals[0].type_id = ty;
+    program.insts[0].type_id = ty;
     read.imm_u64 = 53;
     require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read, false) == 0);
     read.imm_u64 = 52;
@@ -3138,6 +3149,7 @@ public machine test_saved_length_only_bounds_indices_of_the_measured_slice()
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.admitted && index == 7 && receiver == 8);
+    require_ok(verdict.guarded_index[8].collection == receiver && verdict.guarded_index[8].index == index);
     program.insts[7].arg_a = other;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS && verdict.refusal.inst_index == read);
@@ -3148,10 +3160,11 @@ public machine test_saved_length_only_bounds_indices_of_the_measured_slice()
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS && verdict.refusal.inst_index == read);
     program.insts[7].arg_a = items;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
-    require_ok(verdict.admitted);
+    require_ok(verdict.admitted && verdict.guarded_index[8].collection == receiver && verdict.guarded_index[8].index == index);
     program.locals[2].is_mutable = true;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS && verdict.refusal.inst_index == read);
+    require_ok(verdict.guarded_index[8].collection == 0 && verdict.guarded_index[8].index == 0);
 }
 
 public machine test_array_init_index_read_propagates_element_union_range()

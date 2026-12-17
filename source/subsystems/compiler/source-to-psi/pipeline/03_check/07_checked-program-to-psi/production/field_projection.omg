@@ -76,7 +76,7 @@ public machine trace(
                         true -> op.imm_u64,
                         false -> op.arg_b as u64
                     };
-                    let member: Member = field(typed, program, map, input, ty, ordinal, op);
+                    let member: Member = field(typed, program, map, input, ty, ordinal, op, slot);
                     transition {
                         member.id == 0 -> false,
                         member.variant != 0 && depth + 1 >= path.segments.length -> false,
@@ -131,7 +131,8 @@ machine field(
     input: @|codec|::CanonicalPublishInput,
     ty: u32,
     ordinal: u64,
-    op: |ir|::LoweredInst
+    op: |ir|::LoweredInst,
+    instruction_slot: u64
 ) -> Member {
     let slot: u64 = (ty as u64) -| 1;
     let owner: u32 = |types|::type_data_a(@typed.pool, ty);
@@ -144,7 +145,10 @@ machine field(
                 id == 0 || index >= input.structural_type_count || index >= input.structural_types.length -> Member { .. },
                 _ -> {
                     let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[index];
-                    let fields: |members|::Roster = |members|::roster(program, input, owner, op, row);
+                    let fields: |members|::Roster = match op.op == |ir|::OP_FIELD_WRITE && row.case_count != 0 {
+                        true -> |members|::case_destination(program, input, owner, op, row, instruction_slot),
+                        false -> |members|::roster(program, input, owner, op, row)
+                    };
                     let source: u64 = fields.source +| ordinal;
                     let at: u64 = fields.published +| ordinal;
                     transition {
@@ -186,6 +190,9 @@ public data Place [copy] {
     // An immutable scalar is retained by its lowered value until read.
     // It has no addressable place to pass, write through or return.
     scalar_source: u32;
+    // A checked zero-based byte prefix can serve length and index reads.
+    // It has no whole place to pass, return or widen to its backing.
+    prefix: u32;
     storage: u64;
     access: u8;
     first_seg: u32;
@@ -280,7 +287,7 @@ public machine lend(
     transition {
         source == 0 || source > slot || loan.imm_u64 != 0 || access == 0 -> invalid,
         |types|::type_kind(@typed.pool, loan.type_id) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@typed.pool, loan.type_id) != loan.arg_b -> invalid,
-        !nominal(@typed.pool, ty) || ty != program.insts[source - 1].type_id || key >= map.ids.length || map.ids[key] == 0 -> invalid,
+        !owned_call_type(@typed.pool, ty) || ty != program.insts[source - 1].type_id || key >= map.ids.length || map.ids[key] == 0 -> invalid,
         _ -> {
             mutable path: Projection;
             let target: u64 = source - 1;

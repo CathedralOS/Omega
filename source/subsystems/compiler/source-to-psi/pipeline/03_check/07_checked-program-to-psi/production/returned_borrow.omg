@@ -98,6 +98,39 @@ public machine write_destination(
     }
 }
 
+// An uninterrupted chain of stores and reloads transfers the same
+// returned carrier. No other use can intervene before the consumer.
+public machine consumer_slot(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    reference: u32,
+    next: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    transition {
+        remaining == 0 || next >= program.insts.length || next >= program.inst_count as u64 -> 0,
+        consumer(typed, program, next) -> next,
+        remaining < 3 || next + 1 >= program.insts.length || next + 1 >= program.inst_count as u64 -> 0,
+        _ -> {
+            let binding: |ir|::LoweredInst = program.insts[next];
+            let reload: |ir|::LoweredInst = program.insts[next + 1];
+            let local: u64 = binding.arg_a as u64;
+            transition {
+                |types|::type_kind(@typed.pool, reference) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@typed.pool, reference) != |types|::REF_ACCESS_MUTABLE ->
+                    0,
+                binding.op != |ir|::OP_STORE_LOCAL || binding.type_id != reference || binding.arg_b as u64 != next || binding.imm_u64 != 0 -> 0,
+                local == 0 || local > program.locals.length || local > program.local_count as u64 || program.locals[local - 1].is_param || program.locals[local - 1].type_id != reference ->
+                    0,
+                reload.op != |ir|::OP_LOAD_LOCAL || reload.arg_a != binding.arg_a || reload.type_id != reference || reload.arg_b != 0 || reload.imm_u64 != 0 ->
+                    0,
+                _ -> consumer_slot(typed, program, reference, next + 2, remaining - 2)
+            }
+        }
+    }
+}
+
 // A direct consumer ends the loan immediately after its call.
 public machine consumer(
     typed: @|types|::TypedSyntaxSideTable,

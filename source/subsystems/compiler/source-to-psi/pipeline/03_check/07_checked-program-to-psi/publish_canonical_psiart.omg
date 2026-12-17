@@ -122,6 +122,7 @@ public data CanonicalPsiPublishWorkspace {
     byte_literal_count: u32;
     block_byte_values: [u64; 256];
     value_places: [|projection|::Place; |lowered_ir|::MAX_LOWERED_INSTS];
+    last_borrow: [u32; |lowered_ir|::MAX_LOWERED_LOCALS];
     needs_value: [bool; |lowered_ir|::MAX_LOWERED_INSTS];
     changed_homes: [bool; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES];
     local_places: [|projection|::Place; |lowered_ir|::MAX_LOWERED_LOCALS];
@@ -1241,6 +1242,7 @@ machine mark_value_uses(
     typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     needed: @mutable [bool],
+    last_borrow: @mutable [u32],
     index: u64,
     has_callback: bool
 ) -> bool
@@ -1259,6 +1261,21 @@ machine mark_value_uses(
                 true -> {
                     let instruction: |lowered_ir|::LoweredInst = program.insts[index];
                     match {
+                        instruction.op == |lowered_ir|::OP_BORROW && instruction.arg_a > 0 && instruction.arg_a as u64 <= index -> {
+                            let source: |lowered_ir|::LoweredInst = program.insts[(instruction.arg_a as u64) - 1];
+                            let base: u64 = source.arg_a as u64;
+                            match {
+                                source.op == |lowered_ir|::OP_LOAD_LOCAL -> record_borrow(last_borrow, source.arg_a, (index + 1) as u32),
+                                source.op == |lowered_ir|::OP_INDEX_READ && base > 0 && base < instruction.arg_a as u64 && base <= program.insts.length -> {
+                                    let array: |lowered_ir|::LoweredInst = program.insts[base - 1];
+                                    match array.op == |lowered_ir|::OP_LOAD_LOCAL {
+                                        true -> record_borrow(last_borrow, array.arg_a, (index + 1) as u32),
+                                        false -> {}
+                                    }
+                                },
+                                _ -> {}
+                            }
+                        },
                         instruction.op == |lowered_ir|::OP_CAST && |projection|::nominal(@typed.pool, instruction.type_id) -> mark(needed, instruction.arg_a),
                         instruction.op == |lowered_ir|::OP_STORE_LOCAL || instruction.op == |lowered_ir|::OP_FIELD_WRITE -> mark(needed, instruction.arg_b),
                         instruction.op == |lowered_ir|::OP_INDEX_WRITE && instruction.imm_u64 <= 4294967295 -> mark(needed, instruction.imm_u64 as u32),
@@ -1273,7 +1290,21 @@ machine mark_value_uses(
                 false -> {}
             };
             let selected: bool = index < program.inst_count as u64 && program.insts[index].op == |lowered_ir|::OP_MACHINE_VALUE;
-            mark_value_uses(typed, program, needed, index + 1, has_callback || selected)
+            mark_value_uses(typed, program, needed, last_borrow, index + 1, has_callback || selected)
+        }
+    }
+
+    machine record_borrow(
+        last_borrow: @mutable [u32],
+        local: u32,
+        instruction: u32
+    ) {
+        let slot: u64 = (local as u64) -| 1;
+        match local > 0 && slot < last_borrow.length {
+            true -> {
+                last_borrow[slot] = instruction;
+            },
+            false -> {}
         }
     }
 
@@ -1410,6 +1441,18 @@ machine lend_integer(
             let value: u64 = workspace.val_remap[source - 1];
             let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
             transition {
+                base.op == |lowered_ir|::OP_INDEX_READ && source == slot && base.type_id == ty && access == |declaration|::ACCESS_MUTABLE_BORROW -> {
+                    let indexed: |projection|::Place = workspace.value_places[source - 1];
+                    let storage: u64 = |canonical_publish|::scalar_storage_type(@mutable workspace.input, carrier, false, 0);
+                    transition {
+                        indexed.id == 0 || indexed.access != access || indexed.seg_count != 1 || storage == 0 -> invalid,
+                        _ -> {
+                            workspace.value_places[slot] = indexed;
+                            workspace.value_places[slot].storage = storage;
+                            state
+                        }
+                    }
+                },
                 base.op != |lowered_ir|::OP_LOAD_LOCAL && base.op != |lowered_ir|::OP_PARAM -> invalid,
                 base.arg_a == 0 || local < first || local - first >= count || local >= program.locals.length || local >= program.local_count as u64 -> invalid,
                 program.locals[local].type_id != ty || base.type_id != ty || value == 0 || !|scalar_body|::same_type(carrier, workspace.val_types[source - 1]) ->
@@ -1765,6 +1808,20 @@ machine emit_selected_element(
                                 _ -> {
                                     workspace.val_remap[slot] = result.id;
                                     workspace.val_types[slot] = result.scalar_type;
+                                    // An immediately following loan selects the same cell,
+                                    // including the checked selector and its obligation.
+                                    match path.count == 1 && segment < workspace.input.path_segs.length && writable_record_root(program, base, place, workspace) {
+                                        true -> {
+                                            workspace.value_places[slot] = |projection|::Place {
+                                                id: place,
+                                                first_seg: segment as u32,
+                                                seg_count: 1,
+                                                access: |declaration|::ACCESS_MUTABLE_BORROW,
+                                                ..
+                                            };
+                                        },
+                                        false -> {}
+                                    };
                                     block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), increment_u64_clamped(state.next_value_id))
                                 }
                             }
@@ -1809,7 +1866,7 @@ machine emit_array_access(
     transition {
         a == 0 || a > slot || b == 0 || b > slot -> invalid,
         _ -> {
-            let collection: u32 = program.insts[a - 1].type_id;
+            let collection: u32 = |typed_table|::reference_carrier(@typed.pool, program.insts[a - 1].type_id);
             let structural_element: bool = |projection|::nominal(@typed.pool, inst.type_id) || |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_ARRAY;
             let index: |lowered_ir|::LoweredInst = program.insts[b - 1];
             let extent: u64 = match |typed_table|::array_length(@typed.pool, collection) {
@@ -1943,7 +2000,16 @@ machine emit_element_view(
         inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && program.insts[a - 1].type_id != inst.type_id -> invalid,
         _ -> {
             let ty: u32 = program.insts[a - 1].type_id;
-            let source: |projection|::Place = workspace.value_places[a - 1];
+            let prefix: u64 = workspace.value_places[a - 1].prefix as u64;
+            let window_slot: u64 = prefix -| 1;
+            let backing: u64 = match prefix > 0 && prefix <= slot && window_slot < program.insts.length {
+                true -> program.insts[window_slot].arg_a as u64,
+                false -> a
+            };
+            let source: |projection|::Place = match backing > 0 && backing <= slot {
+                true -> workspace.value_places[backing - 1],
+                false -> |projection|::Place { .. }
+            };
             let slice: u32 = |typed_table|::type_data_a(@typed.pool, ty);
             let declared: u64 = |collection_views|::declared_element(@typed.pool, ty, source, @workspace.storage_types, @workspace.input);
             let record: u64 = match |collection_views|::scalar_slice(@typed.pool, ty) {
@@ -1983,6 +2049,7 @@ machine emit_element_view(
                 false -> 0
             };
             transition {
+                prefix != 0 && (!read || !byte || prefix > slot || limit == 0) -> invalid,
                 tag == 0 || (!length && !byte && element == 0) -> invalid,
                 read && record == 0 && (|projection|::whole(source) == 0 || (verdict.index_minimum_length[slot] == 0 && limit == 0)) -> invalid,
                 read && inst.type_id != |typed_table|::type_data_a(@typed.pool, slice) -> invalid,
@@ -2123,6 +2190,80 @@ machine emit_element_view(
     }
 }
 
+machine emit_prefix_length(
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    slot: u64,
+    prefix: u64,
+    state: MachineBlockState,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> MachineBlockState {
+    let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
+    transition prefix > 0 && prefix <= slot && prefix <= verdict.window_end.length {
+        false -> invalid,
+        true -> {
+            let endpoint: u64 = verdict.window_end[prefix - 1] as u64;
+            let definition: u64 = endpoint -| 1;
+            transition endpoint > 0 && endpoint < prefix && definition < workspace.val_remap.length && definition < workspace.val_types.length
+                    && slot < workspace.val_remap.length && slot < workspace.val_types.length {
+                false -> invalid,
+                true -> {
+                    let length: u64 = workspace.val_remap[definition];
+                    let carrier: |scalar_body|::ScalarType = workspace.val_types[definition];
+                    workspace.val_remap[slot] = length;
+                    workspace.val_types[slot] = carrier;
+                    state
+                }
+            }
+        }
+    }
+}
+
+machine emit_byte_prefix(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    state: MachineBlockState,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
+{
+    let instruction: |lowered_ir|::LoweredInst = program.insts[slot];
+    let source: u64 = instruction.arg_a as u64;
+    let start: u64 = instruction.arg_b as u64;
+    let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
+    transition {
+        instruction.op == |lowered_ir|::OP_COLLECTION_WINDOW && instruction.imm_u64 != 0 -> {
+            let end: u64 = instruction.imm_u64;
+            transition {
+                slot >= verdict.window_end.length || verdict.window_end[slot] as u64 != end -> invalid,
+                source == 0 || source > slot || source > program.insts.length || source > workspace.value_places.length -> invalid,
+                start == 0 || start > slot || start > program.insts.length -> invalid,
+                end == 0 || end > slot -> invalid,
+                !|views|::shared_bytes(@typed.pool, instruction.type_id) || program.insts[source - 1].type_id != instruction.type_id -> invalid,
+                |projection|::whole(workspace.value_places[source - 1]) == 0 || workspace.value_places[source - 1].access != |declaration|::ACCESS_SHARED_BORROW ->
+                    invalid,
+                program.insts[start - 1].op != |lowered_ir|::OP_CONST_UINT || program.insts[start - 1].imm_u64 != 0 || program.insts[start - 1].type_id != |typed_table|::TYPE_U64 ->
+                    invalid,
+                workspace.val_remap[end - 1] == 0 || program.insts[end - 1].type_id != |typed_table|::TYPE_U64 || !|scalar_body|::same_type(workspace.val_types[end - 1], |scalar_body|::unsigned_type(64)) ->
+                    invalid,
+                _ -> {
+                    workspace.value_places[slot] = |projection|::Place { prefix: (slot + 1) as u32, .. };
+                    state
+                }
+            }
+        },
+        instruction.op == |lowered_ir|::OP_COLLECTION_LENGTH && source > 0 && source <= slot && source <= workspace.value_places.length -> {
+            let prefix: u64 = workspace.value_places[source - 1].prefix as u64;
+            transition instruction.type_id == |typed_table|::TYPE_U64 && start == 0 && instruction.imm_u64 == 0 {
+                false -> invalid,
+                true -> emit_prefix_length(verdict, slot, prefix, state, workspace)
+            }
+        },
+        _ -> invalid
+    }
+}
+
 // Structural inputs and constructed arrays use places. A local alias
 // can reuse a place only without a move or write.
 machine emit_place(
@@ -2146,8 +2287,10 @@ machine emit_place(
     let b: u64 = inst.arg_b as u64;
     let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
     transition {
-        inst.op == |lowered_ir|::OP_INDEX_READ && a > 0 && a <= slot && |typed_table|::type_kind(@typed.pool, program.insts[a - 1].type_id) == |typed_table|::TY_KIND_ARRAY ->
+        inst.op == |lowered_ir|::OP_INDEX_READ && a > 0 && a <= slot && |typed_table|::type_kind(@typed.pool, |typed_table|::reference_carrier(@typed.pool, program.insts[a - 1].type_id)) == |typed_table|::TY_KIND_ARRAY ->
             emit_array_access(typed, verdict, program, slot, state, workspace),
+        (inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && inst.imm_u64 != 0) || (inst.op == |lowered_ir|::OP_COLLECTION_LENGTH && a > 0 && a <= slot && workspace.value_places[a - 1].prefix != 0) ->
+            emit_byte_prefix(typed, verdict, program, slot, state, workspace),
         inst.op == |lowered_ir|::OP_COLLECTION_LENGTH || (inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && b != 0) || (inst.op == |lowered_ir|::OP_INDEX_READ && (|projection|::nominal(@typed.pool, inst.type_id) || |views|::shared_bytes(@typed.pool, inst.type_id))) ->
             emit_element_view(typed, verdict, program, slot, state, workspace, slot, @empty),
         inst.op == |lowered_ir|::OP_COLLECTION_WINDOW -> {
@@ -2368,10 +2511,55 @@ machine emit_place(
         _ -> {
             let local: |lowered_ir|::LoweredLocal = program.locals[a - 1];
             transition {
+                // A store through a reference replaces its referent. The binding
+                // and the access granted by the caller remain unchanged.
+                inst.op == |lowered_ir|::OP_STORE_LOCAL && |projection|::nominal(@typed.pool, inst.type_id) && |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_REFERENCE -> {
+                    let destination: |projection|::Place = workspace.local_places[a - 1];
+                    let access: u8 = |projection|::borrow_access(|typed_table|::type_data_b(@typed.pool, local.type_id));
+                    transition {
+                        !local.is_param || inst.imm_u64 != 0 || inst.selection != 0 || b == 0 || b > slot -> invalid,
+                        access != |declaration|::ACCESS_WRITE_ONLY_BORROW && access != |declaration|::ACCESS_MUTABLE_BORROW -> invalid,
+                        destination.storage == 0 || destination.storage > workspace.input.structural_types.length -> invalid,
+                        workspace.input.structural_types[destination.storage - 1].multiplicity != |declaration|::MULTIPLICITY_UNRESTRICTED -> invalid,
+                        destination.access != access || |typed_table|::type_data_a(@typed.pool, local.type_id) != inst.type_id -> invalid,
+                        workspace.value_places[b - 1].access != |declaration|::ACCESS_OWNED || workspace.value_places[b - 1].storage != destination.storage ->
+                            invalid,
+                        _ -> emit_replacement(typed, program, slot, |projection|::whole(destination), @empty, state, workspace)
+                    }
+                },
                 local.type_id != inst.type_id -> invalid,
                 inst.op == |lowered_ir|::OP_PARAM && !local.is_param -> invalid,
                 local.is_param && inst.op == |lowered_ir|::OP_STORE_LOCAL -> invalid,
-                !local.is_param && local.is_mutable && !|projection|::nominal(@typed.pool, local.type_id) && !(local.defaulted && |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_ARRAY) ->
+                !local.is_param && |joins|::exclusive_integer(typed, local.type_id) && (local.is_mutable || workspace.local_places[a - 1].seg_count == 1 || (inst.op == |lowered_ir|::OP_STORE_LOCAL && b > 0 && b <= slot && workspace.value_places[b - 1].seg_count == 1)) -> {
+                    let home: |projection|::Place = workspace.local_places[a - 1];
+                    transition {
+                        inst.imm_u64 != 0 || inst.selection != 0 -> invalid,
+                        inst.op == |lowered_ir|::OP_LOAD_LOCAL && b == 0 && home.id != 0 && home.seg_count == 1 -> {
+                            workspace.value_places[slot] = home;
+                            workspace.local_places[a - 1] = |projection|::Place { .. };
+                            state
+                        },
+                        inst.op != |lowered_ir|::OP_STORE_LOCAL || b == 0 || b != slot || b <= block -> invalid,
+                        _ -> {
+                            let place: |projection|::Place = workspace.value_places[b - 1];
+                            let segment: u64 = place.first_seg as u64;
+                            transition {
+                                place.id == 0 || place.access != |declaration|::ACCESS_MUTABLE_BORROW || program.insts[b - 1].type_id != local.type_id ->
+                                    invalid,
+                                home.id != 0 && (!local.is_mutable || home.storage != place.storage || home.seg_count != 0) -> invalid,
+                                place.seg_count == 0 && (home.id != 0 || !local.is_mutable || program.insts[b - 1].op != |lowered_ir|::OP_BORROW) -> invalid,
+                                place.seg_count != 0 && (place.seg_count != 1 || state.pending_views == 0 || segment >= workspace.input.path_seg_count || segment >= workspace.input.path_segs.length || workspace.input.path_segs[segment].tag != |declaration|::SEG_REFERENT) ->
+                                    invalid,
+                                _ -> {
+                                    workspace.local_places[a - 1] = place;
+                                    workspace.value_places[b - 1] = |projection|::Place { .. };
+                                    state
+                                }
+                            }
+                        }
+                    }
+                },
+                !local.is_param && local.is_mutable && !|projection|::nominal(@typed.pool, local.type_id) && !(|typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_ARRAY && workspace.last_borrow[a - 1] != 0) ->
                     invalid,
                 inst.op == |lowered_ir|::OP_STORE_LOCAL -> {
                     transition {
@@ -2383,13 +2571,13 @@ machine emit_place(
                             let producer: u8 = program.insts[source].op;
                             let from_local: bool = record && producer == |lowered_ir|::OP_LOAD_LOCAL;
                             let fresh: bool = match {
-                                producer == |lowered_ir|::OP_COLLECTION_WINDOW -> false,
+                                producer == |lowered_ir|::OP_COLLECTION_WINDOW -> original.prefix != 0 && b == slot && !local.is_mutable,
                                 record ->
                                     b == slot && (from_local || establishes_storage(producer) || calls_machine(producer) || producer == |lowered_ir|::OP_FIELD_READ
                                         || producer == |lowered_ir|::OP_INDEX_READ || producer == |lowered_ir|::OP_BLOCK_PARAM),
                                 local.defaulted -> b == slot && producer == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL,
                                 |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_ARRAY && original.storage > 0 && original.storage <= workspace.input.structural_types.length && workspace.input.structural_types[original.storage - 1].multiplicity == |declaration|::MULTIPLICITY_AFFINE ->
-                                    b == slot && producer == |lowered_ir|::OP_ARRAY_INIT && !local.is_mutable,
+                                    b == slot && producer == |lowered_ir|::OP_ARRAY_INIT,
                                 _ -> producer != |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
                             };
                             // A local names an existing home. Capture its value before
@@ -2427,8 +2615,8 @@ machine emit_place(
                                 !fresh || program.insts[source].type_id != local.type_id -> invalid,
                                 // A view keeps either a parameter's published place or the
                                 // deferred scalar source of a local borrow through the alias.
-                                place.id == 0 && (place.scalar_source == 0 || b <= block || inst.imm_u64 != 0) -> invalid,
-                                home.scalar_source != 0 -> invalid,
+                                place.id == 0 && ((place.scalar_source == 0 && place.prefix == 0) || b <= block || inst.imm_u64 != 0) -> invalid,
+                                home.scalar_source != 0 || home.prefix != 0 -> invalid,
                                 home.id == 0 -> {
                                     workspace.local_places[a - 1] = place;
                                     next
@@ -2446,7 +2634,7 @@ machine emit_place(
                 },
                 inst.op == |lowered_ir|::OP_PARAM || inst.op == |lowered_ir|::OP_LOAD_LOCAL -> {
                     let place: |projection|::Place = workspace.local_places[a - 1];
-                    transition place.id != 0 || (place.scalar_source != 0 && !local.is_param && b == 0 && inst.imm_u64 == 0) {
+                    transition place.id != 0 || ((place.scalar_source != 0 || place.prefix != 0) && !local.is_param && b == 0 && inst.imm_u64 == 0) {
                         false -> invalid,
                         true -> {
                             workspace.value_places[slot] = place;
@@ -2501,10 +2689,13 @@ machine borrows_once(
     slot: u64,
     remaining: u64
 ) -> bool {
-    let next: u64 = increment_u64_clamped(slot);
+    let next: u64 = match slot < program.insts.length && remaining > 1 {
+        true -> |returned_borrow|::consumer_slot(typed, program, program.insts[slot].type_id, slot + 1, remaining - 1),
+        false -> 0
+    };
     transition {
         |returned_borrow|::write_destination(typed, program, slot, remaining) -> true,
-        remaining < 2 || next >= program.insts.length || !|returned_borrow|::consumer(typed, program, next) -> false,
+        next == 0 || next >= program.insts.length -> false,
         program.insts[next].op == |lowered_ir|::OP_BOUNDARY_CALL -> true,
         _ -> {
             let callee: u32 = |lowered_ir|::find_machine_by_spec(program, program.insts[next].arg_a);
@@ -2891,7 +3082,8 @@ machine translate_program(
             reset_value_remap(@mutable workspace.value_places[..], @mutable workspace.val_remap[..], @mutable workspace.val_types[..], 0);
             workspace.needs_value = zero_value::<[bool; |lowered_ir|::MAX_LOWERED_INSTS]>();
             workspace.changed_homes = zero_value::<[bool; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES]>();
-            let selected: bool = mark_value_uses(typed, program, @mutable workspace.needs_value[..], 0, false);
+            workspace.last_borrow = zero_value::<[u32; |lowered_ir|::MAX_LOWERED_LOCALS]>();
+            let selected: bool = mark_value_uses(typed, program, @mutable workspace.needs_value[..], @mutable workspace.last_borrow[..], 0, false);
             mutable calls: [|call_arguments|::Caller; |canonical_publish|::CANONICAL_MAX_MACHINES];
             let status: u8 = match selected && !|callbacks|::collect(typed, program, @mutable workspace.callbacks, 0) {
                 true -> CANONICAL_PUB_INVALID_OPERAND,
@@ -3496,6 +3688,7 @@ machine translate_program(
                                             false -> {
                                                 let supplied: bool = lowered_block.term_val_a != |lowered_ir|::VALUE_NONE;
                                                 let structural: bool = supplied && |joins|::argument(
+                                                    typed,
                                                     program,
                                                     lowered_block,
                                                     @workspace.value_places[..],
@@ -3599,7 +3792,8 @@ machine translate_program(
                                                         block_start,
                                                         true_target,
                                                         false_target,
-                                                        shape.storage == 0
+                                                        shape.storage == 0,
+                                                        @mutable workspace.ownership
                                                     ) {
                                                     true -> block_state_error(CANONICAL_PUB_INVALID_CFG),
                                                     false -> {
@@ -4019,7 +4213,7 @@ machine translate_program(
                             }
                         }
                     },
-                    opcode == |lowered_ir|::OP_BLOCK_PARAM && offset == 0 && |projection|::owned_call_type(@typed.pool, instruction.type_id) -> {
+                    opcode == |lowered_ir|::OP_BLOCK_PARAM && offset == 0 && (|projection|::owned_call_type(@typed.pool, instruction.type_id) || |joins|::exclusive_integer(typed, instruction.type_id)) -> {
                         let block: u64 = (workspace.input.blocks.count -| state.first_block) +| 1;
                         let place: |projection|::Place = |joins|::parameter(
                             resolved,
@@ -4186,21 +4380,66 @@ machine translate_program(
                                                     )) {
                                                     true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                                     false -> {
-                                                        workspace.local_val[local_slot] = stored_value;
-                                                        workspace.local_types[local_slot] = stored_type;
-                                                        emit_block_ops(
-                                                            resolved,
-                                                            typed,
-                                                            verdict,
-                                                            program,
-                                                            inst_base,
-                                                            offset + 1u64,
-                                                            inst_count,
-                                                            local_start,
-                                                            local_count,
-                                                            state,
-                                                            workspace
-                                                        )
+                                                        // A borrow in only one successor must still name a
+                                                        // cell established before the split. Both paths then
+                                                        // reload that cell after joining.
+                                                        mutable next: MachineBlockState = state;
+                                                        let local: |lowered_ir|::LoweredLocal = program.locals[local_slot];
+                                                        match state.entry_block && workspace.last_borrow[local_slot] as u64 > inst_base +| inst_count
+                                                                && local.is_mutable && !local.is_param && local.type_id == instruction.type_id
+                                                                && is_fixed_integer_scalar(stored_type) && |scalar_body|::same_type(
+                                                                stored_type,
+                                                                |storage|::scalar_type_for_type_id(typed, local.type_id)
+                                                            ) {
+                                                            true -> {
+                                                                let storage: u64 = |canonical_publish|::scalar_storage_type(
+                                                                    @mutable workspace.input,
+                                                                    stored_type,
+                                                                    false,
+                                                                    0
+                                                                );
+                                                                let cell: u64 = |canonical_publish|::push_primitive_local(
+                                                                    @mutable workspace.input,
+                                                                    state.next_op_id,
+                                                                    storage,
+                                                                    stored_value
+                                                                );
+                                                                workspace.local_places[local_slot] = |projection|::Place {
+                                                                    id: cell,
+                                                                    storage: storage,
+                                                                    access: |declaration|::ACCESS_OWNED,
+                                                                    ..
+                                                                };
+                                                                next.next_op_id = state.next_op_id +| 1;
+                                                                match cell == 0 || storage == 0 {
+                                                                    true -> {
+                                                                        next.error_code = CANONICAL_PUB_CAPACITY;
+                                                                    },
+                                                                    false -> {}
+                                                                };
+                                                            },
+                                                            false -> {
+                                                                workspace.local_val[local_slot] = stored_value;
+                                                                workspace.local_types[local_slot] = stored_type;
+                                                            }
+                                                        };
+                                                        transition next.error_code != 0 {
+                                                            true -> next,
+                                                            false ->
+                                                                emit_block_ops(
+                                                                    resolved,
+                                                                    typed,
+                                                                    verdict,
+                                                                    program,
+                                                                    inst_base,
+                                                                    offset + 1u64,
+                                                                    inst_count,
+                                                                    local_start,
+                                                                    local_count,
+                                                                    next,
+                                                                    workspace
+                                                                )
+                                                        }
                                                     }
                                                 }
                                             }

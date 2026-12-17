@@ -4094,11 +4094,20 @@ machine check_index_bounds(
                 false -> {},
                 true -> {
                     let index_slot: u64 = (index_val - 1u32) as u64;
-                    let in_bounds: bool = length.minimum >= 0 && length.minimum <= 18446744073709551615i128 && (|integer_bounds|::within_extent(
-                        verdict.ranges[index_slot],
-                        length.minimum as u64
-                    ) || (length.minimum >= 1i128 && index_proved_below_length(program, typed, block_idx, workspace, verdict, collection_val, index_val))
-                        || param_index_below_length(program, machine_idx, collection_val, index_val));
+                    let representable: bool = length.minimum >= 0 && length.minimum <= 18446744073709551615i128;
+                    let bounded: bool = representable && |integer_bounds|::within_extent(verdict.ranges[index_slot], length.minimum as u64);
+                    // Retain the exact operands when arithmetic proves a
+                    // relation to the live length beyond its static minimum.
+                    let relative: bool = representable && !bounded && length.minimum >= 1i128 && index_proved_below_length(
+                        program,
+                        typed,
+                        block_idx,
+                        workspace,
+                        verdict,
+                        collection_val,
+                        index_val
+                    );
+                    let in_bounds: bool = bounded || relative || (representable && param_index_below_length(program, machine_idx, collection_val, index_val));
                     let site: u64 = inst_id as u64;
                     let guarded: bool = !in_bounds && length.minimum >= 0 && length.minimum <= 18446744073709551615i128 && site > 0 && site <= program.insts.length
                         && program.insts[site - 1].op == |lpir|::OP_INDEX_READ && guarded_read(
@@ -4131,7 +4140,7 @@ machine check_index_bounds(
                         site == 0 || site > verdict.index_minimum_length.length ->
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, index_val),
                         _ -> {
-                            match guarded {
+                            match guarded || (relative && site <= program.insts.length && program.insts[site - 1].op == |lpir|::OP_INDEX_READ) {
                                 true -> {
                                     verdict.guarded_index[site - 1] = |cverdict|::GuardedIndex { collection: collection_val, index: index_val };
                                 },
@@ -6050,6 +6059,12 @@ machine check_instruction(
                             match extent.known && extent.minimum > 0 && extent.minimum <= 18446744073709551615i128 {
                                 true -> {
                                     verdict.index_minimum_length[inst_slot] = extent.minimum as u64;
+                                },
+                                false -> {}
+                            };
+                            match inst.imm_u64 != 0 && inst.imm_u64 <= program.insts.length {
+                                true -> {
+                                    verdict.window_end[inst_slot] = inst.imm_u64 as u32;
                                 },
                                 false -> {}
                             };

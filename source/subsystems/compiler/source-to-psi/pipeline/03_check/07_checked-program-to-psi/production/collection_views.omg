@@ -267,7 +267,7 @@ machine temporary(
     let first: u64 = place.first_seg as u64;
     transition {
         op == |ir|::OP_COLLECTION_WINDOW -> true,
-        op != |ir|::OP_CALL || place.seg_count != 1 || place.access != |tags|::ACCESS_MUTABLE_BORROW -> false,
+        (op != |ir|::OP_CALL && op != |ir|::OP_LOAD_LOCAL) || place.seg_count != 1 || place.access != |tags|::ACCESS_MUTABLE_BORROW -> false,
         first >= input.path_seg_count || first >= input.path_segs.length -> false,
         _ -> input.path_segs[first].tag == |tags|::SEG_REFERENT
     }

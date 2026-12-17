@@ -16,6 +16,14 @@ For a shared list of byte views, the publisher emits `ElementViewLength` immedia
 
 Reading a byte from that descriptor adds a fresh `ByteSequenceLength` and a `ByteSequenceRead` with the same structural argument. The read consumes the measured length and owns a second proof for its byte index. The single-byte rule yields `u8`. Wider reads require an end bound that includes the width.
 
+For a shared byte prefix `@items[0..count]`, the publisher keeps the checked endpoint as its length. A read uses the unchanged index into the original backing. It requires the checked relationship to the prefix at the exact read and measures the backing length for the wire obligation. This representation cannot escape through an argument or a return. Nonzero starts need an explicit offset and a separate bounds proof.
+
+## Branches and storage
+
+A mutable integer borrowed in either arm needs a single home before the branch. [Structural joins](production/structural_joins.omg) carry the selected place and path into a mutable block parameter. Passing an indexed element keeps its selector. A whole record store through a reference keeps the destination binding and replaces the referent. A variant field store uses the active constructor's case and the field ordinal within that case.
+
+[Cleanup](cleanup.omg) keeps intact affine locals live through a terminal arm that still borrows them. On return it settles arm-local results first, then inherited locals, then parameters. A second incoming path or an unaccounted transfer prevents that cleanup.
+
 ## Exact shifts
 
 Exact addition, subtraction and multiplication use the same machine-local obligation sequence as indexing and shifts. Stage 07 checks the instruction slot and attaches a seal derived from the operand definitions. Literal definitions support equality transport. For computed values the proof uses checked operand bounds and the direct integer affine rule. Only an explicit wrapping policy produces a wrapping arithmetic leaf.
@@ -41,5 +49,7 @@ The application gate and canonical publication both use the checked verdict. A d
 * In `crashes_abort_runtime_callable/invalid`, the selected machine can abort. Its closed callback type omits that route. The caller's own Abort permission cannot expand the callback's contract. [Callback binding](production/callbacks.omg) checks both the stored binding and the formal before erasing the private call.
 * The `invalid_local` cases under `may_write_choice`, `may_write_named_state` and `may_write_nested_helper` select the second of two mutable arguments. A write of 9 through the result invalidates the old index 1 into a four-element array. The verdict's range does not identify the post-write storage version. [Returned borrow handling](production/returned_borrow.omg) tracks possible homes through parameter forwarding and literal branches. [Integer evidence](production/integer_evidence.omg) withholds stale bounds on a fresh read. When the selector is unknown, every mutable argument remains a possible source.
 * In `data_where_standing/write_only/controls`, `forbidden_read` reads through write-only access and `recast_owner_violation` changes the owning type of a mutable projection. Both are negative controls even though neither path contains `invalid`.
+
+A returned mutable scalar loan can pass through consecutive bindings and reloads before a single non-crashing consumer. Each reload consumes its binding. The call releases the carrier, and the possible source homes still lose their old bounds.
 
 For a returned write-only scalar destination, publication retains the returned place through the binding and the store, then releases that reference before reading the original cell. A read, another destination or an intervening call cannot stand in for the consuming store.
