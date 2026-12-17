@@ -230,9 +230,9 @@ public const ADMIT_REFUSAL_CAPACITY: u32 = 12u32;
 public const ADMIT_REFUSAL_OBLIGATION: u32 = 14u32;
 public const ADMIT_REFUSAL_INVALID_SPAN: u32 = 13u32;
 
-// Scalar publication admits 128 machines. The shared block and operation
-// tables stay independently bounded, regardless of the number of functions.
-public const MAX_ABSTRACT_FUNCTIONS: u64 = 128u64;
+// Keep the directory small enough to materialize both input and output
+// in the interpreter. Blocks and operations have independent budgets.
+public const MAX_ABSTRACT_FUNCTIONS: u64 = 256u64;
 // Dense, function-local value IDs. Keep room for 1024 definitions plus
 // the absent value. Each target bounds its own register or local table.
 public const MAX_ABSTRACT_VREGS: u64 = 1025u64;

@@ -717,3 +717,49 @@ public machine test_selection_and_rewrites_preserve_the_full_call_span(
     );
     require_ok(!truncated.admitted && !bufs.selected_program.admitted);
 }
+
+public machine test_admission_finds_entry_after_first_128_functions(
+    bufs: @mutable FrontHalfTestBufs
+)
+    satisfies FrontHalfPipelineTests::run
+    crashes? Trap
+{
+    seed_base_header(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.function_count = 129;
+    bufs.input_program.block_count = 129;
+    bufs.input_program.entry_machine_id = 129;
+    seed_functions(@mutable bufs.input_program, 0);
+    let status: u32 = |driver|::admit(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(status == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    require_ok(bufs.abstract_program.function_count == 129 && bufs.abstract_program.functions[128].row.machine_id == 129);
+    bufs.input_program.entry_machine_id = 130;
+    let missing: u32 = |driver|::admit(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(missing == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY && !bufs.abstract_program.admitted);
+
+    machine seed_functions(
+        input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+        index: u64
+    )
+        requires index <= 129
+        terminates by 129 - index
+    {
+        transition index < 129 {
+            true -> {
+                input.functions[index] = |abstract_ir|::AdmittedFunctionInput {
+                    machine_id: index + 1,
+                    entry_block_id: 1,
+                    blocks_start: index,
+                    blocks_len: 1,
+                    ..
+                };
+                input.blocks[index] = |abstract_ir|::AdmittedBlockInput {
+                    block_id: 1,
+                    terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT,
+                    ..
+                };
+                seed_functions(input, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
