@@ -276,6 +276,7 @@ impl Packages<'_> {
             Some(
                 root @ ("source/subsystems/compiler/psi"
                 | "source/subsystems/compiler/psi/semantics"
+                | "source/subsystems/compiler/psi/semantics/invocations/calls"
                 | "source/subsystems/compiler/psi/semantics/proofs"
                 | "source/subsystems/package-manager"
                 | "source/subsystems/source"),
@@ -396,3 +397,22 @@ const SHARED_INPUTS: &[(&str, &str)] = &[
         "source/subsystems/source/lexer-literals",
     ),
 ];
+
+#[test]
+fn calls_composes_its_children_without_granting_sibling_access() {
+    let root = "source/subsystems/compiler/psi/semantics/invocations/calls";
+    let solver = format!("{root}/callable-solver");
+    let reachable = format!("{root}/callable-reachable");
+    let manifests = [root, &solver, &reachable].map(|directory| Module {
+        file: format!("{directory}/build.omg"),
+        imports: vec![],
+        product: None,
+        paths: vec![],
+    });
+    let packages = Packages::collect(&manifests);
+    let entry = format!("{root}/calls_entrypoints.omg");
+    assert!(packages.permits_dependency(&entry, &solver, Some("callable_solver.omg")));
+    assert!(packages.permits_dependency(&format!("{root}/build.omg"), &reachable, None));
+    assert!(!packages.permits_dependency(&format!("{solver}/build.omg"), &reachable, None));
+    assert!(!packages.permits_dependency(&entry, &format!("{root}-other"), None));
+}
