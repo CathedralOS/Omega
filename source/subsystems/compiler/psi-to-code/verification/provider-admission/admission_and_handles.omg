@@ -618,27 +618,40 @@ public machine is_admitted_interrupt_mechanism(
 {
     match boundary_id == 0u32 || operation > STATIC_INTERRUPT_OP_MAX {
         true -> false,
-        false -> search_mechanism(mechanisms, boundary_id, operation)
+        false -> search_mechanism(mechanisms, 0u64, mechanisms.length, boundary_id, operation)
     }
 
     machine search_mechanism(
         rows: @[AdmittedInterruptMechanismRow],
+        low_index: u64,
+        high_index: u64,
         target_boundary: u32,
         target_operation: u8
     ) -> bool
-        terminates by rows.length
+        requires low_index <= high_index && high_index <= rows.length
+        terminates by high_index - low_index
     {
-        transition rows.length > 0u64 {
+        transition low_index < high_index {
             false -> false,
             true -> {
-                let mid: u64 = rows.length / 2u64;
+                let mid: u64 = low_index + (high_index - low_index) / 2u64;
                 let row: AdmittedInterruptMechanismRow = rows[mid];
                 match row.boundary_id == target_boundary {
                     true -> row.operation == target_operation,
                     false ->
                         match row.boundary_id < target_boundary {
-                            true -> search_mechanism(@rows[mid + 1u64..rows.length], target_boundary, target_operation),
-                            false -> search_mechanism(@rows[0u64..mid], target_boundary, target_operation)
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                match next_low <= high_index && high_index - next_low < high_index - low_index {
+                                    true -> search_mechanism(rows, next_low, high_index, target_boundary, target_operation),
+                                    false -> false
+                                }
+                            },
+                            false ->
+                                match mid - low_index < high_index - low_index {
+                                    true -> search_mechanism(rows, low_index, mid, target_boundary, target_operation),
+                                    false -> false
+                                }
                         }
                 }
             }
