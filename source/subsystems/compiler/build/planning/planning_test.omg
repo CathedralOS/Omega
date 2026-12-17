@@ -3,8 +3,9 @@ use {build_package_review}/policy_and_preparations.omg as pr;
 use {build_planning_product}/checked_product.omg as cp;
 use {build_planning_source}/build_recheck.omg as br;
 use observations.omg as obs;
-use registered_tests.omg as rt;
 use package_job_queue.omg as pjq;
+use planning_entrypoints.omg as entrypoints;
+use registered_tests.omg as rt;
 
 public trait BuildPlanningTests {
     machine run()
@@ -520,4 +521,26 @@ public machine test_intrusive_spill_package_job_queue()
         @wave[..],
         1u64
     ));
+}
+
+public machine test_wired_planning_entrypoints()
+    satisfies BuildPlanningTests::run
+    crashes? Trap
+{
+    let exited: |obs|::ProcessExitObservation = |entrypoints|::exit_obs_exited(7i32);
+    let exited_zero: |obs|::ProcessExitObservation = |entrypoints|::exit_obs_exited(0i32);
+
+    mutable q: |pjq|::InlinePackageJobQueue;
+    let init_ok: bool = |entrypoints|::inline_queue_init(@mutable q, 2u64);
+    let init_bad: bool = |entrypoints|::inline_queue_init(@mutable q, 1000u64);
+
+    let eq_diff: |rt|::ByteDiff = |entrypoints|::first_byte_difference("abc", "abc");
+    let ne_diff: |rt|::ByteDiff = |entrypoints|::first_byte_difference("abc", "axc");
+    let ok: bool = exited.value == 7i32 && exited_zero.value == 0i32 && init_ok && !init_bad && !eq_diff.differs && ne_diff.differs && ne_diff.offset == 1u64;
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
 }

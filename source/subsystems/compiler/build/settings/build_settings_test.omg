@@ -7,6 +7,7 @@ use {compiler_foundation}/optimization-selections/selections.omg as osel;
 use {backend_target}/target_profile.omg as tp;
 use {backend_target}/image/elf_loader.omg as el;
 use {backend_target}/features/x86_features.omg as xf;
+use build_settings_entrypoints.omg as entrypoints;
 use normalized_settings.omg as ns;
 use optimization_requests.omg as req;
 use settings_extract.omg as se;
@@ -409,5 +410,23 @@ public machine test_settings_extract_rules(
     assert_true(|se|::evaluate_receiver_settings_extraction(true, true, partial_scan.setting_mask | 128u16, partial_scan.setting_mask, false) == |se|::RECEIVER_EXTRACT_ERR_MISSING_TEMPLATE_FIELD);
     assert_true(|se|::evaluate_receiver_settings_extraction(true, false, 0u16, partial_scan.setting_mask, false) == |se|::RECEIVER_EXTRACT_ERR_INVALID_TEMPLATE);
 
+    assert_true(bufs.text_out.length == 512u64);
+}
+
+public machine test_wired_build_settings_entrypoints(
+    bufs: @mutable BuildSettingsBufs
+)
+    satisfies BuildSettingsTests::run
+    crashes? Trap
+{
+    let empty_elf: |ns|::ElfInterpreterSelections = |entrypoints|::elf_selections_empty();
+    assert_true(|entrypoints|::elf_selections_count(empty_elf) == 0u64);
+
+    let rb_empty: |req|::OptimizationRollback = |entrypoints|::rollback_empty();
+    let rb_all: |req|::OptimizationRollback = |entrypoints|::rollback_disable_all();
+    assert_true(rb_empty.requested_disabled.mask == 0u128 && rb_all.requested_disabled.mask != 0u128);
+
+    assert_true(|entrypoints|::classify_plain_setting_field("subsystem") == |se|::SETTING_FIELD_SUBSYSTEM);
+    assert_true(|entrypoints|::classify_plain_setting_field("unknown") == |se|::SETTING_FIELD_IGNORED);
     assert_true(bufs.text_out.length == 512u64);
 }

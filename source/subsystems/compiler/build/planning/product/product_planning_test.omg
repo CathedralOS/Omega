@@ -2,6 +2,7 @@ use {backend_target}/target_profile.omg as catalog;
 use checked_product.omg;
 use observations.omg;
 use outgoing_operations.omg;
+use product_planning_entrypoints.omg as entrypoints;
 
 public trait BuildPlanningProductTests {
     machine run()
@@ -407,4 +408,35 @@ public machine test_checked_catalog_identity_and_source_partitions()
             }
         }
     }
+}
+
+public machine test_wired_product_planning_entrypoints()
+    satisfies BuildPlanningProductTests::run
+    crashes? Trap
+{
+    require_true(|entrypoints|::uses_default_product_entry(true, false));
+    require_true(!|entrypoints|::uses_default_product_entry(true, true));
+
+    let obs_ok: |observations|::ProcessExitObservation = |entrypoints|::observation_exited(0i32);
+    let obs_err: |observations|::ProcessExitObservation = |entrypoints|::observation_exited(4i32);
+    require_true(obs_ok.code_or_signal == 0i32 && obs_err.code_or_signal == 4i32);
+
+    let b_imp: |outgoing_operations|::BoundaryClassificationResult = |entrypoints|::classify_outgoing_boundary(
+        true,
+        false,
+        |outgoing_operations|::PLAN_BINDING_NONE,
+        false,
+        false,
+        false
+    );
+    let b_unres: |outgoing_operations|::BoundaryClassificationResult = |entrypoints|::classify_outgoing_boundary(
+        false,
+        false,
+        |outgoing_operations|::PLAN_BINDING_NONE,
+        false,
+        false,
+        false
+    );
+    require_true(b_imp.binding_kind == |outgoing_operations|::OUTGOING_BINDING_REPLACEABLE && b_imp.records_assumption);
+    require_true(b_unres.binding_kind == |outgoing_operations|::OUTGOING_BINDING_UNRESOLVED);
 }
