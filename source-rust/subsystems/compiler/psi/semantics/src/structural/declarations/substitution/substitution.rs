@@ -550,7 +550,7 @@ fn substitute_integer_math_term_places<'input>(
         if let IntegerMathTerm::Embed(scalar) = term {
             **scalar = substitute_scalar_term_places(scalar, substitutions);
         } else {
-            pending.extend(term.operands_mut());
+            term.append_operands_mut(&mut pending);
         }
     }
     term

@@ -515,6 +515,38 @@ pub fn proof_bearing_scalar_leaf_semantics(
     }))
 }
 
+pub(crate) fn proof_bearing_scalar_leaf_denotation(
+    operation: &Operation,
+    value_types: &dyn ValueTypes,
+) -> Result<Option<ScalarTerm>, OperationSemanticError> {
+    let Some(row) = proof_bearing_scalar_semantic_row(&operation.kind)? else {
+        return Ok(None);
+    };
+    let tag = row.tag();
+    let result = operation
+        .result
+        .scalar_ref()
+        .ok_or(OperationSemanticError::MissingScalarResult(tag))?;
+    let result_type = require_integer_type(tag, result.scalar_type)?;
+    let (inputs, _) = proof_bearing_inputs(&operation.kind)
+        .ok_or(OperationSemanticError::OperandShapeMismatch(tag))?;
+    let (denotation, _) = build_denotation(tag, row.schema, inputs, result_type, value_types)?;
+    let canonical_goal = CanonicalScalarGoal::for_term(&denotation)?.ok_or(
+        OperationSemanticError::ProofBearingScalarSchemaMismatch(tag),
+    )?;
+    if canonical_goal.shape() != row.schema.goal
+        || row.schema.fact != ScalarLeafFactShape::ResultEquation
+        || row.schema.crash != ScalarLeafCrashPolicy::CrashesUnlessGoal
+        || row.schema.work != ScalarLeafWorkPolicy::ConsumeOne
+        || row.schema.frontier != ScalarLeafFrontierPolicy::PreserveLocal
+    {
+        return Err(OperationSemanticError::ProofBearingScalarSchemaMismatch(
+            tag,
+        ));
+    }
+    Ok(Some(denotation))
+}
+
 /// What one `TrappingInteger` operation means: it completes exactly
 /// where the Exact primitive it names is defined, and then computes that
 /// primitive's result.
@@ -549,6 +581,10 @@ impl TrappingIntegerSemantics {
     /// What the result equals on the normal successor.
     pub const fn result_equation(&self) -> &Proposition {
         &self.result_equation
+    }
+
+    pub(crate) fn into_result_equation(self) -> Proposition {
+        self.result_equation
     }
 }
 

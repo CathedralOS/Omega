@@ -142,7 +142,13 @@ impl FlowAdapter<'_> {
         operation: &Operation,
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
-        if self.scalar_premises {
+        if self.scalar_premises
+            && super::super::scalar_contracts::has_terminal_postcondition_candidate(
+                self.module,
+                operation,
+                self.machine_slots,
+            )
+        {
             let expressions = self.scalar_expressions();
             let value_types = self.scalar_value_types();
             if let Some(postconditions) = super::super::scalar_contracts::terminal_postconditions(

@@ -135,12 +135,62 @@ impl MachineScalarValueTypes {
     }
 
     pub(crate) fn unique_type(&self, id: ValueId) -> Option<semantic_vocabulary::ScalarType> {
+        let first = self.entries.first()?;
+        if id < first.0 {
+            return None;
+        }
+        if let Some(offset) = id.get().checked_sub(first.0.get())
+            && let Ok(offset) = usize::try_from(offset)
+            && let Some(&(candidate, ty)) = self.entries.get(offset)
+            && candidate == id
+        {
+            return ty;
+        }
         let index = self
             .entries
             .binary_search_by_key(&id, |(entry_id, _)| *entry_id)
             .ok()?;
         self.entries[index].1
     }
+}
+
+pub(crate) fn has_terminal_postcondition_candidate(
+    module: &terminal_psi::TerminalModule,
+    operation: &terminal_psi::Operation,
+    machine_slots: Option<&crate::module_analyses::MachineSlots>,
+) -> bool {
+    use terminal_psi::OperationKind;
+    let callee = match &operation.kind {
+        OperationKind::Call { callee, .. }
+        | OperationKind::CallUnit { callee, .. }
+        | OperationKind::CallStructuralScalar { callee, .. }
+        | OperationKind::CallStructuralWithScalarArguments { callee, .. }
+        | OperationKind::CallStructural { callee, .. } => *callee,
+        _ => return false,
+    };
+    let callee = match machine_slots {
+        Some(slots) => match slots
+            .slot(callee)
+            .and_then(|slot| module.machines.get(slot))
+        {
+            Some(machine) => machine,
+            None => return false,
+        },
+        None => {
+            let mut matching = module
+                .machines
+                .iter()
+                .filter(|machine| machine.id == callee);
+            let Some(found) = matching.next() else {
+                return false;
+            };
+            if matching.next().is_some() {
+                return false;
+            }
+            found
+        }
+    };
+    !callee.contract.ensures.is_empty()
 }
 
 #[allow(clippy::too_many_arguments)]

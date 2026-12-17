@@ -1564,18 +1564,51 @@ impl IntegerMathTerm {
         operands
     }
 
-    pub fn operands_mut(&mut self) -> Vec<&mut IntegerMathTerm> {
+    pub fn append_operands_mut<'a>(&'a mut self, operands: &mut Vec<&'a mut Self>) {
         match self {
-            Self::MathValue { .. } | Self::IntegerLiteral(_) | Self::Embed(_) => Vec::new(),
+            Self::MathValue { .. } | Self::IntegerLiteral(_) | Self::Embed(_) => {}
+            Self::Add(left, right)
+            | Self::Subtract(left, right)
+            | Self::Multiply(left, right)
+            | Self::Quotient(left, right)
+            | Self::Remainder(left, right) => operands.extend([left.as_mut(), right.as_mut()]),
+            Self::ShiftLeft { value, count } => operands.extend([value.as_mut(), count.as_mut()]),
+        }
+    }
+
+    pub fn operands_mut(&mut self) -> Vec<&mut IntegerMathTerm> {
+        let mut operands = Vec::new();
+        self.append_operands_mut(&mut operands);
+        operands
+    }
+
+    pub fn try_visit_operands_mut<E>(
+        &mut self,
+        mut visit: impl FnMut(&mut Self) -> Result<(), E>,
+    ) -> Result<(), E> {
+        match self {
+            Self::MathValue { .. } | Self::IntegerLiteral(_) | Self::Embed(_) => {}
             Self::Add(left, right)
             | Self::Subtract(left, right)
             | Self::Multiply(left, right)
             | Self::Quotient(left, right)
             | Self::Remainder(left, right) => {
-                vec![left.as_mut(), right.as_mut()]
+                visit(left)?;
+                visit(right)?;
             }
-            Self::ShiftLeft { value, count } => vec![value.as_mut(), count.as_mut()],
+            Self::ShiftLeft { value, count } => {
+                visit(value)?;
+                visit(count)?;
+            }
         }
+        Ok(())
+    }
+
+    pub fn visit_operands_mut(&mut self, mut visit: impl FnMut(&mut Self)) {
+        let _ = self.try_visit_operands_mut::<std::convert::Infallible>(|operand| {
+            visit(operand);
+            Ok(())
+        });
     }
 
     pub fn literal(value: IntegerValue) -> Self {

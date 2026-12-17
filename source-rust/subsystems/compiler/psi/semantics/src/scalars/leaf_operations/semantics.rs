@@ -527,3 +527,19 @@ pub fn goal_free_scalar_leaf_semantics(
         fact_shape: schema.fact(),
     }))
 }
+
+pub(crate) fn goal_free_scalar_leaf_denotation(
+    operation: &Operation,
+    value_types: &dyn ValueTypes,
+) -> Result<Option<ScalarTerm>, OperationSemanticError> {
+    let Some(CheckedGoalFreeScalarLeaf {
+        tag,
+        schema,
+        operands,
+        result,
+    }) = checked_goal_free_scalar_leaf(operation, value_types)?
+    else {
+        return Ok(None);
+    };
+    denotation_term(tag, schema, operands, result.scalar_type).map(Some)
+}
