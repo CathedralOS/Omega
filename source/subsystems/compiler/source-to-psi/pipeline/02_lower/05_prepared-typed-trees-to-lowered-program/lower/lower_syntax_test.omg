@@ -1886,15 +1886,25 @@ public machine test_numeric_policy_propagation_and_removal_cast()
 
     // A policy on the exact selected domain constrains the type. A scalar
     // refinement on the same carrier still needs a value proof.
-    typed.domain_predicates[6].facts = make_span(0, 1);
-    typed.membership_domains[2] = 7;
-    typed.membership_domains[3] = 7;
-    typed.expr_types[2] = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_U64, 7, 0);
+    let policy: u32 = |rside|::intern_name(@mutable resolved.names, "Saturating");
+    let domain: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, policy, true, 0, 15, 25);
+    let slot: u64 = (domain as u64) -| 1;
+    match domain != 0 && slot < typed.domain_predicates.length {
+        true -> {
+            typed.domain_predicates[slot].facts = make_span(0, 1);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    typed.membership_domains[2] = domain;
+    typed.membership_domains[3] = domain;
+    typed.expr_types[2] = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_U64, domain, 0);
     |lowerer|::init_lowered_program(@mutable program);
     |lowerer|::lower_machine(src, "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program) && program.inst_count >= 4);
     require_ok(program.insts[1].op == |lpir|::OP_CAST && program.insts[1].arg_b == 0);
-    require_ok(program.insts[3].op == |lpir|::OP_CAST && program.insts[3].arg_b == 7);
+    require_ok(program.insts[3].op == |lpir|::OP_CAST && program.insts[3].arg_b == domain);
 
     machine check_insts(
         program: @|lpir|::LoweredProgram,
