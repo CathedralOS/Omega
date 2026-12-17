@@ -1,0 +1,83 @@
+// Parent-package facade wiring the final 9 nested subpackages of `compiler_psi`:
+// `artifact/{callable-encoding,codec,optimization-selections,publication,wire}`,
+// `execution-inputs/target-layouts`, `identities/{applications,program}`, and
+// `machines/effect-contracts`.
+
+use {psi_callable_encoding}/callable_encoding_entrypoints.omg as p_ce;
+use {psi_artifact_codec}/envelope.omg as p_codec;
+use {psi_optimization_selections}/optimization_selections.omg as p_opt;
+use {psi_publication_records}/published_entry.omg as p_pub;
+use {psi_artifact_wire}/wire_subpackages.omg as p_wire;
+use {psi_target_layouts}/target_layouts.omg as p_tlay;
+use {psi_application_identity}/applications_entrypoints.omg as p_app;
+use {psi_program_identity}/identity.omg as p_pid;
+use {psi_effect_contracts}/write_frames.omg as p_eff;
+
+public machine psi_callable_lane_roundtrip_ok(
+    lane_kind: u8
+) -> bool {
+    |p_ce|::evidence_lane_kind_roundtrip_ok(lane_kind)
+}
+
+public machine psi_codec_is_resource_refusal(
+    status: u8
+) -> bool {
+    |p_codec|::envelope_is_resource_refusal(status)
+}
+
+public machine psi_opt_selection_bit(
+    tag: u8
+) -> u16 {
+    |p_opt|::psi_opt_bit(tag)
+}
+
+public machine psi_publication_digest_nonzero(
+    digest: @[u8; 32]
+) -> bool {
+    |p_pub|::digest_is_nonzero(digest)
+}
+
+public machine psi_wire_all_distinct_u64(
+    items: @[u64]
+) -> bool {
+    |p_wire|::wire_all_distinct_u64(items)
+}
+
+public machine psi_target_layout_facts_valid(
+    pointer_size: u64,
+    pointer_alignment: u64,
+    case_tag_size: u64,
+    case_tag_alignment: u64
+) -> bool {
+    let facts: |p_tlay|::LayoutTargetFacts = |p_tlay|::LayoutTargetFacts {
+        profile_start: 0u64,
+        profile_len: 1u64,
+        pointer_size: pointer_size,
+        pointer_alignment: pointer_alignment,
+        case_tag_size: case_tag_size,
+        case_tag_alignment: case_tag_alignment,
+        little_endian: true
+    };
+    |p_tlay|::layout_target_facts_validate(@facts)
+}
+
+public machine psi_app_index_array_length_valid(
+    text: @[u8]
+) -> bool {
+    |p_app|::index_array_length_valid(text)
+}
+
+public machine psi_program_vocabulary_is_current(
+    raw: u16
+) -> bool {
+    |p_pid|::vocabulary_marker_is_current(raw)
+}
+
+public machine psi_effect_empty_paths_cover(
+    formal_a: u32,
+    formal_b: u32
+) -> bool {
+    let a: |p_eff|::WritePath = |p_eff|::empty_path(formal_a);
+    let b: |p_eff|::WritePath = |p_eff|::empty_path(formal_b);
+    |p_eff|::path_covers(a, b)
+}
