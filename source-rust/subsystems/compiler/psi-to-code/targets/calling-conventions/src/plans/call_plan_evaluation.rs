@@ -368,6 +368,10 @@ pub(crate) fn validate_call_plan_structure(
                     ValueLocation::Register {
                         register: MachineRegister::Alpha(0),
                         ..
+                    } | ValueLocation::Indirect {
+                        pointer: IndirectPointerLocation::Register(MachineRegister::Alpha(0)),
+                        copy_stack_byte_offset: None,
+                        ..
                     }
                 )
             })
@@ -1151,19 +1155,25 @@ fn reserve_indirect_copies(
 }
 
 fn evaluate_alpha_call(signature: &CallSignature) -> Result<CallPlan, PlanDiagnostic> {
-    fn word(shape: ValueShape, number: u8) -> Result<ValuePlacement, PlanDiagnostic> {
-        if shape.class != ValueClass::Integer || shape.byte_size > 8 {
+    fn value_location(shape: ValueShape, number: u8) -> Result<ValuePlacement, PlanDiagnostic> {
+        if shape.class != ValueClass::Integer {
             return Err(PlanDiagnostic(
-                "Alpha calls require integer values fitting one 64-bit register".into(),
+                "Alpha calls require integer, aggregate, or borrowed-reference values".into(),
             ));
         }
+        let location = if shape.byte_size > 8 {
+            ValueLocation::Indirect {
+                pointer: IndirectPointerLocation::Register(MachineRegister::Alpha(number)),
+                copy_stack_byte_offset: None,
+                byte_size: shape.byte_size,
+                alignment: shape.alignment,
+            }
+        } else {
+            ValueLocation::register(MachineRegister::Alpha(number), 0, shape.byte_size)
+        };
         Ok(ValuePlacement {
             shape,
-            locations: vec![ValueLocation::register(
-                MachineRegister::Alpha(number),
-                0,
-                shape.byte_size,
-            )],
+            locations: vec![location],
         })
     }
 
@@ -1179,7 +1189,7 @@ fn evaluate_alpha_call(signature: &CallSignature) -> Result<CallPlan, PlanDiagno
                 }],
             });
         }
-        word(shape, number)
+        value_location(shape, number)
     }
 
     if signature.parameters.len() > crate::ALPHA_ARGUMENT_REGISTERS.len() {
@@ -1187,17 +1197,26 @@ fn evaluate_alpha_call(signature: &CallSignature) -> Result<CallPlan, PlanDiagno
             "Alpha call exceeds the argument register bank".into(),
         ));
     }
-    let parameters = signature
+    let mut parameters = signature
         .parameters
         .iter()
         .copied()
         .zip(crate::ALPHA_ARGUMENT_REGISTERS)
         .map(|(shape, number)| argument(shape, number))
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
+    reserve_indirect_copies(
+        &mut parameters,
+        0,
+        |alignment| u32::from(alignment.clamp(8, 16)),
+        16,
+    )?;
     Ok(CallPlan {
         policy: CallingPolicy::Alpha,
         parameters,
-        result: signature.result.map(|shape| word(shape, 0)).transpose()?,
+        result: signature
+            .result
+            .map(|shape| value_location(shape, 0))
+            .transpose()?,
         callback_materializations: Vec::new(),
         ordinary_clobbers: CallingPolicy::Alpha.ordinary_clobbers(),
         stack_alignment: 16,

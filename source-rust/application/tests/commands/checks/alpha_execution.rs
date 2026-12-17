@@ -122,6 +122,11 @@ fn alpha_matches_psi_and_native_for_scalar_programs() {
         ("alpha-spill-across-calls", PRESSURE, false),
         ("alpha-structural-locals", STRUCTURAL_LOCALS, false),
         ("alpha-borrowed-parameters", BORROWED_PARAMETERS, false),
+        (
+            "alpha-owned-params-and-results",
+            OWNED_PARAMS_AND_RESULTS,
+            false,
+        ),
         ("alpha-intentional-trap", INTENTIONAL_TRAP, true),
     ] {
         let directory = project::stage(case, &[("main.omg", program)]);
@@ -591,5 +596,165 @@ machine main() crashes? Trap {
     // Owned conditional sum joins and borrowed sum parameter with case membership and match dispatch.
     expect(choose_shape_score(true, 4u16, 0u16) == 17u32);
     expect(choose_shape_score(false, 3u16, 5u16) == 25u32);
+}
+"#;
+
+const OWNED_PARAMS_AND_RESULTS: &str = r#"
+data Small {
+    a: u32;
+    b: u8;
+}
+
+data Point {
+    x: u32;
+    y: u16;
+    tag: u8;
+}
+
+data Segment {
+    start: Point;
+    finish: Point;
+}
+
+data Triple {
+    p0: Point;
+    p1: Point;
+    p2: Point;
+}
+
+data Shape {
+    case Circle(radius: u32);
+    case Rect(w: u16, h: u16);
+}
+
+machine expect(cond: bool) crashes? Trap {
+    transition cond {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+
+machine make_small(a: u32, b: u8) -> Small {
+    Small { a: a, b: b }
+}
+
+machine score_small(s: Small, factor: u32) -> u32 {
+    (s.a +% (s.b as u32)) *% factor
+}
+
+machine make_point(x: u32, y: u16, tag: u8) -> Point {
+    Point { x: x, y: y, tag: tag }
+}
+
+machine shift_point(p: Point, dx: u32, dy: u16) -> Point {
+    Point { x: p.x +% dx, y: p.y +% dy, tag: p.tag }
+}
+
+machine make_segment(x0: u32, y0: u16, x1: u32, y1: u16) -> Segment {
+    Segment {
+        start: make_point(x0, y0, 1u8),
+        finish: make_point(x1, y1, 2u8)
+    }
+}
+
+machine shift_segment(seg: Segment, dx: u32, dy: u16) -> Segment {
+    Segment {
+        start: shift_point(seg.start, dx, dy),
+        finish: shift_point(seg.finish, dx, dy)
+    }
+}
+
+machine score_segment(seg: Segment, scale: u32) -> u32 {
+    let a: u32 = seg.start.x +% (seg.start.y as u32) +% (seg.start.tag as u32);
+    let b: u32 = seg.finish.x +% (seg.finish.y as u32) +% (seg.finish.tag as u32);
+    (a +% b) *% scale
+}
+
+machine make_triple(base: u32) -> Triple {
+    Triple {
+        p0: make_point(base, 1u16, 1u8),
+        p1: make_point(base +% 10u32, 2u16, 2u8),
+        p2: make_point(base +% 20u32, 3u16, 3u8)
+    }
+}
+
+// Mutates a local copy derived from an owned >8B parameter so callers observe value semantics.
+machine bump_owned_triple(t: Triple, dx: u32) -> Triple {
+    mutable copy: Triple = t;
+    copy.p1.x = copy.p1.x +% dx;
+    copy
+}
+
+machine sum_triple(t: Triple) -> u32 {
+    t.p0.x +% t.p1.x +% t.p2.x +% (t.p0.y as u32) +% (t.p1.y as u32) +% (t.p2.y as u32)
+}
+
+machine make_shape(is_circle: bool, a: u16, b: u16) -> Shape {
+    match is_circle {
+        true -> Shape::Circle { radius: a as u32 },
+        false -> Shape::Rect { w: a, h: b }
+    }
+}
+
+machine score_shape(s: Shape) -> u32 {
+    match s {
+        Shape::Circle { radius } -> radius *% radius,
+        Shape::Rect { w, h } -> (w as u32) *% (h as u32)
+    }
+}
+
+machine pick_point_ref<'a>(first: bool, a: @'a Point, b: @'a Point) -> @'a Point {
+    match first {
+        true -> a,
+        false -> b
+    }
+}
+
+machine tail_u16(view: @[u16], start: u64) -> @[u16]
+    requires start <= view.length
+{
+    @view[start..]
+}
+
+machine head_bytes(view: @[u8], end: u64) -> @[u8]
+    requires end <= view.length
+{
+    @view[..end]
+}
+
+machine main() crashes? Trap {
+    // Direct-word <= 8B owned arguments and results (including 5-byte packed record).
+    let sm: Small = make_small(100u32, 23u8);
+    expect(sm.a == 100u32 && sm.b == 23u8);
+    expect(score_small(sm, 2u32) == 246u32);
+    let p: Point = shift_point(make_point(10u32, 20u16, 3u8), 5u32, 7u16);
+    expect(p.x == 15u32 && p.y == 27u16 && p.tag == 3u8);
+
+    // Indirect > 8B owned arguments and R0 sret results with chained calls and returned @Point ref.
+    let seg0: Segment = make_segment(1u32, 2u16, 10u32, 20u16);
+    expect(seg0.start.x == 1u32 && seg0.finish.y == 20u16);
+    let seg1: Segment = shift_segment(seg0, 3u32, 4u16);
+    let chosen: @Point = pick_point_ref(false, @seg1.start, @seg1.finish);
+    expect(chosen.x == 13u32 && chosen.y == 24u16 && chosen.tag == 2u8);
+    expect(score_segment(seg1, 2u32) == 100u32);
+
+    // 24-byte owned parameter copy and sret return without disturbing adjacent caller locals.
+    let guard_seg: Segment = make_segment(7u32, 8u16, 9u32, 10u16);
+    let tr0: Triple = make_triple(5u32);
+    let tr1: Triple = bump_owned_triple(tr0, 100u32);
+    expect(tr1.p0.x == 5u32 && tr1.p1.x == 115u32 && tr1.p2.x == 25u32);
+    expect(sum_triple(tr1) == 151u32);
+    expect(score_segment(guard_seg, 1u32) == 37u32);
+
+    // Sum results and owned sum parameters.
+    expect(score_shape(make_shape(true, 6u16, 0u16)) == 36u32);
+    expect(score_shape(make_shape(false, 7u16, 9u16)) == 63u32);
+
+    // Returned borrowed slice descriptors (@[u16], @[u8]).
+    let arr: [u16; 4] = [10u16, 20u16, 30u16, 40u16];
+    let tail: @[u16] = tail_u16(@arr[..], 2);
+    expect(tail.length == 2 && tail[0] == 30u16 && tail[1] == 40u16);
+    let prefix: @[u8] = head_bytes("abcdef", 3);
+    expect(prefix.length == 3 && prefix[0] == 97u8 && prefix[2] == 99u8);
 }
 "#;

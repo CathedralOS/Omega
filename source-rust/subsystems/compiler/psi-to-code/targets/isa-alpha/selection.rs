@@ -110,15 +110,33 @@ struct ProjectedPath {
     static_offset: Option<u32>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AlphaResultPassing {
+    NoneOrZeroSized,
+    DirectWord { byte_size: u32 },
+    IndirectSret { byte_size: u32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OwnedArgPassing {
+    ZeroSized,
+    DirectWord { register: Register, byte_size: u32 },
+    IndirectCopy { register: Register, byte_size: u32 },
+}
+
 struct Selector<'a> {
     machine: MachineId,
     resolver: Option<StructuralLayoutResolver<'a>>,
+    result_passing: AlphaResultPassing,
+    sret_slot: Option<usize>,
     locals: Vec<(PlaceId, usize)>,
     param_pointers: Vec<PlaceId>,
     readonly_param_places: Vec<PlaceId>,
     block_structural_params: Vec<(PlaceId, BlockParamKind)>,
     call_descriptor_base: usize,
     call_descriptor_count: usize,
+    call_copy_base: usize,
+    call_copy_words: usize,
     owned_binding_scratch_base: usize,
     owned_binding_scratch_words: usize,
     place_types: Vec<(PlaceId, StructuralTypeId)>,
@@ -249,6 +267,68 @@ fn borrowed_argument(placement: &ValuePlacement) -> Result<Register, String> {
         return Ok(Fixed(*number));
     }
     Err("Alpha borrowed argument requires a single ABI pointer register".into())
+}
+
+fn owned_argument(placement: &ValuePlacement) -> Result<OwnedArgPassing, String> {
+    match placement.locations.as_slice() {
+        [] => Ok(OwnedArgPassing::ZeroSized),
+        [
+            ValueLocation::Register {
+                register: MachineRegister::Alpha(number),
+                value_byte_offset: 0,
+                byte_size,
+            },
+        ] if ALPHA_ARGUMENT_REGISTERS.contains(number) && (1..=8).contains(byte_size) => {
+            Ok(OwnedArgPassing::DirectWord {
+                register: Fixed(*number),
+                byte_size: *byte_size,
+            })
+        }
+        [
+            ValueLocation::Indirect {
+                pointer: IndirectPointerLocation::Register(MachineRegister::Alpha(number)),
+                copy_stack_byte_offset: Some(_),
+                byte_size,
+                ..
+            },
+        ] if ALPHA_ARGUMENT_REGISTERS.contains(number) => Ok(OwnedArgPassing::IndirectCopy {
+            register: Fixed(*number),
+            byte_size: *byte_size,
+        }),
+        _ => Err(
+            "Alpha owned structural argument requires an ABI register or indirect-copy register"
+                .into(),
+        ),
+    }
+}
+
+fn alpha_result_passing(placement: Option<&ValuePlacement>) -> Result<AlphaResultPassing, String> {
+    let Some(placement) = placement else {
+        return Ok(AlphaResultPassing::NoneOrZeroSized);
+    };
+    match placement.locations.as_slice() {
+        [] => Ok(AlphaResultPassing::NoneOrZeroSized),
+        [
+            ValueLocation::Register {
+                register: MachineRegister::Alpha(0),
+                value_byte_offset: 0,
+                byte_size,
+            },
+        ] if (1..=8).contains(byte_size) => Ok(AlphaResultPassing::DirectWord {
+            byte_size: *byte_size,
+        }),
+        [
+            ValueLocation::Indirect {
+                pointer: IndirectPointerLocation::Register(MachineRegister::Alpha(0)),
+                copy_stack_byte_offset: None,
+                byte_size,
+                ..
+            },
+        ] => Ok(AlphaResultPassing::IndirectSret {
+            byte_size: *byte_size,
+        }),
+        _ => Err("invalid Alpha function calling convention".into()),
+    }
 }
 
 fn plain_scalar_type(field: &StructuralFieldDeclaration) -> Option<ClosedScalarType> {
@@ -716,24 +796,10 @@ fn resolve_structural_array_layout(
 }
 
 pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunction, String> {
-    if function
-        .structural
-        .as_ref()
-        .is_some_and(|contract| contract.result.is_some())
-    {
-        return Err("Alpha does not support structural results".into());
-    }
-    if function.call_plan.policy != CallingPolicy::Alpha
-        || function
-            .call_plan
-            .result
-            .as_ref()
-            .map(placement_register)
-            .transpose()?
-            .is_some_and(|reg| reg != RESULT)
-    {
+    if function.call_plan.policy != CallingPolicy::Alpha {
         return Err("invalid Alpha function calling convention".into());
     }
+    let result_passing = alpha_result_passing(function.call_plan.result.as_ref())?;
     let mut valid = Ok(());
     function.visit_closed_types(|kind| {
         if valid.is_ok() {
@@ -800,21 +866,44 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
     };
     if let Some(contract) = &function.structural {
         for parameter in &contract.parameters {
-            if !matches!(
-                parameter.target.access,
-                StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
-            ) || parameter.target.shape.class != ValueClass::BorrowedReference
-            {
-                return Err(format!(
-                    "Alpha does not support {:?} structural parameter {:?}",
-                    parameter.target.shape.class, parameter.target.place
-                ));
-            }
-            let reg = borrowed_argument(&parameter.target.placement)?;
-            reserve_words(parameter.target.place, WORD_BYTES as usize)?;
-            param_pointers.push(parameter.target.place);
-            if parameter.target.access == StructuralAccess::SharedBorrow {
-                readonly_param_places.push(parameter.target.place);
+            match parameter.target.access {
+                StructuralAccess::SharedBorrow
+                | StructuralAccess::MutableBorrow
+                | StructuralAccess::WriteOnlyBorrow
+                    if parameter.target.shape.class == ValueClass::BorrowedReference =>
+                {
+                    let reg = borrowed_argument(&parameter.target.placement)?;
+                    reserve_words(parameter.target.place, WORD_BYTES as usize)?;
+                    param_pointers.push(parameter.target.place);
+                    if parameter.target.access == StructuralAccess::SharedBorrow {
+                        readonly_param_places.push(parameter.target.place);
+                    }
+                    structural_param_moves.push((parameter.target.place, reg));
+                }
+                StructuralAccess::Owned if parameter.target.shape.class == ValueClass::Integer => {
+                    match owned_argument(&parameter.target.placement)? {
+                        OwnedArgPassing::ZeroSized => {
+                            reserve_words(parameter.target.place, 0)?;
+                        }
+                        OwnedArgPassing::DirectWord { register, .. } => {
+                            reserve_words(parameter.target.place, WORD_BYTES as usize)?;
+                            structural_param_moves.push((parameter.target.place, register));
+                        }
+                        OwnedArgPassing::IndirectCopy { register, .. } => {
+                            reserve_words(parameter.target.place, WORD_BYTES as usize)?;
+                            param_pointers.push(parameter.target.place);
+                            structural_param_moves.push((parameter.target.place, register));
+                        }
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "Alpha does not support {:?} ({:?}) structural parameter {:?}",
+                        parameter.target.access,
+                        parameter.target.shape.class,
+                        parameter.target.place
+                    ));
+                }
             }
             place_types.push((parameter.target.place, parameter.target.structural_type));
             register_local_structural_metadata(
@@ -828,7 +917,6 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                 &mut sum_cases,
                 &mut byte_locals,
             )?;
-            structural_param_moves.push((parameter.target.place, reg));
         }
     }
     for param in function.block_structural_parameters() {
@@ -881,6 +969,34 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
         )?;
     }
     let mut max_call_descriptors = 0usize;
+    let mut max_call_copy_words = 0usize;
+    let count_call_descriptors = |call: &LegalizedScalarCall| -> usize {
+        call.arguments
+            .iter()
+            .filter(|arg| {
+                matches!(
+                    arg,
+                    Argument::Structural { target, .. } if target.fixed_array_length.is_some()
+                )
+            })
+            .count()
+    };
+    let count_call_copy_words = |call: &LegalizedScalarCall| -> Result<usize, String> {
+        let mut total = 0usize;
+        for arg in &call.arguments {
+            if let Argument::Structural { target, .. } = arg
+                && target.access == StructuralAccess::Owned
+                && let Ok(OwnedArgPassing::IndirectCopy { byte_size, .. }) =
+                    owned_argument(&target.destination)
+            {
+                let words = (byte_size as usize).div_ceil(WORD_BYTES as usize);
+                total = total
+                    .checked_add(words)
+                    .ok_or("Alpha owned call copy scratch overflow")?;
+            }
+        }
+        Ok(total)
+    };
     for instruction in function.instructions() {
         match &instruction.kind {
             Operation::EstablishPrimitiveLocal { result, .. } => {
@@ -1067,35 +1183,37 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                 place_types.push((result.place, result.structural_type));
             }
             Operation::Call(call) => {
-                let descriptors = call
-                    .arguments
-                    .iter()
-                    .filter(|arg| {
-                        matches!(
-                            arg,
-                            Argument::Structural { target, .. }
-                                if target.fixed_array_length.is_some()
-                        )
-                    })
-                    .count();
-                max_call_descriptors = max_call_descriptors.max(descriptors);
+                if let Some(result) = &call.structural_result {
+                    let (resolver, _) = structural_geometry
+                        .as_ref()
+                        .ok_or("missing structural contract for Alpha structural call result")?;
+                    let shape = resolver.shape(result.structural_type).map_err(|err| {
+                        format!("invalid Alpha structural call result shape: {err:?}")
+                    })?;
+                    let byte_size = usize::try_from(shape.byte_size)
+                        .map_err(|_| "Alpha structural call result exceeds frame geometry")?;
+                    reserve_words(result.place, byte_size)?;
+                    place_types.push((result.place, result.structural_type));
+                    register_local_structural_metadata(
+                        result.place,
+                        result.structural_type,
+                        structural_geometry.as_ref(),
+                        &mut array_locals,
+                        &mut structural_arrays,
+                        &mut element_views,
+                        &mut record_fields,
+                        &mut sum_cases,
+                        &mut byte_locals,
+                    )?;
+                }
+                max_call_descriptors = max_call_descriptors.max(count_call_descriptors(call));
+                max_call_copy_words = max_call_copy_words.max(count_call_copy_words(call)?);
             }
             _ => {}
         }
     }
     block_structural_params.sort_unstable_by_key(|&(place, _)| place);
     let mut max_owned_binding_scratch_words = 0usize;
-    let count_call_descriptors = |call: &LegalizedScalarCall| -> usize {
-        call.arguments
-            .iter()
-            .filter(|arg| {
-                matches!(
-                    arg,
-                    Argument::Structural { target, .. } if target.fixed_array_length.is_some()
-                )
-            })
-            .count()
-    };
     let mut record_edge_bindings = |bindings: &[LegalizedStructuralBinding]| -> Result<(), String> {
         let mut owned_count = 0usize;
         let mut owned_words = 0usize;
@@ -1122,6 +1240,7 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                 for (_, cleanup) in &successor.cleanup_calls {
                     max_call_descriptors =
                         max_call_descriptors.max(count_call_descriptors(cleanup));
+                    max_call_copy_words = max_call_copy_words.max(count_call_copy_words(cleanup)?);
                 }
                 record_edge_bindings(&successor.structural_bindings)?;
             }
@@ -1134,6 +1253,8 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                     for (_, cleanup) in &successor.cleanup_calls {
                         max_call_descriptors =
                             max_call_descriptors.max(count_call_descriptors(cleanup));
+                        max_call_copy_words =
+                            max_call_copy_words.max(count_call_copy_words(cleanup)?);
                     }
                     record_edge_bindings(&successor.structural_bindings)?;
                 }
@@ -1143,6 +1264,8 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                     for (_, cleanup) in &case.cleanup_calls {
                         max_call_descriptors =
                             max_call_descriptors.max(count_call_descriptors(cleanup));
+                        max_call_copy_words =
+                            max_call_copy_words.max(count_call_copy_words(cleanup)?);
                     }
                     record_edge_bindings(&case.structural_bindings)?;
                 }
@@ -1151,10 +1274,12 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                 for (_, cleanup) in calls {
                     max_call_descriptors =
                         max_call_descriptors.max(count_call_descriptors(cleanup));
+                    max_call_copy_words = max_call_copy_words.max(count_call_copy_words(cleanup)?);
                 }
             }
             Terminator::InvokeNoNormal { call, .. } => {
                 max_call_descriptors = max_call_descriptors.max(count_call_descriptors(call));
+                max_call_copy_words = max_call_copy_words.max(count_call_copy_words(call)?);
             }
             _ => {}
         }
@@ -1170,6 +1295,20 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
     next_local_word = next_local_word
         .checked_add(max_owned_binding_scratch_words)
         .ok_or("Alpha local frame slot count overflow")?;
+    let call_copy_base = next_local_word;
+    next_local_word = next_local_word
+        .checked_add(max_call_copy_words)
+        .ok_or("Alpha local frame slot count overflow")?;
+    let sret_slot = match result_passing {
+        AlphaResultPassing::IndirectSret { .. } => {
+            let slot = next_local_word;
+            next_local_word = next_local_word
+                .checked_add(1)
+                .ok_or("Alpha local frame slot count overflow")?;
+            Some(slot)
+        }
+        AlphaResultPassing::NoneOrZeroSized | AlphaResultPassing::DirectWord { .. } => None,
+    };
     locals.sort_unstable_by_key(|&(place, _)| place);
     if locals.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err("duplicate Alpha local place establishment".into());
@@ -1186,12 +1325,16 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
     let mut selector = Selector {
         machine: function.machine,
         resolver: structural_geometry.map(|(resolver, _)| resolver),
+        result_passing,
+        sret_slot,
         locals,
         param_pointers,
         readonly_param_places,
         block_structural_params,
         call_descriptor_base,
         call_descriptor_count: max_call_descriptors,
+        call_copy_base,
+        call_copy_words: max_call_copy_words,
         owned_binding_scratch_base,
         owned_binding_scratch_words: max_owned_binding_scratch_words,
         place_types,
@@ -1208,6 +1351,12 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
         ],
         next_label: 0,
     };
+    if let Some(slot) = sret_slot {
+        selector.code.extend([
+            Instruction::LocalAddress(slot),
+            Instruction::Store(SCRATCH, RESULT),
+        ]);
+    }
     for (place, reg) in structural_param_moves {
         selector.raw_local_slot_address(place)?;
         selector.code.push(Instruction::Store(SCRATCH, reg));
@@ -1941,13 +2090,107 @@ impl<'a> Selector<'a> {
     }
 
     fn emit_return(&mut self, value: &Returned) -> Result<(), String> {
-        let result = match *value {
-            Returned::Value { value, .. } => Instruction::Mov(RESULT, Value(value)),
-            Returned::Unit => Instruction::Imm(RESULT, 0),
-            _ => return Err("Alpha cannot return a structural value".into()),
-        };
-        self.code
-            .extend([result, Instruction::LeaveFrame, Instruction::Return]);
+        match value {
+            Returned::Value { value, .. } => {
+                self.code.extend([
+                    Instruction::Mov(RESULT, Value(*value)),
+                    Instruction::LeaveFrame,
+                    Instruction::Return,
+                ]);
+            }
+            Returned::Unit => {
+                self.code.extend([
+                    Instruction::Imm(RESULT, 0),
+                    Instruction::LeaveFrame,
+                    Instruction::Return,
+                ]);
+            }
+            Returned::Structural { source } => {
+                self.emit_structural_return(source.place())?;
+            }
+            Returned::StructuralParameter { place } | Returned::SharedDescriptor { place } => {
+                self.emit_structural_return(*place)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_structural_return(&mut self, place: PlaceId) -> Result<(), String> {
+        match self.result_passing {
+            AlphaResultPassing::NoneOrZeroSized => {
+                self.code.extend([
+                    Instruction::Imm(RESULT, 0),
+                    Instruction::LeaveFrame,
+                    Instruction::Return,
+                ]);
+            }
+            AlphaResultPassing::DirectWord { byte_size } => {
+                self.local_address(place)?;
+                self.load_packed_bytes_to(RESULT, byte_size)?;
+                self.code
+                    .extend([Instruction::LeaveFrame, Instruction::Return]);
+            }
+            AlphaResultPassing::IndirectSret { byte_size } => {
+                let sret_word = self
+                    .sret_slot
+                    .ok_or("missing Alpha sret slot for indirect structural return")?;
+                self.local_address(place)?;
+                self.code.extend([
+                    Instruction::Mov(TEMP2, SCRATCH),
+                    Instruction::LocalAddress(sret_word),
+                    Instruction::Load(TEMP1, SCRATCH),
+                ]);
+                self.emit_copy_ptr_bytes(byte_size);
+                self.code.extend([
+                    Instruction::Imm(RESULT, 0),
+                    Instruction::LeaveFrame,
+                    Instruction::Return,
+                ]);
+            }
+        }
+        Ok(())
+    }
+
+    // Loads `byte_size` (0..=8) little-endian bytes from the address in `SCRATCH`
+    // into `destination`, zero-extending the upper bits without reading past
+    // `SCRATCH + byte_size`.
+    fn load_packed_bytes_to(
+        &mut self,
+        destination: Register,
+        byte_size: u32,
+    ) -> Result<(), String> {
+        match byte_size {
+            0 => {
+                self.code.push(Instruction::Imm(destination, 0));
+            }
+            1 => {
+                self.code.push(Instruction::LoadByte(destination, SCRATCH));
+            }
+            8 => {
+                self.code.push(Instruction::Load(destination, SCRATCH));
+            }
+            2..=7 => {
+                self.code.extend([
+                    Instruction::Mov(TEMP1, SCRATCH),
+                    Instruction::LoadByte(destination, TEMP1),
+                    Instruction::Imm(TEMP2, 1),
+                ]);
+                for byte in 1..byte_size {
+                    self.code.extend([
+                        Instruction::Add(TEMP1, TEMP2),
+                        Instruction::LoadByte(RIGHT_SCRATCH, TEMP1),
+                        Instruction::Imm(TEMP3, 1u64 << (byte * 8)),
+                        Instruction::Mul(RIGHT_SCRATCH, TEMP3),
+                        Instruction::Add(destination, RIGHT_SCRATCH),
+                    ]);
+                }
+            }
+            _ => {
+                return Err(format!(
+                    "Alpha direct word load supports 0..=8 bytes, got {byte_size}"
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -4422,7 +4665,7 @@ impl<'a> Selector<'a> {
             return Err("Alpha requires a direct machine call".into());
         };
         if call.suspension_crossing.is_some()
-            || call.structural_result.is_some()
+            || (result.is_some() && call.structural_result.is_some())
             || !call.claim_transfers.is_empty()
             || !call.access_bindings.is_empty()
             || call
@@ -4433,12 +4676,14 @@ impl<'a> Selector<'a> {
         {
             return Err("unsupported Alpha call contract".into());
         }
+        let call_result = alpha_result_passing(call.result_placement.as_ref())?;
         if call.arguments.len() > 256 - usize::from(FIRST_STAGING) {
             return Err("Alpha staging register bank exhausted".into());
         }
         let mut writes = Vec::with_capacity(call.arguments.len());
         let mut has_structural_args = false;
         let mut descriptor_cursor = 0usize;
+        let mut copy_cursor = 0usize;
         for (index, operand) in call.arguments.iter().enumerate() {
             let staging = Fixed(FIRST_STAGING + index as u8);
             match operand {
@@ -4454,38 +4699,23 @@ impl<'a> Selector<'a> {
                     indices,
                 } => {
                     has_structural_args = true;
-                    if !matches!(
-                        target.access,
-                        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
-                    ) || target.shape.class != ValueClass::BorrowedReference
-                        || target.opened_referent.is_some()
-                    {
+                    if target.opened_referent.is_some() {
                         return Err(format!(
-                            "Alpha cannot pass {:?} structural argument {:?}",
-                            target.shape.class, semantic.place
+                            "Alpha does not support opened-referent structural argument {:?}",
+                            semantic.place
                         ));
                     }
-                    if target.access == StructuralAccess::MutableBorrow
-                        && self
-                            .readonly_param_places
-                            .binary_search(&semantic.place)
-                            .is_ok()
-                    {
-                        return Err(
-                            "Alpha cannot pass a shared parameter as a mutable borrow".into()
-                        );
-                    }
-                    let destination = borrowed_argument(&target.destination)?;
-                    if !semantic.path.is_empty() || !indices.is_empty() {
-                        self.resolve_local_path(semantic.place, &semantic.path, indices)?;
-                    } else {
-                        self.local_address(semantic.place)?;
-                        let deref_reference =
-                            self.place_type(semantic.place)
+                    let resolve_arg_address = |selector: &mut Self| -> Result<(), String> {
+                        if !semantic.path.is_empty() || !indices.is_empty() {
+                            selector.resolve_local_path(semantic.place, &semantic.path, indices)?;
+                        } else {
+                            selector.local_address(semantic.place)?;
+                            let deref_reference = selector
+                                .place_type(semantic.place)
                                 .ok()
                                 .is_some_and(|root_type| {
                                     root_type != target.structural_type
-                                        && self.resolver.as_ref().is_some_and(|resolver| {
+                                        && selector.resolver.as_ref().is_some_and(|resolver| {
                                             resolver.declaration(root_type).ok().is_some_and(
                                                 |decl| {
                                                     matches!(
@@ -4496,44 +4726,122 @@ impl<'a> Selector<'a> {
                                             )
                                         })
                                 });
-                        if deref_reference {
-                            self.code.push(Instruction::Load(SCRATCH, SCRATCH));
+                            if deref_reference {
+                                selector.code.push(Instruction::Load(SCRATCH, SCRATCH));
+                            }
+                            if target.source_byte_offset != 0 {
+                                selector.code.extend([
+                                    Instruction::Imm(
+                                        RIGHT_SCRATCH,
+                                        u64::from(target.source_byte_offset),
+                                    ),
+                                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                                ]);
+                            }
                         }
-                        if target.source_byte_offset != 0 {
-                            self.code.extend([
-                                Instruction::Imm(
-                                    RIGHT_SCRATCH,
-                                    u64::from(target.source_byte_offset),
-                                ),
-                                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                            ]);
+                        Ok(())
+                    };
+                    match target.access {
+                        StructuralAccess::Owned if target.shape.class == ValueClass::Integer => {
+                            match owned_argument(&target.destination)? {
+                                OwnedArgPassing::ZeroSized => {}
+                                OwnedArgPassing::DirectWord {
+                                    register,
+                                    byte_size,
+                                } => {
+                                    resolve_arg_address(self)?;
+                                    self.load_packed_bytes_to(staging, byte_size)?;
+                                    writes.push(Instruction::Mov(register, staging));
+                                }
+                                OwnedArgPassing::IndirectCopy {
+                                    register,
+                                    byte_size,
+                                } => {
+                                    let words = (byte_size as usize).div_ceil(WORD_BYTES as usize);
+                                    if copy_cursor + words > self.call_copy_words {
+                                        return Err(
+                                            "Alpha owned call copy scratch bank exhausted".into()
+                                        );
+                                    }
+                                    let slot_word = self.call_copy_base + copy_cursor;
+                                    copy_cursor += words;
+                                    resolve_arg_address(self)?;
+                                    self.code.extend([
+                                        Instruction::Mov(TEMP2, SCRATCH),
+                                        Instruction::LocalAddress(slot_word),
+                                        Instruction::Mov(TEMP1, SCRATCH),
+                                    ]);
+                                    self.emit_copy_ptr_bytes(byte_size);
+                                    self.code.extend([
+                                        Instruction::LocalAddress(slot_word),
+                                        Instruction::Mov(staging, SCRATCH),
+                                    ]);
+                                    writes.push(Instruction::Mov(register, staging));
+                                }
+                            }
+                        }
+                        StructuralAccess::SharedBorrow
+                        | StructuralAccess::MutableBorrow
+                        | StructuralAccess::WriteOnlyBorrow
+                            if target.shape.class == ValueClass::BorrowedReference =>
+                        {
+                            if matches!(
+                                target.access,
+                                StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+                            ) && self
+                                .readonly_param_places
+                                .binary_search(&semantic.place)
+                                .is_ok()
+                            {
+                                return Err(
+                                    "Alpha cannot pass a shared parameter as a mutable borrow"
+                                        .into(),
+                                );
+                            }
+                            let destination = borrowed_argument(&target.destination)?;
+                            resolve_arg_address(self)?;
+                            if let Some(length) = target.fixed_array_length {
+                                if descriptor_cursor >= self.call_descriptor_count {
+                                    return Err(
+                                        "Alpha call descriptor scratch bank exhausted".into()
+                                    );
+                                }
+                                let slot_word = self.call_descriptor_base + descriptor_cursor * 2;
+                                descriptor_cursor += 1;
+                                self.code.extend([
+                                    Instruction::Mov(TEMP1, SCRATCH),
+                                    Instruction::LocalAddress(slot_word),
+                                    Instruction::Store(SCRATCH, TEMP1),
+                                    Instruction::Mov(TEMP2, SCRATCH),
+                                    Instruction::Add(TEMP2, STRIDE),
+                                    Instruction::Imm(AUXILIARY, length),
+                                    Instruction::Store(TEMP2, AUXILIARY),
+                                ]);
+                            }
+                            self.code.push(Instruction::Mov(staging, SCRATCH));
+                            writes.push(Instruction::Mov(destination, staging));
+                        }
+                        _ => {
+                            return Err(format!(
+                                "Alpha cannot pass {:?} ({:?}) structural argument {:?}",
+                                target.access, target.shape.class, semantic.place
+                            ));
                         }
                     }
-                    if let Some(length) = target.fixed_array_length {
-                        if descriptor_cursor >= self.call_descriptor_count {
-                            return Err("Alpha call descriptor scratch bank exhausted".into());
-                        }
-                        let slot_word = self.call_descriptor_base + descriptor_cursor * 2;
-                        descriptor_cursor += 1;
-                        self.code.extend([
-                            Instruction::Mov(TEMP1, SCRATCH),
-                            Instruction::LocalAddress(slot_word),
-                            Instruction::Store(SCRATCH, TEMP1),
-                            Instruction::Mov(TEMP2, SCRATCH),
-                            Instruction::Add(TEMP2, STRIDE),
-                            Instruction::Imm(AUXILIARY, length),
-                            Instruction::Store(TEMP2, AUXILIARY),
-                        ]);
-                    }
-                    self.code.push(Instruction::Mov(staging, SCRATCH));
-                    writes.push(Instruction::Mov(destination, staging));
                 }
             }
         }
         self.code.extend(writes);
+        if let Some(structural_result) = &call.structural_result
+            && matches!(call_result, AlphaResultPassing::IndirectSret { .. })
+        {
+            self.local_address(structural_result.place)?;
+            self.code.push(Instruction::Mov(RESULT, SCRATCH));
+        }
         // Never tear down the caller frame before a call carrying borrowed
-        // pointers into caller-owned locals or materialized view descriptors.
+        // pointers, caller-owned indirect argument copies, or structural results.
         let tail = !has_structural_args
+            && call.structural_result.is_none()
             && match next {
                 Some(Terminator::Return(returned)) => match returned.value {
                     Returned::Value { value, .. } => result == Some(value),
@@ -4551,6 +4859,11 @@ impl<'a> Selector<'a> {
             self.code.push(Instruction::Call(Label::Function(callee)));
             if let Some(value) = result {
                 self.code.push(Instruction::Mov(Value(value), RESULT));
+            } else if let Some(structural_result) = &call.structural_result
+                && matches!(call_result, AlphaResultPassing::DirectWord { .. })
+            {
+                self.local_address(structural_result.place)?;
+                self.code.push(Instruction::Store(SCRATCH, RESULT));
             }
         }
         Ok(())

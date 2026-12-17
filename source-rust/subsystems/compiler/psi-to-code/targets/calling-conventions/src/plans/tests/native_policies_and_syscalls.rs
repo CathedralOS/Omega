@@ -437,8 +437,57 @@ fn alpha_uses_a_bounded_bank_of_word_arguments_and_one_result() {
         [ValueLocation::register(MachineRegister::Alpha(0), 0, 8)]
     );
     assert!(evaluate_call_plan(CallingPolicy::Alpha, &integer_signature(9)).is_err());
-    let wide = call_signature(vec![ValueShape::integer(16, 8)], None);
-    assert!(evaluate_call_plan(CallingPolicy::Alpha, &wide).is_err());
+    let float_sig = call_signature(vec![ValueShape::float(8)], None);
+    assert!(evaluate_call_plan(CallingPolicy::Alpha, &float_sig).is_err());
+
+    let aggregate = call_signature(
+        vec![
+            ValueShape::integer(16, 8),
+            ValueShape::integer(24, 16),
+            ValueShape::integer(4, 4),
+        ],
+        Some(ValueShape::integer(24, 8)),
+    );
+    let agg_plan = evaluate_call_plan(CallingPolicy::Alpha, &aggregate).unwrap();
+    assert_eq!(
+        agg_plan.parameters[0].locations,
+        [ValueLocation::Indirect {
+            pointer: IndirectPointerLocation::Register(MachineRegister::Alpha(16)),
+            copy_stack_byte_offset: Some(0),
+            byte_size: 16,
+            alignment: 8,
+        }]
+    );
+    assert_eq!(
+        agg_plan.parameters[1].locations,
+        [ValueLocation::Indirect {
+            pointer: IndirectPointerLocation::Register(MachineRegister::Alpha(17)),
+            copy_stack_byte_offset: Some(16),
+            byte_size: 24,
+            alignment: 16,
+        }]
+    );
+    assert_eq!(
+        agg_plan.parameters[2].locations,
+        [ValueLocation::register(MachineRegister::Alpha(18), 0, 4)]
+    );
+    assert_eq!(
+        agg_plan.result.as_ref().unwrap().locations,
+        [ValueLocation::Indirect {
+            pointer: IndirectPointerLocation::Register(MachineRegister::Alpha(0)),
+            copy_stack_byte_offset: None,
+            byte_size: 24,
+            alignment: 8,
+        }]
+    );
+    let mut bad_sret = agg_plan;
+    bad_sret.result.as_mut().unwrap().locations[0] = ValueLocation::Indirect {
+        pointer: IndirectPointerLocation::Register(MachineRegister::Alpha(16)),
+        copy_stack_byte_offset: None,
+        byte_size: 24,
+        alignment: 8,
+    };
+    assert!(validate_call_plan(&bad_sret, &aggregate).is_err());
 
     let borrowed = call_signature(
         vec![

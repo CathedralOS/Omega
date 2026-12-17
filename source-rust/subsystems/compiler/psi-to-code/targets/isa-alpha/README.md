@@ -35,12 +35,16 @@ then runs the same stage sequence as x86-64 and AArch64.
 ## Calling convention
 
 The [Alpha calling convention](../calling-conventions/src/lib.rs) assigns up
-to eight scalar or borrowed-reference arguments to R16 through R23. Those
-registers are volatile. The callee saves and restores any registers it uses in
-R24 through R31. R0 carries the result. R1 points just past the frame and R2
-holds the word stride. The frame grows up from the seed's initial stack pointer
-while return addresses grow down. Parallel copies use temporary registers
-starting at R128.
+to eight scalar, borrowed-reference, or owned structural arguments to R16
+through R23. Owned structural values up to 8 bytes pass directly in one
+register; larger owned structural values pass indirectly via a pointer to a
+caller-staged copy slot. Those registers are volatile. The callee saves and
+restores any registers it uses in R24 through R31. R0 carries scalar and
+direct (up to 8-byte) structural results, and carries the caller-supplied sret
+pointer for indirect (greater than 8-byte) structural results. R1 points just
+past the frame and R2 holds the word stride. The frame grows up from the seed's
+initial stack pointer while return addresses grow down. Parallel copies use
+temporary registers starting at R128.
 
 ## Current coverage
 
@@ -57,10 +61,14 @@ structural element views (`ElementViewFixedArray`, `EstablishElementView`,
 `ElementViewWrite`), local references (`EstablishReference`,
 `ReleaseReference`, including `Referent` dereferencing), projected paths
 (`Field`, `Case`, `FixedIndex`, `RuntimeIndex`, and `Referent` across scalar
-reads/stores, field reads/stores, leaf copies, structural stores, and borrowed
-call arguments), borrowed structural function parameters (`@T`, `@mutable T`, `@[T]`,
+reads/stores, field reads/stores, leaf copies, structural stores, and call
+arguments), borrowed structural function parameters (`@T`, `@mutable T`, `@[T]`,
 `@mutable [T]`, `@[u8]`, `@mutable [u8]`, including fixed-array view descriptor
-staging and caller-frame preservation), owned and borrowed structural block
+staging and caller-frame preservation), owned structural function parameters
+(zero-sized, direct up to 8 bytes, and indirect caller-copy above 8 bytes) and
+structural function results (zero-sized, direct in `R0` up to 8 bytes, and
+indirect `R0` sret above 8 bytes, including records, sums, references, and
+borrowed view descriptors), owned and borrowed structural block
 parameters and edge/case `structural_bindings` (with cycle-safe parallel
 staging), local and borrowed records (establish, read, and store across
 packed/authored 1/2/4/8-byte scalar fields and nested structural fields), local
@@ -75,9 +83,8 @@ views), bounded owned byte buffers, and byte subslices (`length`, `read`,
 `NonEmpty`/`NoNul`/`AsciiOnly`/`ValidUtf8` predicates), built-in hosted byte
 output via Alpha `WRITE` (`0x12`), control flow, direct calls, edge and return
 cleanup calls, no-normal calls, empty-type elimination, returns and traps.
-Owned structural function parameters, structural results, borrowed scalar
-references, foreign or indirect calls, and runtime services remain unsupported.
-A full compiler build requires more than this subset.
+Borrowed scalar references, foreign or indirect calls, and runtime services
+remain unsupported. A full compiler build requires more than this subset.
 
 The [execution tests](../../../../../application/tests/commands/checks/alpha_execution.rs)
 run the same programs through Psi, the native host, the reference machine and

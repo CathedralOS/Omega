@@ -8,12 +8,16 @@ fn selector() -> Selector<'static> {
     Selector {
         machine: MachineId::new(1).unwrap(),
         resolver: None,
+        result_passing: AlphaResultPassing::NoneOrZeroSized,
+        sret_slot: None,
         locals: vec![],
         param_pointers: vec![],
         readonly_param_places: vec![],
         block_structural_params: vec![],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
+        call_copy_base: 0,
+        call_copy_words: 0,
         owned_binding_scratch_base: 0,
         owned_binding_scratch_words: 0,
         place_types: vec![],
@@ -1226,7 +1230,7 @@ fn local_scalar_arrays_round_trip_signed_and_unsigned_widths_and_edge_cleanups()
             obligation: ob,
         }];
         sel_rw
-            .store_local_scalar_array(place, &rt_path, &[rt_op.clone()], v(5), 0, byte_size)
+            .store_local_scalar_array(place, &rt_path, &[rt_op], v(5), 0, byte_size)
             .unwrap();
         sel_rw
             .read_local_scalar_array(place, &rt_path, &[rt_op], v(6))
@@ -2781,12 +2785,16 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     let mut sel = Selector {
         machine: MachineId::new(1).unwrap(),
         resolver: Some(StructuralLayoutResolver::new(&rows).unwrap()),
+        result_passing: AlphaResultPassing::NoneOrZeroSized,
+        sret_slot: None,
         locals: vec![(p(1), 0), (p(2), 1), (p(3), 3), (p(4), 5)],
         param_pointers: vec![],
         readonly_param_places: vec![],
         block_structural_params: vec![],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
+        call_copy_base: 0,
+        call_copy_words: 0,
         owned_binding_scratch_base: 0,
         owned_binding_scratch_words: 0,
         place_types: vec![
@@ -2886,6 +2894,8 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     let mut sel_proj = Selector {
         machine: MachineId::new(1).unwrap(),
         resolver: Some(StructuralLayoutResolver::new(&rows).unwrap()),
+        result_passing: AlphaResultPassing::NoneOrZeroSized,
+        sret_slot: None,
         locals: vec![
             (p(1), 0),
             (p(2), 2),
@@ -2899,6 +2909,8 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         block_structural_params: vec![],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
+        call_copy_base: 0,
+        call_copy_words: 0,
         owned_binding_scratch_base: 0,
         owned_binding_scratch_words: 0,
         place_types: vec![
@@ -3046,6 +3058,8 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     let mut sel_param = Selector {
         machine: MachineId::new(1).unwrap(),
         resolver: Some(view_resolver),
+        result_passing: AlphaResultPassing::NoneOrZeroSized,
+        sret_slot: None,
         locals: vec![
             (p(1), 0),
             (p(2), 2),
@@ -3059,6 +3073,8 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         block_structural_params: vec![],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
+        call_copy_base: 0,
+        call_copy_words: 0,
         owned_binding_scratch_base: 0,
         owned_binding_scratch_words: 0,
         place_types: vec![
@@ -3263,6 +3279,8 @@ fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
     let mut sel = Selector {
         machine: MachineId::new(1).unwrap(),
         resolver: Some(resolver),
+        result_passing: AlphaResultPassing::NoneOrZeroSized,
+        sret_slot: None,
         locals: vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 5), (p(5), 6)],
         param_pointers: vec![p(3), p(4), p(5)],
         readonly_param_places: vec![p(3)],
@@ -3293,6 +3311,8 @@ fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
         ],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
+        call_copy_base: 0,
+        call_copy_words: 0,
         owned_binding_scratch_base: 7,
         owned_binding_scratch_words: 4,
         place_types: vec![
@@ -3413,4 +3433,92 @@ fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
         eval_selected_with_locals(&sel.code, &inputs, v(8), 12).unwrap(),
         44
     );
+}
+
+#[test]
+fn alpha_owned_passing_and_packed_byte_loads_execute_on_alpha_vm() {
+    use calling_conventions::{
+        CallSignature, CallingPolicy, MachineRegister, ValueShape, evaluate_call_plan,
+    };
+
+    let plan = evaluate_call_plan(
+        CallingPolicy::Alpha,
+        &CallSignature {
+            parameters: vec![
+                ValueShape::integer(0, 1),
+                ValueShape::integer(5, 4),
+                ValueShape::integer(24, 8),
+            ],
+            result: Some(ValueShape::integer(24, 8)),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        owned_argument(&plan.parameters[0]).unwrap(),
+        OwnedArgPassing::ZeroSized
+    );
+    assert_eq!(
+        owned_argument(&plan.parameters[1]).unwrap(),
+        OwnedArgPassing::DirectWord {
+            register: Fixed(16),
+            byte_size: 5,
+        }
+    );
+    assert_eq!(
+        owned_argument(&plan.parameters[2]).unwrap(),
+        OwnedArgPassing::IndirectCopy {
+            register: Fixed(17),
+            byte_size: 24,
+        }
+    );
+    assert_eq!(
+        alpha_result_passing(plan.result.as_ref()).unwrap(),
+        AlphaResultPassing::IndirectSret { byte_size: 24 }
+    );
+    let direct_plan = evaluate_call_plan(
+        CallingPolicy::Alpha,
+        &CallSignature {
+            parameters: vec![],
+            result: Some(ValueShape::integer(6, 2)),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        alpha_result_passing(direct_plan.result.as_ref()).unwrap(),
+        AlphaResultPassing::DirectWord { byte_size: 6 }
+    );
+    // Reject forged non-R0 indirect result placement.
+    let mut forged = plan.result.clone().unwrap();
+    forged.locations[0] = ValueLocation::Indirect {
+        pointer: IndirectPointerLocation::Register(MachineRegister::Alpha(16)),
+        copy_stack_byte_offset: None,
+        byte_size: 24,
+        alignment: 8,
+    };
+    assert!(alpha_result_passing(Some(&forged)).is_err());
+
+    // Execute load_packed_bytes_to for every byte width 0..=8 from a word containing 0x8877665544332211.
+    let v = |id: u64| ValueId::new(id).unwrap();
+    for width in 0u32..=8 {
+        let mut sel = selector();
+        sel.code.extend([
+            Instruction::LocalAddress(0),
+            Instruction::Imm(TEMP1, 0x8877_6655_4433_2211),
+            Instruction::Store(SCRATCH, TEMP1),
+            Instruction::LocalAddress(0),
+        ]);
+        sel.load_packed_bytes_to(RESULT, width).unwrap();
+        sel.code.push(Instruction::Mov(Value(v(1)), RESULT));
+        let expected = if width == 8 {
+            0x8877_6655_4433_2211
+        } else {
+            0x8877_6655_4433_2211 & ((1u64 << (width * 8)) - 1)
+        };
+        assert_eq!(
+            eval_selected_with_locals(&sel.code, &[(v(1), 0)], v(1), 1).unwrap(),
+            expected,
+            "packed load width {width}"
+        );
+    }
+    assert!(selector().load_packed_bytes_to(RESULT, 9).is_err());
 }

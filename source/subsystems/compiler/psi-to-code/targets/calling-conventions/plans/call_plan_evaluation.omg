@@ -973,7 +973,7 @@ public machine validate_call_plan_structure(
         transition {
             index >= locs.length -> true,
             locs[index].kind == |voc|::LOC_REGISTER && !|voc|::reg_eq(locs[index].register, |na|::reg_alpha(expected)) -> false,
-            locs[index].kind == |voc|::LOC_INDIRECT && (!allow_stack || locs[index].pointer_kind != |voc|::INDIR_PTR_REGISTER || !|voc|::reg_eq(locs[index].register, |na|::reg_alpha(expected))) ->
+            locs[index].kind == |voc|::LOC_INDIRECT && (locs[index].pointer_kind != |voc|::INDIR_PTR_REGISTER || !|voc|::reg_eq(locs[index].register, |na|::reg_alpha(expected)) || (!allow_stack && locs[index].has_copy_stack_offset)) ->
                 false,
             locs[index].kind != |voc|::LOC_REGISTER && locs[index].kind != |voc|::LOC_INDIRECT && !allow_stack -> false,
             _ -> alpha_locations_match(locs, expected, allow_stack, index + 1)
@@ -3061,49 +3061,59 @@ machine eval_alpha(
         n > |alpha|::ARGUMENT_COUNT -> fail_summary(PLAN_ERR_ALPHA_ARGUMENT_COUNT, policy),
         n > locations.length || (has_result && n == locations.length) || clobbers.length < |alpha|::CALLER_SAVED_COUNT ->
             fail_summary(PLAN_ERR_BUFFER_OVERFLOW, policy),
-        (has_result && !is_word(result_shape)) || !put_arguments(params, placements, locations, 0) -> fail_summary(PLAN_ERR_ALPHA_WORD, policy),
+        (has_result && !is_value(result_shape)) || !put_arguments(params, placements, locations, 0) -> fail_summary(PLAN_ERR_ALPHA_WORD, policy),
         _ -> {
-            let count: u64 = |voc|::policy_ordinary_clobbers(policy, clobbers);
-            mutable result_ref: |pi|::PlacementRef = empty_placement(|voc|::shape_integer(0, 1), n);
-            match has_result && n < locations.length {
-                true -> {
-                    locations[n] = |voc|::loc_register(|na|::reg_alpha(|alpha|::RESULT), 0, result_shape.byte_size);
-                    result_ref = |pi|::PlacementRef {
-                        shape: result_shape,
-                        locations: |pi|::SliceRange { start: n, end: n + 1 }
+            let cerr: u8 = reserve_indirect_copies(placements, n, locations, 0u32, false, |alpha|::STACK_ALIGNMENT);
+            transition cerr != PLAN_OK {
+                true -> fail_summary(cerr, policy),
+                _ -> {
+                    let count: u64 = |voc|::policy_ordinary_clobbers(policy, clobbers);
+                    mutable result_ref: |pi|::PlacementRef = empty_placement(|voc|::shape_integer(0, 1), n);
+                    match has_result && n < locations.length {
+                        true -> {
+                            let res_reg: |na|::MachineRegister = |na|::reg_alpha(|alpha|::RESULT);
+                            locations[n] = match result_shape.byte_size > 8u32 {
+                                true -> |voc|::loc_indirect_register(res_reg, false, 0u32, result_shape.byte_size, result_shape.alignment),
+                                false -> |voc|::loc_register(res_reg, 0, result_shape.byte_size)
+                            };
+                            result_ref = |pi|::PlacementRef {
+                                shape: result_shape,
+                                locations: |pi|::SliceRange { start: n, end: n + 1 }
+                            };
+                        },
+                        false -> {}
                     };
-                },
-                false -> {}
-            };
-            CallPlanSummary {
-                error: PLAN_OK,
-                policy: policy,
-                param_count: n,
-                loc_count: result_ref.locations.end,
-                has_result: has_result,
-                result: result_ref,
-                clobber_count: count,
-                stack_alignment: |alpha|::STACK_ALIGNMENT,
-                shadow_bytes: 0,
-                entry_control: |voc|::EntryControl {
-                    kind: |voc|::ENTRY_CTRL_CALL_RETURN,
-                    number_register: |na|::reg_alpha(0),
-                    immediate: 0
+                    CallPlanSummary {
+                        error: PLAN_OK,
+                        policy: policy,
+                        param_count: n,
+                        loc_count: result_ref.locations.end,
+                        has_result: has_result,
+                        result: result_ref,
+                        clobber_count: count,
+                        stack_alignment: |alpha|::STACK_ALIGNMENT,
+                        shadow_bytes: 0,
+                        entry_control: |voc|::EntryControl {
+                            kind: |voc|::ENTRY_CTRL_CALL_RETURN,
+                            number_register: |na|::reg_alpha(0),
+                            immediate: 0
+                        }
+                    }
                 }
             }
         }
     }
 
-    machine is_word(
+    machine is_value(
         shape: |voc|::ValueShape
     ) -> bool {
-        shape.class_kind == |voc|::VAL_CLASS_INTEGER && shape.byte_size <= 8
+        shape.class_kind == |voc|::VAL_CLASS_INTEGER
     }
 
     machine is_argument(
         shape: |voc|::ValueShape
     ) -> bool {
-        is_word(shape) || borrowed_class(shape.class_kind)
+        is_value(shape) || borrowed_class(shape.class_kind)
     }
 
     machine put_arguments(
@@ -3121,7 +3131,7 @@ machine eval_alpha(
             !is_argument(shapes[index]) -> false,
             _ -> {
                 let reg: |na|::MachineRegister = bank_int_reg(|voc|::POLICY_ALPHA, index);
-                locs[index] = match borrowed_class(shapes[index].class_kind) {
+                locs[index] = match borrowed_class(shapes[index].class_kind) || shapes[index].byte_size > 8u32 {
                     true -> |voc|::loc_indirect_register(reg, false, 0u32, shapes[index].byte_size, shapes[index].alignment),
                     false -> |voc|::loc_register(reg, 0, shapes[index].byte_size)
                 };
