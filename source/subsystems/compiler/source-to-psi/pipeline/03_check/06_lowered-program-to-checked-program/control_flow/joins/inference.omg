@@ -653,3 +653,377 @@ public machine collect_block_dominating_rows(
     };
     copy_op_rows_step(0u64, op_limit, op_rows, out_rows, after_entries)
 }
+
+// -----------------------------------------------------------------------------
+// 1:1 port of `DominanceRowIndex` lazy flat FIFO intrusive u32 block-entry lists
+// and flat CSR operation / edge-dominator row collection across the dominator chain.
+// -----------------------------------------------------------------------------
+
+public const EMPTY_ENTRY_NODE_U32: u32 = 4294967295u32;
+public const NO_DOMINATOR_U32: u32 = 4294967295u32;
+
+public data BlockEntryRowNode [copy] {
+    row_index: u32;
+    next_node: u32;
+}
+
+public data BlockOpRowU32 [copy] {
+    op_position: u32;
+    row_index: u32;
+}
+
+public data DominanceCollectResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine init_block_entry_heads_step(
+    slot: u64,
+    block_count: u64,
+    block_entry_head: @mutable [u32],
+    block_entry_tail: @mutable [u32]
+)
+    requires block_count <= block_entry_head.length
+    requires block_count <= block_entry_tail.length
+    requires slot <= block_count
+    terminates by block_count - slot
+{
+    transition slot == block_count {
+        true -> {},
+        false -> {
+            block_entry_head[slot] = EMPTY_ENTRY_NODE_U32;
+            block_entry_tail[slot] = EMPTY_ENTRY_NODE_U32;
+            init_block_entry_heads_step(slot + 1u64, block_count, block_entry_head, block_entry_tail)
+        }
+    }
+}
+
+public machine init_block_entry_heads(
+    block_count: u64,
+    block_entry_head: @mutable [u32],
+    block_entry_tail: @mutable [u32]
+) -> bool {
+    match block_count <= block_entry_head.length && block_count <= block_entry_tail.length {
+        false -> false,
+        true -> {
+            init_block_entry_heads_step(0u64, block_count, block_entry_head, block_entry_tail);
+            true
+        }
+    }
+}
+
+public machine push_block_entry_intrusive(
+    block_count: u64,
+    block_slot: u64,
+    row_index: u32,
+    block_entry_head: @mutable [u32],
+    block_entry_tail: @mutable [u32],
+    block_entry_nodes: @mutable [BlockEntryRowNode],
+    node_count: u64
+) -> DominanceCollectResult
+    requires node_count <= block_entry_nodes.length
+    ensures result.count <= block_entry_nodes.length
+{
+    match block_count <= block_entry_head.length && block_count <= block_entry_tail.length && block_slot < block_count && node_count < block_entry_nodes.length
+            && node_count < 4294967295u64 {
+        false -> DominanceCollectResult { ok: false, count: node_count },
+        true -> {
+            let node_idx: u32 = node_count as u32;
+            let tail: u32 = block_entry_tail[block_slot];
+            match tail == EMPTY_ENTRY_NODE_U32 {
+                true -> {
+                    block_entry_nodes[node_count] = BlockEntryRowNode { row_index: row_index, next_node: EMPTY_ENTRY_NODE_U32 };
+                    block_entry_head[block_slot] = node_idx;
+                    block_entry_tail[block_slot] = node_idx;
+                    DominanceCollectResult { ok: true, count: node_count + 1u64 }
+                },
+                false -> {
+                    let tail_u64: u64 = tail as u64;
+                    match tail_u64 < node_count {
+                        false -> DominanceCollectResult { ok: false, count: node_count },
+                        true -> {
+                            block_entry_nodes[node_count] = BlockEntryRowNode { row_index: row_index, next_node: EMPTY_ENTRY_NODE_U32 };
+                            let prev_row: u32 = block_entry_nodes[tail_u64].row_index;
+                            block_entry_nodes[tail_u64] = BlockEntryRowNode { row_index: prev_row, next_node: node_idx };
+                            block_entry_tail[block_slot] = node_idx;
+                            DominanceCollectResult { ok: true, count: node_count + 1u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_intrusive_entry_list_step(
+    node: u32,
+    node_count: u64,
+    steps_remaining: u64,
+    block_entry_nodes: @[BlockEntryRowNode],
+    out_rows: @mutable [u32],
+    out_len: u64
+) -> DominanceCollectResult
+    requires node_count <= block_entry_nodes.length
+    requires out_len <= out_rows.length
+    ensures result.count <= out_rows.length
+    terminates by steps_remaining
+{
+    transition node == EMPTY_ENTRY_NODE_U32 {
+        true -> DominanceCollectResult { ok: true, count: out_len },
+        false ->
+            match steps_remaining == 0u64 {
+                true -> DominanceCollectResult { ok: false, count: out_len },
+                false -> {
+                    let node_u64: u64 = node as u64;
+                    match node_u64 < node_count && out_len < out_rows.length {
+                        false -> DominanceCollectResult { ok: false, count: out_len },
+                        true -> {
+                            let entry_node: BlockEntryRowNode = block_entry_nodes[node_u64];
+                            out_rows[out_len] = entry_node.row_index;
+                            collect_intrusive_entry_list_step(
+                                entry_node.next_node,
+                                node_count,
+                                steps_remaining - 1u64,
+                                block_entry_nodes,
+                                out_rows,
+                                out_len + 1u64
+                            )
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine partition_op_rows_u32_step(
+    low_index: u64,
+    high_index: u64,
+    op_rows: @[BlockOpRowU32],
+    used_position: u32,
+    steps_remaining: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= op_rows.length
+    ensures low_index <= result && result <= high_index
+    ensures result <= op_rows.length
+    terminates by steps_remaining
+{
+    transition low_index == high_index || steps_remaining == 0u64 {
+        true -> low_index,
+        false -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            match low_index <= mid_index && mid_index < high_index {
+                false -> low_index,
+                true ->
+                    match op_rows[mid_index].op_position <= used_position {
+                        true -> partition_op_rows_u32_step(mid_index + 1u64, high_index, op_rows, used_position, steps_remaining - 1u64),
+                        false -> partition_op_rows_u32_step(low_index, mid_index, op_rows, used_position, steps_remaining - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine copy_op_rows_u32_range_step(
+    cursor: u64,
+    limit: u64,
+    op_rows: @[BlockOpRowU32],
+    out_rows: @mutable [u32],
+    out_len: u64
+) -> DominanceCollectResult
+    requires limit <= op_rows.length
+    requires cursor <= limit
+    requires out_len <= out_rows.length
+    ensures result.count <= out_rows.length
+    terminates by limit - cursor
+{
+    transition cursor == limit {
+        true -> DominanceCollectResult { ok: true, count: out_len },
+        false ->
+            match out_len < out_rows.length {
+                false -> DominanceCollectResult { ok: false, count: out_len },
+                true -> {
+                    out_rows[out_len] = op_rows[cursor].row_index;
+                    copy_op_rows_u32_range_step(cursor + 1u64, limit, op_rows, out_rows, out_len + 1u64)
+                }
+            }
+    }
+}
+
+machine copy_u32_range_step(
+    cursor: u64,
+    limit: u64,
+    entries: @[u32],
+    out_rows: @mutable [u32],
+    out_len: u64
+) -> DominanceCollectResult
+    requires limit <= entries.length
+    requires cursor <= limit
+    requires out_len <= out_rows.length
+    ensures result.count <= out_rows.length
+    terminates by limit - cursor
+{
+    transition cursor == limit {
+        true -> DominanceCollectResult { ok: true, count: out_len },
+        false ->
+            match out_len < out_rows.length {
+                false -> DominanceCollectResult { ok: false, count: out_len },
+                true -> {
+                    out_rows[out_len] = entries[cursor];
+                    copy_u32_range_step(cursor + 1u64, limit, entries, out_rows, out_len + 1u64)
+                }
+            }
+    }
+}
+
+machine collect_dominating_chain_step(
+    cur_block: u32,
+    used_block: u32,
+    used_position: u32,
+    block_count: u64,
+    steps_remaining: u64,
+    idom: @[u32],
+    block_entry_head: @[u32],
+    block_entry_nodes: @[BlockEntryRowNode],
+    node_count: u64,
+    block_row_offsets: @[u32],
+    block_row_entries: @[BlockOpRowU32],
+    edge_target_row_offsets: @[u32],
+    edge_target_row_entries: @[u32],
+    out_rows: @mutable [u32],
+    out_len: u64
+) -> DominanceCollectResult
+    requires block_count < 18446744073709551615u64
+    requires block_count <= idom.length
+    requires block_entry_head.length == 0u64 || block_count <= block_entry_head.length
+    requires node_count <= block_entry_nodes.length
+    requires block_count + 1u64 <= block_row_offsets.length
+    requires block_count + 1u64 <= edge_target_row_offsets.length
+    requires out_len <= out_rows.length
+    ensures result.count <= out_rows.length
+    terminates by steps_remaining
+{
+    transition cur_block == NO_DOMINATOR_U32 {
+        true -> DominanceCollectResult { ok: true, count: out_len },
+        false ->
+            match steps_remaining == 0u64 {
+                true -> DominanceCollectResult { ok: false, count: out_len },
+                false -> {
+                    let slot: u64 = cur_block as u64;
+                    match slot < block_count {
+                        false -> DominanceCollectResult { ok: false, count: out_len },
+                        true -> {
+                            let after_entry: DominanceCollectResult = match block_entry_head.length == 0u64 {
+                                true -> DominanceCollectResult { ok: true, count: out_len },
+                                false -> collect_intrusive_entry_list_step(block_entry_head[slot], node_count, node_count, block_entry_nodes, out_rows, out_len)
+                            };
+                            match after_entry.ok {
+                                false -> after_entry,
+                                true -> {
+                                    let row_start: u64 = block_row_offsets[slot] as u64;
+                                    let row_end: u64 = block_row_offsets[slot + 1u64] as u64;
+                                    match row_start <= row_end && row_end <= block_row_entries.length {
+                                        false -> DominanceCollectResult { ok: false, count: after_entry.count },
+                                        true -> {
+                                            let op_limit: u64 = match cur_block == used_block {
+                                                true -> partition_op_rows_u32_step(row_start, row_end, block_row_entries, used_position, row_end - row_start),
+                                                false -> row_end
+                                            };
+                                            let after_ops: DominanceCollectResult = copy_op_rows_u32_range_step(
+                                                row_start,
+                                                op_limit,
+                                                block_row_entries,
+                                                out_rows,
+                                                after_entry.count
+                                            );
+                                            match after_ops.ok {
+                                                false -> after_ops,
+                                                true -> {
+                                                    let edge_start: u64 = edge_target_row_offsets[slot] as u64;
+                                                    let edge_end: u64 = edge_target_row_offsets[slot + 1u64] as u64;
+                                                    match edge_start <= edge_end && edge_end <= edge_target_row_entries.length {
+                                                        false -> DominanceCollectResult { ok: false, count: after_ops.count },
+                                                        true -> {
+                                                            let after_edges: DominanceCollectResult = copy_u32_range_step(
+                                                                edge_start,
+                                                                edge_end,
+                                                                edge_target_row_entries,
+                                                                out_rows,
+                                                                after_ops.count
+                                                            );
+                                                            match after_edges.ok {
+                                                                false -> after_edges,
+                                                                true ->
+                                                                    collect_dominating_chain_step(
+                                                                        idom[slot],
+                                                                        used_block,
+                                                                        used_position,
+                                                                        block_count,
+                                                                        steps_remaining - 1u64,
+                                                                        idom,
+                                                                        block_entry_head,
+                                                                        block_entry_nodes,
+                                                                        node_count,
+                                                                        block_row_offsets,
+                                                                        block_row_entries,
+                                                                        edge_target_row_offsets,
+                                                                        edge_target_row_entries,
+                                                                        out_rows,
+                                                                        after_edges.count
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine collect_dominating_rows_intrusive_csr(
+    used_block: u32,
+    used_position: u32,
+    block_count: u64,
+    idom: @[u32],
+    block_entry_head: @[u32],
+    block_entry_nodes: @[BlockEntryRowNode],
+    node_count: u64,
+    block_row_offsets: @[u32],
+    block_row_entries: @[BlockOpRowU32],
+    edge_target_row_offsets: @[u32],
+    edge_target_row_entries: @[u32],
+    out_rows: @mutable [u32]
+) -> DominanceCollectResult
+    ensures result.count <= out_rows.length
+{
+    match block_count > 0u64 && block_count <= idom.length && (block_entry_head.length == 0u64 || block_count <= block_entry_head.length) && node_count <= block_entry_nodes.length
+            && block_count < 18446744073709551615u64 && block_count + 1u64 <= block_row_offsets.length && block_count + 1u64 <= edge_target_row_offsets.length
+            && (used_block as u64) < block_count {
+        false -> DominanceCollectResult { ok: false, count: 0u64 },
+        true ->
+            collect_dominating_chain_step(
+                used_block,
+                used_block,
+                used_position,
+                block_count,
+                block_count,
+                idom,
+                block_entry_head,
+                block_entry_nodes,
+                node_count,
+                block_row_offsets,
+                block_row_entries,
+                edge_target_row_offsets,
+                edge_target_row_entries,
+                out_rows,
+                0u64
+            )
+    }
+}
