@@ -13,6 +13,8 @@ use network_address.omg as na;
 use windows_provider.omg as wp;
 use descriptor_io.omg as dio;
 use borrowed_storage.omg as bs;
+use host_numeric.omg as hn;
+use host_cpu_features.omg as hcf;
 
 public data Trap [copy] {}
 
@@ -1215,4 +1217,114 @@ machine test_scalar_reference_codec_fail_closed(
     require_true(|sr|::scalar_storage_codec_byte_size(|sr|::codec_address(6u8)) == 0u8);
     require_true(|sr|::scalar_storage_codec_byte_size(|sr|::codec_callable(1u64)) == 8u8);
     require_true(|sr|::scalar_storage_codec_byte_size(|sr|::codec_callable(0u64)) == 0u8);
+}
+
+machine test_host_numeric_leaves_and_domain_guards(
+    bufs: @mutable RuntimeAbiTestBufs
+)
+    satisfies RuntimeAbiTests::run
+    crashes? Trap
+{
+    let _touch: u8 = bufs.wire[0u64];
+
+    // 1. HostAffineTransform geometry & macOS gating.
+    require_true(|hn|::HOST_AFFINE_TRANSFORM_BYTE_SIZE == 48u64 && |hn|::HOST_AFFINE_TRANSFORM_ALIGNMENT == 8u64);
+    let tf_non_mac: |hn|::HostAffineTransformResult = |hn|::host_affine_transform(false, 1.25f64, -2.5f64, 3.75f64, -4.0f64, 5.5f64, -6.25f64);
+    require_true(!tf_non_mac.available);
+    let tf_first: |hn|::HostAffineTransformResult = |hn|::host_affine_transform(true, 1.25f64, -2.5f64, 3.75f64, -4.0f64, 5.5f64, -6.25f64);
+    let tf_second: |hn|::HostAffineTransformResult = |hn|::host_affine_transform(true, -11.0f64, 12.5f64, -13.25f64, 14.75f64, -15.5f64, 16.0f64);
+    require_true(tf_first.available && tf_first.transform.a == 1.25f64 && tf_first.transform.b == -2.5f64 && tf_first.transform.c == 3.75f64 && tf_first.transform.d == -4.0f64
+        && tf_first.transform.tx == 5.5f64 && tf_first.transform.ty == -6.25f64);
+    require_true(tf_second.available && tf_second.transform.a == -11.0f64 && tf_second.transform.ty == 16.0f64);
+
+    // 2. Mirror `actual_host_absolute_and_undefined_boundary`.
+    let abs_neg: |hn|::HostIntegerAbsoluteResult = |hn|::host_integer_absolute(-37i32);
+    let abs_zero: |hn|::HostIntegerAbsoluteResult = |hn|::host_integer_absolute(0i32);
+    let abs_max: |hn|::HostIntegerAbsoluteResult = |hn|::host_integer_absolute(2147483647i32);
+    let abs_min: |hn|::HostIntegerAbsoluteResult = |hn|::host_integer_absolute(-2147483648i32);
+    require_true(abs_neg.valid && abs_neg.value == 37i32);
+    require_true(abs_zero.valid && abs_zero.value == 0i32);
+    require_true(abs_max.valid && abs_max.value == 2147483647i32);
+    require_true(!abs_min.valid);
+
+    // 3. Mirror `actual_c_results_preserve_signed_fields_and_distinct_calls` and `undefined_c_inputs_never_reach_the_host`.
+    let div_neg: |hn|::HostIntegerDivisionResult = |hn|::host_integer_division(-70000000000i64, 3i64);
+    let div_pos: |hn|::HostIntegerDivisionResult = |hn|::host_integer_division(70000000000i64, 9i64);
+    require_true(div_neg.valid && div_neg.division.quotient == -23333333333i64 && div_neg.division.remainder == -1i64);
+    require_true(div_pos.valid && div_pos.division.quotient == 7777777777i64 && div_pos.division.remainder == 7i64);
+    require_true(!|hn|::host_integer_division(1i64, 0i64).valid);
+    let i64_min: i64 = -9223372036854775807i64 - 1i64;
+    require_true(!|hn|::host_integer_division(i64_min, -1i64).valid);
+
+    // 4. `parse_host_long` positive and negative twins (NUL termination, radix, auto-base, clamping).
+    let no_nul: [u8; 2] = [52u8, 50u8]; // "42" without NUL
+    require_true(!|hn|::parse_host_long(@no_nul[..], 10i32).valid);
+
+    let dec_buf: [u8; 8] = [32u8, 45u8, 49u8, 50u8, 51u8, 120u8, 121u8, 0u8]; // " -123xy\0"
+    let dec_res: |hn|::HostLongParseResult = |hn|::parse_host_long(@dec_buf[..], 10i32);
+    require_true(dec_res.valid && dec_res.value == -123i64 && dec_res.end_offset == 5u64);
+    require_true(!|hn|::parse_host_long(@dec_buf[..], 1i32).valid);
+    require_true(!|hn|::parse_host_long(@dec_buf[..], 37i32).valid);
+
+    let hex_buf: [u8; 6] = [48u8, 120u8, 49u8, 102u8, 33u8, 0u8]; // "0x1f!\0"
+    let hex_res: |hn|::HostLongParseResult = |hn|::parse_host_long(@hex_buf[..], 0i32);
+    require_true(hex_res.valid && hex_res.value == 31i64 && hex_res.end_offset == 4u64);
+
+    let oct_buf: [u8; 5] = [48u8, 55u8, 55u8, 56u8, 0u8]; // "0778\0" -> 63, stops at '8'
+    let oct_res: |hn|::HostLongParseResult = |hn|::parse_host_long(@oct_buf[..], 0i32);
+    require_true(oct_res.valid && oct_res.value == 63i64 && oct_res.end_offset == 3u64);
+
+    let no_digits: [u8; 4] = [32u8, 97u8, 98u8, 0u8]; // " ab\0" -> 0, end_offset = 0
+    let no_dig_res: |hn|::HostLongParseResult = |hn|::parse_host_long(@no_digits[..], 10i32);
+    require_true(no_dig_res.valid && no_dig_res.value == 0i64 && no_dig_res.end_offset == 0u64);
+}
+
+machine test_host_cpu_features_observation_boundaries(
+    bufs: @mutable RuntimeAbiTestBufs
+)
+    satisfies RuntimeAbiTests::run
+    crashes? Trap
+{
+    let _touch: u8 = bufs.wire[0u64];
+
+    // Mirror `only_the_exact_host_target_observes_host_features` for x86-64 and AArch64 hosts.
+    let x86_observed: u32 = |hcf|::x86_feature_bit(|hcf|::X86_FEAT_SSE2) | |hcf|::x86_feature_bit(|hcf|::X86_FEAT_AVX2);
+    let linux_x64_obs: |hcf|::CpuFeatureObservation = |hcf|::capture_host_cpu_features(
+        |ra|::PROFILE_LINUX_X64,
+        |ra|::PROFILE_LINUX_X64,
+        |hcf|::CPU_FEATURE_ISA_X86_64,
+        x86_observed
+    );
+    let linux_x64_base: |hcf|::CpuFeatureObservation = |hcf|::target_profile_baseline_features(|ra|::PROFILE_LINUX_X64);
+    require_true(linux_x64_obs.available && linux_x64_base.available && linux_x64_obs.isa == linux_x64_base.isa);
+    require_true(|hcf|::feature_bits_satisfy(linux_x64_obs.bits, linux_x64_base.bits));
+
+    // Every non-host target profile is refused.
+    require_true(!|hcf|::capture_host_cpu_features(|ra|::PROFILE_LINUX_X64, |ra|::PROFILE_LINUX_ARM64, |hcf|::CPU_FEATURE_ISA_X86_64, x86_observed).available);
+    require_true(!|hcf|::capture_host_cpu_features(|ra|::PROFILE_LINUX_X64, |ra|::PROFILE_MACOS_X64, |hcf|::CPU_FEATURE_ISA_X86_64, x86_observed).available);
+    require_true(!|hcf|::capture_host_cpu_features(|ra|::PROFILE_LINUX_X64, |ra|::PROFILE_MACOS_ARM64, |hcf|::CPU_FEATURE_ISA_X86_64, x86_observed).available);
+    require_true(!|hcf|::capture_host_cpu_features(|ra|::PROFILE_LINUX_X64, |ra|::PROFILE_WINDOWS_X64, |hcf|::CPU_FEATURE_ISA_X86_64, x86_observed).available);
+    require_true(!|hcf|::capture_host_cpu_features(|ra|::PROFILE_LINUX_X64, |ra|::PROFILE_WINDOWS_ARM64, |hcf|::CPU_FEATURE_ISA_X86_64, x86_observed).available);
+    require_true(!|hcf|::capture_host_cpu_features(|ra|::PROFILE_LINUX_X64, |hcf|::PROFILE_UEFI_X64, |hcf|::CPU_FEATURE_ISA_X86_64, x86_observed).available);
+
+    // Wrong ISA or missing baseline feature fails closed.
+    require_true(!|hcf|::capture_host_cpu_features(|ra|::PROFILE_LINUX_X64, |ra|::PROFILE_LINUX_X64, |hcf|::CPU_FEATURE_ISA_AARCH64, x86_observed).available);
+    require_true(!|hcf|::capture_host_cpu_features(|ra|::PROFILE_LINUX_X64, |ra|::PROFILE_LINUX_X64, |hcf|::CPU_FEATURE_ISA_X86_64, 0u32).available);
+
+    // macOS ARM64 requires NEON | DOT_PROD | PMULL | SHA3 (15u32).
+    let mac_arm_obs: |hcf|::CpuFeatureObservation = |hcf|::capture_host_cpu_features(
+        |ra|::PROFILE_MACOS_ARM64,
+        |ra|::PROFILE_MACOS_ARM64,
+        |hcf|::CPU_FEATURE_ISA_AARCH64,
+        |hcf|::AARCH64_SET_BASELINE_MACOS_ARM64_BITS
+    );
+    require_true(mac_arm_obs.available && mac_arm_obs.isa == |hcf|::CPU_FEATURE_ISA_AARCH64);
+    require_true(!|hcf|::capture_host_cpu_features(
+        |ra|::PROFILE_MACOS_ARM64,
+        |ra|::PROFILE_MACOS_ARM64,
+        |hcf|::CPU_FEATURE_ISA_AARCH64,
+        |hcf|::AARCH64_SET_BASELINE_BITS
+    ).available);
+    // Unsupported host profile (UEFI) fails closed even if requested == host.
+    require_true(!|hcf|::capture_host_cpu_features(|hcf|::PROFILE_UEFI_X64, |hcf|::PROFILE_UEFI_X64, |hcf|::CPU_FEATURE_ISA_X86_64, x86_observed).available);
 }
