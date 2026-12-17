@@ -4,6 +4,7 @@ use scalar_slots.omg as slots;
 use scalar_storage.omg as ss;
 use structural_identities.omg as si;
 use byte_sequence_binding.omg as bsb;
+use byte_sequence_ops.omg as bso;
 use element_views_representation.omg as evr;
 
 public trait InterpreterMemoryStorageTests {
@@ -793,4 +794,230 @@ public machine test_element_view_endpoints_le_codec_and_typed_selection()
     assert_true(|evr|::admit_typed_element_write(|evr|::ACCESS_MUTABLE_BORROW, true, 1u32, targets[0u64], true, true, true) == |evr|::EVR_OK);
     assert_true(|evr|::admit_typed_element_write(|evr|::ACCESS_SHARED_BORROW, true, 1u32, targets[0u64], true, true, true) == |evr|::EVR_ERR_MALFORMED);
     assert_true(|evr|::admit_typed_element_write(|evr|::ACCESS_MUTABLE_BORROW, true, 9u32, targets[0u64], true, true, true) == |evr|::EVR_ERR_MALFORMED);
+}
+
+public machine test_byte_sequence_read_storage_and_concat()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap
+{
+    // Mirrors `read.rs` unit tests: contiguous vs scalar cells equality, copy, and full-window validation.
+    let backing: [u8; 2] = [8u8, 15u8];
+    let good_cells: [|bso|::ByteCellValue; 2] = [
+        |bso|::ByteCellValue { readable: true, is_unsigned_u8: true, raw_value: 8u64 },
+        |bso|::ByteCellValue { readable: true, is_unsigned_u8: true, raw_value: 15u64 }
+    ];
+    let bad_overflow_cells: [|bso|::ByteCellValue; 2] = [
+        |bso|::ByteCellValue { readable: true, is_unsigned_u8: true, raw_value: 8u64 },
+        |bso|::ByteCellValue { readable: true, is_unsigned_u8: true, raw_value: 256u64 }
+    ];
+    let bad_type_cells: [|bso|::ByteCellValue; 1] = [|bso|::ByteCellValue { readable: true, is_unsigned_u8: false, raw_value: 1u64 }];
+    assert_true(|bso|::validate_byte_cells(@good_cells[..]) == |bso|::BSO_OK);
+    assert_true(|bso|::validate_byte_cells(@bad_overflow_cells[..]) == |bso|::BSO_ERR_MALFORMED);
+    assert_true(|bso|::validate_byte_cells(@bad_type_cells[..]) == |bso|::BSO_ERR_MALFORMED);
+    assert_true(|bso|::byte_read_equal_contiguous_and_cells(@backing[..], @good_cells[..]));
+    assert_true(|bso|::byte_read_at_contiguous(@backing[..], 1u64).byte_value == 15u8);
+    assert_true(|bso|::byte_read_at_contiguous(@backing[..], 2u64).status == |bso|::BSO_ERR_MALFORMED);
+    assert_true(|bso|::byte_read_at_cells(@good_cells[..], 0u64).byte_value == 8u8);
+    assert_true(|bso|::byte_read_at_cells(@good_cells[..], 2u64).status == |bso|::BSO_ERR_MALFORMED);
+
+    mutable wrong_size: [u8; 3] = [99u8, 99u8, 99u8];
+    assert_true(|bso|::byte_read_copy_contiguous(@backing[..], @mutable wrong_size[..]) == |bso|::BSO_ERR_MALFORMED);
+    assert_true(wrong_size[0u64] == 99u8 && wrong_size[2u64] == 99u8);
+    mutable out_copy: [u8; 2] = [0u8, 0u8];
+    assert_true(|bso|::byte_read_copy_cells(@good_cells[..], @mutable out_copy[..]) == |bso|::BSO_OK);
+    assert_true(|bso|::byte_read_equal_contiguous(@backing[..], @out_copy[..]));
+    assert_true(|bso|::byte_read_copy_cells(@bad_overflow_cells[..], @mutable out_copy[..]) == |bso|::BSO_ERR_MALFORMED);
+
+    // Mirrors `storage.rs` unit tests: copy-on-write window reservation & staged growth budget.
+    let budget5: |bso|::StorageBudget = |bso|::StorageBudget { limit_bytes: 5u64, live_bytes: 4u64, peak_live_bytes: 4u64 };
+    let budget6: |bso|::StorageBudget = |bso|::StorageBudget { limit_bytes: 6u64, live_bytes: 4u64, peak_live_bytes: 4u64 };
+    assert_true(|bso|::plan_cow_replace_byte(budget5, 2u64, 2u64).status == |bso|::BSO_ERR_STORAGE_LIMIT);
+    let cow_ok: |bso|::CowReplaceOutcome = |bso|::plan_cow_replace_byte(budget6, 2u64, 2u64);
+    assert_true(cow_ok.status == |bso|::BSO_OK && cow_ok.allocated_new_backing && cow_ok.budget.live_bytes == 6u64);
+    let cow_uniq: |bso|::CowReplaceOutcome = |bso|::plan_cow_replace_byte(cow_ok.budget, 1u64, 2u64);
+    assert_true(cow_uniq.status == |bso|::BSO_OK && !cow_uniq.allocated_new_backing && cow_uniq.budget.live_bytes == 6u64);
+
+    let budget8: |bso|::StorageBudget = |bso|::StorageBudget { limit_bytes: 8u64, live_bytes: 7u64, peak_live_bytes: 7u64 };
+    assert_true(|bso|::plan_storage_replace(budget8, 3u64, 5u64).status == |bso|::BSO_ERR_STORAGE_LIMIT);
+    let after_drop: |bso|::StorageBudgetOutcome = |bso|::shrink_storage_bytes(budget8, 4u64);
+    assert_true(after_drop.status == |bso|::BSO_OK && after_drop.budget.live_bytes == 3u64);
+    let grown: |bso|::StorageBudgetOutcome = |bso|::plan_storage_replace(after_drop.budget, 3u64, 5u64);
+    assert_true(grown.status == |bso|::BSO_OK && grown.budget.live_bytes == 5u64);
+    let shrunk: |bso|::StorageBudgetOutcome = |bso|::plan_storage_replace(grown.budget, 5u64, 1u64);
+    assert_true(shrunk.status == |bso|::BSO_OK && shrunk.budget.live_bytes == 1u64);
+
+    // Concatenation checks capacity and writes exact bytes.
+    let left_b: [u8; 2] = [65u8, 66u8];
+    let right_b: [u8; 2] = [67u8, 68u8];
+    mutable cat_buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    assert_true(|bso|::byte_sequence_concat(@left_b[..], @right_b[..], 3u64, @mutable cat_buf[..]).status == |bso|::BSO_ERR_MALFORMED);
+    let cat_ok: |bso|::ConcatOutcome = |bso|::byte_sequence_concat(@left_b[..], @right_b[..], 4u64, @mutable cat_buf[..]);
+    assert_true(cat_ok.status == |bso|::BSO_OK && cat_ok.total_length == 4u64 && cat_buf[0u64] == 65u8 && cat_buf[3u64] == 68u8);
+}
+
+public machine test_byte_sequence_subslice_write_store_and_fields()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap
+{
+    // 1. Subslice admission & narrowing across MutableArray / MutableOwner / Representation.
+    let sub_spec: |bso|::ByteSubsliceSpec = |bso|::ByteSubsliceSpec {
+        has_structural_result: true,
+        result_slot_matches_op: true,
+        result_is_borrowed_byte_view: true,
+        start: 1u64,
+        end: 3u64,
+        claimed_length: 4u64,
+        source_length: 4u64,
+        access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
+        descriptor_reborrow_matches: true,
+        source_qualifications_empty: true,
+        result_multiplicity: |bsb|::BSB_MULT_AFFINE,
+        result_qualifications_empty: true,
+        result_projected_empty: true,
+        result_establishments_empty: true,
+        result_claims_empty: true,
+        source_is_claimed: false,
+        result_is_claimed: false,
+        result_has_live_affine_discard: false,
+        prev_slot_kind: |bso|::BSO_PREV_SLOT_EMPTY,
+        prev_slot_home_matches: false
+    };
+    assert_true(|bso|::admit_byte_sequence_subslice(sub_spec) == |bso|::BSO_OK);
+
+    let narrow_arr: |bso|::NarrowBindingSpec = |bso|::NarrowBindingSpec {
+        binding_kind: |bsb|::BSB_BINDING_MUTABLE_ARRAY,
+        representation_access: |bsb|::BSB_ACCESS_NONE,
+        access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
+        window_start: 2u64,
+        window_end: 5u64,
+        descriptor_reborrow_matches: true,
+        source_qualifications_empty: true,
+        dest_qualifications_empty: true,
+        dest_is_borrowed_byte_view: true,
+        matches_descriptor_home: true,
+        mutable_referent_valid: true,
+        binding_offset: 10u64,
+        binding_length: 6u64,
+        stored_array_length: 20u64,
+        descriptor_length: 6u64
+    };
+    let na: |bso|::NarrowBindingOutcome = |bso|::plan_narrow_byte_sequence_binding(narrow_arr);
+    assert_true(na.status == |bso|::BSO_OK && na.action_kind == |bso|::BSO_NARROW_MUTABLE_ARRAY && na.new_offset == 12u64 && na.new_length == 3u64);
+
+    // Whole-only MutableOwner narrowing accepts [0..len], rejects partial window.
+    let narrow_owner_full: |bso|::NarrowBindingSpec = |bso|::NarrowBindingSpec {
+        binding_kind: |bsb|::BSB_BINDING_MUTABLE_OWNER,
+        representation_access: |bsb|::BSB_ACCESS_NONE,
+        access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
+        window_start: 0u64,
+        window_end: 6u64,
+        descriptor_reborrow_matches: true,
+        source_qualifications_empty: true,
+        dest_qualifications_empty: true,
+        dest_is_borrowed_byte_view: true,
+        matches_descriptor_home: true,
+        mutable_referent_valid: true,
+        binding_offset: 0u64,
+        binding_length: 6u64,
+        stored_array_length: 0u64,
+        descriptor_length: 6u64
+    };
+    assert_true(|bso|::plan_narrow_byte_sequence_binding(narrow_owner_full).action_kind == |bso|::BSO_NARROW_WHOLE_MUTABLE_OWNER);
+    let narrow_owner_part: |bso|::NarrowBindingSpec = |bso|::NarrowBindingSpec {
+        binding_kind: |bsb|::BSB_BINDING_MUTABLE_OWNER,
+        representation_access: |bsb|::BSB_ACCESS_NONE,
+        access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
+        window_start: 1u64,
+        window_end: 6u64,
+        descriptor_reborrow_matches: true,
+        source_qualifications_empty: true,
+        dest_qualifications_empty: true,
+        dest_is_borrowed_byte_view: true,
+        matches_descriptor_home: true,
+        mutable_referent_valid: true,
+        binding_offset: 0u64,
+        binding_length: 6u64,
+        stored_array_length: 0u64,
+        descriptor_length: 6u64
+    };
+    assert_true(|bso|::plan_narrow_byte_sequence_binding(narrow_owner_part).status == |bso|::BSO_ERR_MALFORMED);
+
+    // 2. Write width, LE byte write, and retained byte write routing.
+    assert_true(|bso|::byte_write_width_for_scalar(true, false, 8u16) == 1u64);
+    assert_true(|bso|::byte_write_width_for_scalar(true, false, 32u16) == 4u64);
+    assert_true(|bso|::byte_write_width_for_scalar(true, false, 64u16) == 8u64);
+    assert_true(|bso|::byte_write_width_for_scalar(true, true, 64u16) == 0u64);
+    assert_true(|bso|::byte_write_width_for_scalar(true, false, 16u16) == 0u64);
+    assert_true(|bso|::admit_byte_sequence_write(true, 4u64, 8u64, 8u64, 4u64, false, false) == |bso|::BSO_OK);
+    assert_true(|bso|::admit_byte_sequence_write(true, 5u64, 8u64, 8u64, 4u64, false, false) == |bso|::BSO_ERR_MALFORMED);
+    mutable wbuf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    assert_true(|bso|::execute_byte_sequence_write_le(@mutable wbuf[..], 2u64, 6u64, 1u64, 4u64, 305419896u64) == |bso|::BSO_OK);
+    assert_true(wbuf[3u64] == 120u8 && wbuf[4u64] == 86u8 && wbuf[5u64] == 52u8 && wbuf[6u64] == 18u8);
+    let wr_field: |bso|::WriteRetainedOutcome = |bso|::admit_write_retained_byte(|bsb|::BSB_BINDING_MUTABLE_FIELD, 0u32, 0u64, 8u64, 2u64);
+    assert_true(wr_field.status == |bso|::BSO_OK && wr_field.invalidates_provenance);
+
+    // 3. Mirrors `store.rs::byte_store_checks_length_before_replacing_the_owner`.
+    let base_store: |bso|::ByteStoreSpec = |bso|::ByteStoreSpec {
+        result_is_unit: true,
+        source_equals_destination: false,
+        binding_kind: |bsb|::BSB_BINDING_IMMUTABLE,
+        mutable_referent_valid: true,
+        immutable_destination_is_bounded_owned: true,
+        immutable_mutable_storage_ok: true,
+        immutable_storage_kind: |bso|::BSO_MUT_STORAGE_OWNED,
+        capacity: 4u64,
+        length_is_unsigned_u64: true,
+        claimed_length: 3u64,
+        source_length: 3u64
+    };
+    assert_true(|bso|::admit_byte_sequence_store(base_store).status == |bso|::BSO_OK);
+    assert_true(|bso|::check_byte_store_length(false, 3u64, 4u64) == |bso|::BSO_ERR_MALFORMED);
+    assert_true(|bso|::check_byte_store_length(true, 5u64, 4u64) == |bso|::BSO_ERR_MALFORMED);
+    let bad_len_store: |bso|::ByteStoreSpec = |bso|::ByteStoreSpec {
+        result_is_unit: true,
+        source_equals_destination: false,
+        binding_kind: |bsb|::BSB_BINDING_IMMUTABLE,
+        mutable_referent_valid: true,
+        immutable_destination_is_bounded_owned: true,
+        immutable_mutable_storage_ok: true,
+        immutable_storage_kind: |bso|::BSO_MUT_STORAGE_OWNED,
+        capacity: 4u64,
+        length_is_unsigned_u64: true,
+        claimed_length: 2u64,
+        source_length: 3u64
+    };
+    assert_true(|bso|::admit_byte_sequence_store(bad_len_store).status == |bso|::BSO_ERR_MALFORMED);
+
+    // 4. Mirrors `field_store.rs::release_requires_a_known_disjoint_sibling` & field carrier resolution.
+    let fids: [u32; 2] = [1u32, 2u32];
+    assert_true(|bso|::disjoint_field_claim(@fids[..], 1u32, true, 2u32));
+    assert_true(!|bso|::disjoint_field_claim(@fids[..], 1u32, false, 0u32));
+    assert_true(!|bso|::disjoint_field_claim(@fids[..], 1u32, true, 1u32));
+    assert_true(!|bso|::disjoint_field_claim(@fids[..], 1u32, true, 3u32));
+
+    let good_claims: [|bso|::LiveClaimSummary; 1] = [|bso|::LiveClaimSummary { matches_root: true, first_is_field: true, first_field_identity: 2u32 }];
+    let bad_claims: [|bso|::LiveClaimSummary; 1] = [|bso|::LiveClaimSummary { matches_root: true, first_is_field: true, first_field_identity: 1u32 }];
+    let rel_spec: |bso|::ByteFieldCarrierSpec = |bso|::ByteFieldCarrierSpec {
+        purpose: |bso|::BSO_FIELD_ACCESS_RELEASE,
+        root_is_claimed: true,
+        segment_empty: true,
+        segment_contains_referent: false,
+        is_parameter_root: false,
+        root_access: |bsb|::BSB_ACCESS_OWNED,
+        op_result_type_matches: true,
+        is_element_view_root: false,
+        element_view_element_matches_backing: false,
+        parent_is_packed_record: true,
+        releasing_field_identity: 1u32,
+        carrier_kind: |bso|::BSO_CARRIER_BORROWED_VIEW,
+        carrier_access: |bsb|::BSB_ACCESS_SHARED_BORROW,
+        carrier_capacity: 0u64
+    };
+    assert_true(|bso|::resolve_byte_field_carrier_admit(rel_spec, @fids[..], @good_claims[..]).status == |bso|::BSO_OK);
+    assert_true(|bso|::resolve_byte_field_carrier_admit(rel_spec, @fids[..], @bad_claims[..]).status == |bso|::BSO_ERR_MALFORMED);
+    assert_true(|bso|::admit_field_byte_store(true, 8u64, 2u64, 4u64, 4u64, true) == |bso|::BSO_OK);
+    assert_true(|bso|::admit_field_byte_store(true, 8u64, 2u64, 4u64, 4u64, false) == |bso|::BSO_ERR_MISSING_SLOT);
+    assert_true(|bso|::admit_field_byte_read(true, true, 8u64, 3u64, 4u64, 4u64) == |bso|::BSO_OK);
+    assert_true(|bso|::admit_field_length(true, true, 8u64, 8u64) == |bso|::BSO_OK);
+    assert_true(|bso|::admit_field_length(true, true, 8u64, 9u64) == |bso|::BSO_ERR_MALFORMED);
 }
