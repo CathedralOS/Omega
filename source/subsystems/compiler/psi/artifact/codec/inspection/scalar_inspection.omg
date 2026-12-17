@@ -692,7 +692,7 @@ machine call_rows(
             _ -> {
                 let target: u64 = |scope|::machine_index(graph, heads[base]);
                 transition {
-                    target >= graph.count || target >= 128 || reaches_machine(targets, target) -> false,
+                    target >= graph.count || target >= 128 || reaches_machine(CallTargets { low: targets.low, high: targets.high }, target) -> false,
                     _ -> {
                         add_target(targets, target);
                         folded(graph, heads, targets, base + 1, remaining - 1)
