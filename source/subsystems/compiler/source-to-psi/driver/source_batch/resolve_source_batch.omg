@@ -943,6 +943,30 @@ public machine save_binding(
     binding.fact_syms = resolved.fact_syms;
 }
 
+// Record uses before switching expression pages. The symbol index is
+// shared by the whole selection, including later import targets.
+machine record_header_references(
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    remaining: u64
+)
+    terminates by remaining
+{
+    transition remaining > 0 && remaining <= resolved.expr_syms.length {
+        false -> {},
+        true -> {
+            let index: u64 = remaining - 1;
+            let symbol: u64 = resolved.expr_syms[index] as u64;
+            match symbol > 0 && symbol <= resolved.header_references.length {
+                true -> {
+                    resolved.header_references[symbol - 1] = true;
+                },
+                false -> {}
+            };
+            record_header_references(resolved, index)
+        }
+    }
+}
+
 machine visit_page(
     source: @[u8],
     id: u64,
@@ -1007,6 +1031,10 @@ machine visit_page(
                 resolved
             );
             resolved.active_module = |rside|::ROOT_SYMBOL;
+            match headers_only {
+                true -> record_header_references(resolved, roots.tables.expressions.count),
+                false -> {}
+            };
             save_binding(resolved, binding);
             let empty: ResolvedPage = ResolvedPage { .. };
             load_binding(@empty, resolved);

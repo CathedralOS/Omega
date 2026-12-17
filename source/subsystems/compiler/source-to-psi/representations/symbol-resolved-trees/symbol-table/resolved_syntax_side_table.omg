@@ -334,6 +334,9 @@ public data ResolvedSyntaxSideTable {
     // A resolved imported header may be one of several candidates.
     // Only a selected call requests its implementation in Stage 04.
     call_demanded: [bool; MAX_SYMBOLS];
+    // During a declaration query, a header expression on any selected
+    // page may use a mathematical definition owned by another page.
+    header_references: [bool; MAX_SYMBOLS];
     deferred_bodies: |sources|::DeferredBodies;
     outstanding_bodies: u64;
     machine_overloads: [MachineOverload; MAX_SYMBOLS];
@@ -1795,6 +1798,7 @@ public machine insert_symbol_raw(
             resolved.machine_attached_data[slot] = SYMBOL_NONE;
             resolved.machine_bodies[slot] = MachineBody::Complete;
             resolved.call_demanded[slot] = false;
+            resolved.header_references[slot] = false;
             resolved.machine_overloads[slot] = MachineOverload { .. };
             // The published interface and ranking witness stay on the
             // declaration. A new machine has no checked summary yet.
