@@ -1,11 +1,25 @@
-// Parent facade wiring all 4 direct `package-manager/review/evidence` child subpackages
-// (`calling-and-signatures`, `membership-and-acceptance`, `recovery-framing`,
-// `rows-and-text`) into `review_evidence`.
+// Parent facade wiring all 18 `package-manager/review/evidence` child subpackages
+// (4 direct + 14 nested `encoding/*`, `recovery/*`, `validation/*`) into
+// `review_evidence`.
 
 use {review_evidence_calling_and_signatures}/review_evidence_calling_and_signatures.omg as ev_call;
 use {pm_review_evidence_membership_and_acceptance}/review_evidence_membership_and_acceptance.omg as ev_mem;
 use {pm_review_evidence_recovery_framing}/review_evidence_recovery_framing.omg as ev_rec;
 use {pm_review_evidence_rows_and_text}/review_evidence_rows_and_text.omg as ev_rows;
+use {review_evidence_baseline_and_domain_encoding}/baseline_and_domain_encoding.omg as enc_base;
+use {encoder_and_declarations}/encoder_and_declarations.omg as enc_decl;
+use {framing_and_permission_acceptance}/bounded_reader_and_escaped_atoms.omg as enc_frame;
+use {policy_rows_encoding}/policy_rows_encoding.omg as enc_rows;
+use {recovery_clauses_and_external}/recovery_clauses_and_external.omg as rec_cl;
+use {review_evidence_recovery_terminal_and_physical_calling}/recovery_terminal_and_physical_calling.omg as rec_term;
+use {text_recovery_and_external_validation}/text_framing_scanner.omg as rec_txt;
+use {review_evidence_baseline_and_external_checks}/baseline_and_external_checks.omg as val_base;
+use {baseline_inventory_and_data_validation}/baseline_inventory_and_data_validation.omg as val_inv;
+use {review_evidence_provider_and_calling_checks}/provider_and_calling_checks.omg as val_prov;
+use {review_evidence_public_and_signature_checks}/public_and_signature_checks.omg as val_pub;
+use {review_evidence_representation_and_terminal_checks}/representation_and_terminal_checks.omg as val_rep;
+use {shapes_and_policy_validation}/policy_validation_helpers.omg as val_shape;
+use {signature_and_declaration_validation}/signature_telescope.omg as val_sig;
 
 public machine ev_keys_unique_u64(
     keys: @[u64]
@@ -33,4 +47,140 @@ public machine ev_is_valid_row_kind_tag(
     tag: u8
 ) -> bool {
     |ev_rows|::is_valid_row_kind_tag(tag)
+}
+
+public machine ev_enc_baseline_push_u8_ok(
+    max_bytes: u64,
+    value: u8
+) -> bool
+    requires max_bytes <= 16u64
+{
+    mutable buf: |enc_base|::WireBuf = |enc_base|::wire_buf_new(max_bytes);
+    |enc_base|::wire_push_u8(@mutable buf, value);
+    buf.status == |enc_base|::ENC_OK && buf.len == 1u64
+}
+
+public machine ev_enc_decl_append_byte_ok(
+    max_bytes: u64,
+    value: u8
+) -> bool {
+    mutable encoder: |enc_decl|::ReviewEncoder = |enc_decl|::encoder_init_bounded(max_bytes);
+    |enc_decl|::encoder_append_byte(@mutable encoder, value);
+    !encoder.exceeded && encoder.output_len == 1u64
+}
+
+public machine ev_enc_frame_reader_finish_ok(
+    input_len: u64,
+    max_bytes: u64
+) -> bool {
+    let state: |enc_frame|::BoundedReaderState = |enc_frame|::reader_new(input_len, max_bytes, 64u64, 64u64, 128u64, 16u64);
+    |enc_frame|::reader_finish(state, input_len) == 0u8
+}
+
+public machine ev_enc_policy_row_kind_valid(
+    kind: u8
+) -> bool {
+    |enc_rows|::is_valid_row_kind(kind)
+}
+
+public machine ev_rec_clauses_cursor_finish_ok(
+    len: u64
+) -> bool
+    requires len <= 64u64
+{
+    mutable bytes: [u8; 64];
+    let cursor: |rec_cl|::ByteCursor = |rec_cl|::cursor_new(bytes, len);
+    |rec_cl|::cursor_finish(cursor) == |rec_cl|::REC_OK
+}
+
+public machine ev_rec_terminal_cursor_finish_ok(
+    len: u64
+) -> bool
+    requires len <= 128u64
+{
+    mutable bytes: [u8; 128];
+    let cursor: |rec_term|::RecCursor = |rec_term|::cursor_new(bytes, len);
+    |rec_term|::cursor_finish(cursor) == |rec_term|::REC_OK
+}
+
+public machine ev_rec_text_hex_nibble(
+    byte_value: u8
+) -> u8 {
+    |rec_txt|::hex_nibble(byte_value)
+}
+
+public machine ev_val_baseline_headers_ok(
+    package_identity: u64,
+    callables_package: u64,
+    schema_version: u16
+) -> bool {
+    let header: |val_base|::BaselineHeaderSummary = |val_base|::BaselineHeaderSummary {
+        package_identity: package_identity,
+        callables_package: callables_package,
+        providers_package: package_identity,
+        terminal_package: package_identity,
+        representation_package: package_identity,
+        schema_version: schema_version,
+        target_profile: 2u8,
+        callables_target: 2u8,
+        providers_target: 2u8,
+        terminal_target: 2u8,
+        representation_target: 2u8
+    };
+    |val_base|::validate_baseline_headers(header) == |val_base|::BASELINE_OK
+}
+
+public machine ev_val_inventory_omitted_callback_count(
+    ordinals: @[u32]
+) -> u64 {
+    let res: |val_inv|::OmittedOrdinalsResult = |val_inv|::collect_omitted_callback_ordinals(ordinals);
+    res.count
+}
+
+public machine ev_val_provider_normalized_lifetime_partition(
+    partition: @[u32],
+    count: u64
+) -> bool
+    requires count <= partition.length
+{
+    |val_prov|::is_normalized_lifetime_partition(partition, count)
+}
+
+public machine ev_val_public_matches_lifetime_partition(
+    arguments: @[u32],
+    partition: @[u32],
+    entry_count: u64
+) -> bool
+    requires entry_count <= arguments.length && entry_count <= partition.length
+{
+    |val_pub|::matches_normalized_lifetime_partition(arguments, partition, entry_count)
+}
+
+public machine ev_val_representation_target_ok(
+    profile: u8,
+    pointer_size: u16,
+    pointer_alignment: u16
+) -> bool {
+    let target: |val_rep|::RepresentationTarget = |val_rep|::RepresentationTarget {
+        profile: profile,
+        architecture: 0u8,
+        object_format: 0u8,
+        pointer_size: pointer_size,
+        pointer_alignment: pointer_alignment
+    };
+    |val_rep|::validate_representation_target(target) == |val_rep|::CHECK_OK
+}
+
+public machine ev_val_shapes_sorted_subset_u32(
+    subset: @[u32],
+    superset: @[u32]
+) -> bool {
+    |val_shape|::sorted_subset_u32(subset, superset)
+}
+
+public machine ev_val_sig_matches_lifetime_partition(
+    arguments: @[u32],
+    partition: @[u32]
+) -> bool {
+    |val_sig|::matches_normalized_lifetime_partition(arguments, partition)
 }
