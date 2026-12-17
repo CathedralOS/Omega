@@ -4,6 +4,7 @@ use private_posix.omg as fs_priv;
 use darwin_mapped.omg as fs_darwin;
 use windows_contracts.omg as win_contracts;
 use windows_mapped.omg as win_mapped;
+use filesystem_entrypoints.omg as fs_ep;
 
 public trait InterpreterHostFilesystemTests {
     machine run()
@@ -871,4 +872,25 @@ public machine test_confined_mapped_posix_admission_and_errno_cell()
     require_true(!|fs_priv|::can_dispatch_confined_posix_op(mapped_policy, |fs_core|::TARGET_LINUX_X64, |fs_priv|::PRIVATE_POSIX_OP_DARWIN_OPEN));
     require_true(|fs_priv|::can_dispatch_confined_posix_op(priv_policy, |fs_core|::TARGET_LINUX_X64, |fs_priv|::PRIVATE_POSIX_OP_DARWIN_OPEN));
     require_true(!|fs_priv|::can_dispatch_confined_posix_op(priv_policy, |fs_core|::TARGET_LINUX_X64, |fs_priv|::PRIVATE_POSIX_OP_NONE));
+}
+
+public machine test_wired_all_filesystem_entrypoints()
+    satisfies InterpreterHostFilesystemTests::run
+    crashes? Trap
+{
+    let policy: |fs_core|::FilesystemContextPolicy = |fs_ep|::fs_new_context_policy(|fs_core|::DELEGATION_MAPPED, true);
+    require_true(|fs_ep|::fs_is_context_confined(policy));
+    let darwin_ok: |fs_darwin|::DarwinMappedOutcome = |fs_ep|::fs_finish_darwin_mapped_result(true, 7i64, 0i32);
+    require_true(darwin_ok.returned_status == 7i64 && !darwin_ok.updated_errno);
+    require_true(|fs_ep|::fs_resolve_linux_syscall(|fs_core|::TARGET_LINUX_X64, 257i64) == |fs_linux|::LINUX_FS_OP_OPENAT);
+    require_true(|fs_ep|::fs_resolve_linux_syscall(|fs_core|::TARGET_MACOS_ARM64, 257i64) == |fs_linux|::LINUX_FS_OP_NONE);
+    require_true(|fs_ep|::fs_can_dispatch_confined_posix_op(policy, |fs_core|::TARGET_LINUX_X64, |fs_priv|::PRIVATE_POSIX_OP_ERRNO));
+    require_true(|fs_ep|::fs_matching_windows_host(|fs_core|::TARGET_WINDOWS_X64, |fs_core|::TARGET_WINDOWS_X64));
+    require_true(!|fs_ep|::fs_matching_windows_host(|fs_core|::TARGET_WINDOWS_X64, |fs_core|::TARGET_LINUX_X64));
+    let slots: [|win_mapped|::WindowsHandleSlot; 2] = [
+        |win_mapped|::WindowsHandleSlot { state: |win_mapped|::HANDLE_SLOT_OPEN, native_handle: 42i64 },
+        |win_mapped|::WindowsHandleSlot { state: |win_mapped|::HANDLE_SLOT_EMPTY, native_handle: 0i64 }
+    ];
+    let tr: |win_mapped|::WindowsHandleTranslateResult = |fs_ep|::fs_translate_windows_guest_handle(@slots[..], 1u64, |win_mapped|::FIRST_GUEST_WINDOWS_HANDLE);
+    require_true(tr.status == |win_mapped|::HANDLE_TRANSLATE_OK);
 }

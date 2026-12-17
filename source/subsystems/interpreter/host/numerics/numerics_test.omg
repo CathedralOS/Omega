@@ -4,6 +4,7 @@ use c_string_length_and_parsing.omg as cstr;
 use integer_division.omg as idiv;
 use scalar_codec_and_native_word.omg as scnw;
 use scalar_record.omg as srec;
+use numerics_entrypoints.omg as num_ep;
 
 public trait InterpreterHostNumericsTests {
     machine run()
@@ -1470,4 +1471,36 @@ public machine test_scalar_record_c_word_class_storage_and_full_admission()
         @swapped_gfields[..],
         @mutable out_ids[..]
     ).status == |srec|::SCALAR_REC_ERR_NATIVE_FIELD_GEOMETRY);
+}
+
+public machine test_wired_all_numerics_entrypoints()
+    satisfies InterpreterHostNumericsTests::run
+    crashes? Trap
+{
+    let aff: |affine|::AffineTransformImport = |num_ep|::num_empty_affine_import();
+    require_true(aff.structural_type_id == 0u64);
+    let abs_out: |cword|::CIntegerWordEvalOutcome = |num_ep|::num_evaluate_c_integer_word(|cword|::C_INT_FUNC_ABS, -9i64);
+    require_true(abs_out.status == |cword|::C_INT_STATUS_OK_SCALAR && abs_out.value == 9i64);
+    let cstr_imp: |cstr|::CStringLengthImport = |num_ep|::num_empty_c_string_length_import();
+    require_true(!cstr_imp.has_input_layout && cstr_imp.input_layout_id == 0u64);
+    let div_ok: |idiv|::IntegerDivisionEvalOutcome = |num_ep|::num_evaluate_host_integer_division(17i64, 5i64);
+    require_true(div_ok.defined && div_ok.quotient == 3i64 && div_ok.remainder == 2i64);
+    let div_zero: |idiv|::IntegerDivisionEvalOutcome = |num_ep|::num_evaluate_host_integer_division(17i64, 0i64);
+    require_true(!div_zero.defined);
+    let ext: |scnw|::CodecExtentResult = |num_ep|::num_closed_scalar_extent(|scnw|::ScalarCarrierSpec {
+        kind: |scnw|::CODEC_SCALAR_INT,
+        is_closed: true,
+        is_address: false,
+        is_signed: false,
+        bit_width: 64u16
+    });
+    require_true(ext.ok && ext.byte_extent == 8u64);
+    let wc: u8 = |num_ep|::num_c_word_class(|srec|::WordScalarSpec {
+        kind: |srec|::SCALAR_KIND_INTEGER,
+        has_known_width: true,
+        bit_width: 64u16,
+        is_signed: false,
+        is_address: false
+    });
+    require_true(wc == |srec|::WORD_CLASS_INTEGER);
 }

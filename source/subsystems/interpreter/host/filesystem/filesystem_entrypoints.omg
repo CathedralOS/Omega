@@ -1,0 +1,63 @@
+// Package facade wiring all 6 canonical `interpreter_host_filesystem` modules:
+// `filesystem`, `darwin_mapped`, `linux`, `private_posix`, `windows_contracts`,
+// and `windows_mapped`.
+
+use filesystem.omg as fs_core;
+use darwin_mapped.omg as fs_darwin;
+use linux.omg as fs_linux;
+use private_posix.omg as fs_priv;
+use windows_contracts.omg as win_contracts;
+use windows_mapped.omg as win_mapped;
+
+public machine fs_new_context_policy(
+    delegation_kind: u8,
+    host_directory_opened: bool
+) -> |fs_core|::FilesystemContextPolicy {
+    |fs_core|::new_filesystem_context_policy(delegation_kind, host_directory_opened)
+}
+
+public machine fs_is_context_confined(
+    policy: |fs_core|::FilesystemContextPolicy
+) -> bool {
+    |fs_core|::is_context_confined(policy)
+}
+
+public machine fs_finish_darwin_mapped_result(
+    succeeded: bool,
+    value: i64,
+    error_errno: i32
+) -> |fs_darwin|::DarwinMappedOutcome {
+    |fs_darwin|::finish_darwin_mapped_result(succeeded, value, error_errno)
+}
+
+public machine fs_resolve_linux_syscall(
+    target_profile: u8,
+    syscall_number: i64
+) -> u8 {
+    |fs_linux|::resolve_linux_filesystem_syscall(target_profile, syscall_number)
+}
+
+public machine fs_can_dispatch_confined_posix_op(
+    policy: |fs_core|::FilesystemContextPolicy,
+    host_profile: u8,
+    operation: u8
+) -> bool {
+    |fs_priv|::can_dispatch_confined_posix_op(policy, host_profile, operation)
+}
+
+public machine fs_matching_windows_host(
+    target_profile: u8,
+    host_profile: u8
+) -> bool {
+    |win_contracts|::matching_windows_host(target_profile, host_profile)
+}
+
+public machine fs_translate_windows_guest_handle(
+    slots: @[|win_mapped|::WindowsHandleSlot],
+    active_length: u64,
+    guest_handle: i64
+) -> |win_mapped|::WindowsHandleTranslateResult
+    requires active_length <= slots.length
+{
+    |win_mapped|::translate_windows_guest_handle(slots, active_length, guest_handle)
+}

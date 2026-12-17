@@ -33,5 +33,10 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/structural/structural-storage" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/structural/structural-copy-observe" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/structural/structural-establish-mutate" }));
+    // Host filesystem, numerics, storage allocation, and host imports.
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../host/filesystem" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../host/numerics" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../host/storage-allocation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../host/host-imports" }));
     _ = builder.tests.group::<|iftest|::InterpreterFacadeTests::run>();
 }

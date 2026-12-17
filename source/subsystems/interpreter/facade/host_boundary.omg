@@ -7,6 +7,17 @@ use interpreter.omg as interp;
 use admission_and_funding.omg as admit;
 use dispatch_and_frames.omg as disp;
 use memory_and_records.omg as memrec;
+use {interpreter_host_filesystem}/filesystem.omg as hfs_core;
+use {interpreter_host_filesystem}/filesystem_entrypoints.omg as hfs_ep;
+use {interpreter_host_filesystem}/linux.omg as hfs_linux;
+use {interpreter_host_numerics}/c_integer_word.omg as hnum_cword;
+use {interpreter_host_numerics}/integer_division.omg as hnum_idiv;
+use {interpreter_host_numerics}/numerics_entrypoints.omg as hnum_ep;
+use {storage_allocation}/allocation_admission.omg as hsa_aa;
+use {storage_allocation}/clock_admission.omg as hsa_ca;
+use {storage_allocation}/storage_allocation_entrypoints.omg as hsa_ep;
+use {interpreter_host_imports}/host_imports_entrypoints.omg as hhi_ep;
+use {interpreter_host_imports}/hosted_entry_and_execution.omg as hhi_hee;
 
 public const DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS: u64 = 30000u64;
 public const MAX_RUNTIME_PROGRAM_TIMEOUT_MS: u64 = 600000u64;
@@ -474,5 +485,46 @@ public machine execute_embedded_hosted_request(
                 }
             }
         }
+    }
+}
+
+public data HostSubsystemsReadinessOutcome [copy] {
+    error_code: u8;
+    filesystem_confined: bool;
+    linux_openat_resolved: bool;
+    division_quotient: i64;
+    clock_matched: bool;
+    entry_schema_status: u8;
+}
+
+public machine verify_host_subsystems_readiness(
+    delegation_kind: u8,
+    linux_syscall: i64,
+    numerator: i64,
+    denominator: i64,
+    clock_syscall: u64,
+    entry_schema: u8
+) -> HostSubsystemsReadinessOutcome {
+    let policy: |hfs_core|::FilesystemContextPolicy = |hfs_ep|::fs_new_context_policy(delegation_kind, true);
+    let confined: bool = |hfs_ep|::fs_is_context_confined(policy);
+    let fs_op: u8 = |hfs_ep|::fs_resolve_linux_syscall(|hfs_core|::TARGET_LINUX_X64, linux_syscall);
+    let openat_ok: bool = fs_op == |hfs_linux|::LINUX_FS_OP_OPENAT;
+    let abs_out: |hnum_cword|::CIntegerWordEvalOutcome = |hnum_ep|::num_evaluate_c_integer_word(|hnum_cword|::C_INT_FUNC_ABS, -5i64);
+    let div_out: |hnum_idiv|::IntegerDivisionEvalOutcome = |hnum_ep|::num_evaluate_host_integer_division(numerator, denominator);
+    let alloc_status: u8 = |hsa_ep|::sa_validate_allocation_word_envelope(true, 8u64, 8u64, true);
+    let clk_sel: |hsa_ca|::ClockSelectionResult = |hsa_ep|::sa_select_clock_syscall(|hsa_ca|::TARGET_LINUX_X64, clock_syscall);
+    let entry_status: u8 = |hhi_ep|::hi_admit_hosted_entry_schema(entry_schema, 0u64);
+    let all_ok: bool = confined && openat_ok && abs_out.value == 5i64 && div_out.defined && alloc_status == |hsa_aa|::ALLOC_ADMIT_OK && clk_sel.matched
+        && entry_status == |hhi_hee|::ENTRY_STATUS_OK_HOSTED_RAM;
+    HostSubsystemsReadinessOutcome {
+        error_code: match all_ok {
+            true -> RUNTIME_ERR_OK,
+            false -> RUNTIME_ERR_HOST_IMPORT_UNBOUND
+        },
+        filesystem_confined: confined,
+        linux_openat_resolved: openat_ok,
+        division_quotient: div_out.quotient,
+        clock_matched: clk_sel.matched,
+        entry_schema_status: entry_status
     }
 }

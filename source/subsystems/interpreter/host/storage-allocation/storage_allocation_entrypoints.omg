@@ -1,0 +1,62 @@
+// Package facade wiring all 5 canonical `storage_allocation` modules:
+// `allocation_admission`, `allocation_ledger`, `borrowed_geometry`,
+// `borrowed_storage_and_vm`, and `clock_admission`.
+
+use allocation_admission.omg as aa;
+use allocation_ledger.omg as al;
+use borrowed_geometry.omg as bg;
+use borrowed_storage_and_vm.omg as bsv;
+use clock_admission.omg as ca;
+
+public machine sa_validate_allocation_word_envelope(
+    valid_envelope: bool,
+    byte_size: u64,
+    alignment: u64,
+    classified_ok: bool
+) -> u8 {
+    |aa|::validate_allocation_word_envelope(valid_envelope, byte_size, alignment, classified_ok)
+}
+
+public machine sa_ledger_new(
+) -> |al|::LedgerState {
+    |al|::ledger_new()
+}
+
+public machine sa_admit_host_address(
+    state: |al|::LedgerState,
+    hosts: @mutable [u64],
+    address: u64
+) -> |al|::HostAdmitResult {
+    |al|::admit_host_address(state, hosts, address)
+}
+
+public machine sa_geometry_is_active(
+    path: @[|bg|::PathSegment],
+    records: @[|bg|::DiscriminatorRecord],
+    record_pool: @[|bg|::PathSegment]
+) -> |bg|::ActiveCheckResult {
+    |bg|::is_active(path, records, record_pool)
+}
+
+public machine sa_coalesce_sorted_intervals(
+    intervals: @mutable [|bsv|::ByteRangeInterval],
+    interval_count: u64
+) -> u64 {
+    |bsv|::coalesce_sorted_intervals(intervals, interval_count)
+}
+
+public machine sa_range_is_covered_coalesced(
+    coalesced: @[|bsv|::ByteRangeInterval],
+    interval_count: u64,
+    start_offset: u64,
+    end_offset: u64
+) -> bool {
+    |bsv|::range_is_covered_coalesced(coalesced, interval_count, start_offset, end_offset)
+}
+
+public machine sa_select_clock_syscall(
+    target_profile: u8,
+    syscall_number: u64
+) -> |ca|::ClockSelectionResult {
+    |ca|::select_clock_syscall(target_profile, syscall_number)
+}
