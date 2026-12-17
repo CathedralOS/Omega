@@ -2,6 +2,7 @@ use stack_demand.omg as sd;
 use demand.omg as dm;
 use physical_stack.omg as ps;
 use hosted_frames_and_intern.omg as hfi;
+use stack_demand_entrypoints.omg as sde;
 
 public trait NativeStackDemandTests {
     machine run()
@@ -724,4 +725,21 @@ public machine test_reachable_hosted_instructions_keep_frame_and_require_host_st
     );
     require_ok(sd_unreach.verdict == |sd|::ERR_OK && sd_unreach.ceiling_bytes == 32u64);
     require_ok(!sd_unreach.has_hosted_instruction && !|sd|::demand_requires_host_stack(sd_unreach) && |sd|::demand_has_same_stack_supply(sd_unreach));
+}
+
+public machine test_wired_stack_demand_entrypoints()
+    satisfies NativeStackDemandTests::run
+    crashes? Trap
+{
+    let dm_z: |dm|::StackDemandResult = zero_value::<|dm|::StackDemandResult>();
+    require_ok(!|sde|::nsd_stack_demand_requires_host_stack(dm_z) || |sde|::nsd_stack_demand_has_finite_ceiling(dm_z));
+    let dw_a: |hfi|::DigestWords = zero_value::<|hfi|::DigestWords>();
+    mutable dw_b: |hfi|::DigestWords = zero_value::<|hfi|::DigestWords>();
+    dw_b.w0 = 1u64;
+    require_ok(|sde|::nsd_digest_words_eq(dw_a, dw_a) && !|sde|::nsd_digest_words_eq(dw_a, dw_b));
+    let lf: |ps|::LocalStackExtent = |sde|::nsd_local_finite(64u64);
+    let lh: |ps|::LocalStackExtent = |sde|::nsd_local_hosted_instruction(64u64);
+    require_ok(lf.kind != lh.kind);
+    let sum_z: |sd|::StackDemandSummary = zero_value::<|sd|::StackDemandSummary>();
+    require_ok(!|sde|::nsd_demand_requires_host_stack(sum_z));
 }

@@ -1,6 +1,11 @@
 // Unit & parity tests for `plans.omg`.
 
 use plans.omg as pl;
+use compaction.omg as cmp;
+use interference.omg as intf;
+use invariants.omg as inv;
+use scratch.omg as scr;
+use analysis_entrypoints.omg as ae;
 
 public data PlansTestBufs {
     constraints: |pl|::SelectedSelectionConstraints;
@@ -117,4 +122,22 @@ public machine test_constraints_liveness_plan_sharing_and_live_range_overlap(
     bufs.lr_a.fragment_len = 99u64;
     bufs.lr_b.fragment_len = 0u64;
     require_true(|pl|::live_ranges_overlap(@bufs.lr_a, @bufs.lr_b));
+}
+
+public machine test_wired_analysis_entrypoints(
+    bufs: @mutable PlansTestBufs
+)
+    satisfies PlansTests::run
+    crashes? Trap
+{
+    mutable idset: |cmp|::DenseIdSet = zero_value::<|cmp|::DenseIdSet>();
+    |ae|::sic_idset_clear(@mutable idset);
+    let vi_z: |intf|::VirtualInterference = zero_value::<|intf|::VirtualInterference>();
+    require_true(|ae|::sic_intf_pair_cmp(vi_z, vi_z) == 0i8);
+    mutable inv_s: |inv|::SelectedInvariantScratch = zero_value::<|inv|::SelectedInvariantScratch>();
+    |ae|::sic_invariant_scratch_init(@mutable inv_s);
+    |ae|::sic_constraints_init(@mutable bufs.constraints);
+    mutable st_s: |scr|::StampSet = zero_value::<|scr|::StampSet>();
+    |ae|::sic_stamp_set_init(@mutable st_s);
+    require_true(st_s.generation >= 1u32 && st_s.overflow_occupied == 0u64);
 }

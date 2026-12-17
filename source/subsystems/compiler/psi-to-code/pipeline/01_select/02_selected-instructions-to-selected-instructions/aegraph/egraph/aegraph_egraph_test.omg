@@ -3,6 +3,7 @@ use enode.omg as en;
 use egraph.omg as eg;
 use known_bits.omg as kb;
 use entry_ranges.omg as er;
+use egraph_entrypoints.omg as ege;
 
 public data TestBufs {
     nodes: [|en|::ENode; 32];
@@ -1978,4 +1979,26 @@ public machine test_propagate_function_vreg_ranges_csr_and_fail_closed(
         @mutable worklist[..]
     ).ok);
     bufs.parent[0u64] = res.worklist_pops;
+}
+
+public machine test_wired_egraph_entrypoints(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphEgraphTests::run
+    crashes? Trap
+{
+    let n_empty: |en|::ENode = |ege|::ae_enode_empty();
+    let n_ext: |en|::ENode = |ege|::ae_enode_external(7u64);
+    require_true(n_empty.kind != n_ext.kind);
+    let r_none: |eg|::ValueRange = |ege|::ae_range_none();
+    let r_ok: |eg|::ValueRange = |ege|::ae_range_new(1i64, 9i64);
+    require_true(!r_none.has && r_ok.has && r_ok.min_v == 1i64 && r_ok.max_v == 9i64);
+    let kb_u: |kb|::KnownBits = |ege|::ae_known_bits_unknown();
+    let kb_c: |kb|::KnownBits = |ege|::ae_known_bits_constant(42u64);
+    require_true(kb_u.known_ones == 0u64 && kb_c.known_ones == 42u64);
+    let empty_params: [|er|::CheckedParameterRange; 0] = [];
+    let reg_z: |er|::VirtualRegisterSummary = zero_value::<|er|::VirtualRegisterSummary>();
+    let inc: |eg|::ValueRange = |ege|::ae_entry_range_incoming(true, @empty_params[..], 0u64, reg_z);
+    require_true(!inc.has);
+    bufs.parent[0u64] = 0u64;
 }

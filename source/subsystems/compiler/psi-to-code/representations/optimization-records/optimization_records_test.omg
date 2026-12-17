@@ -4,6 +4,7 @@
 use budget.omg as bg;
 use emission.omg as em;
 use identities.omg as id;
+use optimization_records_entrypoints.omg as ore;
 
 public trait OptimizationRecordsTests {
     machine run()
@@ -248,4 +249,16 @@ public machine test_emission_compare_only_complete_unambiguous_pairs()
     };
     let sh: |em|::EmissionScore = |em|::emission_cost_score(huge);
     require_true(sh.hi == 10u64 && sh.lo == 18446744073709551605u64);
+}
+
+public machine test_wired_optimization_records_entrypoints()
+    satisfies OptimizationRecordsTests::run
+    crashes? Trap
+{
+    let b_ok: |bg|::BudgetResult = |ore|::opt_budget_new(1u64, 1u64, 1u64, 1u64, 1u64);
+    let b_bad: |bg|::BudgetResult = |ore|::opt_budget_new(0u64, 1u64, 1u64, 1u64, 1u64);
+    require_true(b_ok.valid && !b_bad.valid);
+    let ez: |em|::EmissionCost = |ore|::opt_emission_cost_zero();
+    require_true(|ore|::opt_emission_cost_eq(ez, ez));
+    require_true(|ore|::opt_domain_id_is_valid(1u8) && !|ore|::opt_domain_id_is_valid(255u8));
 }

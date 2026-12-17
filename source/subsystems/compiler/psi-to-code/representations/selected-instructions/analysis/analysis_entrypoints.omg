@@ -1,0 +1,44 @@
+// Unified entrypoints for all 5 `selected_instruction_compaction` modules:
+// `compaction`, `interference`, `invariants`, `plans`, and `scratch`.
+
+use compaction.omg as cmp;
+use interference.omg as intf;
+use invariants.omg as inv;
+use plans.omg as pl;
+use scratch.omg as scr;
+
+// 1. compaction.omg
+public machine sic_idset_clear(
+    s: @mutable |cmp|::DenseIdSet
+) {
+    |cmp|::idset_clear(s);
+}
+
+// 2. interference.omg
+public machine sic_intf_pair_cmp(
+    a: |intf|::VirtualInterference,
+    b: |intf|::VirtualInterference
+) -> i8 {
+    |intf|::intf_pair_cmp(a, b)
+}
+
+// 3. invariants.omg
+public machine sic_invariant_scratch_init(
+    s: @mutable |inv|::SelectedInvariantScratch
+) {
+    |inv|::invariant_scratch_init(s);
+}
+
+// 4. plans.omg
+public machine sic_constraints_init(
+    c: @mutable |pl|::SelectedSelectionConstraints
+) {
+    |pl|::constraints_init(c);
+}
+
+// 5. scratch.omg
+public machine sic_stamp_set_init(
+    s: @mutable |scr|::StampSet
+) {
+    |scr|::stamp_set_init(s);
+}
