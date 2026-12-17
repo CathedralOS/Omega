@@ -210,6 +210,38 @@ public const MSEM_BITWISE_AND_I64_MASK: u16 = 54u16;
 public const MSEM_BITWISE_AND_I64_IMMEDIATE: u16 = 55u16;
 public const MSEM_BITWISE_OR_I64_IMMEDIATE: u16 = 56u16;
 public const MSEM_BITWISE_XOR_I64_IMMEDIATE: u16 = 57u16;
+public const MSEM_ADDRESS_OFFSET: u16 = 58u16;
+public const MSEM_FRAME_ADDRESS: u16 = 59u16;
+public const MSEM_LOAD8: u16 = 60u16;
+public const MSEM_LOAD16: u16 = 61u16;
+public const MSEM_LOAD32: u16 = 62u16;
+public const MSEM_STORE: u16 = 63u16;
+public const MSEM_LOAD_PACKED3: u16 = 64u16;
+public const MSEM_LOAD_PACKED5: u16 = 65u16;
+public const MSEM_LOAD_PACKED6: u16 = 66u16;
+public const MSEM_LOAD_PACKED7: u16 = 67u16;
+public const MSEM_STORE_PACKED: u16 = 68u16;
+public const MSEM_LOAD8_INDEXED: u16 = 69u16;
+public const MSEM_LOAD16_INDEXED: u16 = 70u16;
+public const MSEM_LOAD32_INDEXED: u16 = 71u16;
+public const MSEM_LOAD64_INDEXED: u16 = 72u16;
+public const MSEM_LOAD_INDEXED8: u16 = 73u16;
+public const MSEM_LOAD_INDEXED16: u16 = 74u16;
+public const MSEM_LOAD_INDEXED32: u16 = 75u16;
+public const MSEM_LOAD_INDEXED64: u16 = 76u16;
+public const MSEM_STORE_INDEXED: u16 = 77u16;
+public const MSEM_LOAD8_FRAME: u16 = 78u16;
+public const MSEM_LOAD16_FRAME: u16 = 79u16;
+public const MSEM_LOAD32_FRAME: u16 = 80u16;
+public const MSEM_STORE8_FRAME: u16 = 81u16;
+public const MSEM_STORE16_FRAME: u16 = 82u16;
+public const MSEM_STORE32_FRAME: u16 = 83u16;
+public const MSEM_STORE64_FRAME: u16 = 84u16;
+public const MSEM_PACKED_STORE_128_FRAME: u16 = 85u16;
+public const MSEM_LOAD_FLOAT64_FRAME: u16 = 86u16;
+public const MSEM_STORE_FLOAT64_FRAME: u16 = 87u16;
+public const MSEM_LOAD_ENCODED_SCALAR: u16 = 88u16;
+public const MSEM_STORE_ENCODED_SCALAR: u16 = 89u16;
 
 // Core x86-64 RegisterConstraintKey instruction indices (`operation_keys.rs`).
 public const KEY_SYSTEM_V_RETURN_IDX: u32 = 0u32;
@@ -1718,10 +1750,10 @@ public machine x86_64_machine_effect_decl(
                 false
             ),
         33u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, ex, 5u16, true, 5u16, 3u16, 4u16, 0u8, 0u8, 0u8, false, false),
-        34u16 -> make_decl(semantic, 0u32, 1u8, MEM_READ_POINTER, tf, bn, su, cf, er, 3u16, true, 8u16, 1u16, 2u16, 0u8, 0u8, 0u8, false, false),
-        35u16 -> make_decl(semantic, 0u32, 1u8, MEM_WRITE_POINTER, tf, bn, su, cf, er, 3u16, true, 8u16, 3u16, 0u16, 0u8, 0u8, 0u8, false, false),
-        36u16 -> make_decl(semantic, 0u32, 1u8, |fe|::MEM_READ_FRAME_STORAGE, tf, bn, su, cf, er, 4u16, true, 8u16, 0u16, 1u16, 4u8, 0u8, 0u8, false, false),
-        37u16 -> make_decl(semantic, 0u32, 1u8, |fe|::MEM_READ_FRAME_STORAGE, tf, bn, su, cf, er, 5u16, true, 9u16, 0u16, 1u16, 4u8, 0u8, 0u8, false, false),
+        34u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_POINTER, tf, 2u16, true, 8u16, 1u16, 2u16, 0u8),
+        35u16 -> single_alt_memory_decl(semantic, variant, MEM_WRITE_POINTER, tf, 2u16, true, 9u16, 3u16, 0u16, 0u8),
+        36u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_READ_FRAME_STORAGE, tf, 4u16, true, 27u16, 0u16, 1u16, 4u8),
+        37u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_READ_FRAME_STORAGE, tf, 4u16, true, 30u16, 0u16, 3u16, 4u8),
         38u16 -> make_decl(semantic, 0u32, 1u8, MEM_COPY_BYTES, tf, bn, su, cf, er, 1u16, false, 0u16, 7u16, 24u16, 0u8, 0u8, 1u8, true, false),
         39u16 -> make_decl(semantic, 0u32, 1u8, MEM_ZERO_BYTES, tf, bn, su, cf, er, 1u16, false, 0u16, 3u16, 4u16, 0u8, 0u8, 1u8, true, false),
         40u16 -> make_decl(semantic, 0u32, 1u8, MEM_SCAN_BYTE_SEQUENCE, tf, bn, su, cf, er, 16u16, true, 48u16, 3u16, 28u16, 0u8, 0u8, 1u8, true, false),
@@ -1742,7 +1774,80 @@ public machine x86_64_machine_effect_decl(
         55u16 -> clobber_flags_unary(semantic, variant, 3u16, 10u16),
         56u16 -> clobber_flags_unary(semantic, variant, 4u16, 10u16),
         57u16 -> clobber_flags_unary(semantic, variant, 4u16, 10u16),
+        // `#19892`: a u32 offset can need two disp32 LEAs and a final +1.
+        // An r12 base at each step adds a SIB byte to all three (`8 + 8 + 5 = 21`).
+        58u16 -> single_alt_memory_decl(semantic, variant, mn, tn, 3u16, true, 21u16, 1u16, 2u16, 0u8),
+        59u16 -> single_alt_memory_decl(semantic, variant, mn, tn, 4u16, true, 23u16, 0u16, 1u16, 0u8),
+        60u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_POINTER, tf, 3u16, true, 9u16, 1u16, 2u16, 0u8),
+        61u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_POINTER, tf, 3u16, true, 9u16, 1u16, 2u16, 0u8),
+        62u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_POINTER, tf, 2u16, true, 8u16, 1u16, 2u16, 0u8),
+        63u16 -> single_alt_memory_decl(semantic, variant, MEM_WRITE_POINTER, tf, 2u16, true, 9u16, 3u16, 0u16, 0u8),
+        64u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_POINTER, tf, 38u16, true, 41u16, 1u16, 6u16, 0u8),
+        65u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_POINTER, tf, 68u16, true, 73u16, 1u16, 6u16, 0u8),
+        66u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_POINTER, tf, 83u16, true, 89u16, 1u16, 6u16, 0u8),
+        67u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_POINTER, tf, 98u16, true, 105u16, 1u16, 6u16, 0u8),
+        68u16 -> single_alt_memory_decl(semantic, variant, MEM_WRITE_POINTER, tf, 32u16, true, 83u16, 3u16, 4u16, 0u8),
+        69u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_POINTER, tf, 4u16, true, 6u16, 3u16, 4u16, 0u8),
+        70u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_POINTER, tf, 4u16, true, 6u16, 3u16, 4u16, 0u8),
+        71u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_POINTER, tf, 3u16, true, 5u16, 3u16, 4u16, 0u8),
+        72u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_POINTER, tf, 4u16, true, 5u16, 3u16, 4u16, 0u8),
+        73u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_POINTER, tf, 4u16, true, 10u16, 3u16, 4u16, 0u8),
+        74u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_POINTER, tf, 4u16, true, 10u16, 3u16, 4u16, 0u8),
+        75u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_POINTER, tf, 3u16, true, 9u16, 3u16, 4u16, 0u8),
+        76u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_POINTER, tf, 4u16, true, 9u16, 3u16, 4u16, 0u8),
+        77u16 -> single_alt_memory_decl(semantic, variant, MEM_WRITE_POINTER, tf, 3u16, true, 10u16, 7u16, 0u16, 0u8),
+        78u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_READ_FRAME_STORAGE, tf, 4u16, true, 28u16, 0u16, 1u16, 4u8),
+        79u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_READ_FRAME_STORAGE, tf, 4u16, true, 28u16, 0u16, 1u16, 4u8),
+        80u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_READ_FRAME_STORAGE, tf, 3u16, true, 27u16, 0u16, 1u16, 4u8),
+        81u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_WRITE_FRAME_STORAGE, tf, 3u16, true, 27u16, 1u16, 2u16, 4u8),
+        82u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_WRITE_FRAME_STORAGE, tf, 4u16, true, 28u16, 1u16, 2u16, 4u8),
+        83u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_WRITE_FRAME_STORAGE, tf, 3u16, true, 27u16, 1u16, 2u16, 4u8),
+        84u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_WRITE_FRAME_STORAGE, tf, 4u16, true, 27u16, 1u16, 2u16, 4u8),
+        85u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_WRITE_FRAME_STORAGE, tf, 4u16, true, 30u16, 1u16, 2u16, 4u8),
+        86u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_READ_FRAME_STORAGE, tf, 4u16, true, 30u16, 0u16, 3u16, 4u8),
+        87u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_WRITE_FRAME_STORAGE, tf, 4u16, true, 30u16, 1u16, 2u16, 4u8),
+        88u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_ENCODED_SCALAR, tf, 16u16, false, 0u16, 3u16, 60u16, 0u8),
+        89u16 -> single_alt_memory_decl(semantic, variant, MEM_WRITE_ENCODED_SCALAR, tf, 16u16, false, 0u16, 7u16, 56u16, 0u8),
         _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+    }
+
+    machine single_alt_memory_decl(
+        semantic_kind: u16,
+        alternative: u32,
+        memory_effect: u8,
+        trap_behavior: u8,
+        min_bytes: u16,
+        has_max_bytes: bool,
+        max_bytes: u16,
+        read_mask: u16,
+        write_mask: u16,
+        implicit_use_count: u8
+    ) -> X86MachineEffectDecl {
+        match alternative {
+            0u32 ->
+                make_decl(
+                    semantic_kind,
+                    0u32,
+                    1u8,
+                    memory_effect,
+                    trap_behavior,
+                    |fe|::BARRIER_NONE,
+                    STACK_UNCHANGED,
+                    |fe|::CTRL_FALL_THROUGH,
+                    |fe|::SIZE_ENCODER_RESOLVED,
+                    min_bytes,
+                    has_max_bytes,
+                    max_bytes,
+                    read_mask,
+                    write_mask,
+                    implicit_use_count,
+                    0u8,
+                    0u8,
+                    false,
+                    false
+                ),
+            _ -> fail_decl(semantic_kind, alternative, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+        }
     }
 
     machine clobber_flags_unary(
