@@ -1,0 +1,87 @@
+// Unified package entrypoint for `package-manager/transaction/review-and-state`:
+// wires change-decision rendering, publication journal codecs, source-review
+// rendering, and review/diff budgeting behind one surface.
+
+use change_decisions_render.omg as cdr;
+use publication_journal.omg as pjournal;
+use source_review_render.omg as srr;
+use transaction_review_and_state.omg as trs;
+
+public machine format_review_document_name(
+    target_name: @[u8],
+    output: @mutable [u8]
+) -> |cdr|::FormatPathOutcome
+    ensures result.written <= output.length
+{
+    |cdr|::format_review_document_name(target_name, output)
+}
+
+public machine discard_review_report_bytes(
+    had_pending_proposal: bool
+) -> @[u8] {
+    |cdr|::discard_review_report_bytes(had_pending_proposal)
+}
+
+public machine recover_publication_journal(
+    input: @[u8],
+    maximum_file_bytes: u64,
+    maximum_journal_bytes: u64
+) -> |pjournal|::RecoveredJournalView {
+    |pjournal|::recover_publication_journal(input, maximum_file_bytes, maximum_journal_bytes)
+}
+
+public machine encode_publication_journal(
+    command_kind: u8,
+    proposal_digest_hex: @[u8],
+    before_build: @[u8],
+    after_build: @[u8],
+    has_before_lock: bool,
+    before_lock: @[u8],
+    after_lock: @[u8],
+    maximum_file_bytes: u64,
+    maximum_journal_bytes: u64,
+    output: @mutable [u8]
+) -> |pjournal|::JournalEncodeResult {
+    |pjournal|::encode_publication_journal(
+        command_kind,
+        proposal_digest_hex,
+        before_build,
+        after_build,
+        has_before_lock,
+        before_lock,
+        after_lock,
+        maximum_file_bytes,
+        maximum_journal_bytes,
+        output
+    )
+}
+
+public machine assemble_source_review(
+    rows: @[|srr|::SourceReviewPackageRow],
+    text_pool: @[u8],
+    has_accepted_lock: bool,
+    output_path: @[u8],
+    document_byte_limit: u64,
+    document_out: @mutable [u8],
+    report_out: @mutable [u8]
+) -> |srr|::SourceReviewAssemblyOutcome
+    ensures result.document_written <= document_out.length
+    ensures result.report_written <= report_out.length
+{
+    |srr|::assemble_source_review(rows, text_pool, has_accepted_lock, output_path, document_byte_limit, document_out, report_out)
+}
+
+public machine prepare_change_decisions(
+    rows: @[|trs|::TargetReviewRow; 8],
+    count: u64,
+    resume: bool,
+    byte_limit: u64
+) -> |trs|::DecisionsOutcome {
+    |trs|::prepare_change_decisions(rows, count, resume, byte_limit)
+}
+
+public machine plan_old_source_recovery(
+    input: |trs|::OldSourceRecoveryInput
+) -> |trs|::OldSourceRecoveryResult {
+    |trs|::plan_old_source_recovery(input)
+}

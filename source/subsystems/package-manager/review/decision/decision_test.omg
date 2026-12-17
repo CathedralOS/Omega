@@ -1295,3 +1295,35 @@ public machine test_render_and_stream_recover_omega_package_review_v1(
         }
     };
 }
+
+public machine test_unified_decision_compare_and_paths_entrypoints(
+    bufs: @mutable ReviewDecisionTestBufs
+)
+    satisfies PackageReviewDecisionTests::run
+    crashes? Trap
+{
+    // compare: default limits and context budget charge positive + fail-closed overflow.
+    let limits: |cmp|::PackagePolicyChangeLimits = |de|::dec_default_change_limits();
+    mutable budget: |cmp|::ChangeBudget = |de|::dec_new_change_budget(limits);
+    require_true(|de|::dec_budget_charge_context(@mutable budget, 1u64) == |cmp|::COMPARE_OK);
+    let tiny_limits: |cmp|::PackagePolicyChangeLimits = |cmp|::PackagePolicyChangeLimits {
+        maximum_packages: 1u64,
+        maximum_rows: 1u64,
+        maximum_projection_owned_bytes: 1u64,
+        maximum_projection_elements: 1u64,
+        maximum_changed_rows: 1u64,
+        maximum_changed_owned_bytes: 1u64,
+        maximum_dependency_path_steps: 1u64,
+        maximum_context_bytes: 1u64
+    };
+    mutable tight: |cmp|::ChangeBudget = |de|::dec_new_change_budget(tiny_limits);
+    require_true(|de|::dec_budget_charge_context(@mutable tight, 2u64) != |cmp|::COMPARE_OK);
+
+    // paths: shortest path tree from root 0 -> 1 succeeds; unreachable target 2 fails closed.
+    let edges: [|pth|::DependencyEdge; 1] = [|pth|::DependencyEdge { requester_idx: 0u32, selected_idx: 1u32, purpose: 0u8, dependency_index: 0u32, alias_id: 1u64, alias_bytes: 4u64 }];
+    let tree: |pth|::ShortestPathTree = |de|::dec_build_shortest_path_tree(3u64, 0u32, @edges[..], @mutable budget);
+    let found: |pth|::ExtractedPathResult = |de|::dec_extract_dependency_path(@tree, @edges[..], 1u32, @mutable budget);
+    let missing: |pth|::ExtractedPathResult = |de|::dec_extract_dependency_path(@tree, @edges[..], 2u32, @mutable budget);
+    require_true(found.status == |pth|::PATH_OK && found.steps_len == 1u64);
+    require_true(missing.status == |pth|::PATH_ERR_INVALID_SOURCE_PATH);
+}

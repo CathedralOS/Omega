@@ -1,5 +1,6 @@
 use change_decisions_render.omg as cdr;
 use publication_journal.omg as pjournal;
+use review_and_state_entrypoints.omg as entry;
 use source_review_render.omg as srr;
 use transaction_review_and_state.omg as trs;
 
@@ -762,4 +763,69 @@ public machine test_change_decisions_report_and_state_paths()
         |cdr|::assemble_change_decisions_report(@missing_targets[..], @audits[..], pool, true, false, 1000u64, @mutable report_buf[..], @mutable tiny_buf[..]).status,
         |cdr|::CD_ERR_CAPACITY
     );
+}
+
+public machine test_unified_review_and_state_entrypoints()
+    satisfies TransactionReviewAndStateTests::run
+    crashes? Trap
+{
+    // change_decisions_render: review document naming positive + fail-closed tiny buffer.
+    mutable name_buf: [u8; 64];
+    mutable tiny: [u8; 4];
+    let ok_name: |cdr|::FormatPathOutcome = |entry|::format_review_document_name("linux_x86_64", @mutable name_buf[..]);
+    let bad_name: |cdr|::FormatPathOutcome = |entry|::format_review_document_name("linux_x86_64", @mutable tiny[..]);
+    assert_eq_bool(ok_name.ok, true);
+    assert_eq_bool(bad_name.ok, false);
+    assert_eq_bool(|entry|::discard_review_report_bytes(true).length > 0u64, true);
+
+    // publication_journal: fail-closed recovery on empty journal bytes.
+    let empty_j: [u8; 0] = [];
+    let rec: |pjournal|::RecoveredJournalView = |entry|::recover_publication_journal(@empty_j[..], 4096u64, 4096u64);
+    assert_eq_bool(rec.status != |pjournal|::JOURNAL_OK, true);
+
+    // source_review_render: empty review assembly succeeds vs tiny output buffer refused.
+    let no_rows: [|srr|::SourceReviewPackageRow; 0] = [];
+    mutable doc_buf: [u8; 256];
+    mutable tiny_doc: [u8; 4];
+    mutable rep_buf: [u8; 256];
+    let ok_sr: |srr|::SourceReviewAssemblyOutcome = |entry|::assemble_source_review(
+        @no_rows[..],
+        "",
+        true,
+        "review.txt",
+        256u64,
+        @mutable doc_buf[..],
+        @mutable rep_buf[..]
+    );
+    let bad_sr: |srr|::SourceReviewAssemblyOutcome = |entry|::assemble_source_review(
+        @no_rows[..],
+        "",
+        true,
+        "review.txt",
+        256u64,
+        @mutable tiny_doc[..],
+        @mutable rep_buf[..]
+    );
+    assert_eq_u64(ok_sr.status, |srr|::SOURCE_REVIEW_OK);
+    assert_eq_u64(bad_sr.status, |srr|::SOURCE_REVIEW_ERR_CAPACITY);
+
+    // transaction_review_and_state: old-source recovery routing positive vs mismatched candidate refusal.
+    let ok_rec: |trs|::OldSourceRecoveryInput = |trs|::OldSourceRecoveryInput {
+        candidate_matches_resolution: true,
+        candidate_matches_navigation: true,
+        resolution_kind: |trs|::RES_LOCAL,
+        local_cache_hit: true,
+        has_git_edge: false,
+        recovered_matches_expected: true
+    };
+    let bad_rec: |trs|::OldSourceRecoveryInput = |trs|::OldSourceRecoveryInput {
+        candidate_matches_resolution: false,
+        candidate_matches_navigation: true,
+        resolution_kind: |trs|::RES_LOCAL,
+        local_cache_hit: false,
+        has_git_edge: false,
+        recovered_matches_expected: false
+    };
+    assert_eq_u64(|entry|::plan_old_source_recovery(ok_rec).status, |trs|::STATUS_OK);
+    assert_eq_bool(|entry|::plan_old_source_recovery(bad_rec).status != |trs|::STATUS_OK, true);
 }

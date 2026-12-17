@@ -2,7 +2,9 @@
 // (`planning-and-proposal`, `restricted-build-grants`, `review-and-state`) into
 // `package_manager_transaction_primitives`.
 
+use planning_selection.omg as ps;
 use proposal_encode.omg as pe;
+use proposal_validation.omg as pv;
 use {pm_transaction_planning_and_proposal}/command_lifecycle.omg as tx_life;
 use {pm_transaction_planning_and_proposal}/transaction_planning_and_proposal.omg as tx_plan;
 use {pm_restricted_build_grants}/restricted_build_grants.omg as tx_grants;
@@ -188,4 +190,31 @@ public machine tx_format_published_footer(
     ensures result.written <= output.length
 {
     |tx_life|::format_published_footer(package_count, target_count, output)
+}
+
+public machine tx_select_packages(
+    root_pkg: u64,
+    edges: @[|ps|::DepEdgeRow],
+    packages: @[|ps|::PackageNodeRow],
+    query_ids: @[u32],
+    query_count: u64,
+    aliased_scratch: @mutable [u64],
+    selected_out: @mutable [u64]
+) -> |ps|::SelectionResult {
+    |ps|::select_packages(root_pkg, edges, packages, query_ids, query_count, aliased_scratch, selected_out)
+}
+
+public machine tx_validate_strictly_increasing_keys(
+    keys: @[u64],
+    count: u64
+) -> bool {
+    |pv|::validate_strictly_increasing_keys(keys, count)
+}
+
+public machine tx_validate_targets(
+    targets: @[u64],
+    count: u64,
+    source_target: u64
+) -> |pv|::TargetValidationStatus {
+    |pv|::validate_targets(targets, count, source_target)
 }

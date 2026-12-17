@@ -3,6 +3,7 @@
 // subjects & text recovery, Git recorded pins & workspace commitments,
 // publication directory custody, and source-acquisition facade modules.
 
+use facade_entrypoints.omg as entry;
 use package_manager_facade.omg as pmf;
 use graph_subject_facade.omg as gsf;
 use git_recorded_and_workspace.omg as grw;
@@ -508,4 +509,53 @@ public machine test_source_acquisition_custody_batch_check_and_digest_framing()
     mutable hex_buf: [u8; 8];
     let hex_res: |saf|::DigestFrameWriteResult = |saf|::format_lowercase_hex(@sample_bytes[0u64..4u64], @mutable hex_buf[0u64..8u64]);
     assert_true(hex_res.status == |saf|::ACQ_OK && hex_res.written_length == 8u64 && bytes_equal(@hex_buf[0u64..8u64], "deadbeef"));
+}
+
+public machine test_unified_facade_entrypoints()
+    satisfies PackageManagerFacadeTests::run
+    crashes? Trap
+{
+    // git_recorded_and_workspace: deterministic commitment equality + inequality on mutation.
+    let d1: [u8; 32] = |entry|::derive_build_declaration_commitment("build_a");
+    let d2: [u8; 32] = |entry|::derive_build_declaration_commitment("build_a");
+    let d3: [u8; 32] = |entry|::derive_build_declaration_commitment("build_b");
+    assert_true(|entry|::commitments_equal(d1, d2));
+    assert_true(!|entry|::commitments_equal(d1, d3));
+
+    // graph_subject_facade: compiler-bounded limits never exceed defaults.
+    let def_lim: |gsf|::CanonicalSourceClosureSubjectLimits = |entry|::subject_limits_default();
+    let bnd_lim: |gsf|::CanonicalSourceClosureSubjectLimits = |entry|::subject_limits_compiler_bounded(def_lim);
+    assert_true(bnd_lim.maximum_record_bytes <= def_lim.maximum_record_bytes);
+
+    // package_manager_facade: purpose naming + reservation budget positive and fail-closed overflow.
+    assert_true(bytes_equal(|entry|::dependency_purpose_name(|pmf|::DEPENDENCY_PURPOSE_PRODUCT), "product"));
+    assert_true(bytes_equal(|entry|::dependency_purpose_name(|pmf|::DEPENDENCY_PURPOSE_BUILD), "build"));
+    mutable budget: |pmf|::ReservationBudget = |pmf|::ReservationBudget { remaining_bytes: 64u64 };
+    assert_true(|entry|::try_reserve_exact_bytes(@mutable budget, 32u64) == |pmf|::FACADE_OK);
+    assert_true(|entry|::try_reserve_exact_bytes(@mutable budget, 64u64) == |pmf|::FACADE_ERR_ALLOCATION_FAILED);
+
+    // source_acquisition_facade: lane name + primary git custody positive and fail-closed missing git.
+    assert_true(bytes_equal(|entry|::git_sources_lane_name(), "git-sources"));
+    let ok_cust: |saf|::SourceResolverCustodyState = |saf|::SourceResolverCustodyState {
+        root_identity_ok: true,
+        git_lane_ok: true,
+        git_lane_parent_ok: true,
+        workspace_lane_ok: true,
+        workspace_lane_parent_ok: true,
+        external_local_lane_ok: true,
+        external_local_lane_parent_ok: true,
+        has_primary_git: true
+    };
+    let no_git: |saf|::SourceResolverCustodyState = |saf|::SourceResolverCustodyState {
+        root_identity_ok: true,
+        git_lane_ok: true,
+        git_lane_parent_ok: true,
+        workspace_lane_ok: true,
+        workspace_lane_parent_ok: true,
+        external_local_lane_ok: true,
+        external_local_lane_parent_ok: true,
+        has_primary_git: false
+    };
+    assert_true(|entry|::resolver_require_primary_git(ok_cust) == |saf|::ACQ_OK);
+    assert_true(|entry|::resolver_require_primary_git(no_git) == |saf|::ACQ_ERR_GIT_UNAVAILABLE);
 }
