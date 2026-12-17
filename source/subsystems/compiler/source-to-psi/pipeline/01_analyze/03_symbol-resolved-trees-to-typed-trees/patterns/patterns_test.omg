@@ -491,4 +491,12 @@ public machine test_wired_exhaustiveness_entrypoints()
     require_true(|pe|::subject_type_is_scalar_value(@nodes[..], 3u32));
     require_true(!|pe|::subject_type_is_scalar_value(@nodes[..], 1u32));
     require_true(!|pe|::subject_type_is_scalar_value(@nodes[..], 2u32));
+
+    // Direct modules `data_patterns` and `equality_and_propositions` via facade.
+    let head_ok: |dp|::HeadCheckResult = |pe|::pattern_check_head_agreement(true, 10u32, 5u32, 0u8, |dp|::SUBJECT_SUM, 5u32);
+    let head_bad: |dp|::HeadCheckResult = |pe|::pattern_check_head_agreement(true, 10u32, 5u32, 0u8, |dp|::SUBJECT_SUM, 6u32);
+    require_true(head_ok.status == |dp|::HEAD_OK_CASE && head_ok.resolved_symbol == 10u32);
+    require_true(head_bad.status == |dp|::HEAD_ERR_RECORD_MISMATCH);
+    let no_syms: [|eqp|::StaticSymInfo; 0] = [];
+    require_true(!|pe|::pattern_is_proposition_call_target(@no_syms[..], 1u32, false));
 }

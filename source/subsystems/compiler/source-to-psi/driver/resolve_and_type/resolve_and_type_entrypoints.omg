@@ -2,6 +2,7 @@
 // `compiler_driver_resolve_and_type`.
 
 use {compiler_driver_stage_source_and_native_bindings}/native_bindings.omg as nb;
+use resolve_and_type.omg as rt;
 
 public machine rt_attach_single_native_binding_status(
     selection_id: u64,
@@ -11,4 +12,20 @@ public machine rt_attach_single_native_binding_status(
     let ids: [u64; 1] = [selection_id];
     mutable table: |nb|::NativeBuildSupplyTable;
     |nb|::attach_native_bindings(@ids[..], has_evaluation, evaluation_id, @mutable table)
+}
+
+// Wires direct module `resolve_and_type`.
+public machine rt_should_release_declaration_bases(
+    body_demand_kind: u64
+) -> bool {
+    |rt|::should_release_declaration_bases(body_demand_kind)
+}
+
+public machine rt_can_finalize_without_frontier(
+    will_retain: bool,
+    should_store_core: bool,
+    is_declaration_entry_files: bool,
+    has_pending_machines: bool
+) -> bool {
+    |rt|::can_finalize_without_frontier(will_retain, should_store_core, is_declaration_entry_files, has_pending_machines)
 }

@@ -468,4 +468,8 @@ public machine test_wired_all_symbol_table_entrypoints(
     // 6. storage.omg
     let inv_h: |stor|::SymbolHandle = |ste|::symt_sym_handle_invalid();
     require_true(!|ste|::symt_sym_handle_is_valid_shape(inv_h));
+
+    // 7. resolved_syntax_side_table.omg
+    require_true(|ste|::symt_call_route_is_selection(|side|::CallRoute { kind: |side|::CALL_PRODUCT, operation: 0u8 }));
+    require_true(!|ste|::symt_call_route_is_selection(|side|::CallRoute { kind: |side|::CALL_ORDINARY, operation: 0u8 }));
 }

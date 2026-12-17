@@ -15,6 +15,7 @@ use {compiler_driver_provider_choices}/provider_choices.omg as prov_ch;
 use {compiler_driver_provider_declarations}/provider_requests_and_retained.omg as prov_decl;
 use {compiler_driver_provider_requests_and_preparation}/stage_and_preparation.omg as prov_prep;
 use {compiler_driver_provider_settlement}/provider_settlement.omg as prov_settle;
+use compile_product.omg as cp_mod;
 
 public machine cp_binding_span_key_equal(
     left_source_id: u64,
@@ -186,4 +187,11 @@ public machine cp_chosen_default_layout_row_less(
         declaration_order_rank: right_decl_rank
     };
     |prov_settle|::layout_row_less(left_row, right_row)
+}
+
+// Wires direct module `compile_product`.
+public machine cp_decide_confirmed_provider_step(
+    confirm_work_kind: u64
+) -> u64 {
+    |cp_mod|::decide_confirmed_provider_step(confirm_work_kind)
 }

@@ -1,10 +1,11 @@
-// Unified entrypoints for the 6 non-side-table `symbol_table` modules:
-// `indices`, `module_path_and_scope_index`, `owner_rows`, `source_selection`,
-// `source_tables`, and `storage`.
+// Unified entrypoints for all 7 `symbol_table` modules:
+// `indices`, `module_path_and_scope_index`, `owner_rows`,
+// `resolved_syntax_side_table`, `source_selection`, `source_tables`, and `storage`.
 
 use indices.omg as idx;
 use module_path_and_scope_index.omg as mpsi;
 use owner_rows.omg as osr;
+use resolved_syntax_side_table.omg as side;
 use source_selection.omg as ssel;
 use source_tables.omg as st;
 use storage.omg as stor;
@@ -57,4 +58,11 @@ public machine symt_sym_handle_is_valid_shape(
     h: |stor|::SymbolHandle
 ) -> bool {
     |stor|::sym_handle_is_valid_shape(h)
+}
+
+// 7. resolved_syntax_side_table.omg
+public machine symt_call_route_is_selection(
+    route: |side|::CallRoute
+) -> bool {
+    |side|::is_selection(route)
 }
