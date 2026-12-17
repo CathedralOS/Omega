@@ -16,7 +16,7 @@ pub mod types;
 mod forest_tests;
 
 pub use declarations as item;
-pub use expressions::{float_spelling, values as expression};
+pub use expressions::{float_spelling, values as expression, visit};
 pub use files::parsed as source_files;
 pub use statements::{assembly, control_flow as statement, root_bindings};
 pub use text::{identifiers as identifier, owner as text_owner};

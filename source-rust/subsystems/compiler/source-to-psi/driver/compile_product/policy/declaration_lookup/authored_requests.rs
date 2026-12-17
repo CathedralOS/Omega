@@ -110,33 +110,47 @@ pub(crate) fn resolve_build_author_in_syntax(
     if file.dependency_scope != source_provenance::DependencyScope::Build {
         return None;
     }
-    let mut matching_machines = syntax
-        .root_item_handles()
-        .iter()
-        .copied()
-        .filter_map(|handle| {
-            let Item::Machine(machine) = syntax.root_item(handle) else {
-                return None;
-            };
-            if machine.name.source_span().source_id != span.source_id {
-                return None;
-            }
-            resolved.item_symbol(dense_index, handle)
-        });
-    // Prefer an exact span match on a machine name; otherwise fall back to the
-    // single Build machine in the file.
+    // Executed selections name their author directly. Declared requests
+    // carry the call occurrence, including calls in unexecuted arms.
+    let mut author = None;
     for &handle in syntax.root_item_handles() {
         let Item::Machine(machine) = syntax.root_item(handle) else {
             continue;
         };
-        if machine.name.source_span() == span {
-            return resolved.item_symbol(dense_index, handle);
+        let declaration = machine.name.source_span();
+        if declaration.source_id != span.source_id {
+            continue;
+        }
+        if declaration != span {
+            let mut found = false;
+            syntax_trees::visit::visit_machine_expressions(
+                syntax,
+                machine,
+                None,
+                &|_| None,
+                &mut |expression| {
+                    if syntax.expressions.source_span(expression) == span
+                        && matches!(
+                            syntax.expressions.expression(expression),
+                            syntax_trees::expression::ExpressionNode::Call(_)
+                        )
+                    {
+                        found = true;
+                    }
+                },
+            );
+            if !found {
+                continue;
+            }
+        }
+        if author
+            .replace(resolved.item_symbol(dense_index, handle)?)
+            .is_some()
+        {
+            return None;
         }
     }
-    match (matching_machines.next(), matching_machines.next()) {
-        (Some(author), None) => Some(author),
-        _ => None,
-    }
+    author
 }
 
 pub(crate) fn has_operation(
@@ -213,7 +227,17 @@ mod side_table_authored_requests_tests {
         let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(req);
         assert!(resolved.is_ok());
 
-        let build_occ = SourceSpan::new(build_id, Span::new(0, 6));
+        let build_occ = SourceSpan::new(build_id, Span::new(15, 26));
+        assert!(
+            resolve_build_author_in_syntax(
+                &resolved.ast,
+                &resolved.dense_index,
+                &resolved.side_table,
+                &files,
+                SourceSpan::new(build_id, Span::new(0, 6)),
+            )
+            .is_none()
+        );
         let declared_req = Arc::new(ProductDeclarationRequest {
             operation: BuildOperation::ServiceExclusion,
             operands: vec![ProductDeclarationOperand {
