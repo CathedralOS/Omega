@@ -198,6 +198,12 @@ pub(crate) struct SideTableContext<'a> {
     /// Declaration-owned `(param_name, value)` const bindings while expanding a generic
     /// `Item::TypeAlias` whose RHS computes a `FixedArrayExtent::Expression`.
     active_alias_const_params: Vec<(String, u64)>,
+    /// Data records declared with `dropped by <cleanup>` waiting for machine signatures to finish.
+    pub(crate) pending_cleanups: Vec<(
+        StructuralTypeId,
+        u32,
+        syntax_trees::expression::StaticMachineArgument,
+    )>,
 }
 
 impl<'a> SideTableContext<'a> {
@@ -262,6 +268,7 @@ impl<'a> SideTableContext<'a> {
             active_const_overrides: Vec::new(),
             active_type_parameters: None,
             active_alias_const_params: Vec::new(),
+            pending_cleanups: Vec::new(),
         }
     }
 
@@ -1035,6 +1042,315 @@ impl<'a> SideTableContext<'a> {
     }
 
     #[inline]
+    /// Synthesizes the canonical `schema_reflection::SemanticSchemaGraph::runtime_image()`
+    /// bytes for a specialized `|reflect|::schema::<T>()` call.
+    pub(crate) fn build_reflect_schema_bytes(
+        &self,
+        caller_source: MachineSource,
+        callee_machine_id: MachineId,
+    ) -> Option<Vec<u8>> {
+        use schema_reflection::{
+            CaseDescription, DeclarationDescription, FieldDescription, SchemaNode,
+            SchemaNodeHandle, SchemaQueryAuthority, SchemaShape, SemanticSchemaGraph,
+            TypeParameterDescription,
+        };
+        let callee_plan = self
+            .machine_plans
+            .iter()
+            .find(|plan| plan.machine_id == callee_machine_id)?;
+        let MachineSource::Item(callee_item) = callee_plan.source else {
+            return None;
+        };
+        let syntax_trees::item::Item::Machine(callee_decl) = self.syntax.items.item(callee_item)
+        else {
+            return None;
+        };
+        if callee_decl.name.as_str(self.syntax) != "schema" {
+            return None;
+        }
+        let callee_source_id = callee_decl.name.source_span().source_id;
+        let is_reflect_module = self.syntax.root_items().any(|item| {
+            matches!(
+                item,
+                syntax_trees::item::Item::Data(def)
+                    if def.name.source_span().source_id == callee_source_id
+                        && def.name.as_str(self.syntax) == "TypeSchema"
+            )
+        });
+        if !is_reflect_module {
+            return None;
+        }
+        let spec_id = callee_plan.spec_id?;
+        let type_args = self.prepared.specialization_type_args(spec_id);
+        let &raw_selected = type_args.first()?;
+        let selected_ty = typed_trees::side_table::TypeId::new(raw_selected)?;
+        let carrier = self.typed.type_pool.peel_references(selected_ty);
+        let row = self.typed.type_pool.row(carrier)?;
+        if !matches!(
+            row.kind,
+            typed_trees::side_table::TypeKind::Data
+                | typed_trees::side_table::TypeKind::GenericInstance
+        ) {
+            return None;
+        }
+        let data_item = self.item_for_symbol(row.data_first)?;
+        let syntax_trees::item::Item::Data(data_def) = self.syntax.items.item(data_item) else {
+            return None;
+        };
+
+        let caller_source_id = match caller_source {
+            MachineSource::Item(item) => match self.syntax.items.item(item) {
+                syntax_trees::item::Item::Machine(machine) => {
+                    Some(machine.name.source_span().source_id)
+                }
+                _ => None,
+            },
+            MachineSource::ConformanceMember {
+                conformance_item, ..
+            } => match self.syntax.items.item(conformance_item) {
+                syntax_trees::item::Item::Conformance(conformance) => {
+                    Some(conformance.trait_name.source_span().source_id)
+                }
+                _ => None,
+            },
+        };
+        let data_source_id = data_def.name.source_span().source_id;
+        let data_name = data_def.name.as_str(self.syntax).to_owned();
+        let owner_identity = format!("source:{data_source_id:?}::data::{data_name}");
+        let requester_identity = caller_source_id
+            .map(|sid| format!("source:{sid:?}"))
+            .unwrap_or_else(|| "source:0".to_owned());
+        let authority = if caller_source_id == Some(data_source_id) {
+            SchemaQueryAuthority::OwningScope { requester_identity }
+        } else {
+            SchemaQueryAuthority::ForeignScope { requester_identity }
+        };
+
+        // Node index 0 is always `SchemaNode::Invalid`; index 1 is the root Declaration.
+        let mut nodes: Vec<SchemaNode> = Vec::new();
+        nodes.push(SchemaNode::Invalid);
+        let root_handle = SchemaNodeHandle::from_index(1);
+        nodes.push(SchemaNode::Invalid); // Placeholder replaced with root Declaration below.
+
+        let mut member_handles: Vec<SchemaNodeHandle> = Vec::new();
+        let mut retired_identities: Vec<u64> = Vec::new();
+        let mut has_fields = false;
+        let mut has_cases = false;
+        let mut field_position: u32 = 0;
+        let mut case_position: u32 = 0;
+
+        for member in self.syntax.items.data_members(data_def.members) {
+            match member {
+                syntax_trees::item::DataMember::Field(field) => {
+                    has_fields = true;
+                    let field_name = field.name.as_str(self.syntax).to_owned();
+                    let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
+                    let qualified_type = self.format_schema_type_reference(field.type_reference);
+                    nodes.push(SchemaNode::Field(FieldDescription {
+                        member_identity: format!(
+                            "{owner_identity}::field::{field_name}#{field_position}"
+                        ),
+                        name: field_name,
+                        declaration_position: field_position,
+                        stable_number: field.identity,
+                        erased: field.relevance == language_core::BindingRelevance::Erased,
+                        qualified_type,
+                        nominal_references: Vec::new(),
+                        owner_case: SchemaNodeHandle::INVALID,
+                    }));
+                    member_handles.push(handle);
+                    field_position += 1;
+                }
+                syntax_trees::item::DataMember::Variant(variant) => {
+                    has_cases = true;
+                    let case_name = variant.name.as_str(self.syntax).to_owned();
+                    let case_handle = SchemaNodeHandle::from_index(nodes.len() as u32);
+                    let case_identity =
+                        format!("{owner_identity}::case::{case_name}#{case_position}");
+                    nodes.push(SchemaNode::Invalid); // Placeholder for Case node.
+                    let mut payload_handles: Vec<SchemaNodeHandle> = Vec::new();
+                    for (payload_index, payload_field) in self
+                        .syntax
+                        .items
+                        .data_payload_fields(variant.payload)
+                        .iter()
+                        .enumerate()
+                    {
+                        let payload_name = payload_field.name.as_str(self.syntax).to_owned();
+                        let payload_handle = SchemaNodeHandle::from_index(nodes.len() as u32);
+                        let qualified_type =
+                            self.format_schema_type_reference(payload_field.type_reference);
+                        nodes.push(SchemaNode::Field(FieldDescription {
+                            member_identity: format!(
+                                "{case_identity}::payload::{payload_name}#{payload_index}"
+                            ),
+                            name: payload_name,
+                            declaration_position: payload_index as u32,
+                            stable_number: payload_field.identity,
+                            erased: payload_field.relevance
+                                == language_core::BindingRelevance::Erased,
+                            qualified_type,
+                            nominal_references: Vec::new(),
+                            owner_case: case_handle,
+                        }));
+                        payload_handles.push(payload_handle);
+                    }
+                    nodes[case_handle.index()] = SchemaNode::Case(CaseDescription {
+                        member_identity: case_identity,
+                        name: case_name,
+                        declaration_position: case_position,
+                        stable_number: variant.identity,
+                        payload_fields: payload_handles,
+                        retired_payload_identities: variant.retired_payload_identities.clone(),
+                    });
+                    member_handles.push(case_handle);
+                    case_position += 1;
+                }
+                syntax_trees::item::DataMember::Retired(number) => {
+                    retired_identities.push(*number);
+                }
+            }
+        }
+
+        let shape = match (has_fields, has_cases) {
+            (true, true) => SchemaShape::Mixed,
+            (true, false) => SchemaShape::Record,
+            (false, true) => SchemaShape::Sum,
+            (false, false) => SchemaShape::Empty,
+        };
+        let supply = match data_def.supply_mode {
+            language_core::DataSupplyMode::CheckedShape => "checked_shape",
+            language_core::DataSupplyMode::BoundaryOpaque => "boundary_opaque",
+        }
+        .to_owned();
+        let multiplicity = match data_def.properties.multiplicity {
+            language_core::Multiplicity::Unrestricted => "copy",
+            language_core::Multiplicity::Affine => "affine",
+            language_core::Multiplicity::Linear => "linear",
+        }
+        .to_owned();
+        let type_parameters: Vec<TypeParameterDescription> = self
+            .syntax
+            .items
+            .type_parameters(data_def.type_parameters)
+            .iter()
+            .map(|param| TypeParameterDescription {
+                name: param.name.as_str(self.syntax).to_owned(),
+                kind: match param.kind {
+                    syntax_trees::item::TypeParameterKind::Type => "type",
+                    syntax_trees::item::TypeParameterKind::Implementation => "implementation",
+                    syntax_trees::item::TypeParameterKind::Const { .. } => "const",
+                    syntax_trees::item::TypeParameterKind::Value { .. } => "value",
+                    _ => "other",
+                },
+                type_identity: None,
+                bounds: String::new(),
+            })
+            .collect();
+        let lifetime_parameters: Vec<String> = data_def
+            .lifetime_parameters
+            .iter()
+            .map(|ident| ident.as_str(self.syntax).to_owned())
+            .collect();
+
+        nodes[root_handle.index()] = SchemaNode::Declaration(DeclarationDescription {
+            owner_identity: owner_identity.clone(),
+            identity_is_hermetic: true,
+            name: data_name,
+            shape,
+            supply,
+            multiplicity,
+            type_parameters,
+            lifetime_parameters,
+            application_identity: Some(owner_identity),
+            parameter_references: Vec::new(),
+            members: member_handles,
+            retired_identities,
+        });
+
+        let graph = SemanticSchemaGraph::from_nodes(
+            nodes,
+            root_handle,
+            authority,
+            b"side-table-v1".to_vec(),
+        )
+        .ok()?;
+        Some(graph.runtime_image())
+    }
+
+    fn format_schema_type_reference(&self, type_ref: TypeReferenceHandle) -> String {
+        use syntax_trees::types::TypeReferenceNode;
+        if !type_ref.is_valid() {
+            return String::new();
+        }
+        match self.syntax.type_references.type_reference(type_ref) {
+            TypeReferenceNode::Named(name) => name.as_str(self.syntax).to_owned(),
+            TypeReferenceNode::Generic {
+                base_name,
+                arguments,
+                ..
+            } => {
+                let base = base_name.as_str(self.syntax).to_owned();
+                let args = self
+                    .syntax
+                    .type_references
+                    .type_reference_handles(*arguments);
+                if args.is_empty() {
+                    base
+                } else {
+                    let formatted: Vec<String> = args
+                        .iter()
+                        .map(|&arg| self.format_schema_type_reference(arg))
+                        .collect();
+                    format!("{base}<{}>", formatted.join(", "))
+                }
+            }
+            TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } => {
+                let base_str = self.format_schema_type_reference(*base_type);
+                let domain_names: Vec<String> = self
+                    .syntax
+                    .type_references
+                    .constraints(*constraints)
+                    .iter()
+                    .map(|constraint| constraint.name.as_str(self.syntax).to_owned())
+                    .collect();
+                if domain_names.is_empty() {
+                    base_str
+                } else {
+                    format!("{base_str} in {}", domain_names.join(" + "))
+                }
+            }
+            TypeReferenceNode::Reference {
+                access, referee, ..
+            } => {
+                let prefix = match access {
+                    language_core::ReferenceAccess::Shared => "@",
+                    language_core::ReferenceAccess::Mutable => "@mutable ",
+                    language_core::ReferenceAccess::WriteOnly => "@write ",
+                };
+                format!("{prefix}{}", self.format_schema_type_reference(*referee))
+            }
+            TypeReferenceNode::Slice { element_type, .. } => {
+                format!("[{}]", self.format_schema_type_reference(*element_type))
+            }
+            TypeReferenceNode::FixedArray {
+                element_type,
+                length,
+                ..
+            } => {
+                format!(
+                    "[{}; {length:?}]",
+                    self.format_schema_type_reference(*element_type)
+                )
+            }
+            TypeReferenceNode::Unit => "()".to_owned(),
+            other => format!("{other:?}"),
+        }
+    }
+
     pub(crate) fn boundary_for_symbol(&self, symbol_id: u32) -> Option<BoundaryMachineId> {
         if symbol_id == 0 {
             return None;
@@ -3789,6 +4105,10 @@ impl<'a> SideTableContext<'a> {
             case_names,
             case_field_names,
         });
+        if let Some(ref cleanup_selection) = definition.cleanup_selection {
+            self.pending_cleanups
+                .push((record_id, owner_symbol, (**cleanup_selection).clone()));
+        }
         Ok(record_id)
     }
 
