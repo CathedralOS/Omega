@@ -1,6 +1,10 @@
 //! Cross-machine work-claim registry (`cargo xtask claims`) on the `work/claims` branch.
 
+mod handoffs;
+mod pull_requests;
+
 use std::io::Write;
+use std::num::NonZeroU64;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -8,6 +12,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::repo_root;
+use handoffs::{Handoff, WireRecord};
+use pull_requests::LiveWork;
 
 // A branch, because the Git proxy in front of Claude Code cloud sessions
 // accepts pushes only to `refs/heads/*`. The proxy also refuses forced
@@ -20,12 +26,12 @@ const TICKETS_FILE: &str = "omega-claim-tickets";
 const NANOSECONDS_PER_SECOND: i128 = 1_000_000_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "WireRecord", into = "WireRecord")]
 struct ClaimsRecord {
     protocol: String,
-    #[serde(default)]
     claims: Vec<serde_json::Value>,
-    #[serde(default)]
     notes: Vec<serde_json::Value>,
+    handoffs: Vec<Handoff>,
 }
 
 impl Default for ClaimsRecord {
@@ -34,6 +40,7 @@ impl Default for ClaimsRecord {
             protocol: PROTOCOL.to_owned(),
             claims: Vec::new(),
             notes: Vec::new(),
+            handoffs: Vec::new(),
         }
     }
 }
@@ -242,14 +249,17 @@ fn renew_claim(record: &mut ClaimsRecord, ticket: &str, now: SystemTime) -> Resu
 
 /// Two claimed paths overlap when one is the other or lies inside it.
 fn paths_overlap(left: &str, right: &str) -> bool {
-    let left = left.trim_end_matches('/');
-    let right = right.trim_end_matches('/');
-    let inside = |inner: &str, outer: &str| {
-        inner
-            .strip_prefix(outer)
-            .is_some_and(|rest| rest.starts_with('/'))
-    };
-    left == right || inside(left, right) || inside(right, left)
+    fn segments(path: &str) -> impl Iterator<Item = &str> {
+        path.split(['/', '\\'])
+            .filter(|part| !part.is_empty() && *part != ".")
+    }
+    // Zip stops at the shorter path. A mismatch before that point means
+    // siblings. The repository root (.) has no segments and covers all paths.
+    !left.is_empty()
+        && !right.is_empty()
+        && segments(left)
+            .zip(segments(right))
+            .all(|(left_part, right_part)| left_part == right_part)
 }
 
 // A lapsed claim this worktree published is restored under its own ticket,
@@ -339,19 +349,22 @@ fn prune_registry(record: &mut ClaimsRecord, now: SystemTime) {
     });
 }
 
-fn status_snapshot(version: &str, record: &ClaimsRecord, now: SystemTime) -> serde_json::Value {
-    let now = epoch_nanoseconds(now);
-    let claims: Vec<serde_json::Value> = record
-        .claims
-        .iter()
-        .filter(|claim| claim_expiry(claim).is_none_or(|expires| expires > now))
-        .cloned()
-        .collect();
-    serde_json::json!({
-        "state": if claims.is_empty() { "available" } else { "claimed" },
-        "claims": claims,
-        "notes_pending": record.notes.len(),
-        "version": version,
+fn status_snapshot(version: &str, notes_pending: usize, work: &LiveWork) -> serde_json::Value {
+    let mut snapshot = serde_json::to_value(work).unwrap();
+    snapshot["state"] = if work.is_empty() {
+        "available"
+    } else {
+        "claimed"
+    }
+    .into();
+    snapshot["notes_pending"] = notes_pending.into();
+    snapshot["version"] = version.into();
+    snapshot
+}
+
+fn print_json(value: &impl Serialize) -> Result<(), u8> {
+    crate::write_status(|output| {
+        writeln!(output, "{}", serde_json::to_string_pretty(value).unwrap())
     })
 }
 
@@ -369,9 +382,17 @@ fn append_claim(record: &mut ClaimsRecord, claim: &serde_json::Value) -> Result<
     {
         // A later writer may already have renewed this same logical claim.
         // Compare its identity without replacing the newer lease fields.
-        if ["claimed_utc", "item", "owner", "board", "paths", "note"]
-            .into_iter()
-            .all(|field| existing[field] == claim[field])
+        if [
+            "claimed_utc",
+            "item",
+            "owner",
+            "board",
+            "paths",
+            "note",
+            "pr",
+        ]
+        .into_iter()
+        .all(|field| existing[field] == claim[field])
         {
             return Ok(());
         }
@@ -736,8 +757,29 @@ fn generate_ticket_id() -> String {
 }
 
 enum Request {
-    Status,
+    Status {
+        include_prs: bool,
+    },
+    CheckOverlap {
+        paths: Vec<String>,
+        strict: bool,
+        json: bool,
+    },
+    Handoff {
+        to: String,
+        repro: String,
+        reason: String,
+        owner: Option<String>,
+    },
+    Handoffs {
+        target: Option<String>,
+        json: bool,
+    },
+    ResolveHandoff {
+        id: String,
+    },
     Claim {
+        pr: Option<NonZeroU64>,
         board: Option<String>,
         item: String,
         owner: String,
@@ -775,15 +817,101 @@ fn parse(args: &[String]) -> Result<Option<Request>, String> {
     match command {
         "-h" | "--help" => Ok(None),
         "status" => {
-            if let Some(option) = remaining_arguments.next() {
-                return match option {
-                    "-h" | "--help" => Ok(None),
-                    _ => Err(format!("unknown option `{option}` for `status`")),
-                };
+            let mut include_prs = false;
+            for option in remaining_arguments {
+                match option {
+                    "-h" | "--help" => return Ok(None),
+                    "--include-prs" => include_prs = true,
+                    _ => return Err(format!("unknown option `{option}` for `status`")),
+                }
             }
-            Ok(Some(Request::Status))
+            Ok(Some(Request::Status { include_prs }))
+        }
+        "check-overlap" => {
+            let mut strict = false;
+            let mut json = false;
+            let mut paths = Vec::new();
+            while let Some(argument) = remaining_arguments.next() {
+                match argument {
+                    "-h" | "--help" => return Ok(None),
+                    "--strict" => strict = true,
+                    "--json" => json = true,
+                    "--" => {
+                        paths.extend(remaining_arguments.map(str::to_owned));
+                        break;
+                    }
+                    option if option.starts_with('-') => {
+                        return Err(format!("unknown option {option} for check-overlap"));
+                    }
+                    path => paths.push(path.to_owned()),
+                }
+            }
+            if paths.is_empty() || paths.iter().any(|path| path.trim().is_empty()) {
+                return Err("check-overlap requires one or more paths".to_owned());
+            }
+            Ok(Some(Request::CheckOverlap {
+                paths,
+                strict,
+                json,
+            }))
+        }
+        "handoff" => {
+            let mut to = String::new();
+            let mut repro = String::new();
+            let mut reason = String::new();
+            let mut owner = None;
+            while let Some(option) = remaining_arguments.next() {
+                match option {
+                    "-h" | "--help" => return Ok(None),
+                    "--to" => to = option_value(&mut remaining_arguments, option)?,
+                    "--repro" => repro = option_value(&mut remaining_arguments, option)?,
+                    "--reason" => reason = option_value(&mut remaining_arguments, option)?,
+                    "--owner" => owner = Some(option_value(&mut remaining_arguments, option)?),
+                    _ => return Err(format!("unknown option {option} for handoff")),
+                }
+            }
+            if to.trim().is_empty() || repro.trim().is_empty() || reason.trim().is_empty() {
+                return Err("handoff requires --to, --repro and --reason".to_owned());
+            }
+            Ok(Some(Request::Handoff {
+                to,
+                repro,
+                reason,
+                owner,
+            }))
+        }
+        "handoffs" => {
+            let mut target = None;
+            let mut json = false;
+            while let Some(option) = remaining_arguments.next() {
+                match option {
+                    "-h" | "--help" => return Ok(None),
+                    "--for" => target = Some(option_value(&mut remaining_arguments, option)?),
+                    "--json" => json = true,
+                    _ => return Err(format!("unknown option {option} for handoffs")),
+                }
+            }
+            if target.as_ref().is_some_and(|path| path.trim().is_empty()) {
+                return Err("--for requires a nonempty path".to_owned());
+            }
+            Ok(Some(Request::Handoffs { target, json }))
+        }
+        "resolve-handoff" => {
+            let mut id = String::new();
+            while let Some(option) = remaining_arguments.next() {
+                match option {
+                    "-h" | "--help" => return Ok(None),
+                    "--id" => id = option_value(&mut remaining_arguments, option)?,
+                    _ => return Err(format!("unknown option {option} for resolve-handoff")),
+                }
+            }
+            if id.trim().is_empty() {
+                return Err("resolve-handoff requires --id".to_owned());
+            }
+            Ok(Some(Request::ResolveHandoff { id }))
         }
         "claim" => {
+            let mut pr = None;
             let mut board = None;
             let mut item = String::new();
             let mut owner = String::from("agent");
@@ -793,6 +921,13 @@ fn parse(args: &[String]) -> Result<Option<Request>, String> {
                 match option {
                     "-h" | "--help" => return Ok(None),
                     "--board" => board = Some(option_value(&mut remaining_arguments, option)?),
+                    "--pr" => {
+                        pr = Some(
+                            option_value(&mut remaining_arguments, option)?
+                                .parse()
+                                .map_err(|_| "--pr requires a positive PR number")?,
+                        );
+                    }
                     "--item" => item = option_value(&mut remaining_arguments, option)?,
                     "--owner" => owner = option_value(&mut remaining_arguments, option)?,
                     "--path" => paths.extend(
@@ -810,6 +945,7 @@ fn parse(args: &[String]) -> Result<Option<Request>, String> {
                 return Err("--item is required for `claim`".to_owned());
             }
             Ok(Some(Request::Claim {
+                pr,
                 board,
                 item,
                 owner,
@@ -869,7 +1005,16 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     })?;
     let Some(request) = request else {
         println!(
-            "usage: cargo xtask claims <status|claim|release|renew|note> [--board <file>] [--item <id>] [--owner <name>] [--path <paths>] [--ticket <id>] [--text <note>]\n\
+            "usage: mbx xtask claims <command> [options]
+  status [--include-prs]
+  check-overlap [--strict] [--json] <path>...
+  claim --item <id> [--board <file>] [--owner <name>] [--path <paths>] [--note <text>] [--pr <number>]
+  renew [--ticket <id>]...
+  note --ticket <id> --text <note>
+  release --ticket <id>
+  handoff --to <path> --repro <command> --reason <text> [--owner <name>]
+  handoffs [--for <path>] [--json]
+  resolve-handoff --id <id>\n\
              A claim lasts {LEASE_MINUTES} minutes from when it was taken or last renewed. \
              `renew` (no --ticket: every claim this worktree took) and `note` extend it; `renew` restores a lapsed claim this worktree took."
         );
@@ -878,14 +1023,72 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     let repo = repo_root()?;
 
     match request {
-        Request::Status => {
+        Request::Status { include_prs } => {
             let (version, record) = fetch_snapshot(&repo)?;
-            let out = status_snapshot(&version, &record, SystemTime::now());
+            let notes_pending = record.notes.len();
+            let mut work = LiveWork::active(record, SystemTime::now());
+            work.load(&repo, include_prs);
+            print_json(&status_snapshot(&version, notes_pending, &work))
+        }
+        Request::CheckOverlap {
+            paths,
+            strict,
+            json,
+        } => {
+            let (_, record) = fetch_snapshot(&repo)?;
+            let mut work = LiveWork::active(record, SystemTime::now());
+            work.load(&repo, true);
+            work.retain_overlaps(&paths);
+            work.print_overlaps(strict, json)
+        }
+        Request::Handoff {
+            to,
+            repro,
+            reason,
+            owner,
+        } => {
+            let handoff = Handoff {
+                id: generate_ticket_id(),
+                created_utc: format_utc(SystemTime::now()).map_err(clock_error)?,
+                to,
+                repro,
+                reason,
+                owner,
+            };
+            update_registry(&repo, |record| record.add_handoff(&handoff))?;
+            print_json(&handoff)
+        }
+        Request::Handoffs { target, json } => {
+            let (_, record) = fetch_snapshot(&repo)?;
+            let pending = record.pending_handoffs(target.as_deref());
+            if json {
+                return print_json(&pending);
+            }
             crate::write_status(|output| {
-                writeln!(output, "{}", serde_json::to_string_pretty(&out).unwrap())
+                if pending.is_empty() {
+                    return writeln!(output, "No unresolved handoffs.");
+                }
+                for entry in pending {
+                    writeln!(
+                        output,
+                        "{}  {}  {}  {}\n  Reason: {}\n  Repro: {}",
+                        entry.id,
+                        entry.created_utc,
+                        entry.to,
+                        entry.owner.as_deref().unwrap_or("-"),
+                        entry.reason,
+                        entry.repro
+                    )?;
+                }
+                Ok(())
             })
         }
+        Request::ResolveHandoff { id } => {
+            update_registry(&repo, |record| record.resolve_handoff(&id))?;
+            print_json(&serde_json::json!({"state": "resolved", "id": id}))
+        }
         Request::Claim {
+            pr,
             board,
             item,
             owner,
@@ -895,7 +1098,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             let ticket = generate_ticket_id();
             let (claimed_utc, expires_utc) =
                 lease_timestamps(SystemTime::now()).map_err(clock_error)?;
-            let claim = serde_json::json!({
+            let mut claim = serde_json::json!({
                     "ticket": ticket,
                     "item": item,
                     "board": board,
@@ -906,6 +1109,9 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                     "claimed_utc": claimed_utc,
                     "expires_utc": expires_utc,
             });
+            if let Some(number) = pr {
+                claim["pr"] = number.get().into();
+            }
             update_registry(&repo, |record| append_claim(record, &claim))?;
             let mut held = held_claims(&repo);
             held.push(HeldClaim {
@@ -1052,12 +1258,177 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn overlap_compares_complete_segments_in_either_direction() {
+        for (left, right, expected) in [
+            ("source/foo", "source/foo", true),
+            ("source/foo", "source/foo/bar.omg", true),
+            ("source/foo/", "source/foobar", false),
+            ("./source/foo/", r"source\foo\bar.omg", true),
+            (r".\source\foo\", "source//foo", true),
+            ("source/foo/bar", "source/foo/baz", false),
+            (".", "source/foo", true),
+            ("", "source/foo", false),
+        ] {
+            assert_eq!(paths_overlap(left, right), expected);
+            assert_eq!(paths_overlap(right, left), expected);
+        }
+    }
+
+    #[test]
+    fn overlap_flags_do_not_consume_paths_and_missing_inputs_fail_before_git() {
+        let request = |arguments: &str| {
+            parse(
+                &arguments
+                    .split_whitespace()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        for (arguments, expected_strict) in [
+            ("check-overlap --json source/foo tools", false),
+            ("check-overlap --strict source/foo --json tools", true),
+            ("check-overlap source/foo tools --json --strict", true),
+        ] {
+            let Some(Request::CheckOverlap {
+                paths,
+                strict,
+                json,
+            }) = request(arguments).unwrap()
+            else {
+                panic!("expected overlap check");
+            };
+            assert_eq!(paths, ["source/foo", "tools"]);
+            assert_eq!(strict, expected_strict);
+            assert!(json);
+        }
+        for arguments in [
+            "check-overlap --strict",
+            "handoff --to foo",
+            "handoffs --for",
+            "resolve-handoff",
+            "claim --item test --pr 0",
+            "claim --item test --pr test",
+        ] {
+            assert!(request(arguments).is_err(), "{arguments}");
+        }
+        assert!(
+            matches!(request("claim --item test --pr 123"), Ok(Some(Request::Claim {pr:Some(number), ..})) if number.get() == 123)
+        );
+        assert!(
+            matches!(request("handoffs --json --for source/foo"), Ok(Some(Request::Handoffs {target: Some(path), json: true})) if path == "source/foo")
+        );
+    }
+
+    #[test]
+    fn legacy_and_linked_claims_round_trip_and_only_confirmed_finished_prs_disappear() {
+        let wire = json!({"protocol":PROTOCOL, "claims":[
+            {"ticket":"legacy","unknown":42}, {"ticket":"open","pr":1},
+            {"ticket":"closed","pr":2}, {"ticket":"merged","pr":3},
+            {"ticket":"offline","pr":4}, {"ticket":"malformed","pr":"old"},
+            {"ticket":"also-closed","pr":2}
+        ], "notes":[]});
+        let record: ClaimsRecord = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&record).unwrap(), wire);
+        let mut work = LiveWork::active(record, UNIX_EPOCH);
+        let mut checked = Vec::new();
+        work.hide_finished(|number| {
+            checked.push(number.get());
+            match number.get() {
+                1 => Ok(pull_requests::State::Open),
+                2 => Ok(pull_requests::State::Closed),
+                3 => Ok(pull_requests::State::Merged),
+                _ => Err("offline".to_owned()),
+            }
+        });
+        assert_eq!(checked, [1, 2, 3, 4]);
+        let snapshot = status_snapshot("tip", 0, &work);
+        assert!(snapshot.get("pull_requests").is_none());
+        assert_eq!(
+            snapshot["claims"],
+            json!([
+                wire["claims"][0],
+                wire["claims"][1],
+                wire["claims"][4],
+                wire["claims"][5]
+            ])
+        );
+    }
+
+    #[test]
+    fn handoffs_survive_legacy_pruning_and_resolve_through_the_registry() {
+        let fixture = RegistryFixture::new();
+        let handoff = Handoff {
+            id: "first".to_owned(),
+            created_utc: format_utc(UNIX_EPOCH).unwrap(),
+            to: "source/foo/stage".to_owned(),
+            repro: "omega run example.omg".to_owned(),
+            reason: "lost result".to_owned(),
+            owner: None,
+        };
+        let other = Handoff {
+            id: "other".to_owned(),
+            to: "source/foobar".to_owned(),
+            owner: Some("sender".to_owned()),
+            ..handoff.clone()
+        };
+        update_registry(&fixture.reader, |record| {
+            record.add_handoff(&handoff)?;
+            record.add_handoff(&handoff)?;
+            record.add_handoff(&other)
+        })
+        .unwrap();
+        let (_, record) = read_base(&fixture.reader).unwrap();
+        assert_eq!(record.pending_handoffs(Some(r".\source\foo\")), [&handoff]);
+        assert_eq!(
+            record.pending_handoffs(Some("source/foo/stage/file")),
+            [&handoff]
+        );
+        assert_eq!(
+            branch_status("tip", &record, UNIX_EPOCH)["state"],
+            "available"
+        );
+
+        // Emulate the old binary: only the three v1 keys survive its write.
+        let mut wire = serde_json::to_value(record).unwrap();
+        let mut legacy = ClaimsRecord {
+            claims: serde_json::from_value(wire["claims"].take()).unwrap(),
+            ..Default::default()
+        };
+        legacy
+            .claims
+            .push(json!({"ticket":"ended","claimed_utc":handoff.created_utc}));
+        legacy
+            .notes
+            .push(json!({"ticket":"ended","text":"expires"}));
+        prune_registry(&mut legacy, UNIX_EPOCH + Duration::from_secs(86400));
+        assert!(legacy.notes.is_empty());
+        let restored: ClaimsRecord = serde_json::from_value(json!({
+            "protocol": PROTOCOL, "claims": legacy.claims, "notes": legacy.notes
+        }))
+        .unwrap();
+        assert_eq!(restored.pending_handoffs(None), [&handoff, &other]);
+        update_registry(&fixture.reader, |record| record.resolve_handoff("first")).unwrap();
+        let (_, mut remaining) = read_base(&fixture.reader).unwrap();
+        assert!(remaining.resolve_handoff("first").is_err());
+        assert_eq!(remaining.pending_handoffs(None), [&other]);
+        remaining.resolve_handoff("other").unwrap();
+        assert_eq!(
+            serde_json::to_value(remaining).unwrap()["claims"],
+            json!([])
+        );
+    }
+
     fn read_base(repo: &Path) -> Result<(String, ClaimsRecord), u8> {
         fetch_snapshot(repo)
     }
 
     fn branch_status(version: &str, record: &ClaimsRecord, now: SystemTime) -> serde_json::Value {
-        status_snapshot(version, record, now)
+        status_snapshot(
+            version,
+            record.notes.len(),
+            &LiveWork::active(record.clone(), now),
+        )
     }
 
     struct RegistryFixture {
