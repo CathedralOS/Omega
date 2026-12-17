@@ -5,6 +5,7 @@ use reference_outputs_and_storage_buffers.omg as rosb;
 use case_membership_and_host_atoms.omg as cmha;
 use byte_arrays_and_storage.omg as bas;
 use original_residence.omg as orig;
+use structural_contents.omg as sc;
 
 public trait InterpreterEmbeddingBoundaryInputsTests {
     machine run()
@@ -2233,4 +2234,412 @@ public machine test_case_payload_projection_active_fields_and_observe_case()
     require_true(obs_ok.status == |cmha|::CASE_OWNER_OK && obs_ok.case_id == 9u64);
     require_true(|cmha|::observe_structural_case_value(false, true, true, true, 9u64).status == |cmha|::CASE_OWNER_ERR_PLACE_MISSING);
     require_true(|cmha|::observe_structural_case_value(true, true, true, false, 9u64).status == |cmha|::CASE_OWNER_ERR_MALFORMED);
+}
+
+machine fill_sequence_width_fields(
+    paths: @mutable [|sc|::ContentsPathSpan],
+    segs: @mutable [|sc|::ContentsPathSegment],
+    width_index: u64,
+    width: u64,
+    field_index: u64,
+    write_pos: u64
+) -> u64
+    requires field_index <= width
+    requires write_pos <= paths.length
+    requires paths.length <= 128u64
+    requires segs.length >= 160u64
+    ensures result <= paths.length
+    terminates by width - field_index
+{
+    match field_index < width && write_pos < paths.length && write_pos < 80u64 {
+        false -> write_pos,
+        true -> {
+            let seg_start: u64 = write_pos * 2u64;
+            segs[seg_start] = |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: width_index };
+            segs[seg_start + 1u64] = |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: field_index };
+            paths[write_pos] = |sc|::ContentsPathSpan { start: seg_start, len: 2u64 };
+            fill_sequence_width_fields(paths, segs, width_index, width, field_index + 1u64, write_pos + 1u64)
+        }
+    }
+}
+
+machine fill_sequence_group_values(
+    paths: @mutable [|sc|::ContentsPathSpan],
+    segs: @mutable [|sc|::ContentsPathSegment],
+    widths: @[u64],
+    width_index: u64,
+    write_pos: u64
+) -> u64
+    requires width_index <= widths.length
+    requires write_pos <= paths.length
+    requires paths.length <= 128u64
+    requires segs.length >= 160u64
+    ensures result <= paths.length
+    terminates by widths.length - width_index
+{
+    match width_index < widths.length {
+        false -> write_pos,
+        true -> {
+            let next_pos: u64 = fill_sequence_width_fields(paths, segs, width_index, widths[width_index], 0u64, write_pos);
+            fill_sequence_group_values(paths, segs, widths, width_index + 1u64, next_pos)
+        }
+    }
+}
+
+machine check_sequence_groups_loop(
+    paths: @[|sc|::ContentsPathSpan],
+    total_count: u64,
+    segs: @[|sc|::ContentsPathSegment],
+    widths: @[u64],
+    width_index: u64,
+    cursor: u64
+) -> u64
+    requires total_count <= paths.length
+    requires width_index <= widths.length
+    requires cursor <= total_count
+    crashes? Trap
+    terminates by widths.length - width_index
+{
+    match width_index < widths.length {
+        false -> cursor,
+        true -> {
+            let prefix_segs: [|sc|::ContentsPathSegment; 1] = [|sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: width_index }];
+            let prefix_span: |sc|::ContentsPathSpan = |sc|::ContentsPathSpan { start: 0u64, len: 1u64 };
+            let group: |sc|::SequenceElementGroup = |sc|::take_sequence_element_group(paths, cursor, total_count, segs, @prefix_segs[..], prefix_span);
+            require_true(group.group_count == widths[width_index]);
+            check_sequence_groups_loop(paths, total_count, segs, widths, width_index + 1u64, group.next_cursor)
+        }
+    }
+}
+
+machine check_prefix_cursor_row(
+    state: @mutable |sc|::ByteArrayPrefixCursor,
+    leaves: @[|sc|::ContentsLeafDescriptor],
+    leaf_count: u64,
+    leaf_segs: @[|sc|::ContentsPathSegment],
+    row: u64,
+    col: u64
+)
+    requires leaf_count <= leaves.length
+    requires state.count <= |sc|::BYTE_ARRAY_PREFIX_CURSOR_CAPACITY
+    requires state.cursor <= state.count
+    requires col <= 2u64
+    crashes? Trap
+    terminates by 2u64 - col
+{
+    transition col < 2u64 {
+        false -> {},
+        true -> {
+            let query_segs: [|sc|::ContentsPathSegment; 2] = [
+                |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: row },
+                |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: col }
+            ];
+            let hit: bool = |sc|::advance_byte_array_prefix_cursor(
+                state,
+                leaves,
+                leaf_count,
+                leaf_segs,
+                @query_segs[..],
+                |sc|::ContentsPathSpan { start: 0u64, len: 2u64 }
+            );
+            let expected: bool = row == 1u64 || row == 3u64;
+            require_true(hit == expected);
+            require_true(state.count <= |sc|::BYTE_ARRAY_PREFIX_CURSOR_CAPACITY && state.cursor <= state.count);
+            check_prefix_cursor_row(state, leaves, leaf_count, leaf_segs, row, col + 1u64)
+        }
+    }
+}
+
+machine check_prefix_cursor_grid(
+    state: @mutable |sc|::ByteArrayPrefixCursor,
+    leaves: @[|sc|::ContentsLeafDescriptor],
+    leaf_count: u64,
+    leaf_segs: @[|sc|::ContentsPathSegment],
+    row: u64
+)
+    requires leaf_count <= leaves.length
+    requires state.count <= |sc|::BYTE_ARRAY_PREFIX_CURSOR_CAPACITY
+    requires state.cursor <= state.count
+    requires row <= 5u64
+    crashes? Trap
+    terminates by 5u64 - row
+{
+    transition row < 5u64 {
+        false -> {},
+        true -> {
+            check_prefix_cursor_row(state, leaves, leaf_count, leaf_segs, row, 0u64);
+            require_true(state.count <= |sc|::BYTE_ARRAY_PREFIX_CURSOR_CAPACITY && state.cursor <= state.count);
+            check_prefix_cursor_grid(state, leaves, leaf_count, leaf_segs, row + 1u64)
+        }
+    }
+}
+
+public machine test_structural_contents_sequence_grouping_leaf_ordering_and_prefix_cursor()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    // 1. Sequence element grouping preserves gaps, singletons, and nested paths (`contents.rs:652`).
+    let widths: [u64; 11] = [
+        0u64,
+        1u64,
+        0u64,
+        2u64,
+        3u64,
+        4u64,
+        7u64,
+        8u64,
+        9u64,
+        33u64,
+        0u64
+    ];
+    mutable seq_paths: [|sc|::ContentsPathSpan; 80] = zero_value::<[|sc|::ContentsPathSpan; 80]>();
+    mutable seq_segs: [|sc|::ContentsPathSegment; 160] = zero_value::<[|sc|::ContentsPathSegment; 160]>();
+    let total_seq: u64 = fill_sequence_group_values(@mutable seq_paths[..], @mutable seq_segs[..], @widths[..], 0u64, 0u64);
+    require_true(total_seq == 67u64);
+    let end_cursor: u64 = check_sequence_groups_loop(@seq_paths[..], total_seq, @seq_segs[..], @widths[..], 0u64, 0u64);
+    require_true(end_cursor == total_seq);
+
+    // 2. Ordered contents leaves skip array descriptors and sort only visible paths (`contents.rs:680`).
+    let leaf_segs: [|sc|::ContentsPathSegment; 4] = [
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 1u64 },
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 9u64 },
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 0u64 },
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 2u64 }
+    ];
+    mutable leaves: [|sc|::ContentsLeafDescriptor; 4] = [
+        |sc|::ContentsLeafDescriptor {
+            kind: |sc|::CONTENTS_LEAF_OPAQUE,
+            path: |sc|::ContentsPathSpan { start: 0u64, len: 1u64 },
+            leaf_id: 1u64
+        },
+        |sc|::ContentsLeafDescriptor {
+            kind: |sc|::CONTENTS_LEAF_BYTE_ARRAY,
+            path: |sc|::ContentsPathSpan { start: 1u64, len: 1u64 },
+            leaf_id: 9u64
+        },
+        |sc|::ContentsLeafDescriptor {
+            kind: |sc|::CONTENTS_LEAF_EMPTY_SCALAR_ARRAY,
+            path: |sc|::ContentsPathSpan { start: 2u64, len: 1u64 },
+            leaf_id: 0u64
+        },
+        |sc|::ContentsLeafDescriptor {
+            kind: |sc|::CONTENTS_LEAF_OPAQUE,
+            path: |sc|::ContentsPathSpan { start: 3u64, len: 1u64 },
+            leaf_id: 2u64
+        }
+    ];
+    mutable ordered: [u64; 4] = zero_value::<[u64; 4]>();
+    require_true(|sc|::order_visible_contents_leaves(@leaves[1u64..3u64], 2u64, @leaf_segs[..], @mutable ordered[..]) == 0u64);
+    require_true(|sc|::order_visible_contents_leaves(@leaves[..], 4u64, @leaf_segs[..], @mutable ordered[..]) == 2u64);
+    require_true(ordered[0u64] == 0u64 && ordered[1u64] == 3u64);
+    // Swap visible leaves out of order -> must still yield [index(1), index(2)].
+    let saved_first: |sc|::ContentsLeafDescriptor = leaves[0u64];
+    leaves[0u64] = leaves[3u64];
+    leaves[3u64] = saved_first;
+    require_true(|sc|::order_visible_contents_leaves(@leaves[..], 4u64, @leaf_segs[..], @mutable ordered[..]) == 2u64);
+    require_true(ordered[0u64] == 3u64 && ordered[1u64] == 0u64);
+
+    // 3. Streaming byte_array_prefix_cursor handles gaps, siblings, and declaration order (`contents.rs:744`).
+    let cursor_segs: [|sc|::ContentsPathSegment; 3] = [
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 3u64 },
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 2u64 },
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 1u64 }
+    ];
+    let deferred: [|sc|::ContentsLeafDescriptor; 3] = [
+        |sc|::ContentsLeafDescriptor {
+            kind: |sc|::CONTENTS_LEAF_BYTE_ARRAY,
+            path: |sc|::ContentsPathSpan { start: 0u64, len: 1u64 },
+            leaf_id: 3u64
+        },
+        |sc|::ContentsLeafDescriptor {
+            kind: |sc|::CONTENTS_LEAF_EMPTY_SCALAR_ARRAY,
+            path: |sc|::ContentsPathSpan { start: 1u64, len: 1u64 },
+            leaf_id: 2u64
+        },
+        |sc|::ContentsLeafDescriptor {
+            kind: |sc|::CONTENTS_LEAF_BYTE_ARRAY,
+            path: |sc|::ContentsPathSpan { start: 2u64, len: 1u64 },
+            leaf_id: 1u64
+        }
+    ];
+    mutable prefix_cursor: |sc|::ByteArrayPrefixCursor = |sc|::init_byte_array_prefix_cursor(@deferred[..], 3u64, @cursor_segs[..]);
+    require_true(prefix_cursor.count == 2u64 && !prefix_cursor.overflowed);
+    check_prefix_cursor_grid(@mutable prefix_cursor, @deferred[..], 3u64, @cursor_segs[..], 0u64);
+
+    // Empty root byte-array prefix matches all elements.
+    let root_arr: [|sc|::ContentsLeafDescriptor; 1] = [|sc|::ContentsLeafDescriptor { kind: |sc|::CONTENTS_LEAF_BYTE_ARRAY, path: |sc|::ContentsPathSpan { start: 0u64, len: 0u64 }, leaf_id: 0u64 }];
+    mutable root_cursor: |sc|::ByteArrayPrefixCursor = |sc|::init_byte_array_prefix_cursor(@root_arr[..], 1u64, @cursor_segs[..]);
+    let q0: [|sc|::ContentsPathSegment; 1] = [|sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 0u64 }];
+    let q1: [|sc|::ContentsPathSegment; 1] = [|sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 1u64 }];
+    require_true(|sc|::advance_byte_array_prefix_cursor(
+        @mutable root_cursor,
+        @root_arr[..],
+        1u64,
+        @cursor_segs[..],
+        @q0[..],
+        |sc|::ContentsPathSpan { start: 0u64, len: 1u64 }
+    ));
+    require_true(root_cursor.count <= |sc|::BYTE_ARRAY_PREFIX_CURSOR_CAPACITY && root_cursor.cursor <= root_cursor.count);
+    require_true(|sc|::advance_byte_array_prefix_cursor(
+        @mutable root_cursor,
+        @root_arr[..],
+        1u64,
+        @cursor_segs[..],
+        @q1[..],
+        |sc|::ContentsPathSpan { start: 0u64, len: 1u64 }
+    ));
+
+    // 4. Entry byte-array spans keep adjacent rows separate (`contents.rs:785`).
+    let matrix_segs: [|sc|::ContentsPathSegment; 12] = [
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 0u64 },
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 0u64 },
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 0u64 },
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 1u64 },
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 0u64 },
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 2u64 },
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 1u64 },
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 0u64 },
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 1u64 },
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 1u64 },
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 1u64 },
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 2u64 }
+    ];
+    let matrix_paths: [|sc|::ContentsPathSpan; 6] = [
+        |sc|::ContentsPathSpan { start: 0u64, len: 2u64 },
+        |sc|::ContentsPathSpan { start: 2u64, len: 2u64 },
+        |sc|::ContentsPathSpan { start: 4u64, len: 2u64 },
+        |sc|::ContentsPathSpan { start: 6u64, len: 2u64 },
+        |sc|::ContentsPathSpan { start: 8u64, len: 2u64 },
+        |sc|::ContentsPathSpan { start: 10u64, len: 2u64 }
+    ];
+    let row0_span: |sc|::ByteArrayValueSpan = |sc|::locate_byte_array_value_span(
+        @matrix_paths[..],
+        6u64,
+        @matrix_segs[..],
+        @q0[..],
+        |sc|::ContentsPathSpan { start: 0u64, len: 1u64 }
+    );
+    let row1_span: |sc|::ByteArrayValueSpan = |sc|::locate_byte_array_value_span(
+        @matrix_paths[..],
+        6u64,
+        @matrix_segs[..],
+        @q1[..],
+        |sc|::ContentsPathSpan { start: 0u64, len: 1u64 }
+    );
+    require_true(row0_span.start == 0u64 && row0_span.count == 3u64);
+    require_true(row1_span.start == 3u64 && row1_span.count == 3u64);
+}
+
+public machine test_structural_contents_admission_zeroed_sequences_and_immutable_staging()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    let val_segs: [|sc|::ContentsPathSegment; 2] = [
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIELD, value: 1u64 },
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIELD, value: 2u64 }
+    ];
+    let sorted_paths: [|sc|::ContentsPathSpan; 2] = [
+        |sc|::ContentsPathSpan { start: 0u64, len: 1u64 },
+        |sc|::ContentsPathSpan { start: 1u64, len: 1u64 }
+    ];
+    let dup_paths: [|sc|::ContentsPathSpan; 2] = [
+        |sc|::ContentsPathSpan { start: 0u64, len: 1u64 },
+        |sc|::ContentsPathSpan { start: 0u64, len: 1u64 }
+    ];
+    let scalar_kinds: [u8; 2] = [|sc|::CONTENTS_VALUE_SCALAR, |sc|::CONTENTS_VALUE_SCALAR];
+    let mixed_kinds: [u8; 2] = [|sc|::CONTENTS_VALUE_SCALAR, |sc|::CONTENTS_VALUE_BYTES];
+    let leaves_ok: [|sc|::ContentsLeafDescriptor; 3] = [
+        |sc|::ContentsLeafDescriptor {
+            kind: |sc|::CONTENTS_LEAF_SCALAR,
+            path: sorted_paths[0u64],
+            leaf_id: 1u64
+        },
+        |sc|::ContentsLeafDescriptor {
+            kind: |sc|::CONTENTS_LEAF_BYTE_FIELD,
+            path: sorted_paths[1u64],
+            leaf_id: 2u64
+        },
+        |sc|::ContentsLeafDescriptor {
+            kind: |sc|::CONTENTS_LEAF_EMPTY_SCALAR_ARRAY,
+            path: sorted_paths[0u64],
+            leaf_id: 3u64
+        }
+    ];
+
+    // Admission checks: valid with byte backing, rejects duplicates/count/erased/no-backing/visible-mismatch.
+    require_true(|sc|::validate_structural_contents_admission(@sorted_paths[..], @mixed_kinds[..], 2u64, @val_segs[..], true, 2u64, false, @leaves_ok[..], 3u64) == |sc|::CONTENTS_STATUS_OK);
+    require_true(|sc|::validate_structural_contents_admission(@dup_paths[..], @mixed_kinds[..], 2u64, @val_segs[..], true, 2u64, false, @leaves_ok[..], 3u64) == |sc|::CONTENTS_ERR_UNSORTED_OR_DUPLICATE_PATHS);
+    require_true(|sc|::validate_structural_contents_admission(@sorted_paths[..], @mixed_kinds[..], 2u64, @val_segs[..], true, 3u64, false, @leaves_ok[..], 3u64) == |sc|::CONTENTS_ERR_LEAF_COUNT_MISMATCH);
+    require_true(|sc|::validate_structural_contents_admission(@sorted_paths[..], @mixed_kinds[..], 2u64, @val_segs[..], true, 2u64, true, @leaves_ok[..], 3u64) == |sc|::CONTENTS_ERR_ERASED_BINDING);
+    require_true(|sc|::validate_structural_contents_admission(
+        @sorted_paths[..],
+        @scalar_kinds[..],
+        2u64,
+        @val_segs[..],
+        true,
+        2u64,
+        false,
+        @leaves_ok[..],
+        3u64
+    ) == |sc|::CONTENTS_ERR_UNSUPPORTED_BACKING);
+    let one_bytes_kind: [u8; 1] = [|sc|::CONTENTS_VALUE_BYTES];
+    require_true(|sc|::validate_structural_contents_admission(
+        @sorted_paths[..],
+        @one_bytes_kind[..],
+        1u64,
+        @val_segs[..],
+        false,
+        0u64,
+        false,
+        @leaves_ok[..],
+        3u64
+    ) == |sc|::CONTENTS_ERR_VISIBLE_COUNT_MISMATCH);
+
+    // Leaf staging dispatch classification.
+    let d_seq: |sc|::LeafStageDispatch = |sc|::classify_contents_leaf_staging(|sc|::CONTENTS_LEAF_OPAQUE, |sc|::CONTENTS_VALUE_ELEMENTS, true, false);
+    require_true(d_seq.status == |sc|::CONTENTS_STATUS_OK && d_seq.action == |sc|::STAGE_ACTION_SEQUENCE);
+    require_true(|sc|::classify_contents_leaf_staging(|sc|::CONTENTS_LEAF_SCALAR, |sc|::CONTENTS_VALUE_ELEMENTS, true, false).status == |sc|::CONTENTS_ERR_NO_SEQUENCE_DESCRIPTOR);
+    let d_bytes: |sc|::LeafStageDispatch = |sc|::classify_contents_leaf_staging(|sc|::CONTENTS_LEAF_BYTE_FIELD, |sc|::CONTENTS_VALUE_BYTES, true, false);
+    require_true(d_bytes.status == |sc|::CONTENTS_STATUS_OK && d_bytes.action == |sc|::STAGE_ACTION_IMMUTABLE_BYTES);
+    require_true(|sc|::classify_contents_leaf_staging(|sc|::CONTENTS_LEAF_BYTE_FIELD, |sc|::CONTENTS_VALUE_BYTES, false, false).status == |sc|::CONTENTS_ERR_PATH_MISMATCH);
+    require_true(|sc|::classify_contents_leaf_staging(|sc|::CONTENTS_LEAF_SCALAR, |sc|::CONTENTS_VALUE_SCALAR, true, false).action == |sc|::STAGE_ACTION_SCALAR);
+    require_true(|sc|::classify_contents_leaf_staging(|sc|::CONTENTS_LEAF_SCALAR, |sc|::CONTENTS_VALUE_SCALAR, true, true).action == |sc|::STAGE_ACTION_DEFERRED_BYTE_ARRAY_ELEMENT);
+    require_true(|sc|::classify_contents_leaf_staging(|sc|::CONTENTS_LEAF_CASE, |sc|::CONTENTS_VALUE_CASE, true, false).action == |sc|::STAGE_ACTION_CASE);
+
+    // Zeroed sequence override validation.
+    require_true(|sc|::validate_bind_zeroed_sequence_override(true, true, true, true, true, true, true, true, 0u64) == |sc|::CONTENTS_STATUS_OK);
+    require_true(|sc|::validate_bind_zeroed_sequence_override(false, true, true, true, true, true, true, true, 0u64) == |sc|::CONTENTS_ERR_ZEROED_ARG_REQUIRED);
+    require_true(|sc|::validate_bind_zeroed_sequence_override(true, true, true, true, true, true, true, true, 1u64) == |sc|::CONTENTS_ERR_MISSING_EMPTY_SEQUENCE_BACKING);
+
+    // Immutable contents root & overlapping membership refusal (`contents.rs:859`).
+    require_true(|sc|::validate_immutable_contents_root(true, true, false, false) == |sc|::CONTENTS_STATUS_OK);
+    require_true(|sc|::validate_immutable_contents_root(true, false, true, true) == |sc|::CONTENTS_STATUS_OK);
+    require_true(|sc|::validate_immutable_contents_root(true, false, true, false) == |sc|::CONTENTS_ERR_OVERLAPPING_QUALIFICATIONS);
+    require_true(|sc|::validate_immutable_contents_root(false, true, false, true) == |sc|::CONTENTS_ERR_UNDECLARED_PATH);
+
+    // Immutable sequence roster validation (`contents.rs:502-527`).
+    let idx_segs: [|sc|::ContentsPathSegment; 2] = [
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 0u64 },
+        |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 1u64 }
+    ];
+    require_true(|sc|::validate_immutable_sequence_contents_roster(true, true, true, false, false, true, true, 2u64, @sorted_paths[..], 2u64, @idx_segs[..]) == |sc|::CONTENTS_STATUS_OK);
+    require_true(|sc|::validate_immutable_sequence_contents_roster(false, true, true, false, false, true, true, 2u64, @sorted_paths[..], 2u64, @idx_segs[..]) == |sc|::CONTENTS_ERR_IMMUTABLE_BACKING_REQUIRED);
+    require_true(|sc|::validate_immutable_sequence_contents_roster(true, true, true, false, false, true, true, 1u64, @sorted_paths[..], 2u64, @idx_segs[..]) == |sc|::CONTENTS_ERR_INCOMPLETE_IMMUTABLE_ROSTER);
+
+    // Immutable byte contents validation (`contents.rs:551-629`).
+    let b_desc: |sc|::ImmutableByteStageResult = |sc|::validate_immutable_byte_contents(true, true, |sc|::CONTENTS_LEAF_OPAQUE, true, false, false, false);
+    require_true(b_desc.status == |sc|::CONTENTS_STATUS_OK && b_desc.target == |sc|::BYTE_STAGE_DESCRIPTOR);
+    let b_field_case: |sc|::ImmutableByteStageResult = |sc|::validate_immutable_byte_contents(
+        true,
+        true,
+        |sc|::CONTENTS_LEAF_BYTE_FIELD,
+        true,
+        false,
+        true,
+        true
+    );
+    require_true(b_field_case.status == |sc|::CONTENTS_STATUS_OK && b_field_case.target == |sc|::BYTE_STAGE_FIELD && b_field_case.field_namespace == |sc|::CONTENTS_FIELD_NS_CASE_PAYLOAD);
+    require_true(|sc|::validate_immutable_byte_contents(false, true, |sc|::CONTENTS_LEAF_OPAQUE, true, false, false, false).status == |sc|::CONTENTS_ERR_QUALIFIED_IMMUTABLE_CONTENTS);
+    require_true(|sc|::validate_immutable_byte_contents(true, true, |sc|::CONTENTS_LEAF_BYTE_FIELD, true, false, false, false).status == |sc|::CONTENTS_ERR_INVALID_BYTE_FIELD_PREDICATES);
+    require_true(|sc|::validate_immutable_byte_contents(true, true, |sc|::CONTENTS_LEAF_SCALAR, true, false, true, false).status == |sc|::CONTENTS_ERR_NON_BYTE_STORAGE);
 }
