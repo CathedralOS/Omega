@@ -1,6 +1,15 @@
 // Provider candidate selection and source-evaluated import settlement rejoin
 // mirroring `installation/provider_installation/provider_installation.rs` and
-// `bindings/source_evaluated_bindings.rs`.
+// `bindings/source_evaluated_bindings.rs`, plus wired admission across all 7
+// `bindings/` and `installation/` subpackages.
+
+use {provider_admission_policy_catalog}/policy_catalog.omg as b_pol;
+use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg as b_eval;
+use {provider_admission_source_imports}/source_imports.omg as b_imp;
+use {provider_admission_access_lifecycles}/access_lifecycles.omg as i_life;
+use {provider_admission_call_validation}/call_validation.omg as i_call;
+use {provider_admission_installation_and_bindings}/provider_installation_and_bindings.omg as i_cand;
+use {provider_admission_settlement_and_installation}/settlement_and_installation.omg as i_settle;
 
 public const INST_OK: u8 = 0u8;
 public const INST_INVALID_CATALOG: u8 = 1u8;
@@ -327,5 +336,216 @@ public machine rejoin_source_evaluated_imports(
     match has_dup_exact_plan(exact_plans, 0u64) {
         true -> BIND_DUP_PLAN,
         _ -> rejoin_imports_loop(exact_plans, supplied, 0u64)
+    }
+}
+
+public const BIND_INST_ADMIT_OK: u8 = 0u8;
+public const BIND_INST_ADMIT_ERR_POLICY_CATALOG: u8 = 1u8;
+public const BIND_INST_ADMIT_ERR_SOURCE_EVALUATED_BINDING: u8 = 2u8;
+public const BIND_INST_ADMIT_ERR_SOURCE_IMPORT_ABI: u8 = 3u8;
+public const BIND_INST_ADMIT_ERR_SETTLEMENT_ROUTING: u8 = 4u8;
+public const BIND_INST_ADMIT_ERR_PROVIDER_CANDIDATES: u8 = 5u8;
+public const BIND_INST_ADMIT_ERR_ACCESS_LIFECYCLE: u8 = 6u8;
+public const BIND_INST_ADMIT_ERR_CALL_VALIDATION: u8 = 7u8;
+
+public data BindingInstallationAdmissionRequest [copy] {
+    policy_mech_kind: u64;
+    impl_contract_nonzero: bool;
+    has_checked_arg_contract: bool;
+    checked_arg_contract_nonzero: bool;
+    is_linux_target: bool;
+    disposition_classes: u64;
+    authored_same_stack_bytes: u64;
+    abi_id: u64;
+    abi_requirement_id: u64;
+    source_binding_kind: u64;
+    in_selected_plans: bool;
+    in_compiler_builtins: bool;
+    in_execution_scope: bool;
+}
+
+public data BindingInstallationAdmissionVerdict [copy] {
+    status: u8;
+    policy_status: u64;
+    prepared_settlement_count: u64;
+    resolved_same_stack_bytes: u64;
+    import_abi_status: u64;
+    source_route: u64;
+    native_exclusivity_status: u64;
+    selected_candidate_count: u64;
+    lifecycle_status: u64;
+    call_validation_status: u64;
+}
+
+// Fail-closed combined admission gate composing all seven `bindings/` and
+// `installation/` subpackages: explicit policy row validation, source-evaluated
+// binding preparation, exact native declaration ABI matching, settlement
+// routing & native exclusivity, provider candidate selection, access lifecycle
+// image-contract checking, and external-completion call validation.
+public machine admit_binding_and_installation_settlement(
+    req: BindingInstallationAdmissionRequest,
+    prepare_input: @|b_eval|::PrepareInput,
+    selected_plan_row: @|b_imp|::SelectedPlanRow,
+    install_input: @|i_cand|::InstallInput,
+    schemas: @[|i_life|::StructuralSchemaRow],
+    schema_count: u64,
+    lifecycle_plan: @|i_life|::AccessLifecyclePlanRow,
+    boundary_decl: @|i_call|::BoundaryDecl
+) -> BindingInstallationAdmissionVerdict
+    requires schema_count <= |i_life|::MAX_SCHEMAS && schema_count <= schemas.length
+{
+    let policy_status: u64 = |b_pol|::validate_explicit_policy_row(
+        req.policy_mech_kind,
+        req.impl_contract_nonzero,
+        req.has_checked_arg_contract,
+        req.checked_arg_contract_nonzero,
+        req.is_linux_target,
+        req.disposition_classes
+    );
+    let resolved_stack: u64 = |b_eval|::foreign_same_stack_bytes(req.authored_same_stack_bytes);
+    match policy_status != |b_pol|::POLICY_ROW_OK {
+        true ->
+            BindingInstallationAdmissionVerdict {
+                status: BIND_INST_ADMIT_ERR_POLICY_CATALOG,
+                policy_status: policy_status,
+                prepared_settlement_count: 0u64,
+                resolved_same_stack_bytes: resolved_stack,
+                import_abi_status: 0u64,
+                source_route: 0u64,
+                native_exclusivity_status: 0u64,
+                selected_candidate_count: 0u64,
+                lifecycle_status: 0u64,
+                call_validation_status: 0u64
+            },
+        false -> {
+            let prep: |b_eval|::PrepareResult = |b_eval|::prepare_source_evaluated_bindings(prepare_input);
+            match prep.status != |b_eval|::SEB_OK {
+                true ->
+                    BindingInstallationAdmissionVerdict {
+                        status: BIND_INST_ADMIT_ERR_SOURCE_EVALUATED_BINDING,
+                        policy_status: policy_status,
+                        prepared_settlement_count: prep.settlement_count,
+                        resolved_same_stack_bytes: resolved_stack,
+                        import_abi_status: 0u64,
+                        source_route: 0u64,
+                        native_exclusivity_status: 0u64,
+                        selected_candidate_count: 0u64,
+                        lifecycle_status: 0u64,
+                        call_validation_status: 0u64
+                    },
+                false -> {
+                    let abi_status: u64 = |b_imp|::require_exact_native_declaration_abi(selected_plan_row, req.abi_id, req.abi_requirement_id);
+                    match abi_status != |b_imp|::SI_OK {
+                        true ->
+                            BindingInstallationAdmissionVerdict {
+                                status: BIND_INST_ADMIT_ERR_SOURCE_IMPORT_ABI,
+                                policy_status: policy_status,
+                                prepared_settlement_count: prep.settlement_count,
+                                resolved_same_stack_bytes: resolved_stack,
+                                import_abi_status: abi_status,
+                                source_route: 0u64,
+                                native_exclusivity_status: 0u64,
+                                selected_candidate_count: 0u64,
+                                lifecycle_status: 0u64,
+                                call_validation_status: 0u64
+                            },
+                        false -> {
+                            let source_route: u64 = |i_settle|::classify_source_binding_kind(req.source_binding_kind);
+                            let excl_status: u64 = |i_settle|::check_native_binding_exclusivity(
+                                req.in_selected_plans,
+                                req.in_compiler_builtins,
+                                req.in_execution_scope
+                            );
+                            match source_route == |i_settle|::SOURCE_ROUTE_REJECT_UNKNOWN || excl_status == |i_settle|::NATIVE_SETTLE_ERR_COMPETING {
+                                true ->
+                                    BindingInstallationAdmissionVerdict {
+                                        status: BIND_INST_ADMIT_ERR_SETTLEMENT_ROUTING,
+                                        policy_status: policy_status,
+                                        prepared_settlement_count: prep.settlement_count,
+                                        resolved_same_stack_bytes: resolved_stack,
+                                        import_abi_status: abi_status,
+                                        source_route: source_route,
+                                        native_exclusivity_status: excl_status,
+                                        selected_candidate_count: 0u64,
+                                        lifecycle_status: 0u64,
+                                        call_validation_status: 0u64
+                                    },
+                                false -> {
+                                    let inst: |i_cand|::InstallResult = |i_cand|::select_provider_candidates(install_input);
+                                    match inst.status != |i_cand|::PI_OK {
+                                        true ->
+                                            BindingInstallationAdmissionVerdict {
+                                                status: BIND_INST_ADMIT_ERR_PROVIDER_CANDIDATES,
+                                                policy_status: policy_status,
+                                                prepared_settlement_count: prep.settlement_count,
+                                                resolved_same_stack_bytes: resolved_stack,
+                                                import_abi_status: abi_status,
+                                                source_route: source_route,
+                                                native_exclusivity_status: excl_status,
+                                                selected_candidate_count: inst.selection_count,
+                                                lifecycle_status: 0u64,
+                                                call_validation_status: 0u64
+                                            },
+                                        false -> {
+                                            let life: |i_life|::RuntimeValueCheckResult = |i_life|::require_image_contract(
+                                                schemas,
+                                                schema_count,
+                                                lifecycle_plan
+                                            );
+                                            match life.status != |i_life|::STATUS_OK {
+                                                true ->
+                                                    BindingInstallationAdmissionVerdict {
+                                                        status: BIND_INST_ADMIT_ERR_ACCESS_LIFECYCLE,
+                                                        policy_status: policy_status,
+                                                        prepared_settlement_count: prep.settlement_count,
+                                                        resolved_same_stack_bytes: resolved_stack,
+                                                        import_abi_status: abi_status,
+                                                        source_route: source_route,
+                                                        native_exclusivity_status: excl_status,
+                                                        selected_candidate_count: inst.selection_count,
+                                                        lifecycle_status: life.status,
+                                                        call_validation_status: 0u64
+                                                    },
+                                                false -> {
+                                                    let call_status: u64 = |i_call|::external_completion_provider_result(boundary_decl);
+                                                    match call_status != |i_call|::VALIDATION_OK {
+                                                        true ->
+                                                            BindingInstallationAdmissionVerdict {
+                                                                status: BIND_INST_ADMIT_ERR_CALL_VALIDATION,
+                                                                policy_status: policy_status,
+                                                                prepared_settlement_count: prep.settlement_count,
+                                                                resolved_same_stack_bytes: resolved_stack,
+                                                                import_abi_status: abi_status,
+                                                                source_route: source_route,
+                                                                native_exclusivity_status: excl_status,
+                                                                selected_candidate_count: inst.selection_count,
+                                                                lifecycle_status: life.status,
+                                                                call_validation_status: call_status
+                                                            },
+                                                        false ->
+                                                            BindingInstallationAdmissionVerdict {
+                                                                status: BIND_INST_ADMIT_OK,
+                                                                policy_status: policy_status,
+                                                                prepared_settlement_count: prep.settlement_count,
+                                                                resolved_same_stack_bytes: resolved_stack,
+                                                                import_abi_status: abi_status,
+                                                                source_route: source_route,
+                                                                native_exclusivity_status: excl_status,
+                                                                selected_candidate_count: inst.selection_count,
+                                                                lifecycle_status: life.status,
+                                                                call_validation_status: call_status
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
