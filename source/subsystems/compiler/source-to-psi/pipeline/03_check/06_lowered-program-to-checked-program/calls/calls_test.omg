@@ -568,3 +568,111 @@ public machine test_wired_arrivals_and_captured_contracts_entrypoints()
     expect(|entrypoints|::captured_header_status(false, 0u64, 1u64, false) == 1u64);
     expect(|entrypoints|::captured_header_status(false, 0u64, 9u64, true) == 2u64);
 }
+
+public machine test_wired_local_calls_entrypoints()
+    satisfies Stage06CallsTests::run
+    crashes? Trap
+{
+    // 1. generic_storage: empty/valid positive + unordered types fail-closed twin
+    let types_ok: [|gs|::StructuralTypeRow; 1] = [|gs|::StructuralTypeRow { identity_hash: 10u64, declaration_identity_hash: 10u64, type_id: 1u32, requires_count: 0u32, shape: |gs|::SHAPE_CONCRETE, multiplicity: 0u8, owns_linear_claim: false, no_code_affine_cleanup: false, descriptor_cleanup: false, has_nominal_cleanup: false, has_quotient_carrier: false, has_scalar_restriction: false }];
+    let types_unordered: [|gs|::StructuralTypeRow; 2] = [
+        |gs|::StructuralTypeRow {
+            identity_hash: 10u64,
+            declaration_identity_hash: 10u64,
+            type_id: 2u32,
+            requires_count: 0u32,
+            shape: |gs|::SHAPE_CONCRETE,
+            multiplicity: 0u8,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_nominal_cleanup: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false
+        },
+        types_ok[0u64]
+    ];
+    let no_sources: [|gs|::GenericStorageSource; 0] = [];
+    let no_binders: [u32; 0] = [];
+    expect(|entrypoints|::calls_validate_generic_storage(1u64, 0u64, 0u64, @types_ok[..], @no_sources[..], @no_binders[..]) == |gs|::GENERIC_OK);
+    expect(|entrypoints|::calls_validate_generic_storage(2u64, 0u64, 0u64, @types_unordered[..], @no_sources[..], @no_binders[..]) == |gs|::GENERIC_ERR_UNORDERED_TYPES);
+
+    // 2. machine_inputs: prepare + lookup hit and past-end fail-closed twin
+    let src_ranges: [|mi|::SourceBranchRange; 2] = [
+        |mi|::SourceBranchRange { branches_start: 0u64, branches_count: 2u64 },
+        |mi|::SourceBranchRange { branches_start: 2u64, branches_count: 3u64 }
+    ];
+    let reqs: [u32; 1] = [2u32];
+    let carried: [u32; 0] = [];
+    mutable out_in: [|mi|::MachineInputRow; 2];
+    let visits: u64 = |entrypoints|::calls_prepare_machine_inputs(2u64, 2u64, 1u64, 0u64, @src_ranges[..], @reqs[..], @carried[..], @mutable out_in[..]);
+    expect(visits == 5u64);
+    let lu_ok: |mi|::MachineInputLookup = |entrypoints|::calls_lookup_machine_input(2u32, 2u64, @out_in[..]);
+    expect(lu_ok.status == |mi|::INPUTS_OK && lu_ok.row.is_requirement && lu_ok.row.branches_count == 3u64);
+    let lu_oob: |mi|::MachineInputLookup = |entrypoints|::calls_lookup_machine_input(5u32, 2u64, @out_in[..]);
+    expect(lu_oob.status == |mi|::INPUTS_ERR_PAST_END);
+
+    // 3. nominal_calls: empty valid + unordered machines fail-closed twin
+    let m_ok: [|nc|::MachineRosterRow; 2] = [
+        |nc|::MachineRosterRow {
+            machine_id: 1u32,
+            total_parameter_count: 0u32,
+            value_parameter_count: 0u32,
+            structural_params_start: 0u64,
+            structural_params_count: 0u64,
+            has_structural_result: false,
+            result_structural_type: 0u32,
+            result_presentation_hash: 0u64,
+            has_record_index_compat_obligation: false,
+            call_sites_start: 0u64,
+            call_sites_count: 0u64
+        },
+        |nc|::MachineRosterRow {
+            machine_id: 2u32,
+            total_parameter_count: 0u32,
+            value_parameter_count: 0u32,
+            structural_params_start: 0u64,
+            structural_params_count: 0u64,
+            has_structural_result: false,
+            result_structural_type: 0u32,
+            result_presentation_hash: 0u64,
+            has_record_index_compat_obligation: false,
+            call_sites_start: 0u64,
+            call_sites_count: 0u64
+        }
+    ];
+    let m_bad: [|nc|::MachineRosterRow; 2] = [m_ok[1u64], m_ok[0u64]];
+    let no_formals: [|nc|::StructuralFormalRow; 0] = [];
+    let no_sites: [|nc|::EmittedCallSiteRow; 0] = [];
+    let no_args: [|nc|::ActualStructuralArgRow; 0] = [];
+    let no_ntypes: [|nc|::NominalTypePair; 0] = [];
+    let no_ncalls: [|nc|::NominalCallRow; 0] = [];
+    let no_cargs: [|nc|::ConstArgBindingRow; 0] = [];
+    let nom_ok: |nc|::NominalValidationResult = |entrypoints|::calls_validate_nominal_calls(
+        2u64,
+        0u64,
+        0u64,
+        @m_ok[..],
+        @no_formals[..],
+        @no_sites[..],
+        @no_args[..],
+        @no_ntypes[..],
+        @no_ncalls[..],
+        @no_cargs[..]
+    );
+    expect(nom_ok.status == |nc|::NOMINAL_OK);
+    let one_ntype: [|nc|::NominalTypePair; 1] = [|nc|::NominalTypePair { owner_machine: 1u32, structural_type: 1u32 }];
+    let nom_bad: |nc|::NominalValidationResult = |entrypoints|::calls_validate_nominal_calls(
+        2u64,
+        1u64,
+        0u64,
+        @m_bad[..],
+        @no_formals[..],
+        @no_sites[..],
+        @no_args[..],
+        @one_ntype[..],
+        @no_ncalls[..],
+        @no_cargs[..]
+    );
+    expect(nom_bad.status == |nc|::NOMINAL_ERR_UNORDERED_MACHINES);
+}
