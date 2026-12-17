@@ -1326,3 +1326,160 @@ public machine test_windows_mapped_fs_handles_nt_params_and_confinement()
     require_true(|wmf|::map_windows_io_error_to_win32(false, 0i32, |wmf|::WIN_IO_ERR_NOT_FOUND, false) == |wmf|::WIN32_ERROR_FILE_NOT_FOUND);
     require_true(|wmf|::map_windows_io_error_to_win32(false, 0i32, |wmf|::WIN_IO_ERR_ALREADY_EXISTS, false) == |wmf|::WIN32_ERROR_ALREADY_EXISTS);
 }
+
+public machine test_darwin_mapped_fs_descriptors_paths_and_syscalls()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+{
+    // 1. errno_code mapping, open flag synthesis, ELOOP mapping, and post-open checks.
+    require_true(|hfs|::map_darwin_io_error_to_errno(true, 70i32, |hfs|::DARWIN_IO_ERR_OTHER) == 70i32);
+    require_true(|hfs|::map_darwin_io_error_to_errno(false, 0i32, |hfs|::DARWIN_IO_ERR_PERMISSION_DENIED) == |hfs|::DARWIN_EACCES);
+    require_true(|hfs|::map_darwin_io_error_to_errno(false, 0i32, |hfs|::DARWIN_IO_ERR_NOT_FOUND) == |hfs|::DARWIN_ENOENT);
+    require_true(|hfs|::map_darwin_io_error_to_errno(false, 0i32, |hfs|::DARWIN_IO_ERR_ALREADY_EXISTS) == |hfs|::DARWIN_EEXIST);
+    require_true(|hfs|::map_darwin_io_error_to_errno(false, 0i32, |hfs|::DARWIN_IO_ERR_UNSUPPORTED) == |hfs|::DARWIN_EOPNOTSUPP);
+    require_true(|hfs|::map_darwin_io_error_to_errno(false, 0i32, |hfs|::DARWIN_IO_ERR_OTHER) == |hfs|::DARWIN_EIO);
+
+    let creat_flags: u32 = |hfs|::compute_darwin_create_open_flags(|hfs|::DARWIN_O_WRONLY | |hfs|::DARWIN_O_CREAT);
+    require_true((creat_flags & |hfs|::DARWIN_O_NOFOLLOW) != 0u32 && (creat_flags & |hfs|::DARWIN_O_CLOEXEC) != 0u32 && (creat_flags & |hfs|::DARWIN_O_EXCL) != 0u32);
+    require_true(|hfs|::should_retry_darwin_create_after_eexist(|hfs|::DARWIN_O_CREAT, true));
+    require_true(!|hfs|::should_retry_darwin_create_after_eexist(|hfs|::DARWIN_O_CREAT | |hfs|::DARWIN_O_EXCL, true));
+    require_true((|hfs|::strip_darwin_o_creat(|hfs|::DARWIN_O_CREAT | |hfs|::DARWIN_O_WRONLY) & |hfs|::DARWIN_O_CREAT) == 0u32);
+
+    let plan: |hfs|::DarwinExistingOpenPlan = |hfs|::compute_darwin_existing_open_flags(|hfs|::DARWIN_O_WRONLY | |hfs|::DARWIN_O_CREAT | |hfs|::DARWIN_O_TRUNC);
+    require_true(plan.want_trunc && plan.clear_nonblock_after_open);
+    require_true((plan.open_flags & (|hfs|::DARWIN_O_CREAT | |hfs|::DARWIN_O_EXCL | |hfs|::DARWIN_O_TRUNC)) == 0u32);
+    require_true((plan.open_flags & (|hfs|::DARWIN_O_NOFOLLOW | |hfs|::DARWIN_O_CLOEXEC | |hfs|::DARWIN_O_NONBLOCK)) == (|hfs|::DARWIN_O_NOFOLLOW | |hfs|::DARWIN_O_CLOEXEC | |hfs|::DARWIN_O_NONBLOCK));
+
+    require_true(|hfs|::classify_darwin_open_errno(|hfs|::DARWIN_ELOOP) == |hfs|::DARWIN_EACCES);
+    require_true(|hfs|::classify_darwin_open_errno(|hfs|::DARWIN_ENOENT) == |hfs|::DARWIN_ENOENT);
+    require_true(|hfs|::validate_darwin_post_open_object(|hfs|::MappedObjectKind::RegularFile, true) == |hfs|::DARWIN_OK);
+    require_true(|hfs|::validate_darwin_post_open_object(|hfs|::MappedObjectKind::DirectoryObject, true) == |hfs|::DARWIN_EISDIR);
+    require_true(|hfs|::validate_darwin_post_open_object(|hfs|::MappedObjectKind::SymbolicLink, false) == |hfs|::DARWIN_EACCES);
+
+    // 2. Guest descriptor table mirroring Rust `guest_descriptor_issue_reuses_closed_slots_including_freed_standard_streams`.
+    mutable slots: [|hfs|::DarwinDescriptorSlot; 6] = [
+        |hfs|::DarwinDescriptorSlot {
+            state: |hfs|::DARWIN_FD_SLOT_FREE,
+            native_fd: -1i32,
+            is_read_write: false
+        },
+        |hfs|::DarwinDescriptorSlot {
+            state: |hfs|::DARWIN_FD_SLOT_FREE,
+            native_fd: -1i32,
+            is_read_write: false
+        },
+        |hfs|::DarwinDescriptorSlot {
+            state: |hfs|::DARWIN_FD_SLOT_FREE,
+            native_fd: -1i32,
+            is_read_write: false
+        },
+        |hfs|::DarwinDescriptorSlot {
+            state: |hfs|::DARWIN_FD_SLOT_FREE,
+            native_fd: -1i32,
+            is_read_write: false
+        },
+        |hfs|::DarwinDescriptorSlot {
+            state: |hfs|::DARWIN_FD_SLOT_FREE,
+            native_fd: -1i32,
+            is_read_write: false
+        },
+        |hfs|::DarwinDescriptorSlot {
+            state: |hfs|::DARWIN_FD_SLOT_FREE,
+            native_fd: -1i32,
+            is_read_write: false
+        }
+    ];
+    let st0: |hfs|::DarwinDescriptorTableState = |hfs|::DarwinDescriptorTableState {
+        modeled_standard_mask: |mhf|::INITIAL_MODELED_STANDARD_MASK,
+        active_length: 0u64,
+        first_free_slot: 0u64
+    };
+    require_true(|hfs|::darwin_models_standard(st0.modeled_standard_mask, 1i32));
+    require_true(!|hfs|::darwin_models_standard(st0.modeled_standard_mask, 3i32));
+
+    let f1: |hfs|::DarwinDescriptorIssueResult = |hfs|::issue_darwin_guest_descriptor(@mutable slots[..], st0, 10i32, false);
+    require_true(f1.errno == |hfs|::DARWIN_OK && f1.guest_fd == 3i32);
+    let f2: |hfs|::DarwinDescriptorIssueResult = |hfs|::issue_darwin_guest_descriptor(@mutable slots[..], f1.table_state, 11i32, true);
+    require_true(f2.errno == |hfs|::DARWIN_OK && f2.guest_fd == 4i32);
+
+    // RO descriptor denies write_allowed, RW descriptor allows it.
+    require_true(|hfs|::lookup_darwin_guest_descriptor(@slots[..], f2.table_state.active_length, 3i32, true).errno == |hfs|::DARWIN_EACCES);
+    let lk_rw: |hfs|::DarwinDescriptorLookupResult = |hfs|::lookup_darwin_guest_descriptor(@slots[..], f2.table_state.active_length, 4i32, true);
+    require_true(lk_rw.errno == |hfs|::DARWIN_OK && lk_rw.native_fd == 11i32);
+
+    // Close fd 3 -> reused as 3.
+    let c3: |hfs|::DarwinDescriptorCloseResult = |hfs|::close_darwin_guest_descriptor(@mutable slots[..], f2.table_state, 3i32, true, 0i32);
+    require_true(c3.errno == |hfs|::DARWIN_OK && !c3.closed_modeled_standard);
+    let r3: |hfs|::DarwinDescriptorIssueResult = |hfs|::issue_darwin_guest_descriptor(@mutable slots[..], c3.table_state, 12i32, false);
+    require_true(r3.errno == |hfs|::DARWIN_OK && r3.guest_fd == 3i32);
+
+    // Close modeled stdout (1) -> reused as 1, next goes to 5.
+    let c1: |hfs|::DarwinDescriptorCloseResult = |hfs|::close_darwin_guest_descriptor(@mutable slots[..], r3.table_state, 1i32, true, 0i32);
+    require_true(c1.errno == |hfs|::DARWIN_OK && c1.closed_modeled_standard && !|hfs|::darwin_models_standard(c1.table_state.modeled_standard_mask, 1i32));
+    let r1: |hfs|::DarwinDescriptorIssueResult = |hfs|::issue_darwin_guest_descriptor(@mutable slots[..], c1.table_state, 13i32, false);
+    require_true(r1.errno == |hfs|::DARWIN_OK && r1.guest_fd == 1i32);
+    let r5: |hfs|::DarwinDescriptorIssueResult = |hfs|::issue_darwin_guest_descriptor(@mutable slots[..], r1.table_state, 14i32, false);
+    require_true(r5.errno == |hfs|::DARWIN_OK && r5.guest_fd == 5i32);
+
+    // Close fd 4 with OS failure -> Uncertain tombstone, lookup EBADF, not reused -> EMFILE when full.
+    let c4_fail: |hfs|::DarwinDescriptorCloseResult = |hfs|::close_darwin_guest_descriptor(@mutable slots[..], r5.table_state, 4i32, false, |hfs|::DARWIN_EIO);
+    require_true(c4_fail.errno == |hfs|::DARWIN_EIO);
+    require_true(|hfs|::lookup_darwin_guest_descriptor(@slots[..], c4_fail.table_state.active_length, 4i32, false).errno == |hfs|::DARWIN_EBADF);
+    require_true(|hfs|::issue_darwin_guest_descriptor(@mutable slots[..], c4_fail.table_state, 15i32, false).errno == |hfs|::DARWIN_EMFILE);
+
+    // 3. Path dispatch, relative CWD normalization, and `entry_beneath` confinement.
+    let abs_p: [u8; 5] = "/tree";
+    let rel_p: [u8; 4] = "leaf";
+    let empty_p: [u8; 0] = [];
+    require_true(
+        match |hfs|::classify_darwin_entry_path(|hfs|::DARWIN_AT_FDCWD, @abs_p[..]) {
+            |hfs|::DarwinPathDispatchKind::Absolute -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |hfs|::classify_darwin_entry_path(3i32, @rel_p[..]) {
+            |hfs|::DarwinPathDispatchKind::RelativeToDirFd -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |hfs|::classify_darwin_entry_path(|hfs|::DARWIN_AT_FDCWD, @empty_p[..]) {
+            |hfs|::DarwinPathDispatchKind::EmptyCwdNotFound -> true,
+            _ -> false
+        }
+    );
+
+    mutable path_out: [u8; 32];
+    let cwd_rel: |hfs|::DarwinPathJoinResult = |hfs|::build_darwin_relative_cwd_path(@rel_p[..], @mutable path_out[..]);
+    let exp_cwd_rel: [u8; 5] = "/leaf";
+    require_true(cwd_rel.errno == |hfs|::DARWIN_OK && cwd_rel.output_length == 5u64 && slice_eq(@path_out[0u64..5u64], @exp_cwd_rel[..], 0u64));
+
+    let base_tree: [u8; 6] = "/tree/";
+    let exp_joined: [u8; 10] = "/tree/leaf";
+    let joined: |hfs|::DarwinPathJoinResult = |hfs|::join_darwin_entry_beneath_path(@base_tree[..], @rel_p[..], @mutable path_out[..]);
+    require_true(joined.errno == |hfs|::DARWIN_OK && joined.output_length == 10u64 && slice_eq(@path_out[0u64..10u64], @exp_joined[..], 0u64));
+    let dotdot: [u8; 2] = "..";
+    let nested: [u8; 3] = "a/b";
+    require_true(|hfs|::join_darwin_entry_beneath_path(@base_tree[..], @dotdot[..], @mutable path_out[..]).errno == |hfs|::DARWIN_EOPNOTSUPP);
+    require_true(|hfs|::join_darwin_entry_beneath_path(@base_tree[..], @nested[..], @mutable path_out[..]).errno == |hfs|::DARWIN_EOPNOTSUPP);
+
+    require_true(|hfs|::verify_darwin_entry_beneath_parent(false, 16777220i32, 99u64, 16777220u64, 99u64) == |hfs|::DARWIN_OK);
+    require_true(|hfs|::verify_darwin_entry_beneath_parent(true, 16777220i32, 99u64, 16777220u64, 99u64) == |hfs|::DARWIN_EOPNOTSUPP);
+    require_true(|hfs|::verify_darwin_entry_beneath_parent(false, 16777220i32, 99u64, 16777220u64, 100u64) == |hfs|::DARWIN_ESTALE);
+
+    // 4. unlinkat, mkdir, fstat, futimens, realpath, symlink request validators.
+    require_true(|hfs|::validate_darwin_unlinkat_request(|hfs|::DARWIN_AT_REMOVEDIR, true, false) == |hfs|::DARWIN_OK);
+    require_true(|hfs|::validate_darwin_unlinkat_request(1u32, true, false) == |hfs|::DARWIN_EINVAL);
+    require_true(|hfs|::validate_darwin_unlinkat_request(0u32, false, false) == |hfs|::DARWIN_EACCES);
+    require_true(|hfs|::validate_darwin_unlinkat_request(0u32, true, true) == |hfs|::DARWIN_EBUSY);
+    require_true(|hfs|::validate_darwin_mkdir_request(true, true) == |hfs|::DARWIN_EEXIST);
+    require_true(|hfs|::validate_darwin_mkdir_request(false, false) == |hfs|::DARWIN_EACCES);
+    require_true(|hfs|::validate_darwin_fstat_request(144u64, 144u64) == |hfs|::DARWIN_OK);
+    require_true(|hfs|::validate_darwin_fstat_request(143u64, 144u64) == |hfs|::DARWIN_EINVAL);
+    require_true(|hfs|::validate_darwin_futimens_request(32u64) == |hfs|::DARWIN_OK);
+    require_true(|hfs|::validate_darwin_futimens_request(16u64) == |hfs|::DARWIN_EINVAL);
+    require_true(|hfs|::validate_darwin_realpath_leaf(|hfs|::MappedObjectKind::RegularFile) == |hfs|::DARWIN_OK);
+    require_true(|hfs|::validate_darwin_realpath_leaf(|hfs|::MappedObjectKind::SymbolicLink) == |hfs|::DARWIN_EACCES);
+    require_true(|hfs|::validate_darwin_symlink_request() == |hfs|::DARWIN_EOPNOTSUPP);
+}
