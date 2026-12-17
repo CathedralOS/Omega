@@ -1,0 +1,15 @@
+use spin_cases_and_subjects.omg as scs;
+use spin_updates_and_orbits.omg as suo;
+
+public machine spin_orbits_atomic_attempt_payload_word(
+    outcome: u64,
+    payload: u64
+) -> u64 {
+    |scs|::atomic_attempt_payload_word(outcome, payload)
+}
+
+public machine spin_orbits_word_mask_for_width(
+    width: u64
+) -> u64 {
+    |suo|::word_mask_for_width(width)
+}

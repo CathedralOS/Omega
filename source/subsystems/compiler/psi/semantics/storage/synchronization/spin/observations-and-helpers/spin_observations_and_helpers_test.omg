@@ -1,5 +1,6 @@
 use scalar_expressions_and_helpers.omg as seh;
 use retry_observation_region.omg as ror;
+use spin_observations_and_helpers_entrypoints.omg as ep;
 
 public trait SpinObservationsAndHelpersTests {
     machine run()
@@ -864,4 +865,21 @@ public machine test_scalar_expressions_fail_closed_on_unknown_tags_and_step_len(
     ];
     let o_bad_st: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_bad_status[..], 2u64, @cells_ok[..], @params_ok[..]);
     assert_true(!o_bad_st.failed && o_bad_st.last_status == |seh|::RES_ERR_UNPROVED);
+}
+
+public machine test_wired_spin_observations_and_helpers_entrypoints()
+    satisfies SpinObservationsAndHelpersTests::run
+    crashes? Trap
+{
+    mutable tag_a: |ror|::WordTag;
+    tag_a.kind = 1u64;
+    tag_a.id = 2u64;
+    assert_true(|ep|::spin_observations_merge_edge_word(false, tag_a, tag_a) == |ror|::MERGE_INSERT);
+    assert_true(|ep|::spin_observations_merge_edge_word(true, tag_a, tag_a) != |ror|::MERGE_INSERT);
+
+    mutable ok_gate: |seh|::HelperCallGate;
+    ok_gate.is_local_machine = true;
+    mutable bad_gate: |seh|::HelperCallGate;
+    assert_true(|ep|::spin_observations_is_direct_helper_call(ok_gate));
+    assert_true(!|ep|::spin_observations_is_direct_helper_call(bad_gate));
 }

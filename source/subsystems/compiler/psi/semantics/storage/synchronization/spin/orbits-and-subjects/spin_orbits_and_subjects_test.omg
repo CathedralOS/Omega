@@ -1,5 +1,6 @@
 use spin_updates_and_orbits.omg as suo;
 use spin_cases_and_subjects.omg as scs;
+use spin_orbits_and_subjects_entrypoints.omg as ep;
 
 public trait SpinOrbitsAndSubjectsTests {
     machine run()
@@ -229,4 +230,14 @@ public machine test_atomic_case_payloads_and_subject_forwarding()
     let f_fold: |scs|::ForwardResult = |scs|::subject_forwarded(callee_dyn, parent_proj, @rl_fold[..], @rv_fold[..]);
     assert_true(f_fold.ok && !f_fold.fast_path && f_fold.subject.path_len == 2u64);
     assert_true(f_fold.subject.p1.kind == |scs|::SEG_FIXED_INDEX && f_fold.subject.p1.val == 2u64 && f_fold.subject.index_len == 0u64);
+}
+
+public machine test_wired_spin_orbits_and_subjects_entrypoints()
+    satisfies SpinOrbitsAndSubjectsTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::spin_orbits_atomic_attempt_payload_word(0u64, |scs|::PAYLOAD_PROPOSED) == |scs|::WORD_PROPOSED);
+    assert_true(|ep|::spin_orbits_atomic_attempt_payload_word(|scs|::OUTCOME_MISMATCHED, |scs|::PAYLOAD_OBSERVED) == |scs|::WORD_OBSERVED);
+    assert_true(|ep|::spin_orbits_word_mask_for_width(8u64) == 255u64);
+    assert_true(|ep|::spin_orbits_word_mask_for_width(0u64) == 0u64);
 }

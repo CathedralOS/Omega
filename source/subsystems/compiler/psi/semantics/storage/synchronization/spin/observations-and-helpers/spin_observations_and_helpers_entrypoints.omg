@@ -1,0 +1,16 @@
+use retry_observation_region.omg as ror;
+use scalar_expressions_and_helpers.omg as seh;
+
+public machine spin_observations_merge_edge_word(
+    has_previous: bool,
+    previous: |ror|::WordTag,
+    incoming: |ror|::WordTag
+) -> u64 {
+    |ror|::merge_edge_word(has_previous, previous, incoming)
+}
+
+public machine spin_observations_is_direct_helper_call(
+    gate: |seh|::HelperCallGate
+) -> bool {
+    |seh|::is_direct_helper_call(gate)
+}

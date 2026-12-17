@@ -1,5 +1,6 @@
 use observation_predicate_dag.omg as opd;
 use resident_custody.omg as rc;
+use spin_predicates_and_resident_custody_entrypoints.omg as ep;
 
 public trait SpinPredicatesAndResidentCustodyTests {
     machine run()
@@ -245,4 +246,27 @@ public machine test_resident_custody_and_operation_gates()
         nominal_ancestors_ok: true
     };
     assert_true(|rc|::check_resident_operation(bad_access_kind) == |rc|::RES_ERR_MALFORMED_SCHEMA);
+}
+
+public machine test_wired_spin_predicates_and_resident_custody_entrypoints()
+    satisfies SpinPredicatesAndResidentCustodyTests::run
+    crashes? Trap
+{
+    let g_always: |opd|::Guard = |ep|::spin_predicates_guard_always();
+    let g_never: |opd|::Guard = |ep|::spin_predicates_guard_not(g_always);
+    assert_true(|ep|::spin_predicates_guard_eq(g_always, g_always));
+    assert_true(!|ep|::spin_predicates_guard_eq(g_always, g_never));
+
+    let s1: |rc|::ResidentSlot = |rc|::ResidentSlot {
+        owner_place: 1u64,
+        owner_path_id: 2u64,
+        owner_exact: true,
+        carrier: 3u64,
+        field_path_id: 4u64,
+        field_exact: true
+    };
+    mutable s2: |rc|::ResidentSlot = s1;
+    s2.owner_place = 9u64;
+    assert_true(|ep|::spin_predicates_slot_same_location(s1, s1));
+    assert_true(!|ep|::spin_predicates_slot_same_location(s1, s2));
 }
