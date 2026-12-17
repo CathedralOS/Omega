@@ -2,6 +2,7 @@
 // SHA-256 97b75d57873d067578543718b411605d6a07cb215ce97833b1f1053d18c71f87.
 // Join its checked declaration (semantic bytes 994..1057) to the complete
 // machine row (1705..2108) without reconstructing either field.
+use codecs/values/semantic_prefix.omg as names;
 use codecs/machines/scalar_machine_body.omg as body;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/cursor.omg;
@@ -362,6 +363,28 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
         |body|::reset_blocks(table);
         |body|::read(raw, 59, 1, 0, 59, @mutable types[..], @mutable parameters[..], operations, @sites[..], @mutable arguments[..], 0, table)
     }
+}
+
+public machine test_shared_record_signature_retains_the_declared_referent_and_region()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable ids: [|names|::IdentitySlot; 3];
+    ids[1] = |names|::IdentitySlot { start: 0, end: 3 };
+    ids[2] = |names|::IdentitySlot { start: 3, end: 44 };
+    let bytes: [u8; 44] = "Rowref(Row,region(owner(schema),ordinal(0)))";
+    mutable parameter: |homes|::RecordParameter = |homes|::RecordParameter { identity: 1, access: |tags|::ACCESS_SHARED_BORROW, .. };
+    require_true(|body|::record_signature_matches(@bytes[..], @ids[..], 2, parameter));
+    require_true(|body|::record_signature_matches(@bytes[..], @ids[..], 1, parameter));
+    require_true(!|body|::record_signature_matches("Rowref(Raw,region(owner(schema),ordinal(0)))", @ids[..], 2, parameter));
+    require_true(!|body|::record_signature_matches("Rowref(Row,region(owner(schema),ordinal(1)))", @ids[..], 2, parameter));
+    require_true(!|body|::record_signature_matches(@bytes[..43], @ids[..], 2, parameter));
+    require_true(!|body|::record_signature_matches(@bytes[..], @ids[..2], 2, parameter));
+    parameter.access = |tags|::ACCESS_MUTABLE_BORROW;
+    require_true(!|body|::record_signature_matches(@bytes[..], @ids[..], 2, parameter));
+    parameter.access = |tags|::ACCESS_OWNED;
+    require_true(!|body|::record_signature_matches(@bytes[..], @ids[..], 2, parameter));
+    require_true(|body|::record_signature_matches(@bytes[..], @ids[..], 1, parameter));
 }
 
 public machine test_length_requires_a_live_array_and_shared_access()

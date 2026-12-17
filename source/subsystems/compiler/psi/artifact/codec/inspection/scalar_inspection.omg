@@ -427,6 +427,7 @@ machine checked_body(
     mutable types: [u32; 1024];
     mutable body: |scalar|::ScalarBodyResult = |scalar|::read_with_records(
         bytes,
+        identities,
         start,
         decl.machine,
         decl.declaration_start,
