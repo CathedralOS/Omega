@@ -60,12 +60,14 @@ pub(super) struct Argument {
     pub(super) parameter: Option<Parameter>,
 }
 
+pub(super) const NO_ENTRY: u32 = u32::MAX;
+
 struct Entry {
     parameter: Parameter,
     original: ValueRange,
     range: ValueRange,
     incoming: Option<ValueRange>,
-    pending: usize,
+    pending: u32,
 }
 
 impl Entry {
@@ -74,9 +76,9 @@ impl Entry {
     }
 }
 
-type Edge = (Parameter, usize, ValueRange);
+type Edge = (Parameter, u32, ValueRange);
 
-fn outgoing(edges: &[Edge], key: Parameter) -> impl Iterator<Item = (usize, ValueRange)> + '_ {
+fn outgoing(edges: &[Edge], key: Parameter) -> impl Iterator<Item = (u32, ValueRange)> + '_ {
     let start = edges.partition_point(|edge| edge.0 < key);
     edges[start..]
         .iter()
@@ -116,6 +118,12 @@ impl Forwarding {
         count: usize,
         inputs: impl ExactSizeIterator<Item = Option<(Key, Argument)>>,
     ) {
+        let Some(child) = u32::try_from(self.entries.len())
+            .ok()
+            .filter(|&id| id < NO_ENTRY)
+        else {
+            return;
+        };
         let before = self.edges.len();
         let mut entry = Entry {
             parameter,
@@ -129,8 +137,8 @@ impl Forwarding {
             inputs.map(|input| {
                 let (site, arg) = input?;
                 if let Some(parent) = arg.parameter {
-                    self.edges.push((parent, self.entries.len(), arg.range));
-                    entry.pending += 1;
+                    entry.pending = entry.pending.checked_add(1)?;
+                    self.edges.push((parent, child, arg.range));
                 } else {
                     entry.include(arg.range);
                 }
@@ -160,17 +168,17 @@ impl Forwarding {
                 if keys.binary_search(&parent).is_ok() {
                     return true;
                 }
-                let entry = &mut self.entries[child];
+                let entry = &mut self.entries[child as usize];
                 entry.include(range);
                 entry.pending -= 1;
                 false
             });
             self.edges.sort_unstable_by_key(|edge| edge.0);
-            let mut ready: Vec<_> = self
+            let mut ready: Vec<u32> = self
                 .entries
                 .iter()
                 .enumerate()
-                .filter_map(|(index, entry)| (entry.pending == 0).then_some(index))
+                .filter_map(|(index, entry)| (entry.pending == 0).then_some(index as u32))
                 .collect();
             self.propagate(&mut ready);
             cycles::resolve(&mut self);
@@ -182,12 +190,12 @@ impl Forwarding {
         changes
     }
 
-    fn propagate(&mut self, ready: &mut Vec<usize>) {
+    fn propagate(&mut self, ready: &mut Vec<u32>) {
         while let Some(index) = ready.pop() {
-            let parent = &self.entries[index];
+            let parent = &self.entries[index as usize];
             let range = parent.range;
             for (child, actual) in outgoing(&self.edges, parent.parameter) {
-                let entry = &mut self.entries[child];
+                let entry = &mut self.entries[child as usize];
                 if entry.pending == 0 {
                     // Internal edges of a group proved simultaneously.
                     continue;
