@@ -76,6 +76,9 @@ enum BlockParamKind {
         access: StructuralAccess,
         structural_type: StructuralTypeId,
     },
+    BorrowedScalar {
+        access: StructuralAccess,
+    },
     Owned {
         byte_size: u32,
     },
@@ -132,6 +135,8 @@ struct Selector<'a> {
     locals: Vec<(PlaceId, usize)>,
     param_pointers: Vec<PlaceId>,
     readonly_param_places: Vec<PlaceId>,
+    scalar_ref_descriptors: Vec<PlaceId>,
+    primitive_locals: Vec<(PlaceId, ClosedScalarType)>,
     block_structural_params: Vec<(PlaceId, BlockParamKind)>,
     call_descriptor_base: usize,
     call_descriptor_count: usize,
@@ -843,9 +848,31 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
         })
         .transpose()?;
 
+    let is_primitive_scalar_type = |ty: StructuralTypeId| -> bool {
+        structural_geometry.as_ref().is_some_and(|(resolver, _)| {
+            resolver
+                .declaration(ty)
+                .ok()
+                .is_some_and(|decl| matches!(decl.shape, StructuralTypeShape::PrimitiveScalar(_)))
+        })
+    };
+    let is_scalar_reference_type = |ty: StructuralTypeId| -> bool {
+        structural_geometry.as_ref().is_some_and(|(resolver, _)| {
+            resolver.declaration(ty).ok().is_some_and(|decl| {
+                matches!(
+                    decl.shape,
+                    StructuralTypeShape::Reference { referent, .. }
+                        if is_primitive_scalar_type(referent)
+                )
+            })
+        })
+    };
+
     let mut locals: Vec<(PlaceId, usize)> = Vec::new();
     let mut param_pointers: Vec<PlaceId> = Vec::new();
     let mut readonly_param_places: Vec<PlaceId> = Vec::new();
+    let mut scalar_ref_descriptors: Vec<PlaceId> = Vec::new();
+    let mut primitive_locals: Vec<(PlaceId, ClosedScalarType)> = Vec::new();
     let mut block_structural_params: Vec<(PlaceId, BlockParamKind)> = Vec::new();
     let mut structural_param_moves: Vec<(PlaceId, Register)> = Vec::new();
     let mut place_types: Vec<(PlaceId, StructuralTypeId)> = Vec::new();
@@ -870,11 +897,17 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                 StructuralAccess::SharedBorrow
                 | StructuralAccess::MutableBorrow
                 | StructuralAccess::WriteOnlyBorrow
-                    if parameter.target.shape.class == ValueClass::BorrowedReference =>
+                    if matches!(
+                        parameter.target.shape.class,
+                        ValueClass::BorrowedReference | ValueClass::BorrowedScalarReference
+                    ) =>
                 {
                     let reg = borrowed_argument(&parameter.target.placement)?;
                     reserve_words(parameter.target.place, WORD_BYTES as usize)?;
                     param_pointers.push(parameter.target.place);
+                    if parameter.target.shape.class == ValueClass::BorrowedScalarReference {
+                        scalar_ref_descriptors.push(parameter.target.place);
+                    }
                     if parameter.target.access == StructuralAccess::SharedBorrow {
                         readonly_param_places.push(parameter.target.place);
                     }
@@ -894,6 +927,9 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                             param_pointers.push(parameter.target.place);
                             structural_param_moves.push((parameter.target.place, register));
                         }
+                    }
+                    if is_scalar_reference_type(parameter.target.structural_type) {
+                        scalar_ref_descriptors.push(parameter.target.place);
                     }
                 }
                 _ => {
@@ -923,6 +959,25 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
         match param.access {
             StructuralAccess::SharedBorrow
             | StructuralAccess::MutableBorrow
+            | StructuralAccess::WriteOnlyBorrow
+                if is_primitive_scalar_type(param.structural_type) =>
+            {
+                // Store borrowed scalar block descriptors inline as 2 words `{ address, codec }`
+                // so edge bindings and swaps never alias across iterations.
+                reserve_words(param.place, (WORD_BYTES as usize) * 2)?;
+                scalar_ref_descriptors.push(param.place);
+                if param.access == StructuralAccess::SharedBorrow {
+                    readonly_param_places.push(param.place);
+                }
+                block_structural_params.push((
+                    param.place,
+                    BlockParamKind::BorrowedScalar {
+                        access: param.access,
+                    },
+                ));
+            }
+            StructuralAccess::SharedBorrow
+            | StructuralAccess::MutableBorrow
             | StructuralAccess::WriteOnlyBorrow => {
                 reserve_words(param.place, WORD_BYTES as usize)?;
                 param_pointers.push(param.place);
@@ -947,6 +1002,9 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                 let byte_size = usize::try_from(shape.byte_size)
                     .map_err(|_| "Alpha owned block parameter exceeds frame geometry")?;
                 reserve_words(param.place, byte_size)?;
+                if is_scalar_reference_type(param.structural_type) {
+                    scalar_ref_descriptors.push(param.place);
+                }
                 block_structural_params.push((
                     param.place,
                     BlockParamKind::Owned {
@@ -976,7 +1034,9 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
             .filter(|arg| {
                 matches!(
                     arg,
-                    Argument::Structural { target, .. } if target.fixed_array_length.is_some()
+                    Argument::Structural { target, .. }
+                        if target.fixed_array_length.is_some()
+                            || target.shape.class == ValueClass::BorrowedScalarReference
                 )
             })
             .count()
@@ -999,8 +1059,12 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
     };
     for instruction in function.instructions() {
         match &instruction.kind {
-            Operation::EstablishPrimitiveLocal { result, .. } => {
+            Operation::EstablishPrimitiveLocal { result, value, .. } => {
+                let closed = ClosedScalarType::try_from(value.scalar_type)
+                    .map_err(|_| "unclosed Alpha primitive local scalar type")?;
                 reserve_words(result.place, WORD_BYTES as usize)?;
+                place_types.push((result.place, result.structural_type));
+                primitive_locals.push((result.place, closed));
             }
             Operation::EstablishScalarArray {
                 result, storage, ..
@@ -1179,8 +1243,22 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                 storage: None,
                 ..
             } => {
-                reserve_words(result.place, WORD_BYTES as usize)?;
+                let byte_size = if let Some((resolver, _)) = &structural_geometry {
+                    usize::try_from(
+                        resolver
+                            .shape(result.structural_type)
+                            .map_err(|err| format!("invalid Alpha reference shape: {err:?}"))?
+                            .byte_size,
+                    )
+                    .map_err(|_| "Alpha reference exceeds frame geometry")?
+                } else {
+                    WORD_BYTES as usize
+                };
+                reserve_words(result.place, byte_size)?;
                 place_types.push((result.place, result.structural_type));
+                if is_scalar_reference_type(result.structural_type) {
+                    scalar_ref_descriptors.push(result.place);
+                }
             }
             Operation::Call(call) => {
                 if let Some(result) = &call.structural_result {
@@ -1194,6 +1272,9 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                         .map_err(|_| "Alpha structural call result exceeds frame geometry")?;
                     reserve_words(result.place, byte_size)?;
                     place_types.push((result.place, result.structural_type));
+                    if is_scalar_reference_type(result.structural_type) {
+                        scalar_ref_descriptors.push(result.place);
+                    }
                     register_local_structural_metadata(
                         result.place,
                         result.structural_type,
@@ -1315,6 +1396,9 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
     }
     param_pointers.sort_unstable();
     readonly_param_places.sort_unstable();
+    scalar_ref_descriptors.sort_unstable();
+    scalar_ref_descriptors.dedup();
+    primitive_locals.sort_unstable_by_key(|&(place, _)| place);
     place_types.sort_unstable_by_key(|&(place, _)| place);
     array_locals.sort_unstable_by_key(|&(place, _)| place);
     structural_arrays.sort_unstable_by_key(|&(place, _)| place);
@@ -1330,6 +1414,8 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
         locals,
         param_pointers,
         readonly_param_places,
+        scalar_ref_descriptors,
+        primitive_locals,
         block_structural_params,
         call_descriptor_base,
         call_descriptor_count: max_call_descriptors,
@@ -1906,9 +1992,22 @@ impl<'a> Selector<'a> {
             }
             Operation::ReleaseReference { .. } => {}
             Operation::PrimitiveLocalStore { destination, value } => {
+                if self
+                    .readonly_param_places
+                    .binary_search(destination)
+                    .is_ok()
+                {
+                    return Err("Alpha cannot write through a shared scalar borrow".into());
+                }
                 self.local_address(*destination)?;
-                self.code
-                    .push(Instruction::Store(SCRATCH, Value(value.value)));
+                if self.is_scalar_ref_descriptor(*destination) {
+                    self.emit_store_encoded_scalar(Value(value.value));
+                } else if let Some(closed) = self.primitive_local_scalar(*destination) {
+                    self.store_le_bytes(Value(value.value), scalar_storage_byte_size(closed)?)?;
+                } else {
+                    self.code
+                        .push(Instruction::Store(SCRATCH, Value(value.value)));
+                }
             }
             Operation::PrimitiveScalarRead {
                 storage_scalar,
@@ -1916,16 +2015,26 @@ impl<'a> Selector<'a> {
                 path,
                 indices,
             } => {
+                let destination = result()?;
                 if path.is_empty() && indices.is_empty() {
                     self.local_address(*source)?;
-                    self.code.push(Instruction::Load(Value(result()?), SCRATCH));
+                    if self.is_scalar_ref_descriptor(*source) {
+                        self.emit_load_encoded_scalar(destination);
+                    } else if let Some(closed) = self.primitive_local_scalar(*source) {
+                        self.load_le_bytes(destination, scalar_storage_byte_size(closed)?, closed)?;
+                    } else {
+                        self.code
+                            .push(Instruction::Load(Value(destination), SCRATCH));
+                    }
+                } else if self.try_resolve_scalar_ref_descriptor_prefix(*source, path, indices)? {
+                    self.emit_load_encoded_scalar(destination);
                 } else {
                     self.read_local_projected_scalar(
                         *source,
                         path,
                         indices,
                         *storage_scalar,
-                        result()?,
+                        destination,
                     )?;
                 }
             }
@@ -1937,14 +2046,36 @@ impl<'a> Selector<'a> {
                 byte_size,
                 indices,
             } => {
-                self.store_local_projected_scalar(
-                    destination.place(),
+                let target_place = destination.place();
+                if self
+                    .readonly_param_places
+                    .binary_search(&target_place)
+                    .is_ok()
+                {
+                    return Err("Alpha cannot write through a shared borrow".into());
+                }
+                if path.is_empty()
+                    && indices.is_empty()
+                    && self.is_scalar_ref_descriptor(target_place)
+                {
+                    self.local_address(target_place)?;
+                    self.emit_store_encoded_scalar(Value(value.value));
+                } else if self.try_resolve_scalar_ref_descriptor_prefix(
+                    target_place,
                     path,
                     indices,
-                    value.value,
-                    *byte_offset,
-                    *byte_size,
-                )?;
+                )? {
+                    self.emit_store_encoded_scalar(Value(value.value));
+                } else {
+                    self.store_local_projected_scalar(
+                        target_place,
+                        path,
+                        indices,
+                        value.value,
+                        *byte_offset,
+                        *byte_size,
+                    )?;
+                }
             }
             Operation::DecomposeStructuralValue { .. }
             | Operation::EstablishTrivialAffineLocal { .. } => {}
@@ -4349,6 +4480,241 @@ impl<'a> Selector<'a> {
         self.store_le_bytes(Value(value), width)
     }
 
+    fn is_scalar_ref_descriptor(&self, place: PlaceId) -> bool {
+        self.scalar_ref_descriptors.binary_search(&place).is_ok()
+    }
+
+    fn primitive_local_scalar(&self, place: PlaceId) -> Option<ClosedScalarType> {
+        self.primitive_locals
+            .binary_search_by_key(&place, |&(slot, _)| slot)
+            .ok()
+            .map(|pos| self.primitive_locals[pos].1)
+    }
+
+    fn scalar_type_for_place(&self, place: PlaceId) -> Result<ClosedScalarType, String> {
+        if let Some(closed) = self.primitive_local_scalar(place) {
+            return Ok(closed);
+        }
+        let ty = self.place_type(place)?;
+        let Some(resolver) = self.resolver.as_ref() else {
+            return Err(format!(
+                "missing structural contract for scalar place {place:?}"
+            ));
+        };
+        let decl = resolver
+            .declaration(ty)
+            .map_err(|err| format!("unknown Alpha scalar type {ty:?}: {err:?}"))?;
+        let StructuralTypeShape::PrimitiveScalar(scalar) = decl.shape else {
+            return Err(format!("Alpha place {place:?} is not a primitive scalar"));
+        };
+        ClosedScalarType::try_from(scalar)
+            .map_err(|_| format!("unclosed Alpha scalar type for place {place:?}"))
+    }
+
+    fn type_is_scalar_reference(&self, ty: StructuralTypeId) -> bool {
+        let Some(resolver) = self.resolver.as_ref() else {
+            return false;
+        };
+        resolver.declaration(ty).ok().is_some_and(|decl| {
+            matches!(
+                decl.shape,
+                StructuralTypeShape::Reference { referent, .. }
+                    if resolver
+                        .declaration(referent)
+                        .ok()
+                        .is_some_and(|inner| matches!(inner.shape, StructuralTypeShape::PrimitiveScalar(_)))
+            )
+        })
+    }
+
+    fn prefix_ends_at_scalar_reference(
+        &self,
+        place: PlaceId,
+        prefix: &[StructuralPathSegment],
+    ) -> bool {
+        if prefix.is_empty() {
+            return self.is_scalar_ref_descriptor(place);
+        }
+        let Some(resolver) = self.resolver.as_ref() else {
+            return false;
+        };
+        let Ok(mut current_type) = self.place_type(place) else {
+            return false;
+        };
+        let mut active_case: Option<StructuralCaseId> = None;
+        for segment in prefix {
+            match segment {
+                StructuralPathSegment::Case(case_id) => {
+                    active_case = Some(*case_id);
+                }
+                StructuralPathSegment::Field(identity) => {
+                    let Ok(decl) = resolver.declaration(current_type) else {
+                        return false;
+                    };
+                    let resolved = if decl.shape.sum_members().is_some() {
+                        resolve_sum_field(resolver, current_type, active_case.take(), |f| {
+                            f.identity == *identity
+                        })
+                    } else {
+                        if active_case.is_some() {
+                            return false;
+                        }
+                        resolve_record_field(resolver, current_type, |f| f.identity == *identity)
+                    };
+                    let Ok(resolved) = resolved else {
+                        return false;
+                    };
+                    let Some(next) = resolved.structural_type else {
+                        return false;
+                    };
+                    current_type = next;
+                }
+                StructuralPathSegment::FixedIndex(_)
+                | StructuralPathSegment::RuntimeIndex { .. } => {
+                    if active_case.is_some() {
+                        return false;
+                    }
+                    let Ok(decl) = resolver.declaration(current_type) else {
+                        return false;
+                    };
+                    match decl.shape {
+                        StructuralTypeShape::FixedArray { element, .. }
+                        | StructuralTypeShape::ElementView { element, .. } => {
+                            current_type = element;
+                        }
+                        _ => return false,
+                    }
+                }
+                StructuralPathSegment::Referent => {
+                    if active_case.is_some() {
+                        return false;
+                    }
+                    let Ok(decl) = resolver.declaration(current_type) else {
+                        return false;
+                    };
+                    let StructuralTypeShape::Reference { referent, .. } = decl.shape else {
+                        return false;
+                    };
+                    current_type = referent;
+                }
+                _ => return false,
+            }
+        }
+        active_case.is_none() && self.type_is_scalar_reference(current_type)
+    }
+
+    // If `path` ends with `Referent` on a scalar-reference descriptor, resolves
+    // the descriptor's address into `SCRATCH` and returns `Ok(true)`.
+    fn try_resolve_scalar_ref_descriptor_prefix(
+        &mut self,
+        place: PlaceId,
+        path: &[StructuralPathSegment],
+        indices: &[LegalizedRuntimeIndexOperand],
+    ) -> Result<bool, String> {
+        let Some((StructuralPathSegment::Referent, prefix)) = path.split_last() else {
+            return Ok(false);
+        };
+        if !self.prefix_ends_at_scalar_reference(place, prefix) {
+            return Ok(false);
+        }
+        if prefix.is_empty() {
+            if !indices.is_empty() {
+                return Err("Alpha unused runtime index on scalar reference referent".into());
+            }
+            self.local_address(place)?;
+        } else {
+            self.resolve_local_path(place, prefix, indices)?;
+        }
+        Ok(true)
+    }
+
+    // Loads a scalar through the 16-byte `{ address, codec }` descriptor pointed
+    // to by `SCRATCH`, honoring the runtime `ScalarStorageCodec` byte width and
+    // signedness without modifying `STRIDE`.
+    fn emit_load_encoded_scalar(&mut self, destination: ValueId) {
+        let loop_label = self.label();
+        let after_load = self.label();
+        let check_width = self.label();
+        let do_sext = self.label();
+        let done = self.label();
+        self.code.extend([
+            Instruction::Load(TEMP1, SCRATCH),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Load(TEMP2, SCRATCH),
+            Instruction::Imm(AUXILIARY, 256),
+            Instruction::Mov(TEMP3, TEMP2),
+            Instruction::Mod(TEMP3, AUXILIARY),
+            Instruction::Div(TEMP2, AUXILIARY),
+            Instruction::Imm(TEMP4, 0),
+            Instruction::Imm(TEMP5, 1),
+            Instruction::Mov(TEMP6, TEMP3),
+            Instruction::Imm(TEMP7, 1),
+            Instruction::Label(loop_label),
+            Instruction::JumpZero(TEMP6, after_load),
+            Instruction::LoadByte(RIGHT_SCRATCH, TEMP1),
+            Instruction::Mul(RIGHT_SCRATCH, TEMP5),
+            Instruction::Add(TEMP4, RIGHT_SCRATCH),
+            Instruction::Add(TEMP1, TEMP7),
+            Instruction::Mul(TEMP5, AUXILIARY),
+            Instruction::Sub(TEMP6, TEMP7),
+            Instruction::Jump(loop_label),
+            Instruction::Label(after_load),
+            Instruction::Imm(RIGHT_SCRATCH, 1),
+            Instruction::JumpEqual(TEMP2, RIGHT_SCRATCH, check_width),
+            Instruction::Jump(done),
+            Instruction::Label(check_width),
+            Instruction::JumpLess(TEMP3, STRIDE, do_sext),
+            Instruction::Jump(done),
+            Instruction::Label(do_sext),
+            Instruction::Imm(RIGHT_SCRATCH, 2),
+            Instruction::Mov(AUXILIARY, TEMP5),
+            Instruction::Div(AUXILIARY, RIGHT_SCRATCH),
+            Instruction::JumpLess(TEMP4, AUXILIARY, done),
+            Instruction::Sub(TEMP4, TEMP5),
+            Instruction::Label(done),
+            Instruction::Mov(Value(destination), TEMP4),
+        ]);
+    }
+
+    // Stores `source` through the 16-byte `{ address, codec }` descriptor pointed
+    // to by `SCRATCH`, writing `codec % 256` little-endian bytes.
+    fn emit_store_encoded_scalar(&mut self, source: Register) {
+        let loop_label = self.label();
+        let shift_nonneg = self.label();
+        let after_shift = self.label();
+        let done = self.label();
+        self.code.extend([
+            Instruction::Mov(TEMP4, source),
+            Instruction::Load(TEMP1, SCRATCH),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Load(TEMP2, SCRATCH),
+            Instruction::Imm(AUXILIARY, 256),
+            Instruction::Mod(TEMP2, AUXILIARY),
+            Instruction::Imm(TEMP3, 1),
+            Instruction::Imm(TEMP5, 0),
+            Instruction::Imm(TEMP6, 1u64 << 63),
+            Instruction::Imm(TEMP7, 1u64 << 55),
+            Instruction::Label(loop_label),
+            Instruction::JumpZero(TEMP2, done),
+            Instruction::StoreByte(TEMP1, TEMP4),
+            // Alpha DIV is signed; clear bit 63 before dividing by 256 so negative
+            // and >= 2^63 values perform an exact unsigned logical right shift by 8.
+            Instruction::JumpLess(TEMP5, TEMP4, shift_nonneg),
+            Instruction::JumpEqual(TEMP4, TEMP5, shift_nonneg),
+            Instruction::Sub(TEMP4, TEMP6),
+            Instruction::Div(TEMP4, AUXILIARY),
+            Instruction::Add(TEMP4, TEMP7),
+            Instruction::Jump(after_shift),
+            Instruction::Label(shift_nonneg),
+            Instruction::Div(TEMP4, AUXILIARY),
+            Instruction::Label(after_shift),
+            Instruction::Add(TEMP1, TEMP3),
+            Instruction::Sub(TEMP2, TEMP3),
+            Instruction::Jump(loop_label),
+            Instruction::Label(done),
+        ]);
+    }
+
     fn establish_reference(
         &mut self,
         destination: PlaceId,
@@ -4356,6 +4722,56 @@ impl<'a> Selector<'a> {
         path: &[StructuralPathSegment],
         indices: &[LegalizedRuntimeIndexOperand],
     ) -> Result<(), String> {
+        if let Ok(dest_ty) = self.place_type(destination)
+            && let Some(resolver) = self.resolver.as_ref()
+            && let Ok(decl) = resolver.declaration(dest_ty)
+            && matches!(
+                decl.shape,
+                StructuralTypeShape::Reference {
+                    access: StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow,
+                    ..
+                }
+            )
+            && self.readonly_param_places.binary_search(&source).is_ok()
+        {
+            return Err("Alpha cannot establish a mutable reference from a shared borrow".into());
+        }
+        if self.is_scalar_ref_descriptor(destination) {
+            if path.is_empty() && indices.is_empty() && self.is_scalar_ref_descriptor(source) {
+                self.local_address(source)?;
+                self.code.push(Instruction::Mov(TEMP2, SCRATCH));
+                self.local_address(destination)?;
+                self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+                self.emit_copy_ptr_bytes(16);
+                return Ok(());
+            }
+            if self.try_resolve_scalar_ref_descriptor_prefix(source, path, indices)? {
+                self.code.push(Instruction::Mov(TEMP2, SCRATCH));
+                self.local_address(destination)?;
+                self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+                self.emit_copy_ptr_bytes(16);
+                return Ok(());
+            }
+            let closed = if path.is_empty() && indices.is_empty() {
+                self.local_address(source)?;
+                self.scalar_type_for_place(source)?
+            } else {
+                let projected = self.resolve_local_path(source, path, indices)?;
+                projected
+                    .leaf_scalar
+                    .ok_or("Alpha scalar reference target is not a scalar")?
+            };
+            let codec = scalar_codec_for_closed(closed)?;
+            self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+            self.local_address(destination)?;
+            self.code.extend([
+                Instruction::Store(SCRATCH, TEMP1),
+                Instruction::Add(SCRATCH, STRIDE),
+                Instruction::Imm(TEMP2, codec),
+                Instruction::Store(SCRATCH, TEMP2),
+            ]);
+            return Ok(());
+        }
         if path.is_empty() && indices.is_empty() {
             self.local_address(source)?;
         } else {
@@ -4488,6 +4904,7 @@ impl<'a> Selector<'a> {
             return Ok(());
         }
         let mut borrowed_writes: Vec<(PlaceId, Register)> = Vec::new();
+        let mut borrowed_scalar_writes: Vec<(PlaceId, Register, Register)> = Vec::new();
         let mut owned_bindings: Vec<(&LegalizedStructuralBinding, u32)> = Vec::new();
         let mut next_staging = usize::from(FIRST_STAGING) + usize::from(staging_offset);
         for binding in bindings {
@@ -4547,6 +4964,69 @@ impl<'a> Selector<'a> {
                     }
                     self.code.push(Instruction::Mov(staging, SCRATCH));
                     borrowed_writes.push((parameter, staging));
+                }
+                BlockParamKind::BorrowedScalar { access } => {
+                    if matches!(
+                        access,
+                        StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+                    ) && (argument.access == StructuralAccess::SharedBorrow
+                        || self
+                            .readonly_param_places
+                            .binary_search(&argument.place)
+                            .is_ok())
+                    {
+                        return Err(
+                            "Alpha cannot bind a shared borrow to a mutable scalar block parameter"
+                                .into(),
+                        );
+                    }
+                    if next_staging + 2 > 256 {
+                        return Err("Alpha staging register bank exhausted".into());
+                    }
+                    let staging_addr = Fixed(next_staging as u8);
+                    let staging_codec = Fixed((next_staging + 1) as u8);
+                    next_staging += 2;
+                    if argument.path.is_empty()
+                        && binding.indices.is_empty()
+                        && self.is_scalar_ref_descriptor(argument.place)
+                    {
+                        self.local_address(argument.place)?;
+                        self.code.extend([
+                            Instruction::Load(staging_addr, SCRATCH),
+                            Instruction::Add(SCRATCH, STRIDE),
+                            Instruction::Load(staging_codec, SCRATCH),
+                        ]);
+                    } else if self.try_resolve_scalar_ref_descriptor_prefix(
+                        argument.place,
+                        &argument.path,
+                        &binding.indices,
+                    )? {
+                        self.code.extend([
+                            Instruction::Load(staging_addr, SCRATCH),
+                            Instruction::Add(SCRATCH, STRIDE),
+                            Instruction::Load(staging_codec, SCRATCH),
+                        ]);
+                    } else {
+                        let closed = if !argument.path.is_empty() || !binding.indices.is_empty() {
+                            let projected = self.resolve_local_path(
+                                argument.place,
+                                &argument.path,
+                                &binding.indices,
+                            )?;
+                            projected
+                                .leaf_scalar
+                                .ok_or("Alpha borrowed scalar block argument is not a scalar")?
+                        } else {
+                            self.local_address(argument.place)?;
+                            self.scalar_type_for_place(argument.place)?
+                        };
+                        let codec = scalar_codec_for_closed(closed)?;
+                        self.code.extend([
+                            Instruction::Mov(staging_addr, SCRATCH),
+                            Instruction::Imm(staging_codec, codec),
+                        ]);
+                    }
+                    borrowed_scalar_writes.push((parameter, staging_addr, staging_codec));
                 }
                 BlockParamKind::Owned { byte_size } => {
                     owned_bindings.push((binding, byte_size));
@@ -4612,6 +5092,14 @@ impl<'a> Selector<'a> {
         for (parameter, staging) in borrowed_writes {
             self.raw_local_slot_address(parameter)?;
             self.code.push(Instruction::Store(SCRATCH, staging));
+        }
+        for (parameter, staging_addr, staging_codec) in borrowed_scalar_writes {
+            self.local_address(parameter)?;
+            self.code.extend([
+                Instruction::Store(SCRATCH, staging_addr),
+                Instruction::Add(SCRATCH, STRIDE),
+                Instruction::Store(SCRATCH, staging_codec),
+            ]);
         }
         Ok(())
     }
@@ -4783,7 +5271,10 @@ impl<'a> Selector<'a> {
                         StructuralAccess::SharedBorrow
                         | StructuralAccess::MutableBorrow
                         | StructuralAccess::WriteOnlyBorrow
-                            if target.shape.class == ValueClass::BorrowedReference =>
+                            if matches!(
+                                target.shape.class,
+                                ValueClass::BorrowedReference | ValueClass::BorrowedScalarReference
+                            ) =>
                         {
                             if matches!(
                                 target.access,
@@ -4799,24 +5290,81 @@ impl<'a> Selector<'a> {
                                 );
                             }
                             let destination = borrowed_argument(&target.destination)?;
-                            resolve_arg_address(self)?;
-                            if let Some(length) = target.fixed_array_length {
-                                if descriptor_cursor >= self.call_descriptor_count {
-                                    return Err(
-                                        "Alpha call descriptor scratch bank exhausted".into()
-                                    );
+                            if target.shape.class == ValueClass::BorrowedScalarReference {
+                                if semantic.path.is_empty()
+                                    && indices.is_empty()
+                                    && self.is_scalar_ref_descriptor(semantic.place)
+                                {
+                                    self.local_address(semantic.place)?;
+                                } else if self.try_resolve_scalar_ref_descriptor_prefix(
+                                    semantic.place,
+                                    &semantic.path,
+                                    indices,
+                                )? {
+                                } else {
+                                    let closed = if !semantic.path.is_empty() || !indices.is_empty()
+                                    {
+                                        let projected = self.resolve_local_path(
+                                            semantic.place,
+                                            &semantic.path,
+                                            indices,
+                                        )?;
+                                        projected.leaf_scalar.ok_or(
+                                            "Alpha borrowed scalar argument is not a scalar",
+                                        )?
+                                    } else {
+                                        self.local_address(semantic.place)?;
+                                        if target.source_byte_offset != 0 {
+                                            self.code.extend([
+                                                Instruction::Imm(
+                                                    RIGHT_SCRATCH,
+                                                    u64::from(target.source_byte_offset),
+                                                ),
+                                                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                                            ]);
+                                        }
+                                        self.scalar_type_for_place(semantic.place)?
+                                    };
+                                    let codec = scalar_codec_for_closed(closed)?;
+                                    if descriptor_cursor >= self.call_descriptor_count {
+                                        return Err(
+                                            "Alpha call descriptor scratch bank exhausted".into()
+                                        );
+                                    }
+                                    let slot_word =
+                                        self.call_descriptor_base + descriptor_cursor * 2;
+                                    descriptor_cursor += 1;
+                                    self.code.extend([
+                                        Instruction::Mov(TEMP1, SCRATCH),
+                                        Instruction::LocalAddress(slot_word),
+                                        Instruction::Store(SCRATCH, TEMP1),
+                                        Instruction::Mov(TEMP2, SCRATCH),
+                                        Instruction::Add(TEMP2, STRIDE),
+                                        Instruction::Imm(AUXILIARY, codec),
+                                        Instruction::Store(TEMP2, AUXILIARY),
+                                    ]);
                                 }
-                                let slot_word = self.call_descriptor_base + descriptor_cursor * 2;
-                                descriptor_cursor += 1;
-                                self.code.extend([
-                                    Instruction::Mov(TEMP1, SCRATCH),
-                                    Instruction::LocalAddress(slot_word),
-                                    Instruction::Store(SCRATCH, TEMP1),
-                                    Instruction::Mov(TEMP2, SCRATCH),
-                                    Instruction::Add(TEMP2, STRIDE),
-                                    Instruction::Imm(AUXILIARY, length),
-                                    Instruction::Store(TEMP2, AUXILIARY),
-                                ]);
+                            } else {
+                                resolve_arg_address(self)?;
+                                if let Some(length) = target.fixed_array_length {
+                                    if descriptor_cursor >= self.call_descriptor_count {
+                                        return Err(
+                                            "Alpha call descriptor scratch bank exhausted".into()
+                                        );
+                                    }
+                                    let slot_word =
+                                        self.call_descriptor_base + descriptor_cursor * 2;
+                                    descriptor_cursor += 1;
+                                    self.code.extend([
+                                        Instruction::Mov(TEMP1, SCRATCH),
+                                        Instruction::LocalAddress(slot_word),
+                                        Instruction::Store(SCRATCH, TEMP1),
+                                        Instruction::Mov(TEMP2, SCRATCH),
+                                        Instruction::Add(TEMP2, STRIDE),
+                                        Instruction::Imm(AUXILIARY, length),
+                                        Instruction::Store(TEMP2, AUXILIARY),
+                                    ]);
+                                }
                             }
                             self.code.push(Instruction::Mov(staging, SCRATCH));
                             writes.push(Instruction::Mov(destination, staging));
@@ -4867,6 +5415,25 @@ impl<'a> Selector<'a> {
             }
         }
         Ok(())
+    }
+}
+
+fn scalar_codec_for_closed(scalar: ClosedScalarType) -> Result<u64, String> {
+    runtime_abi::ScalarStorageCodec::from_closed_scalar(scalar)
+        .and_then(runtime_abi::ScalarStorageCodec::encode)
+        .ok_or_else(|| format!("unsupported Alpha scalar storage codec for {scalar:?}"))
+}
+
+fn scalar_storage_byte_size(scalar: ClosedScalarType) -> Result<u8, String> {
+    let codec = runtime_abi::ScalarStorageCodec::from_closed_scalar(scalar)
+        .ok_or_else(|| format!("unsupported Alpha primitive local scalar {scalar:?}"))?;
+    let byte_size = codec.byte_size();
+    if matches!(byte_size, 1 | 2 | 4 | 8) {
+        Ok(byte_size)
+    } else {
+        Err(format!(
+            "unsupported Alpha primitive local byte width {byte_size}"
+        ))
     }
 }
 

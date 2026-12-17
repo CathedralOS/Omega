@@ -13,6 +13,8 @@ fn selector() -> Selector<'static> {
         locals: vec![],
         param_pointers: vec![],
         readonly_param_places: vec![],
+        scalar_ref_descriptors: vec![],
+        primitive_locals: vec![],
         block_structural_params: vec![],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
@@ -2790,6 +2792,8 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         locals: vec![(p(1), 0), (p(2), 1), (p(3), 3), (p(4), 5)],
         param_pointers: vec![],
         readonly_param_places: vec![],
+        scalar_ref_descriptors: vec![],
+        primitive_locals: vec![],
         block_structural_params: vec![],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
@@ -2906,6 +2910,8 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         ],
         param_pointers: vec![],
         readonly_param_places: vec![],
+        scalar_ref_descriptors: vec![],
+        primitive_locals: vec![],
         block_structural_params: vec![],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
@@ -3070,6 +3076,8 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         ],
         param_pointers: vec![p(5)],
         readonly_param_places: vec![p(5)],
+        scalar_ref_descriptors: vec![],
+        primitive_locals: vec![],
         block_structural_params: vec![],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
@@ -3284,6 +3292,8 @@ fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
         locals: vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 5), (p(5), 6)],
         param_pointers: vec![p(3), p(4), p(5)],
         readonly_param_places: vec![p(3)],
+        scalar_ref_descriptors: vec![],
+        primitive_locals: vec![],
         block_structural_params: vec![
             (p(1), BlockParamKind::Owned { byte_size: 16 }),
             (p(2), BlockParamKind::Owned { byte_size: 16 }),
@@ -3521,4 +3531,122 @@ fn alpha_owned_passing_and_packed_byte_loads_execute_on_alpha_vm() {
         );
     }
     assert!(selector().load_packed_bytes_to(RESULT, 9).is_err());
+}
+
+#[test]
+fn alpha_encoded_scalar_load_and_store_execute_on_alpha_vm() {
+    use runtime_abi::ScalarStorageCodec;
+
+    let v = |id: u64| ValueId::new(id).unwrap();
+    let cases: &[(ScalarStorageCodec, u64, u64)] = &[
+        (
+            ScalarStorageCodec::Integer {
+                byte_size: 1,
+                sign: IntegerSign::Unsigned,
+            },
+            0xFE,
+            0xFE,
+        ),
+        (
+            ScalarStorageCodec::Integer {
+                byte_size: 1,
+                sign: IntegerSign::Signed,
+            },
+            (-5i64) as u64,
+            (-5i64) as u64,
+        ),
+        (
+            ScalarStorageCodec::Integer {
+                byte_size: 1,
+                sign: IntegerSign::Signed,
+            },
+            127,
+            127,
+        ),
+        (
+            ScalarStorageCodec::Integer {
+                byte_size: 2,
+                sign: IntegerSign::Signed,
+            },
+            (-200i64) as u64,
+            (-200i64) as u64,
+        ),
+        (
+            ScalarStorageCodec::Integer {
+                byte_size: 3,
+                sign: IntegerSign::Signed,
+            },
+            (-123_456i64) as u64,
+            (-123_456i64) as u64,
+        ),
+        (
+            ScalarStorageCodec::Integer {
+                byte_size: 4,
+                sign: IntegerSign::Signed,
+            },
+            (-1_000_000i64) as u64,
+            (-1_000_000i64) as u64,
+        ),
+        (
+            ScalarStorageCodec::Integer {
+                byte_size: 5,
+                sign: IntegerSign::Unsigned,
+            },
+            0x0000_00AA_BBCC_DDEE,
+            0x0000_00AA_BBCC_DDEE,
+        ),
+        (
+            ScalarStorageCodec::Integer {
+                byte_size: 8,
+                sign: IntegerSign::Signed,
+            },
+            (-42i64) as u64,
+            (-42i64) as u64,
+        ),
+        (
+            ScalarStorageCodec::Integer {
+                byte_size: 8,
+                sign: IntegerSign::Signed,
+            },
+            i64::MIN as u64,
+            i64::MIN as u64,
+        ),
+        (
+            ScalarStorageCodec::Integer {
+                byte_size: 8,
+                sign: IntegerSign::Unsigned,
+            },
+            u64::MAX,
+            u64::MAX,
+        ),
+        (ScalarStorageCodec::Boolean, 1, 1),
+    ];
+
+    for &(codec, input, expected) in cases {
+        let encoded = codec.encode().unwrap();
+        let mut sel = selector();
+        // Local 0 = target scalar slot (pre-filled with sentinel 0x5555.. to catch over-writes/stale upper bytes).
+        // Local 1..3 = 16-byte `{ address, codec }` descriptor.
+        sel.code.extend([
+            Instruction::LocalAddress(0),
+            Instruction::Imm(TEMP1, 0x5555_5555_5555_5555),
+            Instruction::Store(SCRATCH, TEMP1),
+            Instruction::LocalAddress(0),
+            Instruction::Mov(TEMP1, SCRATCH),
+            Instruction::LocalAddress(1),
+            Instruction::Store(SCRATCH, TEMP1),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Imm(TEMP2, encoded),
+            Instruction::Store(SCRATCH, TEMP2),
+            Instruction::LocalAddress(1),
+        ]);
+        sel.emit_store_encoded_scalar(Value(v(1)));
+        sel.code.push(Instruction::LocalAddress(1));
+        sel.emit_load_encoded_scalar(v(2));
+        assert_eq!(
+            eval_selected_with_locals(&sel.code, &[(v(1), input), (v(2), 0)], v(2), 3).unwrap(),
+            expected,
+            "encoded scalar round-trip failed for {codec:?}"
+        );
+    }
 }
