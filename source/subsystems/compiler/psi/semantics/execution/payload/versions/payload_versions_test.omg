@@ -1,5 +1,6 @@
 use versions.omg as ver;
 use scalar_captures.omg as cap;
+use payload_versions_entrypoints.omg as ep;
 
 public trait PsiSemanticsPayloadVersionsTests {
     machine run()
@@ -318,4 +319,31 @@ public machine dense_version_flow_and_entry_fast_path_test()
         16u64
     );
     assert_true(bad_res == |ver|::VER_OK_FALSE);
+}
+
+public machine test_wired_all_payload_versions_entrypoints()
+    satisfies PsiSemanticsPayloadVersionsTests::run
+    crashes? Trap
+{
+    // scalar_captures through facade
+    let types: [|cap|::ValueTypeEntry; 1] = [|cap|::ValueTypeEntry { value_id: 10u64, scalar_type_tag: 1u64 }];
+    let formals: [|cap|::ValueTypeEntry; 1] = [|cap|::ValueTypeEntry { value_id: 1u64, scalar_type_tag: 1u64 }];
+    let actuals_ok: [u64; 1] = [10u64];
+    let actuals_bad: [u64; 0] = [];
+    mutable out: [|cap|::CapturedOperandRow; 2];
+    let cap_ok: |cap|::CaptureBuildResult = |ep|::bind_direct_scalar_arrivals(@types[..], @formals[..], @actuals_ok[..], @mutable out[..]);
+    let cap_bad: |cap|::CaptureBuildResult = |ep|::bind_direct_scalar_arrivals(@types[..], @formals[..], @actuals_bad[..], @mutable out[..]);
+    assert_true(cap_ok.error == |cap|::CAP_OK && cap_ok.count == 1u64);
+    assert_true(cap_bad.error == |cap|::CAP_ERR_ARITY);
+
+    assert_true(|ep|::classify_resident_value_transfer(false, false, false) == |cap|::TRANSFER_NONE);
+    assert_true(|ep|::classify_resident_value_transfer(true, false, false) == |cap|::TRANSFER_COMPLETE);
+
+    // versions through facade
+    let mask: [u64; 1] = [4u64];
+    assert_true(|ep|::edge_mask_contains(@mask[..], 2u64));
+    assert_true(!|ep|::edge_mask_contains(@mask[..], 1u64));
+
+    assert_true(|ep|::check_entry_version_fast_path(|ver|::START_ENTRY, false, false, false, false, false, true) == |ver|::ENTRY_FAST_PATH_PRESERVED);
+    assert_true(|ep|::check_entry_version_fast_path(|ver|::START_BEFORE, false, false, false, false, false, true) == |ver|::ENTRY_FAST_PATH_FALLBACK);
 }

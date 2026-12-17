@@ -1,0 +1,65 @@
+// Unified package facade wiring payload predicate closure/classification and
+// scalar contract eligibility checks into one entrypoint.
+
+use predicates.omg as preds;
+use scalar_contracts.omg as sc;
+
+public machine closure_may_change(
+    quals: @[u32],
+    domains: @[|preds|::DomainCandidateRow],
+    carrier: u32
+) -> bool {
+    |preds|::closure_may_change(quals, domains, carrier)
+}
+
+public machine classify_introduction_predicate(
+    has_domain_predicate: bool,
+    missing_rows: @[|preds|::MissingReqRow]
+) -> u8 {
+    |preds|::classify_introduction_predicate(has_domain_predicate, missing_rows)
+}
+
+public machine binding_ids_are_unique(
+    ids: @[u32]
+) -> bool {
+    |sc|::binding_ids_are_unique(ids)
+}
+
+public machine postconditions_header_eligible(
+    ensures_len: u64,
+    args_len: u64,
+    params_len: u64,
+    sargs_len: u64,
+    sparams_len: u64,
+    erased_scalar_empty: bool,
+    erased_proof_empty: bool
+) -> bool {
+    |sc|::postconditions_header_eligible(ensures_len, args_len, params_len, sargs_len, sparams_len, erased_scalar_empty, erased_proof_empty)
+}
+
+public machine can_record_stored_postcondition(
+    storage_matched: bool,
+    subject_is_current_scalar_field: bool,
+    scalar_types_match: bool,
+    value_immutable: bool,
+    value_all_bound: bool,
+    canonical_location_valid: bool,
+    obs_type_matches: bool
+) -> bool {
+    |sc|::can_record_stored_postcondition(
+        storage_matched,
+        subject_is_current_scalar_field,
+        scalar_types_match,
+        value_immutable,
+        value_all_bound,
+        canonical_location_valid,
+        obs_type_matches
+    )
+}
+
+public machine case_payload_field_is_valid_scalar(
+    is_erased: bool,
+    is_scalar: bool
+) -> bool {
+    |sc|::case_payload_field_is_valid_scalar(is_erased, is_scalar)
+}

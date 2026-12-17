@@ -1,0 +1,51 @@
+// Unified package facade wiring scalar capture arrival/transfer rules and
+// version-flow edge mask / entry fast-path checks into one entrypoint.
+
+use scalar_captures.omg as cap;
+use versions.omg as ver;
+
+public machine bind_direct_scalar_arrivals(
+    types: @[|cap|::ValueTypeEntry],
+    formals: @[|cap|::ValueTypeEntry],
+    actuals: @[u64],
+    out: @mutable [|cap|::CapturedOperandRow]
+) -> |cap|::CaptureBuildResult
+    ensures result.count <= out.length
+{
+    |cap|::bind_direct_scalar_arrivals(types, formals, actuals, out)
+}
+
+public machine classify_resident_value_transfer(
+    is_transfer_op: bool,
+    step_may_escape: bool,
+    has_storage_derivation_hit: bool
+) -> u8 {
+    |cap|::classify_resident_value_transfer(is_transfer_op, step_may_escape, has_storage_derivation_hit)
+}
+
+public machine edge_mask_contains(
+    edge_mask: @[u64],
+    edge_id: u64
+) -> bool {
+    |ver|::edge_mask_contains(edge_mask, edge_id)
+}
+
+public machine check_entry_version_fast_path(
+    start_kind: u8,
+    has_unresolved_writes: bool,
+    has_invalidations: bool,
+    has_def_root: bool,
+    has_param_root: bool,
+    has_overlapping_reachable_derivation: bool,
+    obs_entry_reachable: bool
+) -> u8 {
+    |ver|::check_entry_version_fast_path(
+        start_kind,
+        has_unresolved_writes,
+        has_invalidations,
+        has_def_root,
+        has_param_root,
+        has_overlapping_reachable_derivation,
+        obs_entry_reachable
+    )
+}

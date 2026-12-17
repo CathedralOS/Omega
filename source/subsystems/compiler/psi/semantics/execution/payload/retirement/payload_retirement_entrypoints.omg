@@ -1,0 +1,57 @@
+// Unified package facade wiring parameter entry snapshot collection and
+// payload contract retirement/observation classification into one entrypoint.
+
+use entry_snapshots.omg as snap;
+use retirement.omg as ret;
+
+public machine empty_snapshot_entry(
+) -> |snap|::SnapshotEntry {
+    |snap|::empty_snapshot_entry()
+}
+
+public machine empty_snapshot_frame(
+) -> |snap|::SnapshotFrame {
+    |snap|::empty_snapshot_frame()
+}
+
+public machine collect_parameter_entry_snapshots(
+    access: u8,
+    root: u64,
+    structural_type: u64,
+    types: @[|snap|::SnapshotTypeRow],
+    fields: @[|snap|::SnapshotFieldRow],
+    stack: @mutable [|snap|::SnapshotFrame],
+    ancestors: @mutable [u64],
+    out: @mutable [|snap|::SnapshotEntry],
+    budget: u64
+) -> |snap|::SnapshotWalkResult {
+    |snap|::collect_parameter_entry_snapshots(access, root, structural_type, types, fields, stack, ancestors, out, budget)
+}
+
+public machine contains_rebound_premises(
+    retained: @[u64],
+    ret_len: u64,
+    rebound: @[u64],
+    reb_len: u64
+) -> bool
+    requires ret_len <= retained.length
+    requires reb_len <= rebound.length
+{
+    |ret|::contains_rebound_premises(retained, ret_len, rebound, reb_len)
+}
+
+public machine classify_scalar_observation(
+    comparable: bool,
+    has_existing: bool,
+    existing: |ret|::ObservationSlot,
+    new_value_key: u64,
+    new_value_type: u8
+) -> |ret|::ObserveResult {
+    |ret|::classify_scalar_observation(comparable, has_existing, existing, new_value_key, new_value_type)
+}
+
+public machine provider_referent_prefix_len(
+    steps: @[u8]
+) -> u64 {
+    |ret|::provider_referent_prefix_len(steps)
+}

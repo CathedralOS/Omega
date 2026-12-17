@@ -2,6 +2,7 @@
 
 use entry.omg as ent;
 use order.omg as ord;
+use payload_entry_entrypoints.omg as ep;
 
 public trait PsiSemanticsPayloadEntryTests {
     machine run()
@@ -256,4 +257,66 @@ public machine entry_propositional_prover_test()
 
     let req_pair: [u64; 2] = [1u64, 2u64];
     assert_true(|ent|::prove_propositional_goal(@nodes[..], @req_pair[..], 4u64) == |ent|::RULE_CONJ_INTRO);
+}
+
+public machine test_wired_all_payload_entry_entrypoints()
+    satisfies PsiSemanticsPayloadEntryTests::run
+    crashes? Trap
+{
+    // entry through facade
+    let wi: |ent|::EntryWorkItem = |ep|::empty_work_item();
+    assert_true(wi.depth == 0u64);
+    let empty_doms: [|ent|::EntryDomainRow; 0] = [];
+    assert_true(!|ep|::has_eligible_open_domain(@empty_doms[..]));
+
+    let nodes: [|ent|::PropNode; 2] = [
+        |ent|::PropNode {
+            kind: |ent|::PROP_TRUTH,
+            atom_id: 0u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |ent|::PropNode {
+            kind: |ent|::PROP_ATOM,
+            atom_id: 9u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        }
+    ];
+    let no_reqs: [u64; 0] = [];
+    assert_true(|ep|::prove_propositional_goal(@nodes[..], @no_reqs[..], 0u64) == |ent|::RULE_PRIMITIVE);
+    assert_true(|ep|::prove_propositional_goal(@nodes[..], @no_reqs[..], 1u64) == |ent|::RULE_UNPROVED);
+
+    // order through facade
+    assert_true(|ep|::can_apply_discreteness(|ord|::REL_LT, |ord|::REL_LE));
+    assert_true(!|ep|::can_apply_discreteness(|ord|::REL_OTHER, |ord|::REL_LE));
+
+    let prem: |ord|::LinearOrderProp = |ord|::LinearOrderProp {
+        kind: |ord|::REL_LT,
+        left_var: 1u32,
+        left_offset: 0i64,
+        right_var: 2u32,
+        right_offset: 0i64
+    };
+    let goal_ok: |ord|::LinearOrderProp = |ord|::LinearOrderProp {
+        kind: |ord|::REL_LE,
+        left_var: 1u32,
+        left_offset: 0i64,
+        right_var: 2u32,
+        right_offset: -1i64
+    };
+    let goal_bad: |ord|::LinearOrderProp = |ord|::LinearOrderProp {
+        kind: |ord|::REL_LE,
+        left_var: 1u32,
+        left_offset: 0i64,
+        right_var: 2u32,
+        right_offset: 5i64
+    };
+    assert_true(|ep|::derive_integer_order(prem, goal_ok).rule == |ord|::ORDER_RULE_DISCRETENESS);
+    assert_true(|ep|::derive_integer_order(prem, goal_bad).rule == |ord|::ORDER_RULE_NONE);
+
+    let same_ep: |ord|::EndpointDecision = |ep|::replace_endpoint_decision(5u64, 5u64);
+    let diff_ep: |ord|::EndpointDecision = |ep|::replace_endpoint_decision(5u64, 9u64);
+    assert_true(same_ep.unchanged);
+    assert_true(!diff_ep.unchanged && diff_ep.eq_left == 5u64 && diff_ep.eq_right == 9u64);
 }

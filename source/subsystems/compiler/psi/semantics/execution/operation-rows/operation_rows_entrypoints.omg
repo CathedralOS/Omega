@@ -1,0 +1,43 @@
+// Unified package facade wiring byte-sequence predicate implication/carriers
+// and operation semantic row lookup into one entrypoint.
+
+use byte_sequence_predicates.omg as bsp;
+use operations.omg as ops;
+
+public machine byte_predicate_missing_mask(
+    required_mask: u8,
+    established_mask: u8
+) -> u8 {
+    |bsp|::byte_predicate_missing_mask(required_mask, established_mask)
+}
+
+public machine byte_predicates_implied(
+    required_mask: u8,
+    established_mask: u8
+) -> bool {
+    |bsp|::byte_predicates_implied(required_mask, established_mask)
+}
+
+public machine byte_predicate_carrier(
+    types: @[|bsp|::ByteCarrierTypeRow],
+    carrier_id: u64
+) -> bool {
+    |bsp|::byte_predicate_carrier(types, carrier_id)
+}
+
+public machine operation_semantic_row_dense(
+    canonical_rows: @[|ops|::OperationSemanticRow],
+    tag: u16
+) -> |ops|::OperationRowLookup {
+    |ops|::operation_semantic_row_dense(canonical_rows, tag)
+}
+
+public machine exact_operation_semantic_row_in(
+    tag: u16,
+    rows: @[|ops|::OperationSemanticRow],
+    len: u64
+) -> |ops|::OperationRowLookup
+    requires len <= rows.length
+{
+    |ops|::exact_operation_semantic_row_in(tag, rows, len)
+}

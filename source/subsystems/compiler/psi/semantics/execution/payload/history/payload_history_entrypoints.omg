@@ -1,0 +1,63 @@
+// Unified package facade wiring contract-at-cut call effects/restorations and
+// payload history state publication/materialization into one entrypoint.
+
+use contract_at_cut.omg as cut;
+use history.omg as hist;
+
+public machine classify_call_write_effect(
+    q: |cut|::CallEffectQuery
+) -> u8 {
+    |cut|::classify_call_write_effect(q)
+}
+
+public machine should_skip_derivation(
+    has_storage_derivations: bool,
+    is_storage_derivation_hit: bool,
+    is_producer_dest: bool
+) -> bool {
+    |cut|::should_skip_derivation(has_storage_derivations, is_storage_derivation_hit, is_producer_dest)
+}
+
+public machine call_restorations_at(
+    rows: @[|cut|::CallRestorationRow],
+    count: u64,
+    position: |cut|::CallRestorationPosition
+) -> |cut|::CallRestorationHit {
+    |cut|::call_restorations_at(rows, count, position)
+}
+
+public machine call_restorations_record(
+    rows: @mutable [|cut|::CallRestorationRow],
+    count: @mutable u64,
+    position: |cut|::CallRestorationPosition,
+    restored_qual_mask: u64,
+    added_rows: u64
+) -> bool {
+    |cut|::call_restorations_record(rows, count, position, restored_qual_mask, added_rows)
+}
+
+public machine empty_slot(
+) -> |hist|::ContractSlot {
+    |hist|::empty_slot()
+}
+
+public machine state_publish_requirements(
+    state: |hist|::HistoryState,
+    slots: @mutable [|hist|::ContractSlot]
+) -> |hist|::HistoryState
+    requires state.slot_count <= slots.length
+    ensures result.slot_count <= slots.length
+{
+    |hist|::state_publish_requirements(state, slots)
+}
+
+public machine state_materialize_contract(
+    state: |hist|::HistoryState,
+    slots: @[|hist|::ContractSlot],
+    place_id: u64,
+    extra_pred_mask: u64
+) -> |hist|::ContractSlot
+    requires state.slot_count <= slots.length
+{
+    |hist|::state_materialize_contract(state, slots, place_id, extra_pred_mask)
+}

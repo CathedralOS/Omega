@@ -2,6 +2,7 @@
 
 use entry_snapshots.omg as snap;
 use retirement.omg as ret;
+use payload_retirement_entrypoints.omg as ep;
 
 public trait PsiSemanticsPayloadRetirementTests {
     machine run()
@@ -335,4 +336,54 @@ public machine retirement_and_scalar_observation_test()
     assert_true(|ret|::provider_referent_prefix_len(@no_ref[..]) == 18446744073709551615u64);
     let bad_steps: [u8; 3] = [|ret|::STEP_FIELD, |ret|::STEP_REFERENT, 9u8];
     assert_true(|ret|::provider_referent_prefix_len(@bad_steps[..]) == 18446744073709551615u64);
+}
+
+public machine test_wired_all_payload_retirement_entrypoints()
+    satisfies PsiSemanticsPayloadRetirementTests::run
+    crashes? Trap
+{
+    // entry_snapshots through facade
+    let se: |snap|::SnapshotEntry = |ep|::empty_snapshot_entry();
+    assert_true(se.root == 0u64 && se.path_depth == 0u64);
+    let sf: |snap|::SnapshotFrame = |ep|::empty_snapshot_frame();
+    mutable stack: [|snap|::SnapshotFrame; 2] = [sf, sf];
+    mutable anc: [u64; 2];
+    mutable out: [|snap|::SnapshotEntry; 2];
+    let empty_types: [|snap|::SnapshotTypeRow; 0] = [];
+    let empty_fields: [|snap|::SnapshotFieldRow; 0] = [];
+    let wres: |snap|::SnapshotWalkResult = |ep|::collect_parameter_entry_snapshots(
+        |snap|::ACCESS_OWNED,
+        1u64,
+        10u64,
+        @empty_types[..],
+        @empty_fields[..],
+        @mutable stack[..],
+        @mutable anc[..],
+        @mutable out[..],
+        4u64
+    );
+    assert_true(wres.count == 0u64);
+
+    // retirement through facade
+    let retained: [u64; 2] = [10u64, 20u64];
+    let reb_ok: [u64; 1] = [20u64];
+    let reb_bad: [u64; 1] = [99u64];
+    assert_true(|ep|::contains_rebound_premises(@retained[..], 2u64, @reb_ok[..], 1u64));
+    assert_true(!|ep|::contains_rebound_premises(@retained[..], 2u64, @reb_bad[..], 1u64));
+
+    let slot: |ret|::ObservationSlot = |ret|::ObservationSlot {
+        path_key: 1u64,
+        has_value: false,
+        value_key: 0u64,
+        value_type: 0u8,
+        has_entry: false,
+        entry_type: 0u8
+    };
+    let obs_noncmp: |ret|::ObserveResult = |ep|::classify_scalar_observation(false, false, slot, 5u64, 1u8);
+    assert_true(obs_noncmp.action == |ret|::OBS_ACTION_REPLACE);
+
+    let ref_steps: [u8; 2] = [|ret|::STEP_FIELD, |ret|::STEP_REFERENT];
+    let no_ref: [u8; 1] = [|ret|::STEP_FIELD];
+    assert_true(|ep|::provider_referent_prefix_len(@ref_steps[..]) == 1u64);
+    assert_true(|ep|::provider_referent_prefix_len(@no_ref[..]) == 18446744073709551615u64);
 }

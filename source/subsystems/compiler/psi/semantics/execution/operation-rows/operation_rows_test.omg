@@ -1,6 +1,7 @@
 use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 use operations.omg as ops;
 use byte_sequence_predicates.omg as bsp;
+use operation_rows_entrypoints.omg as ep;
 
 public trait PsiSemanticsOperationRowsTests {
     machine run()
@@ -135,4 +136,53 @@ public machine byte_predicate_implication_and_carrier_test()
     expect(!|bsp|::byte_predicate_carrier(@types[..], 3));
     types[0].type_id = 0;
     expect(!|bsp|::byte_predicate_carrier(@types[..], 0));
+}
+
+public machine test_wired_all_operation_rows_entrypoints()
+    satisfies PsiSemanticsOperationRowsTests::run
+    crashes? Trap
+{
+    // byte_sequence_predicates through facade
+    expect(|ep|::byte_predicate_missing_mask(3u8, 3u8) == 0u8);
+    expect(|ep|::byte_predicate_missing_mask(3u8, 1u8) != 0u8);
+    expect(|ep|::byte_predicates_implied(1u8, 3u8));
+    expect(!|ep|::byte_predicates_implied(3u8, 1u8));
+
+    let carriers: [|bsp|::ByteCarrierTypeRow; 2] = [
+        |bsp|::ByteCarrierTypeRow {
+            type_id: 1u64,
+            shape: |bsp|::CARRIER_SHAPE_BYTE_SEQ,
+            element_type_id: 0u64
+        },
+        |bsp|::ByteCarrierTypeRow {
+            type_id: 2u64,
+            shape: |bsp|::CARRIER_SHAPE_OTHER,
+            element_type_id: 0u64
+        }
+    ];
+    expect(|ep|::byte_predicate_carrier(@carriers[..], 1u64));
+    expect(!|ep|::byte_predicate_carrier(@carriers[..], 2u64));
+
+    // operations through facade
+    let rows: [|ops|::OperationSemanticRow; 2] = [
+        |ops|::OperationSemanticRow {
+            tag: |ops|::TAG_READ_SCALAR_APP,
+            custody: |ops|::CUSTODY_LEAF_DENOTATION,
+            has_goal_free_leaf: true
+        },
+        |ops|::OperationSemanticRow {
+            tag: |ops|::TAG_CALL,
+            custody: |ops|::CUSTODY_CALL_COMPOSITION,
+            has_goal_free_leaf: false
+        }
+    ];
+    let d_ok: |ops|::OperationRowLookup = |ep|::operation_semantic_row_dense(@rows[..], |ops|::TAG_CALL);
+    let d_miss: |ops|::OperationRowLookup = |ep|::operation_semantic_row_dense(@rows[..], 99u16);
+    expect(d_ok.status == |ops|::OP_ROW_OK && d_ok.row.custody == |ops|::CUSTODY_CALL_COMPOSITION);
+    expect(d_miss.status == |ops|::OP_ROW_MISSING);
+
+    let e_ok: |ops|::OperationRowLookup = |ep|::exact_operation_semantic_row_in(|ops|::TAG_READ_SCALAR_APP, @rows[..], 2u64);
+    let e_miss: |ops|::OperationRowLookup = |ep|::exact_operation_semantic_row_in(|ops|::TAG_INTEGER_CONST, @rows[..], 2u64);
+    expect(e_ok.status == |ops|::OP_ROW_OK && e_ok.row.has_goal_free_leaf);
+    expect(e_miss.status == |ops|::OP_ROW_MISSING);
 }

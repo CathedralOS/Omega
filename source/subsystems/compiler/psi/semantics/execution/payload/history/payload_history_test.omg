@@ -1,5 +1,6 @@
 use history.omg as hist;
 use contract_at_cut.omg as cut;
+use payload_history_entrypoints.omg as ep;
 
 public trait PsiSemanticsPayloadHistoryTests {
     machine run()
@@ -172,4 +173,47 @@ public machine test_call_restorations_flat_table()
     assert_true(!|cut|::call_restorations_record(@mutable rows[..], @mutable count, p15, 64u64, 18446744073709551614u64));
     let h15_after: |cut|::CallRestorationHit = |cut|::call_restorations_at(@rows[..], count, p15);
     assert_true(h15_after.found && h15_after.restored_qual_mask == 24u64 && h15_after.row_count == 2u64);
+}
+
+public machine test_wired_all_payload_history_entrypoints()
+    satisfies PsiSemanticsPayloadHistoryTests::run
+    crashes? Trap
+{
+    // contract_at_cut through facade
+    let q_exact: |cut|::CallEffectQuery = |cut|::CallEffectQuery {
+        has_exact_writes: true,
+        typed_memory: false,
+        is_direct_machine_call: true,
+        is_read_only_boundary_call: false,
+        all_providers_effectless: false
+    };
+    assert_true(|ep|::classify_call_write_effect(q_exact) == |cut|::EFFECT_EXACT_WRITES);
+    assert_true(|ep|::should_skip_derivation(true, true, false));
+    assert_true(!|ep|::should_skip_derivation(false, true, false));
+
+    mutable rows: [|cut|::CallRestorationRow; 2];
+    mutable count: u64 = 0u64;
+    let pos: |cut|::CallRestorationPosition = |cut|::CallRestorationPosition { block_id: 3u64, op_index: 1u32 };
+    let miss: |cut|::CallRestorationHit = |ep|::call_restorations_at(@rows[..], count, pos);
+    assert_true(!miss.found);
+    assert_true(|ep|::call_restorations_record(@mutable rows[..], @mutable count, pos, 5u64, 1u64));
+    let hit: |cut|::CallRestorationHit = |ep|::call_restorations_at(@rows[..], count, pos);
+    assert_true(hit.found && hit.restored_qual_mask == 5u64);
+
+    // history through facade
+    mutable slots: [|hist|::ContractSlot; 2];
+    slots[0u64] = |ep|::empty_slot();
+    slots[0u64].present = true;
+    slots[0u64].place_id = 7u64;
+    slots[0u64].req_mask = 3u64;
+    let st0: |hist|::HistoryState = |hist|::HistoryState {
+        scalar_req_mask: 1u64,
+        shared_req_mask: 0u64,
+        slot_count: 1u64
+    };
+    let st1: |hist|::HistoryState = |ep|::state_publish_requirements(st0, @mutable slots[..]);
+    let mat_ok: |hist|::ContractSlot = |ep|::state_materialize_contract(st1, @slots[..], 7u64, 4u64);
+    let mat_miss: |hist|::ContractSlot = |ep|::state_materialize_contract(st1, @slots[..], 99u64, 4u64);
+    assert_true(mat_ok.present && mat_ok.place_id == 7u64);
+    assert_true(!mat_miss.present);
 }

@@ -1,5 +1,6 @@
 use evaluation_scope.omg as es;
 use evaluation_crashes.omg as ec;
+use evaluation_scope_entrypoints.omg as ep;
 
 public trait PsiSemanticsEvaluationScopeTests {
     machine run()
@@ -215,4 +216,57 @@ public machine exclude_failure_routes_admission_test()
     let alts_unres: [|ec|::CrashRouteGuardRow; 1] = [|ec|::CrashRouteGuardRow { order_key: 1u64, kind: |ec|::GUARD_PRED_UNRESOLVED }];
     expect(|ec|::exclude_failure_routes(@buckets_one[..], 1u64, @alts_truth[..]) == |ec|::CRASH_ERR_ROUTE_CAN_OCCUR);
     expect(|ec|::exclude_failure_routes(@buckets_one[..], 1u64, @alts_unres[..]) == |ec|::CRASH_ERR_ROUTE_UNRESOLVED);
+}
+
+public machine test_wired_all_evaluation_scope_entrypoints()
+    satisfies PsiSemanticsEvaluationScopeTests::run
+    crashes? Trap
+{
+    // evaluation_crashes through facade
+    let bodies: [|ec|::CallableBodyRow; 1] = [|ec|::CallableBodyRow { declaration_id: 7u32, is_machine: true, machine_id: 42u64 }];
+    let b_ok: |ec|::UniqueBodyLookup = |ep|::require_unique_emitted_body(@bodies[..], 1u64, 7u32);
+    let b_miss: |ec|::UniqueBodyLookup = |ep|::require_unique_emitted_body(@bodies[..], 1u64, 99u32);
+    expect(b_ok.status == |ec|::BODY_OK && b_ok.machine_id == 42u64);
+    expect(b_miss.status == |ec|::BODY_ERR_MISSING_OR_NON_MACHINE);
+
+    let buckets: [|ec|::CrashRouteBucketRow; 1] = [|ec|::CrashRouteBucketRow { cause: 1u8, alts_start: 0u64, alts_len: 1u64 }];
+    let alts_false: [|ec|::CrashRouteGuardRow; 1] = [|ec|::CrashRouteGuardRow { order_key: 1u64, kind: |ec|::GUARD_PRED_FALSE }];
+    let alts_truth: [|ec|::CrashRouteGuardRow; 1] = [|ec|::CrashRouteGuardRow { order_key: 1u64, kind: |ec|::GUARD_TRUTH }];
+    expect(|ep|::exclude_failure_routes(@buckets[..], 1u64, @alts_false[..]) == |ec|::CRASH_OK);
+    expect(|ep|::exclude_failure_routes(@buckets[..], 1u64, @alts_truth[..]) == |ec|::CRASH_ERR_ROUTE_CAN_OCCUR);
+
+    // evaluation_scope through facade
+    let headers: [|es|::CompilerEvaluationFactRow; 2] = [
+        |es|::CompilerEvaluationFactRow {
+            declaration_id: 7u32,
+            has_refusal: false,
+            services_mask: 0u64,
+            may_suspend: false,
+            may_block: false,
+            has_linear_carrier: false,
+            local_terminates: true
+        },
+        |es|::CompilerEvaluationFactRow {
+            declaration_id: 9u32,
+            has_refusal: true,
+            services_mask: 0u64,
+            may_suspend: false,
+            may_block: false,
+            has_linear_carrier: false,
+            local_terminates: true
+        }
+    ];
+    let h_ok: |es|::HeaderLookupResult = |ep|::lookup_evaluation_header(@headers[..], 2u64, 7u32, true);
+    let h_refused: |es|::HeaderLookupResult = |ep|::lookup_evaluation_header(@headers[..], 2u64, 9u32, true);
+    let h_miss: |es|::HeaderLookupResult = |ep|::lookup_evaluation_header(@headers[..], 2u64, 8u32, false);
+    expect(h_ok.status == |es|::HEADER_OK && h_ok.index == 0u64);
+    expect(h_refused.status == |es|::HEADER_ERR_REFUSED);
+    expect(h_miss.status == |es|::HEADER_ERR_MISSING);
+
+    let edges: [|es|::InvocationEdgeRow; 1] = [|es|::InvocationEdgeRow { source_app: 1u64, source_machine: 1u32, target_app: 1u64, target_machine: 1u32, provider: false, has_call_ordinal: true, call_ordinal: 0u32 }];
+    expect(|ep|::edge_is_recurrent(@edges[..], 1u64, edges[0u64]));
+    let empty_comps: [|es|::RecursiveComponentRow; 0] = [];
+    let empty_members: [u32; 0] = [];
+    let empty_calls: [|es|::RecursiveCallRow; 0] = [];
+    expect(!|ep|::covered_recursive_edge(@empty_comps[..], 0u64, @empty_members[..], @empty_calls[..], edges[0u64]));
 }

@@ -2,6 +2,7 @@
 
 use predicates.omg as preds;
 use scalar_contracts.omg as sc;
+use payload_contracts_entrypoints.omg as ep;
 
 public trait PsiSemanticsPayloadContractsTests {
     machine run()
@@ -201,4 +202,31 @@ public machine scalar_contracts_postconditions_and_types_test()
     assert_true(!|sc|::can_record_stored_postcondition(false, true, true, true, true, true, true));
     assert_true(|sc|::case_payload_field_is_valid_scalar(false, true));
     assert_true(!|sc|::case_payload_field_is_valid_scalar(true, true));
+}
+
+public machine test_wired_all_payload_contracts_entrypoints()
+    satisfies PsiSemanticsPayloadContractsTests::run
+    crashes? Trap
+{
+    // predicates through facade
+    let quals: [u32; 1] = [1u32];
+    let doms: [|preds|::DomainCandidateRow; 1] = [|preds|::DomainCandidateRow { domain_id: 2u32, carrier: 10u32, has_content_projection: false, has_establishment_routes: false, has_intro_predicate: true }];
+    assert_true(|ep|::closure_may_change(@quals[..], @doms[..], 10u32));
+    assert_true(!|ep|::closure_may_change(@quals[..], @doms[..], 99u32));
+
+    let empty_reqs: [|preds|::MissingReqRow; 0] = [];
+    assert_true(|ep|::classify_introduction_predicate(true, @empty_reqs[..]) == |preds|::INTRO_TRUTH);
+    assert_true(|ep|::classify_introduction_predicate(false, @empty_reqs[..]) == |preds|::INTRO_NONE);
+
+    // scalar_contracts through facade
+    let uniq_ids: [u32; 2] = [1u32, 2u32];
+    let dup_ids: [u32; 2] = [2u32, 2u32];
+    assert_true(|ep|::binding_ids_are_unique(@uniq_ids[..]));
+    assert_true(!|ep|::binding_ids_are_unique(@dup_ids[..]));
+    assert_true(|ep|::postconditions_header_eligible(1u64, 1u64, 1u64, 0u64, 0u64, true, true));
+    assert_true(!|ep|::postconditions_header_eligible(0u64, 1u64, 1u64, 0u64, 0u64, true, true));
+    assert_true(|ep|::can_record_stored_postcondition(true, true, true, true, true, true, true));
+    assert_true(!|ep|::can_record_stored_postcondition(false, true, true, true, true, true, true));
+    assert_true(|ep|::case_payload_field_is_valid_scalar(false, true));
+    assert_true(!|ep|::case_payload_field_is_valid_scalar(true, true));
 }

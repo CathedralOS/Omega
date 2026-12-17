@@ -1,0 +1,58 @@
+// Unified package facade wiring evaluation-scope hermeticity/header lookup and
+// failure-route exclusion / unique body lookup into one entrypoint.
+
+use evaluation_crashes.omg as ec;
+use evaluation_scope.omg as es;
+
+public machine require_unique_emitted_body(
+    rows: @[|ec|::CallableBodyRow],
+    len: u64,
+    root_decl: u32
+) -> |ec|::UniqueBodyLookup
+    requires len <= rows.length
+{
+    |ec|::require_unique_emitted_body(rows, len, root_decl)
+}
+
+public machine exclude_failure_routes(
+    buckets: @[|ec|::CrashRouteBucketRow],
+    buckets_len: u64,
+    alts: @[|ec|::CrashRouteGuardRow]
+) -> u8
+    requires buckets_len <= buckets.length
+{
+    |ec|::exclude_failure_routes(buckets, buckets_len, alts)
+}
+
+public machine lookup_evaluation_header(
+    headers: @[|es|::CompilerEvaluationFactRow],
+    headers_len: u64,
+    decl_id: u32,
+    require_no_refusal: bool
+) -> |es|::HeaderLookupResult
+    requires headers_len <= headers.length
+{
+    |es|::lookup_evaluation_header(headers, headers_len, decl_id, require_no_refusal)
+}
+
+public machine covered_recursive_edge(
+    comps: @[|es|::RecursiveComponentRow],
+    comps_len: u64,
+    members: @[u32],
+    calls: @[|es|::RecursiveCallRow],
+    edge: |es|::InvocationEdgeRow
+) -> bool
+    requires comps_len <= comps.length
+{
+    |es|::covered_recursive_edge(comps, comps_len, members, calls, edge)
+}
+
+public machine edge_is_recurrent(
+    edges: @[|es|::InvocationEdgeRow],
+    edges_len: u64,
+    edge: |es|::InvocationEdgeRow
+) -> bool
+    requires edges_len <= edges.length
+{
+    |es|::edge_is_recurrent(edges, edges_len, edge)
+}

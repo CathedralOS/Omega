@@ -1,0 +1,47 @@
+// Unified package facade wiring payload entry closure/propositional proving
+// and integer order derivation into one entrypoint.
+
+use entry.omg as ent;
+use order.omg as ord;
+
+public machine empty_work_item(
+) -> |ent|::EntryWorkItem {
+    |ent|::empty_work_item()
+}
+
+public machine has_eligible_open_domain(
+    domains: @[|ent|::EntryDomainRow]
+) -> bool {
+    |ent|::has_eligible_open_domain(domains)
+}
+
+public machine prove_propositional_goal(
+    nodes: @[|ent|::PropNode],
+    req_indices: @[u64],
+    goal_idx: u64
+) -> u8
+    requires goal_idx < nodes.length
+{
+    |ent|::prove_propositional_goal(nodes, req_indices, goal_idx)
+}
+
+public machine can_apply_discreteness(
+    premise_kind: u8,
+    goal_kind: u8
+) -> bool {
+    |ord|::can_apply_discreteness(premise_kind, goal_kind)
+}
+
+public machine derive_integer_order(
+    premise: |ord|::LinearOrderProp,
+    goal: |ord|::LinearOrderProp
+) -> |ord|::OrderDerivation {
+    |ord|::derive_integer_order(premise, goal)
+}
+
+public machine replace_endpoint_decision(
+    original_id: u64,
+    replacement_id: u64
+) -> |ord|::EndpointDecision {
+    |ord|::replace_endpoint_decision(original_id, replacement_id)
+}
