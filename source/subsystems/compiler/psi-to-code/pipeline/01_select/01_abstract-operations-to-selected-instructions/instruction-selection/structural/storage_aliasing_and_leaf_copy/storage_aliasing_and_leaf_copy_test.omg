@@ -1,4 +1,5 @@
 use storage_aliasing_and_leaf_copy.omg as aliasing;
+use leaf_copy_lowering.omg as lcl;
 
 public trait StorageAliasingAndLeafCopyTests {
     machine run()
@@ -386,4 +387,378 @@ public machine test_fail_closed_unsorted_coverage_and_projection_bounds()
         8u64,
         @empty_strides[..]
     ));
+}
+
+machine make_base_leaf_copy_input(
+) -> |lcl|::LcLeafCopyInput {
+    |lcl|::LcLeafCopyInput {
+        operation_id: 100u64,
+        work_count: 1u32,
+        result_place_id: 20u64,
+        result_type_id: 5u32,
+        result_multiplicity: |aliasing|::StorageMultiplicityKind::Unrestricted,
+        result_has_claims: false,
+        result_has_qual_establishments: false,
+        result_is_view_descriptor: false,
+        source_place_id: 10u64,
+        source_type_id: 5u32,
+        source_has_root_type: true,
+        source_is_view_descriptor: false,
+        source_byte_size: 16u32,
+        source_alignment: 8u16,
+        source_is_arrival_param: false,
+        source_param_access: |aliasing|::StorageAccessKind::Owned,
+        source_param_type_id: 5u32,
+        has_descriptor_value_access: false,
+        descriptor_value_access: |aliasing|::StorageAccessKind::Owned,
+        has_structural: true,
+        path_kind: |lcl|::LcPathKind::OrdinaryEmpty,
+        byte_offset: 0u32,
+        shape_byte_size: 16u32,
+        shape_alignment: 8u16,
+        is_immutable_result: false,
+        is_immutable_source: false,
+        is_fragment_eligible: false,
+        is_same_block_unmutated: false,
+        has_geometry: false,
+        geometry_readable: true,
+        geometry_byte_offset: 0u32,
+        geometry_pointer_slot_count: 0u32,
+        geometry_has_scalar_descriptor_slot: false,
+        geometry_has_elements: false,
+        runtime_indices_match_geometry: true,
+        backing_kind: |aliasing|::RegionBackingKind::OrdinaryRegion,
+        backing_element_alignment: 8u64,
+        backing_region_alignment: 8u64,
+        projection_origin_has_pointer: false,
+        projection_origin_reg: 0u32,
+        projection_origin_emits: false,
+        cross_ref_consumed_indices: 0u64
+    }
+}
+
+machine lc_status_is_ok(
+    s: |lcl|::LcStatus
+) -> bool {
+    match s {
+        |lcl|::LcStatus::Ok -> true,
+        _ -> false
+    }
+}
+
+machine lc_status_is_invalid(
+    s: |lcl|::LcStatus
+) -> bool {
+    match s {
+        |lcl|::LcStatus::InvalidError -> true,
+        _ -> false
+    }
+}
+
+machine lc_status_is_custody(
+    s: |lcl|::LcStatus
+) -> bool {
+    match s {
+        |lcl|::LcStatus::CustodyError -> true,
+        _ -> false
+    }
+}
+
+public machine test_leaf_copy_all_five_paths_and_owned_copy()
+    satisfies StorageAliasingAndLeafCopyTests::run
+    crashes? Trap
+{
+    let empty_idx: [|lcl|::LcRuntimeIndex; 0] = [];
+
+    // Path 1: shared_parameter_alias -> 0 insts, 0 local slots, reuses unique pointer 42.
+    mutable st1: |lcl|::LcBuilderState = |lcl|::lc_builder_state_new();
+    st1.pointers[0u64] = |aliasing|::PointerBinding { slot_id: 10u64, register_id: 42u64 };
+    st1.pointer_len = 1u64;
+    mutable in1: |lcl|::LcLeafCopyInput = make_base_leaf_copy_input();
+    in1.source_is_arrival_param = true;
+    in1.source_param_access = |aliasing|::StorageAccessKind::SharedBorrow;
+    in1.has_descriptor_value_access = true;
+    in1.descriptor_value_access = |aliasing|::StorageAccessKind::SharedBorrow;
+    assert_true(lc_status_is_ok(|lcl|::emit_leaf_copy(in1, @empty_idx[..], @mutable st1)));
+    assert_true(st1.local_slot_len == 0u64 && st1.inst_len == 0u64 && st1.pointer_len == 2u64 && st1.pointers[1u64].register_id == 42u64);
+
+    // Path 2a: immutable_copy_alias (zero offset) -> 0 insts, records pending_ops, reuses pointer.
+    mutable st2: |lcl|::LcBuilderState = |lcl|::lc_builder_state_new();
+    st2.pointers[0u64] = |aliasing|::PointerBinding { slot_id: 10u64, register_id: 55u64 };
+    st2.pointer_len = 1u64;
+    mutable in2a: |lcl|::LcLeafCopyInput = make_base_leaf_copy_input();
+    in2a.is_immutable_result = true;
+    in2a.is_immutable_source = true;
+    in2a.work_count = 3u32;
+    assert_true(lc_status_is_ok(|lcl|::emit_leaf_copy(in2a, @empty_idx[..], @mutable st2)));
+    assert_true(st2.local_slot_len == 0u64 && st2.inst_len == 0u64 && st2.pending_op_len == 1u64 && st2.pending_work_total == 3u64);
+    assert_true(st2.pointer_len == 2u64 && st2.pointers[1u64].register_id == 55u64);
+
+    // Path 2b: immutable_copy_alias (non-zero offset 8) -> emits BackingAddress(55, 8).
+    mutable in2b: |lcl|::LcLeafCopyInput = in2a;
+    in2b.result_place_id = 21u64;
+    in2b.path_kind = |lcl|::LcPathKind::OrdinaryNonEmpty;
+    in2b.byte_offset = 8u32;
+    in2b.shape_byte_size = 8u32;
+    in2b.has_geometry = true;
+    in2b.geometry_byte_offset = 8u32;
+    assert_true(lc_status_is_ok(|lcl|::emit_leaf_copy(in2b, @empty_idx[..], @mutable st2)));
+    assert_true(st2.local_slot_len == 0u64 && st2.inst_len == 1u64 && st2.pointer_len == 3u64);
+    assert_true(
+        match st2.insts[0u64].kind {
+            |lcl|::LcEmittedKind::BackingAddress -> st2.insts[0u64].src_reg == 55u32 && st2.insts[0u64].src_byte_offset == 8u32,
+            _ -> false
+        }
+    );
+
+    // Path 3: fragment_copy_alias (unsorted fragments on source -> sorted, validated, cloned to result, 0 slots).
+    mutable st3: |lcl|::LcBuilderState = |lcl|::lc_builder_state_new();
+    st3.fragments[0u64] = |aliasing|::TransportFragmentEntry {
+        slot_id: 10u64,
+        byte_offset: 8u64,
+        byte_size: 8u64,
+        register_id: 61u64,
+        class_matches: true
+    };
+    st3.fragments[1u64] = |aliasing|::TransportFragmentEntry {
+        slot_id: 10u64,
+        byte_offset: 0u64,
+        byte_size: 8u64,
+        register_id: 60u64,
+        class_matches: true
+    };
+    st3.fragment_len = 2u64;
+    mutable in3: |lcl|::LcLeafCopyInput = make_base_leaf_copy_input();
+    in3.is_fragment_eligible = true;
+    in3.is_immutable_source = true;
+    assert_true(lc_status_is_ok(|lcl|::emit_leaf_copy(in3, @empty_idx[..], @mutable st3)));
+    assert_true(st3.local_slot_len == 0u64 && st3.inst_len == 0u64 && st3.pointer_len == 0u64);
+    assert_true(st3.fragment_len == 4u64 && st3.fragments[2u64].slot_id == 20u64 && st3.fragments[2u64].byte_offset == 0u64);
+    assert_true(st3.fragments[3u64].slot_id == 20u64 && st3.fragments[3u64].byte_offset == 8u64 && st3.pending_op_len == 1u64);
+
+    // Path 4: same_block_leaf_copy_alias with runtime index -> CrossReference + ScaleIndex + BackingAddress, 0 slots.
+    mutable st4: |lcl|::LcBuilderState = |lcl|::lc_builder_state_new();
+    let idx2: [|lcl|::LcRuntimeIndex; 2] = [
+        |lcl|::LcRuntimeIndex { value_id: 70u32, obligation_id: 80u32, stride: 16u64 },
+        |lcl|::LcRuntimeIndex { value_id: 71u32, obligation_id: 81u32, stride: 8u64 }
+    ];
+    mutable in4: |lcl|::LcLeafCopyInput = make_base_leaf_copy_input();
+    in4.is_same_block_unmutated = true;
+    in4.path_kind = |lcl|::LcPathKind::OrdinaryNonEmpty;
+    in4.byte_offset = 8u32;
+    in4.shape_byte_size = 8u32;
+    in4.has_geometry = true;
+    in4.geometry_byte_offset = 8u32;
+    in4.projection_origin_has_pointer = true;
+    in4.projection_origin_reg = 90u32;
+    in4.cross_ref_consumed_indices = 1u64;
+    assert_true(lc_status_is_ok(|lcl|::emit_leaf_copy(in4, @idx2[..], @mutable st4)));
+    assert_true(st4.local_slot_len == 0u64 && st4.inst_len == 3u64 && st4.pointer_len == 1u64);
+    assert_true(
+        match st4.insts[0u64].kind {
+            |lcl|::LcEmittedKind::CrossReference -> st4.insts[0u64].aux_reg == 70u32,
+            _ -> false
+        }
+    );
+    assert_true(
+        match st4.insts[1u64].kind {
+            |lcl|::LcEmittedKind::ScaleIndex -> st4.insts[1u64].aux_reg == 71u32,
+            _ -> false
+        }
+    );
+    assert_true(
+        match st4.insts[2u64].kind {
+            |lcl|::LcEmittedKind::BackingAddress -> st4.insts[2u64].src_byte_offset == 8u32,
+            _ -> false
+        }
+    );
+
+    // Path 5: local-slot fallback on owned arrival parameter -> FrameAddress + CopyBytes + OwnedCopy recorded.
+    mutable st5: |lcl|::LcBuilderState = |lcl|::lc_builder_state_new();
+    st5.pointers[0u64] = |aliasing|::PointerBinding { slot_id: 10u64, register_id: 77u64 };
+    st5.pointer_len = 1u64;
+    mutable in5: |lcl|::LcLeafCopyInput = make_base_leaf_copy_input();
+    in5.source_is_arrival_param = true;
+    in5.source_param_access = |aliasing|::StorageAccessKind::Owned;
+    assert_true(lc_status_is_ok(|lcl|::emit_leaf_copy(in5, @empty_idx[..], @mutable st5)));
+    assert_true(st5.local_slot_len == 1u64 && st5.inst_len == 2u64 && st5.owned_copy_len == 1u64);
+    assert_true(st5.owned_copies[0u64].inst_start == 1u32 && st5.owned_copies[0u64].inst_end == 2u32 && st5.owned_copies[0u64].source_reg == 77u32);
+}
+
+machine make_base_reseat_input(
+) -> |lcl|::LcReseatInput {
+    |lcl|::LcReseatInput {
+        operation_id: 200u64,
+        work_count: 2u32,
+        row_has_result: false,
+        streaming: false,
+        dest_root_kind: |lcl|::LcWindowRootKind::OwnedResult,
+        dest_place_id: 30u64,
+        dest_param_access: |aliasing|::StorageAccessKind::MutableBorrow,
+        dest_param_declared: true,
+        dest_block_home_matches: true,
+        value_place_id: 10u64,
+        byte_offset: 0u32,
+        shape_byte_size: 16u32,
+        is_deferred_store: false,
+        has_structural: true,
+        projection_valid: true,
+        geometry_valid: true,
+        geometry_byte_offset: 0u32,
+        runtime_indices_match_geometry: true,
+        stored_address_reg: 88u32,
+        stored_address_emits: false,
+        stored_address_leaf_index: 0u64
+    }
+}
+
+public machine test_reseat_deferred_and_transfer_modes()
+    satisfies StorageAliasingAndLeafCopyTests::run
+    crashes? Trap
+{
+    let empty_idx: [|lcl|::LcRuntimeIndex; 0] = [];
+
+    // Negative twin: SharedBorrow parameter destination fails closed.
+    mutable st_err: |lcl|::LcBuilderState = |lcl|::lc_builder_state_new();
+    mutable in_bad: |lcl|::LcReseatInput = make_base_reseat_input();
+    in_bad.dest_root_kind = |lcl|::LcWindowRootKind::Parameter;
+    in_bad.dest_param_access = |aliasing|::StorageAccessKind::SharedBorrow;
+    assert_true(lc_status_is_invalid(|lcl|::emit_reseat(in_bad, @empty_idx[..], @mutable st_err)));
+
+    // Zero-size reseat elides with pending_ops.
+    mutable in_zero: |lcl|::LcReseatInput = make_base_reseat_input();
+    in_zero.shape_byte_size = 0u32;
+    assert_true(lc_status_is_ok(|lcl|::emit_reseat(in_zero, @empty_idx[..], @mutable st_err)));
+    assert_true(st_err.inst_len == 0u64 && st_err.pending_op_len == 1u64);
+
+    // Deferred store: pointer forward, duplicate-pointer fail-closed, fragment forward, packed-vector forward.
+    mutable st_def: |lcl|::LcBuilderState = |lcl|::lc_builder_state_new();
+    st_def.pointers[0u64] = |aliasing|::PointerBinding { slot_id: 10u64, register_id: 40u64 };
+    st_def.pointer_len = 1u64;
+    mutable in_def: |lcl|::LcReseatInput = make_base_reseat_input();
+    in_def.is_deferred_store = true;
+    assert_true(lc_status_is_ok(|lcl|::emit_reseat(in_def, @empty_idx[..], @mutable st_def)));
+    assert_true(st_def.pointer_len == 2u64 && st_def.pointers[1u64].slot_id == 30u64 && st_def.pointers[1u64].register_id == 40u64);
+
+    // Duplicate pointer on value_place_id fails closed on deferred store.
+    st_def.pointers[2u64] = |aliasing|::PointerBinding { slot_id: 10u64, register_id: 41u64 };
+    st_def.pointer_len = 3u64;
+    assert_true(lc_status_is_invalid(|lcl|::emit_reseat(in_def, @empty_idx[..], @mutable st_def)));
+
+    // Deferred store: packed_vector forward when no pointer/fragments match.
+    mutable st_pv: |lcl|::LcBuilderState = |lcl|::lc_builder_state_new();
+    st_pv.packed_vectors[0u64] = |lcl|::LcPackedVectorBinding { place_id: 10u64, vreg: 91u32, byte_size: 16u32 };
+    st_pv.packed_vector_len = 1u64;
+    assert_true(lc_status_is_ok(|lcl|::emit_reseat(in_def, @empty_idx[..], @mutable st_pv)));
+    assert_true(st_pv.packed_vector_len == 2u64 && st_pv.packed_vectors[1u64].place_id == 30u64 && st_pv.packed_vectors[1u64].vreg == 91u32);
+
+    // Non-deferred streaming bulk copy vs regular CopyBytes vs FragmentCopy.
+    mutable st_tx: |lcl|::LcBuilderState = |lcl|::lc_builder_state_new();
+    st_tx.pointers[0u64] = |aliasing|::PointerBinding { slot_id: 10u64, register_id: 50u64 };
+    st_tx.pointer_len = 1u64;
+    mutable in_stream: |lcl|::LcReseatInput = make_base_reseat_input();
+    in_stream.streaming = true;
+    assert_true(lc_status_is_ok(|lcl|::emit_reseat(in_stream, @empty_idx[..], @mutable st_tx)));
+    assert_true(
+        st_tx.inst_len == 1u64 && match st_tx.insts[0u64].kind {
+            |lcl|::LcEmittedKind::StreamingBulkCopy -> st_tx.insts[0u64].src_reg == 50u32 && st_tx.insts[0u64].dst_reg == 88u32,
+            _ -> false
+        }
+    );
+
+    // FragmentCopy mode when value_place_id has no home pointer (only fragments).
+    mutable st_fc: |lcl|::LcBuilderState = |lcl|::lc_builder_state_new();
+    st_fc.fragments[0u64] = |aliasing|::TransportFragmentEntry {
+        slot_id: 10u64,
+        byte_offset: 8u64,
+        byte_size: 8u64,
+        register_id: 62u64,
+        class_matches: true
+    };
+    st_fc.fragments[1u64] = |aliasing|::TransportFragmentEntry {
+        slot_id: 10u64,
+        byte_offset: 0u64,
+        byte_size: 8u64,
+        register_id: 61u64,
+        class_matches: true
+    };
+    st_fc.fragment_len = 2u64;
+    let in_fc: |lcl|::LcReseatInput = make_base_reseat_input();
+    assert_true(lc_status_is_ok(|lcl|::emit_reseat(in_fc, @empty_idx[..], @mutable st_fc)));
+    // 2 fragments -> 2 x (WriteFootprint + AggregateStore) = 4 instructions, sorted by offset 0 then 8.
+    assert_true(st_fc.inst_len == 4u64 && st_fc.pending_op_len == 2u64);
+    assert_true(
+        match st_fc.insts[1u64].kind {
+            |lcl|::LcEmittedKind::AggregateStore -> st_fc.insts[1u64].src_reg == 61u32 && st_fc.insts[1u64].dst_byte_offset == 0u32,
+            _ -> false
+        }
+    );
+    assert_true(
+        match st_fc.insts[3u64].kind {
+            |lcl|::LcEmittedKind::AggregateStore -> st_fc.insts[3u64].src_reg == 62u32 && st_fc.insts[3u64].dst_byte_offset == 8u32,
+            _ -> false
+        }
+    );
+}
+
+public machine test_project_and_copy_operand_and_fragments_fail_closed()
+    satisfies StorageAliasingAndLeafCopyTests::run
+    crashes? Trap
+{
+    let empty_idx: [|lcl|::LcRuntimeIndex; 0] = [];
+    let dst_end: |lcl|::LcCopyEnd = |lcl|::LcCopyEnd {
+        place_id: 40u64,
+        pointer_reg: 99u32,
+        byte_offset: 16u32,
+        index_start: 0u64,
+        index_count: 0u64
+    };
+    mutable op_in: |lcl|::LcOperandInput = |lcl|::LcOperandInput {
+        operation_id: 300u64,
+        work_count: 1u32,
+        argument_place_id: 12u64,
+        argument_access: |aliasing|::StorageAccessKind::Owned,
+        argument_path_empty: true,
+        shape_byte_size: 8u32,
+        has_structural: true,
+        root_type_found: true,
+        formation_geometry_found: true,
+        geometry_readable: true,
+        geometry_byte_offset: 0u32,
+        geometry_pointer_slot_count: 0u32,
+        runtime_indices_match_geometry: true,
+        projection_origin_has_pointer: false,
+        projection_origin_reg: 0u32,
+        projection_origin_emits: false,
+        cross_ref_consumed_indices: 0u64
+    };
+
+    // Negative twin: non-owned argument fails closed with CustodyError.
+    mutable st: |lcl|::LcBuilderState = |lcl|::lc_builder_state_new();
+    op_in.argument_access = |aliasing|::StorageAccessKind::SharedBorrow;
+    assert_true(lc_status_is_custody(|lcl|::emit_copy_operand(op_in, @empty_idx[..], dst_end, @mutable st)));
+
+    // Positive: owned pointer-backed operand emits CopyBytes.
+    op_in.argument_access = |aliasing|::StorageAccessKind::Owned;
+    st.pointers[0u64] = |aliasing|::PointerBinding { slot_id: 12u64, register_id: 75u64 };
+    st.pointer_len = 1u64;
+    assert_true(lc_status_is_ok(|lcl|::emit_copy_operand(op_in, @empty_idx[..], dst_end, @mutable st)));
+    assert_true(
+        st.inst_len == 1u64 && match st.insts[0u64].kind {
+            |lcl|::LcEmittedKind::CopyBytes -> st.insts[0u64].src_reg == 75u32 && st.insts[0u64].dst_reg == 99u32 && st.insts[0u64].dst_byte_offset == 16u32,
+            _ -> false
+        }
+    );
+
+    // Negative twin: fragment gap fails closed with InvalidError.
+    mutable st_gap: |lcl|::LcBuilderState = |lcl|::lc_builder_state_new();
+    st_gap.fragments[0u64] = |aliasing|::TransportFragmentEntry {
+        slot_id: 12u64,
+        byte_offset: 0u64,
+        byte_size: 4u64,
+        register_id: 61u64,
+        class_matches: true
+    };
+    st_gap.fragment_len = 1u64;
+    assert_true(lc_status_is_invalid(|lcl|::emit_copy_operand(op_in, @empty_idx[..], dst_end, @mutable st_gap)));
 }
