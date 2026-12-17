@@ -272,3 +272,475 @@ public machine test_storage_access_authorization_and_restriction()
     assert_true(|acc|::restrict_profile_to_loan(auth, loan_bad_rights) == |acc|::RESTRICT_LACKS_RIGHTS);
     assert_true(|acc|::restrict_profile_to_loan(auth, loan_oob) == |acc|::RESTRICT_OUT_OF_RANGE);
 }
+
+public machine test_guest_address_table_and_layout()
+    satisfies InterpreterMemoryPrimitivesTests::run
+    crashes? Trap
+{
+    // 1. Stateful GuestAddressTable: alloc_machine, insert_storage, get_storage, find_guest_span.
+    mutable by_machine: [u64; 8];
+    mutable by_storage: [|gm|::GuestStorageEntry; 8];
+    mutable spans: [|gm|::GuestExposedSpanMeta; 8];
+    mutable span_rows: [|gm|::GuestSpanRow; 8];
+    let coords: [|sa|::Coordinate; 3] = [
+        |sa|::Coordinate { kind: |sa|::COORD_FIELD, value: 1u64 },
+        |sa|::Coordinate { kind: |sa|::COORD_FIELD, value: 2u64 },
+        |sa|::Coordinate { kind: |sa|::COORD_FIXED_INDEX, value: 0u64 }
+    ];
+
+    let s0: |gm|::GuestAddressTableState = |gm|::guest_address_table_state_new();
+    let m0_bad: |gm|::GuestAllocResult = |gm|::guest_address_table_alloc_machine(s0, @mutable by_machine[..], 0u64);
+    assert_true(!m0_bad.ok);
+    let m3: |gm|::GuestAllocResult = |gm|::guest_address_table_alloc_machine(s0, @mutable by_machine[..], 3u64);
+    assert_true(m3.ok && m3.address == |gm|::GUEST_MACHINE_BASE && m3.next_state.by_machine_len == 3u64);
+    assert_true(by_machine[0u64] == 0u64 && by_machine[1u64] == 0u64 && by_machine[2u64] == |gm|::GUEST_MACHINE_BASE);
+    let m3_dup: |gm|::GuestAllocResult = |gm|::guest_address_table_alloc_machine(m3.next_state, @mutable by_machine[..], 3u64);
+    assert_true(m3_dup.ok && m3_dup.address == |gm|::GUEST_MACHINE_BASE && m3_dup.next_state.machine_cursor == m3.next_state.machine_cursor);
+    let m1: |gm|::GuestAllocResult = |gm|::guest_address_table_alloc_machine(m3_dup.next_state, @mutable by_machine[..], 1u64);
+    assert_true(m1.ok && m1.address == |gm|::GUEST_MACHINE_BASE + 8u64);
+
+    let k_a: |gm|::GuestStorageKey = |gm|::GuestStorageKey {
+        namespace: 1u64,
+        root: 10u64,
+        path_start: 0u64,
+        path_len: 1u64
+    };
+    let k_b: |gm|::GuestStorageKey = |gm|::GuestStorageKey {
+        namespace: 1u64,
+        root: 20u64,
+        path_start: 1u64,
+        path_len: 1u64
+    };
+    let k_c: |gm|::GuestStorageKey = |gm|::GuestStorageKey {
+        namespace: 1u64,
+        root: 30u64,
+        path_start: 0u64,
+        path_len: 1u64
+    };
+    let k_d: |gm|::GuestStorageKey = |gm|::GuestStorageKey {
+        namespace: 1u64,
+        root: 40u64,
+        path_start: 2u64,
+        path_len: 1u64
+    };
+    let k_e: |gm|::GuestStorageKey = |gm|::GuestStorageKey {
+        namespace: 2u64,
+        root: 5u64,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+    let base_span: |gm|::GuestExposedSpanMeta = |gm|::GuestExposedSpanMeta {
+        base: 0u64,
+        byte_len: 12u64,
+        frame_depth: 0u64,
+        has_referent: true,
+        referent_place: 1u64,
+        has_scalar_array_place: false,
+        scalar_array_place: 0u64,
+        scalar_array_path_start: 0u64,
+        scalar_array_path_len: 0u64,
+        has_structural_type: true,
+        structural_type: 1u64,
+        pointer_bytes: 8u64
+    };
+    let big_span: |gm|::GuestExposedSpanMeta = |gm|::GuestExposedSpanMeta {
+        base: 0u64,
+        byte_len: 20u64,
+        frame_depth: 0u64,
+        has_referent: true,
+        referent_place: 2u64,
+        has_scalar_array_place: false,
+        scalar_array_place: 0u64,
+        scalar_array_path_start: 0u64,
+        scalar_array_path_len: 0u64,
+        has_structural_type: true,
+        structural_type: 2u64,
+        pointer_bytes: 8u64
+    };
+
+    // Insert out of order (c, a, e, b, d) to exercise all endpoint & middle binary-search paths.
+    let i1: |gm|::GuestInsertResult = |gm|::guest_address_table_insert_storage(
+        m1.next_state,
+        @mutable by_storage[..],
+        @mutable spans[..],
+        @mutable span_rows[..],
+        @coords[..],
+        k_c,
+        @coords[..],
+        base_span
+    );
+    assert_true(i1.ok && i1.inserted && i1.address == |gm|::GUEST_STORAGE_BASE);
+    // Min advance is 16 bytes for byte_len == 12.
+    let i2: |gm|::GuestInsertResult = |gm|::guest_address_table_insert_storage(
+        i1.next_state,
+        @mutable by_storage[..],
+        @mutable spans[..],
+        @mutable span_rows[..],
+        @coords[..],
+        k_a,
+        @coords[..],
+        big_span
+    );
+    assert_true(i2.ok && i2.inserted && i2.address == |gm|::GUEST_STORAGE_BASE + 16u64);
+    // Align up 20 to 32 bytes.
+    let i3: |gm|::GuestInsertResult = |gm|::guest_address_table_insert_storage(
+        i2.next_state,
+        @mutable by_storage[..],
+        @mutable spans[..],
+        @mutable span_rows[..],
+        @coords[..],
+        k_e,
+        @coords[..],
+        base_span
+    );
+    assert_true(i3.ok && i3.inserted && i3.address == |gm|::GUEST_STORAGE_BASE + 48u64);
+    let i4: |gm|::GuestInsertResult = |gm|::guest_address_table_insert_storage(
+        i3.next_state,
+        @mutable by_storage[..],
+        @mutable spans[..],
+        @mutable span_rows[..],
+        @coords[..],
+        k_b,
+        @coords[..],
+        base_span
+    );
+    assert_true(i4.ok && i4.inserted && i4.address == |gm|::GUEST_STORAGE_BASE + 64u64);
+    let i5: |gm|::GuestInsertResult = |gm|::guest_address_table_insert_storage(
+        i4.next_state,
+        @mutable by_storage[..],
+        @mutable spans[..],
+        @mutable span_rows[..],
+        @coords[..],
+        k_d,
+        @coords[..],
+        base_span
+    );
+    assert_true(i5.ok && i5.inserted && i5.address == |gm|::GUEST_STORAGE_BASE + 80u64);
+    // Duplicate insert returns existing base without advancing cursor.
+    let i_dup: |gm|::GuestInsertResult = |gm|::guest_address_table_insert_storage(
+        i5.next_state,
+        @mutable by_storage[..],
+        @mutable spans[..],
+        @mutable span_rows[..],
+        @coords[..],
+        k_b,
+        @coords[..],
+        base_span
+    );
+    assert_true(i_dup.ok && !i_dup.inserted && i_dup.address == |gm|::GUEST_STORAGE_BASE + 64u64 && i_dup.next_state.spans_len == 5u64);
+
+    // Lookup first, middle, last, and missing keys.
+    let g_a: |gm|::GuestLookupResult = |gm|::guest_address_table_get_storage(i_dup.next_state, @by_storage[..], @coords[..], k_a, @coords[..]);
+    let g_c: |gm|::GuestLookupResult = |gm|::guest_address_table_get_storage(i_dup.next_state, @by_storage[..], @coords[..], k_c, @coords[..]);
+    let g_e: |gm|::GuestLookupResult = |gm|::guest_address_table_get_storage(i_dup.next_state, @by_storage[..], @coords[..], k_e, @coords[..]);
+    let k_missing: |gm|::GuestStorageKey = |gm|::GuestStorageKey {
+        namespace: 1u64,
+        root: 25u64,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+    let g_miss: |gm|::GuestLookupResult = |gm|::guest_address_table_get_storage(i_dup.next_state, @by_storage[..], @coords[..], k_missing, @coords[..]);
+    assert_true(g_a.found && g_a.address == |gm|::GUEST_STORAGE_BASE + 16u64);
+    assert_true(g_c.found && g_c.address == |gm|::GUEST_STORAGE_BASE);
+    assert_true(g_e.found && g_e.address == |gm|::GUEST_STORAGE_BASE + 48u64);
+    assert_true(!g_miss.found);
+
+    // find_guest_span resolves directly against span_rows populated by insert_storage.
+    let found_span: |gm|::FindSpanResult = |gm|::find_guest_span(@span_rows[..], 5u64, |gm|::GUEST_STORAGE_BASE + 20u64, 8u64);
+    assert_true(found_span.found && found_span.span_idx == 1u64 && found_span.offset == 4u64);
+
+    // 2. Structural type layout & record_field_offsets.
+    let u8_scalar: |gm|::GuestScalarType = |gm|::GuestScalarType {
+        kind: |gm|::SCALAR_KIND_INT,
+        bits: 8u64,
+        is_signed: false,
+        is_address: false
+    };
+    let u32_scalar: |gm|::GuestScalarType = |gm|::GuestScalarType {
+        kind: |gm|::SCALAR_KIND_INT,
+        bits: 32u64,
+        is_signed: false,
+        is_address: false
+    };
+    let u64_scalar: |gm|::GuestScalarType = |gm|::GuestScalarType {
+        kind: |gm|::SCALAR_KIND_INT,
+        bits: 64u64,
+        is_signed: false,
+        is_address: false
+    };
+    let empty_scalar: |gm|::GuestScalarType = |gm|::GuestScalarType {
+        kind: |gm|::SCALAR_KIND_BOOL,
+        bits: 0u64,
+        is_signed: false,
+        is_address: false
+    };
+
+    let fields: [|gm|::GuestRecordFieldDecl; 5] = [
+        // Auto record (indices 0..3): u8 (off 0), erased u64 (skipped), u32 (aligned to 4, sz 4 -> total 8, align 4).
+        |gm|::GuestRecordFieldDecl {
+            is_erased: false,
+            is_scalar: true,
+            scalar: u8_scalar,
+            is_structural: false,
+            structural_type_id: 0u64,
+            has_authored_offset: false,
+            authored_byte_offset: 0u64
+        },
+        |gm|::GuestRecordFieldDecl {
+            is_erased: true,
+            is_scalar: true,
+            scalar: u64_scalar,
+            is_structural: false,
+            structural_type_id: 0u64,
+            has_authored_offset: false,
+            authored_byte_offset: 0u64
+        },
+        |gm|::GuestRecordFieldDecl {
+            is_erased: false,
+            is_scalar: true,
+            scalar: u32_scalar,
+            is_structural: false,
+            structural_type_id: 0u64,
+            has_authored_offset: false,
+            authored_byte_offset: 0u64
+        },
+        // Authored record (indices 3..5): u8 at offset 2, structural auto-record (id 10) at offset 8 -> end 16, align 8 (from authored_byte_alignment).
+        |gm|::GuestRecordFieldDecl {
+            is_erased: false,
+            is_scalar: true,
+            scalar: u8_scalar,
+            is_structural: false,
+            structural_type_id: 0u64,
+            has_authored_offset: true,
+            authored_byte_offset: 2u64
+        },
+        |gm|::GuestRecordFieldDecl {
+            is_erased: false,
+            is_scalar: false,
+            scalar: empty_scalar,
+            is_structural: true,
+            structural_type_id: 10u64,
+            has_authored_offset: true,
+            authored_byte_offset: 8u64
+        }
+    ];
+    let types: [|gm|::GuestStructuralTypeDecl; 7] = [
+        |gm|::GuestStructuralTypeDecl {
+            type_id: 1u64,
+            shape: |gm|::GUEST_TYPE_SHAPE_PRIMITIVE_SCALAR,
+            scalar: u8_scalar,
+            element_type_id: 0u64,
+            has_literal_length: false,
+            literal_length: 0u64,
+            owned_capacity: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            authored_byte_size: 0u64,
+            authored_byte_alignment: 0u64
+        },
+        |gm|::GuestStructuralTypeDecl {
+            type_id: 2u64,
+            shape: |gm|::GUEST_TYPE_SHAPE_REFERENCE,
+            scalar: empty_scalar,
+            element_type_id: 0u64,
+            has_literal_length: false,
+            literal_length: 0u64,
+            owned_capacity: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            authored_byte_size: 0u64,
+            authored_byte_alignment: 0u64
+        },
+        |gm|::GuestStructuralTypeDecl {
+            type_id: 3u64,
+            shape: |gm|::GUEST_TYPE_SHAPE_ELEMENT_VIEW,
+            scalar: empty_scalar,
+            element_type_id: 0u64,
+            has_literal_length: false,
+            literal_length: 0u64,
+            owned_capacity: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            authored_byte_size: 0u64,
+            authored_byte_alignment: 0u64
+        },
+        |gm|::GuestStructuralTypeDecl {
+            type_id: 4u64,
+            shape: |gm|::GUEST_TYPE_SHAPE_BYTE_SEQ_OWNED,
+            scalar: empty_scalar,
+            element_type_id: 0u64,
+            has_literal_length: false,
+            literal_length: 0u64,
+            owned_capacity: 24u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            authored_byte_size: 0u64,
+            authored_byte_alignment: 0u64
+        },
+        |gm|::GuestStructuralTypeDecl {
+            type_id: 10u64,
+            shape: |gm|::GUEST_TYPE_SHAPE_RECORD_AUTO,
+            scalar: empty_scalar,
+            element_type_id: 0u64,
+            has_literal_length: false,
+            literal_length: 0u64,
+            owned_capacity: 0u64,
+            fields_start: 0u64,
+            fields_len: 3u64,
+            authored_byte_size: 0u64,
+            authored_byte_alignment: 0u64
+        },
+        |gm|::GuestStructuralTypeDecl {
+            type_id: 11u64,
+            shape: |gm|::GUEST_TYPE_SHAPE_RECORD_AUTHORED,
+            scalar: empty_scalar,
+            element_type_id: 0u64,
+            has_literal_length: false,
+            literal_length: 0u64,
+            owned_capacity: 0u64,
+            fields_start: 3u64,
+            fields_len: 2u64,
+            authored_byte_size: 10u64,
+            authored_byte_alignment: 8u64
+        },
+        |gm|::GuestStructuralTypeDecl {
+            type_id: 12u64,
+            shape: |gm|::GUEST_TYPE_SHAPE_FIXED_ARRAY,
+            scalar: empty_scalar,
+            element_type_id: 10u64,
+            has_literal_length: true,
+            literal_length: 3u64,
+            owned_capacity: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            authored_byte_size: 0u64,
+            authored_byte_alignment: 0u64
+        }
+    ];
+
+    assert_true(|gm|::is_u8_primitive_scalar_type(@types[..], 1u64));
+    assert_true(!|gm|::is_u8_primitive_scalar_type(@types[..], 2u64));
+
+    let ref_sa: |gm|::SizeAlign = |gm|::guest_type_size_align(@types[..], @fields[..], 2u64, 8u64, 8u64);
+    assert_true(ref_sa.size == 16u64 && ref_sa.align == 8u64);
+    let view_sa: |gm|::SizeAlign = |gm|::guest_type_size_align(@types[..], @fields[..], 3u64, 4u64, 8u64);
+    assert_true(view_sa.size == 8u64 && view_sa.align == 4u64);
+    let owned_sa: |gm|::SizeAlign = |gm|::guest_type_size_align(@types[..], @fields[..], 4u64, 8u64, 8u64);
+    assert_true(owned_sa.size == 24u64 && owned_sa.align == 1u64);
+    let auto_sa: |gm|::SizeAlign = |gm|::guest_type_size_align(@types[..], @fields[..], 10u64, 8u64, 8u64);
+    assert_true(auto_sa.size == 8u64 && auto_sa.align == 4u64);
+    let auth_sa: |gm|::SizeAlign = |gm|::guest_type_size_align(@types[..], @fields[..], 11u64, 8u64, 8u64);
+    assert_true(auth_sa.size == 16u64 && auth_sa.align == 8u64);
+    let arr_sa: |gm|::SizeAlign = |gm|::guest_type_size_align(@types[..], @fields[..], 12u64, 8u64, 8u64);
+    assert_true(arr_sa.size == 24u64 && arr_sa.align == 4u64);
+
+    mutable offsets: [|gm|::RecordFieldOffsetRow; 4];
+    let n_auto: u64 = |gm|::guest_record_field_offsets(@types[..], @fields[..], 0u64, 3u64, false, 8u64, 8u64, @mutable offsets[..]);
+    assert_true(n_auto == 2u64);
+    assert_true(offsets[0u64].field_idx == 0u64 && offsets[0u64].byte_offset == 0u64 && offsets[0u64].byte_size == 1u64);
+    assert_true(offsets[1u64].field_idx == 2u64 && offsets[1u64].byte_offset == 4u64 && offsets[1u64].byte_size == 4u64);
+
+    let n_auth: u64 = |gm|::guest_record_field_offsets(@types[..], @fields[..], 3u64, 2u64, true, 8u64, 8u64, @mutable offsets[..]);
+    assert_true(n_auth == 2u64);
+    assert_true(offsets[0u64].field_idx == 0u64 && offsets[0u64].byte_offset == 2u64 && offsets[0u64].byte_size == 1u64);
+    assert_true(offsets[1u64].field_idx == 1u64 && offsets[1u64].byte_offset == 8u64 && offsets[1u64].byte_size == 8u64);
+}
+
+public machine test_guest_scalar_codec_and_array_ranges()
+    satisfies InterpreterMemoryPrimitivesTests::run
+    crashes? Trap
+{
+    // 1. zero_scalar_for_type rejects callable, accepts bool/f32/f64/int.
+    let callable_ty: |gm|::GuestScalarType = |gm|::GuestScalarType {
+        kind: |gm|::SCALAR_KIND_CALLABLE,
+        bits: 0u64,
+        is_signed: false,
+        is_address: false
+    };
+    assert_true(!|gm|::zero_scalar_for_type(callable_ty).ok);
+
+    // 2. Signed 12-bit sign extension across 128 bits (0xFFFF -> -1i128 => lo = U64_MAX, hi = U64_MAX;
+    //    0xF7FF -> +2047i128 with upper garbage nibble masked out).
+    let i12_ty: |gm|::GuestScalarType = |gm|::GuestScalarType {
+        kind: |gm|::SCALAR_KIND_INT,
+        bits: 12u64,
+        is_signed: true,
+        is_address: false
+    };
+    let u12_ty: |gm|::GuestScalarType = |gm|::GuestScalarType {
+        kind: |gm|::SCALAR_KIND_INT,
+        bits: 12u64,
+        is_signed: false,
+        is_address: false
+    };
+    let raw_i12_neg: [u8; 2] = [255u8, 255u8];
+    let dec_i12_neg: |gm|::GuestScalarDecodeResult = |gm|::decode_scalar_bytes(i12_ty, @raw_i12_neg[..], 8u64);
+    assert_true(dec_i12_neg.ok && dec_i12_neg.value.int_lo == 18446744073709551615u64 && dec_i12_neg.value.int_hi == 18446744073709551615u64);
+    let raw_i12_pos: [u8; 2] = [255u8, 247u8];
+    let dec_i12_pos: |gm|::GuestScalarDecodeResult = |gm|::decode_scalar_bytes(i12_ty, @raw_i12_pos[..], 8u64);
+    assert_true(dec_i12_pos.ok && dec_i12_pos.value.int_lo == 2047u64 && dec_i12_pos.value.int_hi == 0u64);
+    // Unsigned 12-bit masks upper nibble (0xF7FF & 0x0FFF = 0x07FF = 2047).
+    let dec_u12: |gm|::GuestScalarDecodeResult = |gm|::decode_scalar_bytes(u12_ty, @raw_i12_pos[..], 8u64);
+    assert_true(dec_u12.ok && dec_u12.value.int_lo == 2047u64 && dec_u12.value.int_hi == 0u64);
+
+    // 3. Signed 80-bit sign extension (bit 79 = 1 -> hi upper 48 bits all 1s).
+    let i80_ty: |gm|::GuestScalarType = |gm|::GuestScalarType {
+        kind: |gm|::SCALAR_KIND_INT,
+        bits: 80u64,
+        is_signed: true,
+        is_address: false
+    };
+    let raw_i80: [u8; 10] = [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 128u8];
+    let dec_i80: |gm|::GuestScalarDecodeResult = |gm|::decode_scalar_bytes(i80_ty, @raw_i80[..], 8u64);
+    assert_true(dec_i80.ok && dec_i80.value.int_lo == 1u64 && dec_i80.value.int_hi == 18446744073709518848u64);
+
+    // Round-trip encode -> decode for 128-bit integer and f64.
+    let u128_ty: |gm|::GuestScalarType = |gm|::GuestScalarType {
+        kind: |gm|::SCALAR_KIND_INT,
+        bits: 128u64,
+        is_signed: false,
+        is_address: false
+    };
+    let v128: |gm|::GuestScalarValue = |gm|::GuestScalarValue {
+        value_kind: |gm|::GUEST_SCALAR_VALUE_INT,
+        bool_value: false,
+        f32_bits: 0u64,
+        f64_bits: 0u64,
+        int_lo: 81985529216486895u64,
+        int_hi: 1147797409030816545u64,
+        int_is_signed: false,
+        host_address: 0u64
+    };
+    mutable enc_buf: [u8; 16];
+    let enc_res: |gm|::GuestScalarEncodeResult = |gm|::encode_scalar_bytes(u128_ty, v128, 8u64, @mutable enc_buf[..]);
+    assert_true(enc_res.ok && enc_res.written_len == 16u64);
+    let dec_v128: |gm|::GuestScalarDecodeResult = |gm|::decode_scalar_bytes(u128_ty, @enc_buf[..], 8u64);
+    assert_true(dec_v128.ok && dec_v128.value.int_lo == v128.int_lo && dec_v128.value.int_hi == v128.int_hi);
+
+    // 4. Scalar array path slice and unaligned cross-element byte read/write.
+    let step_idx: [u64; 2] = [1u64, 2u64];
+    let step_len: [u64; 2] = [2u64, 3u64];
+    let slice_res: |gm|::ScalarArraySliceResult = |gm|::compute_scalar_array_path_slice(12u64, @step_idx[..], @step_len[..], 2u64);
+    assert_true(slice_res.ok && slice_res.base_index == 10u64 && slice_res.elem_count == 2u64);
+
+    let u32_ty: |gm|::GuestScalarType = |gm|::GuestScalarType {
+        kind: |gm|::SCALAR_KIND_INT,
+        bits: 32u64,
+        is_signed: false,
+        is_address: false
+    };
+    let z_u32: |gm|::GuestScalarDecodeResult = |gm|::zero_scalar_for_type(u32_ty);
+    assert_true(z_u32.ok);
+    mutable cells: [|gm|::GuestScalarValue; 3] = [z_u32.value, z_u32.value, z_u32.value];
+    mutable init_flags: [bool; 3] = [false, false, false];
+    // Write 4 bytes starting at byte offset 2 (spans upper 2 bytes of elem 0 and lower 2 bytes of elem 1).
+    let payload: [u8; 4] = [17u8, 34u8, 51u8, 68u8];
+    assert_true(|gm|::write_scalar_array_range_bytes(@mutable cells[..], @mutable init_flags[..], 0u64, 3u64, u32_ty, 8u64, 2u64, @payload[..]));
+    assert_true(init_flags[0u64] && init_flags[1u64] && !init_flags[2u64]);
+    // elem 0 = 0x22110000 = 571539456; elem 1 = 0x00004433 = 17459.
+    assert_true(cells[0u64].int_lo == 571539456u64 && cells[1u64].int_lo == 17459u64);
+
+    mutable readback: [u8; 4];
+    assert_true(|gm|::read_scalar_array_range_bytes(@cells[..], 0u64, 3u64, u32_ty, 8u64, 2u64, @mutable readback[..]));
+    assert_true(readback[0u64] == 17u8 && readback[1u64] == 34u8 && readback[2u64] == 51u8 && readback[3u64] == 68u8);
+}
