@@ -438,3 +438,107 @@ public machine test_x86_64_fixed_activation_binary_encoders()
     assert_true(!|fae|::encode_x86_64_split_switch_stub(sysv_layout, false, 10u32, @mutable tiny[..]).ok);
     assert_true(!|fae|::encode_x86_sysv_step_core(4096u32, @mutable tiny[..]).ok);
 }
+
+public machine test_x86_64_win64_prepare_and_split_step_encoders()
+    satisfies FixedActivationEntriesTests::run
+    crashes? Trap
+{
+    // 1. fixed_control_layout_for_arch matches Rust FixedControlLayout::for_target.
+    let sysv_layout: |fae|::FixedControlLayout = |fae|::fixed_control_layout_for_arch(|fae|::ARCH_X86_64_SYSV);
+    assert_true(sysv_layout.worker_context == 64u32 && sysv_layout.phase == 168u32 && sysv_layout.execution_stack_top == 200u32);
+    let win_layout: |fae|::FixedControlLayout = |fae|::fixed_control_layout_for_arch(|fae|::ARCH_X86_64_WIN64);
+    assert_true(win_layout.worker_context == 240u32 && win_layout.fp_control_offset == 72u32 && win_layout.vector_offset == 80u32);
+    assert_true(win_layout.backing_length == 480u32 && win_layout.phase == 520u32 && win_layout.execution_stack_top == 552u32);
+    let arm_layout: |fae|::FixedControlLayout = |fae|::fixed_control_layout_for_arch(|fae|::ARCH_AARCH64);
+    assert_true(arm_layout.worker_context == 176u32 && arm_layout.vector_offset == 104u32 && arm_layout.fp_control_offset == 168u32);
+
+    mutable out: [u8; 1024];
+
+    // 2. encode_x86_sysv_prepare: with and without argument copy, plus non-power-of-two alignment rejection.
+    let sp0: |fae|::SliceEmitResult = |fae|::encode_x86_sysv_prepare(4096u32, 16u32, 208u32, 0u32, @mutable out[..]);
+    assert_true(sp0.ok && sp0.len >= 100u64 && sp0.len <= 200u64);
+    assert_true(out[0u64] == 0x48u8 && out[1u64] == 0x85u8 && out[2u64] == 0xffu8);
+    let sp0_tail_ok: bool = match sp0.len >= 4u64 && sp0.len <= 200u64 {
+        true -> out[sp0.len - 4u64] == 0xc3u8 && out[sp0.len - 3u64] == 0x31u8 && out[sp0.len - 2u64] == 0xc0u8 && out[sp0.len - 1u64] == 0xc3u8,
+        false -> false
+    };
+    assert_true(sp0_tail_ok);
+
+    let sp16: |fae|::SliceEmitResult = |fae|::encode_x86_sysv_prepare(4096u32, 16u32, 208u32, 16u32, @mutable out[..]);
+    let sp16_ok: bool = match sp0.len <= 200u64 {
+        true -> sp16.ok && sp16.len == sp0.len + 17u64,
+        false -> false
+    };
+    assert_true(sp16_ok);
+    assert_true(!|fae|::encode_x86_sysv_prepare(4096u32, 12u32, 208u32, 0u32, @mutable out[..]).ok);
+
+    // 3. slice_x86_win64_context: RSP(7) + 8 GPRs(8*4=32) + MXCSR(7) + x87(6) + XMM6..7(2*7=14) + XMM8..15(8*8=64) = 130 bytes at offset 0.
+    let wctx: |fae|::SliceEmitResult = |fae|::slice_x86_win64_context(
+        @mutable out[..],
+        |fae|::SliceEmitResult { ok: true, len: 0u64 },
+        win_layout,
+        win_layout.caller_context,
+        false
+    );
+    assert_true(wctx.ok && wctx.len == 130u64);
+    assert_true(out[0u64] == 0x48u8 && out[1u64] == 0x89u8 && out[2u64] == 0xa1u8);
+    // First XMM6 movups at byte 52: 0f 11 b1 <disp32=80>
+    assert_true(out[52u64] == 0x0fu8 && out[53u64] == 0x11u8 && out[54u64] == 0xb1u8 && |fae|::slice_read_u32_le(@out[..], 55u64) == 80u32);
+    // First REX.R XMM8 movups at byte 66: 44 0f 11 81 <disp32=112>
+    assert_true(out[66u64] == 0x44u8 && out[67u64] == 0x0fu8 && out[68u64] == 0x11u8 && out[69u64] == 0x81u8);
+
+    // 4. Win64 step_core, prepare, park, park_lease, lease_get, open_lease, resume_lease, resume.
+    let wstep: |fae|::StepCoreEmitResult = |fae|::encode_x86_win64_step_core(win_layout, 4096u32, @mutable out[..]);
+    assert_true(wstep.ok && wstep.len >= 400u64 && wstep.len <= 600u64 && wstep.worker_call > 0u64 && wstep.worker_call < wstep.len);
+    let wstep_call_ok: bool = match wstep.worker_call >= 5u64 && wstep.worker_call <= 600u64 {
+        true -> out[wstep.worker_call - 1u64] == 0xe8u8 && out[wstep.worker_call - 5u64] == 0x48u8 && out[wstep.worker_call - 2u64] == 32u8,
+        false -> false
+    };
+    assert_true(wstep_call_ok);
+
+    let wp0: |fae|::SliceEmitResult = |fae|::encode_x86_win64_prepare(win_layout, 4096u32, 16u32, 560u32, 0u32, @mutable out[..]);
+    let wp16: |fae|::SliceEmitResult = |fae|::encode_x86_win64_prepare(win_layout, 4096u32, 16u32, 560u32, 16u32, @mutable out[..]);
+    let wp_ok: bool = match wp0.len <= 300u64 {
+        true -> wp0.ok && wp16.ok && wp16.len == wp0.len + 35u64,
+        false -> false
+    };
+    assert_true(wp_ok);
+
+    let wpk: |fae|::SliceEmitResult = |fae|::encode_x86_win64_park(win_layout, @mutable out[..]);
+    assert_true(wpk.ok && wpk.len >= 340u64 && wpk.len <= 440u64);
+    let tag: u64 = |fae|::pack_lease_tag(3u32, 99u32);
+    let wpkl: |fae|::SliceEmitResult = |fae|::encode_x86_win64_park_lease(win_layout, tag, @mutable out[..]);
+    let wpkl_ok: bool = match wpk.len <= 440u64 {
+        true -> wpkl.ok && wpkl.len == wpk.len + 10u64,
+        false -> false
+    };
+    assert_true(wpkl_ok);
+
+    let wlg: |fae|::SliceEmitResult = |fae|::encode_x86_win64_lease_get(win_layout, @mutable out[..]);
+    assert_true(wlg.ok && wlg.len == 22u64 && out[0u64] == 0x48u8 && out[1u64] == 0x8bu8 && out[2u64] == 0x09u8 && out[21u64] == 0xc3u8);
+    let wol: |fae|::SliceEmitResult = |fae|::encode_x86_win64_open_lease(win_layout, @mutable out[..]);
+    assert_true(wol.ok && wol.len == 86u64 && out[85u64] == 0xc3u8);
+    let wrl: |fae|::SliceEmitResult = |fae|::encode_x86_win64_resume_lease(win_layout, @mutable out[..]);
+    assert_true(wrl.ok && wrl.len == 132u64 && out[130u64] == 0x0fu8 && out[131u64] == 0x0bu8);
+    let wrs: |fae|::SliceEmitResult = |fae|::encode_x86_win64_resume(win_layout, @mutable out[..]);
+    assert_true(wrs.ok && wrs.len == 136u64 && out[133u64] == 0x31u8 && out[134u64] == 0xc0u8 && out[135u64] == 0xc3u8);
+
+    // 5. SysV & Win64 split_step_core (both root_may_suspend=false and true, with and without exec stack).
+    let ss_nosusp: |fae|::StepCoreEmitResult = |fae|::encode_x86_sysv_split_step_core(4096u32, 8192u32, 16u32, false, @mutable out[..]);
+    assert_true(ss_nosusp.ok && ss_nosusp.worker_call > 0u64 && ss_nosusp.len > ss_nosusp.worker_call && ss_nosusp.len <= 400u64);
+    let ss_susp: |fae|::StepCoreEmitResult = |fae|::encode_x86_sysv_split_step_core(4096u32, 8192u32, 16u32, true, @mutable out[..]);
+    assert_true(ss_susp.ok && ss_susp.len > ss_nosusp.len && ss_susp.len <= 400u64);
+    let ss_zero: |fae|::StepCoreEmitResult = |fae|::encode_x86_sysv_split_step_core(4096u32, 0u32, 16u32, true, @mutable out[..]);
+    assert_true(ss_zero.ok && ss_zero.len < ss_susp.len);
+
+    let ws_nosusp: |fae|::StepCoreEmitResult = |fae|::encode_x86_win64_split_step_core(win_layout, 4096u32, 8192u32, 16u32, false, @mutable out[..]);
+    assert_true(ws_nosusp.ok && ws_nosusp.worker_call > 0u64 && ws_nosusp.len <= 700u64);
+    let ws_susp: |fae|::StepCoreEmitResult = |fae|::encode_x86_win64_split_step_core(win_layout, 4096u32, 8192u32, 16u32, true, @mutable out[..]);
+    assert_true(ws_susp.ok && ws_susp.len > ws_nosusp.len && ws_susp.len <= 700u64);
+
+    // Negative twins: non-power-of-two execution alignment and undersized buffer reject cleanly.
+    assert_true(!|fae|::encode_x86_sysv_split_step_core(4096u32, 8192u32, 24u32, true, @mutable out[..]).ok);
+    assert_true(!|fae|::encode_x86_win64_split_step_core(win_layout, 4096u32, 8192u32, 24u32, true, @mutable out[..]).ok);
+    mutable tiny: [u8; 64];
+    assert_true(!|fae|::encode_x86_win64_step_core(win_layout, 4096u32, @mutable tiny[..]).ok);
+}
