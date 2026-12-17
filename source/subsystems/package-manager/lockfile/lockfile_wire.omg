@@ -9,11 +9,13 @@
 //   - Enforces strict ascending canonical target-profile order, non-empty
 //     target lists, pre-allocation framing density checks, and per-section byte
 //     ceilings.
-//   - Composes `{pm_lockfile_text_and_framing}/acceptance_wire.omg`,
+//   - Composes `{package_manager_subject_text_framing}/source_closure_wire.omg`,
+//     `{pm_lockfile_text_and_framing}/acceptance_wire.omg`,
 //     `{pm_lockfile_compilation_text}/compilation_wire.omg`, and
 //     `{pm_lockfile_decisions}/text_codec.omg` for end-to-end zero-copy
-//     verification of recovered child sections.
+//     verification of all four recovered child sections.
 
+use {package_manager_subject_text_framing}/source_closure_wire.omg as scw;
 use {pm_lockfile_compilation_text}/compilation_text.omg as ct;
 use {pm_lockfile_compilation_text}/compilation_wire.omg as cw;
 use {pm_lockfile_decisions}/historical_decisions.omg as hd;
@@ -59,6 +61,8 @@ public const LOCK_WIRE_ERR_INVALID_FRAMING: u64 = 7u64;
 public const LOCK_WIRE_ERR_CHILD_ACCEPTANCE: u64 = 8u64;
 public const LOCK_WIRE_ERR_CHILD_COMPILATION: u64 = 9u64;
 public const LOCK_WIRE_ERR_CHILD_DECISIONS: u64 = 10u64;
+public const LOCK_WIRE_ERR_CHILD_SOURCE: u64 = 11u64;
+public const LOCK_WIRE_ERR_OCCURRENCE_COVERAGE: u64 = 12u64;
 
 const ASCII_LF: u8 = 10u8;
 const ASCII_SPACE: u8 = 32u8;
@@ -111,6 +115,13 @@ public data LockChildVerifyResult [copy] {
     acceptance_rows: u64;
     compilation_bindings: u64;
     decision_count: u64;
+}
+
+public data LockSourceVerifyResult [copy] {
+    status: u64;
+    detail_code: u64;
+    header: |scw|::WireSubjectHeader;
+    pool_used: u64;
 }
 
 data WriteCursor [copy] {
@@ -1332,5 +1343,93 @@ public machine verify_recovered_target_and_occurrence_sections(
                 }
             }
         }
+    }
+}
+
+machine source_verify_err(
+    status: u64,
+    detail_code: u64
+) -> LockSourceVerifyResult
+    ensures result.pool_used == 0u64
+{
+    LockSourceVerifyResult {
+        status: status,
+        detail_code: detail_code,
+        header: zero_value::<|scw|::WireSubjectHeader>(),
+        pool_used: 0u64
+    }
+}
+
+// Deep-verifies a recovered target's canonical `source` (`omega-source-closure 8`)
+// section directly from its zero-copy span in `lock_text`, enforcing target-profile
+// agreement (`source.target_profile() == target_record.target_id`) and the
+// `occurrence_count <= package_count * 2` ceiling from `lockfile/text/reader.rs`.
+public machine verify_recovered_target_source_section(
+    lock_text: @[u8],
+    target_record: @LockTargetWireRecord,
+    source_limits: |scw|::WireLimits,
+    packages_out: @mutable [|scw|::WirePackageEntry],
+    authored_out: @mutable [|scw|::WireAuthoredUse],
+    services_out: @mutable [|scw|::WireSpan],
+    edges_out: @mutable [|scw|::WireEdgeEntry],
+    pool_out: @mutable [u8]
+) -> LockSourceVerifyResult
+    ensures result.pool_used <= pool_out.length
+{
+    let src_off: u64 = target_record.source_offset;
+    let src_len: u64 = target_record.source_length;
+    transition src_off <= lock_text.length && src_len <= lock_text.length - src_off {
+        false -> source_verify_err(LOCK_WIRE_ERR_INVALID_FRAMING, 0u64),
+        true -> {
+            let src_slice: @[u8] = slice_span(lock_text, src_off, src_len);
+            let src_res: |scw|::SourceClosureRecoveryResult = |scw|::recover_and_verify_source_closure_v8(
+                src_slice,
+                source_limits,
+                packages_out,
+                authored_out,
+                services_out,
+                edges_out,
+                pool_out
+            );
+            transition src_res.status != |scw|::SCW_OK {
+                true -> source_verify_err(LOCK_WIRE_ERR_CHILD_SOURCE, src_res.status),
+                false -> {
+                    transition src_res.header.target_id != target_record.target_id {
+                        true -> source_verify_err(LOCK_WIRE_ERR_TARGET_MISMATCH, 0u64),
+                        false -> {
+                            let pkg_count: u64 = src_res.header.package_count;
+                            let occ_count: u64 = target_record.occurrence_count;
+                            let occ_exceeds_two_purposes: bool = match occ_count > pkg_count {
+                                false -> false,
+                                true -> occ_count - pkg_count > pkg_count
+                            };
+                            transition occ_exceeds_two_purposes {
+                                true -> source_verify_err(LOCK_WIRE_ERR_COUNT_LIMIT, 0u64),
+                                false ->
+                                    LockSourceVerifyResult {
+                                        status: LOCK_WIRE_OK,
+                                        detail_code: 0u64,
+                                        header: src_res.header,
+                                        pool_used: src_res.pool_used
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Verifies that an occurrence row's `package_index` addresses a valid package
+// in the target's recovered `omega-source-closure 8` subject (matching
+// `source.packages().get(index).ok_or(Error::OccurrenceCoverage)`).
+public machine verify_occurrence_package_coverage(
+    source_header: @|scw|::WireSubjectHeader,
+    occurrence_record: @LockOccurrenceWireRecord
+) -> u64 {
+    transition occurrence_record.package_index < source_header.package_count {
+        true -> LOCK_WIRE_OK,
+        false -> LOCK_WIRE_ERR_OCCURRENCE_COVERAGE
     }
 }
