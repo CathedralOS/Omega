@@ -1,7 +1,12 @@
-// Parent facade wiring `body-facts` (`backend_body_facts`) into
-// `post_allocation_machine`.
+// Unified parent facade wiring `body-facts` (`backend_body_facts`) and all 4
+// direct `post_allocation_machine` modules (`adapters`, `instructions`,
+// `operands`, and `program`).
 
 use {backend_body_facts}/body_facts.omg as bf;
+use adapters.omg as ad;
+use instructions.omg as inst;
+use operands.omg as op;
+use program.omg as prog;
 
 public machine retain_and_frame_body_facts(
     semantic: |bf|::SemanticEmissionFacts,
@@ -19,4 +24,28 @@ public machine body_contracts_require_branch_checks(
     contracts: |bf|::BoundBodyContracts
 ) -> bool {
     |bf|::needs_installed_branch_checks(contracts)
+}
+
+// 1. adapters.omg
+public machine pam_reg_bit(
+    reg: u8
+) -> u64 {
+    |ad|::reg_bit(reg)
+}
+
+// 2. instructions.omg + 3. operands.omg
+public machine pam_find_operand_footprint(
+    instruction: @|inst|::PostAllocationMachineInstruction,
+    operand_pool: @[|op|::PhysicalOperandFootprint],
+    operand: u16
+) -> |inst|::OptFootprintIndex {
+    |inst|::find_operand_footprint(instruction, operand_pool, operand)
+}
+
+// 4. program.omg
+public machine pam_digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool {
+    |prog|::digest32_eq(a, b)
 }

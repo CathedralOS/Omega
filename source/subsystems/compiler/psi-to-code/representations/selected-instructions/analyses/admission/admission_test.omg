@@ -2,6 +2,7 @@ use allocator_availability.omg as avail;
 use fixed_views.omg as fv;
 use allocation_legality.omg as leg;
 use legality_policies.omg as pol;
+use admission_entrypoints.omg as aep;
 
 public data AdmissionTestBufs {
     all_units: [u16; 8];
@@ -761,4 +762,33 @@ public machine test_flat_csr_early_clobbers_and_class_cell_lookup(
     let cell_ovf: |leg|::ClassCellIndexResult = |leg|::try_flat_class_cell_index(@boundaries[..], 0u64, 2u64, 18446744073709551615u64, 8u32);
     require_true(!cell_ovf.ok);
     require_true(|leg|::flat_class_cell_index(@boundaries[..], 0u64, 2u64, 18446744073709551615u64, 8u32) == 18446744073709551615u64);
+}
+
+public machine test_wired_all_admission_entrypoints(
+    bufs: @mutable AdmissionTestBufs
+)
+    satisfies AdmissionTests::run
+    crashes? Trap
+{
+    let _u: @mutable [u16; 8] = @mutable bufs.all_units;
+
+    // 1. allocation_legality.omg (empty unit row is inactive at any point)
+    mutable empty_row: |leg|::ArchUnitRow;
+    let empty_frags: [|leg|::UnitFragment; 0] = [];
+    let empty_actions: [|leg|::UnitAction; 0] = [];
+    require_true(!|aep|::adm_unit_active_at_point(empty_row, @empty_frags[..], @empty_actions[..], 0u32));
+
+    // 2. allocator_availability.omg
+    let sorted: [u16; 3] = [2u16, 5u16, 9u16];
+    require_true(|aep|::adm_binary_search_u16(@sorted[..], 3u64, 5u16));
+    require_true(!|aep|::adm_binary_search_u16(@sorted[..], 3u64, 7u16));
+
+    // 3. fixed_views.omg
+    require_true(|aep|::adm_binary_search_u16_slice(@sorted[..], 1u64, 2u64, 9u16));
+    require_true(!|aep|::adm_binary_search_u16_slice(@sorted[..], 1u64, 2u64, 2u16));
+
+    // 4. legality_policies.omg
+    let bits: |pol|::UnitBitset128 = |aep|::adm_build_unit_bitset128(@sorted[..], 3u64);
+    require_true(|pol|::unit_in_bitset128(bits, @sorted[..], 3u64, 5u16));
+    require_true(!|pol|::unit_in_bitset128(bits, @sorted[..], 3u64, 7u16));
 }

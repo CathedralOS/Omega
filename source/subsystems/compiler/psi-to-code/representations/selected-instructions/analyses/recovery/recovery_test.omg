@@ -2,6 +2,7 @@ use allocation_recovery_catalog.omg as cat;
 use spill_choice.omg as sc;
 use recovery_classification.omg as rc;
 use rewriting.omg as rw;
+use recovery_entrypoints.omg as rep;
 
 public data RecoveryTestBufs {
     selections: [u16; 4];
@@ -347,4 +348,45 @@ public machine test_recovery_classification_and_rewriting_primitives(
     require_true(|rw|::shift_boundary_settlements(@mutable bufs.settlements[..], 2u64, 0u32, 5u32, 2u32) == |rw|::SHIFT_ERR_SOURCE_MISMATCH);
     require_true(bufs.settlements[0u64].instruction_index == 4u32);
     require_true(|rw|::shift_boundary_settlements(@mutable bufs.settlements[..], 99u64, 0u32, 5u32, 2u32) == |rw|::SHIFT_ERR_SOURCE_MISMATCH);
+}
+
+public machine test_wired_all_recovery_entrypoints(
+    bufs: @mutable RecoveryTestBufs
+)
+    satisfies RecoveryTests::run
+    crashes? Trap
+{
+    let _s: @mutable [u16; 4] = @mutable bufs.selections;
+
+    // 1. allocation_recovery_catalog.omg (fail-closed unknown phase)
+    let empty_sel: [u16; 0] = [];
+    let cat_bad: |cat|::CatalogLookupResult = |rep|::rec_select_allocation_recovery_entry(255u8, @empty_sel[..], 0u64);
+    require_true(cat_bad.status == |cat|::CAT_ERR_WRONG_PHASE);
+
+    // 2. recovery_classification.omg (positive u64 vs negative i64)
+    let u64_spec: |rc|::ScalarTypeSpec = |rc|::ScalarTypeSpec {
+        is_integer: true,
+        is_address: false,
+        is_unsigned: true,
+        has_bits: true,
+        bits: 64u16
+    };
+    let i64_spec: |rc|::ScalarTypeSpec = |rc|::ScalarTypeSpec {
+        is_integer: true,
+        is_address: false,
+        is_unsigned: false,
+        has_bits: true,
+        bits: 64u16
+    };
+    require_true(|rep|::rec_is_fixed_unsigned_u64(u64_spec));
+    require_true(!|rep|::rec_is_fixed_unsigned_u64(i64_spec));
+
+    // 3. rewriting.omg
+    let empty_pol: |rw|::PreAllocationPolicy = |rep|::rec_policy_empty();
+    require_true(|rw|::policy_contains(empty_pol, empty_pol));
+
+    // 4. spill_choice.omg (positive interfering pair vs non-interfering)
+    let pairs: [|sc|::InterferencePair; 1] = [|sc|::InterferencePair { lower: 2u32, higher: 5u32 }];
+    require_true(|rep|::rec_registers_interfere(5u32, 2u32, @pairs[..], 1u64));
+    require_true(!|rep|::rec_registers_interfere(2u32, 9u32, @pairs[..], 1u64));
 }
