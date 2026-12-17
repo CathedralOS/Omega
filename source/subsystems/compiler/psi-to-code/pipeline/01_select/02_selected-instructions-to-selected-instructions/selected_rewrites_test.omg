@@ -2,6 +2,9 @@ use selected_rewrites/analysis/window_hazards.omg as wh;
 use selected_rewrites/analysis/place_storage.omg as ps;
 use selected_rewrites/analysis/condition_state.omg as cs;
 use progress_measure.omg as pm;
+use {call_inlining}/copied_calls_audit.omg as ci_cca;
+use {call_inlining}/inlining_policy.omg as ci_ip;
+use {selected_structural_and_progress}/pre_allocation_driver.omg as sp_pad;
 use selected_rewrites.omg as sr;
 use aegraph/aegraph_ranges.omg as ranges;
 use {operation_evidence}/value_ranges.omg as evidence;
@@ -548,4 +551,47 @@ public machine test_wired_stage02_aegraph_bridge_facade()
     let arm_pcopy: |ab_pir|::MixedCostResult = |sr|::stage02_ab_mixed_op_cost(|ab_pir|::MIX_OP_PACKED_COPY, 0u64, false, true);
     let x86_pcopy: |ab_pir|::MixedCostResult = |sr|::stage02_ab_mixed_op_cost(|ab_pir|::MIX_OP_PACKED_COPY, 0u64, false, false);
     require_ok(arm_pcopy.supported && arm_pcopy.bytes == 4u32 && !x86_pcopy.supported);
+}
+
+public machine test_wired_stage02_structural_progress_and_call_inlining_facades()
+    satisfies SelectedRewritesTests::run
+    crashes? Trap
+{
+    // structural-and-progress facade positive + negative twins
+    require_ok(|sr|::stage02_sp_policy_contains(|sp_pad|::PAD_POLICY_ALL, |sp_pad|::PAD_POLICY_SAME_BLOCK_COPY_I64));
+    require_ok(!|sr|::stage02_sp_policy_contains(0u16, |sp_pad|::PAD_POLICY_SAME_BLOCK_COPY_I64));
+    require_ok(|sr|::stage02_sp_rule_catalog_row(|sp_pad|::PAD_FAMILY_COPY_REMOVAL).policy_bit == |sp_pad|::PAD_POLICY_SAME_BLOCK_COPY_I64);
+    require_ok(|sr|::stage02_sp_rule_catalog_row(|sp_pad|::PAD_FAMILY_CONSTANT_BRANCH).surface == |sp_pad|::PAD_SURFACE_TERMINATOR);
+    let usage: |sp_pad|::WorkUsage = |sp_pad|::WorkUsage {
+        rule_evaluations: 2u64,
+        candidates: 1u64,
+        validation_steps: 1u64,
+        commits: 0u64,
+        iterations: 0u64
+    };
+    let delta: |sp_pad|::WorkUsage = |sp_pad|::WorkUsage {
+        rule_evaluations: 1u64,
+        candidates: 1u64,
+        validation_steps: 1u64,
+        commits: 1u64,
+        iterations: 1u64
+    };
+    let budget: |sp_pad|::WorkBudget = |sp_pad|::WorkBudget {
+        max_rule_evaluations: 10u64,
+        max_candidates: 10u64,
+        max_validation_steps: 10u64,
+        max_commits: 10u64,
+        max_iterations: 10u64
+    };
+    require_ok(|sr|::stage02_sp_admit_applied_step(0u64, 5u64, 0u64, 10u64, 9u64, usage, delta, budget).err == |sp_pad|::PAD_ERR_NONE);
+    require_ok(|sr|::stage02_sp_admit_applied_step(5u64, 5u64, 0u64, 10u64, 9u64, usage, delta, budget).err == |sp_pad|::PAD_ERR_ITERATION_BOUND_EXCEEDED);
+
+    // call-inlining facade positive + negative twins
+    let bud_ok: |ci_ip|::BudgetDecision = |sr|::stage02_ci_evaluate_inline_budget(100u64, 32u64, 2u64, 0u64, 64u64, 32u64);
+    require_ok(bud_ok.admitted && bud_ok.is_small_leaf);
+    require_ok(!|sr|::stage02_ci_evaluate_inline_budget(100u64, 2000u64, 2u64, 0u64, 64u64, 32u64).admitted);
+    require_ok(|sr|::stage02_ci_evaluate_byte_literal_growth_budget(0u64, 8u64, 1u64, 1u64, false));
+    require_ok(!|sr|::stage02_ci_evaluate_byte_literal_growth_budget(0u64, 2000u64, 1u64, 4u64, false));
+    require_ok(|sr|::stage02_ci_audit_private_stack_accounting(5u64, 2u64, 3u64) == |ci_cca|::AUDIT_OK);
+    require_ok(|sr|::stage02_ci_audit_private_stack_accounting(6u64, 2u64, 3u64) == |ci_cca|::AUDIT_ERR_STACK_ACCOUNTING);
 }

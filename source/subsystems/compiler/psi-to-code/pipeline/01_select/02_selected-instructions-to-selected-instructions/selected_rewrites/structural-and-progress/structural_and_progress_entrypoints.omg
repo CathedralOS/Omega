@@ -1,0 +1,93 @@
+// Package facade wiring all 3 `selected_structural_and_progress` modules:
+// - `structural_validation`
+// - `progress_measure`
+// - `pre_allocation_driver`
+
+use pre_allocation_driver.omg as pad;
+use progress_measure.omg as pm;
+use structural_validation.omg as sv;
+
+public machine sp_calls_stay_within_reach(
+    target_starts: @[u32],
+    target_lens: @[u32],
+    targets: @[u32],
+    start_fn: u32,
+    after_calls: @[u32],
+    reached: @mutable [bool],
+    expanded: @mutable [bool],
+    pending: @mutable [u32]
+) -> bool {
+    |sv|::calls_stay_within_reach(target_starts, target_lens, targets, start_fn, after_calls, reached, expanded, pending)
+}
+
+public machine sp_calls_and_entry_unchanged(
+    before_entry: u32,
+    after_entry: u32,
+    before_calls: @[u32],
+    after_calls: @[u32],
+    used: @mutable [bool]
+) -> bool {
+    |sv|::calls_and_entry_unchanged(before_entry, after_entry, before_calls, after_calls, used)
+}
+
+public machine sp_function_progress_contribution(
+    memory_accesses_len: u64,
+    blocks: @[|pm|::PmBlock],
+    insts: @[|pm|::PmInstruction],
+    operands: @[|pm|::PmOperand],
+    start_stamp: u64,
+    last_def_stamp: @mutable [u64],
+    last_def_rank: @mutable [u64]
+) -> |pm|::ContributionResult {
+    |pm|::function_contribution(memory_accesses_len, blocks, insts, operands, start_stamp, last_def_stamp, last_def_rank)
+}
+
+public machine sp_policy_contains(
+    policy: u16,
+    mask: u16
+) -> bool {
+    |pad|::policy_contains(policy, mask)
+}
+
+public machine sp_rule_catalog_row(
+    family_index: u8
+) -> |pad|::RuleCatalogRow {
+    |pad|::rule_catalog_row(family_index)
+}
+
+public machine sp_admit_applied_step(
+    steps_so_far: u64,
+    iteration_bound: u64,
+    entry_transition_count: u64,
+    previous_measure: u64,
+    current_measure: u64,
+    function_usage: |pad|::WorkUsage,
+    delta: |pad|::WorkUsage,
+    function_budget: |pad|::WorkBudget
+) -> |pad|::StepAdmitResult {
+    |pad|::admit_applied_step(steps_so_far, iteration_bound, entry_transition_count, previous_measure, current_measure, function_usage, delta, function_budget)
+}
+
+public machine sp_build_custody_summary(
+    policy: u16,
+    usage: |pad|::WorkUsage,
+    iteration_bound: u64,
+    removal_count: u64,
+    initial_vregs: u64,
+    has_final_step: bool,
+    final_step_vregs: u64,
+    attempt_candidates: u64,
+    attempt_declined: u64
+) -> |pad|::CustodySummary {
+    |pad|::build_custody_summary(
+        policy,
+        usage,
+        iteration_bound,
+        removal_count,
+        initial_vregs,
+        has_final_step,
+        final_step_vregs,
+        attempt_candidates,
+        attempt_declined
+    )
+}

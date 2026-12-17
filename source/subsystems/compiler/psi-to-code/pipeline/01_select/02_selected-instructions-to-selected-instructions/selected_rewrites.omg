@@ -32,6 +32,8 @@ use {selected_aegraph_trial}/context.omg as s2_actx;
 use {block_promotion}/block_promotion.omg as s2_bp;
 use {block_state}/block_state.omg as s2_bs;
 use {call_inlining}/baseline_simd_and_provenance.omg as s2_ci;
+use {call_inlining}/call_inlining_entrypoints.omg as s2_ci_entry;
+use {call_inlining}/inlining_policy.omg as s2_ci_ip;
 use {selected_ccmp}/ccmp_model.omg as s2_ccmp;
 use {cleanup}/cleanup.omg as s2_cln;
 use {cleanup_passes}/cleanup_passes.omg as s2_clnp;
@@ -60,7 +62,8 @@ use {scalar_immediates}/bitwise_and_shift_folds.omg as s2_si;
 use {slot_analysis}/slot_analysis.omg as s2_sa;
 use {selected_strength_reduce}/shifted_word_and_flags.omg as s2_sr;
 use {strength_reduce_and_cleanup}/strength_reduce.omg as s2_src;
-use {selected_structural_and_progress}/structural_validation.omg as s2_sp;
+use {selected_structural_and_progress}/pre_allocation_driver.omg as s2_sp_pad;
+use {selected_structural_and_progress}/structural_and_progress_entrypoints.omg as s2_sp_entry;
 use {vec256_promotion}/splat_and_block_params.omg as s2_v256;
 use {vector_promotion}/vector_promotion.omg as s2_vp;
 
@@ -143,7 +146,7 @@ machine check_asc_screen_empty(
 machine check_ci_empty_lookup(
 ) -> bool {
     let empty_fn_index: |s2_ci|::MachineIndex;
-    |s2_ci|::lookup_machine_function(@empty_fn_index, 42u64) == 0u64
+    |s2_ci_entry|::ci_lookup_machine_function(@empty_fn_index, 42u64) == 0u64
 }
 
 machine check_cln_empty_gpr(
@@ -207,7 +210,7 @@ machine check_sp_empty_reach(
     mutable empty_reached: [bool; 0] = [];
     mutable empty_expanded: [bool; 0] = [];
     mutable empty_pending: [u32; 0] = [];
-    |s2_sp|::calls_stay_within_reach(
+    |s2_sp_entry|::sp_calls_stay_within_reach(
         @empty_u32[..],
         @empty_u32[..],
         @empty_u32[..],
@@ -648,4 +651,74 @@ public machine stage02_ab_mixed_op_cost(
     is_arm: bool
 ) -> |s2_ab_pir|::MixedCostResult {
     |s2_ab_entry|::ab_mixed_op_cost(op_kind, imm_bits, imm_is_signed, is_arm)
+}
+
+public machine stage02_sp_policy_contains(
+    policy: u16,
+    mask: u16
+) -> bool {
+    |s2_sp_entry|::sp_policy_contains(policy, mask)
+}
+
+public machine stage02_sp_rule_catalog_row(
+    family_index: u8
+) -> |s2_sp_pad|::RuleCatalogRow {
+    |s2_sp_entry|::sp_rule_catalog_row(family_index)
+}
+
+public machine stage02_sp_admit_applied_step(
+    steps_so_far: u64,
+    iteration_bound: u64,
+    entry_transition_count: u64,
+    previous_measure: u64,
+    current_measure: u64,
+    function_usage: |s2_sp_pad|::WorkUsage,
+    delta: |s2_sp_pad|::WorkUsage,
+    function_budget: |s2_sp_pad|::WorkBudget
+) -> |s2_sp_pad|::StepAdmitResult {
+    |s2_sp_entry|::sp_admit_applied_step(
+        steps_so_far,
+        iteration_bound,
+        entry_transition_count,
+        previous_measure,
+        current_measure,
+        function_usage,
+        delta,
+        function_budget
+    )
+}
+
+public machine stage02_ci_evaluate_inline_budget(
+    caller_insts: u64,
+    callee_insts: u64,
+    callee_blocks: u64,
+    callee_calls: u64,
+    caller_local_bytes: u64,
+    callee_local_bytes: u64
+) -> |s2_ci_ip|::BudgetDecision {
+    |s2_ci_entry|::ci_evaluate_inline_budget(caller_insts, callee_insts, callee_blocks, callee_calls, caller_local_bytes, callee_local_bytes)
+}
+
+public machine stage02_ci_evaluate_byte_literal_growth_budget(
+    callee_call_count_in_body: u64,
+    callee_inst_count: u64,
+    callee_block_count: u64,
+    callee_site_count: u64,
+    callee_has_packed_op: bool
+) -> bool {
+    |s2_ci_entry|::ci_evaluate_byte_literal_growth_budget(
+        callee_call_count_in_body,
+        callee_inst_count,
+        callee_block_count,
+        callee_site_count,
+        callee_has_packed_op
+    )
+}
+
+public machine stage02_ci_audit_private_stack_accounting(
+    final_local_count: u64,
+    prior_local_count: u64,
+    inlined_local_count: u64
+) -> u8 {
+    |s2_ci_entry|::ci_audit_private_stack_accounting(final_local_count, prior_local_count, inlined_local_count)
 }

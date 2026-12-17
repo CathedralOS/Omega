@@ -1,0 +1,80 @@
+// Package facade wiring all 5 `call_inlining` modules:
+// - `baseline_simd_and_provenance`
+// - `call_inlining_eligibility`
+// - `cfg_cleanup`
+// - `copied_calls_audit`
+// - `inlining_policy`
+
+use baseline_simd_and_provenance.omg as bsp;
+use call_inlining_eligibility.omg as elig;
+use cfg_cleanup.omg as cfg;
+use copied_calls_audit.omg as cca;
+use inlining_policy.omg as ip;
+
+public machine ci_lookup_machine_function(
+    index: @|bsp|::MachineIndex,
+    target_machine_id: u64
+) -> u64
+    requires index.entry_count <= |bsp|::MAX_FUNCTIONS
+    ensures result <= index.entry_count
+{
+    |bsp|::lookup_machine_function(index, target_machine_id)
+}
+
+public machine ci_evaluate_byte_literal_growth_budget(
+    callee_call_count_in_body: u64,
+    callee_inst_count: u64,
+    callee_block_count: u64,
+    callee_site_count: u64,
+    callee_has_packed_op: bool
+) -> bool {
+    |elig|::evaluate_byte_literal_growth_budget(callee_call_count_in_body, callee_inst_count, callee_block_count, callee_site_count, callee_has_packed_op)
+}
+
+public machine ci_can_thread_fallthrough_edge(
+    source_index: u64,
+    target_index: u64,
+    entry_block_index: u64,
+    target_fallthrough_pred_count: u64,
+    fallthrough_next: @[u64],
+    has_fallthrough: @[bool],
+    fallthrough_edge_count: u64
+) -> bool {
+    |cfg|::can_thread_fallthrough_edge(
+        source_index,
+        target_index,
+        entry_block_index,
+        target_fallthrough_pred_count,
+        fallthrough_next,
+        has_fallthrough,
+        fallthrough_edge_count
+    )
+}
+
+public machine ci_audit_private_stack_accounting(
+    final_local_count: u64,
+    prior_local_count: u64,
+    inlined_local_count: u64
+) -> u8 {
+    |cca|::audit_private_stack_accounting(final_local_count, prior_local_count, inlined_local_count)
+}
+
+public machine ci_evaluate_inline_budget(
+    caller_insts: u64,
+    callee_insts: u64,
+    callee_blocks: u64,
+    callee_calls: u64,
+    caller_local_bytes: u64,
+    callee_local_bytes: u64
+) -> |ip|::BudgetDecision {
+    |ip|::evaluate_inline_budget(caller_insts, callee_insts, callee_blocks, callee_calls, caller_local_bytes, callee_local_bytes)
+}
+
+public machine ci_analyze_parallel_copy_hazards(
+    pairs: @[|ip|::EdgeCopyPair],
+    count: u64
+) -> |ip|::CopyHazardSummary
+    requires count <= pairs.length
+{
+    |ip|::analyze_parallel_copy_hazards(pairs, count)
+}
