@@ -109,6 +109,8 @@ public machine test_reject_missing_or_borrowed_argument_identity(
     bufs.workspace.input.structural_types[0].has_type_coordinate = true;
     bufs.workspace.input.boundary_struct_params[0].access = |tags|::ACCESS_SHARED_BORROW;
     |fixtures|::require_ok(|identities|::append_application(@mutable bufs.workspace.input, owner, member, 0, 0) == invalid);
+    bufs.workspace.input.boundary_struct_params[0].access = |tags|::ACCESS_MUTABLE_BORROW;
+    |fixtures|::require_ok(|identities|::append_application(@mutable bufs.workspace.input, owner, member, 1, 0) == invalid);
     bufs.workspace.input.boundary_struct_params[0].access = |tags|::ACCESS_OWNED;
     bufs.workspace.input.structural_types[0].id = 2;
     |fixtures|::require_ok(|identities|::append_application(@mutable bufs.workspace.input, owner, member, 0, 0) == invalid);

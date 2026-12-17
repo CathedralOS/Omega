@@ -1,7 +1,7 @@
 // typed_trees_methods.rs::trait_requirement_callable_identity_parts.
 // Applied Build requirements have one type argument. The declaration
 // protocol checks their scalar activation, optional target and final
-// owned parameter before recording a request. Use the published type
+// structural parameter before recording a request. Use the published type
 // coordinate, never the type-pool slot or declaration order.
 use {psi_application_identity}/encoding.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
@@ -146,9 +146,23 @@ machine encode(
     owner: @[u8],
     path: @[u8],
     targeted: bool,
-    argument: @[u8],
+    coordinate: @[u8],
+    access: u8,
     result: @mutable Text
 ) -> bool {
+    // The structural parameter names its referent. The applied type
+    // argument includes the access granted by the formal as well.
+    mutable operand: Text;
+    operand.writer = |encoding|::start();
+    match access == |tags|::ACCESS_MUTABLE_BORROW {
+        true -> {
+            append(@mutable operand, "ref-mut(");
+            append(@mutable operand, coordinate);
+            append(@mutable operand, ")");
+        },
+        false -> append(@mutable operand, coordinate)
+    };
+    let argument: @[u8] = text(@operand);
     mutable declaration: Text;
     nominal(@mutable declaration, owner);
     mutable application: Text;
@@ -175,8 +189,8 @@ machine encode(
     append(@mutable closed, ")");
     result.writer = |encoding|::start();
     |encoding|::named_callable(@mutable result.bytes[..], @mutable result.writer, text(@member), text(@closed), "");
-    declaration.writer.ok && application.writer.ok && member.writer.ok && formal.writer.ok && template.writer.ok && actual.writer.ok && closed.writer.ok
-        && result.writer.ok
+    operand.writer.ok && declaration.writer.ok && application.writer.ok && member.writer.ok && formal.writer.ok && template.writer.ok && actual.writer.ok
+        && closed.writer.ok && result.writer.ok
 }
 
 // The simple owner and member names have just been appended. The root
@@ -195,7 +209,8 @@ public machine append_application(
         owner_start >= owner_end || owner_end >= end || end > input.name_pool.length -> invalid,
         scalars != 1 && scalars != 2 -> invalid,
         structural >= input.boundary_struct_params.length || structural +| 1 != input.boundary_struct_param_count -> invalid,
-        input.boundary_struct_params[structural].access != |tags|::ACCESS_OWNED -> invalid,
+        input.boundary_struct_params[structural].access != |tags|::ACCESS_OWNED && !(scalars == 2 && input.boundary_struct_params[structural].access == |tags|::ACCESS_MUTABLE_BORROW) ->
+            invalid,
         _ -> {
             let id: u64 = input.boundary_struct_params[structural].structural_type;
             transition {
@@ -207,7 +222,7 @@ public machine append_application(
                     mutable encoded: Text;
                     transition {
                         record.id != id || !record.has_type_coordinate || first >= limit || limit > owner_start || limit > input.name_pool.length -> invalid,
-                        !encode(@input.name_pool[owner_start..owner_end], @input.name_pool[owner_start..end], scalars == 2, @input.name_pool[first..limit], @mutable encoded) ->
+                        !encode(@input.name_pool[owner_start..owner_end], @input.name_pool[owner_start..end], scalars == 2, @input.name_pool[first..limit], input.boundary_struct_params[structural].access, @mutable encoded) ->
                             invalid,
                         _ -> |codec|::push_name_bytes(input, text(@encoded))
                     }

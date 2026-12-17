@@ -1650,7 +1650,7 @@ machine emit_projection(
         membership && (inst.arg_a == 0 || subject >= slot || inst.arg_b != 0 || inst.type_id != |typed_table|::TYPE_BOOL) -> invalid,
         !valid || (!membership && path.count == 0) || root >= program.insts.length || root >= workspace.value_places.length -> invalid,
         _ -> {
-            let place: u64 = |projection|::whole(workspace.value_places[root]);
+            let place: u64 = |projection|::projected_root(@workspace.input, workspace.value_places[root], @mutable path);
             let source: u32 = program.insts[root].type_id;
             let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id);
             let bytes: bool = |views|::shared_bytes(@typed.pool, inst.type_id);
@@ -1787,7 +1787,7 @@ machine emit_selected_element(
         !valid || root >= program.insts.length || root >= workspace.value_places.length -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
         _ -> {
             let destination: |projection|::Place = workspace.value_places[root];
-            let place: u64 = |projection|::whole(destination);
+            let place: u64 = |projection|::projected_root(@workspace.input, destination, @mutable path);
             let base: |lowered_ir|::LoweredInst = program.insts[root];
             let borrowed: bool = (destination.access == |declaration|::ACCESS_MUTABLE_BORROW || destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW)
                 && |typed_table|::type_kind(@typed.pool, base.type_id) == |typed_table|::TY_KIND_REFERENCE && (|typed_table|::type_data_b(
