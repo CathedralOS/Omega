@@ -363,7 +363,7 @@ pub(crate) fn check_with_import_paths(
     }
     let module = program.catalogs.as_ref().as_ref();
     match analysis {
-        None => {
+        None if program.is_fixture() => {
             let owned = module_analyses(module);
             check_reach(
                 program,
@@ -371,11 +371,21 @@ pub(crate) fn check_with_import_paths(
                 private_entry_ram,
                 scalar_scope,
                 entry,
-                owned.as_ref(),
+                CheckAnalyses::Borrowed(owned.as_ref()),
                 None,
                 paths,
             )
         }
+        None => check_reach(
+            program,
+            installation,
+            private_entry_ram,
+            scalar_scope,
+            entry,
+            CheckAnalyses::Program,
+            None,
+            paths,
+        ),
         Some(analysis) => {
             if !std::ptr::eq(analysis.module, module) {
                 return Err(malformed());
@@ -387,13 +397,18 @@ pub(crate) fn check_with_import_paths(
                     private_entry_ram,
                     scalar_scope,
                     entry,
-                    analyses,
+                    CheckAnalyses::Borrowed(analyses),
                     Some(&analysis.implementations),
                     paths.as_deref_mut(),
                 )
             })
         }
     }
+}
+
+enum CheckAnalyses<'a, 'm> {
+    Borrowed(Result<&'a ModuleAnalyses<'m>, &'a TerminalInterpretError>),
+    Program,
 }
 
 /// Reached internal assembly returns use the installed target's ordinary calling
@@ -474,7 +489,7 @@ fn check_reach(
     private_entry_ram: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
     scalar_scope: Option<&psi_scalar_applications::ScalarScopeInputs>,
     entry: semantic_vocabulary::MachineId,
-    analyses: Result<&ModuleAnalyses<'_>, &TerminalInterpretError>,
+    analyses: CheckAnalyses<'_, '_>,
     prepared: Option<
         &Option<Vec<terminal_semantics::callable_values::CallableBoundaryImplementation>>,
     >,
@@ -525,8 +540,19 @@ fn check_reach(
     // Refuse in the order a fresh projection fails: the module
     // projection, this installation's providers, then their application
     // to the projection.
-    let analyses = analyses.map_err(Clone::clone)?;
-    let values = project_callable_values(analyses)?;
+    let values = match analyses {
+        CheckAnalyses::Borrowed(analyses) => {
+            let analyses = analyses.map_err(Clone::clone)?;
+            project_callable_values(analyses)?
+        }
+        CheckAnalyses::Program => {
+            let module = program.catalogs.as_ref().as_ref();
+            let rows = program
+                .callable_values_rows()
+                .map_err(|error| projection_error(module, error.clone()))?;
+            rows.view(module, None)
+        }
+    };
     let implementations = boundary_implementations(program, installation)?;
     if prepared.is_some_and(|prepared| prepared.as_ref() != Some(&implementations)) {
         return Err(malformed());
@@ -1121,11 +1147,24 @@ fn check_reach(
                 AdmittedBoundarySupply::CheckedProvider(machine) => Some((boundary, *machine)),
                 _ => None,
             });
-        analyses
-            .calls()
-            .with_boundary_calls(calls)
-            .and_then(|graph| graph.validate_installed_service_reach(entry))
-            .map_err(TerminalInterpretError::InstallationServiceReach)?;
+        match analyses {
+            CheckAnalyses::Borrowed(Ok(analyses)) => {
+                analyses
+                    .calls()
+                    .with_boundary_calls(calls)
+                    .and_then(|graph| graph.validate_installed_service_reach(entry))
+                    .map_err(TerminalInterpretError::InstallationServiceReach)?;
+            }
+            CheckAnalyses::Borrowed(Err(error)) => return Err(error.clone()),
+            CheckAnalyses::Program => {
+                let owned = module_analyses(program.catalogs.as_ref().as_ref())?;
+                owned
+                    .calls()
+                    .with_boundary_calls(calls)
+                    .and_then(|graph| graph.validate_installed_service_reach(entry))
+                    .map_err(TerminalInterpretError::InstallationServiceReach)?;
+            }
+        }
     }
     Ok(TerminalExecutionRequirements {
         imports,

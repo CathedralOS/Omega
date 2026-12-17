@@ -93,6 +93,7 @@ pub(crate) enum BuildHostBinding {
 }
 
 pub(crate) struct BuildProviderInstallation {
+    pub(crate) program: terminal_interpreter::TerminalProgram<'static>,
     pub(crate) imports: Vec<semantic_vocabulary::BoundaryMachineId>,
     pub(crate) host_bindings: Vec<(semantic_vocabulary::BoundaryMachineId, BuildHostBinding)>,
     pub(crate) diagnostic_output_bytes: Option<u64>,
@@ -382,13 +383,14 @@ impl BuildProviderScope {
                 (Some(targets), Some(layouts))
             };
 
-        let program = terminal_interpreter::TerminalProgram::borrow(artifact).map_err(|error| {
-            vec![
-                diagnostics::Diagnostic::error(error.to_string())
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
-            ]
-        })?;
-        let mut supplies = program
+        let terminal_program = terminal_interpreter::TerminalProgram::retain(program.retain_code())
+            .map_err(|error| {
+                vec![
+                    diagnostics::Diagnostic::error(error.to_string())
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+                ]
+            })?;
+        let mut supplies = terminal_program
             .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
                 installation: Some(&checked),
                 native_code_layouts: None,
@@ -402,7 +404,7 @@ impl BuildProviderScope {
             })
             .map_err(|reason| failure(format!("Build selected provider supplies: {reason:?}")))?;
         for &boundary in &awaited {
-            supplies = program
+            supplies = terminal_program
                 .defer_component(supplies, boundary)
                 .map_err(|error| failure(format!("Build awaited provider: {error:?}")))?;
         }
@@ -412,9 +414,9 @@ impl BuildProviderScope {
             .filter_map(|call| Some((call, datagram_access(call.action)?)))
             .peekable();
         let (demand, import_paths) = if network_calls.peek().is_some() {
-            program.execution_requirements_with_import_paths(Some(&supplies))
+            terminal_program.execution_requirements_with_import_paths(Some(&supplies))
         } else {
-            program
+            terminal_program
                 .execution_requirements(Some(&supplies))
                 .map(|demand| (demand, terminal_interpreter::TerminalImportPaths::default()))
         }
@@ -519,6 +521,7 @@ impl BuildProviderScope {
             return Err(errors);
         }
         Ok(BuildProviderInstallation {
+            program: terminal_program,
             imports: demand.imports,
             host_bindings,
             network: live_calls,

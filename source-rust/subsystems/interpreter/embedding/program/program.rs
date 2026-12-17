@@ -50,6 +50,18 @@ pub(crate) struct AdmittedTerminalProgram<'artifact> {
         std::sync::OnceLock<Result<terminal_semantics::owned_structure::ClaimRoster, &'static str>>,
     /// Pre-compiled flat VM representation of this program, built lazily once.
     compiled: std::sync::OnceLock<crate::instructions::vm::CompiledProgram>,
+    /// Module-level callable-value rows prepared on first capability check or
+    /// instantiation so repeated checks against the same program skip
+    /// re-adapting every machine. Shared across execution contexts of the same
+    /// immutable module; bypassed for mutable test fixtures.
+    callable_values: std::sync::Arc<
+        std::sync::OnceLock<
+            Result<
+                terminal_semantics::callable_values::CallableValueRows,
+                terminal_semantics::callable_values::CallableValuePreparationError,
+            >,
+        >,
+    >,
 }
 
 /// One `WriteOnlyPrimitiveStore` of this program, by machine and
@@ -177,7 +189,53 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
             park_sites: Default::default(),
             claim_roster: std::sync::OnceLock::new(),
             compiled: std::sync::OnceLock::new(),
+            callable_values: std::sync::Arc::new(std::sync::OnceLock::new()),
         }
+    }
+
+    pub(crate) fn with_context(
+        &self,
+        target_layouts: Option<std::sync::Arc<psi_target_layouts::AdmittedTargetLayouts>>,
+        scalar_geometry: Option<std::sync::Arc<[StructuralTypeDeclaration]>>,
+    ) -> Self {
+        Self {
+            identity: self.identity.clone(),
+            catalogs: std::sync::Arc::clone(&self.catalogs),
+            target_layouts,
+            scalar_geometry,
+            memberships: std::sync::OnceLock::new(),
+            package_sites: std::sync::OnceLock::new(),
+            primitive_stores: std::sync::OnceLock::new(),
+            park_sites: Default::default(),
+            claim_roster: std::sync::OnceLock::new(),
+            compiled: std::sync::OnceLock::new(),
+            callable_values: std::sync::Arc::clone(&self.callable_values),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_fixture(&self) -> bool {
+        #[cfg(test)]
+        {
+            matches!(*self.catalogs, ProgramStorage::Fixture(_))
+        }
+        #[cfg(not(test))]
+        {
+            false
+        }
+    }
+
+    pub(crate) fn callable_values_rows(
+        &self,
+    ) -> Result<
+        &terminal_semantics::callable_values::CallableValueRows,
+        &terminal_semantics::callable_values::CallableValuePreparationError,
+    > {
+        self.callable_values
+            .get_or_init(|| {
+                terminal_semantics::callable_values::prepare_callable_value_rows(&self.catalogs)
+            })
+            .as_ref()
     }
 
     pub(crate) fn compiled(&self) -> Option<&crate::instructions::vm::CompiledProgram> {
@@ -323,6 +381,7 @@ impl AdmittedTerminalProgram<'_> {
     #[cfg(test)]
     pub(crate) fn fixture_module_mut(&mut self) -> &mut TerminalModule {
         self.package_sites.take();
+        self.callable_values = std::sync::Arc::new(std::sync::OnceLock::new());
         let storage = std::sync::Arc::get_mut(&mut self.catalogs)
             .expect("fixture construction requires unshared storage");
         let ProgramStorage::Fixture(module) = storage else {

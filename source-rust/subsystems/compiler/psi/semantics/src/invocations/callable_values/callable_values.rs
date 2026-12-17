@@ -30,8 +30,9 @@ pub use reachable::{
 pub(crate) use terminal::terminal_callable_values_with_boundary_implementations;
 pub use terminal::{
     CallableValuePreparationError, ReachedBoundaryCalls, boundary_call_reach,
-    boundary_call_reach_in, project_callable_invocation, project_owned_cleanup_invocation,
-    reached_boundary_calls, stored_callable_definition, terminal_callable_values,
+    boundary_call_reach_in, prepare_callable_value_rows, project_callable_invocation,
+    project_owned_cleanup_invocation, reached_boundary_calls, stored_callable_definition,
+    terminal_callable_values,
 };
 pub(crate) use terminal::{bind_declared_implementations, terminal_callable_values_in};
 pub use terminal_psi::execution::callable_reach::{
@@ -411,7 +412,7 @@ impl<'a> CallableValueProgram<'a> {
 
 /// The rows and bodies of a program projected from a module. The catalog and
 /// structural types come from that module when a view is taken.
-pub(crate) struct CallableValueRows {
+pub struct CallableValueRows {
     graph: Vec<DescriptorMachine>,
     bodies: Vec<(MachineId, CallableValueBody)>,
     reachable_sites: Vec<std::sync::OnceLock<CallableValueResult<Vec<usize>>>>,
@@ -419,7 +420,7 @@ pub(crate) struct CallableValueRows {
 
 impl CallableValueRows {
     /// Read the rows of a program projected from `module`.
-    pub(crate) fn view<'p>(
+    pub fn view<'p>(
         &'p self,
         module: &'p terminal_psi::TerminalModule,
         type_index: Option<&'p crate::descriptor_lifetimes::StructuralTypeIndex<'p>>,
