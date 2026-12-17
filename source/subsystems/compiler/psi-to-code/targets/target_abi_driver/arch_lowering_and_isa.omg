@@ -22,6 +22,7 @@ use {backend_isa_x86_64}/encoding/callback_field_encoding.omg as x86_callback_en
 use {backend_isa_x86_64}/memory/frame_protocol.omg as x86_isa_frame;
 use {backend_isa_x86_64}/hosted_kernel.omg as x86_isa_hosted;
 use {backend_isa_x86_64}/selected_form_encoding.omg as x86_selected_form;
+use {backend_isa_x86_64}/isa_x86_64_entrypoints.omg as x86_isa_entry;
 use {backend_x86_64_encoding}/crypto.omg as x86_crypto_encoding;
 use {backend_x86_64_encoding}/packed_integer.omg as x86_packed_integer;
 use {backend_x86_64_encoding}/packed_types.omg as x86_packed_types;
@@ -511,4 +512,47 @@ machine verify_aarch64_lowering_and_isa(
             }
         }
     }
+}
+
+public machine arch_x86_interrupt_return_bytes(
+) -> [u8; 2] {
+    |x86_isa_entry|::x86_interrupt_return_bytes()
+}
+
+public machine arch_x86_validate_return_home(
+    is_aggregate: bool,
+    fragment_count: u8,
+    register_codes: @[u8]
+) -> bool {
+    |x86_isa_entry|::x86_validate_return_home(is_aggregate, fragment_count, register_codes)
+}
+
+public machine arch_x86_encode_avx2_zero_or_copy_256(
+    is_zero: bool,
+    source_ymm: u8,
+    destination_ymm: u8,
+    output: @mutable [u8]
+) -> |x86_selected_form|::AppendResult
+    ensures result.next_len <= output.length
+{
+    |x86_isa_entry|::x86_encode_avx2_zero_or_copy_256(is_zero, source_ymm, destination_ymm, output)
+}
+
+public machine arch_x86_encode_cpu_feature_probe(
+    feature: u8,
+    destination: u8,
+    output: @mutable [u8]
+) -> |x86_selected_form|::AppendResult
+    ensures result.next_len <= output.length
+{
+    |x86_isa_entry|::x86_encode_cpu_feature_probe(feature, destination, output)
+}
+
+public machine arch_x86_encode_saturating_f32x4_to_i32x4(
+    destination_xmm: u8,
+    output: @mutable [u8]
+) -> |x86_selected_form|::AppendResult
+    ensures result.next_len <= output.length
+{
+    |x86_isa_entry|::x86_encode_saturating_f32x4_to_i32x4(destination_xmm, output)
 }

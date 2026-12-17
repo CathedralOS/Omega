@@ -426,3 +426,40 @@ public machine verify_all_six_hosted_targets(
         }
     }
 }
+
+public machine driver_x86_interrupt_return_bytes(
+) -> [u8; 2] {
+    |arch_lowering_and_isa|::arch_x86_interrupt_return_bytes()
+}
+
+public machine driver_x86_validate_return_home(
+    is_aggregate: bool,
+    fragment_count: u8,
+    register_codes: @[u8]
+) -> bool {
+    |arch_lowering_and_isa|::arch_x86_validate_return_home(is_aggregate, fragment_count, register_codes)
+}
+
+public machine driver_x86_encode_avx2_zero_or_copy_256(
+    is_zero: bool,
+    source_ymm: u8,
+    destination_ymm: u8,
+    output: @mutable [u8]
+) -> bool {
+    |arch_lowering_and_isa|::arch_x86_encode_avx2_zero_or_copy_256(is_zero, source_ymm, destination_ymm, output).ok
+}
+
+public machine driver_x86_encode_cpu_feature_probe(
+    feature: u8,
+    destination: u8,
+    output: @mutable [u8]
+) -> bool {
+    |arch_lowering_and_isa|::arch_x86_encode_cpu_feature_probe(feature, destination, output).ok
+}
+
+public machine driver_x86_encode_saturating_f32x4_to_i32x4(
+    destination_xmm: u8,
+    output: @mutable [u8]
+) -> bool {
+    |arch_lowering_and_isa|::arch_x86_encode_saturating_f32x4_to_i32x4(destination_xmm, output).ok
+}
