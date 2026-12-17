@@ -1,12 +1,15 @@
-// Parent facade wiring all 5 `selected-instructions` crate submodules
-// (`analysis`, `effects`, `foreign-calls`, `operations`, `program`) into
-// `native_selected_instructions`.
+// Parent facade wiring all 8 `selected-instructions` crate submodules
+// (`analyses`, `analysis`, `effects`, `foreign-calls`, `operations`,
+// `physical-recipes`, `program`, `published`) into `native_selected_instructions`.
 
+use {selected_analyses_dataflow}/analysis_entrypoints.omg as si_analyses;
 use {selected_instruction_compaction}/compaction.omg as si_comp;
 use {selected_instruction_effects}/encoded_effects.omg as si_eff;
 use {normalized_foreign_call_plan}/admit_foreign_call.omg as si_fc;
 use {selected_instruction_operations}/atomic.omg as si_ops;
+use {physical_recipes}/fixed_activation.omg as si_recipes;
 use {selected_instruction_program}/program_contracts.omg as si_prog;
+use {backend_selected_body}/published.omg as si_pub;
 
 public data EffectEncodeSummary [copy] {
     failed: bool;
@@ -52,4 +55,37 @@ public machine si_is_valid_scalar_storage_codec_word(
     word: u64
 ) -> bool {
     |si_prog|::is_valid_scalar_storage_codec_word(word)
+}
+
+public machine si_analyses_admission_unit_present(
+    units: @[u16],
+    len: u64,
+    query: u16
+) -> bool {
+    |si_analyses|::admission_unit_is_present(units, len, query)
+}
+
+public machine si_recipes_fixed_control_bytes(
+    policy: u8
+) -> u32 {
+    let layout: |si_recipes|::FixedControlLayout = |si_recipes|::fixed_control_layout_for_policy(policy);
+    layout.control_bytes
+}
+
+public machine si_published_body_instruction_count(
+    body_facts_digest: u64,
+    instruction_count: u64
+) -> u64 {
+    let summary: |si_pub|::SelectedFactsSummary = |si_pub|::SelectedFactsSummary {
+        selected_plan_digest: 1u64,
+        instruction_count: instruction_count,
+        custody_digest: 2u64,
+        environment_digest: 3u64,
+        selections_mask: 0u64,
+        work_budget: 100u64,
+        is_rewritten: false,
+        has_legality: true
+    };
+    let body: |si_pub|::SelectedBody = |si_pub|::selected_body_new(|si_pub|::SELECTED_OPTIMIZATION_ISSUER, body_facts_digest, summary);
+    |si_pub|::selected_body_instruction_count(body)
 }
